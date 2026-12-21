@@ -65,18 +65,8 @@ async function dispose(fixture){
 }
 
 // Owner transaction: BYPASSRLS, so it proves the constraint itself rather than row-level security.
-async function ownerTx(fn){
-  return main.owner.withAdminSession(async session=>{
-    await session.query('BEGIN');
-    try{
-      const result=await fn(session);
-      await session.query('COMMIT');
-      return result;
-    }catch(error){
-      await session.query('ROLLBACK').catch(()=>{});
-      throw error;
-    }
-  });
+async function ownerTx(tenant,fn){
+  return main.owner.withTransaction(tenant,fn);
 }
 const ownerQuery=(sql,values)=>main.owner.withAdminSession(session=>session.query(sql,values));
 
@@ -110,11 +100,12 @@ const receiptRow=(ctx,gift,over={})=>({
 const ISSUE='UPDATE fundraising_receipts SET status=\'issued\',receipt_number=$3,issue_date=\'2026-03-02\',issue_channel=\'print\',printed=true,hand_signed=true,issued_by_identity_id=$4,version=version+1 WHERE tenant_id=$1 AND receipt_id=$2';
 const VOID='UPDATE fundraising_receipts SET status=\'voided\',void_reason=\'Printed on the wrong stock\',voided_by_identity_id=$3,version=version+1 WHERE tenant_id=$1 AND receipt_id=$2';
 
-async function seedTenant(session,label){
+async function seedTenant(label){
   const ctx={
     tenant:randomUUID(),identity:randomUUID(),party:randomUUID(),party2:randomUUID(),campaign:randomUUID(),designations:[randomUUID(),randomUUID()],
     pledge:randomUUID(),gift:randomUUID(),receipt:randomUUID(),event:randomUUID(),label
   };
+  return main.owner.withTransaction(ctx.tenant,async session=>{
   const q=(sql,values)=>session.query(sql,values);
   await q("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,$2,'north-america','us-east-1','us-east-1')",[ctx.tenant,`Fundraising ${label}`]);
   await q("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,$3,'x')",[ctx.identity,`fundraising-${label}-${ctx.identity}@example.invalid`,`Staff ${label}`]);
@@ -132,6 +123,7 @@ async function seedTenant(session,label){
   await insertRow(session,'fundraising_receipts',receiptRow(ctx,ctx.gift,{receipt_id:ctx.receipt}));
   await q("INSERT INTO fundraising_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id) VALUES($1,$2,'gift',$3,'gift.created',$4)",[ctx.tenant,ctx.event,ctx.gift,ctx.identity]);
   return ctx;
+  });
 }
 
 let main,A,B;
@@ -142,7 +134,7 @@ before(async()=>{
     await applyMigrations(session);
     for(const sql of applicationRoleGrants(main.tenantRole))await session.query(sql);
   });
-  [A,B]=await ownerTx(async session=>[await seedTenant(session,'a'),await seedTenant(session,'b')]);
+  [A,B]=[await seedTenant('a'),await seedTenant('b')];
 });
 
 after(async()=>{
@@ -208,15 +200,15 @@ test('composite foreign keys refuse a reference into another tenant, whatever th
     ['event by an actor that is not a member of the tenant',session=>insertRow(session,'fundraising_events',{tenant_id:A.tenant,event_id:randomUUID(),target_type:'gift',target_id:A.gift,action:'x.y',actor_identity_id:B.identity})]
   ];
   for(const [label,operation] of cases){
-    let failure;try{await ownerTx(operation);}catch(error){failure=error;}
+    let failure;try{await ownerTx(A.tenant,operation);}catch(error){failure=error;}
     assert.ok(failure,`${label} unexpectedly succeeded`);
     assert.ok(['23503','23514'].includes(failure.detail?.pgCode),`${label}: expected a foreign-key or capacity refusal, got ${failure.detail?.pgCode}`);
     assert.equal(failure.code,PERSISTENCE_CODES.INVALID,label);
   }
   // A designation cannot be its own parent (CHECK), and a currency must be the tenant base currency (FK to settings).
-  await refused(()=>ownerTx(session=>session.query('UPDATE fundraising_designations SET parent_designation_id=designation_id WHERE tenant_id=$1 AND designation_id=$2',[A.tenant,A.designations[0]])),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_gifts',giftRow(A,{currency:'EUR'}))),'23503');
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_campaigns',{tenant_id:A.tenant,campaign_id:randomUUID(),name:'Euro',campaign_type:'annual',currency:'EUR'})),'23503');
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE fundraising_designations SET parent_designation_id=designation_id WHERE tenant_id=$1 AND designation_id=$2',[A.tenant,A.designations[0]])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_gifts',giftRow(A,{currency:'EUR'}))),'23503');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_campaigns',{tenant_id:A.tenant,campaign_id:randomUUID(),name:'Euro',campaign_type:'annual',currency:'EUR'})),'23503');
 });
 
 test('the allocation sum is enforced when the transaction commits, and SET CONSTRAINTS ALL IMMEDIATE surfaces it inside the transaction',async()=>{
@@ -255,12 +247,12 @@ test('the allocation sum is enforced when the transaction commits, and SET CONST
   assert.match(failure.message,/add up to the gift amount/);
 
   // A gift with no allocations at all is refused.
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_gifts',giftRow(A))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_gifts',giftRow(A))),'23514');
 
   // Raising the amount, or removing a line, without fixing the allocations is refused; replacing the lines in one transaction is not.
-  const row=await ownerTx(session=>giftWithAllocation(session,A,{amount_cents:1000}));
-  await refused(()=>ownerTx(session=>session.query('UPDATE fundraising_gifts SET amount_cents=2000,version=version+1 WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,row.gift_id])),'23514');
-  await refused(()=>ownerTx(session=>session.query('DELETE FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,row.gift_id])),'23514');
+  const row=await ownerTx(A.tenant,session=>giftWithAllocation(session,A,{amount_cents:1000}));
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE fundraising_gifts SET amount_cents=2000,version=version+1 WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,row.gift_id])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query('DELETE FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,row.gift_id])),'23514');
   await main.tenantPool.withTransaction(A.tenant,async session=>{
     await session.query('UPDATE fundraising_gifts SET amount_cents=2000,version=version+1 WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,row.gift_id]);
     await session.query('DELETE FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,row.gift_id]);
@@ -273,7 +265,7 @@ test('the allocation sum is enforced when the transaction commits, and SET CONST
 
   // At most 100 allocation lines per gift.
   await ownerQuery("INSERT INTO fundraising_designations(tenant_id,designation_id,name) SELECT $1::uuid,gen_random_uuid(),'Bulk '||g FROM generate_series(1,101) g",[A.tenant]);
-  const bulk=async count=>ownerTx(async session=>{
+  const bulk=async count=>ownerTx(A.tenant,async session=>{
     const gift=giftRow(A,{amount_cents:count});
     await insertRow(session,'fundraising_gifts',gift);
     await session.query("INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) SELECT $1::uuid,$2::uuid,designation_id,1,'USD' FROM fundraising_designations WHERE tenant_id=$1 AND name LIKE 'Bulk %' LIMIT $3::int",[A.tenant,gift.gift_id,count]);
@@ -284,14 +276,14 @@ test('the allocation sum is enforced when the transaction commits, and SET CONST
 });
 
 test('an allocation or receipt in another currency than its gift is refused',async()=>{
-  const failure=await refused(()=>ownerTx(async session=>{
+  const failure=await refused(()=>ownerTx(A.tenant,async session=>{
     const gift=giftRow(A);
     await insertRow(session,'fundraising_gifts',gift);
     await insertRow(session,'fundraising_gift_allocations',allocationRow(A,gift.gift_id,A.designations[0],gift.amount_cents,'EUR'));
   }),'23503');
   assert.equal(failure.code,PERSISTENCE_CODES.INVALID);
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_receipts',receiptRow(A,A.gift,{currency:'EUR'}))),'23503');
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_gift_allocations',allocationRow(A,A.gift,A.designations[0],1,'usd'))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',receiptRow(A,A.gift,{currency:'EUR'}))),'23503');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_gift_allocations',allocationRow(A,A.gift,A.designations[0],1,'usd'))),'23514');
 });
 
 test('fundraising_events and receipt profiles are append-only: the tenant role cannot, and the owner is stopped by a trigger',async()=>{
@@ -301,9 +293,9 @@ test('fundraising_events and receipt profiles are append-only: the tenant role c
     for(const statement of [`UPDATE ${table} SET ${key}='tampered' WHERE tenant_id=$1 AND ${where}`,`DELETE FROM ${table} WHERE tenant_id=$1 AND ${where}`]){
       const asTenant=await refused(()=>main.tenantPool.withTransaction(A.tenant,session=>session.query(statement,[A.tenant])),'42501');
       assert.equal(asTenant.code,PERSISTENCE_CODES.ISOLATION,`${table} tenant role: ${statement}`);
-      await refused(()=>ownerTx(session=>session.query(statement,[A.tenant])),'55000');
+      await refused(()=>ownerTx(A.tenant,session=>session.query(statement,[A.tenant])),'55000');
     }
-    let truncated;try{await ownerTx(session=>session.query(`TRUNCATE ${table}`));}catch(error){truncated=error;}
+    let truncated;try{await ownerTx(A.tenant,session=>session.query(`TRUNCATE ${table}`));}catch(error){truncated=error;}
     assert.ok(truncated,`${table} TRUNCATE unexpectedly succeeded`);
     assert.ok(['55000','0A000'].includes(truncated.detail?.pgCode),`${table}: expected trigger or FK refusal, got ${truncated.detail?.pgCode}`);
     assert.ok(Number((await ownerQuery(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id=$1`,[A.tenant])).rows[0].n)>=1,`${table} history is intact`);
@@ -314,34 +306,34 @@ test('fundraising_events and receipt profiles are append-only: the tenant role c
 });
 
 test('a receipt number is unique per tenant yet may repeat across tenants, and one receipt is issued per gift',async()=>{
-  const giftA1=await ownerTx(session=>giftWithAllocation(session,A)),giftA2=await ownerTx(session=>giftWithAllocation(session,A)),giftB=await ownerTx(session=>giftWithAllocation(session,B));
+  const giftA1=await ownerTx(A.tenant,session=>giftWithAllocation(session,A)),giftA2=await ownerTx(A.tenant,session=>giftWithAllocation(session,A)),giftB=await ownerTx(B.tenant,session=>giftWithAllocation(session,B));
   const first=receiptRow(A,giftA1.gift_id),second=receiptRow(A,giftA2.gift_id),other=receiptRow(B,giftB.gift_id);
-  await ownerTx(async session=>{for(const [ctx,row] of [[A,first],[A,second],[B,other]])await insertRow(session,'fundraising_receipts',{...row,tenant_id:ctx.tenant,party_id:ctx.party});});
+  for(const [ctx,row] of [[A,first],[A,second],[B,other]])await ownerTx(ctx.tenant,session=>insertRow(session,'fundraising_receipts',{...row,tenant_id:ctx.tenant,party_id:ctx.party}));
   const number='R-00000001';
-  await ownerTx(session=>session.query(ISSUE,[A.tenant,first.receipt_id,number,A.identity]));
-  await ownerTx(session=>session.query(ISSUE,[B.tenant,other.receipt_id,number,B.identity]));
-  const duplicate=await refused(()=>ownerTx(session=>session.query(ISSUE,[A.tenant,second.receipt_id,number,A.identity])),'23505');
+  await ownerTx(A.tenant,session=>session.query(ISSUE,[A.tenant,first.receipt_id,number,A.identity]));
+  await ownerTx(B.tenant,session=>session.query(ISSUE,[B.tenant,other.receipt_id,number,B.identity]));
+  const duplicate=await refused(()=>ownerTx(A.tenant,session=>session.query(ISSUE,[A.tenant,second.receipt_id,number,A.identity])),'23505');
   assert.equal(duplicate.code,PERSISTENCE_CODES.CONFLICT);
   const numbers=await ownerQuery('SELECT tenant_id::text,receipt_number FROM fundraising_receipts WHERE receipt_number=$1 ORDER BY tenant_id',[number]);
   assert.deepEqual(numbers.rows.map(row=>row.tenant_id).sort(),[A.tenant,B.tenant].sort());
 
   // An issued receipt must be printed and hand signed; a prepared receipt keeps a NULL number and may repeat.
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipts SET status='issued',receipt_number='R-00000002',issue_date='2026-03-02',issue_channel='print',printed=false,hand_signed=true,issued_by_identity_id=$3 WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,second.receipt_id,A.identity])),'23514');
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipts SET status='issued',receipt_number=NULL,issue_date='2026-03-02',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$3 WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,second.receipt_id,A.identity])),'23514');
-  await ownerTx(session=>insertRow(session,'fundraising_receipts',receiptRow(A,giftA2.gift_id)));
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET status='issued',receipt_number='R-00000002',issue_date='2026-03-02',issue_channel='print',printed=false,hand_signed=true,issued_by_identity_id=$3 WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,second.receipt_id,A.identity])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET status='issued',receipt_number=NULL,issue_date='2026-03-02',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$3 WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,second.receipt_id,A.identity])),'23514');
+  await ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',receiptRow(A,giftA2.gift_id)));
 
   // Only one issued receipt per gift, and a voided one can be replaced exactly once.
   const rival=receiptRow(A,giftA1.gift_id);
-  await ownerTx(session=>insertRow(session,'fundraising_receipts',rival));
-  await refused(()=>ownerTx(session=>session.query(ISSUE,[A.tenant,rival.receipt_id,'R-00000003',A.identity])),'23505');
-  await ownerTx(session=>session.query(VOID,[A.tenant,first.receipt_id,A.identity]));
-  await ownerTx(session=>session.query(ISSUE,[A.tenant,rival.receipt_id,'R-00000003',A.identity]));
+  await ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',rival));
+  await refused(()=>ownerTx(A.tenant,session=>session.query(ISSUE,[A.tenant,rival.receipt_id,'R-00000003',A.identity])),'23505');
+  await ownerTx(A.tenant,session=>session.query(VOID,[A.tenant,first.receipt_id,A.identity]));
+  await ownerTx(A.tenant,session=>session.query(ISSUE,[A.tenant,rival.receipt_id,'R-00000003',A.identity]));
   const replacement=receiptRow(A,giftA1.gift_id,{prior_receipt_id:first.receipt_id,reissue_reason:'Wrong stock'});
-  await ownerTx(session=>insertRow(session,'fundraising_receipts',replacement));
-  await refused(()=>ownerTx(session=>session.query(ISSUE,[A.tenant,replacement.receipt_id,'R-00000004',A.identity])),'23505');
+  await ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',replacement));
+  await refused(()=>ownerTx(A.tenant,session=>session.query(ISSUE,[A.tenant,replacement.receipt_id,'R-00000004',A.identity])),'23505');
   // A replacement must point at a receipt of the same gift, and needs a reason.
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_receipts',receiptRow(A,giftA2.gift_id,{prior_receipt_id:first.receipt_id,reissue_reason:'Cross gift'}))),'23503');
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_receipts',receiptRow(A,giftA2.gift_id,{prior_receipt_id:first.receipt_id}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',receiptRow(A,giftA2.gift_id,{prior_receipt_id:first.receipt_id,reissue_reason:'Cross gift'}))),'23503');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',receiptRow(A,giftA2.gift_id,{prior_receipt_id:first.receipt_id}))),'23514');
 });
 
 test('the receipt counter pattern issues gapless numbers per tenant under concurrency',async()=>{
@@ -354,22 +346,22 @@ test('the receipt counter pattern issues gapless numbers per tenant under concur
   assert.deepEqual([...issued].sort(),Array.from({length:8},(_,index)=>`R-${String(index+1).padStart(8,'0')}`));
   const counter=await ownerQuery('SELECT next_number::text AS next FROM fundraising_receipt_counters WHERE tenant_id=$1',[B.tenant]);
   assert.equal(counter.rows[0].next,'9');
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipt_counters SET prefix='bad prefix' WHERE tenant_id=$1",[B.tenant])),'23514');
-  await refused(()=>ownerTx(session=>session.query('UPDATE fundraising_receipt_counters SET next_number=0 WHERE tenant_id=$1',[B.tenant])),'23514');
+  await refused(()=>ownerTx(B.tenant,session=>session.query("UPDATE fundraising_receipt_counters SET prefix='bad prefix' WHERE tenant_id=$1",[B.tenant])),'23514');
+  await refused(()=>ownerTx(B.tenant,session=>session.query('UPDATE fundraising_receipt_counters SET next_number=0 WHERE tenant_id=$1',[B.tenant])),'23514');
 });
 
 test('a receipt freezes its snapshot, digest, identity and number, and moves only prepared to issued to voided',async()=>{
-  const gift=await ownerTx(session=>giftWithAllocation(session,A)),prepared=receiptRow(A,gift.gift_id);
-  await ownerTx(session=>insertRow(session,'fundraising_receipts',prepared));
+  const gift=await ownerTx(A.tenant,session=>giftWithAllocation(session,A)),prepared=receiptRow(A,gift.gift_id);
+  await ownerTx(A.tenant,session=>insertRow(session,'fundraising_receipts',prepared));
   for(const [column,value] of [['snapshot',"'{\"donor\":\"Someone else\"}'::jsonb"],['snapshot_sha256',`'${'b'.repeat(64)}'`],['monetary_cents','999'],['profile_version','2'],['party_id',`'${A.party2}'`],['prior_receipt_id',`'${A.receipt}'`],['gift_id',`'${A.gift}'`]]){
-    await refused(()=>ownerTx(session=>session.query(`UPDATE fundraising_receipts SET ${column}=${value} WHERE tenant_id=$1 AND receipt_id=$2`,[A.tenant,prepared.receipt_id])),'23514');
+    await refused(()=>ownerTx(A.tenant,session=>session.query(`UPDATE fundraising_receipts SET ${column}=${value} WHERE tenant_id=$1 AND receipt_id=$2`,[A.tenant,prepared.receipt_id])),'23514');
   }
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipts SET status='voided',void_reason='x',voided_by_identity_id=$3 WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id,A.identity])),'23514');
-  await ownerTx(session=>session.query(ISSUE,[A.tenant,prepared.receipt_id,'R-00000077',A.identity]));
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipts SET receipt_number='R-00000078' WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id])),'23514');
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipts SET receipt_number=NULL,status='prepared' WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id])),'23514');
-  await ownerTx(session=>session.query(VOID,[A.tenant,prepared.receipt_id,A.identity]));
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_receipts SET status='issued' WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET status='voided',void_reason='x',voided_by_identity_id=$3 WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id,A.identity])),'23514');
+  await ownerTx(A.tenant,session=>session.query(ISSUE,[A.tenant,prepared.receipt_id,'R-00000077',A.identity]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET receipt_number='R-00000078' WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET receipt_number=NULL,status='prepared' WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id])),'23514');
+  await ownerTx(A.tenant,session=>session.query(VOID,[A.tenant,prepared.receipt_id,A.identity]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET status='issued' WHERE tenant_id=$1 AND receipt_id=$2",[A.tenant,prepared.receipt_id])),'23514');
   const final=await ownerQuery('SELECT status,receipt_number FROM fundraising_receipts WHERE tenant_id=$1 AND receipt_id=$2',[A.tenant,prepared.receipt_id]);
   assert.deepEqual(final.rows[0],{status:'voided',receipt_number:'R-00000077'});
 });
@@ -394,25 +386,25 @@ test('gift and pledge integrity rules hold in the database: states, reasons, dat
     ['empty external reference',{external_ref:''}]
   ];
   for(const [label,over] of checks){
-    const failure=await refused(()=>ownerTx(session=>insertRow(session,'fundraising_gifts',giftRow(A,over))),'23514');
+    const failure=await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_gifts',giftRow(A,over))),'23514');
     assert.ok(failure,label);
   }
   // A voided gift keeps its external reference (legacy rule), and the reference is unique per tenant only.
-  await ownerTx(session=>giftWithAllocation(session,A,{external_ref:'REF-VOID',status:'voided',status_reason:'Entered twice'}));
-  await refused(()=>ownerTx(session=>giftWithAllocation(session,A,{external_ref:'REF-VOID'})),'23505');
-  await ownerTx(session=>giftWithAllocation(session,B,{external_ref:'REF-VOID'}));
+  await ownerTx(A.tenant,session=>giftWithAllocation(session,A,{external_ref:'REF-VOID',status:'voided',status_reason:'Entered twice'}));
+  await refused(()=>ownerTx(A.tenant,session=>giftWithAllocation(session,A,{external_ref:'REF-VOID'})),'23505');
+  await ownerTx(B.tenant,session=>giftWithAllocation(session,B,{external_ref:'REF-VOID'}));
   // The idempotency key is unique per tenant.
-  await ownerTx(session=>giftWithAllocation(session,A,{idempotency_key:'idem-1',request_sha256:'c'.repeat(64)}));
-  await refused(()=>ownerTx(session=>giftWithAllocation(session,A,{idempotency_key:'idem-1',request_sha256:'d'.repeat(64)})),'23505');
-  await ownerTx(session=>giftWithAllocation(session,B,{idempotency_key:'idem-1',request_sha256:'c'.repeat(64)}));
+  await ownerTx(A.tenant,session=>giftWithAllocation(session,A,{idempotency_key:'idem-1',request_sha256:'c'.repeat(64)}));
+  await refused(()=>ownerTx(A.tenant,session=>giftWithAllocation(session,A,{idempotency_key:'idem-1',request_sha256:'d'.repeat(64)})),'23505');
+  await ownerTx(B.tenant,session=>giftWithAllocation(session,B,{idempotency_key:'idem-1',request_sha256:'c'.repeat(64)}));
   // A pledge keeps its donor; a gift leaves posted once and never returns.
-  await refused(()=>ownerTx(session=>session.query('UPDATE fundraising_pledges SET party_id=$3 WHERE tenant_id=$1 AND pledge_id=$2',[A.tenant,A.pledge,A.party2])),'23514');
-  const gift=await ownerTx(session=>giftWithAllocation(session,A));
-  await ownerTx(session=>session.query("UPDATE fundraising_gifts SET status='voided',status_reason='Entered twice',status_changed_at=now(),version=version+1 WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,gift.gift_id]));
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_gifts SET status='posted' WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,gift.gift_id])),'23514');
-  await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_gifts SET status='refunded',refund_date='2026-03-09' WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,gift.gift_id])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE fundraising_pledges SET party_id=$3 WHERE tenant_id=$1 AND pledge_id=$2',[A.tenant,A.pledge,A.party2])),'23514');
+  const gift=await ownerTx(A.tenant,session=>giftWithAllocation(session,A));
+  await ownerTx(A.tenant,session=>session.query("UPDATE fundraising_gifts SET status='voided',status_reason='Entered twice',status_changed_at=now(),version=version+1 WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,gift.gift_id]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_gifts SET status='posted' WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,gift.gift_id])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_gifts SET status='refunded',refund_date='2026-03-09' WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,gift.gift_id])),'23514');
   // A campaign cannot end before it starts.
-  await refused(()=>ownerTx(session=>insertRow(session,'fundraising_campaigns',{tenant_id:A.tenant,campaign_id:randomUUID(),name:'Backwards',campaign_type:'capital',currency:'USD',start_date:'2026-05-01',end_date:'2026-04-01'})),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_campaigns',{tenant_id:A.tenant,campaign_id:randomUUID(),name:'Backwards',campaign_type:'capital',currency:'USD',start_date:'2026-05-01',end_date:'2026-04-01'})),'23514');
 });
 
 test('the tenant role holds exactly the planned privileges, can lock rows for update, and the boot assertion stays green',async()=>{
@@ -444,8 +436,8 @@ test('the tenant role holds exactly the planned privileges, can lock rows for up
 test('saved reports accept the gifts and pledges datasets through the widened, validated check, and still refuse anything else',async()=>{
   const owner=A.identity;
   for(const dataset of ['gifts','pledges','parties'])
-    await ownerTx(session=>session.query("INSERT INTO crm_saved_reports(tenant_id,report_id,name,dataset,definition,owner_identity_id) VALUES($1,gen_random_uuid(),$2,$3,'{}'::jsonb,$4)",[A.tenant,`Report ${dataset}`,dataset,owner]));
-  await refused(()=>ownerTx(session=>session.query("INSERT INTO crm_saved_reports(tenant_id,report_id,name,dataset,definition,owner_identity_id) VALUES($1,gen_random_uuid(),'Bad','invoices','{}'::jsonb,$2)",[A.tenant,owner])),'23514');
+    await ownerTx(A.tenant,session=>session.query("INSERT INTO crm_saved_reports(tenant_id,report_id,name,dataset,definition,owner_identity_id) VALUES($1,gen_random_uuid(),$2,$3,'{}'::jsonb,$4)",[A.tenant,`Report ${dataset}`,dataset,owner]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query("INSERT INTO crm_saved_reports(tenant_id,report_id,name,dataset,definition,owner_identity_id) VALUES($1,gen_random_uuid(),'Bad','invoices','{}'::jsonb,$2)",[A.tenant,owner])),'23514');
   const {rows}=await ownerQuery("SELECT conname,convalidated,pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='crm_saved_reports'::regclass AND contype='c' AND pg_get_constraintdef(oid) LIKE '%dataset%'");
   assert.equal(rows.length,1,'exactly one dataset check remains');
   assert.equal(rows[0].conname,'crm_saved_reports_dataset_check');
@@ -474,7 +466,7 @@ test('migration 22 applies forward on a populated version 21 database without ch
     await q("INSERT INTO wimblo_platform.tenant_modules(tenant_id,module_key,state,enabled_at) VALUES($1,'core','enabled',now()),($1,'membership','enabled',now()),($1,'fundraising','enabled',now())",[tenant]);
   });
   const snapshot=()=>db.owner.withAdminSession(session=>session.query(
-    `SELECT (SELECT md5(string_agg(t::text,'|' ORDER BY t.party_id)) FROM parties t) AS parties,
+    `SELECT (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.party_id) FROM parties t) AS parties,
             (SELECT md5(string_agg(t::text,'|' ORDER BY t.report_id)) FROM crm_saved_reports t) AS reports,
             (SELECT md5(string_agg(t::text,'|' ORDER BY t.module_key)) FROM wimblo_platform.tenant_modules t) AS modules,
             (SELECT dependencies::text FROM wimblo_platform.module_catalog WHERE module_key='fundraising') AS dependencies`)).then(result=>result.rows[0]);
@@ -484,7 +476,7 @@ test('migration 22 applies forward on a populated version 21 database without ch
   const result=await db.owner.withAdminSession(session=>applyMigrations(session));
   assert.deepEqual(result.applied.map(entry=>entry.version),MIGRATIONS.slice(21).map(entry=>entry.version));
   const after=await snapshot();
-  assert.deepEqual({parties:after.parties,reports:after.reports,modules:after.modules},{parties:before.parties,reports:before.reports,modules:before.modules},'existing rows are untouched');
+  assert.deepEqual({parties:after.parties,reports:after.reports,modules:after.modules},{parties:before.parties.map(row=>({...row,import_retired_at:null})),reports:before.reports,modules:before.modules},'existing rows are untouched');
   assert.equal(after.dependencies,'["core"]');
   const again=await db.owner.withAdminSession(session=>applyMigrations(session));
   assert.deepEqual(again.applied,[],'applying again changes nothing');
@@ -493,13 +485,13 @@ test('migration 22 applies forward on a populated version 21 database without ch
     assert.equal(rows[0].n,0,`${table} starts empty`);
   }
   // The pre-existing report row still satisfies the widened check, and the new datasets are accepted on the upgraded database.
-  await db.owner.withAdminSession(session=>session.query("INSERT INTO crm_saved_reports(tenant_id,report_id,name,dataset,definition,owner_identity_id) VALUES($1,gen_random_uuid(),'Gifts','gifts','{}'::jsonb,$2)",[tenant,identity]));
+  await db.owner.withTransaction(tenant,session=>session.query("INSERT INTO crm_saved_reports(tenant_id,report_id,name,dataset,definition,owner_identity_id) VALUES($1,gen_random_uuid(),'Gifts','gifts','{}'::jsonb,$2)",[tenant,identity]));
   await db.owner.withAdminSession(session=>session.query("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[tenant]));
 });
 
 test('every new access path is usable by the planner at a realistic volume, for the exact shapes the service sends',async()=>{
-  const volume=await ownerTx(session=>seedTenant(session,'volume'));
-  await main.owner.withAdminSession(async session=>{
+  const volume=await seedTenant('volume');
+  await main.owner.withTransaction(volume.tenant,async session=>{
     await session.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) SELECT $1::uuid,gen_random_uuid(),'person','Volume '||g FROM generate_series(1,200) g",[volume.tenant]);
     await session.query('ALTER TABLE fundraising_gifts DISABLE TRIGGER fundraising_gifts_allocation_sum');
     await session.query(
@@ -508,7 +500,7 @@ test('every new access path is usable by the planner at a realistic volume, for 
        FROM generate_series(1,20000) g JOIN (SELECT party_id,row_number() OVER (ORDER BY party_id) AS rn FROM parties WHERE tenant_id=$1 AND display_name LIKE 'Volume %') p ON p.rn=(g%200)+1`,[volume.tenant,volume.identity,volume.campaign]);
     await session.query('ALTER TABLE fundraising_gifts ENABLE TRIGGER fundraising_gifts_allocation_sum');
   });
-  await main.owner.withAdminSession(async session=>{
+  await main.owner.withTransaction(volume.tenant,async session=>{
     await session.query('ALTER TABLE fundraising_gift_allocations DISABLE TRIGGER fundraising_allocations_sum');
     await session.query("INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) SELECT tenant_id,gift_id,$2::uuid,amount_cents,currency FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id<>$3",[volume.tenant,volume.designations[0],volume.gift]);
     await session.query('ALTER TABLE fundraising_gift_allocations ENABLE TRIGGER fundraising_allocations_sum');
@@ -545,7 +537,7 @@ test('fiscal reassignment is tenant isolated, append-only and leaves gift_date u
  const fiscalTable='fundraising_fiscal_assignments';
  const catalog=await ownerQuery("SELECT c.relrowsecurity,c.relforcerowsecurity,(SELECT count(*) FROM pg_policy p WHERE p.polrelid=c.oid AND pg_get_expr(p.polqual,p.polrelid) LIKE '%wimblo_current_tenant()%')::int AS policies FROM pg_class c WHERE c.oid=$1::regclass",[fiscalTable]);
  assert.deepEqual(catalog.rows[0],{relrowsecurity:true,relforcerowsecurity:true,policies:1});
- const assignmentId=randomUUID(),assignment=await ownerTx(session=>insertRow(session,fiscalTable,{
+ const assignmentId=randomUUID(),assignment=await ownerTx(A.tenant,session=>insertRow(session,fiscalTable,{
   tenant_id:A.tenant,assignment_id:assignmentId,gift_id:A.gift,assignment_version:1,fiscal_start_year:2027,fiscal_start_month:7,
   reason:'Board-approved reporting reassignment',assigned_by_identity_id:A.identity
  }));
@@ -556,9 +548,9 @@ test('fiscal reassignment is tenant isolated, append-only and leaves gift_date u
  assert.deepEqual(seen.rows.map(row=>row.assignment_id),[assignmentId]);
  const hidden=await main.tenantPool.withTenantSession(B.tenant,session=>session.query('SELECT assignment_id FROM fundraising_fiscal_assignments WHERE tenant_id=$1',[A.tenant]));
  assert.equal(hidden.rows.length,0);
- await refused(()=>ownerTx(session=>session.query('UPDATE fundraising_fiscal_assignments SET reason=$3 WHERE tenant_id=$1 AND assignment_id=$2',[A.tenant,assignmentId,'rewritten'])),'55000');
- await refused(()=>ownerTx(session=>session.query('DELETE FROM fundraising_fiscal_assignments WHERE tenant_id=$1 AND assignment_id=$2',[A.tenant,assignmentId])),'55000');
- await refused(()=>ownerTx(session=>session.query('TRUNCATE fundraising_fiscal_assignments')),'55000');
+ await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE fundraising_fiscal_assignments SET reason=$3 WHERE tenant_id=$1 AND assignment_id=$2',[A.tenant,assignmentId,'rewritten'])),'55000');
+ await refused(()=>ownerTx(A.tenant,session=>session.query('DELETE FROM fundraising_fiscal_assignments WHERE tenant_id=$1 AND assignment_id=$2',[A.tenant,assignmentId])),'55000');
+ await refused(()=>ownerTx(A.tenant,session=>session.query('TRUNCATE fundraising_fiscal_assignments')),'55000');
 });
 
 
@@ -568,19 +560,19 @@ test('financial adjustments are append-only and an issued receipt locks its sour
   before_facts:JSON.stringify({amountCents:1000,giftDate:'2026-03-01'}),after_facts:JSON.stringify({amountCents:1000,giftDate:'2026-03-02'}),reason:'Corrected date',actor_identity_id:A.identity
  }));
  assert.equal(inserted.rowCount,1);
- await refused(()=>ownerTx(session=>session.query('UPDATE fundraising_gift_adjustments SET reason=$3 WHERE tenant_id=$1 AND adjustment_id=$2',[A.tenant,adjustmentId,'rewritten'])),'55000');
- await refused(()=>ownerTx(session=>session.query('DELETE FROM fundraising_gift_adjustments WHERE tenant_id=$1 AND adjustment_id=$2',[A.tenant,adjustmentId])),'55000');
- const issued=await ownerTx(session=>session.query("UPDATE fundraising_receipts SET status='issued',receipt_number='LOCK-00000001',issue_date='2026-03-03',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$3,version=version+1 WHERE tenant_id=$1 AND receipt_id=$2 AND status='prepared' RETURNING gift_id",[A.tenant,A.receipt,A.identity]));
+ await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE fundraising_gift_adjustments SET reason=$3 WHERE tenant_id=$1 AND adjustment_id=$2',[A.tenant,adjustmentId,'rewritten'])),'55000');
+ await refused(()=>ownerTx(A.tenant,session=>session.query('DELETE FROM fundraising_gift_adjustments WHERE tenant_id=$1 AND adjustment_id=$2',[A.tenant,adjustmentId])),'55000');
+ const issued=await ownerTx(A.tenant,session=>session.query("UPDATE fundraising_receipts SET status='issued',receipt_number='LOCK-00000001',issue_date='2026-03-03',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$3,version=version+1 WHERE tenant_id=$1 AND receipt_id=$2 AND status='prepared' RETURNING gift_id",[A.tenant,A.receipt,A.identity]));
  assert.equal(issued.rowCount,1);
- await refused(()=>ownerTx(session=>session.query("UPDATE fundraising_gifts SET amount_cents=2000,version=version+1 WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,A.gift])),'23514');
+ await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE fundraising_gifts SET amount_cents=2000,version=version+1 WHERE tenant_id=$1 AND gift_id=$2",[A.tenant,A.gift])),'23514');
  assert.equal((await ownerQuery('SELECT amount_cents::text AS amount FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2',[A.tenant,A.gift])).rows[0].amount,'1000');
 });
 
 
 test('a cancelled or over-capacity pledge cannot accept a gift and the active gift lookup is indexed',async()=>{
- const pg=await ownerTx(session=>session.query("SELECT to_regclass('grant_gift_links') AS grants,pg_indexes.indexname FROM pg_indexes WHERE schemaname=current_schema() AND tablename='grant_gift_links' AND indexname='grant_gift_links_active_gift_lookup'"));
+ const pg=await ownerTx(A.tenant,session=>session.query("SELECT to_regclass('grant_gift_links') AS grants,pg_indexes.indexname FROM pg_indexes WHERE schemaname=current_schema() AND tablename='grant_gift_links' AND indexname='grant_gift_links_active_gift_lookup'"));
  assert.equal(pg.rows.length,1);
  const pledgeId=randomUUID(),gift=randomUUID();
- await ownerTx(session=>session.query("INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,status,created_by_identity_id) VALUES($1,$2,$3,'Cancelled capacity',1000,'USD','2026-01-01',1,'annual','cancelled',$4)",[A.tenant,pledgeId,A.party,A.identity]));
- await refused(()=>ownerTx(session=>insertRow(session,'fundraising_gifts',giftRow(A,{gift_id:gift,pledge_id:pledgeId,amount_cents:500}))),'23514');
+ await ownerTx(A.tenant,session=>session.query("INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,status,created_by_identity_id) VALUES($1,$2,$3,'Cancelled capacity',1000,'USD','2026-01-01',1,'annual','cancelled',$4)",[A.tenant,pledgeId,A.party,A.identity]));
+ await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'fundraising_gifts',giftRow(A,{gift_id:gift,pledge_id:pledgeId,amount_cents:500}))),'23514');
 });

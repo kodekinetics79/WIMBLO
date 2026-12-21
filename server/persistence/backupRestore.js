@@ -30,12 +30,37 @@ const VERSION=1;
 export const MAX_ARCHIVE_BYTES=128*1024*1024;
 
 const MEMBERSHIP_REFERENCES=Object.freeze({
+ marketing_requests:['actor_identity_id'],marketing_contact_events:['actor_identity_id'],
+ marketing_audiences:['actor_identity_id'],marketing_templates:['actor_identity_id'],marketing_campaigns:['actor_identity_id'],
+ marketing_test_runs:['actor_identity_id'],
+ membership_requests:['actor_identity_id'],membership_plans:['actor_identity_id'],membership_terms:['actor_identity_id'],
+ membership_access_events:['identity_id','actor_identity_id'],membership_renewal_requests:['identity_id'],
+ membership_dues:['actor_identity_id'],
+ service_requests:['actor_identity_id'],service_queues:['actor_identity_id'],service_cases:['actor_identity_id','owner_identity_id'],
+ service_case_tasks:['actor_identity_id'],
+ payment_requests:['actor_identity_id'],payment_intents:['actor_identity_id'],
+ payment_settlements:['actor_identity_id'],payment_postings:['actor_identity_id'],
+ payment_source_events:['actor_identity_id'],
+ intelligence_requests:['actor_identity_id'],intelligence_policy_events:['actor_identity_id'],
+ volunteer_opportunities:['created_by_identity_id'],volunteer_shifts:['created_by_identity_id'],volunteer_signups:['created_by_identity_id'],
+ volunteer_activities:['actor_identity_id'],volunteer_requests:['actor_identity_id'],volunteer_hour_events:['actor_identity_id'],
+ volunteer_self_access:['identity_id','actor_identity_id'],
+ volunteer_reminder_rules:['actor_identity_id'],volunteer_reminder_preferences:['identity_id'],
+ event_sessions:['created_by_identity_id'],event_activities:['actor_identity_id'],event_requests:['actor_identity_id'],
+ event_helper_access:['identity_id','actor_identity_id'],event_follow_ups:['actor_identity_id'],
+ event_sponsorships:['actor_identity_id'],event_sponsorship_actions:['actor_identity_id'],
+ grant_applications:['created_by_identity_id'],grant_documents:['added_by_identity_id','archived_by_identity_id'],
+ grant_evidence_files:['actor_identity_id'],grant_events:['actor_identity_id'],
+ fundraising_recognition_events:['actor_identity_id'],
+ fundraising_gift_imports:['actor_identity_id'],
+ sales_team_targets:['actor_identity_id'],sales_products:['created_by'],sales_quote_drafts:['created_by'],
  leads:['owner_identity_id'],opportunities:['owner_identity_id'],opportunity_stage_events:['actor_identity_id'],
  crm_subjects:['owner_identity_id'],crm_activities:['actor_identity_id'],crm_tasks:['owner_identity_id'],crm_task_events:['actor_identity_id'],
- crm_document_scans:['actor_identity_id'],crm_document_revisions:['actor_identity_id'],
+ crm_document_scans:['actor_identity_id'],crm_document_revisions:['actor_identity_id'],crm_party_merges:['actor_identity_id'],
  crm_note_revisions:['actor_identity_id'],crm_attachment_links:['actor_identity_id'],
  crm_ownership_events:['from_owner_identity_id','to_owner_identity_id','actor_identity_id'],
- crm_saved_reports:['owner_identity_id'],crm_import_batches:['actor_identity_id']
+ crm_field_definitions:['owner_identity_id'],crm_party_profiles:['updated_by_identity_id'],crm_directory_views:['owner_identity_id'],
+ crm_saved_reports:['owner_identity_id'],crm_report_schedules:['owner_identity_id'],crm_import_batches:['actor_identity_id'],crm_import_reversals:['actor_identity_id']
 });
 const IDENTITY_REFERENCES=Object.freeze({
  party_events:['actor_identity_id'],
@@ -62,11 +87,17 @@ const addReferences=(target,rows,columns)=>{
 function controlPlanePrerequisites(dump){
  const identityIds=new Set(),membershipIdentityIds=new Set(),tenantData=dump?.tenantData||{};
  for(const [table,columns] of Object.entries(MEMBERSHIP_REFERENCES))addReferences(membershipIdentityIds,tenantData[table],columns);
+ const teamIds=new Set();
+ for(const target of tenantData.sales_team_targets||[]){
+  teamIds.add(String(target.team_id));
+  for(const id of target.member_ids)membershipIdentityIds.add(String(id));
+ }
  for(const identityId of membershipIdentityIds)identityIds.add(identityId);
  for(const [table,columns] of Object.entries(IDENTITY_REFERENCES))addReferences(identityIds,tenantData[table],columns);
  return Object.freeze({
   tenantId:assertTenantId(dump.tenantId),
   identityIds:Object.freeze([...identityIds].sort()),
+  ...(teamIds.size?{teamIds:Object.freeze([...teamIds].sort())}:{}),
   membershipIdentityIds:Object.freeze([...membershipIdentityIds].sort())
  });
 }
@@ -78,11 +109,13 @@ async function assertControlPlanePrerequisites(dump,validate){
  const confirmed=await validate(required);
  const identities=new Set(Array.isArray(confirmed?.identityIds)?confirmed.identityIds.map(String):[]);
  const memberships=new Set(Array.isArray(confirmed?.membershipIdentityIds)?confirmed.membershipIdentityIds.map(String):[]);
+ const teams=new Set(Array.isArray(confirmed?.teamIds)?confirmed.teamIds.map(String):[]);
+ const missingTeams=(required.teamIds||[]).filter(id=>!teams.has(id));
  const missingIdentities=required.identityIds.filter(value=>!identities.has(value));
  const missingMemberships=required.membershipIdentityIds.filter(value=>!memberships.has(value));
- if(missingIdentities.length||missingMemberships.length)persistenceFail(
+ if(missingIdentities.length||missingMemberships.length||missingTeams.length)persistenceFail(
   PERSISTENCE_CODES.ISOLATION,
-  `Control-plane prerequisites are incomplete: ${missingIdentities.length} referenced identities and ${missingMemberships.length} referenced tenant memberships are missing.`
+  `Control-plane prerequisites are incomplete: ${missingIdentities.length} referenced identities and ${missingMemberships.length} referenced tenant memberships are missing.${missingTeams.length?' Missing Core teams: '+missingTeams.length+'.':''}`
  );
  return required;
 }
@@ -93,8 +126,8 @@ export async function createTenantBackup({repository,encryptionKey,now=()=>new D
  const key=parseBackupKey(encryptionKey);
  try{
   const tenantId=assertTenantId(repository.tenantId);
-  const dump=await repository.exportTenant();
-  const digest=await repository.snapshotDigest();
+  const capture=async()=>({dump:await repository.exportTenant(),digest:await repository.snapshotDigest({forRecovery:true})});
+  const {dump,digest}=await (repository.withBackupSnapshot?repository.withBackupSnapshot(capture):capture());
   const payload=Buffer.from(canonicalJson(dump),'utf8');
   const manifest={
    format:FORMAT,version:VERSION,tenantId,
@@ -104,7 +137,7 @@ export async function createTenantBackup({repository,encryptionKey,now=()=>new D
    payloadBytes:payload.length,
    payloadSha256:sha256(payload),
    digest,
-   scope:'One tenant: records, users, settings, audit, object metadata, production CRM tables, module state and durable job history owned by the persistence boundary. Private object bytes and control-plane identities/memberships are restored separately before dependent tenant rows.'
+   scope:'One tenant: records, users, settings, audit, object metadata, production CRM tables, module state and durable job history owned by the persistence boundary. Connection credentials are removed and pending notices cancelled. Private object bytes and control-plane identities, memberships and referenced teams are restored separately before dependent tenant rows.'
   };
   const metadata=Buffer.from(JSON.stringify(manifest),'utf8');
   const iv=randomBytes(12),aad={format:FORMAT,version:VERSION,tenantId};
@@ -193,7 +226,7 @@ export async function verifyRestore({manifest=null,source=null,restored}={}){
  const comparisons=[];
  const baselines=[];
  if(manifest?.digest)baselines.push(['backup manifest',manifest.digest]);
- if(source)baselines.push(['live source',await source.snapshotDigest()]);
+ if(source)baselines.push(['live source',await source.snapshotDigest({forRecovery:true})]);
  if(!baselines.length)persistenceFail(PERSISTENCE_CODES.INVALID,'Restore verification needs a manifest or a live source to compare against.');
  for(const [label,expected] of baselines){
   // schemaVersion is intentionally compared: restoring into a differently

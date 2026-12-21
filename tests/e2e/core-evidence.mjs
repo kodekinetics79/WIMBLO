@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const excludedWork=['attachments','other Core workflows','restart durability','deployment','customer acceptance'];
-const dataFlags=['dashboard','reportExecution','savedReportReload','savedSortReloadExecution','exportAudit','invalidImportRetainsSource','importPreview','importCommit','fixedTemplateSourceMappings','importMappingUpdate','importReplay','importReload','importAudit','ownerSessionPreserved','noOverflow'];
+const dataFlags=['dashboard','reportExecution','savedReportReload','savedSortReloadExecution','savedDateRangeReload','preparedReportReload','preparationCancellation','auditLogRead','privateToolsDenied','exportAudit','invalidImportRetainsSource','importPreview','importCommit','fixedTemplateSourceMappings','importMappingUpdate','importReplay','importReload','importAudit','ownerSessionPreserved','noOverflow'];
 const securityFlags=['csrfDenied','tenantSwitch','sessionRotated','formerSessionRevoked','crossTenantReadDenied','viewerWriteDenied','tenantRestore','revokedSessionClearsWorkspace','databaseUnchanged'];
 const workFlags=['editReload','contact.persisted','contact.auditActor','activity.persisted','activity.actorVerified','task.reloaded','note.reloaded','ownership.reloaded','staleConflict.draftRetained','staleConflict.noWrite','staleConflict.explicitReloadRetry','timelineRecovery.unavailableNotEmpty','timelineRecovery.errorCleared','noOverflow','ownerSessionPreserved'];
 const label=path=>path.replace(/\.(\d+)(?=\.|$)/g,'[$1]');

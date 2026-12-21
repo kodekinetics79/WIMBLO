@@ -87,7 +87,7 @@ test('happy path provisions tenant, core module, default pipeline, owner invitat
  assert.equal(invitation.values[6],'2026-12-08T10:00:00.000Z');
 });
 
-test('the invitation token is minted once, never stored or audited in clear, and is accepted by the existing invitation flow',async()=>{
+test('the invitation token is minted once, never stored or audited in clear, and is accepted by the first-owner flow',async()=>{
  const fake=fakeAdminPool(),result=await run(fake),token=result.ownerInvitation.token;
  assert.equal(typeof token,'string');assert.equal(result.ownerInvitation.invitationId,result.owner.invitationId);
  assert.equal(JSON.stringify(fake.calls).includes(token),false,'token must not reach any SQL parameter');
@@ -96,10 +96,14 @@ test('the invitation token is minted once, never stored or audited in clear, and
  const repository={
   findIdentityByEmail:async()=>null,getIdentity:async()=>null,getMembership:async()=>null,listMemberships:async()=>[],listTenantMemberships:async()=>[],changeMembership:async()=>null,createInvitation:async()=>null,revokeInvitation:async()=>null,changeIdentity:async()=>null,
   getInvitation:async id=>({invitationId:id,tenantId:result.tenantId,normalizedEmail:'director@riverside.example',role:'owner',status:'pending',expiresAt:result.ownerInvitation.expiresAt,version:1}),
-  acceptInvitationMembership:async input=>{accepted.push(input);return {identity:{identityId:input.identityId,normalizedEmail:'director@riverside.example'},membership:{tenantId:result.tenantId,role:'owner'},invitation:{tenantId:result.tenantId,role:'owner'}};}
+  acceptInvitationMembership:async()=>assert.fail('Ordinary invitations cannot bootstrap an owner.'),
+  acceptFirstOwner:async input=>{
+   accepted.push(input);
+   return {identity:{identityId:input.identityId,status:'active',securityVersion:1},membership:{tenantId:result.tenantId,identityId:input.identityId,status:'active',role:'owner'}};
+  }
  };
  const service=createIdentityService({repository,passwordHash:async value=>`hash:${value}`,verifyPassword:async()=>false,invitationSecret:SECRET,clock:()=>NOW});
- const outcome=await service.acceptInvitation({token,password:'a-long-synthetic-password',displayName:'Director'});
+ const outcome=await service.acceptFirstOwner({body:{token,email:'director@riverside.example',password:'a-long-synthetic-password',displayName:'Director'}});
  assert.equal(outcome.membership.role,'owner');assert.equal(accepted[0].token,token);
  const [payload,signature]=token.split('.');assert.equal(signature,createHmac('sha256',SECRET).update(payload,'utf8').digest('base64url'));
 });
@@ -205,4 +209,29 @@ test('a failure part way through rolls back and never commits',async()=>{
 
 test('provisioning does not close a pool it did not open',async()=>{
  const closed=[],fake=fakeAdminPool({closedLog:closed});await run(fake);assert.deepEqual(closed,[]);
+});
+
+test('new invitations refuse addresses the first-owner form cannot redeem, without issuing a code',async()=>{
+ for(const ownerEmail of ['owner@local','owner..name@example.test','owner@-example.test']){
+  const fake=fakeAdminPool();
+  await assert.rejects(()=>run(fake,validInput({ownerEmail})),error=>
+   error.code==='PERSISTENCE_INVALID'&&/ownerEmail/.test(error.message)&&!error.message.includes(ownerEmail));
+  assert.equal(fake.calls.at(-1).sql,'ROLLBACK');
+  assert.ok(!fake.calls.some(call=>call.sql.includes('INSERT INTO wimblo_platform.invitations')));
+  assert.equal(fake.db.audit.length,0);
+ }
+});
+
+test('the invitation address check leaves existing identities and idempotent replays unchanged',async()=>{
+ const ownerEmail='owner@local';
+ const fake=fakeAdminPool({identities:[{identity_id:EXISTING_IDENTITY_ID,normalized_email:ownerEmail,status:'active'}]});
+ const existing=await run(fake,validInput({ownerEmail}),{actor:null,invitationSecret:null});
+ assert.equal(existing.owner.identityId,EXISTING_IDENTITY_ID);
+ assert.equal(existing.ownerInvitation,null);
+ const prior=fakeAdminPool(),initial=await run(prior),before=prior.calls.length;
+ const replay=await run(prior,validInput({ownerEmail}));
+ assert.equal(replay.tenantId,initial.tenantId);
+ assert.equal(replay.ownerInvitation,null);
+ assert.equal(replay.created,false);
+ assert.deepEqual(writes(prior.calls.slice(before)),[]);
 });

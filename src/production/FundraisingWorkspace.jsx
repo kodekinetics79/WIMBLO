@@ -1,6 +1,9 @@
 import React,{useMemo,useState} from 'react';
+import {RecognitionDirectory} from './FundraisingRecognition.jsx';
 import FundraisingCampaigns from './FundraisingCampaigns.jsx';
 import FundraisingDesignations from './FundraisingDesignations.jsx';
+import FundraisingImport from './FundraisingImport.jsx';
+import GiftDetail from './GiftDetail.jsx';
 import FundraisingGifts from './FundraisingGifts.jsx';
 import FundraisingOverview from './FundraisingOverview.jsx';
 import FundraisingPledges from './FundraisingPledges.jsx';
@@ -10,7 +13,8 @@ import {errorState,inlineError,loadingState,useResource} from './FundraisingStat
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
 
-const TABS=[['overview','Overview'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],['settings','Settings']];
+const TABS=[['overview','Overview'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],
+ ['recognition','Recognition'],['import','Import gifts'],['settings','Settings']];
 const NO_REFERENCE={campaigns:[],designations:[]};
 
 export default function FundraisingWorkspace(props){
@@ -27,7 +31,10 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
   const configured=settings.data?.configured===true;
   const reference=useResource(async signal=>configured?{campaigns:await api.listAllCampaigns(null,{signal}),designations:await api.listAllDesignations(null,{signal})}:NO_REFERENCE,[client,configured],seed?.reference);
   const [tab,setTab]=useState(initialTab||'overview');
-  const tabs=TABS.filter(([key])=>key!=='settings'||access.isAdminRole),active=tabs.some(([key])=>key===tab)?tab:'overview';
+  const canImport=access.canAdmin&&!synthetic&&!client.synthetic;
+  const canRecognize=access.canWrite&&!synthetic&&!client.synthetic;
+  const tabs=TABS.filter(([key])=>key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
+  const active=tabs.some(([key])=>key===tab)?tab:'overview';
   const header=<header className="fr-header"><div><span className="prod-eyebrow">Giving</span><h1 id="fr-title">Fundraising</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
   const sample=synthetic?<p className="prod-notice" role="status">Sample fundraising data is read-only in this evaluation.</p>:null;
   const banner=access.suspended?<div className="prod-readonly-banner" role="status"><strong>Fundraising is suspended: read and export only.</strong>{' '}
@@ -39,7 +46,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
     {access.canAdmin?<FundraisingSettings client={client} settings={settings.data} firstRun canWrite onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>
       :<section className="prod-empty fr-state"><h2>Fundraising is not set up yet</h2><p>An owner or admin must finish fundraising setup before gifts can be recorded.</p></section>}</section>;
 
-  const shared={client,access,currency:settings.data.baseCurrency,locale,today,seed,reference:reference.data||NO_REFERENCE,donors};
+  const shared={client,access:{...access,canRecognize},currency:settings.data.baseCurrency,locale,today,seed,reference:reference.data||NO_REFERENCE,donors};
   const move=(key,event)=>{
     const index=tabs.findIndex(([name])=>name===active),next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index-1+tabs.length)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:null;
     if(next===null)return;
@@ -59,6 +66,9 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
         :active==='pledges'?<FundraisingPledges {...shared} onReload={reference.reload}/>
         :active==='campaigns'?<FundraisingCampaigns {...shared} onChanged={reference.reload}/>
         :active==='designations'?<FundraisingDesignations {...shared} onChanged={reference.reload}/>
+        :active==='recognition'?<RecognitionDirectory client={client} access={shared.access}
+          renderGift={(giftId,onClose)=><GiftDetail {...shared} key={giftId} giftId={giftId} seed={null} fromRecognition onClose={onClose}/>}/>
+        :active==='import'?<FundraisingImport {...shared} key={shared.currency} referenceStatus={reference.status} reloadReference={reference.reload}/>
         :active==='receipts'?<FundraisingReceipts {...shared}/>
         :<FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>}
     </div>

@@ -1,4 +1,6 @@
 import test from 'node:test';
+import * as salesMoney from '../shared/salesMoney.js';
+import {formatMoney} from '../src/production/fundraisingMoney.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
@@ -7,7 +9,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {createSyntheticEvaluationClient,SYNTHETIC_BASELINE} from '../src/production/syntheticEvaluationClient.js';
 
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
-function pipelineHarness(){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useMemo(fn){index++;return fn();},useEffect(fn){index++;effects.push(fn);}};const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/PipelineBoard.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;new Function('require','module','exports',code)(()=>mock,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
+function pipelineHarness(){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useMemo(fn){index++;return fn();},useEffect(fn){index++;effects.push(fn);}};const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/PipelineBoard.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;new Function('require','module','exports',code)(id=>id.endsWith('salesMoney.js')?salesMoney:id==='./fundraisingMoney.js'?{formatMoney}:mock,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
 
 test('synthetic evaluation data is deterministic, unmistakable and uses no real customer domains',()=>{

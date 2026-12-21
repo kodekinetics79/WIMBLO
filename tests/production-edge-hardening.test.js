@@ -7,7 +7,10 @@ const ORIGIN='https://crm.example.test',SECRET='hunter2-never-logged',EMAIL='vic
 const baseConfig=network=>({processRole:'web',appOrigin:ORIGIN,cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),network,limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000}});
 const cidrConfig=()=>baseConfig({trustedProxyCidrs:['127.0.0.1/32']});
 const renderConfig=()=>baseConfig({trustedProxyProvider:'render',trustedProxyCidrs:[]});
-const pool=(healthy=async()=>true)=>({healthy});
+const pool=(healthy=async()=>true)=>({
+ healthy,
+ async withTransaction(){throw new Error('Edge tests must not execute a database transaction.');}
+});
 const session=(identityId,role='owner')=>({identityId,tenantId:'30000000-0000-4000-8000-000000000001',identity:{identityId,normalizedEmail:`${identityId}@example.test`,displayName:'Person',status:'active'},membership:{membershipId:`m-${identityId}`,identityId,tenantId:'30000000-0000-4000-8000-000000000001',role,status:'active',version:1},csrfToken:'csrf'});
 const services=(overrides={})=>({
  identityService:{authenticatePassword:async()=>{throw Object.assign(new Error(`bad credentials ${SECRET} ${EMAIL}`),{status:401});},listActiveMemberships:async()=>[]},
@@ -117,4 +120,13 @@ test('the default sink writes one JSON line to stderr',async t=>{
   try{await fetch(`http://127.0.0.1:${server.address().port}/api/auth/login`,{method:'POST',headers:{'X-Forwarded-Proto':'https','Content-Type':'application/json'},body:'{"email":"a@example.test","password":"x"}'});}finally{await new Promise(resolve=>server.close(resolve));}
  }finally{process.stderr.write=original;}
  const lines=written.filter(chunk=>chunk.includes('"event"'));assert.equal(lines.length,1);assert.equal(JSON.parse(lines[0]).event,'login_failed');assert.ok(lines[0].endsWith('\n'));
+});
+
+test('typed CRM import preflight allows the entity header only for the trusted app origin',async t=>{
+ const f=await start(t),headers={Origin:ORIGIN,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'Content-Type,X-Entity-Type,Idempotency-Key,X-Source-System,X-Source-SHA256,If-Match,X-CSRF-Token'};
+ const response=await f.request('/api/crm/imports/preview',{method:'OPTIONS',headers});
+ assert.equal(response.status,204);
+ assert.equal(response.headers.get('access-control-allow-origin'),ORIGIN);
+ assert.ok(response.headers.get('access-control-allow-headers').toLowerCase().split(',').includes('x-entity-type'));
+ assert.equal((await f.request('/api/crm/imports/preview',{method:'OPTIONS',headers:{...headers,Origin:'https://untrusted.example.test'}})).status,403);
 });

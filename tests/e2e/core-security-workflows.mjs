@@ -56,7 +56,13 @@ export async function runCoreSecurityWorkflows({page,harness,account,mobile,part
  await page.waitForLoadState('networkidle');
  await harness.revokeSessions({identityId:account.owner.identityId,tenantId:account.tenantId});
  // Trigger the central 401 handler in the already-open customer screen before any reload.
- const [refused]=await Promise.all([responseFor(page,'/api/crm/reports','GET'),(async()=>{
+ // The reports screen starts concurrent requests. The first 401 clears the
+ // workspace and can abort the remaining requests before their responses arrive.
+ const reportReads=new Set(['/api/crm/reports','/api/crm/report-schedules','/api/crm/dashboard']);
+ const [refused]=await Promise.all([page.waitForResponse(response=>{
+  const url=new URL(response.url());
+  return url.origin===harness.origin&&reportReads.has(url.pathname)&&response.request().method()==='GET';
+ }),(async()=>{
   if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
   await page.getByRole('navigation').getByRole('button',{name:'Reports & data',exact:true}).click();
  })()]);

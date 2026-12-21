@@ -98,14 +98,14 @@ test('repository persists requested lifecycle status for new people and organiza
   const person=await personRepository.createPerson({tenantId,partyId:personId,displayName:'Ada',status:'inactive',firstName:'Ada',lastName:'Lovelace',actorIdentityId});
   const personInsert=personFixture.calls.find(call=>call.sql.includes('/*party:insert*/'));
   assert.equal(person.status,'inactive');
-  assert.equal(personInsert.values.includes('inactive'),true);
+  assert.equal(personInsert.values[3],'inactive');
 
-  const organizationFixture=scriptedPool(sql=>sql.includes('INSERT INTO parties')?{rows:[{...organizationRow(organizationId),status:'merged'}],rowCount:1}:sql.includes('INSERT INTO organizations')?{rows:[{legal_name:'Wimblo Test Systems LLC',domain:null,industry:null,employee_count:null,founded_on:null}],rowCount:1}:{rows:[],rowCount:0});
+  const organizationFixture=scriptedPool(sql=>sql.includes('INSERT INTO parties')?{rows:[{...organizationRow(organizationId),status:'inactive'}],rowCount:1}:sql.includes('INSERT INTO organizations')?{rows:[{legal_name:'Wimblo Test Systems LLC',domain:null,industry:null,employee_count:null,founded_on:null}],rowCount:1}:{rows:[],rowCount:0});
   const organizationRepository=createCrmRepository({tenantPool:organizationFixture.pool,clock});
-  const organization=await organizationRepository.createOrganization({tenantId,partyId:organizationId,displayName:'Wimblo',status:'merged',legalName:'Wimblo Test Systems LLC',actorIdentityId});
+  const organization=await organizationRepository.createOrganization({tenantId,partyId:organizationId,displayName:'Wimblo',status:'inactive',legalName:'Wimblo Test Systems LLC',actorIdentityId});
   const organizationInsert=organizationFixture.calls.find(call=>call.sql.includes('/*party:insert*/'));
-  assert.equal(organization.status,'merged');
-  assert.equal(organizationInsert.values.includes('merged'),true);
+  assert.equal(organization.status,'inactive');
+  assert.equal(organizationInsert.values[3],'inactive');
 });
 
 test('repository creates organization parties with exact organization attributes',async()=>{
@@ -204,4 +204,21 @@ test('service denies disabled core and viewer writes, but permits enabled staff 
     assert.match(error.message,/role/i);
     return true;
   });
+});
+
+test('import retirement is visible in CRM projections and a reversed relationship cannot be reactivated',async()=>{
+ const partyId=randomUUID(),relationshipId=randomUUID();
+ const f=scriptedPool(sql=>{
+  if(sql.includes('party:get'))return {rows:[{...personRow(partyId),status:'inactive',import_retired_at:now}]};
+  if(sql.includes('contact:list')||sql.includes('relationship:list')||sql.includes('relationship:lock')){
+   assert.match(sql,/import_retired_at/);
+   return {rows:[{party_id:partyId,relationship_id:relationshipId,status:'ended',version:2,import_retired_at:now}]};
+  }
+  throw new Error('Retired rows must remain historical');
+ });
+ const repo=createCrmRepository({tenantPool:f.pool,clock});
+ assert.equal((await repo.getParty(tenantId,partyId)).importRetiredAt,now);
+ assert.equal((await repo.listContacts(tenantId,{partyId}))[0].importRetiredAt,now);
+ assert.equal((await repo.listRelationships(tenantId,{partyId}))[0].importRetiredAt,now);
+ await assert.rejects(()=>repo.updateRelationship({tenantId,relationshipId,actorIdentityId,expectedVersion:2,status:'active',reason:'Requested reactivation'}),error=>error.code===PERSISTENCE_CODES.CONFLICT);
 });

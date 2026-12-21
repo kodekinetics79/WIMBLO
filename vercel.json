@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": { "deploymentEnabled": { "feat/core-merge-20261218": false } },
   "buildCommand": "npm run build:synthetic-evaluation",
   "outputDirectory": "dist-evaluation",
   "headers": [

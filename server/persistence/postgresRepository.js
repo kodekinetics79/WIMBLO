@@ -37,17 +37,25 @@ const LEGACY_GIFT_CURRENCY='USD';
 const LEGACY_DUMP_TABLES=new Set(['tenants','records','users','settings','audit_entries','gift_ledger','gift_allocations']);
 const TENANT_DATA_TABLES=Object.freeze([...TENANT_TABLES.filter(table=>!LEGACY_DUMP_TABLES.has(table)),...TENANT_FOUNDATION_TABLES,...SENSITIVE_AUDIT_TABLES]);
 const TENANT_JSONB_COLUMNS=Object.freeze({
+ intelligence_requests:['result'],payment_requests:['result'],service_requests:['result'],membership_requests:['result'],marketing_requests:['result'],volunteer_requests:['result'],event_requests:['result'],event_sponsorships:['benefits'],
  'wimblo_platform.tenant_modules':['config'],
  'wimblo_platform.module_events':['details'],
  'wimblo_platform.durable_jobs':['payload'],
  party_events:['details'],
  opportunity_stage_events:['details'],
+ sales_quote_drafts:['lines'],
  crm_task_events:['details'],
+ crm_party_profiles:['field_values'],
+ crm_directory_views:['definition'],
  crm_saved_reports:['definition'],
+ crm_report_schedules:['result'],
+ crm_import_reversals:['receipt'],
+ crm_party_merges:['source_snapshot','target_snapshot'],
+ fundraising_gift_imports:['summary'],
  fundraising_gift_adjustments:['before_facts','after_facts'],
  'wimblo_platform.sensitive_audit':['details']
 });
-// Disable only mirror inserts, never append-only, FK, financial or RLS guards. ALTER TABLE
+// Audit mirrors are suspended to avoid replaying archived audit facts. ALTER TABLE
 // is transactional and holds its lock until commit/rollback, excluding concurrent writes.
 const RESTORE_MIRRORS=Object.freeze([
  ['party_events','party_events_sensitive_audit'],
@@ -55,9 +63,21 @@ const RESTORE_MIRRORS=Object.freeze([
  ['grant_events','grant_events_sensitive_audit'],
  ['wimblo_platform.module_events','module_events_sensitive_audit']
 ]);
+// Terminal-reference INSERT guards must allow original history during owner-only recovery.
+// These are separate from audit mirrors: a database validator checks restored lineage before
+// commit. The write gate, immutable ledger, all FK/check/RLS and financial guards stay enabled.
+const RESTORE_MERGE_GUARDS=Object.freeze([
+ ['parties','crm_merge_party_guard'],
+ ...['people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
+]);
+const RESTORE_SUSPENDED_GUARDS=Object.freeze([['parties','crm_party_notice'],...RESTORE_MIRRORS,...RESTORE_MERGE_GUARDS]);
 const sqlIdentifier=value=>{if(!/^[a-z_][a-z0-9_]{0,62}$/.test(value))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'Tenant backup contains an unsafe SQL identifier.');return `"${value}"`;};
 const sqlRelation=value=>String(value).split('.').map(sqlIdentifier).join('.');
-const restoreParameter=(table,column,value)=>TENANT_JSONB_COLUMNS[table]?.includes(column)?JSON.stringify(value):value;
+const restoreParameter=(table,column,value)=>{
+ // A schedule without a result uses SQL NULL. Other JSONB columns may store literal JSON null.
+ if(table==='crm_report_schedules'&&column==='result'&&value===null)return null;
+ return TENANT_JSONB_COLUMNS[table]?.includes(column)?JSON.stringify(value):value;
+};
 const tenantDataDigest=data=>Object.fromEntries(TENANT_DATA_TABLES.map(table=>{
  const rows=data[table]||[];
  return [table,{count:rows.length,digest:digestOf(rows.map(row=>sha256(canonicalJson(row))))}];
@@ -87,7 +107,15 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
  const read=fn=>{const session=active.getStore();return session?fn(session):pool.withTenantSession(tenant_id,fn);};
  const write=fn=>{const session=active.getStore();return session?fn(session):pool.withTransaction(tenant_id,fn);};
 
- async function readTenantData(session){
+ // Never export usable connection keys or pending delivery work. The live source
+ // is untouched, and verification still checks the restored rows without masking them.
+ function offlineRow(table,row){
+  if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,key_hash:null};
+  if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
+  return row;
+ }
+
+ async function readTenantData(session,offline){
   const data={};
   for(const table of TENANT_DATA_TABLES){
    // JSON timestamps retain PostgreSQL microseconds. Project bigint columns as strings
@@ -95,7 +123,10 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
    const {rows:bigints}=await session.query("SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND atttypid='int8'::regtype AND attnum>0 AND NOT attisdropped",[table]);
    const exact=bigints.length?` || jsonb_build_object(${bigints.flatMap(({attname})=>["'"+attname+"'",`saved.${sqlIdentifier(attname)}::text`]).join(',')})`:'';
    const {rows}=await session.query(`SELECT (to_jsonb(saved)${exact})::text AS row FROM ${sqlRelation(table)} saved WHERE tenant_id=$1`,[tenant_id]);
-   data[table]=rows.map(({row})=>parseJson(row,'Tenant row')).sort((left,right)=>canonicalJson(left).localeCompare(canonicalJson(right)));
+   data[table]=rows.map(({row})=>{
+    const parsed=parseJson(row,'Tenant row');
+    return offline?offlineRow(table,parsed):parsed;
+   }).sort((left,right)=>canonicalJson(left).localeCompare(canonicalJson(right)));
   }
   return data;
  }
@@ -105,8 +136,16 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   for(const table of TENANT_DATA_TABLES){
    const rows=data[table]||[];
    if(!Array.isArray(rows))persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" must be an array.`);
-   for(const row of rows){
+   // Backups are canonicalized by value. Replay recognition grants before their withdrawals.
+   const ordered=table==='fundraising_recognition_events'
+    ? [...rows].sort((left,right)=>left?.revision-right?.revision)
+    : rows;
+   for(const row of ordered){
     if(!row||typeof row!=='object'||row.tenant_id!==tenant_id)persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" contains a row outside the selected tenant.`);
+    if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||row.key_hash!==null))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
+    if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
     const insertRow=table==='leads'&&row.status==='converted'&&row.converted_opportunity_id
      ? {...row,status:'qualified',converted_opportunity_id:null}
      : row;
@@ -138,16 +177,20 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
     persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup contains unknown recovery inventory table "${table}".`);
   // All locks are acquired before occupancy is tested or any data is written. The sensitive
   // table lock also serializes sequence repair against append_sensitive_audit on other tenants.
-  for(const [table,trigger] of RESTORE_MIRRORS){
+  for(const [table,trigger] of RESTORE_SUSPENDED_GUARDS){
    // Lock before inspecting the guard, so its state cannot change between validation and DDL.
    await session.query(`LOCK TABLE ${sqlRelation(table)} IN ACCESS EXCLUSIVE MODE`);
    const {rows:[guard]}=await session.query('SELECT tgenabled FROM pg_trigger WHERE tgrelid=$1::regclass AND tgname=$2',[table,trigger]);
-   if(guard?.tgenabled!=='O')persistenceFail(PERSISTENCE_CODES.ISOLATION,`Restore requires the enabled audit mirror ${trigger}.`);
+   if(guard?.tgenabled!=='O')persistenceFail(PERSISTENCE_CODES.ISOLATION,`Restore requires the enabled ${RESTORE_MIRRORS.some(([,name])=>name===trigger)?'audit mirror':'guard'} ${table}.${trigger}.`);
    await session.query(`ALTER TABLE ${sqlRelation(table)} DISABLE TRIGGER ${sqlIdentifier(trigger)}`);
   }
   await session.query('LOCK TABLE wimblo_platform.sensitive_audit IN ACCESS EXCLUSIVE MODE');
  }
  async function finishHistoryRestore(session){
+  // Validate deferred document links and gift allocations before trigger DDL.
+  // A failed check rolls back the data and all guard changes together.
+  await session.query('SET CONSTRAINTS ALL IMMEDIATE');
+  await session.query('SELECT public.wimblo_crm_merge_validate_restore()');
   // ALTER SEQUENCE RESTART is transactional (setval is not). Never move below either
   // existing rows or the allocated sequence value, even when restoring into another DB.
   const {rows:[sequence]}=await session.query(`SELECT GREATEST(
@@ -155,8 +198,11 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
    (SELECT last_value FROM wimblo_platform.sensitive_audit_audit_id_seq))+1 AS next_id`);
   if(!/^[1-9][0-9]*$/.test(String(sequence.next_id)))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'Invalid restored audit sequence.');
   await session.query(`ALTER SEQUENCE wimblo_platform.sensitive_audit_audit_id_seq RESTART WITH ${sequence.next_id}`);
-  for(const [table,trigger] of RESTORE_MIRRORS)
+  for(const [table,trigger] of RESTORE_SUSPENDED_GUARDS){
    await session.query(`ALTER TABLE ${sqlRelation(table)} ENABLE TRIGGER ${sqlIdentifier(trigger)}`);
+   const {rows:[guard]}=await session.query('SELECT tgenabled FROM pg_trigger WHERE tgrelid=$1::regclass AND tgname=$2',[table,trigger]);
+   if(guard?.tgenabled!=='O')persistenceFail(PERSISTENCE_CODES.ISOLATION,`Restore did not re-enable ${table}.${trigger}.`);
+  }
  }
 
  if(ensureTenant&&!(await pool.withTenantSession(tenant_id,session=>session.query('SELECT 1 FROM tenants WHERE tenant_id=$1',[tenant_id]))).rowCount){
@@ -346,7 +392,10 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
    return pool.withTransaction(tenant_id,session=>active.run(session,fn));
   },
 
-  snapshotDigest:()=>read(async session=>{
+  // The archive and verification digest must describe the same committed revision.
+  withBackupSnapshot:fn=>pool.withTransaction(tenant_id,session=>active.run(session,fn),{readOnlySnapshot:true}),
+
+  snapshotDigest:({forRecovery=false}={})=>read(async session=>{
    const {rows}=await session.query('SELECT collection,data,checksum FROM records WHERE tenant_id=$1 ORDER BY collection COLLATE "C", seq',[tenant_id]);
    const collections={};let totalRecords=0;
    for(const row of rows){
@@ -366,7 +415,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
    const userRows=await session.query('SELECT * FROM users WHERE tenant_id=$1 ORDER BY user_id COLLATE "C"',[tenant_id]);
    const auditRows=await session.query('SELECT * FROM audit_entries WHERE tenant_id=$1 ORDER BY audit_id',[tenant_id]);
    const settingsRows=await session.query('SELECT data FROM settings WHERE tenant_id=$1',[tenant_id]);
-   const tenantData=await readTenantData(session);
+   const tenantData=await readTenantData(session,forRecovery);
    return {
     tenantId:tenant_id,
     schemaVersion,
@@ -391,7 +440,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
    const users=await session.query('SELECT * FROM users WHERE tenant_id=$1 ORDER BY user_id COLLATE "C"',[tenant_id]);
    const audit=await session.query('SELECT * FROM audit_entries WHERE tenant_id=$1 ORDER BY audit_id',[tenant_id]);
    const settings=await session.query('SELECT data FROM settings WHERE tenant_id=$1',[tenant_id]);
-   const tenantData=await readTenantData(session);
+   const tenantData=await readTenantData(session,true);
    return {
     format:'wimblo-persistence-tenant-dump',
     version:1,

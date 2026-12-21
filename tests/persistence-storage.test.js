@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {
- createPrivateObjectStore,createMemoryObjectBackend,createMemoryObjectCatalog,parseObjectKey,
+ createPrivateObjectStore,createMemoryObjectBackend,createMemoryObjectCatalog,createPostgresObjectCatalog,createS3ObjectBackend,parseObjectKey,
  OBJECT_CONTENT_TYPES,OBJECT_MAX_BYTES,ENCRYPTION_ALGORITHM,
  resolveResidency,RESIDENCY_PROFILES,DEFAULT_RESIDENCY_PROFILE,RESIDENCY_AUTHORITY,CUSTODY_MODES,
  createSqliteRepository,createTenantBackup,readBackupManifest,restoreTenantBackup,verifyRestore,publishTenantBackup,
@@ -18,7 +18,7 @@ const document=Buffer.from('%PDF-1.7\nSynthetic private evidence.\n');
 function store(overrides={}){
  return createPrivateObjectStore({
   backend:createMemoryObjectBackend(),
-  catalog:createMemoryObjectCatalog(),
+  catalog:createMemoryObjectCatalog({clock:overrides.clock}),
   residency:resolveResidency({databaseRegion:'us-east-1',storageRegion:'ca-central-1'}),
   encryptionKey:KEY,namespace:'release-a',
   ...overrides
@@ -333,4 +333,116 @@ test('invalid private object references are refused before any catalogue or prov
  for(const ref of refs)for(const operation of ['describe','get','setLegalHold','setRetention','requestDeletion','confirmDeletion'])
   await assert.rejects(()=>s[operation](ref,...(operation==='setRetention'?['2030-01-01']:[])),error=>error.code===PERSISTENCE_CODES.INVALID,`${operation}: ${JSON.stringify(ref)}`);
  assert.equal(lookups,0);assert.equal(reads,0);
+});
+
+test('private object storage refuses a catalogue from a different installation until custody is reconciled',async()=>{
+ const catalog=createMemoryObjectCatalog(),backend=createMemoryObjectBackend();
+ const original=store({catalog,backend});
+ const ref={tenantId:TENANT,objectId:'recovery-object',revision:1};
+ await original.put({...ref,bytes:document,contentType:'application/pdf'});
+ const replacement=store({catalog,backend,namespace:'release-b'});
+ await assert.rejects(()=>replacement.get(ref),error=>error.code===PERSISTENCE_CODES.ISOLATION);
+ await assert.rejects(()=>replacement.requestDeletion(ref),error=>error.code===PERSISTENCE_CODES.ISOLATION);
+ assert.equal((await original.get(ref)).bytes.toString(),document.toString());
+ assert.equal(backend.size(),1);
+});
+
+test('a tenant-bound catalogue refuses foreign references before opening a database session',async()=>{
+ let calls=0;
+ const open=()=>{calls++;throw new Error('unexpected database call');};
+ const catalog=createPostgresObjectCatalog({pool:{withTransaction:open,withTenantSession:open},tenantId:TENANT});
+ const ref={tenantId:OTHER,objectId:'foreign',revision:1};
+ for(const action of ['insert','find','update','list'])
+  await assert.rejects(()=>catalog[action](ref,{state:'deletion_confirming'}),{code:PERSISTENCE_CODES.ISOLATION});
+ assert.equal(calls,0);
+});
+
+test('hold or retention recorded after deletion was requested blocks a stale confirmation before provider removal',async()=>{
+ for(const protection of [{legalHold:true},{retainUntil:'2030-03-01'}]){
+  const clock=()=>new Date('2030-02-28T23:59:59Z'),backend=createMemoryObjectBackend();
+  const catalog=createMemoryObjectCatalog({clock}),update=catalog.update;
+  const s=store({backend,catalog,clock}),ref={tenantId:TENANT,objectId:'protected',revision:1};
+  await s.put({...ref,bytes:document,contentType:'application/pdf'});
+  await s.requestDeletion(ref);
+  catalog.update=async(id,patch)=>{
+   if(patch.state==='deletion_confirming')await update(id,protection);
+   return update(id,patch);
+  };
+  await assert.rejects(()=>s.confirmDeletion(ref),{code:PERSISTENCE_CODES.CONFLICT});
+  assert.equal((await s.describe(ref)).state,'deletion_requested');
+  assert.equal(backend.size(),1);
+  assert.ok((await s.get(ref)).bytes.equals(document));
+ }
+});
+
+test('an ambiguous removal and a failed finalization retain the same claim until one tombstone exists',async()=>{
+ const backend=createMemoryObjectBackend(),catalog=createMemoryObjectCatalog();
+ const remove=backend.remove,update=catalog.update,attempts=[];
+ const s=store({backend,catalog}),ref={tenantId:TENANT,objectId:'retry',revision:1};
+ const object=await s.put({...ref,bytes:document,contentType:'application/pdf'});
+ await s.requestDeletion(ref);
+ backend.remove=async(key,version)=>{
+  attempts.push([key,version,(await catalog.find(ref)).state]);
+  if(attempts.length===1)return false;
+  await remove(key,version);
+  if(attempts.length===2)throw new Error('private provider details');
+  return true;
+ };
+ catalog.update=async(id,patch)=>{
+  if(patch.state==='deleted'&&attempts.length===3)throw new Error('database unavailable');
+  return update(id,patch);
+ };
+ for(let i=0;i<2;i++){
+  await assert.rejects(()=>s.confirmDeletion(ref),error=>error.code===PERSISTENCE_CODES.UNAVAILABLE&&!error.message.includes('private provider details'));
+  assert.equal((await s.describe(ref)).state,'deletion_confirming');
+  await assert.rejects(()=>s.get(ref),/confirmation/);
+  await assert.rejects(()=>s.setLegalHold(ref,true),/confirmation/);
+  await assert.rejects(()=>s.setRetention(ref,'2031-03-01'),/confirmation/);
+  await assert.rejects(()=>update(ref,{providerVersion:'replacement'}),/confirmation/);
+ }
+ await assert.rejects(()=>s.confirmDeletion(ref),/database unavailable/);
+ assert.equal((await s.describe(ref)).state,'deletion_confirming');
+ const result=await s.confirmDeletion(ref);
+ assert.equal(result.state,'deleted');
+ assert.deepEqual(await s.confirmDeletion(ref),result);
+ assert.equal(backend.size(),0);
+ assert.deepEqual(attempts,Array.from({length:4},()=>[object.objectKey,object.providerVersion,'deletion_confirming']));
+});
+
+test('a changed key, tenant, or provider version returned by the claim cannot redirect deletion',async()=>{
+ for(const patch of [{tenantId:OTHER},{objectKey:'outside-prefix'},{providerVersion:'another-version'},{providerVersion:null}]){
+  const backend=createMemoryObjectBackend(),catalog=createMemoryObjectCatalog(),update=catalog.update;
+  const s=store({backend,catalog}),ref={tenantId:TENANT,objectId:'redirect',revision:1};
+  await s.put({...ref,bytes:document,contentType:'application/pdf'});
+  await s.requestDeletion(ref);
+  catalog.update=async(id,changes)=>({...await update(id,changes),...patch});
+  await assert.rejects(()=>s.confirmDeletion(ref),/custody|provider version|identity/);
+  assert.equal(backend.size(),1);
+ }
+});
+
+test('private provider removal always targets an exact version, including on replay',async()=>{
+ let receipt={};
+ const calls=[],backend=createS3ObjectBackend({bucket:'private-store',client:{async send(command){calls.push(command.input);return receipt;}}});
+ const commands={DeleteObjectCommand:class {constructor(input){this.input=input;}}};
+ for(const version of [null,'null',undefined,'','  '])await assert.rejects(()=>backend.remove('doc',version,commands),/provider version/);
+ assert.equal(await backend.remove('doc','exact',commands),true);
+ assert.deepEqual(calls,[{Bucket:'private-store',Key:'doc',VersionId:'exact'}]);
+ for(receipt of [null,undefined,{VersionId:'different'}])
+  assert.equal(await backend.remove('doc','exact',commands),false);
+ const memory=createMemoryObjectBackend();
+ const {version}=await memory.put('doc',document,'application/pdf');
+ await assert.rejects(()=>memory.remove('doc','wrong'),/version/);
+ assert.equal(memory.size(),1);
+ assert.equal(await memory.remove('doc',version),true);
+ assert.equal(await memory.remove('doc',version),true);
+});
+
+test('only an explicit boolean can release a hold and only a confirmed deletion can set deletedAt',async()=>{
+ const catalog=createMemoryObjectCatalog(),s=store({catalog}),ref={tenantId:TENANT,objectId:'held',revision:1};
+ await s.put({...ref,bytes:document,contentType:'application/pdf',legalHold:true});
+ for(const value of [undefined,null,'false',0])await assert.rejects(()=>s.setLegalHold(ref,value),{code:PERSISTENCE_CODES.INVALID});
+ await assert.rejects(()=>s.requestDeletion(ref),/legal hold/);
+ await assert.rejects(()=>catalog.update(ref,{deletedAt:'2030-01-01T00:00:00Z'}),/deletion timestamp/);
+ assert.equal((await s.describe(ref)).deletedAt,null);
 });

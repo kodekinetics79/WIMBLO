@@ -15,6 +15,7 @@ function scriptedPool(responder){
     const text=String(sql).trim();
     calls.push({sql:text,values});
     if(['BEGIN','COMMIT','ROLLBACK'].includes(text))return {rows:[],rowCount:0};
+    if(text.includes('/*sales:writer*/')||text.includes('/*sales:owner*/'))return {rows:[{role:'staff'}],rowCount:1};
     if(text.includes('/*subject:register*/'))return {rows:[{}],rowCount:1};
     const response=responder(text,values,calls);
     if(!response)throw new Error(`Unexpected query: ${text}`);
@@ -31,14 +32,14 @@ function scriptedPool(responder){
   }};
 }
 
-const stage=(stageId,kind,probability)=>({tenant_id:tenantId,stage_id:stageId,pipeline_id:pipelineId,name:kind,kind,position:1,probability,version:1,created_at:now,updated_at:now});
+const stage=(stageId,kind,probability)=>({tenant_id:tenantId,stage_id:stageId,pipeline_id:pipelineId,pipeline_version:1,name:kind,kind,position:1,probability,version:1,created_at:now,updated_at:now});
 const stages=new Map([[openStageId,stage(openStageId,'open',10)],[laterOpenStageId,stage(laterOpenStageId,'open',30)],[wonStageId,stage(wonStageId,'won',100)]]);
 const opportunityRow=(changes={})=>({tenant_id:tenantId,opportunity_id:opportunityId,party_id:partyId,pipeline_id:pipelineId,stage_id:openStageId,lead_id:null,name:'Ada expansion',amount_cents:12500,currency:'USD',probability:55,expected_close_date:'2026-12-31',status:'open',owner_identity_id:null,version:2,created_at:now,updated_at:now,...changes});
 
-function stageFixture(){
+function stageFixture(currency='USD'){
   return scriptedPool((sql,values)=>{
     if(sql.includes('/*pipeline-stage:get*/'))return {rows:[stages.get(values[1])],rowCount:1};
-    if(sql.includes('/*opportunity:lock*/'))return {rows:[{tenant_id:tenantId,opportunity_id:opportunityId,pipeline_id:pipelineId,stage_id:openStageId,status:'open',version:1}],rowCount:1};
+    if(sql.includes('/*opportunity:lock*/'))return {rows:[{currency,owner_version:1,tenant_id:tenantId,opportunity_id:opportunityId,pipeline_id:pipelineId,stage_id:openStageId,status:'open',version:1}],rowCount:1};
     if(sql.includes('/*opportunity:stage*/'))return {rows:[opportunityRow({stage_id:values[2],status:values[3]})],rowCount:1};
     return {rows:[],rowCount:1};
   });
@@ -56,6 +57,18 @@ test('stage change to the opportunity current stage is refused without a write o
   assert.equal(f.calls.at(-1).sql,'ROLLBACK');
 });
 
+test('a stage change rejects unsupported stored currencies before writing the opportunity or its history',async()=>{
+  for(const code of ['JPY','KWD','ZZZ']){
+    const f=stageFixture(code);
+    const repository=createCrmRepository({tenantPool:f.pool,clock});
+    await assert.rejects(repository.changeOpportunityStage({tenantId,opportunityId,stageId:wonStageId,expectedVersion:1,actorIdentityId:actor}),
+      error=>error.code===PERSISTENCE_CODES.INVALID&&/currency/i.test(error.message));
+    assert.match(f.calls.find(call=>call.sql.includes('/*opportunity:lock*/')).sql,/o\.currency[\s\S]*FOR UPDATE OF o,c/);
+    assert.equal(f.calls.some(call=>/UPDATE opportunities|INSERT INTO opportunity_stage_events/.test(call.sql)),false);
+    assert.equal(f.calls.at(-1).sql,'ROLLBACK');
+  }
+});
+
 test('stage change copies the stage probability and history records status and probability',async()=>{
   const f=stageFixture();
   await createCrmRepository({tenantPool:f.pool,clock}).changeOpportunityStage({tenantId,opportunityId,stageId:laterOpenStageId,expectedVersion:1,actorIdentityId:actor});
@@ -70,7 +83,7 @@ test('stage change copies the stage probability and history records status and p
 function convertFixture(lead){
   return scriptedPool((sql,values)=>{
     if(sql.includes('/*pipeline-stage:get*/'))return {rows:[stages.get(openStageId)],rowCount:1};
-    if(sql.includes('/*lead:lock*/'))return {rows:[{tenant_id:tenantId,lead_id:leadId,party_id:partyId,pipeline_id:pipelineId,stage_id:openStageId,status:'new',owner_identity_id:ownerId,version:1,...lead}],rowCount:1};
+    if(sql.includes('/*lead:lock*/'))return {rows:[{owner_version:1,tenant_id:tenantId,lead_id:leadId,party_id:partyId,pipeline_id:pipelineId,stage_id:openStageId,status:'new',owner_identity_id:ownerId,version:1,...lead}],rowCount:1};
     if(sql.includes('/*opportunity:insert*/'))return {rows:[opportunityRow({amount_cents:values[7],currency:values[8],lead_id:leadId,version:1})],rowCount:1};
     if(sql.includes('/*lead:convert*/'))return {rows:[{tenant_id:tenantId,lead_id:leadId,party_id:partyId,pipeline_id:pipelineId,stage_id:openStageId,status:'converted',version:2,...lead}],rowCount:1};
     return {rows:[],rowCount:1};
@@ -86,7 +99,10 @@ test('convertLead gives the opportunity the lead currency and defaults the amoun
   assert.equal(insert.values[8],'EUR');
   assert.equal(result.opportunity.currency,'EUR');
   const event=f.calls.find(call=>call.sql.includes('/*stage-event:insert*/'));
-  assert.deepEqual(JSON.parse(event.values[8]),{leadId,name:'Ada expansion',amountCents:98700,currency:'EUR'});
+  const details=JSON.parse(event.values[8]);
+  assert.deepEqual(Object.keys(details),['leadId','requestSha256']);
+  assert.equal(details.leadId,leadId);
+  assert.match(details.requestSha256,/^[a-f0-9]{64}$/);
   assert.match(f.calls.find(call=>call.sql.includes('/*lead:lock*/')).sql,/expected_value_cents,currency/);
 });
 
@@ -109,7 +125,7 @@ test('owner changes sync the sales row owner without bumping its optimistic vers
   for(const subjectType of ['lead','opportunity']){
     const subjectId=randomUUID();
     const f=scriptedPool(sql=>{
-      if(sql.includes('/*subject:lock*/'))return {rows:[{tenant_id:tenantId,subject_id:subjectId,subject_type:subjectType,owner_identity_id:null,version:1}],rowCount:1};
+      if(sql.includes('/*subject:get*/')||sql.includes('/*subject:lock*/'))return {rows:[{tenant_id:tenantId,subject_id:subjectId,subject_type:subjectType,owner_identity_id:null,version:1}],rowCount:1};
       if(sql.includes('/*membership:active*/'))return {rows:[{active:true}],rowCount:1};
       if(sql.includes('/*subject:owner-update*/'))return {rows:[{tenant_id:tenantId,subject_id:subjectId,subject_type:subjectType,owner_identity_id:ownerId,version:2}],rowCount:1};
       return {rows:[],rowCount:1};

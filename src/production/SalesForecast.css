@@ -1,0 +1,64 @@
+.sales-forecast {
+ margin-block: 1rem;
+ padding: 1rem;
+ border: 1px solid #cedbdd;
+ border-radius: 8px;
+ background: #fff;
+ color: #193638;
+ overflow-wrap: anywhere;
+ font-variant-numeric: tabular-nums;
+}
+.sales-forecast-heading {
+ display: flex;
+ flex-wrap: wrap;
+ align-items: center;
+ justify-content: space-between;
+ gap: .75rem;
+}
+.sales-forecast h2 { font-size: 1.1rem; }
+.sales-forecast p { margin: .35rem 0; color: #41595d; font-size: .9rem; }
+.sales-forecast label { display: grid; gap: .25rem; max-width: 100%; font-size: .85rem; }
+.sales-forecast select {
+ min-width: 0;
+ width: 100%;
+ min-height: 44px;
+ border: 1px solid #637e82;
+ border-radius: 6px;
+ padding: .45rem;
+ background: #fff;
+ color: #173d40;
+ font-size: 1rem;
+}
+.sales-forecast dl {
+ display: grid;
+ grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr));
+ gap: .7rem;
+ margin: .75rem 0 0;
+ padding-top: .75rem;
+ border-top: 1px solid #d7e1e2;
+}
+.sales-forecast dt { color: #41595d; font-size: .85rem; }
+.sales-forecast dd { margin: .2rem 0 0; font-size: 1.05rem; font-weight: 600; }
+.sales-forecast [data-forecast-total="weighted"],
+.sales-forecast [data-stage-total="weighted"] { color: #14595b; }
+.sales-forecast-stages { margin-top: .75rem; border-top: 1px solid #d7e1e2; }
+.sales-forecast-stages summary {
+ min-height: 44px;
+ padding-block: .75rem;
+ color: #14595b;
+ cursor: pointer;
+ font-weight: 600;
+}
+.sales-forecast-stages summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.sales-forecast-stages [data-forecast-stage] {
+ margin-top: .75rem;
+ padding-top: .75rem;
+ border-top: 1px solid #d7e1e2;
+}
+.sales-forecast-stages dl { margin-top: .5rem; padding-top: 0; border: 0; }
+.sales-forecast-stages dd { font-size: 1rem; }
+@media (max-width: 700px) {
+ .sales-forecast-stages dl { grid-template-columns: minmax(0,1fr); gap: .4rem; }
+ .sales-forecast-stages dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem; }
+ .sales-forecast-stages dd { margin: 0; }
+}

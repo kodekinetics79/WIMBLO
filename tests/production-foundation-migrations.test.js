@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -25,14 +26,35 @@ const ORIGINAL_CHECKSUMS=Object.freeze([
 const recorded=list=>list.map(({version,name,checksum})=>({version,name,checksum}));
 
 test('production foundation appends contiguous migrations without rewriting versions 1 through 5',()=>{
-  assert.equal(SCHEMA_VERSION,30);
-  assert.deepEqual(MIGRATIONS.map(entry=>entry.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30]);
+  assert.equal(SCHEMA_VERSION,73);
+  assert.deepEqual(MIGRATIONS.map(entry=>entry.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73]);
   assert.deepEqual(MIGRATIONS.slice(0,5).map(entry=>entry.checksum),ORIGINAL_CHECKSUMS);
 
   const plan=planMigrations(recorded(MIGRATIONS.slice(0,5)));
   assert.equal(plan.currentVersion,5);
-  assert.equal(plan.targetVersion,30);
-  assert.deepEqual(plan.pending.map(entry=>entry.version),[6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30]);
+  assert.equal(plan.targetVersion,73);
+  assert.deepEqual(plan.pending.map(entry=>entry.version),[6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73]);
+});
+
+test('migration 34 keeps all earlier versions and grants team access only to the control role',()=>{
+ const previous=recorded(MIGRATIONS.slice(0,33));
+ assert.equal(createHash('sha256').update(JSON.stringify(previous)).digest('hex'),'bdbfb480821286821d56293dccddb599b5eb015078b7d85f81fd2955c1410e44');
+ assert.deepEqual(planMigrations(previous,MIGRATIONS.slice(0,34)).pending.map(({version,name})=>[version,name]),[[34,'core-teams-and-permission-profiles']]);
+ const tenant=applicationRoleGrants('tenant_runtime'),control=controlPlaneRoleGrants('control_runtime');
+ assert.ok(control.includes('GRANT SELECT, INSERT, UPDATE ON wimblo_platform.core_teams TO control_runtime'));
+ assert.ok(control.includes('GRANT SELECT, INSERT, DELETE ON wimblo_platform.core_team_members TO control_runtime'));
+ assert.ok(tenant.includes('GRANT EXECUTE ON FUNCTION public.wimblo_crm_manager_granted(uuid,integer,text) TO tenant_runtime'));
+ for(const table of ['wimblo_platform.core_teams','wimblo_platform.core_team_members']){
+  assert.ok(CONTROL_PLANE_TABLES.includes(table));
+  assert.ok(!tenant.some(sql=>sql.startsWith('GRANT ')&&sql.includes(table)));
+ }
+});
+
+test('reusable roles grant only select, insert and update to control',()=>{
+ const tenant=applicationRoleGrants('tenant_runtime'),control=controlPlaneRoleGrants('control_runtime');
+ assert.ok(CONTROL_PLANE_TABLES.includes('wimblo_platform.core_roles'));
+ assert.deepEqual(control.filter(sql=>sql.startsWith('GRANT ')&&sql.includes('wimblo_platform.core_roles')),['GRANT SELECT, INSERT, UPDATE ON wimblo_platform.core_roles TO control_runtime']);
+ assert.ok(!tenant.some(sql=>sql.startsWith('GRANT ')&&sql.includes('wimblo_platform.core_roles')));
 });
 
 test('a failed production-foundation migration rolls back without recording its ledger row',async()=>{
@@ -136,10 +158,10 @@ test('control startup assertion proves every runtime sequence and function privi
   calls.push(sql);
   if(sql.includes('FROM pg_roles'))return {rows:[{name:'wimblo_control',rolsuper:false,rolbypassrls:false}]};
   if(sql.includes('has_schema_privilege'))return {rows:[{usable:true}]};
-  if(sql.includes('information_schema.tables')&&sql.includes("table_schema = 'wimblo_platform'")){return {rows:CONTROL_PLANE_TABLES.map(table=>({table_name:table,can_select:true,can_insert:true,can_update:true,can_delete:true}))};}
+  if(sql.includes('information_schema.tables')&&sql.includes("table_schema = 'wimblo_platform'")){return {rows:CONTROL_PLANE_TABLES.map(table=>({table_name:table,can_select:true,can_insert:true,can_update:table!=='wimblo_platform.core_team_members',can_delete:!['wimblo_platform.core_teams','wimblo_platform.core_roles'].includes(table),administrative:false}))};}
   if(sql.includes('information_schema.tables'))return {rows:[]};
   if(sql.includes('has_sequence_privilege'))return {rows:[{usable:true}]};
-  if(sql.includes('has_function_privilege'))return {rows:[{signature:'wimblo_platform.tenant_state(uuid)',executable:true},{signature:'wimblo_platform.runnable_tenant_ids()',executable:true},{signature:'wimblo_platform.dead_letter_count()',executable:true}]};
+  if(sql.includes('has_function_privilege'))return {rows:[{signature:'wimblo_platform.tenant_state(uuid)',executable:true},{signature:'wimblo_platform.runnable_tenant_ids()',executable:true},{signature:'wimblo_platform.dead_letter_count()',executable:true},{signature:'wimblo_platform.lock_first_owner_workspace(uuid)',executable:true}]};
   throw new Error(`unexpected assertion query: ${sql} ${values.length}`);
  }};
  await assertControlPlaneRole(session);

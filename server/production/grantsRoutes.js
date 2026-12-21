@@ -47,7 +47,7 @@ const milestoneCreateSchema=z.object({expectedGrantVersion:version,name:text(250
 const milestoneUpdateSchema=z.object({expectedVersion:version,expectedGrantVersion:version,name:text(250).optional(),kind:kind.optional(),dueDate:date.optional(),ownerIdentityId:uuid.optional(),reminderDaysBefore:reminderDays}).strict();
 const milestoneCompleteSchema=z.object({expectedVersion:version,expectedGrantVersion:version,completedOn:date,documentId:uuid,reference:text(2000),confirmed:z.literal(true)}).strict();
 const reasonSchema=z.object({expectedVersion:version,reason}).strict();
-const giftLinkSchema=z.object({giftId:uuid}).strict();
+const giftLinkSchema=z.object({giftId:uuid,expectedGiftVersion:version,expectedGrantVersion:version}).strict();
 
 const number=z.string().regex(/^\d{1,9}$/).transform(Number);
 const limit=number.pipe(z.number().int().min(1).max(100)).optional();

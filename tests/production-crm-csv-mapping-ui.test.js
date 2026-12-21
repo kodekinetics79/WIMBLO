@@ -25,10 +25,10 @@ const field=(h,name)=>find(h.render(),node=>node.props?.name===name);
 const upload=(h,text=csv,name='real-upload.csv')=>find(h.render(),node=>node.type==='input'&&node.props.type==='file').props.onChange({target:{files:[{name,size:new TextEncoder().encode(text).length,text:async()=>text}]}});
 function choose(h,mapping=selected){for(const [target,value] of Object.entries(mapping)){const selector=field(h,`importMapping-${target}`);assert.ok(selector,`missing selector for ${target}`);selector.props.onChange({target:{value}});}}
 const parsedPath=path=>new URL('https://example.test'+path);
-const preview={batchId:'batch',version:1,sourceSha256:'a'.repeat(64),mappingSha256:'b'.repeat(64),invalidCount:0,insertedCount:1,updatedCount:0,unchangedCount:0};
+const preview={batchId:'11111111-1111-4111-8111-111111111111',status:'previewed',rowCount:1,validCount:1,version:1,sourceSha256:'a'.repeat(64),mappingSha256:'b'.repeat(64),invalidCount:0,insertedCount:1,updatedCount:0,unchangedCount:0};
 
 test('actual uploaded headers drive four selectors and exact CSV plus mapping reach preview and commit',async()=>{
- const calls=[],client={request:async(path,options)=>{calls.push({path,...options});if(path.startsWith('/crm/dashboard'))return {dashboard:{total:1}};return {batch:path.includes('/commit')?{...preview,status:'committed'}:preview};}};
+ const calls=[],client={request:async(path,options)=>{calls.push({path,...options});if(path.startsWith('/crm/dashboard'))return {dashboard:{total:1}};return {batch:path.includes('/commit')?{...preview,status:'committed',version:2}:preview};}};
  const h=harness(client);await upload(h);assert.equal(button(h,'Preview file').props.disabled,true);
  choose(h);const select=field(h,'importMapping-firstName');assert.deepEqual(React.Children.toArray(select.props.children).filter(child=>child.props.value).map(child=>child.props.value),['ID','Full name','Given','Family','Alternate']);
  await button(h,'Preview file').props.onClick();assert.equal(button(h,'Commit import').props.disabled,false);await button(h,'Commit import').props.onClick();

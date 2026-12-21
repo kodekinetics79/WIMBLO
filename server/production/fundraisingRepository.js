@@ -358,7 +358,8 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       const [gift]=await hydrate(session,tenant,[row]);
       const {rows:events}=await session.query(
         `/*fr-gift:events*/ SELECT event_id,target_type,target_id,action,actor_identity_id,details,at FROM fundraising_events
-         WHERE tenant_id=$1 AND ((target_type='gift' AND target_id=$2::uuid)
+         WHERE tenant_id=$1 AND action NOT IN ('gift.recognition_granted','gift.recognition_withdrawn')
+           AND ((target_type='gift' AND target_id=$2::uuid)
            OR (target_type='receipt' AND target_id IN (SELECT receipt_id FROM fundraising_receipts WHERE tenant_id=$1 AND gift_id=$2::uuid)))
          ORDER BY at,event_id`,[tenant,id]);
       const {rows:receipts}=await session.query(
@@ -407,7 +408,8 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
         if(next.baseCurrency!==existing.baseCurrency){
           const {rows:[usage]}=await session.query(
             `/*fr-settings:usage*/ SELECT (EXISTS(SELECT 1 FROM fundraising_gifts WHERE tenant_id=$1) OR EXISTS(SELECT 1 FROM fundraising_campaigns WHERE tenant_id=$1)
-               OR EXISTS(SELECT 1 FROM fundraising_pledges WHERE tenant_id=$1)) AS used`,[tenant]);
+               OR EXISTS(SELECT 1 FROM fundraising_pledges WHERE tenant_id=$1)
+               OR EXISTS(SELECT 1 FROM event_sponsorships WHERE tenant_id=$1)) AS used`,[tenant]);
           if(usage?.used)conflict('The tenant currency cannot change once fundraising records exist.');
         }
         const {rows:[row]}=await session.query(

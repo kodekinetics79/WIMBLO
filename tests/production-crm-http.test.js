@@ -55,8 +55,15 @@ test('staff can create person and organization parties, then read their tenant-s
     listParties:async input=>{calls.push(['listParties',input]);return [party];}
   };
   const app=buildApp(service);
-  const person=await request(app,'/api/crm/people',{method:'POST',body:{partyId:party.partyId,displayName:'Ada Lovelace',status:'inactive',firstName:'Ada',lastName:'Lovelace'}});
-  const organization=await request(app,'/api/crm/organizations',{method:'POST',body:{displayName:'Wimblo Test Systems',status:'merged',legalName:'Wimblo Test Systems LLC'}});
+  const personBody={partyId:party.partyId,displayName:'Ada Lovelace',status:'inactive',firstName:'Ada',lastName:'Lovelace'};
+  const organizationBody={displayName:'Wimblo Test Systems',status:'active',legalName:'Wimblo Test Systems LLC'};
+  for(const [path,body] of [['/api/crm/people',personBody],['/api/crm/organizations',organizationBody]]){
+    const rejected=await request(app,path,{method:'POST',body:{...body,status:'merged'}});
+    assert.equal(rejected.status,400);
+  }
+  assert.equal(calls.length,0,'Generic creation cannot manufacture a merge');
+  const person=await request(app,'/api/crm/people',{method:'POST',body:personBody});
+  const organization=await request(app,'/api/crm/organizations',{method:'POST',body:organizationBody});
   const list=await request(app,'/api/crm/parties?type=person');
   const detail=await request(app,`/api/crm/parties/${party.partyId}`);
   assert.equal(person.status,201);
@@ -66,7 +73,7 @@ test('staff can create person and organization parties, then read their tenant-s
   assert.equal(calls[0][1].tenantId,tenantId);
   assert.equal(calls[0][1].actorRole,'staff');
   assert.equal(calls[0][1].status,'inactive');
-  assert.equal(calls[1][1].status,'merged');
+  assert.equal(calls[1][1].status,'active');
 });
 
 test('party update preserves expectedVersion and contact identity comes only from the path',async()=>{

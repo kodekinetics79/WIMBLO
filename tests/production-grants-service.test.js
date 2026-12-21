@@ -5,6 +5,7 @@ import {PERSISTENCE_CODES,PersistenceError} from '../server/persistence/contract
 import {createGrantsService} from '../server/production/grantsService.js';
 
 const tenantId=randomUUID(),identityId=randomUUID(),grantId=randomUUID(),funderId=randomUUID(),giftId=randomUUID(),milestoneId=randomUUID(),documentId=randomUUID(),linkId=randomUUID();
+const selected={grantId,giftId,expectedGrantVersion:3,expectedGiftVersion:1};
 const NOW=new Date('2026-06-15T12:00:00Z');
 const ctx=role=>({tenantId,actorRole:role,actorIdentityId:identityId});
 const codeOf=promise=>promise.then(()=>null,error=>error.code);
@@ -17,15 +18,15 @@ const modulesFor=(states={})=>{
     return {allowed,state,code,action};
   }};
 };
-const grantRow=(over={})=>({grantId,funderPartyId:funderId,currency:'USD',stage:'awarded',requestedCents:500000,awardedCents:300000,...over});
+const grantRow=(over={})=>({grantId,version:3,funderPartyId:funderId,currency:'USD',stage:'awarded',requestedCents:500000,awardedCents:300000,...over});
 const giftRow=(over={})=>({giftId,partyId:funderId,amountCents:100000,currency:'USD',giftType:'grant',status:'posted',giftDate:'2026-05-01',version:1,...over});
 const linkRow=(over={})=>({linkId,grantId,giftId,amountCentsAtLink:100000,currency:'USD',giftDateAtLink:'2026-05-01',...over});
 
 // A recording fake of the grants repository: every method logs its arguments and returns a canned value.
 function fakeRepository(canned={}){
   const calls=[];
-  const names=['listGrants','getGrantDetail','createGrant','updateGrant','transitionStage','amendAward','createDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','createGiftLink','unlinkGift','listActiveGiftLinks','giftHasActiveGrantLink'];
-  const defaults={getGrantDetail:{grant:grantRow(),milestones:[],documents:[],giftLinks:[],events:[],eventsTruncated:false},listActiveGiftLinks:[],giftHasActiveGrantLink:false,listGrants:{grants:[],nextCursor:null},listMilestones:{milestones:[],nextCursor:null},getMilestone:{milestone:{milestoneId},events:[]}};
+  const names=['listGrants','getGrantDetail','getReconciliationState','createGrant','updateGrant','transitionStage','amendAward','createDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','createGiftLink','unlinkGift','listActiveGiftLinks','giftHasActiveGrantLink'];
+  const defaults={getReconciliationState:{version:3,linkIds:[]},getGrantDetail:{grant:grantRow(),milestones:[],documents:[],giftLinks:[],events:[],eventsTruncated:false},listActiveGiftLinks:[],giftHasActiveGrantLink:false,listGrants:{grants:[],nextCursor:null},listMilestones:{milestones:[],nextCursor:null},getMilestone:{milestone:{milestoneId},events:[]}};
   const repository=Object.fromEntries(names.map(name=>[name,async(...args)=>{calls.push([name,...args]);const value=name in canned?canned[name]:defaults[name]??{ok:name};return typeof value==='function'?value(...args):value;}]));
   return {calls,repository};
 }
@@ -55,7 +56,7 @@ const CALLS={
   listGrants:[['viewer'],{}],getGrant:[['viewer'],{grantId}],listMilestones:[['viewer'],{}],getMilestone:[['viewer'],{milestoneId}],getReconciliation:[['viewer'],{grantId}],getSummary:[['viewer'],{}],
   createGrant:[['staff'],{funderPartyId:funderId}],updateGrant:[['staff'],{grantId,expectedVersion:1}],changeStage:[['staff'],{grantId,expectedVersion:1,toStage:'preparing'}],
   amendAward:[['staff'],{grantId,expectedVersion:1,awardedCents:1,reason:'x'}],addDocument:[['staff'],{grantId,visibility:'staff'}],createMilestone:[['staff'],{grantId}],
-  updateMilestone:[['staff'],{milestoneId}],completeMilestone:[['staff'],{milestoneId,confirmed:true}],reopenMilestone:[['staff'],{milestoneId}],linkGift:[['staff'],{grantId,giftId}],unlinkGift:[['staff'],{linkId}],
+  updateMilestone:[['staff'],{milestoneId}],completeMilestone:[['staff'],{milestoneId,confirmed:true}],reopenMilestone:[['staff'],{milestoneId}],linkGift:[['staff'],selected],unlinkGift:[['staff'],{linkId}],
   reopenGrant:[['admin'],{grantId,expectedVersion:1,toStage:'submitted',reason:'x'}],archiveDocument:[['admin'],{documentId,expectedVersion:1,reason:'x'}]
 };
 const ROLES=['owner','admin','staff','viewer'];
@@ -189,11 +190,34 @@ test('the summary is delegated with the caller role and the as-of day, default t
 
 test('linking a gift reads it through the gift reader with the session role and snapshots it for the repository',async()=>{
   const {service,calls,gifts}=build();
-  const result=await service.linkGift({...ctx('staff'),grantId,giftId});
+  const result=await service.linkGift({...ctx('staff'),...selected});
   assert.deepEqual(gifts.calls,[{tenantId,actorRole:'staff',actorIdentityId:identityId,giftId}]);
   const create=calls.find(([name])=>name==='createGiftLink');
-  assert.deepEqual(create[1],{...ctx('staff'),grantId,gift:{giftId,partyId:funderId,amountCents:100000,currency:'USD',giftType:'grant',status:'posted',giftDate:'2026-05-01'}});
+  assert.deepEqual(create[1],{...ctx('staff'),grantId,expectedGrantVersion:3,gift:{giftId,partyId:funderId,amountCents:100000,currency:'USD',giftType:'grant',status:'posted',giftDate:'2026-05-01'}});
   assert.deepEqual(result,{ok:'createGiftLink'});
+});
+
+test('linking refuses missing or malformed versions before reading either record',async()=>{
+  for(const field of ['expectedGiftVersion','expectedGrantVersion']){
+    for(const bad of [undefined,null,-1,0,1.5,'3',Number.MAX_SAFE_INTEGER+1]){
+      const {service,calls,gifts}=build();
+      assert.equal(await codeOf(service.linkGift({...ctx('staff'),...selected,[field]:bad})),PERSISTENCE_CODES.INVALID);
+      assert.deepEqual(calls,[]);assert.deepEqual(gifts.calls,[]);
+    }
+  }
+});
+
+test('linking refuses changed gift and grant selections before checking totals or writing',async()=>{
+  for(const [grant,gift,expectedReads] of [
+    [grantRow({version:4}),giftRow(),0],[grantRow({grantId:randomUUID()}),giftRow(),0],
+    [grantRow(),giftRow({version:2}),1],[grantRow(),giftRow({giftId:randomUUID()}),1]
+  ]){
+    let reads=0;
+    const {service,calls}=build({canned:{getGrantDetail:{grant}},giftReader:{getGift:async()=>{reads++;return gift;}}});
+    await assert.rejects(service.linkGift({...ctx('staff'),...selected}),error=>error.code===PERSISTENCE_CODES.CONFLICT&&error.status===409);
+    assert.equal(reads,expectedReads);
+    assert.deepEqual(calls.map(([name])=>name),['getGrantDetail']);
+  }
 });
 
 test('each gift rule refuses before the repository is asked to link',async()=>{
@@ -206,38 +230,38 @@ test('each gift rule refuses before the repository is asked to link',async()=>{
   ];
   for(const [label,gift,expected] of cases){
     const {service,calls}=build({giftReader:{getGift:async()=>gift}});
-    assert.equal(await codeOf(service.linkGift({...ctx('staff'),grantId,giftId})),expected,label);
+    assert.equal(await codeOf(service.linkGift({...ctx('staff'),...selected})),expected,label);
     assert.equal(calls.some(([name])=>name==='createGiftLink'),false,label);
   }
   const today=build({giftReader:{getGift:async()=>giftRow({giftDate:'2026-06-15'})}});
-  assert.equal(await codeOf(today.service.linkGift({...ctx('staff'),grantId,giftId})),null);
+  assert.equal(await codeOf(today.service.linkGift({...ctx('staff'),...selected})),null);
 });
 
 test('only awarded or closed grants accept links; the stage is checked before the gift is read',async()=>{
   for(const stage of ['prospect','preparing','submitted','declined']){
     const {service,gifts}=build({canned:{getGrantDetail:{grant:grantRow({stage})}}});
-    assert.equal(await codeOf(service.linkGift({...ctx('staff'),grantId,giftId})),PERSISTENCE_CODES.CONFLICT,stage);
+    assert.equal(await codeOf(service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.CONFLICT,stage);
     assert.equal(gifts.calls.length,0,stage);
   }
   for(const stage of ['awarded','closed']){
     const {service}=build({canned:{getGrantDetail:{grant:grantRow({stage})}}});
-    assert.equal(await codeOf(service.linkGift({...ctx('staff'),grantId,giftId})),null,stage);
+    assert.equal(await codeOf(service.linkGift({...ctx('staff'),...selected})),null,stage);
   }
 });
 
 test('without a gift reader linking is forbidden; fundraising errors surface unchanged',async()=>{
   const none=build({giftReader:null});
-  assert.equal(await codeOf(none.service.linkGift({...ctx('staff'),grantId,giftId})),PERSISTENCE_CODES.ISOLATION);
+  assert.equal(await codeOf(none.service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.ISOLATION);
   const denied=build({giftReader:{getGift:async()=>{throw new PersistenceError(PERSISTENCE_CODES.ISOLATION,'Capability is unavailable for this action.');}}});
-  assert.equal(await codeOf(denied.service.linkGift({...ctx('staff'),grantId,giftId})),PERSISTENCE_CODES.ISOLATION);
+  assert.equal(await codeOf(denied.service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.ISOLATION);
   const gone=build({giftReader:{getGift:async()=>{throw new PersistenceError(PERSISTENCE_CODES.NOT_FOUND,'Gift was not found.');}}});
-  assert.equal(await codeOf(gone.service.linkGift({...ctx('staff'),grantId,giftId})),PERSISTENCE_CODES.NOT_FOUND);
+  assert.equal(await codeOf(gone.service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.NOT_FOUND);
   assert.equal(await codeOf(build().service.linkGift({...ctx('staff'),grantId:randomUUID(),giftId:'nope'})),PERSISTENCE_CODES.INVALID);
 });
 
 test('a missing grant is NOT_FOUND before any cross-pack read',async()=>{
   const {service,gifts}=build({canned:{getGrantDetail:null}});
-  assert.equal(await codeOf(service.linkGift({...ctx('staff'),grantId,giftId})),PERSISTENCE_CODES.NOT_FOUND);
+  assert.equal(await codeOf(service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.NOT_FOUND);
   assert.equal(gifts.calls.length,0);
 });
 
@@ -246,7 +270,7 @@ test('a missing grant is NOT_FOUND before any cross-pack read',async()=>{
 const link=(n,over={})=>linkRow({linkId:randomUUID(),giftId:`00000000-0000-4000-8000-00000000000${n}`,...over});
 function reconcile({grant=grantRow(),links=[],gifts={},states,asOf}={}){
   const reader={calls:[],getGift:async input=>{reader.calls.push(input);const value=gifts[input.giftId];if(value instanceof Error)throw value;if(value===undefined)throw new PersistenceError(PERSISTENCE_CODES.NOT_FOUND,'Gift was not found.');return value;}};
-  const built=build({giftReader:reader,states,canned:{getGrantDetail:{grant},listActiveGiftLinks:links}});
+  const built=build({giftReader:reader,states,canned:{getGrantDetail:{grant},listActiveGiftLinks:links,getReconciliationState:{version:grant.version,linkIds:links.map(item=>item.linkId).reverse()}}});
   return {...built,reader,run:()=>built.service.getReconciliation({...ctx('viewer'),grantId,asOf})};
 }
 
@@ -257,6 +281,30 @@ test('reconciliation: requested, awarded, linked, received and balance from live
   assert.deepEqual(result,{available:true,asOf:'2026-06-15',currency:'USD',requestedCents:500000,awardedCents:300000,awardUnknown:false,linkedCents:175000,receivedCents:175000,balanceCents:125000,drift:[]});
   assert.equal(reader.calls.length,3);
   assert.ok(reader.calls.every(call=>call.tenantId===tenantId&&call.actorRole==='viewer'&&call.actorIdentityId===identityId));
+});
+
+test('reconciliation refuses a mixed snapshot when the grant or active links change during the gift read',async()=>{
+  const original=link(1);
+  for(const [change,finalState] of [
+    ['unlink and pledge',{version:3,linkIds:[]}],
+    ['unlink and correct',{version:3,linkIds:[]}],
+    ['relink same gift',{version:3,linkIds:[randomUUID()]}],
+    ['add link',{version:3,linkIds:[original.linkId,randomUUID()]}],
+    ['change award',{version:4,linkIds:[original.linkId]}],
+    ['missing grant',null]
+  ]){
+    let read=false;
+    const {service}=build({canned:{
+      listActiveGiftLinks:[original],
+      getReconciliationState:()=>{assert.ok(read,'the guard must run after the fundraising read');return finalState;}
+    },giftReader:{getGift:async()=>{
+      read=true;
+      return giftRow({giftId:original.giftId,pledgeId:change==='unlink and pledge'?randomUUID():null,
+        amountCents:change==='unlink and correct'?50000:original.amountCentsAtLink});
+    }}});
+    await assert.rejects(service.getReconciliation({...ctx('viewer'),grantId}),
+      error=>error.status===409&&error.code===PERSISTENCE_CODES.CONFLICT&&/reload/i.test(error.message),change);
+  }
 });
 
 test('reconciliation counts a gift only when dated on or before as-of',async()=>{
@@ -339,7 +387,8 @@ test('reconciliation validates the as-of date and refuses unsafe link amounts',a
 test('reconciliation asks for grant detail without admin-only rows and never mutates anything',async()=>{
   const {run,calls}=reconcile();
   await run();
-  assert.deepEqual(calls.map(([name])=>name).sort(),['getGrantDetail','listActiveGiftLinks']);
+  assert.deepEqual(calls.map(([name])=>name),['getGrantDetail','listActiveGiftLinks','getReconciliationState']);
+  assert.deepEqual(calls.at(-1),['getReconciliationState',tenantId,grantId]);
   assert.deepEqual(calls.find(([name])=>name==='getGrantDetail').slice(1),[tenantId,grantId,{includeAdmin:false}]);
 });
 
@@ -360,6 +409,6 @@ test('giftReaderFor adapts the fundraising service: it unwraps the gift and is n
 
 test('the same gift cannot be linked to two grant awards',async()=>{
  const f=build({canned:{getGrantDetail:{grant:grantRow()},listActiveGiftLinks:[],giftHasActiveGrantLink:true}});
- assert.equal(await codeOf(f.service.linkGift({...ctx('staff'),grantId,giftId})),PERSISTENCE_CODES.CONFLICT);
+ assert.equal(await codeOf(f.service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.CONFLICT);
  assert.equal(f.calls.some(([name])=>name==='createGiftLink'),false);
 });

@@ -58,7 +58,7 @@ function indexesOf(list){
 const functionBody=name=>statements().find(sql=>sql.startsWith(`CREATE FUNCTION ${name}(`));
 
 test('migration 24 is appended after 23, history 1-23 is checksum-pinned except migration 20, and SCHEMA_VERSION follows',()=>{
- assert.ok(SCHEMA_VERSION>=VERSION);
+ assert.equal(SCHEMA_VERSION,73);
  assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:SCHEMA_VERSION},(_,index)=>index+1));
  assert.equal(MIGRATIONS.find(entry=>entry.version===VERSION).name,NAME);
  assert.equal(MIGRATIONS.filter(entry=>entry.name===NAME).length,1);
@@ -67,8 +67,8 @@ test('migration 24 is appended after 23, history 1-23 is checksum-pinned except 
  const history=MIGRATIONS.filter(entry=>entry.version<=23&&entry.version!==20).map(entry=>entry.checksum);
  assert.equal(history.length,22);
  assert.equal(createHash('sha256').update(history.join('\n')).digest('hex'),'c6e888e68888f689f95b7fe629cc7c36eea8b3b7b2a457194f12301d6d8ef112');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,23))).pending.map(entry=>entry.version),[VERSION,25,26,27,28,29,30],'a v23 database upgrades by applying this migration and later forward migrations');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[22,23,VERSION,25,26,27,28,29,30]);
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,23))).pending.map(entry=>entry.version),[VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73],'a v23 database upgrades by applying this migration and later forward migrations');
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[22,23,VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73]);
 });
 
 test('exactly two tables are created with the contracted column names, tenant_id first, referencing tenants',()=>{
@@ -258,21 +258,23 @@ test('the migration is expand-only: it creates tables, indexes, functions and tr
  for(const statement of sql.filter(item=>/^CREATE TRIGGER/.test(item)))assert.match(statement,/ON fundraising_annual_receipts?(_gifts)? /,statement);
 });
 
-test('applying it runs after a bounded lock wait in one transaction, requires a bypassing owner, and records one ledger row',async()=>{
- const log=[];
- const session={async query(text){
+test('upgrading from version 23 requires a bypassing owner, bounds the lock wait, and records each migration in order',async()=>{
+ const log=[],ledgerVersions=[];
+ const session={async query(text,params){
   const sql=text.trim();log.push(sql);
+  if(sql.startsWith(`INSERT INTO ${MIGRATION_LEDGER_TABLE}`))ledgerVersions.push(params[0]);
   if(sql.includes('FROM pg_roles'))return {rows:[{name:'owner',rolsuper:false,rolbypassrls:true}]};
   if(sql.startsWith('SELECT version'))return {rows:recorded(MIGRATIONS.slice(0,23))};
   return {rows:[],rowCount:0};
  }};
  const result=await applyMigrations(session);
- assert.deepEqual(result.applied.map(entry=>entry.version),[VERSION,25,26,27,28,29,30]);
+ const expected=[VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73];
+ assert.deepEqual(result.applied.map(entry=>entry.version),expected);
  const begin=log.indexOf('BEGIN');
  assert.equal(log[begin+1],"SET LOCAL lock_timeout = '3s'");
  assert.deepEqual(log.slice(begin+2,begin+2+migration().statements.length),migration().statements);
  assert.ok(log.some(sql=>sql.includes('FROM pg_roles')));
- assert.equal(log.filter(sql=>sql.startsWith(`INSERT INTO ${MIGRATION_LEDGER_TABLE}`)).length,7);
+ assert.deepEqual(ledgerVersions,expected);
  assert.equal(log.at(-1),'COMMIT');
 });
 

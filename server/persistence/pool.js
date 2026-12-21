@@ -53,6 +53,8 @@ export function classifyError(error){
  if(typeof code==='string'&&Object.values(PERSISTENCE_CODES).includes(code))return new PersistenceError(code,error.message,{...error.detail,pgCode:pgCode??error.detail?.pgCode});
  if(TIMEOUT_CODES.has(pgCode)||/query read timeout/i.test(error?.message||''))return new PersistenceError(PERSISTENCE_CODES.TIMEOUT,`Database statement exceeded its timeout and was cancelled: ${error.message}`,{pgCode});
  if(pgCode==='42501'||/wimblo\.tenant_id/.test(error?.message||''))return new PersistenceError(PERSISTENCE_CODES.ISOLATION,`Tenant scope was missing or refused: ${error.message}`,{pgCode});
+ if(pgCode==='23514'&&['grant_gift_pledge_exclusive','grant_gift_snapshot_current','event_sponsorship_gift_exclusive','event_sponsorship_ineligible','volunteer_scheduling_conflict','volunteer_hours_conflict','marketing_consent_conflict','marketing_definition_conflict','marketing_campaign_conflict','marketing_run_conflict','membership_term_conflict','service_case_conflict','payment_intent_conflict','intelligence_policy_conflict'].includes(error.constraint??error.cause?.constraint))
+  return new PersistenceError(PERSISTENCE_CODES.CONFLICT,error.message,{pgCode});
  if(pgCode==='23505')return new PersistenceError(PERSISTENCE_CODES.CONFLICT,error.message,{pgCode});
  // 40P01 deadlock_detected and 40001 serialization_failure: PostgreSQL has already rolled the whole
  // transaction back, so the caller may replay it. This is a conflict, not an outage; the pool itself
@@ -178,19 +180,22 @@ export function createPostgresPool(options={}){
   * retry, because a retry of a partially-applied financial write is exactly the
   * failure mode this boundary exists to prevent.
   */
- async function withTransaction(tenantId,fn){
+ async function withTransaction(tenantId,fn,{readOnlySnapshot=false}={}){
   const tenant=assertTenantId(tenantId);
   const held=await lease();
   let began=false,committed=false,poisoned=false;
   try{
-   await held.query('BEGIN');
+   await held.query(readOnlySnapshot?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN');
    began=true;
    await scope(held,tenant,true);
+   // Acquire the shared writer gate before caller code can take domain row locks.
+   // Statement triggers also cover direct DML outside this transaction helper.
+   if(!readOnlySnapshot)await held.query('/*tenant:write-gate*/ SELECT public.wimblo_crm_write_gate()');
    const result=await fn({query:held.query,tenantId:tenant});
    try{await held.query('COMMIT');committed=true;}
    catch(e){
     stats.ambiguousCommits++;poisoned=true;
-    throw new PersistenceError(PERSISTENCE_CODES.AMBIGUOUS,`Commit outcome is unknown and was not retried: ${e.message}. Reconcile before any replay.`,{pgCode:e.code});
+    throw new PersistenceError(PERSISTENCE_CODES.AMBIGUOUS,`Commit outcome is unknown and was not retried: ${e.message}. Reconcile before any replay.`,{pgCode:e.detail?.pgCode??e.code});
    }
    return result;
   }catch(e){

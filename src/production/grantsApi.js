@@ -1,5 +1,5 @@
 // Client for /api/grants. Every real route wraps its body ({grants,nextCursor}, {grant}, {milestone,events}...), so this module unwraps in one place
-// and the screens never touch the envelope. It never makes a request itself: it only calls the injected `client.request`, which is the production
+// and the screens never touch the envelope. It never makes a request itself: it only calls the injected client, which is the production
 // client or the offline synthetic client.
 
 const allows=(module,action)=>Array.isArray(module?.capabilities)?module.capabilities.includes(action):module?.capabilities?.[action]===true;
@@ -54,6 +54,8 @@ export function createGrantsApi(client){
     reopenGrant:async(id,body,options)=>(await send('POST',`/${id}/reopen`,body,options)).grant,
     amendAward:async(id,body,options)=>(await send('POST',`/${id}/award`,body,options)).grant,
 
+    uploadEvidence:(grantId,bytes,query,{signal}={})=>client.upload('/grants/'+encodeURIComponent(grantId)+'/evidence',{bytes,query,signal}),
+    downloadEvidence:(grantId,documentId,{signal}={})=>client.download('/grants/'+encodeURIComponent(grantId)+'/evidence/'+encodeURIComponent(documentId),{signal}),
     addDocument:async(grantId,body,options)=>(await send('POST',`/${grantId}/documents`,body,options)).document,
     archiveDocument:async(id,body,options)=>(await send('POST',`/documents/${id}/archive`,body,options)).document,
 
@@ -70,7 +72,7 @@ export function createGrantsApi(client){
     completeMilestone:async(id,body,options)=>(await send('POST',`/milestones/${id}/complete`,body,options)).milestone,
     reopenMilestone:async(id,body,options)=>(await send('POST',`/milestones/${id}/reopen`,body,options)).milestone,
 
-    linkGift:async(grantId,giftId,options)=>(await send('POST',`/${grantId}/gift-links`,{giftId},options)).giftLink,
+    linkGift:async(grantId,body,options)=>(await send('POST',`/${grantId}/gift-links`,body,options)).giftLink,
     unlinkGift:async(linkId,body,options)=>(await send('POST',`/gift-links/${linkId}/unlink`,body,options)).giftLink,
     async getReconciliation(grantId,values,options){
       const result=await get(`/${grantId}/reconciliation`,values,options);

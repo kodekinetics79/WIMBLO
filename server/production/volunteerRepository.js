@@ -1,0 +1,254 @@
+import {randomUUID} from 'node:crypto';
+import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+
+const denied=()=>persistenceFail(C.ISOLATION,'Volunteer access is unavailable.');
+const missing=()=>persistenceFail(C.NOT_FOUND,'The opportunity, shift, signup or person was not found.');
+const conflict=message=>persistenceFail(C.CONFLICT,message);
+const stale=()=>conflict('The volunteer schedule changed. Reload before trying again.');
+const iso=value=>new Date(value).toISOString();
+const counts=row=>({confirmedCount:Number(row.confirmed_count),waitlistedCount:Number(row.waitlisted_count)});
+const totals=`count(*) FILTER (WHERE v.status='confirmed') AS confirmed_count,
+ count(*) FILTER (WHERE v.status='waitlisted') AS waitlisted_count`;
+const active=`p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased`;
+
+async function summaries(db,tenantId,opportunityId){
+ const {rows}=await db.query(`/*volunteer:summary*/ SELECT o.opportunity_id,o.name,o.description,o.location,o.status,o.version,
+  count(DISTINCT s.shift_id) AS shift_count,${totals}
+  FROM volunteer_opportunities o
+  LEFT JOIN volunteer_shifts s ON s.tenant_id=o.tenant_id AND s.opportunity_id=o.opportunity_id
+  LEFT JOIN volunteer_signups v ON v.tenant_id=s.tenant_id AND v.opportunity_id=s.opportunity_id AND v.shift_id=s.shift_id
+  WHERE o.tenant_id=$1 AND ($2::uuid IS NULL OR o.opportunity_id=$2)
+  GROUP BY o.tenant_id,o.opportunity_id,o.name,o.description,o.location,o.status,o.version,o.created_at
+  ORDER BY o.created_at DESC,o.opportunity_id`,[tenantId,opportunityId]);
+ return rows.map(o=>({opportunityId:o.opportunity_id,name:o.name,description:o.description,location:o.location,status:o.status,
+  version:o.version,shiftCount:Number(o.shift_count),...counts(o)}));
+}
+
+async function detail(db,tenantId,opportunityId){
+ const [opportunity]=await summaries(db,tenantId,opportunityId);
+ if(!opportunity)missing();
+ const scope=[tenantId,opportunityId];
+ const {rows:shifts}=await db.query(`/*volunteer:shifts*/ SELECT s.shift_id,s.name,s.starts_at,s.ends_at,s.capacity,${totals}
+  FROM volunteer_shifts s LEFT JOIN volunteer_signups v
+   ON v.tenant_id=s.tenant_id AND v.opportunity_id=s.opportunity_id AND v.shift_id=s.shift_id
+  WHERE s.tenant_id=$1 AND s.opportunity_id=$2 GROUP BY s.shift_id,s.name,s.starts_at,s.ends_at,s.capacity
+  ORDER BY s.starts_at,s.shift_id`,scope);
+ const {rows:signups}=await db.query(`/*volunteer:signups*/ SELECT v.signup_id,v.shift_id,v.party_id,p.display_name,v.status,v.version,v.created_at,
+  (${active}) IS TRUE AS eligible
+  FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
+  LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
+  WHERE v.tenant_id=$1 AND v.opportunity_id=$2 ORDER BY v.shift_id,v.queue_number`,scope);
+ const {rows:history}=await db.query(`/*volunteer:history*/ SELECT activity_id,action,shift_id,signup_id,actor_identity_id,at
+  FROM volunteer_activities WHERE tenant_id=$1 AND opportunity_id=$2 ORDER BY at DESC,activity_id`,scope);
+ return {opportunity,
+  shifts:shifts.map(s=>({shiftId:s.shift_id,name:s.name,startsAt:iso(s.starts_at),endsAt:iso(s.ends_at),capacity:s.capacity,...counts(s)})),
+  signups:signups.map(v=>({signupId:v.signup_id,shiftId:v.shift_id,partyId:v.party_id,displayName:v.display_name,
+   status:v.status,eligible:v.eligible,version:v.version,createdAt:iso(v.created_at)})),
+  history:history.map(h=>({activityId:h.activity_id,action:h.action,shiftId:h.shift_id,signupId:h.signup_id,actorIdentityId:h.actor_identity_id,at:iso(h.at)}))
+ };
+}
+
+async function write(db,sql,args){
+ const result=await db.query(sql,args);
+ if(result.rowCount!==1)stale();
+}
+
+async function record(ctx,action,shiftId=null,signupId=null){
+ const {db,tenantId,opportunityId,actor,at}=ctx;
+ await write(db,`/*volunteer:activity*/ INSERT INTO volunteer_activities
+  (tenant_id,opportunity_id,activity_id,shift_id,signup_id,actor_identity_id,action,at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8::timestamptz)`,[tenantId,opportunityId,randomUUID(),shiftId,signupId,actor,action,at]);
+}
+
+// A reservation blocks the person across all opportunities, including closed
+// ones. Strict inequalities allow back-to-back shifts. Cancellation frees it.
+const overlap=`EXISTS (
+ SELECT 1 FROM volunteer_signups existing JOIN volunteer_shifts other
+  ON other.tenant_id=existing.tenant_id AND other.opportunity_id=existing.opportunity_id AND other.shift_id=existing.shift_id
+ WHERE existing.tenant_id=p.tenant_id AND existing.party_id=p.party_id AND existing.status IN ('confirmed','waitlisted')`;
+
+async function requireAvailable(ctx,partyId,shift){
+ const {rows:[party]}=await ctx.db.query(`/*volunteer:person*/ SELECT (${active}) AS eligible,
+  ${overlap} AND other.starts_at<$4::timestamptz AND other.ends_at>$3::timestamptz) AS overlap
+  FROM parties p LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
+  WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[ctx.tenantId,partyId,shift.starts_at,shift.ends_at]);
+ if(!party)missing();
+ if(!party.eligible)conflict('Choose an active person for this shift.');
+ if(party.overlap)conflict('This volunteer already has a confirmed or waitlisted signup during that time.');
+}
+
+async function remainingSeats(ctx,shift){
+ const {rows:[occupied]}=await ctx.db.query(`/*volunteer:taken*/ SELECT count(*) AS taken
+  FROM volunteer_signups WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND status='confirmed'`,
+ [ctx.tenantId,ctx.opportunityId,shift.shift_id]);
+ return shift.capacity-Number(occupied.taken);
+}
+
+async function promote(ctx,shift,limit){
+ if(limit<=0)return [];
+ const {db,tenantId,opportunityId}=ctx,shiftId=shift.shift_id;
+ const {rows}=await db.query(`/*volunteer:waiting*/ SELECT v.signup_id,v.version
+  FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
+  JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
+  WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND v.shift_id=$3 AND v.status='waitlisted' AND ${active}
+   AND NOT ${overlap} AND (existing.opportunity_id,existing.shift_id)<>(v.opportunity_id,v.shift_id)
+    AND other.starts_at<$6::timestamptz AND other.ends_at>$5::timestamptz)
+  ORDER BY v.queue_number LIMIT $4 FOR UPDATE OF v FOR SHARE OF p,person`,
+ [tenantId,opportunityId,shiftId,limit,shift.starts_at,shift.ends_at]);
+ for(const row of rows){
+  await write(db,`/*volunteer:promote*/ UPDATE volunteer_signups SET status='confirmed',version=version+1
+   WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND version=$5 AND status='waitlisted'`,
+  [tenantId,opportunityId,shiftId,row.signup_id,row.version]);
+  await record(ctx,'promoted',shiftId,row.signup_id);
+ }
+ return rows.map(row=>row.signup_id);
+}
+
+async function allocate(ctx,shift,partyId){
+ const {db,tenantId,opportunityId,actor,at}=ctx,shiftId=shift.shift_id;
+ await requireAvailable(ctx,partyId,shift);
+ const seats=await remainingSeats(ctx,shift);
+ // Previously skipped waiters may have become eligible again. Assign their
+ // places before allocating a new arrival. The database assigns queue order.
+ const promoted=await promote(ctx,shift,seats);
+ const signupId=randomUUID(),status=promoted.length<seats?'confirmed':'waitlisted';
+ await write(db,`/*volunteer:signup*/ INSERT INTO volunteer_signups
+  (tenant_id,opportunity_id,shift_id,signup_id,party_id,status,version,created_by_identity_id,created_at)
+  VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8::timestamptz)`,[tenantId,opportunityId,shiftId,signupId,partyId,status,actor,at]);
+ await record(ctx,status,shiftId,signupId);
+ await ctx.audit('signed_up','volunteer_signup',signupId,{shiftId,status,promotedSignupId:promoted[0]??null,promotedCount:promoted.length});
+ return {shiftId,signupId,status};
+}
+
+async function cancel(ctx,shift,signupId,body){
+ const {db,tenantId,opportunityId,opportunity,at}=ctx,shiftId=shift.shift_id;
+ const scope=[tenantId,opportunityId,shiftId,signupId];
+ const {rows:[entry]}=await db.query(`/*volunteer:entry*/ SELECT status,version FROM volunteer_signups
+  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND ($5::uuid IS NULL OR party_id=$5) FOR UPDATE`,[...scope,ctx.selfPartyId??null]);
+ if(!entry)missing();
+ if(entry.version!==body.expectedVersion||!['confirmed','waitlisted'].includes(entry.status))stale();
+ await write(db,`/*volunteer:cancel*/ UPDATE volunteer_signups SET status='cancelled',version=version+1,cancelled_at=$6::timestamptz,cancellation_reason=$7
+  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND version=$5 AND status IN ('confirmed','waitlisted')`,
+ [...scope,body.expectedVersion,at,body.reason]);
+ await record(ctx,'cancelled',shiftId,signupId);
+ const promoted=opportunity.status==='open'?await promote(ctx,shift,await remainingSeats(ctx,shift)):[];
+ const promotedSignupId=promoted[0]??null;
+ await ctx.audit('cancelled','volunteer_signup',signupId,{shiftId,promotedSignupId,promotedCount:promoted.length});
+ return {shiftId,signupId,promotedSignupId};
+}
+
+// Only for the verified personal-access transaction. The party is derived
+// from the grant. No caller-supplied party or queue details cross this boundary.
+export async function executeVolunteerSelf(ctx,{action,shift,signupId,body}){
+ if(!ctx.selfPartyId||ctx.opportunity.status!=='open'||new Date(shift.starts_at)<=new Date(ctx.at))denied();
+ if(action==='signup'){
+  const result=await allocate(ctx,shift,ctx.selfPartyId);
+  return {shiftId:shift.shift_id,signupId:result.signupId,status:result.status};
+ }
+ if(action!=='cancel')denied();
+ await cancel(ctx,shift,signupId,body);
+ return {shiftId:shift.shift_id,signupId,status:'cancelled'};
+}
+
+async function execute(ctx,{action,body,shiftId,signupId}){
+ const {db,tenantId,opportunityId,opportunity,actor,at,audit}=ctx;
+ if(action==='create'){
+  await write(db,`/*volunteer:create*/ INSERT INTO volunteer_opportunities
+   (tenant_id,opportunity_id,name,description,location,status,version,created_by_identity_id,created_at)
+   VALUES ($1,$2,$3,$4,$5,'open',1,$6,$7::timestamptz)`,
+  [tenantId,opportunityId,body.name,body.description,body.location,actor,at]);
+  await record(ctx,'created');
+  await audit('created','volunteer_opportunity',opportunityId);
+  return {};
+ }
+ if(action==='close'){
+  if(opportunity.status!=='open'||opportunity.version!==body.expectedVersion)stale();
+  await write(db,`/*volunteer:close*/ UPDATE volunteer_opportunities SET status='closed',version=version+1,closed_at=$4::timestamptz
+   WHERE tenant_id=$1 AND opportunity_id=$2 AND version=$3 AND status='open'`,[tenantId,opportunityId,body.expectedVersion,at]);
+  await record(ctx,'closed');
+  await audit('closed','volunteer_opportunity',opportunityId);
+  return {};
+ }
+ if(action==='shift'){
+  if(opportunity.status!=='open')conflict('The opportunity is closed.');
+  const id=randomUUID();
+  await write(db,`/*volunteer:add-shift*/ INSERT INTO volunteer_shifts
+   (tenant_id,opportunity_id,shift_id,name,starts_at,ends_at,capacity,created_by_identity_id,created_at)
+   VALUES ($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7,$8,$9::timestamptz)`,
+  [tenantId,opportunityId,id,body.name,body.startsAt,body.endsAt,body.capacity,actor,at]);
+  await record(ctx,'shift_added',id);
+  await audit('shift_added','volunteer_shift',id,{shiftId:id});
+  return {shiftId:id};
+ }
+ const {rows:[shift]}=await db.query(`/*volunteer:shift*/ SELECT shift_id,starts_at,ends_at,capacity FROM volunteer_shifts
+  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3`,[tenantId,opportunityId,shiftId]);
+ if(!shift)missing();
+ if(action==='cancel')return cancel(ctx,shift,signupId,body);
+ if(opportunity.status!=='open')conflict('The opportunity is closed.');
+ return allocate(ctx,shift,body.partyId);
+}
+
+export function createVolunteerRepository({tenantPool,moduleService,auditService,clock=()=>new Date()}){
+ async function run(auth,action,fn){
+  const role=auth?.membership?.role,mode=action==='read'?'read':'write';
+  if(!auth?.tenantId||!auth.identityId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
+     !['owner','admin','staff','viewer'].includes(role)||(role==='viewer'&&mode==='write')||(action==='close'&&role==='staff'))denied();
+  const {tenantId,identityId}=auth;
+  return tenantPool.withTransaction(tenantId,async db=>{
+   // Serialize reservations across opportunities and coordinate with changes
+   // to CRM people, tenant memberships and module availability.
+   await db.query('SELECT public.wimblo_crm_write_gate()');
+   for(const namespace of ['membership','module']){
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('wimblo:' || $2::text || ':' || $1::text,0))",[tenantId,namespace]);
+   }
+   await auditService.assertActor(db,tenantId,identityId,auth);
+   const {rows:[current]}=await db.query(`/*volunteer:actor*/ SELECT public.wimblo_crm_customization_role($2::uuid) AS role
+    FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='volunteer'
+    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring'))) FOR SHARE`,[tenantId,identityId,mode]);
+   if(current?.role!==role)denied();
+   if(!(await moduleService.authorize({tenantId,code:'core',action:'write'},db))?.allowed||
+      !(await moduleService.authorize({tenantId,code:'volunteer',action:mode},db))?.allowed)denied();
+   return fn(db,tenantId,identityId);
+  });
+ }
+
+ async function mutate(input){
+  const {auth,body,action,opportunityId=null,shiftId=null,signupId=null}=input;
+  if(!['create','shift','signup','cancel','close'].includes(action))persistenceFail(C.INVALID,'Unknown volunteer action.');
+  return run(auth,action,async(db,tenantId,actor)=>{
+   const {requestId}=body;
+   const hash=recordChecksum({action,opportunityId,shiftId,signupId,body});
+   const {rows:[prior]}=await db.query(`/*volunteer:request*/ SELECT actor_identity_id,request_sha256,result
+    FROM volunteer_requests WHERE tenant_id=$1 AND request_id=$2`,[tenantId,requestId]);
+   if(prior){
+    if(prior.actor_identity_id!==actor||prior.request_sha256!==hash)conflict('The request ID has already been used.');
+    return {...prior.result,replayed:true};
+   }
+   const id=action==='create'?randomUUID():opportunityId;
+   let opportunity;
+   if(action!=='create'){
+    const {rows}=await db.query(`/*volunteer:lock*/ SELECT status,version FROM volunteer_opportunities
+     WHERE tenant_id=$1 AND opportunity_id=$2 FOR UPDATE`,[tenantId,id]);
+    opportunity=rows[0];
+    if(!opportunity)missing();
+   }
+   const at=new Date(clock()).toISOString();
+   const audit=(name,targetType,targetId,details={})=>auditService.recordInTransaction(db,{
+    tenantId,actorIdentityId:actor,auditSession:auth,transactionKey:requestId,action:'volunteer.'+name,targetType,targetId,
+    details:{opportunityId:id,...details}
+   });
+   const fields=await execute({db,tenantId,actor,opportunityId:id,opportunity,at,audit},input);
+   const result={requestId,opportunityId:id,...fields,replayed:false};
+   await write(db,`/*volunteer:remember*/ INSERT INTO volunteer_requests
+    (tenant_id,request_id,actor_identity_id,request_sha256,result,created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6::timestamptz)`,
+   [tenantId,requestId,actor,hash,JSON.stringify(result),at]);
+   return result;
+  });
+ }
+
+ return Object.freeze({
+  list:({auth})=>run(auth,'read',async(db,tenantId)=>({opportunities:await summaries(db,tenantId,null)})),
+  get:({auth,opportunityId})=>run(auth,'read',(db,tenantId)=>detail(db,tenantId,opportunityId)),
+  mutate
+ });
+}

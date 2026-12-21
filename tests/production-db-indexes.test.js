@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createCrmRepository} from '../server/production/crmRepository.js';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -166,14 +167,32 @@ test('each index carries a one-line comment naming the query and file it serves,
  }
 });
 
-test('each index matches the real SQL it was derived from, so a changed query makes this fail instead of leaving a stale index',()=>{
+test('each index matches the real SQL it was derived from, so a changed query makes this fail instead of leaving a stale index',async()=>{
  const repository=squash(read('../server/production/crmRepository.js'));
  const reporting=squash(read('../server/production/crmReportingService.js'));
  // Task list and note list: keyset cursor on (created_at,id) within one subject, newest first.
  assert.match(repository,/\/\*task:list\*\/ SELECT .* FROM crm_tasks WHERE tenant_id=\$1 AND subject_id=\$2 AND created_at<=\$3::timestamptz AND .*\(created_at,task_id\)<\(.*ORDER BY created_at DESC,task_id DESC LIMIT/);
  assert.match(repository,/\/\*note:list\*\/ SELECT .* FROM crm_notes WHERE tenant_id=\$1 AND subject_id=\$2 AND created_at<=\$3::timestamptz AND .*\(created_at,note_id\)<\(.*ORDER BY created_at DESC,note_id DESC LIMIT/);
- // Lead list: optional status filter, ordered by close date then id, with offset paging.
- assert.match(repository,/\/\*lead:list\*\/ SELECT .* FROM leads WHERE tenant_id=\$1 AND \(\$2::text IS NULL OR status=\$2\) ORDER BY expected_close_date,lead_id LIMIT \$3 OFFSET \$4/);
+ // Check both rendered queries rather than matching the template interpolation.
+ const tenant='00000000-0000-4000-8000-000000000001',pipeline='00000000-0000-4000-8000-000000000002';
+ const sent=[];
+ const session={query:async(text,values)=>{sent.push({text:squash(text),values});return {rows:[]};}};
+ const crm=createCrmRepository({tenantPool:{withTenantSession:(id,run)=>run(session),withTransaction:(id,run)=>run(session)}});
+ for(const [method,tag,table,key,status] of [
+  ['listLeads','lead:list','leads','lead_id','working'],
+  ['listOpportunities','opportunity:list','opportunities','opportunity_id','open']
+ ]){
+  for(const pipelineId of [null,pipeline]){
+   await crm[method](tenant,{status,pipelineId,limit:37,offset:4});
+   const {text,values}=sent.shift();
+   assert.ok(text.startsWith('/*'+tag+'*/ SELECT '));
+   const filter=pipelineId?' AND pipeline_id=$5':'';
+   assert.ok(text.endsWith(' FROM '+table+' WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2)'+filter+
+    ' ORDER BY expected_close_date,'+key+' LIMIT $3 OFFSET $4'),text);
+   assert.deepEqual(values,[tenant,status,37,4,...(pipelineId?[pipelineId]:[])]);
+  }
+ }
+ assert.equal(sent.length,0);
  // Dashboard: a tenant-bounded count over a half-open range of each dataset's date column.
  assert.match(reporting,/SELECT COUNT\(\*\)::int AS total FROM \$\{spec\.table\} WHERE tenant_id=\$1 AND \$\{rangeExpression\(spec,2,3\)\}/);
  assert.match(reporting,/const rangeExpression=\(spec,from,to\)=>spec\.datePlain\?.*:`\$\{spec\.date\}>=\$\{utcDayStart\(from\)\} AND \$\{spec\.date\}<\$\{utcDayEnd\(to\)\}`/);

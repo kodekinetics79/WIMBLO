@@ -1,0 +1,8 @@
+.vh-panel .ev-stats{margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+.vh-panel .ev-stats dd{font-size:1.3rem}
+.vh-entry{border-top:1px solid var(--line);padding-top:1rem}
+.vh-entry h4{margin:0;line-height:1.3;font-size:1.1rem}
+.vh-entry>.ev-info{border-left:3px solid var(--river);padding-left:.7rem;margin:.5rem 0}
+.vh-entry .ev-actions{margin:.5rem 0}
+.vh-entry .ev-actions:empty{display:none}
+.vh-entry summary{min-height:44px;padding:.7rem 0;font-weight:600;color:var(--river);cursor:pointer}

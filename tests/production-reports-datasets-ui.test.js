@@ -60,7 +60,9 @@ const {availableReportDatasets,reportAccessForDataset,reportAccessForModules,REP
 test('the dataset catalogue mirrors the server field names, types and owning pack exactly',()=>{
   const server=source('server/production/crmReportingService.js'),moduleMap=server.match(/DATASET_MODULE=Object\.freeze\(\{([^}]*)\}\)/)[1];
   const packOf=Object.fromEntries([...moduleMap.matchAll(/(\w+):'(\w+)'/g)].map(match=>[match[1],match[2]]));
-  for(const dataset of ['parties','opportunities','gifts','pledges','grants','grant_milestones']){
+  const serverKeys=[...server.matchAll(/^ (\w+):\{table:/gm)].map(match=>match[1]);
+  assert.deepEqual(Object.keys(REPORT_DATASETS).sort(),serverKeys.sort());
+  for(const dataset of serverKeys){
     const line=server.split('\n').find(text=>new RegExp(`^ ${dataset}:\\{table:`).test(text)),fields=[...line.matchAll(/(\w+):field\('\w+','(\w+)'(?:,true)?\)/g)].map(match=>[match[1],match[2]]);
     assert.ok(fields.length>2,dataset);
     assert.deepEqual(Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.type]),fields,`${dataset} fields`);
@@ -68,8 +70,8 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','opportunities','gifts','pledges','grants','grant_milestones']);
-  assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountCents','currency']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones']);
+  assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
 });
 
 test('operators per field type follow the server rules',()=>{
@@ -86,16 +88,16 @@ test('operators per field type follow the server rules',()=>{
 
 test('datasets follow module capabilities: parties with core read, sales and fundraising only when their pack reads',()=>{
   const names=(modules,role='admin')=>availableReportDatasets(modules,role).map(item=>item.dataset);
-  assert.deepEqual(names([core()]),['parties']);
-  assert.deepEqual(names([core(),sales()]),['parties','opportunities']);
-  assert.deepEqual(names([core(),fund()]),['parties','gifts','pledges']);
-  assert.deepEqual(names([core(),sales(),fund()]),['parties','opportunities','gifts','pledges']);
-  assert.deepEqual(names([core(),fund(off,'disabled')]),['parties'],'a disabled pack hides gifts and pledges entirely');
-  assert.deepEqual(names([core(),fund({read:true,write:true,export:true},'disabled')]),['parties'],'state disabled wins over stale capabilities');
-  assert.deepEqual(names([core(),sales({read:false,write:false,export:false},'disabled')]),['parties']);
+  assert.deepEqual(names([core()]),['parties','tasks','activities']);
+  assert.deepEqual(names([core(),sales()]),['parties','tasks','activities','leads','opportunities']);
+  assert.deepEqual(names([core(),fund()]),['parties','tasks','activities','gifts','pledges']);
+  assert.deepEqual(names([core(),sales(),fund()]),['parties','tasks','activities','leads','opportunities','gifts','pledges']);
+  assert.deepEqual(names([core(),fund(off,'disabled')]),['parties','tasks','activities'],'a disabled pack hides gifts and pledges entirely');
+  assert.deepEqual(names([core(),fund({read:true,write:true,export:true},'disabled')]),['parties','tasks','activities'],'state disabled wins over stale capabilities');
+  assert.deepEqual(names([core(),sales({read:false,write:false,export:false},'disabled')]),['parties','tasks','activities']);
   assert.deepEqual(names([core({read:false,write:false,export:false}),sales(),fund()]),[],'nothing is offered without core read');
   assert.deepEqual(names([]),[]);
-  assert.deepEqual(names([core(),fund({read:true,write:false,export:true},'suspended')],'viewer'),['parties','gifts','pledges'],'suspended packs still read');
+  assert.deepEqual(names([core(),fund({read:true,write:false,export:true},'suspended')],'viewer'),['parties','tasks','activities','gifts','pledges'],'suspended packs still read');
 });
 
 test('the grants datasets match the section 5 field contract and are offered only while the grants pack reads',()=>{
@@ -106,10 +108,10 @@ test('the grants datasets match the section 5 field contract and are offered onl
   assert.equal(REPORT_DATASETS.grant_milestones.fields.completion_reference,undefined,'completion_reference and notes are deliberately not exposed');
   assert.deepEqual([REPORT_DATASETS.grants.pack,REPORT_DATASETS.grant_milestones.pack],['grants','grants']);
   const names=(modules,role='admin')=>availableReportDatasets(modules,role).map(item=>item.dataset);
-  assert.deepEqual(names([core(),grants()]),['parties','grants','grant_milestones']);
-  assert.deepEqual(names([core(),sales(),fund(),grants()]),['parties','opportunities','gifts','pledges','grants','grant_milestones']);
-  assert.deepEqual(names([core(),grants(off,'disabled')]),['parties']);assert.deepEqual(names([core(),grants({read:true,write:true,export:true},'disabled')]),['parties'],'state disabled wins over stale capabilities');
-  assert.deepEqual(names([core(),grants({read:true,write:false,export:true},'suspended')],'viewer'),['parties','grants','grant_milestones'],'a suspended pack still reads');
+  assert.deepEqual(names([core(),grants()]),['parties','tasks','activities','grants','grant_milestones']);
+  assert.deepEqual(names([core(),sales(),fund(),grants()]),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones']);
+  assert.deepEqual(names([core(),grants(off,'disabled')]),['parties','tasks','activities']);assert.deepEqual(names([core(),grants({read:true,write:true,export:true},'disabled')]),['parties','tasks','activities'],'state disabled wins over stale capabilities');
+  assert.deepEqual(names([core(),grants({read:true,write:false,export:true},'suspended')],'viewer'),['parties','tasks','activities','grants','grant_milestones'],'a suspended pack still reads');
   assert.deepEqual(names([core({read:false,write:false,export:false}),grants()]),[]);
   const suspended=[core(),grants({read:true,write:false,export:true},'suspended')];
   assert.deepEqual(reportAccessForDataset(suspended,'owner','grants'),{dataset:'grants',canImport:true,canSave:false,canExport:true});
@@ -123,7 +125,7 @@ test('each dataset reports its own save and export permission; export is owner/a
   assert.deepEqual(['dataset','label','canSave','canExport'].map(key=>key in entry(modules,'admin','gifts')),[true,true,true,true]);
   assert.deepEqual([entry(modules,'admin','parties').canExport,entry(modules,'admin','opportunities').canExport,entry(modules,'admin','gifts').canExport],[true,false,true]);
   assert.deepEqual([entry(modules,'admin','opportunities').canSave,entry(modules,'admin','gifts').canSave,entry(modules,'staff','opportunities').canSave,entry(modules,'viewer','opportunities').canSave],[true,false,true,false]);
-  for(const dataset of ['parties','opportunities','gifts','pledges'])assert.equal(entry([core(),sales(),fund()],'staff',dataset).canExport,false,`staff never exports ${dataset}`);
+  for(const dataset of ['parties','tasks','activities','leads','opportunities','gifts','pledges'])assert.equal(entry([core(),sales(),fund()],'staff',dataset).canExport,false,`staff never exports ${dataset}`);
   assert.equal(entry([core(),fund({read:true,write:true,export:false})],'owner','pledges').canExport,false,'pledges export needs fundraising export');
   assert.equal(entry([core({read:true,write:true,export:false}),fund()],'owner','gifts').canExport,false,'export also needs core export');
   assert.deepEqual(reportAccessForDataset([core(),fund()],'owner','gifts'),{dataset:'gifts',canImport:true,canSave:true,canExport:true});
@@ -132,6 +134,7 @@ test('each dataset reports its own save and export permission; export is owner/a
 
 test('reportAccessForModules keeps choosing the same default dataset and permissions as before',()=>{
   assert.deepEqual(reportAccessForModules([core(),sales({read:true,write:false,export:true},'suspended')],'admin'),{dataset:'opportunities',canImport:true,canSave:false,canExport:true});
+  assert.equal(reportAccessForModules([core(),sales(undefined,'disabled')],'owner').dataset,'parties');
   assert.deepEqual(reportAccessForModules([core(),fund()],'admin'),{dataset:'parties',canImport:true,canSave:true,canExport:true},'fundraising never changes the default');
   assert.deepEqual(reportAccessForModules([core({read:true,write:true,export:true})],'staff'),{dataset:'parties',canImport:false,canSave:true,canExport:false});
 });
@@ -212,15 +215,35 @@ const optionsOf=tree=>findAll(named(tree,'dataset'),node=>node.type==='option').
 test('the dataset chooser lists exactly the allowed datasets, defaulting to the existing choice',()=>{
   const h=hookHarness('src/production/ReportsWorkspace.jsx');
   let tree=h.render(props(clientFor(),{initialDashboard:{total:3}}));
-  assert.deepEqual(optionsOf(tree),['parties','opportunities','gifts','pledges']);assert.equal(named(tree,'dataset').props.value,'opportunities');
+  assert.deepEqual(optionsOf(tree),['parties','tasks','activities','leads','opportunities','gifts','pledges']);assert.equal(named(tree,'dataset').props.value,'opportunities');
   assert.match(textOf(tree),/Pipeline pulse/);
   tree=hookHarness('src/production/ReportsWorkspace.jsx').render(props(clientFor(),{modules:[core(),fund()],initialDashboard:{total:3}}));
-  assert.equal(named(tree,'dataset').props.value,'parties');assert.deepEqual(optionsOf(tree),['parties','gifts','pledges']);
+  assert.equal(named(tree,'dataset').props.value,'parties');assert.deepEqual(optionsOf(tree),['parties','tasks','activities','gifts','pledges']);
   const pack=hookHarness('src/production/ReportsWorkspace.jsx').render(props(clientFor(),{modules:[core(),sales(),fund(off,'disabled')],initialDashboard:{total:3}}));
-  assert.deepEqual(optionsOf(pack),['parties','opportunities']);assert.doesNotMatch(renderToStaticMarkup(pack),/Gifts|Pledges|fundraising/i);
+  assert.deepEqual(optionsOf(pack),['parties','tasks','activities','leads','opportunities']);assert.doesNotMatch(renderToStaticMarkup(pack),/Gifts|Pledges|fundraising/i);
   const coreOnly=hookHarness('src/production/ReportsWorkspace.jsx').render(props(clientFor(),{modules:[core()],initialDashboard:{total:3}}));
-  assert.equal(named(coreOnly,'dataset'),null,'a single dataset needs no chooser');assert.match(textOf(coreOnly),/Relationship pulse/);
+  assert.deepEqual(optionsOf(coreOnly),['parties','tasks','activities']);assert.match(textOf(coreOnly),/Relationship pulse/);
   assert.match(renderToStaticMarkup(React.createElement(hookHarness('src/production/ReportsWorkspace.jsx').exports.default,props(clientFor(),{initialDashboard:{total:3}}))),/<label[^>]*>Dataset/);
+});
+
+test('only live lead and opportunity reports explain that the Sales board selection does not limit report scope',()=>{
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{role:'viewer'});
+  for(const dataset of ['opportunities','leads','tasks','activities','parties','gifts','pledges']){
+    choose(h.render(p),dataset);
+    const tree=h.render(p),hint=find(tree,node=>node.props?.id==='report-pipeline-scope');
+    if(['leads','opportunities'].includes(dataset)){
+      assert.ok(hint,dataset);
+      assert.match(textOf(hint),/all pipelines you can access, regardless of your Sales board selection/);
+      assert.equal(named(tree,'dataset').props['aria-describedby'],hint.props.id);
+    }else{
+      assert.equal(hint,null,dataset);
+      assert.equal(named(tree,'dataset').props['aria-describedby'],undefined);
+    }
+  }
+  const offline=hookHarness('src/production/ReportsWorkspace.jsx').render(props({synthetic:true}));
+  assert.doesNotMatch(textOf(offline),/Sales board selection/);
+  assert.equal(named(offline,'column-amountCents').props.checked,true);
+  assert.equal(named(offline,'column-amountText'),null);
 });
 
 test('choosing gifts loads that dataset dashboard, resets columns and offers only gift columns and filters',async()=>{
@@ -336,6 +359,7 @@ test('export and save use the selected dataset, its columns and its filters, and
 
 test('the report builder form is labelled, its fields have visible labels and nothing is injected as raw html',()=>{
   const {default:Workspace}=bundle('src/production/ReportsWorkspace.jsx'),markup=renderToStaticMarkup(React.createElement(Workspace,props(clientFor(),{initialDashboard:{total:2}})));
+  assert.match(markup,/Year to date/);assert.match(markup,/opportunities in range/);
   assert.match(markup,/aria-label="Report definition"/);assert.match(markup,/<legend>Columns<\/legend>/);assert.match(markup,/<label[^>]*for="report-dataset"[^>]*>Dataset/);
   assert.match(markup,/<select[^>]*id="report-dataset"/);assert.doesNotMatch(markup,/dangerouslySetInnerHTML/);
   const css=source('src/production/production.css');assert.match(css,/Report builder datasets/);
@@ -395,8 +419,9 @@ test('invalid import preview exposes row errors, retains the source and cannot c
 test('import commit announces confirmed counts, clears the source and refreshes dashboard only after success',async()=>{
   const csv='external_key,display_name,first_name,last_name\r\nkey,Ada Example,Ada,Example\r\n';
   let refused=true;
-  const client=clientFor({'POST /crm/imports/preview':{batch:{batchId:ID(90),version:1,invalidCount:0,insertedCount:1}},
-    [`POST /crm/imports/${ID(90)}/commit`]:()=>refused?new Error('Commit unavailable'):({batch:{status:'committed',insertedCount:1,updatedCount:0,unchangedCount:0}}),
+  const proposal={batchId:ID(90),version:1,status:'previewed',sourceSha256:'b'.repeat(64),rowCount:1,validCount:1,invalidCount:0,insertedCount:1,updatedCount:0,unchangedCount:0};
+  const client=clientFor({'POST /crm/imports/preview':{batch:proposal},
+    [`POST /crm/imports/${ID(90)}/commit`]:()=>refused?new Error('Commit unavailable'):({batch:{...proposal,status:'committed',version:2}}),
     'GET /crm/dashboard':{dashboard:{dataset:'parties',total:2}}});
   const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{modules:[core()],initialDashboard:{total:1}});
   let tree=h.render(p);await find(tree,node=>node.type==='input'&&node.props.type==='file').props.onChange({target:{files:[{name:'people.csv',text:async()=>csv}]}});tree=h.render(p);
@@ -419,4 +444,562 @@ test('reopening a persisted custom-sort report preserves sort on execution, expo
   assert.deepEqual(client.calls.find(call=>call.path==='/crm/exports').body.definition.sort,definition.sort);
   await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Save report definition').props.onSubmit({preventDefault(){}});
   assert.deepEqual(client.calls.find(call=>call.path==='/crm/reports'&&call.method==='POST').body.definition.sort,definition.sort);
+});
+
+const reportForm=(tree,label='Report definition')=>find(tree,node=>node.type==='form'&&node.props['aria-label']===label);
+const submitReport=(tree,label)=>reportForm(tree,label).props.onSubmit({preventDefault(){}});
+const editReport=(tree,name,value)=>named(tree,name).props.onChange({target:{value}});
+
+test('report range and sort match calendar boundaries and allow sorting by an unselected field',()=>{
+  const base={dataset:'parties',columns:['displayName']},sort={field:'createdAt',direction:'desc'};
+  for(const dateRange of [{from:'2024-02-29',to:'2024-02-29'},{from:'2024-01-01',to:'2025-01-01'}]){
+    const input={...base,dateRange,sort};
+    assert.deepEqual(buildReportDefinition(input).definition,input);
+  }
+  for(const dateRange of [{from:'2024-01-01'},{to:'2024-01-01'},{from:'2023-02-29',to:'2023-03-01'},
+    {from:'0000-01-01',to:'0000-01-02'},{from:'2024-02-02',to:'2024-02-01'},{from:'2024-01-01',to:'2025-01-02'}]){
+    assert.ok(buildReportDefinition({...base,dateRange}).errors.dateRange,JSON.stringify(dateRange));
+  }
+  for(const sort of [{field:'giftDate',direction:'asc'},{field:'status',direction:'sideways'}]){
+    assert.ok(buildReportDefinition({...base,sort}).errors.sort);
+  }
+});
+
+test('range and ordering controls label each date basis and reset on dataset change',()=>{
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:[...all,grants()]});
+  let tree=h.render(p);
+  for(const [dataset,basis] of Object.entries({parties:'Created date (UTC)',tasks:'Created date (UTC)',activities:'Activity date (UTC)',leads:'Created date (UTC)',opportunities:'Created date (UTC)',gifts:'Gift date',pledges:'Start date',grants:'Application deadline',grant_milestones:'Due date'})){
+    choose(tree,dataset);tree=h.render(p);
+    assert.ok(textOf(find(tree,node=>node.props?.id==='report-date-hint')).includes(basis),dataset);
+    for(const [name,label] of Object.entries({fromDate:'From date',throughDate:'Through date',sortField:'Sort by',sortDirection:'Sort direction'})){
+      const control=named(tree,name);assert.equal(textOf(find(tree,node=>node.type==='label'&&node.props.htmlFor===control.props.id)),label);
+    }
+    assert.equal(named(tree,'fromDate').props.value,'');assert.equal(named(tree,'sortDirection').props.disabled,true);
+    assert.deepEqual(findAll(named(tree,'sortField'),node=>node.type==='option').map(node=>node.props.value),['',...Object.keys(REPORT_DATASETS[dataset].fields)]);
+    editReport(tree,'fromDate','2024-02-29');tree=h.render(p);
+    editReport(tree,'sortField','createdAt');tree=h.render(p);assert.equal(named(tree,'sortDirection').props.value,'asc');
+  }
+});
+
+test('saved ranges and sorts reopen intact and share one definition across preview, export and save',async()=>{
+  const definition={dataset:'gifts',columns:['status'],filters:[{field:'amountCents',operator:'gte',value:100}],
+    dateRange:{from:'2024-02-29',to:'2024-03-31'},sort:{field:'giftDate',direction:'desc'}};
+  const client=clientFor({'GET /crm/reports':{reports:[{reportId:ID(70),name:'Spring gifts',definition},
+    {reportId:ID(71),name:'All gifts',definition:{dataset:'gifts',columns:['status']}}]},'POST /crm/exports':'status'});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{initialDashboard:{total:1}});
+  h.render(p);await runEffects(h);buttonLabelled(h.render(p),'Spring gifts').props.onClick();let tree=h.render(p);
+  for(const [name,value] of Object.entries({fromDate:'2024-02-29',throughDate:'2024-03-31',sortField:'giftDate',sortDirection:'desc'}))assert.equal(named(tree,name).props.value,value);
+  await submitReport(tree);await buttonLabelled(tree,'Export complete CSV').props.onClick();await submitReport(tree,'Save report definition');
+  assert.deepEqual(client.calls.filter(call=>call.method==='POST').map(call=>call.body.definition),[definition,definition,definition]);
+  buttonLabelled(tree,'Clear dates').props.onClick();tree=h.render(p);editReport(tree,'sortField','');tree=h.render(p);
+  await submitReport(tree);
+  assert.deepEqual(client.calls.at(-1).body.definition,{dataset:'gifts',columns:['status'],filters:definition.filters});
+  buttonLabelled(h.render(p),'Spring gifts').props.onClick();buttonLabelled(h.render(p),'All gifts').props.onClick();tree=h.render(p);
+  for(const name of ['fromDate','throughDate','sortField'])assert.equal(named(tree,name).props.value,'');
+  assert.equal(named(tree,'sortDirection').props.disabled,true);assert.match(textOf(tree),/Loaded All gifts\./);
+  assert.equal(find(tree,node=>node.type==='h2'&&textOf(node)==='Build a report').props.tabIndex,-1);
+});
+
+test('partial report ranges stop every action and edits invalidate late and completed previews even after reverting',async()=>{
+  let finish;
+  const client=clientFor({'POST /crm/reports/execute':()=>new Promise(resolve=>{finish=resolve;})});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client),render=()=>h.render(p);
+  const edit=(name,value)=>editReport(render(),name,value);
+  edit('fromDate','2024-02-29');
+  await submitReport(render());await submitReport(render(),'Save report definition');await buttonLabelled(render(),'Export complete CSV').props.onClick();
+  assert.equal(client.calls.length,0);assert.equal(named(render(),'throughDate').props['aria-invalid'],'true');
+  assert.match(textOf(find(render(),node=>node.props?.role==='alert')),/both dates/i);
+  edit('throughDate','2024-03-01');edit('sortField','createdAt');edit('sortDirection','desc');
+  const pending=submitReport(render());
+  assert.deepEqual(client.calls.at(-1).body.definition.dateRange,{from:'2024-02-29',to:'2024-03-01'});
+  assert.deepEqual(client.calls.at(-1).body.definition.sort,{field:'createdAt',direction:'desc'});
+  edit('sortDirection','asc');edit('sortDirection','desc');finish({rows:[{name:'Late result'}]});await pending;
+  assert.equal(find(render(),node=>node.type==='table'),null);assert.ok(buttonLabelled(render(),'Run preview'));
+  const fresh=submitReport(render());finish({rows:[{name:'Current result'}]});await fresh;assert.ok(find(render(),node=>node.type==='table'));
+  edit('throughDate','2024-03-02');edit('throughDate','2024-03-01');
+  assert.equal(find(render(),node=>node.type==='table'),null);assert.match(textOf(render()),/Run the preview again/i);
+});
+
+// One-time preparation runs on the server. The browser only schedules, reads and cancels.
+const scheduledReport={reportId:ID(71),version:3,name:'Saved relationships',dataset:'parties',definition:{dataset:'parties',columns:['displayName']}};
+const schedule={scheduleId:ID(72),reportId:scheduledReport.reportId,reportVersion:3,dueAt:'2099-03-07T12:34:00.000Z',status:'pending',version:1};
+const prepared={...schedule,status:'ready',version:2};
+const schedulesPath='/crm/report-schedules';
+const fixtureList=(...schedules)=>({schedules,hasMore:false});
+const schedulePanel=(client,extra={})=>{
+  const h=hookHarness('src/production/ReportsWorkspace.jsx');
+  const tree=h.render(props(client,{initialDashboard:{total:1},...extra}));
+  return find(tree,node=>node.props?.savedReports);
+};
+async function scheduleHarness(client,extra={},reports=[scheduledReport]){
+  const panel=schedulePanel(client,extra);assert.ok(panel,'Owner or admin should see the schedule panel');
+  const h=hookHarness('src/production/ReportSchedules.jsx'),p={...panel.props,savedReports:{status:'ready',reports}};
+  const render=()=>h.render(p);
+  render();const cleanups=h.effects().map(effect=>effect.fn());await flush();
+  return {render,p,change:(name,value)=>editReport(render(),name,value),click:label=>buttonLabelled(render(),label).props.onClick({currentTarget:{focus(){}}}),
+    submit:()=>find(render(),node=>node.type==='form').props.onSubmit({preventDefault(){}}),unmount:()=>cleanups.forEach(fn=>fn?.())};
+}
+
+test('saved report pages stay bounded and supply the visible report to the builder and scheduler',async()=>{
+  const recent=Array.from({length:100},(_,i)=>({...scheduledReport,reportId:ID(i+201),name:'Recent '+i}));
+  const middle={...scheduledReport,name:'September activity'},oldest={...scheduledReport,reportId:ID(98),name:'July activity'};
+  const client=clientFor({'GET /crm/reports':path=>{
+    const {before}=query(path);
+    if(before===middle.reportId)return {reports:[oldest],hasMore:false};
+    if(before===recent.at(-1).reportId)return {reports:[middle],hasMore:true};
+    return {reports:recent,hasMore:true};
+  }});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{initialDashboard:{total:1}});
+  const render=()=>h.render(p),click=label=>buttonLabelled(render(),label).props.onClick();
+  const list=()=>find(render(),node=>node.props?.['aria-label']==='Saved reports');
+  const shown=()=>find(render(),node=>node.props?.savedReports).props.savedReports.reports;
+  render();await runEffects(h);
+  assert.equal(client.calls[0].path,'/crm/reports?limit=100');
+  assert.equal(findAll(list(),node=>node.type==='li').length,100);
+  assert.equal(buttonLabelled(list(),'Newer reports'),null);
+  assert.ok(buttonLabelled(list(),'Older reports'));
+  await click('Older reports');
+  assert.equal(client.calls.at(-1).path,'/crm/reports?limit=100&before='+recent.at(-1).reportId);
+  assert.equal(findAll(list(),node=>node.type==='li').length,1);
+  assert.deepEqual(shown(),[middle]);
+  await click('Older reports');assert.deepEqual(shown(),[oldest]);
+  assert.equal(find(list(),node=>node.type==='h2').props.tabIndex,-1);
+  const panel=find(render(),node=>node.props?.savedReports);
+  const scheduler=hookHarness('src/production/ReportSchedules.jsx');
+  const choices=named(scheduler.render(panel.props),'scheduledReport');
+  assert.deepEqual(findAll(choices,node=>node.type==='option').map(node=>node.props.value),['',oldest.reportId]);
+  assert.equal(buttonLabelled(list(),'Older reports'),null);
+  await click(oldest.name);assert.equal(named(render(),'reportName').props.value,oldest.name);
+  await click('Newer reports');assert.deepEqual(shown(),[middle]);
+  await click('Newer reports');assert.deepEqual(shown(),recent);
+  assert.equal(client.calls.at(-1).path,'/crm/reports?limit=100');
+});
+
+test('broken cursors or oversized pages are refused and access loss clears the old list',async()=>{
+  let response;
+  const client=clientFor({'GET /crm/reports':path=>query(path).before?response:{reports:[scheduledReport],hasMore:true}});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{initialDashboard:{total:1}}),render=()=>h.render(p);
+  render();await runEffects(h);
+  for(const reports of [[{...scheduledReport,reportId:'invalid'}],[scheduledReport],[],
+    Array.from({length:101},(_,i)=>({...scheduledReport,reportId:ID(i+300)}))]){
+    response={reports,hasMore:true};
+    await buttonLabelled(render(),'Older reports').props.onClick();
+    assert.ok(find(render(),node=>node.props?.role==='alert'));
+    assert.ok(buttonLabelled(render(),scheduledReport.name));
+    assert.equal(buttonLabelled(render(),'Newer reports'),null);
+  }
+  response=Object.assign(new Error('Denied'),{status:403});
+  await buttonLabelled(render(),'Older reports').props.onClick();
+  assert.equal(buttonLabelled(render(),scheduledReport.name),null);
+  assert.ok(buttonLabelled(render(),'Retry saved reports'));
+});
+
+test('saving during a page request aborts the old request and keeps the first page after a late response',async()=>{
+  const recent={...scheduledReport,name:'Recent result'},saved={...scheduledReport,name:'Just saved',reportId:ID(123)};
+  let finish,savedNow=false;
+  const client=clientFor({
+    'GET /crm/reports':path=>query(path).before?new Promise(resolve=>{finish=resolve;}):{reports:[savedNow?saved:recent],hasMore:true},
+    'POST /crm/reports':()=>{savedNow=true;return {report:saved};}
+  });
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{initialDashboard:{total:1}}),render=()=>h.render(p);
+  render();await runEffects(h);
+  const pending=buttonLabelled(render(),'Older reports').props.onClick(),signal=client.calls.at(-1).signal;
+  named(render(),'reportName').props.onChange({target:{value:saved.name}});
+  await find(render(),node=>node.props?.['aria-label']==='Save report definition').props.onSubmit({preventDefault(){}});
+  assert.equal(signal.aborted,true);assert.equal(client.calls.at(-1).path,'/crm/reports?limit=100');
+  finish({reports:[{...recent,name:'Late report'}],hasMore:false});await pending;
+  assert.ok(buttonLabelled(render(),saved.name));assert.equal(buttonLabelled(render(),'Late report'),null);
+  assert.equal(buttonLabelled(render(),'Newer reports'),null);
+});
+
+test('failed page reads preserve a retry, and changing client hides old rows immediately and cancels stale reads',async()=>{
+  let fail=true,finish;
+  const client=clientFor({'GET /crm/reports':path=>{
+    if(!query(path).before)return {reports:[scheduledReport],hasMore:true};
+    if(fail)throw Error('private backend details');
+    return new Promise(resolve=>{finish=resolve;});
+  }});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{initialDashboard:{total:1}}),render=()=>h.render(p);
+  render();const cleanups=h.effects().map(effect=>effect.fn());await flush();
+  await buttonLabelled(render(),'Older reports').props.onClick();
+  assert.ok(buttonLabelled(render(),scheduledReport.name));assert.doesNotMatch(textOf(render()),/private backend details/);
+  assert.ok(find(render(),node=>node.props?.role==='alert'));
+  fail=false;const pending=buttonLabelled(render(),'Older reports').props.onClick();
+  const signal=client.calls.at(-1).signal;
+  p.client=clientFor({'GET /crm/reports':{reports:[],hasMore:false}});
+  assert.equal(buttonLabelled(render(),scheduledReport.name),null);
+  cleanups.forEach(cleanup=>cleanup?.());await runEffects(h);assert.equal(signal.aborted,true);
+  finish({reports:[scheduledReport],hasMore:false});await pending;
+  assert.equal(buttonLabelled(render(),scheduledReport.name),null);assert.match(textOf(render()),/No saved reports yet/);
+  assert.equal(p.client.calls[0].path,'/crm/reports?limit=100');
+});
+
+test('scheduled reports require owner/admin read, with write permission for scheduling and cancelling',async()=>{
+  const client=clientFor({[schedulesPath]:fixtureList(schedule)});
+  for(const role of ['viewer','staff'])assert.equal(schedulePanel(client,{role}),null);
+  assert.equal(schedulePanel(client,{role:'admin',modules:[core(off)]}),null);
+  assert.equal(client.calls.length,0);
+  const read=await scheduleHarness(client,{role:'owner',modules:[core({read:true,write:false})]});
+  assert.ok(textOf(read.render()).includes('Pending'));assert.equal(buttonLabelled(read.render(),'Cancel preparation'),null);
+  assert.equal(buttonLabelled(read.render(),'Schedule report'),null);read.unmount();
+  const restricted=await scheduleHarness(client,{modules:[core(),fund({read:true,write:false})]},
+    [scheduledReport,{...scheduledReport,reportId:ID(73),dataset:'gifts',definition:{dataset:'gifts',columns:['giftDate']}}]);
+  const values=findAll(named(restricted.render(),'scheduledReport'),node=>node.type==='option').map(node=>node.props.value);
+  assert.deepEqual(values,['',scheduledReport.reportId]);restricted.unmount();
+});
+
+test('scheduled reports submit only the saved version and a real future UTC minute, blocking doubles and cancelling once',async()=>{
+  let finish;
+  const client=clientFor({['GET '+schedulesPath]:fixtureList(),['POST '+schedulesPath]:()=>new Promise(resolve=>{finish=resolve;}),
+    ['POST '+schedulesPath+'/'+schedule.scheduleId+'/cancel']:{schedule:{...schedule,status:'cancelled',version:2}}});
+  const h=await scheduleHarness(client);
+  assert.match(textOf(h.render()),/Preparation time \(UTC\)/);
+  h.change('scheduledReport',scheduledReport.reportId);
+  for(const invalid of ['','2000-01-01T00:00','2099-02-29T12:34','2099-01-01T24:10','2099-03-07T12:34Z']){
+    h.change('prepareAt',invalid);await h.submit();assert.ok(find(h.render(),node=>node.props?.role==='alert'));
+  }
+  assert.equal(client.calls.length,1);
+  h.change('prepareAt','2099-03-07T12:34');
+  const submit=find(h.render(),node=>node.type==='form').props.onSubmit,first=submit({preventDefault(){}});await submit({preventDefault(){}});
+  assert.equal(client.calls.length,2);assert.deepEqual(client.calls.at(-1).body,{reportId:scheduledReport.reportId,reportVersion:3,dueAt:schedule.dueAt});
+  finish({schedule});await first;assert.match(textOf(h.render()),/Pending/);assert.match(textOf(h.render()),/2099-03-07 12:34 UTC/);
+  await h.click('Cancel preparation');assert.match(textOf(h.render()),/Cancelled/);assert.equal(buttonLabelled(h.render(),'Cancel preparation'),null);
+  assert.equal(client.calls.at(-1).path,schedulesPath+'/'+schedule.scheduleId+'/cancel');assert.deepEqual(client.calls.at(-1).body,{});h.unmount();
+});
+
+test('scheduled reports refresh pending status and display only the requested prepared columns, with an honest truncation notice',async()=>{
+  let list=fixtureList(schedule);
+  const client=clientFor({[schedulesPath]:()=>list,[schedulesPath+'/'+schedule.scheduleId+'/result']:{schedule:prepared,
+    result:{dataset:'parties',columns:['displayName'],rows:[{displayName:'Avery',secret:'Private details'}],truncated:true}}});
+  const h=await scheduleHarness(client);assert.equal(buttonLabelled(h.render(),'View prepared report'),null);
+  list=fixtureList(prepared,{...schedule,scheduleId:ID(74),status:'failed'});await h.click('Refresh schedules');
+  assert.match(textOf(h.render()),/Ready/);assert.match(textOf(h.render()),/Failed/);
+  await h.click('View prepared report');
+  const tree=h.render();assert.equal(textOf(find(tree,node=>node.type==='caption')),'Prepared report');
+  assert.match(textOf(tree),/Avery/);assert.doesNotMatch(textOf(tree),/Private details/);assert.match(textOf(tree),/more rows/i);
+  await h.click('Close prepared report');assert.equal(find(h.render(),node=>node.type==='table'),null);
+  assert.ok(client.calls.every(call=>call.method==='GET'));h.unmount();
+});
+
+test('a schedule mutation denied after sign-in expiry explains how to regain access without assuming a role change',async()=>{
+  const denied=Object.assign(new Error('Request was refused.'),{status:403});
+  for(const create of [true,false]){
+    const client=clientFor({['GET '+schedulesPath]:fixtureList(schedule),['POST '+schedulesPath]:denied,
+      ['POST '+schedulesPath+'/'+schedule.scheduleId+'/cancel']:denied});
+    const h=await scheduleHarness(client);
+    if(create){
+      h.change('scheduledReport',scheduledReport.reportId);h.change('prepareAt','2099-03-07T12:34');await h.submit();
+    }else await h.click('Cancel preparation');
+    assert.match(textOf(find(h.render(),node=>node.props?.role==='alert')),/sign in again.*access/i);
+    assert.equal(buttonLabelled(h.render(),'Cancel preparation'),null);
+    await h.click('Refresh schedules');
+    assert.ok(buttonLabelled(h.render(),'Cancel preparation'));h.unmount();
+  }
+});
+
+test('prepared work identifies the original scope instead of inferring it from current Sales access',async()=>{
+  for(const [workScope,label] of [['party','People and organizations only'],['sales','People, organizations, leads and opportunities'],['unknown','Original work scope unavailable']]){
+    const client=clientFor({[schedulesPath]:fixtureList(prepared),
+      [schedulesPath+'/'+prepared.scheduleId+'/result']:{schedule:prepared,result:{dataset:'tasks',workScope,columns:['title'],rows:[],truncated:false}}});
+    const report={...scheduledReport,dataset:'tasks',definition:{dataset:'tasks',columns:['title']}};
+    const h=await scheduleHarness(client,{},[report]);
+    await h.click('View prepared report');
+    assert.ok(textOf(h.render()).includes(label),label);
+    h.unmount();
+  }
+});
+
+test('tasks, activities and leads have usable default columns and readable private results gated by their module',async()=>{
+  for(const [dataset,field,value] of [['tasks','title','File receipt'],['activities','summary','Discuss proposal'],['leads','source','Referral']]){
+    const client=clientFor({[schedulesPath]:fixtureList(prepared),
+      [schedulesPath+'/'+prepared.scheduleId+'/result']:{schedule:prepared,result:{dataset,columns:[field],rows:[{[field]:value}],truncated:false}},
+      'POST /crm/reports/execute':{rows:[],truncated:false}});
+    const report={...scheduledReport,dataset,definition:{dataset,columns:[field]}};
+    const h=await scheduleHarness(client,{},[report]);
+    assert.equal(named(h.render(),'scheduledReport').props.disabled,false);
+    await h.click('View prepared report');assert.ok(textOf(h.render()).includes(value));h.unmount();
+    const restricted=await scheduleHarness(client,{modules:[core(),sales(undefined,'disabled')]},[report]);
+    assert.equal(named(restricted.render(),'scheduledReport').props.disabled,dataset==='leads');restricted.unmount();
+    const panel=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client);
+    choose(panel.render(p),dataset);await submitReport(panel.render(p));
+    const posted=client.calls.at(-1).body.definition;
+    assert.equal(posted.dataset,dataset);assert.ok(posted.columns.includes(field));
+    assert.deepEqual(posted.columns,REPORT_DATASETS[dataset].defaultColumns);
+  }
+  const offline=hookHarness('src/production/ReportsWorkspace.jsx').render(props({synthetic:true}));
+  assert.deepEqual(optionsOf(offline),['parties','opportunities','gifts','pledges']);
+  const instant='2026-01-31T14:59:00.000Z',clock={format:date=>'Local '+date.toISOString()};
+  for(const [dataset,key] of [['tasks','dueAt'],['tasks','completedAt'],['activities','occurredAt']]){
+    assert.equal(formatReportCell(REPORT_DATASETS[dataset],key,{[key]:instant},{clock}),'Local '+instant);
+  }
+});
+
+test('Sales access changes invalidate mixed work previews and manager CSV hints do not promise the full preview',async()=>{
+  const client=clientFor({'POST /crm/reports/execute':{rows:[{title:'Sales follow-up'}],truncated:true}});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{role:'staff',membership:{role:'staff',status:'active',coreProfile:'manager',coreExport:true}});
+  choose(h.render(p),'tasks');await submitReport(h.render(p));
+  const preview=textOf(h.render(p));assert.match(preview,/Sales follow-up/);assert.doesNotMatch(preview,/Export the complete file/);
+  p.modules=[core()];assert.doesNotMatch(textOf(h.render(p)),/Sales follow-up/);
+});
+
+test('older private schedules can be opened or cancelled, with retry and navigation to newer runs',async()=>{
+  const newer={...schedule,scheduleId:ID(100),status:'cancelled'},older={...schedule,scheduleId:ID(101)};
+  const first={schedules:[newer],hasMore:true,nextCursor:newer.scheduleId};
+  let offline=true;
+  const client=clientFor({
+    [schedulesPath]:path=>query(path).cursor?offline?new Error('Outage'):fixtureList(prepared,older):first,
+    [schedulesPath+'/'+prepared.scheduleId+'/result']:{schedule:prepared,
+      result:{dataset:'parties',columns:['displayName'],rows:[{displayName:'Older result'}],truncated:false}},
+    ['POST '+schedulesPath+'/'+older.scheduleId+'/cancel']:{schedule:{...older,status:'cancelled'}}
+  });
+  const h=await scheduleHarness(client);
+  assert.ok(buttonLabelled(h.render(),'Older schedules'));
+  await h.click('Older schedules');assert.match(textOf(h.render()),/Cancelled/);
+  assert.ok(find(h.render(),node=>node.props?.role==='alert'));
+  offline=false;await h.click('Older schedules');
+  assert.deepEqual(query(client.calls.at(-1).path),{limit:'100',cursor:newer.scheduleId});
+  assert.equal(buttonLabelled(h.render(),'Older schedules'),null);
+  assert.doesNotMatch(textOf(h.render()),/Cancelled/);
+  await h.click('Refresh schedules');assert.equal(query(client.calls.at(-1).path).cursor,newer.scheduleId);
+  await h.click('View prepared report');assert.match(textOf(h.render()),/Older result/);
+  await h.click('Cancel preparation');assert.equal(client.calls.at(-1).path,schedulesPath+'/'+older.scheduleId+'/cancel');
+  assert.match(textOf(h.render()),/Cancelled/);
+  await h.click('Newer schedules');assert.equal(client.calls.at(-1).path,schedulesPath+'?limit=100');
+  assert.equal(buttonLabelled(h.render(),'Newer schedules'),null);
+  assert.equal(buttonLabelled(h.render(),'View prepared report'),null);h.unmount();
+});
+
+test('scheduled reports distinguish unavailable reads, mismatched results and late requests from success',async()=>{
+  let list=new Error('raw database information'),finish;
+  const client=clientFor({[schedulesPath]:()=>list,[schedulesPath+'/'+schedule.scheduleId+'/result']:()=>new Promise(resolve=>{finish=resolve;})});
+  const h=await scheduleHarness(client);assert.ok(find(h.render(),node=>node.props?.role==='alert'));
+  assert.doesNotMatch(textOf(h.render()),/raw database|No scheduled reports/);
+  list=fixtureList(prepared);await h.click('Refresh schedules');
+  const result={dataset:'parties',columns:['displayName'],rows:[{displayName:'Secret row'}],truncated:false};
+  const wrong=h.click('View prepared report');finish({schedule:{...prepared,scheduleId:ID(75)},result});await wrong;
+  assert.doesNotMatch(textOf(h.render()),/Secret row/);assert.ok(find(h.render(),node=>node.props?.role==='alert'));
+  const pending=h.click('View prepared report');h.unmount();assert.equal(client.calls.at(-1).signal.aborted,true);
+  finish({schedule:prepared,result});await pending;assert.doesNotMatch(textOf(h.render()),/Secret row/);
+});
+
+test('scheduled reports require a fresh saved version selection after edits or uncertain writes',async()=>{
+  let records=fixtureList();
+  const client=clientFor({['GET '+schedulesPath]:()=>records,['POST '+schedulesPath]:new Error('private network details')});
+  const h=await scheduleHarness(client);
+  h.change('scheduledReport',scheduledReport.reportId);h.change('prepareAt','2099-03-07T12:34');
+  h.p.savedReports={status:'ready',reports:[{...scheduledReport,version:4}]};
+  assert.equal(named(h.render(),'scheduledReport').props.value,'');await h.submit();assert.equal(client.calls.length,1);
+  h.change('scheduledReport',scheduledReport.reportId);await h.submit();
+  assert.equal(client.calls.at(-1).body.reportVersion,4);assert.match(textOf(h.render()),/could not be confirmed/);
+  assert.doesNotMatch(textOf(h.render()),/private network details|Report scheduled for/);
+  assert.equal(buttonLabelled(h.render(),'Schedule report').props.disabled,true);
+  records=fixtureList({...schedule,reportVersion:4});await h.click('Refresh schedules');
+  assert.match(textOf(h.render()),/Pending/);assert.equal(named(h.render(),'scheduledReport').props.value,'');
+  assert.equal(client.calls.filter(call=>call.method==='POST').length,1);h.unmount();
+});
+
+test('scheduled reports reject a mismatched result dataset or columns for the same saved version',async()=>{
+  for(const result of [{dataset:'opportunities',columns:['name'],rows:[{name:'Wrong result'}],truncated:false},
+    {dataset:'parties',columns:['status'],rows:[{status:'Wrong result'}],truncated:false}]){
+    const client=clientFor({[schedulesPath]:fixtureList(prepared),[schedulesPath+'/'+schedule.scheduleId+'/result']:{schedule:prepared,result}});
+    const h=await scheduleHarness(client);await h.click('View prepared report');
+    assert.ok(find(h.render(),node=>node.props?.role==='alert'));assert.doesNotMatch(textOf(h.render()),/Wrong result/);h.unmount();
+  }
+});
+
+test('scheduled reports ignore stale permissions from suspended packs',async()=>{
+  const client=clientFor({[schedulesPath]:fixtureList()});
+  assert.equal(schedulePanel(client,{modules:[{...core(),state:'suspended'}]}),null);
+  const h=await scheduleHarness(client,{modules:[core(),fund(undefined,'suspended')]},
+    [{...scheduledReport,dataset:'gifts',definition:{dataset:'gifts',columns:['giftDate']}}]);
+  assert.equal(named(h.render(),'scheduledReport').props.disabled,true);
+  assert.equal(findAll(named(h.render(),'scheduledReport'),node=>node.type==='option').length,1);h.unmount();
+});
+
+test('report settings localize timestamps and exact amounts without changing calendar dates, ranges or currencies',async()=>{
+  const settings={locale:'fr-CA',displayTimezone:'America/Vancouver',defaultCurrency:'CAD'};
+  const instant='2024-03-01T01:30:00.000Z',expected=new Intl.DateTimeFormat('fr-CA',{timeZone:settings.displayTimezone,dateStyle:'medium',timeStyle:'short'}).format(new Date(instant));
+  const client=clientFor({['GET '+schedulesPath]:fixtureList({...schedule,dueAt:instant}),
+    'POST /crm/reports/execute':{rows:[{giftDate:'2024-03-01',createdAt:instant,amountCents:120015,currency:'EUR'},{amountCents:120015,currency:null}]}});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(client,{locale:undefined,modules:[{...core(),config:settings},fund()]});
+  const render=()=>h.render(p);choose(render(),'gifts');named(render(),'column-createdAt').props.onChange();
+  editReport(render(),'fromDate','2024-03-01');editReport(render(),'throughDate','2024-03-01');await submitReport(render());
+  assert.deepEqual(client.calls.at(-1).body.definition.dateRange,{from:'2024-03-01',to:'2024-03-01'});
+  const tree=render(),cells=findAll(tree,node=>node.type==='td').map(textOf);
+  assert.ok(cells.includes('2024-03-01'));assert.ok(cells.includes(expected));
+  assert.ok(cells.includes(new Intl.NumberFormat('fr-CA',{style:'currency',currency:'EUR'}).format(1200.15)));
+  assert.ok(cells.includes('120015'));assert.match(textOf(tree),/Default currency CAD/);
+  const panel=await scheduleHarness(client,settings);
+  assert.ok(textOf(panel.render()).includes(expected));assert.match(textOf(panel.render()),/2024-03-01 01:30 UTC/);panel.unmount();
+});
+
+test('report display falls back on malformed settings and keeps valid settings independent',()=>{
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor());
+  const hint=changes=>textOf(find(h.render({...p,...changes}),node=>node.props?.id==='report-display'));
+  assert.equal(hint({locale:'?!',displayTimezone:'+11:00',defaultCurrency:'bad currency'}),'Locale en-US · Time zone UTC · Default currency USD');
+  assert.equal(hint({locale:'de-de',displayTimezone:'Bogus/Zone',defaultCurrency:'eur'}),'Locale de-DE · Time zone UTC · Default currency EUR');
+});
+
+test('scheduled reports keep one row on replay and never describe a cancelled preparation as requeued',async()=>{
+  for(const status of ['pending','cancelled','ready','failed']){
+    const existing={...schedule,status};
+    const client=clientFor({['GET '+schedulesPath]:fixtureList(existing),['POST '+schedulesPath]:{schedule:existing}});
+    const h=await scheduleHarness(client);
+    h.change('scheduledReport',scheduledReport.reportId);h.change('prepareAt','2099-03-07T12:34');await h.submit();
+    assert.equal(findAll(h.render(),node=>node.type==='li').length,1);
+    assert.equal(find(h.render(),node=>node.props?.role==='alert'),null);
+    if(status!=='pending'){
+      assert.doesNotMatch(textOf(h.render()),/Report scheduled for/);
+      assert.match(textOf(find(h.render(),node=>node.props?.role==='status')),new RegExp(status,'i'));
+    }
+    h.unmount();
+  }
+});
+
+test('manager CSV exports require explicit permission and never extend to imports, schedules or optional packs',async()=>{
+  const enabled={role:'staff',status:'active',coreProfile:'manager',coreExport:true,coreBulk:false};
+  const modules=[...all,grants()];
+  const permissions=(member,role='staff',list=modules)=>reportAccessForDataset(list,role,'parties',member);
+  assert.deepEqual(permissions(enabled),{dataset:'parties',canImport:false,canSave:true,canExport:true});
+  for(const change of [{role:'viewer'},{status:'suspended'},{coreProfile:'member'},{coreExport:1},{coreExport:false,coreBulk:true}]){
+    assert.equal(permissions({...enabled,...change}).canExport,false);
+  }
+  assert.equal(permissions(enabled,'viewer').canExport,false);
+  assert.equal(permissions(enabled,'staff',[core({read:true,write:true,export:false})]).canExport,false);
+  assert.equal(permissions(enabled,'staff',[{...core(),state:'disabled'}]).canExport,false);
+  const client=clientFor({'POST /crm/exports':'displayName'}),p=props(client,{modules,role:'staff',membership:enabled});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),render=()=>h.render(p);
+  for(const dataset of Object.keys(REPORT_DATASETS)){
+    choose(render(),dataset);const tree=render();
+    assert.equal(named(tree,'reportName').props.disabled,false);
+    const work=['tasks','activities'].includes(dataset);
+    const download=buttonLabelled(tree,work?'Export Core CSV':'Export complete CSV');
+    assert.equal(download.props.disabled,!(work||dataset==='parties'));
+    if(work){
+      const description=find(tree,node=>node.props?.id===download.props['aria-describedby']);
+      assert.match(textOf(description),/only work linked to people and organizations/i);
+      assert.match(textOf(description),/preview.*Sales/i);
+    }
+    assert.equal(buttonLabelled(tree,'Preview file').props.disabled,true);
+    assert.equal(find(tree,node=>node.props?.savedReports),null);
+    await download.props.onClick();
+  }
+  assert.deepEqual(client.calls.filter(call=>call.path==='/crm/exports').map(call=>call.body.definition.dataset),['parties','tasks','activities']);
+  choose(render(),'parties');const exportClick=buttonLabelled(render(),'Export complete CSV').props.onClick;
+  p.membership={...enabled,coreExport:false};render();await exportClick();
+  assert.equal(client.calls.filter(call=>call.path==='/crm/exports').length,3);
+});
+
+test('manager CSV response is discarded when the grant changes before download',async t=>{
+  let finish;
+  const client=clientFor({'POST /crm/exports':()=>new Promise(resolve=>{finish=resolve;})});
+  const p=props(client,{modules:[core()],role:'staff',membership:{role:'staff',status:'active',coreProfile:'manager',coreExport:true}});
+  const h=hookHarness('src/production/ReportsWorkspace.jsx');
+  const created=t.mock.method(URL,'createObjectURL',()=> 'blob:unused');
+  const pending=buttonLabelled(h.render(p),'Export complete CSV').props.onClick();
+  p.membership={...p.membership,coreExport:false};h.render(p);
+  finish('displayName');await pending;
+  assert.equal(created.mock.callCount(),0);
+});
+
+const seriesRows=['2096-01-31','2096-02-29','2096-03-31'].map((day,index)=>({
+  ...schedule,scheduleId:ID(80+index),seriesId:ID(79),frequency:'monthly',seriesIndex:index+1,seriesCount:3,dueAt:day+'T14:05:00.000Z'
+}));
+function chooseSeries(h){
+  h.change('scheduledReport',scheduledReport.reportId);
+  h.change('prepareAt','2096-01-31T14:05');
+  h.change('frequency','monthly');
+}
+const reviewedTimes=h=>findAll(find(h.render(),node=>node.props?.['aria-label']==='Run dates (UTC)'),node=>node.type==='time').map(node=>node.props.dateTime);
+
+test('review a bounded series in UTC, preserving the original day after a short month, then confirm once',async()=>{
+  let finish;
+  const client=clientFor({['GET '+schedulesPath]:fixtureList(seriesRows[0]),['POST '+schedulesPath]:()=>new Promise(resolve=>{finish=resolve;})});
+  const h=await scheduleHarness(client);
+  const repeat=named(h.render(),'frequency');
+  assert.equal(repeat.props.value,'once');assert.equal(named(h.render(),'runCount'),null);
+  assert.deepEqual(findAll(repeat,n=>n.type==='option').map(n=>n.props.value),['once','daily','weekly','monthly']);
+  chooseSeries(h);
+  assert.match(textOf(h.render()),/Final run.*2096-03-31 14:05 UTC/);
+  await h.submit();
+  assert.equal(client.calls.length,1);
+  assert.deepEqual(reviewedTimes(h),seriesRows.map(row=>row.dueAt));
+  const confirm=buttonLabelled(h.render(),'Confirm schedule').props.onClick;
+  const pending=confirm();await confirm();assert.equal(client.calls.length,2);
+  assert.deepEqual(client.calls.at(-1).body,{reportId:scheduledReport.reportId,reportVersion:3,dueAt:seriesRows[0].dueAt,recurrence:{frequency:'monthly',count:3}});
+  finish({schedule:seriesRows[0],schedules:seriesRows});await pending;
+  assert.match(textOf(h.render()),/Report series saved\./);
+  assert.equal(findAll(h.render(),node=>node.type==='li').length,3);assert.equal(named(h.render(),'frequency').props.value,'once');
+  assert.match(textOf(h.render()),/Monthly · run 3 of 3/);h.unmount();
+});
+
+test('daily and weekly dates use UTC and changing any inputs invalidates confirmation',async()=>{
+  const client=clientFor({[schedulesPath]:fixtureList()});
+  const h=await scheduleHarness(client);chooseSeries(h);h.change('frequency','weekly');h.change('prepareAt','2099-12-31T23:59');
+  h.change('runCount','2');await h.submit();
+  assert.deepEqual(reviewedTimes(h),['2099-12-31T23:59:00.000Z','2100-01-07T23:59:00.000Z']);
+  const stale=buttonLabelled(h.render(),'Confirm schedule').props.onClick;
+  h.change('frequency','daily');assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);await stale();
+  await h.submit();assert.deepEqual(reviewedTimes(h),['2099-12-31T23:59:00.000Z','2100-01-01T23:59:00.000Z']);
+  h.change('runCount','12');assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);
+  await h.submit();assert.equal(reviewedTimes(h).length,12);
+  h.change('prepareAt','2100-01-01T10:00');assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);
+  await h.submit();h.p.savedReports={status:'ready',reports:[{...scheduledReport,version:4}]};
+  assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);
+  assert.equal(client.calls.length,1);h.unmount();
+});
+
+test('invalid run counts and dates beyond UTC year 9999 cannot be confirmed, switching back to once omits recurrence',async()=>{
+  const client=clientFor({['GET '+schedulesPath]:fixtureList(),['POST '+schedulesPath]:{schedule}});
+  const h=await scheduleHarness(client);chooseSeries(h);
+  for(const count of ['','0','1','2.1','13','1e1']){
+    h.change('runCount',count);await h.submit();
+    assert.ok(find(h.render(),n=>n.props?.role==='alert'));assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);
+  }
+  h.change('runCount','2');h.change('prepareAt','9999-12-31T10:00');
+  for(const frequency of ['daily','weekly','monthly']){
+    h.change('frequency',frequency);await h.submit();assert.match(textOf(h.render()),/9999/);
+    assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);
+  }
+  assert.equal(client.calls.length,1);
+  h.change('prepareAt','2099-03-07T12:34');h.change('frequency','once');await h.submit();
+  assert.deepEqual(client.calls.at(-1).body,{reportId:scheduledReport.reportId,reportVersion:3,dueAt:schedule.dueAt});h.unmount();
+});
+
+test('a missing, duplicated or mismatched run requires refresh before another attempt',async()=>{
+  for(const mismatch of [seriesRows.slice(1),[seriesRows[0],seriesRows[0],seriesRows[2]],
+    seriesRows.map((row,i)=>i===1?{...row,seriesId:ID(93)}:row),seriesRows.map((row,i)=>i===1?{...row,dueAt:schedule.dueAt}:row)]){
+    const client=clientFor({['GET '+schedulesPath]:fixtureList(),['POST '+schedulesPath]:{schedule:seriesRows[0],schedules:mismatch}});
+    const h=await scheduleHarness(client);chooseSeries(h);await h.submit();await h.click('Confirm schedule');
+    assert.match(textOf(h.render()),/could not be confirmed/);assert.doesNotMatch(textOf(h.render()),/Report series saved/);
+    assert.equal(buttonLabelled(h.render(),'Confirm schedule'),null);h.unmount();
+  }
+});
+
+test('series cancellation requires write access, pending status and confirmation, then refreshes prepared results',async()=>{
+  const path=schedulesPath+'/'+seriesRows[0].scheduleId+'/cancel-series';
+  let list=fixtureList(seriesRows[0],{...seriesRows[1],status:'ready'},{...seriesRows[2],status:'cancelled'});
+  const client=clientFor({['GET '+schedulesPath]:()=>list,['POST '+path]:()=>{
+    list=fixtureList({...seriesRows[0],status:'cancelled'},...list.schedules.slice(1));return {cancelledCount:1};
+  }});
+  const read=await scheduleHarness(client,{modules:[core({read:true,write:false})]});
+  assert.equal(buttonLabelled(read.render(),'Cancel series'),null);read.unmount();
+  const h=await scheduleHarness(client);
+  assert.equal(findAll(h.render(),n=>n.type==='button'&&textOf(n)==='Cancel series').length,1);
+  await h.click('Cancel series');await h.click('Keep series');assert.equal(buttonLabelled(h.render(),'Confirm cancellation'),null);
+  assert.equal(client.calls.length,2);await h.click('Cancel series');await h.click('Confirm cancellation');
+  assert.equal(client.calls.length,4);assert.equal(client.calls[2].path,path);assert.equal(client.calls[2].method,'POST');assert.deepEqual(client.calls[2].body,{});
+  assert.equal(client.calls[3].method,'GET');assert.match(textOf(h.render()),/Cancelled 1 pending run\./);
+  assert.equal(buttonLabelled(h.render(),'Cancel series'),null);assert.ok(buttonLabelled(h.render(),'View prepared report'));h.unmount();
+});
+
+test('Sales offers currency text with explicit units without converting old JPY to cents',()=>{
+ for(const [dataset,raw,exact] of [['leads','expectedValueCents','expectedValueText'],['opportunities','amountCents','amountText']]){
+  const spec=REPORT_DATASETS[dataset];
+  assert.equal(spec.fields[exact].type,'text');
+  assert.match(reportColumnLabel(spec,exact,[exact]),/currency/i);
+  assert.equal(formatReportCell(spec,exact,{[exact]:'KWD 1.230'}),'KWD 1.230');
+  assert.equal(formatReportCell(spec,raw,{[raw]:120,currency:'JPY'},{columns:[raw,'currency']}),'—');
+  assert.equal(formatReportCell(spec,raw,{[raw]:120},{columns:[raw]}),'120');
+ }
 });

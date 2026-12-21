@@ -386,6 +386,7 @@ test('a gift links only when posted, a grant-type gift from the funder, same cur
  assert.throws(()=>link({grant:linkGrant({stage:'closed',awardedCents:null})}),CONFLICT,'a pre-award close has nothing to link to');
  for(const status of ['voided','refunded'])assert.throws(()=>link({gift:gift({status})}),CONFLICT,status);
  assert.throws(()=>link({gift:gift({giftType:'cash'})}),CONFLICT);
+ assert.throws(()=>link({gift:gift({pledgeId:randomUUID()})}),CONFLICT,'already counted toward a pledge');
  assert.throws(()=>link({gift:gift({partyId:randomUUID()})}),CONFLICT);
  assert.throws(()=>link({gift:gift({currency:'CAD'})}),CONFLICT);
  assert.throws(()=>link({gift:gift({giftDate:'2026-06-16'})}),CONFLICT,'future gift');

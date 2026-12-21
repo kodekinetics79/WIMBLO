@@ -40,4 +40,6 @@ export async function restoreProductionSession({signal}={}){
 const uploadDocument=(path,{bytes,query={},signal}={})=>productionRequest(`${path}?${new URLSearchParams(query)}`,{method:'POST',body:bytes,headers:{'Content-Type':'application/octet-stream'},signal});
 const downloadDocument=(path,{signal}={})=>productionRequest(path,{response:'blob',signal});
 
-export const productionApi=Object.freeze({request:productionRequest,upload:uploadDocument,download:downloadDocument,restore:restoreProductionSession,setCsrf:setProductionCsrf,clear:clearProductionSession,subscribeSession:subscribeProductionSession,synthetic:false});
+const listAuditEvents=({cursor,signal}={})=>productionRequest(`/crm/audit?limit=25${cursor?'&cursor='+encodeURIComponent(cursor):''}`,{signal});
+
+export const productionApi=Object.freeze({request:productionRequest,listAuditEvents,upload:uploadDocument,download:downloadDocument,restore:restoreProductionSession,setCsrf:setProductionCsrf,clear:clearProductionSession,subscribeSession:subscribeProductionSession,synthetic:false});

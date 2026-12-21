@@ -503,6 +503,15 @@ const detailProps=(extra={})=>({client:stubClient({}),access:fundraisingAccess(p
   {eventId:ID(61),action:'gift.corrected',actorIdentityId:ID(2),details:{reason:'Fixed the date',changedFields:['giftDate']},at:'2026-11-03T10:00:00.000Z'}],receipts:[]}},...extra});
 const renderDetail=extra=>html(bundle('src/production/GiftDetail.jsx').default,detailProps(extra));
 
+test('gift detail explains the historical source and shows admins the batch reference for reconciliation',()=>{
+ const batchId=ID(99),seed={detail:{gift,receipts:[],events:[{eventId:ID(60),action:'gift.imported',details:{batchId},at:'2026-11-02T10:00:00.000Z'}]}};
+ const admin=renderDetail({seed,access:fundraisingAccess(packs.enabled,'admin')});
+ assert.match(admin,/Historical gift imported/);
+ assert.ok(admin.includes(batchId));
+ assert.ok(!renderDetail({seed}).includes(batchId));
+ assert.match(renderDetail({seed}),/Historical gift imported/);
+});
+
 test('gift detail shows allocations and history with reasons, and offers staff actions but refund only to owners',()=>{
   const staff=renderDetail();
   assert.match(staff,/General operations/);assert.match(staff,/Fixed the date/);assert.match(staff,/Gift recorded/);assert.match(staff,/Gift corrected/);

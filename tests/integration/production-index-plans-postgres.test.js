@@ -31,6 +31,7 @@ const VOLUME=Object.freeze({parties:30000,hotTasks:6000,otherTasks:20000,hotNote
 
 let fixture;
 const tenantA=randomUUID(),tenantB=randomUUID(),identity=randomUUID();
+const secondary=randomUUID(),secondaryOpen=randomUUID();
 let hotSubject;
 
 // noSeqScan only proves that a partial index is usable for the claim shape; the planner's own choice depends on state
@@ -87,11 +88,17 @@ before(async()=>{
     await q("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Plan A','north-america','us-east-1','us-east-1'),($2,'Plan B','north-america','us-east-1','us-east-1')",[tenantA,tenantB]);
     await q("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,'plans@example.invalid','Plans','x')",[identity]);
     await q("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES(gen_random_uuid(),$1,$3,'owner','active'),(gen_random_uuid(),$2,$3,'owner','active')",[tenantA,tenantB,identity]);
+  });
     // created_at is spread over roughly a year so a seven-day report range is a small slice of the tenant.
     for(const [tenant,rows] of [[tenantA,VOLUME.parties],[tenantB,VOLUME.otherTenantRows]]){
+      await owner.withTransaction(tenant,async session=>{
+      const q=(sql,values)=>session.query(sql,values);
       await q("INSERT INTO parties(tenant_id,party_id,party_type,display_name,status,created_at,updated_at) SELECT $1,gen_random_uuid(),'person','Party '||g,'active',now()-(g*interval '20 minutes'),now() FROM generate_series(1,$2::int) g",[tenant,rows]);
       await q("INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id,created_at,updated_at) SELECT tenant_id,party_id,'party',party_id,created_at,updated_at FROM parties WHERE tenant_id=$1",[tenant]);
+      });
     }
+  await owner.withTransaction(tenantA,async session=>{
+    const q=(sql,values)=>session.query(sql,values);
     await q(`CREATE TEMP TABLE plan_subjects AS SELECT party_id,row_number() OVER (ORDER BY party_id) AS n FROM parties WHERE tenant_id='${tenantA}'`);
     hotSubject=(await q('SELECT party_id::text FROM plan_subjects WHERE n=1')).rows[0].party_id;
     await q("INSERT INTO crm_tasks(tenant_id,task_id,subject_id,title,status,owner_identity_id,created_at,updated_at) SELECT $1,gen_random_uuid(),$2,'Hot task '||g,'open',$3,now()-(g*interval '30 seconds'),now() FROM generate_series(1,$4::int) g",[tenantA,hotSubject,identity,VOLUME.hotTasks]);
@@ -102,15 +109,23 @@ before(async()=>{
     const pipeline=randomUUID(),open=randomUUID(),won=randomUUID(),lost=randomUUID();
     await q("INSERT INTO pipelines(tenant_id,pipeline_id,name,is_default) VALUES($1,$2,'Plans',true)",[tenantA,pipeline]);
     await q("INSERT INTO pipeline_stages(tenant_id,stage_id,pipeline_id,name,kind,position,probability) VALUES($1,$2,$5,'Open','open',1,10),($1,$3,$5,'Won','won',2,100),($1,$4,$5,'Lost','lost',3,0)",[tenantA,open,won,lost,pipeline]);
+    await q("INSERT INTO pipelines(tenant_id,pipeline_id,name) VALUES($1,$2,'Renewal plans')",[tenantA,secondary]);
+    await q("INSERT INTO pipeline_stages(tenant_id,stage_id,pipeline_id,name,kind,position,probability) VALUES($1,$2,$3,'Open','open',1,20)",[tenantA,secondaryOpen,secondary]);
     // 'converted' needs a converted_opportunity_id, so the seeded leads use the four other statuses in equal shares.
-    await q("INSERT INTO leads(tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,expected_value_cents,currency,probability,expected_close_date) SELECT $1,gen_random_uuid(),s.party_id,$3,$4,'seed',(ARRAY['new','working','qualified','disqualified'])[(g%4)+1],10000,'USD',20,current_date+(g%365) FROM generate_series(1,$2::int) g JOIN plan_subjects s ON s.n=(g%$5::int)+1",[tenantA,VOLUME.leads,pipeline,open,VOLUME.parties]);
-    await q("INSERT INTO opportunities(tenant_id,opportunity_id,party_id,pipeline_id,stage_id,name,amount_cents,currency,probability,expected_close_date,status,created_at,updated_at) SELECT $1,gen_random_uuid(),s.party_id,$3,$4,'Opportunity '||g,25000,'USD',30,current_date+(g%365),'open',now()-(g*interval '30 minutes'),now() FROM generate_series(1,$2::int) g JOIN plan_subjects s ON s.n=(g%$5::int)+1",[tenantA,VOLUME.opportunities,pipeline,open,VOLUME.parties]);
+    await q("INSERT INTO leads(tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,expected_value_cents,currency,probability,expected_close_date) SELECT $1,gen_random_uuid(),s.party_id,CASE WHEN g%5=0 THEN $6::uuid ELSE $3::uuid END,CASE WHEN g%5=0 THEN $7::uuid ELSE $4::uuid END,'seed',(ARRAY['new','working','qualified','disqualified'])[(g%4)+1],10000,'USD',20,current_date+(g%365) FROM generate_series(1,$2::int) g JOIN plan_subjects s ON s.n=(g%$5::int)+1",[tenantA,VOLUME.leads,pipeline,open,VOLUME.parties,secondary,secondaryOpen]);
+    await q("INSERT INTO opportunities(tenant_id,opportunity_id,party_id,pipeline_id,stage_id,name,amount_cents,currency,probability,expected_close_date,status,created_at,updated_at) SELECT $1,gen_random_uuid(),s.party_id,CASE WHEN g%5=0 THEN $6::uuid ELSE $3::uuid END,CASE WHEN g%5=0 THEN $7::uuid ELSE $4::uuid END,'Opportunity '||g,25000,'USD',30,current_date+(g%365),'open',now()-(g*interval '30 minutes'),now() FROM generate_series(1,$2::int) g JOIN plan_subjects s ON s.n=(g%$5::int)+1",[tenantA,VOLUME.opportunities,pipeline,open,VOLUME.parties,secondary,secondaryOpen]);
+  });
     // Durable jobs: a small due set among many future and finished rows, plus another tenant with the same shape.
     for(const [tenant,due,future,done] of [[tenantA,VOLUME.jobsDue,VOLUME.jobsFuture,VOLUME.jobsDone],[tenantB,VOLUME.otherTenantRows,VOLUME.otherTenantRows,VOLUME.otherTenantRows]]){
+      await owner.withTransaction(tenant,async session=>{
+      const q=(sql,values)=>session.query(sql,values);
       await q("INSERT INTO wimblo_platform.durable_jobs(tenant_id,job_id,queue,kind,idempotency_key,payload,state,available_at) SELECT $1,gen_random_uuid(),'default','crm.task_reminder','due-'||g,'{}'::jsonb,'ready',now()-(g*interval '1 second') FROM generate_series(1,$2::int) g",[tenant,due]);
       await q("INSERT INTO wimblo_platform.durable_jobs(tenant_id,job_id,queue,kind,idempotency_key,payload,state,available_at) SELECT $1,gen_random_uuid(),'default','crm.task_reminder','future-'||g,'{}'::jsonb,'ready',now()+(g*interval '1 minute') FROM generate_series(1,$2::int) g",[tenant,future]);
       await q("INSERT INTO wimblo_platform.durable_jobs(tenant_id,job_id,queue,kind,idempotency_key,payload,state,available_at,completed_at) SELECT $1,gen_random_uuid(),'default','crm.task_reminder','done-'||g,'{}'::jsonb,'completed',now()-interval '1 day',now() FROM generate_series(1,$2::int) g",[tenant,done]);
+      });
     }
+  await owner.withAdminSession(async session=>{
+    const q=(sql,values)=>session.query(sql,values);
     for(const table of ['parties','crm_subjects','crm_tasks','crm_notes','crm_activities','leads','opportunities','wimblo_platform.durable_jobs'])await q(`VACUUM (ANALYZE) ${table}`);
   });
 });
@@ -173,6 +188,21 @@ test('the lead list reads close-date order from the new index, with and without 
     const result=await plan(statement);
     assert.ok(result.indexes.has('leads_close_date'),`lead:list (${statement.values[1]??'all'}) used ${[...result.indexes]}`);
     assert.equal(result.nodes.has('Sort'),false);
+  }
+});
+
+test('a separate pipeline reads leads and opportunities in close order using both scope keys',async()=>{
+  for(const [method,tag,index,status] of [
+    ['listLeads','/*lead:list*/','leads_pipeline_close','working'],
+    ['listOpportunities','/*opportunity:list*/','opportunities_pipeline_close','open']
+  ]){
+    for(const filter of [null,status]){
+      const spy=capture(),repository=createCrmRepository({tenantPool:spy.pool});
+      await repository[method](tenantA,{pipelineId:secondary,status:filter,limit:50});
+      const result=await plan(tagged(spy.captured,tag));
+      assert.ok(result.indexes.has(index),tag+' used '+[...result.indexes]);
+      assert.equal(result.nodes.has('Sort'),false);
+    }
   }
 });
 

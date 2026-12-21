@@ -67,13 +67,18 @@ before(async()=>{
     await q("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Fund A','north-america','us-east-1','us-east-1'),($2,'Fund B','north-america','us-east-1','us-east-1')",[tenantA,tenantB]);
     await q("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,'fundrpt@example.invalid','Fund','x')",[identity]);
     await q("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES(gen_random_uuid(),$1::uuid,$2::uuid,'owner','active'),(gen_random_uuid(),$3::uuid,$2::uuid,'owner','active')",[tenantA,identity,tenantB]);
+  });
     for(const [tenant,parties] of [[tenantA,[partyA1,partyA2]],[tenantB,[partyB1]]]){
+      await owner.withTransaction(tenant,async session=>{
+      const q=(sql,values)=>session.query(sql,values);
       await q("INSERT INTO fundraising_settings(tenant_id,base_currency,fiscal_year_start_month) VALUES($1,'USD',7)",[tenant]);
       for(const party of parties)await q("INSERT INTO parties(tenant_id,party_id,party_type,display_name,status) VALUES($1,$2::uuid,'person','Donor '||left($2::uuid::text,8),'active')",[tenant,party]);
+      });
     }
     for(const [tenant,id,name] of [[tenantA,designationA1,'General'],[tenantA,designationA2,'Scholarships'],[tenantB,designationB,'Other tenant fund']])
-      await q("INSERT INTO fundraising_designations(tenant_id,designation_id,name,department,account_code,description,status) VALUES($1,$2::uuid,$3,'Giving','4000','','active')",[tenant,id,name]);
-    await q("INSERT INTO fundraising_campaigns(tenant_id,campaign_id,name,campaign_type,goal_cents,currency,start_date,status,description) VALUES($1,$2::uuid,'Spring appeal','annual',100000,'USD','2026-01-01','active','')",[tenantA,campaignA]);
+      await owner.withTransaction(tenant,session=>session.query("INSERT INTO fundraising_designations(tenant_id,designation_id,name,department,account_code,description,status) VALUES($1,$2::uuid,$3,'Giving','4000','','active')",[tenant,id,name]));
+  await owner.withTransaction(tenantA,async session=>{
+    await session.query("INSERT INTO fundraising_campaigns(tenant_id,campaign_id,name,campaign_type,goal_cents,currency,start_date,status,description) VALUES($1,$2::uuid,'Spring appeal','annual',100000,'USD','2026-01-01','active','')",[tenantA,campaignA]);
   });
   // Tenant A: the 2026-03 window is bounded by gifts on 02-28 and 04-01; the 03-01 gift was created late on UTC 03-01 (already 03-02 in Kiritimati).
   await seedGift(tenantA,{partyId:partyA1,designations:[[designationA1,1000]],giftDate:'2026-02-28',createdAt:'2026-02-28T12:00:00Z'});

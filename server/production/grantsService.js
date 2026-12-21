@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+import {expectedVersion} from './fundraisingRules.js';
 import {assertGiftLinkable,canSeeAdmin} from './grantsRules.js';
 
 // Grants service (pack v1, plan sections 3-4). Both the grants and core packs must allow the action (defence in depth, and it
@@ -59,6 +60,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     const grantSide={asOf,currency:grant.currency,requestedCents:grant.requestedCents,awardedCents,awardUnknown,linkedCents};
     const unavailable=()=>({available:false,...grantSide});
     if(!giftReader||typeof giftReader.getGift!=='function')return unavailable();
+    const activeIds=new Set(links.map(link=>link.linkId));
     const drift=[];let receivedCents=0;
     for(const item of links){
       let gift;
@@ -73,23 +75,33 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
       flag(!posted,'gift_not_posted');flag(gift.amountCents!==item.amountCentsAtLink,'amount_changed');flag(!sameParty,'party_changed');flag(!sameCurrency,'currency_changed');flag(!isGrant,'type_changed');
       if(posted&&isGrant&&sameParty&&sameCurrency&&gift.giftDate<=asOf)receivedCents=sum(receivedCents,gift.amountCents,'Received amount');
     }
+    // A gift can be unlinked and corrected or pledged while these reads are in flight.
+    // Even relinking the same gift creates a new link with its own amount snapshot.
+    const current=await repository.getReconciliationState(input.tenantId,input.grantId);
+    if(!current||current.version!==grant.version||current.linkIds.length!==activeIds.size||current.linkIds.some(id=>!activeIds.has(id)))
+      persistenceFail(PERSISTENCE_CODES.CONFLICT,'The grant or its linked gifts changed. Reload to reconcile the current amounts.');
     return {available:true,...grantSide,receivedCents,balanceCents:awardedCents===null?0:Math.max(0,awardedCents-receivedCents),drift};
   }
 
   async function linkGift(input){
     if(!isUuid(input.grantId)||!isUuid(input.giftId))invalid('Grant and gift IDs are required.');
+    const expectedGiftVersion=expectedVersion(input.expectedGiftVersion),expectedGrantVersion=expectedVersion(input.expectedGrantVersion);
     if(!giftReader||typeof giftReader.getGift!=='function')persistenceFail(PERSISTENCE_CODES.ISOLATION,'Fundraising is not readable, so gifts cannot be linked.');
     const grant=await getGrantRow(input);
+    if(grant.grantId!==input.grantId.toLowerCase()||grant.version!==expectedGrantVersion)
+      persistenceFail(PERSISTENCE_CODES.CONFLICT,'The grant changed. Reload and review it before linking.');
     // The stage is checked before the cross-pack read; the full gift rules run on the snapshot, and the repository repeats them under the grant lock.
     if(!LINKABLE_STAGES.has(grant.stage))persistenceFail(PERSISTENCE_CODES.CONFLICT,'Gifts can only be linked to an awarded or closed grant.');
     const gift=await giftReader.getGift({tenantId:input.tenantId,actorRole:input.actorRole,actorIdentityId:input.actorIdentityId,giftId:input.giftId});
     if(!gift)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Gift was not found.');
+    if(gift.giftId!==input.giftId.toLowerCase()||gift.version!==expectedGiftVersion)
+      persistenceFail(PERSISTENCE_CODES.CONFLICT,'The gift changed. Reload and review it before linking.');
     const links=await repository.listActiveGiftLinks(input.tenantId,input.grantId);
     let linkedCents=0;for(const item of links)linkedCents=sum(linkedCents,item.amountCentsAtLink,'Linked amount');
     assertGiftLinkable({gift,grant,linkedCents,activeLinks:links.length,today:today()});
     if(typeof repository.giftHasActiveGrantLink==='function'&&await repository.giftHasActiveGrantLink(input.tenantId,input.giftId))persistenceFail(PERSISTENCE_CODES.CONFLICT,'This gift is already linked to another grant award.');
     const {tenantId,actorIdentityId,actorRole}=input;
-    return repository.createGiftLink({tenantId,actorIdentityId,actorRole,grantId:input.grantId,gift:{giftId:gift.giftId,partyId:gift.partyId,amountCents:gift.amountCents,currency:gift.currency,giftType:gift.giftType,status:gift.status,giftDate:gift.giftDate}});
+    return repository.createGiftLink({tenantId,actorIdentityId,actorRole,grantId:input.grantId,expectedGrantVersion,gift:{giftId:gift.giftId,partyId:gift.partyId,amountCents:gift.amountCents,currency:gift.currency,giftType:gift.giftType,status:gift.status,giftDate:gift.giftDate}});
   }
 
   function milestoneWindow(input){

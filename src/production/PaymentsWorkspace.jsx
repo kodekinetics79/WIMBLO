@@ -1,0 +1,232 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {accessFor,actionsFor,createPaymentsApi,eventNames,formatMoney,labels,titles,verifySaved} from './PaymentsApi.js';
+import {PaymentsDialog} from './PaymentsDialog.jsx';
+import PaymentsSettlements from './PaymentsSettlements.jsx';
+import './Payments.css';
+
+function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
+function Summary({row,children,showPrepared=false}){
+ return <div className="pay-summary pay-stack">
+  <div className="pay-headline">
+   <div className="pay-contact">
+    <strong>{row.partyName}</strong>
+    <span>{labels[row.status]}</span>
+    <small>Version {row.version}</small>
+   </div>
+   <strong className="pay-amount">{formatMoney(row)}</strong>
+  </div>
+  {children}
+  <div className="pay-meta">
+   <small>Intent ID <code>{row.intentId}</code></small>
+   <small>CRM record ID <code>{row.partyId}</code></small>
+   <small>Updated <Time value={row.updatedAt}/></small>
+   {showPrepared?<small>Prepared <Time value={row.createdAt}/></small>:null}
+  </div>
+  {row.status==='prepared'&&!row.partyActive?<p>This CRM contact is unavailable for checkout simulation.</p>:
+   !row.partyVersionCurrent&&row.status==='prepared'?<p>This CRM contact changed. Cancel this intent and prepare a new one.</p>:null}
+ </div>;
+}
+const balanceLabels={availableMinor:'Available',capturedMinor:'Captured',refundedMinor:'Refunded',disputedMinor:'In dispute',lostMinor:'Lost'};
+function TestBalances({row,balances,provider}){
+ return <section className="pay-balances pay-stack" aria-label="Test balances">
+  <h3>Test balances</h3>
+  <dl className={formatMoney(row).length>12?'pay-totals pay-wide':'pay-totals'}>{Object.entries(balanceLabels).map(([key,label])=>
+   <div key={key}><dt>{label}</dt><dd>{formatMoney({...row,amountMinor:balances[key]})}</dd></div>)}
+  </dl>
+  <p>Simulations leave gifts and receipts unchanged.</p>
+  {provider==='disabled'?<p>The test provider is disabled. Only history is available.</p>:
+   balances.disputedMinor?<p>One dispute is open. Release the full amount or record it as lost.{balances.availableMinor?' Refunds can use the available balance.':''}</p>:
+   !balances.availableMinor?<p>No test balance remains available.</p>:null}
+ </section>;
+}
+function EventHistory({events,page,hasMore,onPage,focus}){
+ return <section className="pay-panel pay-stack" aria-label="Test events">
+  <h3 ref={focus} tabIndex={-1}>Test events</h3>
+  {events.length?<><p>These events record a local simulation. They do not prove payment or settlement.</p>
+   <small>Newest first · Page {page}</small><ol className="pay-list pay-events">{events.map(item=><li key={item.eventId}>
+    <div className="pay-headline"><strong>{eventNames[item.type]}</strong><strong>{formatMoney(item)}</strong></div>
+    <div className="pay-meta"><small>Event ID <code>{item.eventId}</code></small><small><Time value={item.at}/></small></div>
+   </li>)}</ol>
+   {page>1||hasMore?<div className="fr-actions">
+    {page>1?<button type="button" className="prod-secondary" onClick={()=>onPage(page-1)}>Newer events</button>:null}
+    {hasMore?<button type="button" className="prod-secondary" onClick={()=>onPage(page+1)}>Older events</button>:null}
+   </div>:null}
+  </>:<p>No test events recorded.</p>}
+ </section>;
+}
+function failure(status,action){
+ if(status===401||status===403)return 'Sign out and sign in again, then check your Payments access.';
+ if(status===404)return 'This record is unavailable. Reload to review current intents.';
+ if((status===409||status===400)&&['refund','dispute','release','loss'].includes(action))
+  return 'This simulation could not be recorded. Reload and review the latest test balances.';
+ if(status===400)return 'Check the contact, amount and currency before preparing the intent again.';
+ if(status===409)return action==='simulate'?'This intent, contact or provider changed. Reload to check the current status. If the CRM record changed, cancel the prepared intent and prepare a new one.':
+  'This contact or intent changed. Reload and check the latest details.';
+ return 'Could not verify payment intents. Reload to try again.';
+}
+export function PaymentsSession({client,access,recoveryRef,sources}){
+ const [view,setView]=useState({loading:true}),[query,setQuery]=useState(''),[selection,setSelection]=useState({q:'',page:1});
+ const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
+ const [settlements,setSettlements]=useState(null),[guard,setGuard]=useState(false);
+ const flight=useRef(null),focus=useRef(null);
+ const writable=accessFor(access).write;
+ async function load(target={},saved=null){
+  flight.current?.abort();setDialog(null);setPending(null);
+  const controller=new AbortController(),{signal}=controller;
+  flight.current=controller;setView(previous=>({target,loading:true,provider:target.intentId?undefined:previous.provider}));
+  const {intentId,q='',page=1}=target;
+  try{
+   const api=createPaymentsApi(client);
+   if(!intentId){
+    setSelection({q,page});setQuery(q);
+    const list=await api.list(q,page,signal);
+    if(signal.aborted)return;
+    // The workspace scopes this ref to one signed-in actor, tenant and module.
+    // Verify current access before showing any prior review.
+    const savedRequest=writable&&recoveryRef?.current;
+    if(savedRequest){
+     const {kind,command}=savedRequest;
+     if(kind==='source'){
+      setGuard(true);setSettlements({id:command.settlementId});
+      setView({provider:list.provider});
+     }else if(kind==='settlement'){
+      setGuard(true);setSettlements({restore:savedRequest});
+      setView({provider:list.provider});
+     }else{
+      setPending(command);
+      setView({provider:list.provider,target:{intentId:command.row?.intentId}});
+     }
+    }else setView({target,list,provider:list.provider});
+    return;
+   }
+   let detail=await api.detail(intentId,signal,page,target.history);if(signal.aborted)return;
+   let notice='';
+   if(detail.changed){
+    target={intentId};
+    detail=await api.detail(intentId,signal);if(signal.aborted)return;
+    notice='The intent changed. Showing the latest test events.';
+   }
+   setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
+  }catch(err){
+   if(signal.aborted)return;
+   setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+  }
+ }
+ useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
+ useEffect(()=>{
+  // Keep keyboard focus in the task guide when a background read finishes.
+  if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
+  if(!view.loading&&!view.idle)focus.current?.focus();
+ },[view,pending]);
+ const {target={},list,detail,provider}=view,row=detail?.intent;
+ function showPage(page){
+  // Only retain newer event rows while viewing the same version.
+  const previous=target.history?.newer||[];
+  const newer=page>detail.page?[...previous,...detail.events]:previous.slice(0,(page-1)*25);
+  return load({intentId:row.intentId,page,history:{version:row.version,newer}});
+ }
+ function openIntents(intentId){
+  if(guard)return;
+  setSettlements(null);return load(intentId?{intentId}:selection);
+ }
+ function openSettlements(id){
+  if(dialog||pending||view.loading||!provider)return;
+  setSettlements({id});
+ }
+ function change(e){
+  if(!provider)return;
+  flight.current?.abort();setQuery(e.target.value);setView({idle:true,provider});
+ }
+ function search(e){e.preventDefault();if(!provider)return;return load({q:query.trim(),page:1,search:true});}
+ function close(command){setDialog(null);setPending(command||null);}
+ function refuse(status,action){close();setView({target,error:failure(status,action)});}
+ function saved({command,result}){return load({intentId:result.intentId},{command,result});}
+ return <section className="fr-workspace pay-workspace" aria-label="Payments">
+  <header className="fr-header">
+   <div><p>Internal intents and test events</p><h1>Payments</h1></div>
+   <div className="pay-provider">
+    <span>No money collected.</span>
+    {provider?<span>{provider==='test'?'Test only':'Provider disabled'}</span>:null}
+    {!writable?<span>Read-only</span>:null}
+   </div>
+  </header>
+  {provider&&!pending?<div className="fr-tabs" role="group" aria-label="Payments views">
+   <button type="button" disabled={guard||Boolean(dialog)} className={!settlements?'is-active':''} aria-pressed={!settlements} onClick={()=>openIntents()}>Intents</button>
+   <button type="button" disabled={guard||Boolean(dialog)||Boolean(view.loading)} className={settlements?'is-active':''} aria-pressed={Boolean(settlements)} onClick={()=>openSettlements()}>Settlements</button>
+  </div>:null}
+  {settlements?<PaymentsSettlements {...{client,access,provider,sources}} initialId={settlements.id} restore={settlements.restore} recoveryRef={recoveryRef} onGuard={setGuard} onIntent={openIntents}/>:<>
+  {view.loading?<p role="status">Checking payment intents…</p>:null}
+  {view.error?<div role="alert" className="prod-inline-error pay-stack" ref={focus} tabIndex={-1}>
+   {view.error}
+   <div className="fr-actions">
+    <button type="button" onClick={()=>load(target,view.saved)}>Reload</button>
+    {target.intentId?<button type="button" className="prod-secondary" onClick={()=>load(selection)}>Back to intents</button>:null}
+   </div>
+  </div>:null}
+  {pending?<div role="alert" className="fr-note pay-stack" ref={focus} tabIndex={-1}>
+   Save unconfirmed. Resume this request before leaving Payments.
+   <div><button type="button" onClick={()=>setDialog(pending.action)}>Resume save</button></div>
+  </div>:null}
+  {!pending&&!view.error&&!target.intentId?<section className="pay-panel pay-stack" aria-label="Payment intents">
+   <div className="pay-line">
+    <h2>Payment intents</h2>
+    {writable?<button type="button" disabled={!provider||Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New intent</button>:null}
+   </div>
+   <p className="pay-guidance">Use CRM contacts only. Never enter card or bank details. Preparing an intent does not create a donation or receipt.</p>
+   <form role="search" className="pay-search" aria-label="Payment intents" onSubmit={search}>
+    <label>Contact name<input type="search" disabled={!provider} autoComplete="off" name="q" maxLength={200} value={query} onChange={change}/></label>
+    <button type="submit" className="prod-secondary" disabled={!provider}>Search</button>
+    <button type="button" className="prod-secondary" disabled={!provider} onClick={()=>load()}>Clear search</button>
+   </form>
+   {list?<div className="pay-stack">
+    <div className="pay-line">
+     <small tabIndex={-1} ref={target.search?null:focus} role="status">Page {list.page} · {list.intents.length} {list.intents.length===1?'intent':'intents'}</small>
+     <button type="button" className="prod-secondary" onClick={()=>load(selection)}>Refresh intents</button>
+    </div>
+    {list.intents.length?<ul className="pay-list pay-directory" aria-label="Payment intents">
+     {list.intents.map(item=><li key={item.intentId}>
+      <div id={'pay-'+item.intentId}><Summary row={item}/></div>
+      <div><button type="button" className="prod-secondary" aria-describedby={'pay-'+item.intentId}
+       onClick={()=>load({intentId:item.intentId})}>Open intent</button></div>
+     </li>)}
+    </ul>:<p>{selection.q?'No intents match this contact name.':'No payment intents on this page.'}</p>}
+    <div className="fr-actions">
+     {list.page>1?<button type="button" className="prod-secondary" onClick={()=>load({...selection,page:list.page-1})}>Previous intents</button>:null}
+     {list.hasMore?<button type="button" onClick={()=>load({...selection,page:list.page+1})}>Next intents</button>:null}
+    </div>
+   </div>:null}
+  </section>:null}
+  {detail&&!pending?<section aria-label="Intent details" className="pay-stack">
+   <div className="fr-actions">
+    <button type="button" className="prod-secondary" onClick={()=>load(selection)}>Back to intents</button>
+    <button type="button" className="prod-secondary" onClick={()=>load({intentId:row.intentId})}>Refresh intent</button>
+   </div>
+   {view.notice?<p role="status" className="pay-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
+   <div className="pay-panel pay-stack">
+    <h2 ref={view.notice||target.history?null:focus} tabIndex={-1}>Intent details</h2>
+    <Summary row={row} showPrepared>
+     {row.status==='simulated'?<TestBalances row={row} balances={detail.balances} provider={provider}/>:null}
+    </Summary>
+    {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'A test checkout can record one local simulation. No external account is used.':
+     'Checkout simulation is unavailable. This prepared record can be cancelled.'}</p>:null}
+    {detail.settlement?<div className="pay-stack">
+     <p>{detail.settlement.status==='posted'?'Posted internally. This test capture is locked.':'Matched to a simulated payout. Unmatch it before adjusting the capture.'}</p>
+     <small>Settlement ID <code>{detail.settlement.settlementId}</code> · Version {detail.settlement.version}</small>
+     <div><button type="button" className="prod-secondary" onClick={()=>openSettlements(detail.settlement.settlementId)}>Review settlement</button></div>
+    </div>:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
+     <button type="button" key={action} className={action==='cancel'||index>0?'prod-secondary':''} onClick={()=>setDialog(action)}>{titles[action]}</button>)}</div>}
+   </div>
+   <EventHistory {...detail} onPage={showPage} focus={target.history?focus:null}/>
+  </section>:null}
+  {dialog?<PaymentsDialog {...{client,access,provider,recoveryRef}} row={pending?.row||row} action={dialog} balances={pending?.balances||detail?.balances} recovery={pending}
+   onClose={close} onSaved={saved} onRefused={refuse}/>:null}
+  </>}
+ </section>;
+}
+
+export default function PaymentsWorkspace({client,access,recoveryRef,sources}){
+ if(client.synthetic||!accessFor(access).read){
+  return <section aria-label="Payments"><h1>Payments</h1><p role="alert">Payments is unavailable in this workspace.</p></section>;
+ }
+ return <PaymentsSession key={[access.role,Boolean(access.admin),Boolean(access.writable),Boolean(sources?.dues),Boolean(sources?.gift)].join('-')} {...{client,access,recoveryRef,sources}}/>;
+}

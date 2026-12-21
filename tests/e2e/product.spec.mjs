@@ -7,6 +7,91 @@ import {validateCoreEvidence} from './core-evidence.mjs';
 const run=promisify(execFile);
 const options={cwd:new URL('../../',import.meta.url),timeout:240_000,maxBuffer:2*1024*1024};
 const marker='PRODUCT_E2E_RESULT ';
+
+test('Core first sign-in, enrollment and single-use recovery at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-access'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_ACCESS_RESULT '));
+ assert.ok(line,'Requires executed first sign-in and recovery journeys');
+ const evidence=JSON.parse(line.slice('CORE_ACCESS_RESULT '.length));
+ assert.equal(evidence.cleanup,true);
+ assert.deepEqual(evidence.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of evidence.journeys){
+  assert.equal(row.codes,8);
+  assert.equal(row.replay,401);
+  for(const key of ['enrolled','acknowledged','recoveryLogin','logout','noOverflow'])assert.equal(row[key],true);
+ }
+});
+
+
+test('Core workspace administration applies settings and protects access changes on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-administration'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_ADMINISTRATION_RESULT '));
+ assert.ok(line,'Requires executed settings and membership changes');
+ const result=JSON.parse(line.slice('CORE_ADMINISTRATION_RESULT '.length));
+ assert.equal(result.cleanup,true);
+ assert.deepEqual(result.journeys.map(item=>item.viewport),['desktop','mobile']);
+ for(const row of result.journeys){
+  for(const key of ['settingsReload','staleRecovery','reportPreferences','sessionRevoked','suspendRestore','roleRestored','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+  assert.ok(row.axeChecks>=2);
+ }
+});
+
+
+test('Core record customization, personal views and reviewed bulk actions across desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-customization'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_CUSTOMIZATION_RESULT '));
+ assert.ok(line,'Requires executed profile and directory workflows');
+ const result=JSON.parse(line.slice('CORE_CUSTOMIZATION_RESULT '.length));
+ assert.equal(result.cleanup,true);
+ assert.ok(result.schemaVersion>=33);
+ assert.deepEqual(result.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of result.journeys){
+  for(const key of ['typedField','profileReload','tagFilter','listFilter','viewReload','bulkPreview','bulkCommit','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+  assert.equal(row.changedParties,2);
+  assert.ok(row.axeChecks>=2);
+ }
+});
+
+
+test('Core connection lifecycle, read-only API and signed change notices across desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-connection'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_CONNECTION_RESULT '));
+ assert.ok(line,'Requires real local connection proof');
+ const result=JSON.parse(line.slice('CORE_CONNECTION_RESULT '.length));
+ assert.equal(result.cleanup,true);
+ assert.deepEqual(result.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of result.journeys){
+  assert.equal(row.events,1);
+  for(const key of ['scopedRead','signed','rotation','revocation','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Core teams, individual Manager grants and revocation across desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-teams'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_TEAMS_RESULT '));
+ assert.ok(line,'Requires real two-session team and Manager proof');
+ const result=JSON.parse(line.slice('CORE_TEAMS_RESULT '.length));
+ assert.equal(result.cleanup,true);
+ assert.deepEqual(result.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of result.journeys){
+  assert.equal(row.grant,row.viewport==='desktop'?'export':'bulk');
+  for(const key of ['roster','namedRole','revocation','separateGrants','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Core invitation from owner to new member, revocation, enrollment and sign-in across desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-invitations'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_INVITE_RESULT '));
+ assert.ok(line,'Requires delivered test inbox and real browser proof');
+ const result=JSON.parse(line.slice('CORE_INVITE_RESULT '.length));
+ assert.equal(result.cleanup,true);
+ assert.deepEqual(result.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of result.journeys){
+  assert.equal(row.messages,3);
+  for(const key of ['existingMembership','inviterCannotReadCode','revocation','accepted','mfaRequired','memberLogin','singleUse','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
 function evidence(stdout){
  const line=stdout.split('\n').find(line=>line.startsWith(marker));
  assert.ok(line,'Browser launch/preflight alone is not product journey evidence');
@@ -137,4 +222,470 @@ test('task creation: persisted options, real ambiguous-request recovery and inde
   assert.ok(row.axe.length>=4);for(const audit of row.axe){assert.equal(audit.violations,0);assert.equal(audit.incomplete,0);}
  }
  console.log(JSON.stringify(result));assert.doesNotMatch(stderr,/Product E2E failed/);
+});
+
+
+test('reviewed merge: persisted identities, explicit direction, stale review and exact retry at desktop/mobile',async()=>{
+ const {stdout,stderr}=await run(process.execPath,['scripts/product-e2e.mjs','--core-merge'],{...options,timeout:360_000,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_MERGE_RESULT '));assert.ok(line,'Merge requires executed browser evidence');
+ const result=JSON.parse(line.slice('CORE_MERGE_RESULT '.length));assert.equal(result.mode,'journey');assert.equal(result.scope,'core-merge-workflows');assert.equal(result.cleanup,true);assert.ok(result.schemaVersion>=31);
+ for(const viewport of ['desktop','mobile']){
+  const row=result.journeys.find(item=>item.viewport===viewport);assert.ok(row,viewport);
+  for(const key of ['weakUnicodeSuggestions','manualTarget','explicitDirection','persistedReload','originalSubtypesPreserved','subjectIdentityPreserved','priorEventsPreserved','survivorNavigation','staleReview','freshConfirmation','committedAbortRecovery','exactKeyReplay','replayed','noDuplicateLedgerOrAudit','blockedReferencesPreserved','viewerReadOnly','noOverflow'])assert.equal(row[key],true,`${viewport}: ${key}`);
+  assert.equal(row.viewerPreviewStatus,403);assert.equal(row.viewerCommitStatus,403);
+  assert.equal(row.partyType,viewport==='desktop'?'person':'organization');
+  assert.deepEqual(row.axe.map(audit=>audit.state).sort(),['eligible-human-review','retained-original','stale-review','uncertain-commit','blocked-reference','viewer-retained-original'].sort());for(const audit of row.axe){assert.equal(audit.violations,0);assert.equal(audit.incomplete,0);}
+ }
+ console.log(JSON.stringify(result));assert.doesNotMatch(stderr,/Product E2E failed/);
+});
+
+test('Workspace guide keeps tasks role-aware and supports keyboard filters and reduced motion',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--workspace-guide'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='WORKSPACE_GUIDE_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['guidedNavigation','selectionRetained','roleBound','guide','filters','create','importEntry','reducedMotion','keyboard'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Intelligence priorities require explicit permission and fresh source records',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--intelligence-priorities'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='INTELLIGENCE_PRIORITIES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['optIn','exactRetry','ownTasks','sourceVerified','staleDenied','optOut','staffCleared','coreReturn','viewerDenied','providerDisabled','reducedMotion','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Payment sources compare posted simulations to local records',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--payment-sources'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PAYMENT_SOURCES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['linked','reloaded','stale','unlinked','exactRetry','noPayment','keyboard','noOverflow','giftCompared'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Payment settlements reconcile net amounts without moving money',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--payment-settlements'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PAYMENT_SETTLEMENTS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['unmatched','netVerified','matched','unmatchedAgain','rematched','posted','exactRetry','postingIdRetained','adjustmentsLocked','reloaded','noCharge','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Payment adjustments manage simulated refunds and disputes',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--payment-adjustments'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PAYMENT_ADJUSTMENTS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['refunded','exactRetry','disputed','overRefundDenied','released','lost','conserved','history','reloaded','noCharge','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Payment intents protect disabled checkout and signed simulation',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--payment-intents'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PAYMENT_INTENTS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['disabled','prepared','cancelled','reviewed','simulated','exactRetry','singleEvent','reloaded','staleParty','noCharge','staffDenied','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Service tasks link to Core without copying case history',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--service-tasks'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SERVICE_TASKS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['linked','exactRetry','noDuplicate','coreTask','completed','refreshed','closed','retained','staffCreated','viewerDenied','privacy','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Service deadlines and escalation reconcile to current queue totals',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--service-deadlines'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SERVICE_DEADLINES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['deadline','overdue','waiting','escalated','exactRetry','overview','filtered','resolved','changed','closed','reopened','history','reloaded','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Service cases keep assignment, stale recovery and case history across reload',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--service-cases'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SERVICE_CASES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['queues','intake','moved','assigned','exactRetry','staleDenied','recovered','waiting','resumed','closed','reopened','reloaded','delayedQueues','history','staffBoundary','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Membership dues preserve exact currencies and term history without collecting funds',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--membership-dues'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MEMBERSHIP_DUES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['enrolled','assessed','exactRetry','voided','corrected','renewed','separateCurrencies','history','reloaded','accessUnchanged','staffDenied','duesAccessibility','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Membership self-service protects private requests and revocation',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--membership-self'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MEMBERSHIP_SELF_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['granted','scoped','requested','exactRetry','staffTag','renewed','requestCleared','withdrawn','revoked','replayDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Membership terms renew once and cancellation ends access after plan retirement',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--membership-terms'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MEMBERSHIP_TERMS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['planCreated','enrolled','accessGranted','renewed','exactRetry','history','reloaded','retired','cancelled','accessBlocked','staffBoundary','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Marketing simulations recheck permission and record a single signed event without sending',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--marketing-runs'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MARKETING_RUNS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['approved','simulated','exactRetry','singleEvent','zeroSent','reloaded','staffReadOnly','withdrawn','staleDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Marketing campaigns freeze reviewed recipients and never treat history as live permission',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--marketing-campaigns'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MARKETING_CAMPAIGNS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['audienceSelected','templateSelected','draft','previewed','staleDenied','freshGrant','exactRetry','approved','withdrawn','reloaded','frozenSnapshot','notSent','disabled','history','staffReadOnly','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Marketing definitions recheck audience consent and reset approval after a template edit',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--marketing-definitions'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MARKETING_DEFINITIONS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['granted','audienceCreated','previewed','withdrawn','digestChanged','criteriaRevised','draft','edited','approved','approvalReset','exactRetry','reloaded','staffReadOnly','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Marketing consent history requires explicit permission after suppression is released',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--marketing-consent'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MARKETING_CONSENT_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['searched','defaultUnknown','granted','suppressed','exactRetry','released','freshGrant','withdrawn','reloaded','history','staffReadOnly','viewerDenied','noSending','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Volunteer reminders require personal opt-in for an upcoming confirmed shift',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-reminders'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='VOLUNTEER_REMINDERS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['configured','confirmed','defaultOff','optedIn','exactRetry','due','reloaded','withdrawn','staffDenied','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Volunteer self-service is restricted to the assigned person, opportunity and current grant',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-self'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='VOLUNTEER_SELF_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['deskSwitch','unassigned','granted','scoped','signedUp','waitlisted','cancelled','exactRetry','promoted','revoked','replayDenied','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Volunteer hours require independent review and reconcile approved service after reload',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-hours'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='VOLUNTEER_HOURS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['historicalShift','closed','submitted','rejected','resubmitted','approved','exactRetry','independentReview','retryGuarded','resumed','cancellationBlocked','reversed','cancellationReleased','historyRetained','reloaded','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+  assert.equal(row.approvedMinutes,75);
+  assert.equal(row.finalApprovedMinutes,0);
+  assert.equal(row.finalPendingMinutes,0);
+  assert.equal(row.pendingMinutes,0);
+ }
+});
+
+test('Volunteer scheduling handles simultaneous signups, retained cancellations and promotion',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-scheduling'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='VOLUNTEER_SCHEDULING_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['empty','opportunity','shift','raced','confirmed','waitlisted','cancelled','exactRetry','promoted','viewerDenied','closed','reloaded','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Events sponsorships distinguish commitments and benefits from actual posted gifts',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--event-sponsorships'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='EVENT_SPONSORSHIPS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['organization','giftCreated','eventCreated','agreement','benefit','zeroReceived','linked','exactRetry','reloaded','unlinked','giftUnchanged','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+  assert.deepEqual([row.commitmentCents,row.receivedCents,row.balanceCents,row.finalBalanceCents],[200075,50025,150050,200075]);
+ }
+});
+
+test('Events follow-ups create one assigned task and track its completion in Core',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--event-follow-ups'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='EVENT_FOLLOW_UPS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['checkedIn','closed','assigned','exactRetry','coreTask','completed','reloaded','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Events helpers check in only assigned attendees and lose access on revocation',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--event-helpers'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='EVENT_HELPERS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['eventCreated','unassigned','assigned','rosterScoped','checkedIn','exactRetry','duplicateScan','revoked','automaticRevocation','replayDenied','crmDenied','signedOut','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Events registration recovers a lost reply, promotes the queue and admits each attendee once',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--events-registration'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='EVENTS_REGISTRATION_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['empty','eventCreated','confirmed','waitlisted','exactRetry','cancelled','promoted','checkedIn','duplicateScan','reloaded','viewerDenied','closed','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Grants reminders reach their owner once on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--grants-reminders'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='GRANTS_REMINDERS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['grantCreated','milestoneCreated','reminderProcessed','correctOwner','correctFunder','reloaded','noDuplicate','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Grants awards reconcile to live receipts after amendment and unlinking',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--grants-awards'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='GRANTS_AWARDS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['grantCreated','awarded','secondPage','reviewedVersion','giftLinked','rejectedAmendment','amended','reconciled','unlinked','reloaded','giftUnchanged','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+  assert.deepEqual([row.awardCents,row.receivedCents,row.balanceCents,row.finalBalanceCents],[250075,120025,130050,250075]);
+ }
+});
+
+test('Grants evidence preserves private bytes and role boundaries on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--grants-evidence'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='GRANTS_EVIDENCE_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated grant evidence journeys');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['grantCreated','exactRetry','visibility','reloaded','byteFidelity','viewerDenied','staffRestricted','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Fundraising recognition keeps donor finances unchanged on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--fundraising-recognition'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='FUNDRAISING_RECOGNITION_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated recognition evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>[row.viewport,row.kind]),[['desktop','soft_credit'],['mobile','in_memory']]);
+ for(const row of proof.journeys){
+  for(const key of ['grant','exactRetry','lookup','matchedRecipient','keyboardGiftReturn','withdrawn','financiallyUnchanged','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Fundraising historical gift import reconciles and recovers on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--fundraising-import'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='FUNDRAISING_IMPORT_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated gift import evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['receiptCheck','history','adminReview','mismatch','reconciled','exactRetry','reloaded','postedOnce','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Sales catalog creation, search, pricing, archive and restore at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-catalog'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SALES_CATALOG_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated catalog journey evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['created','edited','searched','restored','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Sales currency precision through forecasts and internal quotes on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-scales'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SALES_SCALES_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated Sales currency evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['rejectedFraction','yen','dinar','weighted','catalog','quote','reloaded','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Sales team targets, recovery and quota reports on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-targets'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SALES_TARGETS_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated Sales target evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['created','reloaded','revised','exactRetry','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Sales ownership persists across conversion and reload at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-owners'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SALES_OWNERS_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated Sales ownership evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['assigned','inherited','cleared','reloaded','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Sales multiple pipelines isolate leads, deals and forecasts after stage reordering',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-multiple'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SALES_MULTIPLE_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated multiple pipeline evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['qualification','stageForecast','scopedLeads','scopedDeals','forecast','draftProtected','reordered','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Sales pipeline creation, durable conversion and forecast by stage at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-pipeline'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='SALES_PIPELINE_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated Sales journey evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['setup','edited','recoveredCreate','recoveredConversion','converted','weighted','wonAfterReload','viewerReadOnly','stageHistory','draftHistory','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Core mapped constituent columns at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-mapped-constituents'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='CORE_MAPPED_CONSTITUENTS_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated column mapping evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  assert.deepEqual(row.kinds,['people','organizations','contacts','relationships']);
+  for(const key of ['viewerDenied','approvalInvalidated','byteExact','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Core typed imports, dependent records and reviewed retirement at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-constituents'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_CONSTITUENTS_RESULT '));
+ assert.ok(line,'Expected evidence from a real authenticated import and reversal');
+ const proof=JSON.parse(line.slice('CORE_CONSTITUENTS_RESULT '.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  assert.deepEqual(row.kinds,['people','organizations','contacts','relationships']);
+  for(const key of ['invalidDenied','viewerDenied','dependencyBlocked','retired','receiptReloaded','historyLookup','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Core provisioned first owner must enroll before accessing a new workspace',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-owner-setup'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('CORE_OWNER_RESULT '));
+ assert.ok(line,'First owner setup requires a real provisioning event and enrollment');
+ const proof=JSON.parse(line.slice('CORE_OWNER_RESULT '.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const record of proof.journeys){
+  assert.equal(record.owner,true);
+  assert.equal(record.enrolled,true);
+  assert.equal(record.recoveryLogin,true);
+  assert.equal(record.replay,401);
+ }
 });

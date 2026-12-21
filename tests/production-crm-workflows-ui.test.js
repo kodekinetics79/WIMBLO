@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {validateReportDefinition} from '../server/production/crmReportingService.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
@@ -17,6 +18,27 @@ const ready=extra=>({party,initialRecord:party,initialContacts:[],initialSubject
 test('viewer relationship detail contains escaped facts but no mutation workflows',()=>{
  const h=harness('src/production/RelationshipWorkspace.jsx'),tree=h.render(ready({client:{request:async()=>({})},writable:false}));
  assert.match(html(tree),/Avery &amp; Co/);assert.match(html(tree),/read-only/i);assert.doesNotMatch(html(tree),/Edit relationship|Add contact|Record activity|Create task|Write note|Link attachment|Change owner/);
+});
+
+test('merged source stays read-only even when the member can otherwise edit relationships',()=>{
+ for(const from of ['party','record']){
+  const merged={...party,status:'merged',version:4},h=harness('src/production/RelationshipWorkspace.jsx');
+  const tree=h.render(ready({client:{request:async()=>({})},writable:true,administrator:true,...(from==='party'?{party:merged}:{initialRecord:merged})}));
+  assert.match(html(tree),/read-only/i);assert.equal(find(tree,node=>node.type==='form'),null);
+  assert.equal(find(tree,node=>node.props?.writable===true),null,'No child editor receives write authority for a merged source');
+ }
+});
+
+test('captured relationship write handlers refuse after the current party becomes merged',async()=>{
+ const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async(...args)=>{calls.push(args);return {};}},writable:true});
+ const tree=h.render(props),edit=find(tree,node=>node.props?.['aria-label']==='Edit relationship'),activity=find(tree,node=>node.props?.['aria-label']==='Record activity');
+ h.render({...props,party:{...party,status:'merged',version:4}});
+ await edit.props.onSubmit({preventDefault(){}});await activity.props.onSubmit({preventDefault(){}});assert.deepEqual(calls,[]);
+});
+
+test('ordinary status editing never offers an unaudited merged status shortcut',()=>{
+ const h=harness('src/production/RelationshipWorkspace.jsx'),markup=html(h.render(ready({client:{request:async()=>({})},writable:true})));
+ assert.doesNotMatch(markup,/<option value="merged">/);
 });
 
 test('staff relationship detail exposes complete labelled core and work workflows',()=>{
@@ -86,8 +108,20 @@ test('core-only reports render relationship data and suspended write keeps expor
  const h=harness('src/production/ReportsWorkspace.jsx'),modules=[{code:'core',state:'suspended',capabilities:{read:true,write:false,export:true}}],tree=h.render({client:{request:async()=>({})},modules,role:'admin',initialDashboard:{total:2}}),markup=html(tree);assert.match(markup,/Relationship pulse/);const exportButton=find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes('Export complete CSV')),file=find(tree,node=>node.type==='input'&&node.props.type==='file'),save=find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes('Save report'));assert.equal(exportButton.props.disabled,false);assert.equal(file.props.disabled,true);assert.equal(save.props.disabled,true);
 });
 
-test('sales report definition uses only server-catalogued opportunity fields',()=>{
- const source=readFileSync(new URL('src/production/ReportsWorkspace.jsx',root),'utf8');assert.match(source,/\['name','status','amountCents','currency'\]/);assert.doesNotMatch(source,/stageName/);
+test('live Sales reports default to exact currency text and expose only server-approved columns',()=>{
+ const {REPORT_DATASETS}=harness('src/production/ReportsWorkspace.jsx').exports;
+ for(const [dataset,first,exact,cents] of [
+  ['leads','source','expectedValueText','expectedValueCents'],
+  ['opportunities','name','amountText','amountCents']
+ ]){
+  const {fields,defaultColumns}=REPORT_DATASETS[dataset];
+  assert.deepEqual(defaultColumns,[first,'status',exact,'currency']);
+  assert.equal(fields[exact].type,'text');
+  assert.equal(fields[cents].type,'integer');
+  assert.equal(Object.hasOwn(fields,'stageName'),false);
+  const columns=Object.keys(fields);
+  assert.deepEqual(validateReportDefinition({dataset,columns}).columns,columns);
+ }
 });
 
 test('failed timeline read is unavailable, never successful empty history',async()=>{

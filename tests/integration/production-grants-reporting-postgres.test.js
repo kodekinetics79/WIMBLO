@@ -77,10 +77,16 @@ before(async()=>{
       await q("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,$3,'x')",[exportActors[role],`grantrpt-${role}@example.invalid`,role]);
       await q("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES(gen_random_uuid(),$1,$2,$3,'active')",[tenantA,exportActors[role],role]);
     }
+  });
     for(const [tenant,party,name] of [[tenantA,funderA,'Community Foundation A'],[tenantB,funderB,'Community Foundation B']]){
+      await owner.withTransaction(tenant,async session=>{
+      const q=(sql,values)=>session.query(sql,values);
       await q("INSERT INTO parties(tenant_id,party_id,party_type,display_name,status) VALUES($1,$2,'organization',$3,'active')",[tenant,party,name]);
       await q("INSERT INTO organizations(tenant_id,party_id,legal_name) VALUES($1,$2,$3)",[tenant,party,name]);
+      });
     }
+  await owner.withTransaction(tenantA,async session=>{
+    const q=(sql,values)=>session.query(sql,values);
     // Tenant A pipeline: USD prospect, submitted, awarded (decided 2026-02-01), two declined either side of the 365-day boundary, and one EUR prospect.
     await seedGrant(session,tenantA,{id:grant.prospect,funder:funderA,name:'Prospect fund',requested:100000,stage:'prospect',deadline:'2026-06-15'});
     await seedGrant(session,tenantA,{id:grant.submitted,funder:funderA,name:'Submitted fund',requested:200000,stage:'submitted',deadline:'2026-03-31',submittedOn:'2026-03-01'});
@@ -90,7 +96,6 @@ before(async()=>{
     await seedGrant(session,tenantA,{id:grant.declinedNew,funder:funderA,name:'Declined new',requested:50000,stage:'declined',deadline:'2025-03-02',submittedOn:'2025-01-10',decisionDate:'2025-06-16'});
     await seedGrant(session,tenantA,{id:grant.eur,funder:funderA,name:'Euro fund',currency:'EUR',requested:700,stage:'prospect',deadline:'2026-07-01'});
     // Tenant B must never appear in tenant A's results, whatever the filter.
-    await seedGrant(session,tenantB,{id:grant.other,funder:funderB,name:'B-ONLY fund',requested:999999,stage:'awarded',deadline:'2026-01-31',submittedOn:'2026-01-10',decisionDate:'2026-02-01',awarded:888888});
 
     const documentId=randomUUID();
     await q(`INSERT INTO grant_documents(tenant_id,document_id,grant_id,title,category,doc_status,evidence_date,visibility,source,external_location,sha256,integrity_basis,added_by_identity_id)
@@ -103,6 +108,9 @@ before(async()=>{
     await seedMilestone(session,tenantA,grant.awarded,{name:'M5 admin only',due:'2026-06-20',adminOnly:true});
     await seedMilestone(session,tenantA,grant.awarded,{name:'M6 done in window',due:'2026-05-01',completedOn:'2026-05-17',documentId});
     await seedMilestone(session,tenantA,grant.awarded,{name:'M7 done before window',due:'2026-04-01',completedOn:'2026-05-16',documentId});
+  });
+  await owner.withTransaction(tenantB,async session=>{
+    await seedGrant(session,tenantB,{id:grant.other,funder:funderB,name:'B-ONLY fund',requested:999999,stage:'awarded',deadline:'2026-01-31',submittedOn:'2026-01-10',decisionDate:'2026-02-01',awarded:888888});
     await seedMilestone(session,tenantB,grant.other,{name:'B-ONLY milestone',due:'2026-06-15'});
     await seedMilestone(session,tenantB,grant.other,{name:'B-ONLY hidden',due:'2026-06-16',adminOnly:true});
   });

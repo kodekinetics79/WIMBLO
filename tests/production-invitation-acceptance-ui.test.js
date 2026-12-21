@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {transformSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+const source=name=>readFileSync(new URL('../src/production/'+name+'.jsx',import.meta.url),'utf8');
+const find=(node,check)=>{
+  if(!node||typeof node!=='object')return null;
+  if(check(node))return node;
+  for(const child of React.Children.toArray(node.props?.children)){
+    const match=find(child,check);if(match)return match;
+  }
+  return null;
+};
+function harness(name,props,imports={}){
+  let i,effects;const slots=[],cleanup=[],deps=[];
+  const mock={...React,useState(value){const k=i++;if(!(k in slots))slots[k]=typeof value==='function'?value():value;return [slots[k],next=>{slots[k]=typeof next==='function'?next(slots[k]):next;}];},
+    useRef(value){return slots[i++]??={current:value};},
+    useEffect(fn,next){const k=i++;if(!deps[k]||next.some((v,j)=>!Object.is(v,deps[k][j])))effects.push(()=>{cleanup[k]?.();deps[k]=next;cleanup[k]=fn();});}};
+  const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
+  new Function('require','module','exports',code)(key=>key==='react'?mock:{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
+  let outerSlots=0;
+  const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
+  return {props,render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.())};
+}
+const email='recipient@example.test',password='  passphrase of length  ',token='opaque-invitation';
+const newReceipt={accepted:true,mfaEnrollmentRequired:true,csrfToken:'pending-verification'};
+const existingReceipt={accepted:true,mfaEnrollmentRequired:false};
+function recipient({reply=()=>newReceipt,signedIn=false,firstOwner=false,refresh}={}){
+  const requests=[],accepted=[];
+  const client={request:async(path,options)=>{requests.push({path,...options});return reply();}};
+  const h=harness('InvitationAcceptance',{client,signedIn,firstOwner,email:signedIn?email:undefined,onAccepted:async(...args)=>{accepted.push(args);return refresh?.();},onBack(){}});
+  const fields={email:{value:'  Recipient@example.test '},password:{value:password},token:{value:' '+token+' '},displayName:{value:'  Avery Chen  '}};
+  const form={elements:{...fields,namedItem:name=>fields[name]}};
+  const submit=()=>find(h.render(),node=>node.type==='form').props.onSubmit({preventDefault(){},currentTarget:form});
+  h.render();return {...h,fields,form,requests,accepted,submit};
+}
+
+test('a new recipient explicitly submits once and proceeds only to MFA enrollment',async()=>{
+  const h=recipient();assert.equal(h.requests.length,0);
+  for(const label of ['Invitation email','Full name','New password','Invitation code','Join workspace','Back to sign in'])assert.ok(h.html().includes(label),label);
+  assert.equal(find(h.render(),node=>node.props?.name==='token').props.type,'password');
+  await h.submit();
+  assert.equal(h.requests.length,1);assert.equal(h.requests[0].path,'/auth/invitations/accept');
+  assert.equal(h.requests[0].method,'POST');assert.deepEqual(h.requests[0].body,{email,displayName:'Avery Chen',password,token});
+  assert.equal(h.accepted.length,1);assert.equal(h.fields.password.value,'');assert.equal(h.fields.token.value,'');
+  assert.doesNotMatch(source('InvitationAcceptance'),/localStorage|sessionStorage|location\.|URLSearchParams|console\.|fetch\(/);
+});
+
+test('an existing identity requires the current email and password, omits the display name, and never switches automatically',async()=>{
+  const h=recipient({signedIn:true,reply:()=>existingReceipt});
+  assert.match(h.html(),/Current password/);assert.doesNotMatch(h.html(),/Full name|New password/);
+  h.fields.email.value='other@example.test';await h.submit();assert.equal(h.requests.length,0);
+  h.fields.email.value=email;h.fields.password.value='legacy';h.fields.token.value=token;
+  await h.submit();assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].body,{email,token,password:'legacy'});
+  assert.equal(h.accepted.length,1);assert.match(h.html(),/Invitation accepted/);assert.doesNotMatch(h.html(),/Join workspace/);
+});
+
+test('invalid fields and short Unicode passwords never send',async()=>{
+  for(const [field,value] of [['password','🙂'.repeat(13)],['password',' '.repeat(14)],['password','x'.repeat(257)],['displayName','   '],['email','broken'],['token','  ']]){
+    const h=recipient();h.fields[field].value=value;await h.submit();assert.equal(h.requests.length,0,field);
+    assert.match(h.html(),/role="alert"/);
+  }
+});
+
+test('unknown and existing identities have one generic refusal, clear secrets and reject malformed enrollment replies',async()=>{
+  let message;
+  for(const reply of [()=>{throw Object.assign(new Error('Account exists: private'),{status:409});},()=>{throw Object.assign(new Error('Unknown account'),{status:400});},()=>existingReceipt,()=>({...newReceipt,csrfToken:''})]){
+    const h=recipient({reply});await h.submit();assert.equal(h.accepted.length,0);
+    assert.equal(h.fields.password.value,'');assert.equal(h.fields.token.value,'');
+    const alert=find(h.render(),node=>node.props?.role==='alert');assert.ok(alert);
+    message??=alert.props.children;assert.equal(alert.props.children,message);assert.doesNotMatch(h.html(),/private|Unknown account|pending-verification/);
+  }
+});
+
+test('unmount and duplicate submissions cannot cause additional acceptance or refresh',async()=>{
+  let finish;const h=recipient({reply:()=>new Promise(resolve=>{finish=resolve;})});
+  const pending=h.submit();await h.submit();assert.equal(h.requests.length,1);h.unmount();assert.equal(h.requests[0].signal.aborted,true);
+  finish(newReceipt);await pending;assert.equal(h.accepted.length,0);
+});
+
+test('accepted invitation with failed membership refresh never invites resubmission',async()=>{
+  const h=recipient({signedIn:true,reply:()=>existingReceipt,refresh:async()=>{throw new Error('private');}});
+  await h.submit();assert.match(h.html(),/Invitation accepted/);assert.match(h.html(),/reload/i);assert.doesNotMatch(h.html(),/Join workspace|private/);
+});
+
+test('signed-out acceptance enters existing MFA setup without login or tenant enumeration',async()=>{
+  const calls=[],csrf=[];
+  const client={restore:async()=>{throw Object.assign(new Error(),{status:401});},request:async(path)=>{calls.push(path);},setCsrf:value=>csrf.push(value)};
+  const Invite=()=>null;
+  const h=harness('ProductionApp',{client},{'./InvitationAcceptance.jsx':Invite});
+  h.render();await flush();const signIn=h.render();
+  const screen=()=>h.render(signIn.type,signIn.props);
+  const open=find(screen(),node=>node.type==='button'&&node.props.children==='Accept invitation');assert.ok(open);
+  open.props.onClick();const panel=find(screen(),node=>node.type===Invite);assert.ok(panel);
+  await panel.props.onAccepted(newReceipt.csrfToken);
+  assert.match(renderToStaticMarkup(screen()),/Begin secure setup/);assert.deepEqual(csrf,['pending-verification']);assert.deepEqual(calls,[]);
+});
+
+test('membership refresh is read only and cannot restore stale organizations after expiration',async()=>{
+  const workspace=()=>null,calls=[],active={membershipId:'original',tenantId:'org',identityId:'recipient',status:'active'};let expired,finish;
+  const client={restore:async()=>({identity:{identityId:'recipient',normalizedEmail:email},membership:active}),subscribeSession:listener=>{expired=listener;},
+    request:async path=>{calls.push(path);if(path==='/modules')return {modules:[]};if(calls.length<=2)return {memberships:[active]};
+      return new Promise(resolve=>{finish=resolve;});}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+  h.render();await flush();const outer=h.render();assert.equal(outer.type,workspace);
+  const first=outer.props.onInvitationAccepted();finish({memberships:[active,{...active,membershipId:'new',tenantId:'second'}]});await first;
+  assert.equal(h.render().props.memberships.length,2);assert.deepEqual(calls,['/auth/tenants','/modules','/auth/tenants']);
+  const late=h.render().props.onInvitationAccepted();expired({type:'expired'});finish({memberships:[{membershipId:'late'}]});await late;
+  assert.notEqual(h.render().type,workspace);
+});
+
+test('a partial or wrong-identity membership refresh never replaces the current workspace selector',async()=>{
+  const workspace=()=>null,active={membershipId:'current',identityId:'recipient',tenantId:'one',status:'active'};
+  let next=[active];
+  const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:next}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+  h.render();await flush();
+  for(const list of [[],[active],[active,active],[active,{...active,membershipId:'unexpected',tenantId:'two',identityId:'other'}],[{...active,membershipId:'new',tenantId:'two'}]]){
+    next=list;await assert.rejects(h.render().props.onInvitationAccepted());
+    assert.deepEqual(h.render().props.memberships,[active]);
+  }
+});
+
+test('first owner uses a dedicated signed-out code, clears secrets and proceeds only to MFA',async()=>{
+  const h=recipient({firstOwner:true});assert.equal(h.requests.length,0);
+  for(const label of ['Set up first owner','Owner email','Full name','New password','Owner setup code','Create owner account','Back to sign in'])assert.ok(h.html().includes(label),label);
+  assert.doesNotMatch(h.html(),/Invitation email|Join workspace|Invitation code/);
+  assert.equal(find(h.render(),node=>node.props?.name==='token').props.type,'password');
+  const pending=h.submit();await h.submit();await pending;
+  assert.equal(h.requests.length,1);assert.equal(h.requests[0].path,'/auth/first-owner/accept');
+  assert.equal(h.requests[0].method,'POST');assert.deepEqual(h.requests[0].body,{email,displayName:'Avery Chen',password,token});
+  assert.deepEqual(h.accepted,[[newReceipt.csrfToken]]);assert.equal(h.fields.password.value,'');assert.equal(h.fields.token.value,'');
+});
+
+test('owner setup cannot be submitted from a signed-in form or leak a late response into member acceptance',async()=>{
+  const blocked=recipient({firstOwner:true,signedIn:true});assert.equal(blocked.html(),'');assert.equal(blocked.requests.length,0);
+  let finish;const h=recipient({firstOwner:true,reply:()=>new Promise(resolve=>{finish=resolve;})});
+  const pending=h.submit();h.props.firstOwner=false;h.render();
+  assert.equal(h.requests[0].signal.aborted,true);finish(newReceipt);await pending;assert.deepEqual(h.accepted,[]);
+  assert.match(h.html(),/Invitation code/);assert.doesNotMatch(h.html(),/Owner setup code/);
+});
+
+test('first owner setup rejects bad fields, opaque denials and non-enrollment responses',async()=>{
+  for(const [name,value] of [['email','broken'],['password','x'.repeat(13)],['token',' '],['displayName',' ']]){
+    const h=recipient({firstOwner:true});h.fields[name].value=value;await h.submit();
+    assert.equal(h.requests.length,0);assert.match(h.html(),/role="alert"/);
+  }
+  let refusal;
+  for(const reply of [()=>existingReceipt,()=>({...newReceipt,csrfToken:''}),()=>{throw Object.assign(new Error('private'),{status:409});}]){
+    const h=recipient({firstOwner:true,reply});await h.submit();assert.equal(h.accepted.length,0);
+    const alert=find(h.render(),node=>node.props?.role==='alert');assert.ok(alert);
+    refusal??=alert.props.children;assert.equal(alert.props.children,refusal);
+    assert.doesNotMatch(h.html(),/private|invitation|pending-verification/i);
+    assert.equal(h.fields.password.value,'');assert.equal(h.fields.token.value,'');
+  }
+});
+
+test('first owner entry is separate from member invitations, unavailable in synthetic mode and uses the existing MFA gate',async()=>{
+  const calls=[],csrf=[],Invite=()=>null;
+  const client={restore:async()=>{throw Object.assign(new Error(),{status:401});},request:async path=>calls.push(path),setCsrf:value=>csrf.push(value)};
+  const h=harness('ProductionApp',{client},{'./InvitationAcceptance.jsx':Invite});
+  h.render();await flush();const signIn=h.render();
+  const screen=()=>h.render(signIn.type,signIn.props),button=label=>find(screen(),node=>node.type==='button'&&node.props.children===label);
+  client.synthetic=true;assert.equal(button('Set up first owner'),null);client.synthetic=false;
+  button('Set up first owner').props.onClick();const owner=find(screen(),node=>node.type===Invite);assert.equal(owner.props.firstOwner,true);
+  owner.props.onBack();button('Accept invitation').props.onClick();const member=find(screen(),node=>node.type===Invite);assert.equal(member.props.firstOwner,false);
+  member.props.onBack();button('Set up first owner').props.onClick();await find(screen(),node=>node.type===Invite).props.onAccepted(newReceipt.csrfToken);
+  assert.match(renderToStaticMarkup(screen()),/Begin secure setup/);assert.deepEqual(csrf,[newReceipt.csrfToken]);assert.deepEqual(calls,[]);
+});
+
+test('lost first-owner response and replay direct owners to resume MFA without requesting another code',async()=>{
+  for(const reply of [()=>{throw new Error('network unavailable');},()=>{throw Object.assign(new Error('consumed'),{status:409});},()=>({})]){
+    const h=recipient({firstOwner:true,reply});await h.submit();
+    const message=find(h.render(),node=>node.props?.role==='alert').props.children;
+    assert.match(message,/sign in with the email and password you chose to finish/i);
+    assert.match(message,/multi-factor authentication/i);
+    assert.doesNotMatch(message,/another code|new code|consumed|network unavailable/i);
+    assert.equal(h.requests.length,1);assert.equal(h.accepted.length,0);
+  }
+});

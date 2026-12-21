@@ -76,7 +76,7 @@ async function login(page,origin,account,role){
  const mfaResponse=responseFor(page,'/api/auth/mfa/verify','POST');
  await page.getByRole('button',{name:'Verify and continue',exact:true}).click();
  assert.equal((await mfaResponse).status(),200,'Real MFA challenge must succeed');
- await page.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
+ await page.getByRole('heading',{name:role==='helper'?'Event check-in':'Today’s operating brief',exact:true}).waitFor();
  const session=await page.evaluate(async()=>{const response=await fetch('/api/auth/me');return {status:response.status,body:await response.json()};});
  assert.equal(session.status,200);
  assert.equal(session.body.identity.identityId,account.identityId);

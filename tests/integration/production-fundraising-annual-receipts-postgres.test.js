@@ -89,7 +89,7 @@ async function seedTenantBase(session){
 }
 async function seedParty(tenant,name='Ada Lovelace'){
   const partyId=randomUUID();
-  await fixture.owner.withAdminSession(async session=>{
+  await fixture.owner.withTransaction(tenant,async session=>{
     await session.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person',$3)",[tenant,partyId,name]);
     await session.query("INSERT INTO people(tenant_id,party_id,first_name,last_name) VALUES($1,$2,'Ada','Lovelace')",[tenant,partyId]);
   });
@@ -98,20 +98,13 @@ async function seedParty(tenant,name='Ada Lovelace'){
 // Gift and allocations commit together because the allocation-sum constraint trigger is deferred to commit.
 async function seedGift(tenant,{partyId,actor,designationId,amountCents=2500,giftDate=GIFT_DATE,giftType='employee_giving',paymentMethod='payroll'}){
   const giftId=randomUUID();
-  await fixture.owner.withAdminSession(async session=>{
-    await session.query('BEGIN');
-    try{
+  await fixture.owner.withTransaction(tenant,async session=>{
       await session.query(
         `INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id,idempotency_key,request_sha256)
          VALUES($1,$2,$3,$4,$5,'USD',$6,$7,$8,$9,$10)`,
         [tenant,giftId,partyId,giftDate,amountCents,giftType,paymentMethod,actor,`annual-it-${giftId}`,'0'.repeat(64)]
       );
       await session.query("INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) VALUES($1,$2,$3,$4,'USD')",[tenant,giftId,designationId,amountCents]);
-      await session.query('COMMIT');
-    }catch(error){
-      await session.query('ROLLBACK');
-      throw error;
-    }
   });
   return giftId;
 }
@@ -167,10 +160,10 @@ test('a tenant sees only its own annual receipts and a cross-tenant gift row is 
   const visible=await tenantPool.withTenantSession(tenantA,async session=>(await session.query('SELECT count(*)::int AS n FROM fundraising_annual_receipts')).rows[0].n);
   assert.equal(visible,(await ownerRows('SELECT count(*)::int AS n FROM fundraising_annual_receipts WHERE tenant_id=$1',[tenantA]))[0].n,'row-level security hides every other tenant row');
   // Tenant B's receipt pointing at tenant A's gift: the composite (tenant_id, gift_id, currency) key has no such gift in tenant B.
-  await refused(()=>fixture.owner.withAdminSession(session=>session.query(
+  await refused(()=>fixture.owner.withTransaction(tenantB,session=>session.query(
     "INSERT INTO fundraising_annual_receipt_gifts(tenant_id,annual_receipt_id,gift_id,amount_cents,currency) VALUES($1,$2,$3,2500,'USD')",[tenantB,receiptB.annualReceiptId,a.giftIds[0]])),'23503');
   // The same for the party key.
-  await refused(()=>fixture.owner.withAdminSession(session=>session.query(
+  await refused(()=>fixture.owner.withTransaction(tenantB,session=>session.query(
     `INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,prepared_by_identity_id)
      VALUES($1,$2,$3,$4,'USD',1,'{}'::jsonb,$5,100,1,$6)`,[tenantB,randomUUID(),a.partyId,YEAR,'a'.repeat(64),actorB])),'23503');
 });
@@ -212,13 +205,13 @@ test('two concurrent issues of one annual receipt produce one issued receipt and
   // Bypass the service: a forged prepared receipt for the same party, year and currency, covering a newer gift, cannot be issued while the first stays issued.
   const newer=await seedGift(tenantA,{partyId,actor:actorA,designationId:designationA,amountCents:700,giftDate:'2025-11-15'});
   const forged=randomUUID();
-  await fixture.owner.withAdminSession(async session=>{
+  await fixture.owner.withTransaction(tenantA,async session=>{
     await session.query(
       `INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,prepared_by_identity_id)
        VALUES($1,$2,$3,$4,'USD',1,'{}'::jsonb,$5,700,1,$6)`,[tenantA,forged,partyId,YEAR,'b'.repeat(64),actorA]);
     await session.query("INSERT INTO fundraising_annual_receipt_gifts(tenant_id,annual_receipt_id,gift_id,amount_cents,currency) VALUES($1,$2,$3,700,'USD')",[tenantA,forged,newer]);
   });
-  await refused(()=>fixture.owner.withAdminSession(session=>session.query(
+  await refused(()=>fixture.owner.withTransaction(tenantA,session=>session.query(
     "UPDATE fundraising_annual_receipts SET status='issued',receipt_number='R-99999998',issue_date=$3::date,issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$4 WHERE tenant_id=$1 AND annual_receipt_id=$2",[tenantA,forged,ISSUE_DATE,actorA])),'23505');
 });
 
@@ -226,10 +219,10 @@ test('the issue backstop refuses overlapping gifts (fundraising_annual_receipts_
   const {partyId,giftIds}=await seedPayrollParty(tenantA,actorA,designationA);
   const receipt=await prepareAnnual(tenantA,actorA,partyId);
   // A raw individual receipt already issued for one of the gifts, inserted past the service guards.
-  await fixture.owner.withAdminSession(session=>session.query(
+  await fixture.owner.withTransaction(tenantA,session=>session.query(
     `INSERT INTO fundraising_receipts(tenant_id,receipt_id,gift_id,party_id,status,receipt_number,profile_version,snapshot,snapshot_sha256,monetary_cents,currency,issue_date,issue_channel,printed,hand_signed,prepared_by_identity_id,issued_by_identity_id)
      VALUES($1,$2,$3,$4,'issued','R-RAW-OVERLAP',1,'{}'::jsonb,$5,2500,'USD',$6::date,'print',true,true,$7,$7)`,[tenantA,randomUUID(),giftIds[0],partyId,'c'.repeat(64),ISSUE_DATE,actorA]));
-  const issueRaw=()=>fixture.owner.withAdminSession(session=>session.query(
+  const issueRaw=()=>fixture.owner.withTransaction(tenantA,session=>session.query(
     "UPDATE fundraising_annual_receipts SET status='issued',receipt_number='R-RAW-ANNUAL',issue_date=$3::date,issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$4 WHERE tenant_id=$1 AND annual_receipt_id=$2",[tenantA,receipt.annualReceiptId,ISSUE_DATE,actorA]));
   await assert.rejects(issueRaw,error=>{assert.equal(pgCode(error),'23514');assert.match(`${error.message} ${JSON.stringify(error.detail??{})}`,/fundraising_annual_receipts_gift_overlap_check|covered by another issued receipt/);return true;});
   // The service refuses the same overlap with a conflict before the database is asked.
@@ -239,8 +232,8 @@ test('the issue backstop refuses overlapping gifts (fundraising_annual_receipts_
   const clean=await prepareAnnual(tenantA,actorA,second.partyId);
   // Totals drift: an eligible gift row is appended after preparation, so the stored count and total no longer match the gift rows.
   const late=await seedGift(tenantA,{partyId:second.partyId,actor:actorA,designationId:designationA,amountCents:300,giftDate:'2025-12-15'});
-  await fixture.owner.withAdminSession(session=>session.query("INSERT INTO fundraising_annual_receipt_gifts(tenant_id,annual_receipt_id,gift_id,amount_cents,currency) VALUES($1,$2,$3,300,'USD')",[tenantA,clean.annualReceiptId,late]));
-  await assert.rejects(()=>fixture.owner.withAdminSession(session=>session.query(
+  await fixture.owner.withTransaction(tenantA,session=>session.query("INSERT INTO fundraising_annual_receipt_gifts(tenant_id,annual_receipt_id,gift_id,amount_cents,currency) VALUES($1,$2,$3,300,'USD')",[tenantA,clean.annualReceiptId,late]));
+  await assert.rejects(()=>fixture.owner.withTransaction(tenantA,session=>session.query(
     "UPDATE fundraising_annual_receipts SET status='issued',receipt_number='R-RAW-TOTALS',issue_date=$3::date,issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$4 WHERE tenant_id=$1 AND annual_receipt_id=$2",[tenantA,clean.annualReceiptId,ISSUE_DATE,actorA])),
   error=>{assert.equal(pgCode(error),'23514');assert.match(`${error.message} ${JSON.stringify(error.detail??{})}`,/fundraising_annual_receipts_totals_check|must match its count and total/);return true;});
   const [row]=await ownerRows('SELECT status,receipt_number FROM fundraising_annual_receipts WHERE tenant_id=$1 AND annual_receipt_id=$2',[tenantA,clean.annualReceiptId]);
@@ -254,7 +247,7 @@ test('only eligible payroll gifts can be attached (fundraising_annual_receipt_gi
   const cashGift=await seedGift(tenantA,{partyId,actor:actorA,designationId:designationA,giftType:'cash',paymentMethod:'check'});
   const otherYear=await seedGift(tenantA,{partyId,actor:actorA,designationId:designationA,giftDate:'2024-03-15'});
   const otherParty=await seedGift(tenantA,{partyId:await seedParty(tenantA,'Someone Else'),actor:actorA,designationId:designationA});
-  const attach=(giftId,amount=2500,annualReceiptId=receipt.annualReceiptId)=>fixture.owner.withAdminSession(session=>session.query(
+  const attach=(giftId,amount=2500,annualReceiptId=receipt.annualReceiptId)=>fixture.owner.withTransaction(tenantA,session=>session.query(
     "INSERT INTO fundraising_annual_receipt_gifts(tenant_id,annual_receipt_id,gift_id,amount_cents,currency) VALUES($1,$2,$3,$4,'USD')",[tenantA,annualReceiptId,giftId,amount]));
   for(const giftId of [cashGift,otherYear,otherParty])await assert.rejects(()=>attach(giftId),error=>{assert.equal(pgCode(error),'23514');return true;});
   await assert.rejects(()=>attach(giftIds[0],9999),error=>pgCode(error)==='23514','the stored amount must equal the gift amount');
@@ -279,9 +272,9 @@ test('frozen fields and append-only history: snapshot, hash, totals, number and 
   const [row]=await ownerRows('SELECT receipt_number,snapshot_sha256 FROM fundraising_annual_receipts WHERE tenant_id=$1 AND annual_receipt_id=$2',[tenantA,issued.annualReceiptId]);
   assert.equal(row.receipt_number,issued.receiptNumber);assert.equal(row.snapshot_sha256,prepared.snapshotSha256);
   // The gift rows are append-only: even the owner role cannot change or remove them.
-  await assert.rejects(()=>fixture.owner.withAdminSession(session=>session.query('UPDATE fundraising_annual_receipt_gifts SET amount_cents=1 WHERE tenant_id=$1 AND annual_receipt_id=$2',[tenantA,issued.annualReceiptId])),error=>pgCode(error)==='55000');
-  await assert.rejects(()=>fixture.owner.withAdminSession(session=>session.query('DELETE FROM fundraising_annual_receipt_gifts WHERE tenant_id=$1 AND annual_receipt_id=$2',[tenantA,issued.annualReceiptId])),error=>pgCode(error)==='55000');
-  await assert.rejects(()=>fixture.owner.withAdminSession(session=>session.query('TRUNCATE fundraising_annual_receipt_gifts')),error=>pgCode(error)==='55000');
+  await assert.rejects(()=>fixture.owner.withTransaction(tenantA,session=>session.query('UPDATE fundraising_annual_receipt_gifts SET amount_cents=1 WHERE tenant_id=$1 AND annual_receipt_id=$2',[tenantA,issued.annualReceiptId])),error=>pgCode(error)==='55000');
+  await assert.rejects(()=>fixture.owner.withTransaction(tenantA,session=>session.query('DELETE FROM fundraising_annual_receipt_gifts WHERE tenant_id=$1 AND annual_receipt_id=$2',[tenantA,issued.annualReceiptId])),error=>pgCode(error)==='55000');
+  await assert.rejects(()=>fixture.owner.withTransaction(tenantA,session=>session.query('TRUNCATE fundraising_annual_receipt_gifts')),error=>pgCode(error)==='55000');
   const voided=await annual.voidAnnualReceipt({...caller(tenantA,actorA),annualReceiptId:issued.annualReceiptId,expectedVersion:issued.version,reason:'Integration void'});
   assert.equal(voided.status,'voided');assert.equal(voided.receiptNumber,issued.receiptNumber,'void keeps the retained number');
 });
@@ -320,13 +313,16 @@ test('upgrade from version 23 on a populated database leaves every existing row 
       await session.query('COMMIT');
     });
     const snapshot=()=>database.owner.withAdminSession(session=>session.query(
-      `SELECT (SELECT md5(string_agg(t::text,'|' ORDER BY t.party_id)) FROM parties t) AS parties,
+      `SELECT (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.party_id) FROM parties t) AS parties,
               (SELECT md5(string_agg(t::text,'|' ORDER BY t.gift_id)) FROM fundraising_gifts t) AS gifts,
-              (SELECT md5(string_agg(t::text,'|' ORDER BY t.membership_id)) FROM wimblo_platform.memberships t) AS memberships`)).then(result=>result.rows[0]);
+              (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.membership_id) FROM wimblo_platform.memberships t) AS memberships`)).then(result=>result.rows[0]);
     const before=await snapshot();
     const result=await database.owner.withAdminSession(session=>applyMigrations(session));
     assert.deepEqual(result.applied.map(entry=>entry.version),Array.from({length:SCHEMA_VERSION-23},(_,index)=>24+index));
-    assert.deepEqual(await snapshot(),before,'existing rows are untouched');
+    // Compare every original value and the exact v34 and v40 defaults. A whole-row hash
+    // necessarily changes when the new permission columns are added.
+    const expected=before.memberships.map(row=>({...row,core_profile:'member',core_export:false,core_bulk:false,core_title:null,core_role_id:null}));
+    assert.deepEqual(await snapshot(),{...before,parties:before.parties.map(row=>({...row,import_retired_at:null})),memberships:expected},'existing data is preserved without new grants');
     const again=await database.owner.withAdminSession(session=>applyMigrations(session));
     assert.deepEqual(again.applied,[],'applying again changes nothing');
     for(const table of TABLES){

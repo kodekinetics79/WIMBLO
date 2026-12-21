@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {transformSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+
+const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
+function component(file,react=React){
+  const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
+  const module={exports:{}};
+  new Function('require','module','exports',code)(id=>id==='react'?react:{__esModule:true,default:()=>null},module,module.exports);
+  return module.exports.default;
+}
+const Workspace=component('CrmWorkspace.jsx');
+const core={code:'core',state:'enabled',capabilities:{read:true}};
+const settings={brandingName:'Food Network',defaultCurrency:'USD',locale:'en-US',displayTimezone:'UTC',version:6};
+const applied={brandingName:'Food Bank',defaultCurrency:'CAD',locale:'fr-CA',displayTimezone:'America/Toronto',version:7};
+function route(role,module=core){
+  const session={identity:{displayName:'Test owner'},membership:{membershipId:'one',role}};
+  return renderToStaticMarkup(React.createElement(Workspace,{session,modules:[module],initialParties:[],initialRoute:'settings',client:{}}));
+}
+test('owner and administrator see the saved workspace name and settings route, staff and viewers cannot deep-link',()=>{
+  for(const role of ['owner','admin']){
+    const html=route(role,{...core,config:{...settings,brandingName:'Local <team>'}});
+    assert.match(html,/<strong class="settings-brand">Local &lt;team&gt;<\/strong>/);
+    assert.match(html,/aria-current="page"[^>]*><span>Workspace settings<\/span>/);
+    assert.doesNotMatch(html,/Today’s operating brief/);
+  }
+  for(const html of [route('staff'),route('viewer'),route('owner',{...core,state:'disabled'}),route('admin',{...core,capabilities:[]})]){
+    assert.doesNotMatch(html,/Workspace settings/);assert.match(html,/Today’s operating brief/);
+  }
+});
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function harness(handle=()=>({settings}),writable=true){
+  const calls=[],confirmed=[];
+  const props={client:{async request(path,options={}){calls.push({path,...options});return handle(options);}},writable,onApplied:value=>confirmed.push(value)};
+  const values=[],deps=[],cleanup=[];let index=0,effects=[];
+  const Viewer=component('WorkspaceSettings.jsx',{...React,
+    useState(initial){
+      const i=index++;if(!(i in values))values[i]=typeof initial==='function'?initial():initial;
+      return [values[i],value=>{values[i]=typeof value==='function'?value(values[i]):value;}];
+    },
+    useRef(initial){return values[index++]??={current:initial};},
+    useEffect(fn,next){
+      const i=index++;
+      if(!deps[i]||next.some((value,j)=>value!==deps[i][j]))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});
+    }
+  });
+  function render(){
+    index=0;effects=[];const tree=Viewer(props);
+    for(const effect of effects)effect();
+    return tree;
+  }
+  function find(node,name){
+    if(!node||typeof node!=='object')return null;
+    if(node.props?.name===name||node.type===name||node.type==='button'&&node.props.children===name)return node;
+    for(const child of React.Children.toArray(node.props?.children)){const match=find(child,name);if(match)return match;}
+  }
+  const field=name=>find(render(),name);
+  return {calls,confirmed,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
+    change(name,value){field(name).props.onChange({target:{name,value}});},
+    save(){return field('form').props.onSubmit({preventDefault(){}});},
+    async click(name){
+      let prevented=false;
+      field(name).props.onClick({preventDefault(){prevented=true;}});
+      if(name==='Reload saved settings')assert.ok(prevented,'reload must never submit the form');
+      render();await tick();
+    }
+  };
+}
+const ready=async(...args)=>{const h=harness(...args);h.html();await tick();return h;};
+const refusal=status=>Object.assign(new Error('private database detail'),{status});
+test('read-only settings are current from GET and cannot be submitted, failed reads do not invent defaults',async()=>{
+  let failed=true;
+  const h=await ready(()=>{if(failed)throw refusal(500);return {settings};},false);
+  assert.match(h.html(),/role="alert"/);assert.doesNotMatch(h.html(),/private database|Food Network|USD/);
+  failed=false;await h.click('Try again');
+  assert.equal(h.calls[0].path,'/crm/settings');assert.match(h.html(),/Food Network/);
+  assert.match(h.html(),/read-only/i);assert.doesNotMatch(h.html(),/Save settings/);assert.deepEqual(h.confirmed,[settings]);h.unmount();
+});
+test('accessible settings fields submit one normalized, versioned PUT and apply only the confirmed response',async()=>{
+  const pending=Promise.withResolvers(),h=await ready(({method})=>method==='PUT'?pending.promise:{settings});
+  for(const label of ['Workspace name','Locale','Default currency','Display time zone'])assert.ok(h.html().includes(label));
+  assert.equal(h.field('brandingName').props.value,settings.brandingName);
+  for(const [key,value] of Object.entries({brandingName:' Food Bank ',defaultCurrency:'cad',locale:'fr-ca',displayTimezone:'America/Toronto'}))h.change(key,value);
+  const saving=h.save();h.save();assert.deepEqual(h.confirmed,[settings]);
+  assert.equal(h.calls.length,2);
+  const {version,...values}=applied;
+  assert.equal(h.calls[1].method,'PUT');assert.equal(h.calls[1].path,'/crm/settings');
+  assert.deepEqual(h.calls[1].body,{expectedVersion:6,...values});
+  pending.resolve({settings:applied});await saving;
+  assert.deepEqual(h.confirmed,[settings,applied]);assert.match(h.html(),/Workspace settings saved\./);
+  assert.equal(h.field('locale').props.value,'fr-CA');h.unmount();
+});
+test('invalid names, currency codes, locales and zones stay editable with linked inline errors and no write',async()=>{
+  const h=await ready();
+  for(const [key,value] of Object.entries({brandingName:'  ',defaultCurrency:'U1D',locale:'bad_locale',displayTimezone:'+01:00'})){
+    h.change(key,value);await h.save();const props=h.field(key).props;
+    assert.ok(props['aria-invalid']);assert.ok(props['aria-describedby']);
+    assert.match(h.html(),/role="alert"/);h.change(key,settings[key]);
+  }
+  assert.equal(h.calls.length,1);h.unmount();
+});
+test('version conflict preserves the draft and blocks resubmission until the latest settings are explicitly reloaded',async()=>{
+  let current=settings;
+  const h=await ready(({method})=>{if(method==='PUT')throw refusal(409);return {settings:current};});
+  h.change('brandingName','Draft');await h.save();
+  assert.match(h.html(),/role="alert"/);assert.equal(h.field('brandingName').props.value,'Draft');
+  await h.save();assert.equal(h.calls.length,2);current=applied;
+  await h.click('Reload saved settings');assert.equal(h.field('brandingName').props.value,'Food Bank');
+  assert.deepEqual(h.confirmed,[settings,applied]);assert.equal(h.calls.length,3);h.unmount();
+});
+test('denied, uncertain or mismatched saves never update the shell or claim success',async()=>{
+  for(const reply of [403,500,null,{...applied,version:9},applied]){
+    const h=await ready(({method})=>{if(method!=='PUT')return {settings};if(typeof reply==='number')throw refusal(reply);return {settings:reply};});
+    h.change('brandingName','Draft');await h.save();
+    assert.match(h.html(),/role="alert"/);assert.doesNotMatch(h.html(),/Workspace settings saved|private database/);
+    assert.deepEqual(h.confirmed,[settings]);h.unmount();
+  }
+});
+test('switching out of settings aborts pending work and a late save cannot rename another workspace',async()=>{
+  const pending=Promise.withResolvers(),h=await ready(({method})=>method==='PUT'?pending.promise:{settings});
+  h.change('brandingName','Food Bank');const saving=h.save();h.unmount();
+  assert.ok(h.calls[1].signal.aborted);pending.resolve({settings:{...settings,brandingName:'Food Bank',version:7}});await saving;
+  assert.deepEqual(h.confirmed,[settings]);
+});

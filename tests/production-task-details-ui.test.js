@@ -55,6 +55,17 @@ const submit = h => form(h).props.onSubmit({preventDefault() {}});
 const markup = h => renderToStaticMarkup(h.render());
 function api(handler) {const calls = []; return {calls, async request(path, options = {}) {calls.push({path, ...options}); return handler ? handler(path, options) : {task: {...task, ...options.body, version: (options.body?.expectedVersion ?? 3) + 1}};}};}
 
+test('a linked follow-up can only be reassigned to an active CRM writer', async () => {
+  const extra = [...members, {identityId: 'v', role: 'viewer', displayName: 'View only'}, {identityId: 'h', role: 'helper', displayName: 'Door attendant'}];
+  const client = api(), h = harness(client, {members: extra, task: {...task, requiresWriterOwner: true}});
+  assert.doesNotMatch(markup(h), /View only|Door attendant/);
+  assert.match(markup(h), /Current owner/);
+  change(h, 'ownerIdentityId', 'h');
+  await submit(h);
+  assert.equal(client.calls.length, 0);
+  assert.match(markup(harness(api(), {members: extra})), /View only/);
+});
+
 test('saved fields, labelled controls, local zone and exact subminute dates render without fetching', () => {
   const client = api(), h = harness(client);
   assert.match(markup(h), /America\/New_York/);

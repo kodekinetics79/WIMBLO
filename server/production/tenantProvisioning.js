@@ -144,6 +144,8 @@ async function provisionWithin({session,data,explicitKey,effectiveKey,actorIdent
   const membership=await control.createMembership({membershipId:idFactory(),tenantId,identityId:identity.identity_id,role:'owner',status:'active',actorIdentityId});
   owner={mode:'existing_identity',identityId:identity.identity_id,membershipId:membership.membershipId,invitationId:null};
  }else{
+  // Match ownerAcceptance after normalization. Existing identities and replays never enter this branch.
+  if(!z.string().max(320).email().safeParse(data.ownerEmail).success)invalid('ownerEmail must be a valid email address for first-owner setup.');
   if(!invitationSecret)invalid('Inviting a new owner requires the invitation signing secret.');
   const invitationId=idFactory(),expiresAt=new Date(new Date(at).getTime()+invitationTtlMs).toISOString();
   const token=mintOwnerToken({secret:invitationSecret,invitationId,tenantId,email:data.ownerEmail,expiresAt});

@@ -4,7 +4,7 @@ import {lstat,readFile,realpath} from 'node:fs/promises';
 import {isAbsolute,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {
- MIGRATIONS,SCHEMA_VERSION,TENANT_TABLES,TENANT_FOUNDATION_TABLES,
+ MIGRATIONS,SCHEMA_VERSION,TENANT_TABLES,TENANT_FOUNDATION_TABLES,TENANT_RUNTIME_FUNCTIONS,
  assertControlPlaneRole,assertRowLevelSecurityEffective,assertSecurityDefinerOwnersBypassRls,poolFromEnv,controlPoolFromEnv
 } from '../server/persistence/index.js';
 import {resolveSaasRuntimeConfig} from '../server/production/runtimeConfig.js';
@@ -27,6 +27,10 @@ export const ACCEPTED_STORAGE_PROVIDERS=Object.freeze(['s3','neon']);
 // They only become Pass when the evidence carries `probed:true`, which an independent probe would set. No collector does yet.
 const ATTESTED_KEYS=Object.freeze(new Set(['runtimeProfile','objectStorage','mfaKey','processes','backup']));
 export const ATTESTED_GATE_IDS=Object.freeze(GATES.filter(([,key])=>ATTESTED_KEYS.has(key)).map(([id])=>id));
+
+export function controlPrivilegeEvidence(isolated){
+ return {valid:isolated?.controlPlaneTables===0&&isolated.tenantFunctions===TENANT_RUNTIME_FUNCTIONS.length};
+}
 
 export function objectStorageEvidence(web){
  const documents=web?.objectStorage,backups=web?.backupStorage;
@@ -117,7 +121,7 @@ export async function collectProductionFoundationEvidence(env=process.env,{now=D
    const {rows}=await session.query(`SELECT n.nspname,c.relname,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE (n.nspname='public' AND c.relname=ANY($1)) OR (n.nspname='wimblo_platform' AND c.relname=ANY($2))`,[TENANT_TABLES,TENANT_FOUNDATION_TABLES.map(table=>table.split('.')[1])]);
    const forced=rows.filter(row=>row.relrowsecurity&&row.relforcerowsecurity).length;
    evidence.rowLevelSecurity={valid:isolated.forced===true&&forced===TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length,forcedTables:forced,expectedTables:TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length};
-   evidence.controlPrivileges={valid:isolated.controlPlaneTables===0&&isolated.tenantFunctions>0}; // shortcut: exact function list is asserted inside assertRowLevelSecurityEffective, so only a non-empty count is checked here;
+   evidence.controlPrivileges=controlPrivilegeEvidence(isolated);
    return role;
   });
   const control=await readOnly(controlPool,async session=>{

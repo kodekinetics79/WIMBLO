@@ -20,6 +20,11 @@ export default function TaskDetailsEditor(props) {
   return props.task ? <TaskDetailsForm key={props.task.taskId} {...props}/> : null;
 }
 
+function canOwnTask(task, member) {
+  return member?.identityId && (!member.status || member.status === 'active')
+    && (!task.requiresWriterOwner || ['owner', 'admin', 'staff'].includes(member.role));
+}
+
 function TaskDetailsForm({client, task, members = [], writable = false, onSaved}) {
   const [model, setModel] = useState(() => ({baseline: task, origins: task, draft: draftFor(task), dirty: false,
     review: null, current: null, busy: '', error: '', saved: ''}));
@@ -27,7 +32,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
   const live = useRef(null), id = useId();
   live.current = {client, task, members, writable, onSaved};
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'device local time';
-  const availableMembers = members.filter(member => member?.identityId && (!member.status || member.status === 'active'));
+  const availableMembers = members.filter(member => canOwnTask(task, member));
   const update = changes => {modelRef.current = {...modelRef.current, ...changes}; setModel(modelRef.current);};
   const current = token => token?.active && scope.current === token && live.current.client === client && live.current.task.taskId === task.taskId;
   const canWrite = () => current(scope.current) && live.current.writable && !modelRef.current.busy;
@@ -70,7 +75,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
       if (!draft.title.trim() || draft.title.trim().length > 300) throw new Error('Enter a task title of 1 to 300 characters.');
       if (draft.details.trim().length > 4000) throw new Error('Task details must be at most 4000 characters.');
       if (!Object.hasOwn(statuses, draft.status)) throw new Error('Choose a valid task status.');
-      if (!live.current.members.some(member => member.identityId === draft.ownerIdentityId && (!member.status || member.status === 'active'))) throw new Error('Choose a current member as the task owner.');
+      if (!live.current.members.some(member => member.identityId === draft.ownerIdentityId && canOwnTask(live.current.task, member))) throw new Error('Choose a current member as the task owner.');
       body = {expectedVersion: value.baseline.version, title: draft.title.trim(), details: draft.details.trim() || null,
         status: draft.status, ownerIdentityId: draft.ownerIdentityId,
         dueAt: localToIso(draft.dueAt, value.origins.dueAt, 'Due date'), reminderAt: localToIso(draft.reminderAt, value.origins.reminderAt, 'Reminder')};

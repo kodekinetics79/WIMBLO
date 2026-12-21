@@ -1,0 +1,78 @@
+import {reminderCycle} from './grants-worker.mjs';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {chromium} from 'playwright-core';
+import {login,noOverflow,responseFor} from './core-journey.mjs';
+import {createProductionHarness} from './production-harness.mjs';
+import {closeCoreAcceptance} from './core-acceptance.mjs';
+
+const axeSource=readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'),'utf8');
+const button=(page,name)=>page.getByRole('button',{name,exact:true});
+async function navigate(page,mobile,label){
+ if(mobile)await button(page,'Menu, open navigation').click();
+ await button(page.getByRole('navigation'),label).press('Enter');
+}
+async function checkPanel(page,panel,{alignStart=false}={}){
+ if(alignStart)await panel.evaluate(node=>{
+  // Position the panel below the sticky workspace controls before assessing contrast.
+  node.style.scrollMarginTop='108px';
+  node.scrollIntoView({block:'start',behavior:'instant'});
+  node.style.removeProperty('scroll-margin-top');
+ });
+ else await panel.scrollIntoViewIfNeeded();
+ await page.evaluate(axeSource);
+ const failures=await panel.evaluate(async element=>{
+  const result=await window.axe.run(element,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}});
+  return [...result.violations,...result.incomplete].map(row=>[row.id,row.nodes.map(node=>[node.target,node.failureSummary])]);
+ });
+ assert.deepEqual(failures,[]);
+ await noOverflow(page);
+}
+
+async function createParty(page, type, displayName) {
+  await page.getByRole('button', {name: 'Add relationship', exact: true}).click();
+  const form = page.getByRole('form', {name: 'Add relationship', exact: true});
+  await form.getByRole('combobox', {name: 'Relationship type', exact: true}).selectOption(type);
+  await form.getByLabel('Display name', {exact: true}).fill(displayName);
+  if (type === 'person') {
+    await form.getByLabel('First name', {exact: true}).fill('Élodie');
+    await form.getByLabel('Last name', {exact: true}).fill('王');
+  } else await form.getByLabel('Legal name', {exact: true}).fill(`${displayName} legal`);
+  const pending = responseFor(page, type === 'person' ? '/api/crm/people' : '/api/crm/organizations', 'POST');
+  await form.getByRole('button', {name: 'Create relationship', exact: true}).click();
+  const response=await pending;assert.equal(response.status(),201);const {party}=await response.json();
+  await page.getByRole('heading', {name: party.displayName, exact: true}).waitFor();
+  return party;
+}
+export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,configureDocuments=null,viewports=['desktop','mobile']}={}){
+ let browser,cleanup,schemaVersion;
+ const journeys=[];
+ try{
+  const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{deliverInvitation,includeStaff,localInbox,includeSales,includeFundraising,includeGrants,includeEvents,includePayments,paymentsTestOnly,includeIntelligence,includeMembership,includeService,includeMarketing,marketingTestOnly,includeVolunteer,includeHelper,configureDocuments});
+  schemaVersion=harness.schemaVersion;
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  for(const viewport of viewports){
+   const mobile=viewport==='mobile',account=harness.accounts[viewport],errors=[];
+   const recipient=crossTenantViewer?harness.accounts[mobile?'desktop':'mobile']:account;
+   const open=async role=>{
+    const context=await browser.newContext({viewport:mobile?{width:320,height:844}:{width:1440,height:900},isMobile:mobile,hasTouch:mobile,ignoreHTTPSErrors:true,serviceWorkers:'block'});
+    context.setDefaultTimeout(10000);
+    const page=await context.newPage();
+    page.on('pageerror',err=>errors.push(err.message));
+    page.on('request',req=>{if(new URL(req.url()).origin!==harness.origin)errors.push('nonlocal request');});
+    page.on('response',res=>{if(res.status()>=500)errors.push('server error');});
+    await login(page,harness.origin,role==='viewer'?recipient.viewer:account[role],role);
+    return page;
+   };
+   const owner=await open('owner'),viewer=await open('viewer'),helper=includeHelper?await open('helper'):null,staff=includeStaffPage?await open('staff'):null;
+   try{
+    journeys.push({viewport,...await workspace(owner,viewer,account,mobile,recipient,harness.inbox,grantWorker?reminderCycle(harness.tenantPool,account.tenantId):null,helper,staff)});
+    assert.deepEqual(errors,[]);
+   }finally{await owner.context().close();await viewer.context().close();await helper?.context().close();await staff?.context().close();}
+  }
+ }finally{await closeCoreAcceptance(browser,cleanup);}
+ return {journeys,cleanup:true,schemaVersion};
+}
+
+export {button,navigate,checkPanel,createParty};

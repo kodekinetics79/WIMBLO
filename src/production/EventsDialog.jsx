@@ -1,0 +1,153 @@
+import React,{useEffect,useRef,useState} from 'react';
+import FundraisingDialog from './FundraisingDialog.jsx';
+import {createEventsApi,eventCommand} from './EventsApi.js';
+
+const labels={
+ create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
+ 'check-in':['Check in','Confirm check-in'],close:['Close event','Confirm closure']
+};
+
+function EventFields({fields,set}){
+ function update(i,key,value){
+  set('ticketTypes',fields.ticketTypes.map((ticket,index)=>index===i?{...ticket,[key]:value}:ticket));
+ }
+ return <>
+  <label>Event name<input data-autofocus="" value={fields.name} maxLength={160} required onChange={e=>set('name',e.target.value)}/></label>
+  <label>Location<input value={fields.location} maxLength={200} required onChange={e=>set('location',e.target.value)}/></label>
+  <div className="ev-split">
+   <label>Starts (UTC)<input type="datetime-local" required value={fields.startsAt} onChange={e=>set('startsAt',e.target.value)}/></label>
+   <label>Ends (UTC)<input type="datetime-local" required value={fields.endsAt} onChange={e=>set('endsAt',e.target.value)}/></label>
+  </div>
+  <label>Event capacity<input inputMode="numeric" required maxLength={5} value={fields.capacity} onChange={e=>set('capacity',e.target.value)}/></label>
+  <section aria-label="Ticket types">
+   <h3>Ticket types</h3>
+   <p>When the event or ticket type fills up, new registrations join the waitlist.</p>
+   {fields.ticketTypes.map((ticket,i)=><div key={i} className="ev-ticket-edit">
+    <div className="ev-split">
+     <label>Ticket name {i+1}<input value={ticket.name} required maxLength={80} onChange={e=>update(i,'name',e.target.value)}/></label>
+     <label>Ticket capacity {i+1}<input value={ticket.capacity} inputMode="numeric" required maxLength={5} onChange={e=>update(i,'capacity',e.target.value)}/></label>
+    </div>
+    {fields.ticketTypes.length>1?<button type="button" className="prod-secondary" onClick={()=>set('ticketTypes',fields.ticketTypes.filter((_,k)=>k!==i))}>Remove ticket {i+1}</button>:null}
+   </div>)}
+   {fields.ticketTypes.length<10?<button type="button" className="prod-secondary" onClick={()=>set('ticketTypes',[...fields.ticketTypes,{name:'',capacity:''}])}>Add ticket type</button>:null}
+  </section>
+ </>;
+}
+
+export function PeopleSearch({client,person,choose}){
+ const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[page,setPage]=useState(null),[retry,setRetry]=useState(0);
+ const search=query.trim();
+ useEffect(()=>{
+  if(person||!search)return;
+  const request=new AbortController(),{signal}=request;
+  const timer=setTimeout(async()=>{
+   try{
+    const result=await createEventsApi(client).people(search,offset,signal);
+    if(!signal.aborted)setPage({...result,search,offset});
+   }catch{if(!signal.aborted)setPage({error:true,search,offset});}
+  },220);
+  return ()=>{clearTimeout(timer);request.abort();};
+ },[client,search,offset,retry,person]);
+ if(person)return <div className="ev-person">
+  <strong>{person.displayName}</strong><small>Record ID <code>{person.partyId}</code></small>
+  <button type="button" className="prod-secondary" onClick={()=>{setPage(null);choose(null);}}>Change person</button>
+ </div>;
+ const current=page?.search===search&&page.offset===offset?page:null;
+ return <div>
+  <label>Find a person<input type="search" autoComplete="off" maxLength={100} value={query} data-autofocus="" aria-describedby="ev-search-help"
+   onChange={e=>{setQuery(e.target.value);setOffset(0);}}/></label>
+  <p id="ev-search-help" role="status">{!search?'Enter at least one character to search active CRM people.':!current?'Searching…':current.error?'Search failed.':
+    current.people.length?current.people.length+' active matches on this page.':'No active matches on this page.'}</p>
+  {current?.error?<button type="button" onClick={()=>{setPage(null);setRetry(n=>n+1);}}>Retry search</button>:null}
+  {current?.people?.length?<ul className="ev-matches" aria-label="Matching people">{current.people.map(match=><li key={match.partyId}>
+   <button className="prod-secondary" type="button" onClick={()=>choose(match)}><strong>{match.displayName}</strong><small>Record ID <code>{match.partyId}</code></small></button>
+  </li>)}</ul>:null}
+  <div className="fr-actions">
+   {offset>0?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset-8)}>Previous people</button>:null}
+   {current?.next?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset+8)}>More people</button>:null}
+  </div>
+ </div>;
+}
+
+function FormContent({action,client,detail,registration,fields,set}){
+ if(action==='create')return <EventFields fields={fields} set={set}/>;
+ const {event,ticketTypes}=detail;
+ if(action==='register'){
+  const ticket=ticketTypes.find(t=>t.ticketTypeId===fields.ticketTypeId);
+  const free=Math.min(event.capacity-event.confirmedCount,ticket.capacity-ticket.confirmedCount);
+  return <>
+   <PeopleSearch client={client} person={fields.person} choose={person=>set('person',person)}/>
+   <label>Ticket type<select value={fields.ticketTypeId} onChange={e=>set('ticketTypeId',e.target.value)}>
+    {ticketTypes.map(t=><option value={t.ticketTypeId} key={t.ticketTypeId}>{t.name}</option>)}
+   </select></label>
+   <p className="fr-note">{free?free+(free===1?' place':' places')+' available.':'Full. New registrations join the waitlist.'} Availability is checked again when you save.</p>
+  </>;
+ }
+ if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
+ return <>
+  <div className="ev-person"><strong>{registration.displayName}</strong>
+   <small>Record ID <code>{registration.partyId}</code></small>
+   <small>Registration ID <code>{registration.registrationId}</code></small>
+   <span>{ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.name} · {event.name}</span>
+  </div>
+  {action==='cancel'?<>
+   <p>Any released place goes to the first eligible person on the waitlist.</p>
+   <label>Cancellation reason<textarea data-autofocus="" required minLength={3} maxLength={500} rows={3} value={fields.reason} onChange={e=>set('reason',e.target.value)}/></label>
+  </>:<p>{registration.status==='checked_in'?'This attendee has already checked in. Confirm to verify their status again.':'After check-in, this registration cannot be cancelled.'}</p>}
+ </>;
+}
+
+export default function EventsDialog({action,client,detail,registration,access,recovery,onClose,onSaved,onReload}){
+ const [fields,setFields]=useState(recovery?.fields??{name:'',location:'',startsAt:'',endsAt:'',capacity:'',ticketTypes:[{name:'General admission',capacity:''}],
+  ticketTypeId:detail?.ticketTypes[0]?.ticketTypeId,person:null,reason:''});
+ const [pending,setPending]=useState(recovery?.command??null),[error,setError]=useState(''),[stale,setStale]=useState(false),[busy,setBusy]=useState(false);
+ const flight=useRef(null),feedback=useRef(null);
+ useEffect(()=>()=>flight.current?.abort(),[client]);
+ useEffect(()=>{if(error)feedback.current?.focus();},[error]);
+ if(!access.write||action==='close'&&!access.admin)return null;
+ const [title,submitLabel]=labels[action],locked=Boolean(busy||pending||stale);
+ function set(key,value){if(!locked){setFields({...fields,[key]:value});setError('');}}
+ function close(){
+  const command=flight.current?.command||pending;
+  flight.current?.abort();
+  onClose(command?{fields,command}:null);
+ }
+ async function submit(e){
+  e.preventDefault();
+  if(flight.current||stale)return;
+  let command;
+  try{command=pending||eventCommand(action,detail,registration,fields);}
+  catch(err){setError(err.message);return;}
+  const controller=new AbortController(),{signal}=controller;
+  flight.current={command,abort:()=>controller.abort()};setBusy(true);setError('');
+  let result;
+  try{
+   result=await createEventsApi(client).save(command,signal);
+  }catch(err){
+   if(signal.aborted)return;
+   if([400,401,403,404,409].includes(err?.status)){
+    setPending(null);setStale(err.status!==400);
+    if(err.status===400)setError('Check the form values and try again.');
+    else if(err.status===409)setError('This event changed or the attendee is already registered. Reload and review the roster.');
+    else setError('This action is unavailable. Check your access and reload.');
+   }else{
+    setPending(command);setError('Save unconfirmed. Retry the same request to check whether it was recorded.');
+   }
+  }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
+  if(result&&!signal.aborted)onSaved(command,result);
+ }
+ return <FundraisingDialog idPrefix="ev-dialog" title={title} onClose={close}>
+  <form className="ev-form" aria-label={title} onSubmit={submit}>
+   <fieldset disabled={locked}>
+    <FormContent {...{client,detail,action,registration,fields,set}}/>
+   </fieldset>
+   {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}
+   {busy?<p role="status">Saving…</p>:null}
+   <div className="fr-actions">
+    {stale?<button type="button" onClick={onReload}>Reload</button>:
+     <button type="submit" className={['cancel','close'].includes(action)?'prod-danger':''} disabled={busy}>{pending?'Retry save':submitLabel}</button>}
+    <button type="button" className="prod-secondary" onClick={close}>{pending||busy?'Keep for retry':'Go back'}</button>
+   </div>
+  </form>
+ </FundraisingDialog>;
+}

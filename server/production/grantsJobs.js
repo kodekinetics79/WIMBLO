@@ -1,4 +1,6 @@
-import {PERSISTENCE_CODES} from '../persistence/contract.js';
+import {createHash} from 'node:crypto';
+import {WORKER_TASK_GUARD} from './crmRepository.js';
+import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 
 // Background job handlers for the grants pack (plan section 6). One kind: an open milestone with a reminder window becomes a CRM task for
 // the milestone owner, attached to the funder party. The task id IS the job id, so a retried job finds its own task.
@@ -23,17 +25,31 @@ function titleFor(milestone,dueDate){
  return `${prefix}${fitted} (${grantName})`;
 }
 
+// Bind delivery to a single immutable creation event without storing grant metadata in CRM.
+// UUIDv8 leaves room for a namespaced digest of the exact job payload and tenant.
+function creationId(tenantId,jobId,grantId,milestoneId,version){
+ const key=JSON.stringify([MILESTONE_REMINDER_KIND,tenantId,jobId,grantId,milestoneId,version]);
+ const bytes=createHash('sha256').update(key).digest();
+ bytes[6]=(bytes[6]&15)|128;bytes[8]=(bytes[8]&63)|128;
+ const hex=bytes.toString('hex',0,16);
+ return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+
+function ineligible(row,{grantId,milestoneId,milestoneVersion}){
+ if(!row)return 'missing_milestone';
+ if(row.moduleSuspended)return 'module_suspended';
+ if(row.grantId!==grantId||row.milestoneId!==milestoneId)return 'invalid_payload';
+ if(Number(row.version)!==milestoneVersion)return 'stale_version';
+ if(row.status!=='open'||['declined','closed'].includes(row.grantStage))return 'not_open';
+ if(row.reminderDaysBefore===null)return 'reminder_disabled';
+ if(!ELIGIBLE_OWNER_ROLES.has(row.ownerRole)||(row.adminOnly&&row.ownerRole==='staff'))return 'owner_ineligible';
+ return null;
+}
+
 export function createGrantsJobHandlers({grantsRepository,crmRepository,moduleService}={}){
  if(!grantsRepository||typeof grantsRepository.getMilestoneForJob!=='function')throw new TypeError('A grants repository with job milestone lookup is required.');
  if(!crmRepository||typeof crmRepository.createTask!=='function'||typeof crmRepository.getTask!=='function')throw new TypeError('A CRM repository with task lookup and creation is required.');
  if(!moduleService||typeof moduleService.authorize!=='function')throw new TypeError('A module service is required so suspended modules can deny background jobs.');
-
- // The task for this job, or null. Only "not found" means absent; any other failure must reach the worker for a retry.
- async function existingTask(tenantId,taskId){
-  try{return await crmRepository.getTask(tenantId,taskId);}
-  catch(error){if(error?.code===PERSISTENCE_CODES.NOT_FOUND)return null;throw error;}
- }
- const replayed=(task,jobId,milestoneId)=>({outcome:'delivered',replayed:true,taskId:jobId,milestoneId,subjectId:task.subjectId});
 
  return Object.freeze({
   [MILESTONE_REMINDER_KIND]:async job=>{
@@ -44,24 +60,51 @@ export function createGrantsJobHandlers({grantsRepository,crmRepository,moduleSe
     if(!access.allowed)return suppressed('module_suspended');
    }
    if(!isUuid(milestoneId)||!isUuid(job.payload?.grantId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)return suppressed('invalid_payload');
-   // A retry after the task was created (job completion lost) is a success, whatever the milestone looks like now.
-   const prior=await existingTask(tenantId,jobId);
-   if(prior)return replayed(prior,jobId,milestoneId);
+   const grantId=job.payload.grantId,eventId=creationId(tenantId,jobId,grantId,milestoneId,expectedVersion);
+   // Completion can be lost after commit. Match the original creation even if the task
+   // was edited or the milestone moved on. An unrelated task ID cannot prove delivery.
+   async function replay(){
+    try{
+     const task=await crmRepository.getTask(tenantId,jobId,{creationEventId:eventId});
+     return {outcome:'delivered',replayed:true,taskId:jobId,milestoneId,subjectId:task.subjectId};
+    }catch(error){
+     if(error?.code===PERSISTENCE_CODES.NOT_FOUND)return null;
+     if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.reason==='task_identity_conflict')return suppressed('task_identity_conflict');
+     throw error;
+    }
+   }
+   const prior=await replay();
+   if(prior)return prior;
    const milestone=await grantsRepository.getMilestoneForJob(tenantId,milestoneId);
-   if(!milestone)return suppressed('missing_milestone');
-   if(Number(milestone.version)!==expectedVersion)return suppressed('stale_version');
-   if(milestone.status!=='open')return suppressed('not_open');
-   if(!ELIGIBLE_OWNER_ROLES.has(milestone.ownerRole))return suppressed('owner_ineligible');
+   const reason=ineligible(milestone,job.payload);
+   if(reason)return suppressed(reason);
    const title=titleFor(milestone,formatDate(milestone.dueDate));
+   async function guard(session){
+    const current=await grantsRepository.getMilestoneForJob(tenantId,milestoneId,{session,grantId,ownerIdentityId:milestone.ownerIdentityId});
+    const refusal=ineligible(current,job.payload);
+    // Grant edits do not advance the milestone or enqueue a replacement. Roll back and
+    // let this job retry with a fresh title and subject unless the milestone itself is stale.
+    if(!refusal&&(current.grantName!==milestone.grantName||current.funderPartyId!==milestone.funderPartyId)){
+     persistenceFail(PERSISTENCE_CODES.CONFLICT,'Grant changed during reminder delivery.',{reason:'grant_changed'});
+    }
+    if(refusal||current.ownerIdentityId!==milestone.ownerIdentityId||
+       current.adminOnly!==milestone.adminOnly||current.reminderDaysBefore!==milestone.reminderDaysBefore||
+       titleFor(current,formatDate(current.dueDate))!==title){
+     persistenceFail(PERSISTENCE_CODES.CONFLICT,'Grant reminder no longer applies.',{reminderSuppression:refusal||'stale_version'});
+    }
+    return eventId;
+   }
    try{
     // dueAt stays null: a date-only value would shift across time zones, so the due date lives in the title.
-    await crmRepository.createTask({tenantId,taskId:jobId,subjectId:milestone.funderPartyId,ownerIdentityId:milestone.ownerIdentityId,actorIdentityId:milestone.ownerIdentityId,title});
+    await crmRepository.createTask({tenantId,taskId:jobId,subjectId:milestone.funderPartyId,ownerIdentityId:milestone.ownerIdentityId,
+     actorIdentityId:milestone.ownerIdentityId,title,[WORKER_TASK_GUARD]:guard});
    }catch(error){
+    if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.reminderSuppression)return suppressed(error.detail.reminderSuppression);
     // Suppress only confirmed business ineligibility; database/audit failures must retry.
     if(error?.code===PERSISTENCE_CODES.ISOLATION&&['inactive_membership','worker_actor_ineligible'].includes(error.detail?.reason))return suppressed('owner_ineligible');
     if(error?.code===PERSISTENCE_CODES.NOT_FOUND)return suppressed('missing_party');
     // Lost a race with another attempt of the same job: the task now exists, which is a replay.
-    if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.pgCode==='23505'){const task=await existingTask(tenantId,jobId);if(task)return replayed(task,jobId,milestoneId);}
+    if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.pgCode==='23505'){const delivered=await replay();if(delivered)return delivered;}
     throw error;
    }
    return {outcome:'delivered',replayed:false,taskId:jobId,milestoneId,subjectId:milestone.funderPartyId};

@@ -1,5 +1,6 @@
 import React,{useMemo,useState} from 'react';
 import {DocumentArchiveDialog,DocumentRegisterDialog} from './GrantsDocumentDialog.jsx';
+import {canUploadEvidence,EvidenceDownload,EvidenceUploadDialog} from './GrantsEvidence.jsx';
 import GrantsEditDialog from './GrantsEditDialog.jsx';
 import {GiftLinkDialog,GiftUnlinkDialog} from './GrantsGiftDialogs.jsx';
 import {MilestoneCompleteDialog,MilestoneFormDialog,MilestoneReopenDialog} from './GrantsMilestoneDialogs.jsx';
@@ -11,6 +12,7 @@ import {DOCUMENT_CATEGORIES,DOCUMENT_STATUSES,DRIFT_REASONS,GRANT_STAGES,INTEGRI
 import {labelOf} from './fundraisingLabels.js';
 import {formatMoney,sumCents} from './fundraisingMoney.js';
 
+const fieldLabel=text=><span className="gr-evidence-label" aria-hidden="true">{text}</span>;
 const flag=text=><span className="fr-flag"><span aria-hidden="true">!</span> {text}</span>;
 const day=value=>typeof value==='string'?value.slice(0,10):'';
 const stamp=value=>typeof value==='string'?`${value.slice(0,10)} ${value.slice(11,16)} UTC`:'';
@@ -22,6 +24,8 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
   const api=useMemo(()=>createGrantsApi(client),[client]);
   const resource=useResource(signal=>api.getGrant(grantId,{signal}),[client,grantId],seed?.detail);
   const [dialog,setDialog]=useState(null),[notice,setNotice]=useState('');
+  const [pendingUpload,setPendingUpload]=useState(null);
+  const uploadable=canUploadEvidence(client,access);
   const data=resource.data,grant=data?.grant,links=data?.giftLinks||[],active=links.filter(item=>!item.unlinked);
   const applicable=Boolean(grant)&&(['awarded','closed'].includes(grant.stage)||links.length>0);
   const reconciliation=useResource(async signal=>applicable?api.getReconciliation(grantId,{asOf:today},{signal}):null,[client,grantId,applicable,grant?.version,active.map(item=>item.linkId).join(',')],seed?.reconciliation);
@@ -40,6 +44,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     edit:()=><GrantsEditDialog {...common}/>,
     milestone:()=><MilestoneFormDialog {...common} milestone={target}/>,complete:()=><MilestoneCompleteDialog {...common} milestone={target} documents={documents}/>,
     reopenMilestone:()=><MilestoneReopenDialog {...common} milestone={target}/>,
+    upload:()=>uploadable?<EvidenceUploadDialog {...common} pending={pendingUpload} onPending={setPendingUpload}/>:null,
     document:()=><DocumentRegisterDialog {...common} documents={documents}/>,archive:()=><DocumentArchiveDialog {...common} document={target}/>,
     link:()=><GiftLinkDialog {...common} giftLinks={links}/>,unlink:()=><GiftUnlinkDialog {...common} link={target}/>
   };
@@ -65,39 +70,61 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
 
     <section aria-labelledby="gr-milestones-title">
       <header className="fr-panel-head"><h3 id="gr-milestones-title">Milestones</h3>{writable&&live?<button type="button" onClick={open('milestone')}>Add milestone</button>:null}</header>
-      {milestones.length?<div className="fr-table-wrap"><table className="fr-table">
+      {milestones.length?<table role="table" className="fr-table gr-detail-table">
         <caption>Milestones for {grant.name}</caption>
-        <thead><tr><th scope="col">Milestone</th><th scope="col">Kind</th><th scope="col">Due</th><th scope="col">Owner</th><th scope="col">Status</th><th scope="col">Evidence</th>
-          <th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-        <tbody>{milestones.map(item=>{
+        <thead className="sr-only" role="rowgroup"><tr role="row">
+          <th scope="col">Milestone</th><th scope="col">Kind</th><th scope="col">Due</th><th scope="col">Owner</th><th scope="col">Status</th><th scope="col">Evidence</th>
+          <th scope="col">Actions</th></tr></thead>
+        <tbody role="rowgroup">{milestones.map(item=>{
           const evidence=item.completion?documents.find(entry=>entry.documentId===item.completion.documentId):null;
-          return <tr key={item.milestoneId}>
-            <th scope="row">{item.name}{item.adminOnly?<> <span className="fr-flag">Owner and admin only</span></>:null}</th><td>{labelOf(MILESTONE_KINDS,item.kind)}</td>
-            <td>{item.dueDate}{isOverdue(item,today)?<> {flag('Overdue')}</>:null}</td><td>{who(item.ownerIdentityId)}</td>
-            <td>{item.status==='completed'?<span className="fr-status is-completed"><span aria-hidden="true">✓</span> Completed {item.completion?.completedOn}</span>:statusBadge('open',MILESTONE_STATUSES)}</td>
-            <td>{item.completion?<>{evidence?.title||'Evidence on file'}<br/><small>{item.completion.reference}</small></>:'—'}</td>
-            <td>{writable&&live&&item.status==='open'?<div className="fr-row-actions">
+          return <tr key={item.milestoneId} role="row">
+            <th scope="row">{item.name}{item.adminOnly?<> <span className="fr-flag">Owner and admin only</span></>:null}</th>
+            <td role="cell">{fieldLabel('Kind')}{labelOf(MILESTONE_KINDS,item.kind)}</td>
+            <td role="cell">{fieldLabel('Due')}{item.dueDate}{isOverdue(item,today)?<> {flag('Overdue')}</>:null}</td>
+            <td role="cell">{fieldLabel('Owner')}{who(item.ownerIdentityId)}</td>
+            <td role="cell">{fieldLabel('Status')}{item.status==='completed'?
+              <span className="fr-status is-completed"><span aria-hidden="true">✓</span> Completed {item.completion?.completedOn}</span>:statusBadge('open',MILESTONE_STATUSES)}</td>
+            <td role="cell">{fieldLabel('Evidence')}{item.completion?<>{evidence?.title||'Evidence on file'}<br/><small>{item.completion.reference}</small></>:'—'}</td>
+            <td role="cell">{writable&&live&&item.status==='open'?<div className="fr-row-actions">
               <button type="button" aria-label={`Complete milestone ${item.name}`} onClick={open('complete',item)}>Complete</button>
               <button type="button" className="prod-secondary" aria-label={`Edit milestone ${item.name}`} onClick={open('milestone',item)}>Edit</button></div>:null}
               {writable&&item.status==='completed'&&grant.stage!=='closed'?<button type="button" className="prod-secondary" aria-label={`Reopen milestone ${item.name}`}
                 onClick={open('reopenMilestone',item)}>Reopen</button>:null}</td></tr>;})}</tbody>
-      </table></div>:<p>No milestones yet.</p>}
+      </table>:<p>No milestones yet.</p>}
     </section>
 
     <section aria-labelledby="gr-documents-title">
-      <header className="fr-panel-head"><h3 id="gr-documents-title">Evidence documents</h3>{writable?<button type="button" onClick={open('document')}>Register document</button>:null}</header>
-      {documents.length?<div className="fr-table-wrap"><table className="fr-table">
+      <header className="fr-panel-head"><h3 id="gr-documents-title">Evidence documents</h3>
+        {writable?<div className="fr-actions">
+          {uploadable?<button type="button" onClick={open('upload')}>{pendingUpload?'Resume upload':'Upload evidence'}</button>:null}
+          <button type="button" className="prod-secondary" onClick={open('document')}>Register document</button>
+        </div>:null}
+      </header>
+      {uploadable&&pendingUpload&&dialog?.name!=='upload'?<p className="fr-note" role="status">Upload unconfirmed. Resume the original request before leaving this grant.</p>:null}
+      {documents.length?<table role="table" className="fr-table gr-detail-table">
         <caption>Documents for {grant.name}</caption>
-        <thead><tr><th scope="col">Document</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Evidence date</th><th scope="col">Source</th><th scope="col">Integrity</th>
-          <th scope="col">Checksum</th><th scope="col">Visible to</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-        <tbody>{documents.map(item=><tr key={item.documentId}>
-          <th scope="row">{item.title}{item.supersedesDocumentId?<><br/><small>Replaces an earlier document</small></>:null}</th><td>{labelOf(DOCUMENT_CATEGORIES,item.category)}</td>
-          <td>{item.archived?`Archived ${day(item.archived.at)}: ${item.archived.reason}`:labelOf(DOCUMENT_STATUSES,item.docStatus)}</td><td>{item.evidenceDate}</td>
-          <td>{item.source==='object'?`Stored object ${item.objectId}, revision ${item.objectRevision}`:`External: ${item.externalLocation}`}</td><td>{labelOf(INTEGRITY_BASES,item.integrityBasis)}</td>
-          <td><code title={item.sha256}>{item.sha256.slice(0,12)}…</code></td>
-          <td>{item.visibility==='admin'?<span className="fr-flag">{labelOf(VISIBILITIES,'admin')}</span>:labelOf(VISIBILITIES,item.visibility)}</td>
-          <td>{admin&&!item.archived?<button type="button" className="prod-secondary" aria-label={`Archive document ${item.title}`} onClick={open('archive',item)}>Archive</button>:null}</td></tr>)}</tbody>
-      </table></div>:<p>No documents registered yet.</p>}
+        <thead className="sr-only" role="rowgroup"><tr role="row">
+          <th scope="col">Document</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Evidence date</th>
+          <th scope="col">Source</th><th scope="col">Integrity</th><th scope="col">Checksum</th><th scope="col">Visible to</th><th scope="col">Actions</th>
+        </tr></thead>
+        <tbody role="rowgroup">{documents.map(item=><tr key={item.documentId} role="row">
+          <th scope="row" role="rowheader">{item.title}</th>
+          <td role="cell">{fieldLabel('Category')}{labelOf(DOCUMENT_CATEGORIES,item.category)}</td>
+          <td role="cell">{fieldLabel('Status')}{item.archived?`Archived ${day(item.archived.at)}: ${item.archived.reason}`:labelOf(DOCUMENT_STATUSES,item.docStatus)}</td>
+          <td role="cell">{fieldLabel('Evidence date')}{item.evidenceDate}</td>
+          <td role="cell">{fieldLabel('Source')}{item.uploaded===true?<span className="gr-evidence-name">Private upload · {item.fileName}</span>:
+            item.source==='object'?`Stored object ${item.objectId}, revision ${item.objectRevision}`:`External: ${item.externalLocation}`}
+            {item.supersedesDocumentId?<><br/><small>Replaces an earlier document</small></>:null}</td>
+          <td role="cell">{fieldLabel('Integrity')}{labelOf(INTEGRITY_BASES,item.integrityBasis)}</td>
+          <td role="cell">{fieldLabel('Checksum')}{item.uploaded===true?<code>{item.sha256}</code>:
+            <details><summary><code title={item.sha256}>{item.sha256.slice(0,12)}…</code></summary><code>{item.sha256}</code></details>}</td>
+          <td role="cell">{fieldLabel('Visible to')}{item.visibility==='admin'?<span className="fr-flag">{labelOf(VISIBILITIES,'admin')}</span>:
+            item.uploaded===true?'All grant readers see details. Staff and above can download.':labelOf(VISIBILITIES,item.visibility)}</td>
+          <td role="cell"><div className="fr-row-actions">
+            <EvidenceDownload client={client} access={access} grantId={grantId} item={item}/>
+            {admin&&!item.archived?<button type="button" className="prod-secondary" aria-label={`Archive document ${item.title}`} onClick={open('archive',item)}>Archive</button>:null}</div></td>
+        </tr>)}</tbody>
+      </table>:<p>No documents registered yet.</p>}
     </section>
 
     <section aria-labelledby="gr-gifts-title">
@@ -112,20 +139,24 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
           {rec.available===false?null:<>{fact('Received',money(rec.receivedCents))}{fact('Balance remaining',money(rec.balanceCents))}</>}
         </dl>
         {rec.available===false?null:(rec.drift?.length
-          ?<ul className="gr-drift" aria-label="Drift found">{rec.drift.map(item=><li key={`${item.linkId}-${item.reason}`}>{flag(labelOf(DRIFT_REASONS,item.reason))} Gift {item.giftId.slice(0,8)}</li>)}</ul>
+          ?<ul className="gr-drift" aria-label="Drift found">{rec.drift.map(item=><li key={`${item.linkId}-${item.reason}`}>{flag(labelOf(DRIFT_REASONS,item.reason))} Gift {item.giftId}</li>)}</ul>
           :<p>No drift found: every linked gift still matches what was linked.</p>)}
         <p className="fr-help">As of {rec.asOf}. Received counts posted grant gifts dated on or before that day.</p></>:null}
-      {links.length?<div className="fr-table-wrap"><table className="fr-table">
+      {links.length?<table role="table" className="fr-table gr-detail-table">
         <caption>Linked gifts for {grant.name}</caption>
-        <thead><tr><th scope="col">Gift</th><th scope="col">Amount when linked</th><th scope="col">Gift date</th><th scope="col">Linked on</th><th scope="col">Status</th><th scope="col">Drift</th>
-          <th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-        <tbody>{links.map(item=><tr key={item.linkId}>
-          <th scope="row">Gift {item.giftId.slice(0,8)}</th><td className="fr-num">{money(item.amountCentsAtLink)}</td><td>{item.giftDateAtLink}</td><td>{day(item.linkedAt)}</td>
-          <td>{item.unlinked?`Unlinked ${day(item.unlinked.at)}: ${item.unlinked.reason}`:'Active'}</td>
-          <td>{item.unlinked?'—':rec&&rec.available!==false?(driftFor(item.linkId).join('; ')||'None'):'Not checked'}</td>
-          <td>{writable&&!item.unlinked?<button type="button" className="prod-secondary" aria-label={`Unlink gift of ${money(item.amountCentsAtLink)} dated ${item.giftDateAtLink}`}
-            onClick={open('unlink',item)}>Unlink</button>:null}</td></tr>)}</tbody>
-      </table></div>:null}
+        <thead className="sr-only" role="rowgroup"><tr role="row">
+          <th scope="col">Gift</th><th scope="col">Amount when linked</th><th scope="col">Gift date</th><th scope="col">Linked on</th><th scope="col">Status</th><th scope="col">Drift</th>
+          <th scope="col">Actions</th></tr></thead>
+        <tbody role="rowgroup">{links.map(item=><tr key={item.linkId} role="row">
+          <th scope="row" role="rowheader" id={'gr-gift-'+item.linkId}>Gift {item.giftId}</th>
+          <td role="cell">{fieldLabel('Amount when linked')}{money(item.amountCentsAtLink)}</td>
+          <td role="cell">{fieldLabel('Gift date')}{item.giftDateAtLink}</td>
+          <td role="cell">{fieldLabel('Linked on')}{day(item.linkedAt)}</td>
+          <td role="cell">{fieldLabel('Status')}{item.unlinked?`Unlinked ${day(item.unlinked.at)}: ${item.unlinked.reason}`:'Active'}</td>
+          <td role="cell">{fieldLabel('Drift')}{item.unlinked?'—':rec&&rec.available!==false?(driftFor(item.linkId).join('; ')||'None'):'Not checked'}</td>
+          <td role="cell">{writable&&!item.unlinked?<button type="button" className="prod-secondary" aria-label={`Unlink gift of ${money(item.amountCentsAtLink)} dated ${item.giftDateAtLink}`}
+            aria-describedby={'gr-gift-'+item.linkId} onClick={open('unlink',item)}>Unlink</button>:null}</td></tr>)}</tbody>
+      </table>:null}
     </section>
 
     <section aria-labelledby="gr-history-title">

@@ -451,7 +451,7 @@ async function main(){
 
   await runStep('object lifecycle runs only through the owner-controlled function, which enforces hold, retention and transitions in SQL',async()=>{
     const insert=(id,state,hold,retain)=>tenantPool.withTransaction(tenantA,session=>session.query("INSERT INTO object_metadata(tenant_id,object_id,revision,object_key,provider,bucket,namespace,region,residency_profile,custody,content_type,size_bytes,sha256,ciphertext_sha256,encryption_algorithm,encryption_key_id,state,legal_hold,retain_until) VALUES($1,$2,1,$3,'memory','private','crm','us-east-1','north-america','provider-managed-key','application/pdf',10,$4,$4,'AES-256-GCM','verify',$5,$6,$7::date)",[tenantA,id,`tenants/${tenantA}/life/${id}`,'c'.repeat(64),state,hold,retain]));
-    const call=(tenant,id,{state=null,hold=null,retain=null,deletedAt=null}={})=>tenantPool.withTransaction(tenantA,session=>session.query('SELECT state,legal_hold,retain_until::text AS retain_until,deleted_at FROM wimblo_platform.object_lifecycle_update($1,$2,1,$3,NULL,$4,$5::date,$6::timestamptz)',[tenant,id,state,hold,retain,deletedAt]));
+    const call=(tenant,id,{state=null,hold=null,retain=null,deletedAt=null}={})=>tenantPool.withTransaction(tenantA,session=>session.query('SELECT state,legal_hold,retain_until::text AS retain_until,deleted_at::text AS deleted_at FROM wimblo_platform.object_lifecycle_update($1,$2,1,$3,NULL,$4,$5::date,$6::timestamptz)',[tenant,id,state,hold,retain,deletedAt]));
     const held=`held-${randomUUID()}`,plain=`plain-${randomUUID()}`;
     await insert(held,'active',true,'2099-01-01');await insert(plain,'staged',false,null);
     await expectFailure(()=>call(randomUUID(),plain,{state:'active'}),PERSISTENCE_CODES.ISOLATION,'lifecycle call for a different tenant');
@@ -463,7 +463,14 @@ async function main(){
     await expectFailure(()=>call(tenantA,held,{state:'deletion_requested'}),PERSISTENCE_CODES.INVALID,'deletion inside the retention window after the hold is released');
     assert((await call(tenantA,held,{retain:'2100-01-01'})).rows[0].retain_until==='2100-01-01','retention extends');
     assert((await call(tenantA,plain,{state:'deletion_requested'})).rows[0].state==='deletion_requested','active to deletion_requested');
-    const done=await call(tenantA,plain,{state:'deleted',deletedAt:new Date().toISOString()});assert(done.rows[0].state==='deleted'&&done.rows[0].deleted_at,'deletion_requested to deleted');
+    await expectFailure(()=>call(tenantA,plain,{state:'deleted',deletedAt:new Date().toISOString()}),PERSISTENCE_CODES.INVALID,'skipping confirmation fence');
+    assert((await call(tenantA,plain,{state:'deletion_confirming'})).rows[0].state==='deletion_confirming','durable deletion claim');
+    await expectFailure(()=>call(tenantA,plain,{hold:true}),PERSISTENCE_CODES.INVALID,'hold during irreversible confirmation');
+    await expectFailure(()=>call(tenantA,plain,{retain:'2100-01-01'}),PERSISTENCE_CODES.INVALID,'retention during irreversible confirmation');
+    assert((await call(tenantA,plain,{state:'deletion_confirming'})).rows[0].state==='deletion_confirming','exact claim replay');
+    const done=await call(tenantA,plain,{state:'deleted',deletedAt:new Date().toISOString()});assert(done.rows[0].state==='deleted'&&done.rows[0].deleted_at,'deletion_confirming to deleted');
+    const replay=await call(tenantA,plain,{state:'deleted',deletedAt:new Date(Date.now()+60000).toISOString()});
+    assert(replay.rows[0].deleted_at===done.rows[0].deleted_at,'timestamp immutable on replay');
     await expectFailure(()=>call(tenantA,plain,{hold:true}),PERSISTENCE_CODES.INVALID,'any change after deletion');
     assert((await call(tenantA,`missing-${randomUUID()}`,{hold:true})).rowCount===0,'unknown revision returns no row');
     return 'tenant-scope=enforced, shorten/held-delete/illegal-transition/post-delete=refused, legal transitions=allowed';

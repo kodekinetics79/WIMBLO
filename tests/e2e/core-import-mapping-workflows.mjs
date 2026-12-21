@@ -1,3 +1,4 @@
+import {personCreationProof} from './core-data-workflows.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -191,7 +192,7 @@ async function journey({page,otherPage,harness,account,otherAccount,mobile,brows
   assert.equal(entry.source_row_hash,sha(JSON.stringify({mapping,values:row})));assert.equal(entry.last_batch_id,batch.batchId);
   assert.deepEqual(saved.parties.find(item=>item.party_id===entry.target_subject_id),{party_id:entry.target_subject_id,party_type:'person',display_name:row[mapping.displayName],status:'active',version:1,first_name:row[mapping.firstName],last_name:row[mapping.lastName]});
   const event=saved.events.find(item=>item.target_id===entry.target_subject_id&&item.action==='party.created');
-  assert.equal(event.actor_identity_id,account.owner.identityId);assert.deepEqual(event.details,{batchId:batch.batchId,sourceSystem:'wimblo-ui',externalKey:row[mapping.externalKey]});
+  assert.equal(event.actor_identity_id,account.owner.identityId);assert.deepEqual(event.details,{batchId:batch.batchId,sourceSystem:'wimblo-ui',externalKey:row[mapping.externalKey],...await personCreationProof(harness,account,entry)});
  }
  for(const action of ['import.previewed','import.committed'])assert.equal(saved.audit.filter(item=>item.action===action&&item.target_id===batch.batchId&&item.actor_identity_id===account.owner.identityId).length,1);
  const replay=await post(page,`/api/crm/imports/${batch.batchId}/commit`,{source,batch});assert.equal(replay.status,200);assert.deepEqual(replay.body.batch,committed);assert.deepEqual(await facts(harness,account),saved);

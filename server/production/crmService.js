@@ -29,6 +29,10 @@ export function createCrmService({repository,moduleService,memberDirectory=null}
   const writeContext=async(tenantId,actorRole)=>{await requireCapability(tenantId,'write');requireWriteRole(actorRole);};
   const readContext=async(tenantId,actorRole)=>{await requireCapability(tenantId,'read');requireReadRole(actorRole);};
   const salesWriteContext=async(tenantId,actorRole)=>{await requireSalesCapability(tenantId,'write');requireWriteRole(actorRole);};
+  const pipelineAdminContext=async input=>{
+    await salesWriteContext(input.tenantId,input.actorRole);
+    if(!['owner','admin'].includes(input.actorRole))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Pipeline settings require an administrator.');
+  };
   const salesReadContext=async(tenantId,actorRole)=>{await requireSalesCapability(tenantId,'read');requireReadRole(actorRole);};
   const workContext=async(input,action)=>{
     if(action==='read')await readContext(input.tenantId,input.actorRole);else await writeContext(input.tenantId,input.actorRole);
@@ -54,12 +58,16 @@ export function createCrmService({repository,moduleService,memberDirectory=null}
     listParties:async input=>{await readContext(input.tenantId,input.actorRole);return repository.listParties(input.tenantId,input);},
     listContacts:async input=>{await readContext(input.tenantId,input.actorRole);return repository.listContacts(input.tenantId,input);},
     listRelationships:async input=>{await readContext(input.tenantId,input.actorRole);return repository.listRelationships(input.tenantId,input);},
+    updatePipelineSettings:async input=>{await pipelineAdminContext(input);return repository.updatePipelineSettings(input);},
+    createPipeline:async input=>{await pipelineAdminContext(input);return repository.createPipeline(input);},
     ensureDefaultPipeline:async input=>{await salesWriteContext(input.tenantId,input.actorRole);return repository.ensureDefaultPipeline(input);},
     createLead:async input=>{await salesWriteContext(input.tenantId,input.actorRole);return repository.createLead(input);},
+    changeLeadStatus:async input=>{await salesWriteContext(input.tenantId,input.actorRole);return repository.changeLeadStatus(input);},
     convertLead:async input=>{await salesWriteContext(input.tenantId,input.actorRole);return repository.convertLead(input);},
     changeOpportunityStage:async input=>{await salesWriteContext(input.tenantId,input.actorRole);return repository.changeOpportunityStage(input);},
     listPipelines:async input=>{await salesReadContext(input.tenantId,input.actorRole);return repository.listPipelines(input.tenantId,input);},
     listLeads:async input=>{await salesReadContext(input.tenantId,input.actorRole);return repository.listLeads(input.tenantId,input);},
+    listOpportunityHistory:async input=>{await salesReadContext(input.tenantId,input.actorRole);return repository.listOpportunityHistory(input.tenantId,input);},
     listOpportunities:async input=>{await salesReadContext(input.tenantId,input.actorRole);return repository.listOpportunities(input.tenantId,input);},
     getSubject:async input=>{await readContext(input.tenantId,input.actorRole);const subject=await repository.getSubject(input.tenantId,input.subjectId);if(subject.subjectType==='lead'||subject.subjectType==='opportunity')await requireSalesCapability(input.tenantId,'read');return subject;},
     listAssignmentMembers:async input=>{await readContext(input.tenantId,input.actorRole);if(!memberDirectory||typeof memberDirectory.listAssignmentMembers!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'Assignment member directory is unavailable.');return memberDirectory.listAssignmentMembers({tenantId:input.tenantId,actorIdentityId:input.actorIdentityId});},

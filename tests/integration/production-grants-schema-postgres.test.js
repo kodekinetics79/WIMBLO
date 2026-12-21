@@ -60,18 +60,8 @@ async function dispose(fixture){
 }
 
 // Owner transaction: BYPASSRLS, so it proves the constraint or trigger itself rather than row-level security.
-async function ownerTx(fn){
-  return main.owner.withAdminSession(async session=>{
-    await session.query('BEGIN');
-    try{
-      const result=await fn(session);
-      await session.query('COMMIT');
-      return result;
-    }catch(error){
-      await session.query('ROLLBACK').catch(()=>{});
-      throw error;
-    }
-  });
+async function ownerTx(tenant,fn){
+  return main.owner.withTransaction(tenant,fn);
 }
 const ownerQuery=(sql,values)=>main.owner.withAdminSession(session=>session.query(sql,values));
 
@@ -88,6 +78,15 @@ const insertRow=(session,table,row)=>{
   return session.query(`INSERT INTO ${table}(${keys.join(',')}) VALUES(${keys.map((_,index)=>`$${index+1}`).join(',')})`,keys.map(key=>row[key]));
 };
 
+async function insertLink(session,ctx,row){
+  const {rowCount}=await session.query('SELECT 1 FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2',[ctx.tenant,row.gift_id]);
+  if(!rowCount){
+    await session.query("INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id) VALUES($1,$2,$3,'2026-05-02',1000,'USD','grant','check',$4)",[ctx.tenant,row.gift_id,ctx.funder,ctx.owner]);
+    await session.query("INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) VALUES($1,$2,$3,1000,'USD')",[ctx.tenant,row.gift_id,ctx.linkDesignation]);
+  }
+  return insertRow(session,'grant_gift_links',row);
+}
+
 const grantRow=(ctx,over={})=>({tenant_id:ctx.tenant,grant_id:randomUUID(),funder_party_id:ctx.funder,name:'Community Fund',currency:'USD',requested_cents:500000,application_deadline:'2026-09-30',created_by_identity_id:ctx.owner,...over});
 const awardedRow=(ctx,over={})=>grantRow(ctx,{stage:'awarded',submitted_on:'2026-03-01',decision_date:'2026-04-01',awarded_cents:400000,...over});
 const docRow=(ctx,grant,over={})=>({
@@ -102,11 +101,12 @@ const objectRow=(tenant,objectId,revision=1)=>[
   [tenant,objectId,revision,`tenants/${tenant}/grants/${objectId}/${revision}`,'b'.repeat(64)]
 ];
 
-async function seedTenant(session,label){
+async function seedTenant(label){
   const ctx={
     tenant:randomUUID(),owner:randomUUID(),staff:randomUUID(),viewer:randomUUID(),suspended:randomUUID(),funder:randomUUID(),funder2:randomUUID(),person:randomUUID(),
-    grant:randomUUID(),awarded:randomUUID(),milestone:randomUUID(),doc:randomUUID(),adminDoc:randomUUID(),link:randomUUID(),event:randomUUID(),label
+    linkDesignation:randomUUID(),grant:randomUUID(),awarded:randomUUID(),milestone:randomUUID(),doc:randomUUID(),adminDoc:randomUUID(),link:randomUUID(),event:randomUUID(),label
   };
+  return main.owner.withTransaction(ctx.tenant,async session=>{
   const q=(sql,values)=>session.query(sql,values);
   await q("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,$2,'north-america','us-east-1','us-east-1')",[ctx.tenant,`Grants ${label}`]);
   for(const [identity,role,status] of [[ctx.owner,'owner','active'],[ctx.staff,'staff','active'],[ctx.viewer,'viewer','active'],[ctx.suspended,'staff','suspended']]){
@@ -115,14 +115,17 @@ async function seedTenant(session,label){
   }
   await q("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'organization','Acme Foundation'),($1,$3,'organization','Beta Trust'),($1,$4,'person','Pat Person')",[ctx.tenant,ctx.funder,ctx.funder2,ctx.person]);
   await q("INSERT INTO organizations(tenant_id,party_id,legal_name) VALUES($1,$2,'Acme Foundation'),($1,$3,'Beta Trust')",[ctx.tenant,ctx.funder,ctx.funder2]);
+  await q("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[ctx.tenant]);
+  await q("INSERT INTO fundraising_designations(tenant_id,designation_id,name) VALUES($1,$2,'Linked gifts')",[ctx.tenant,ctx.linkDesignation]);
   await insertRow(session,'grant_applications',grantRow(ctx,{grant_id:ctx.grant}));
   await insertRow(session,'grant_applications',awardedRow(ctx,{grant_id:ctx.awarded}));
   await insertRow(session,'grant_documents',docRow(ctx,ctx.awarded,{document_id:ctx.doc}));
   await insertRow(session,'grant_documents',docRow(ctx,ctx.awarded,{document_id:ctx.adminDoc,visibility:'admin',title:'Board minutes'}));
   await insertRow(session,'grant_milestones',milestoneRow(ctx,ctx.awarded,{milestone_id:ctx.milestone}));
-  await insertRow(session,'grant_gift_links',linkRow(ctx,ctx.awarded,{link_id:ctx.link}));
+  await insertLink(session,ctx,linkRow(ctx,ctx.awarded,{link_id:ctx.link}));
   await insertRow(session,'grant_events',eventRow(ctx,ctx.grant,{event_id:ctx.event}));
   return ctx;
+  });
 }
 
 let main,A,B;
@@ -133,7 +136,7 @@ before(async()=>{
     await applyMigrations(session);
     for(const sql of applicationRoleGrants(main.tenantRole))await session.query(sql);
   });
-  [A,B]=await ownerTx(async session=>[await seedTenant(session,'a'),await seedTenant(session,'b')]);
+  [A,B]=[await seedTenant('a'),await seedTenant('b')];
 });
 
 after(async()=>{
@@ -209,39 +212,39 @@ test('composite foreign keys refuse a reference into another tenant, to a non-or
     ['document registered by a non-member',session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{added_by_identity_id:B.owner}))],
     ['object evidence with no object revision',session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{source:'object',object_id:'missing-object',object_revision:1,external_location:null,integrity_basis:'object_catalog'}))],
     ['document superseding a document of another grant',session=>insertRow(session,'grant_documents',docRow(A,A.grant,{supersedes_document_id:A.doc}))],
-    ['link on a grant of another tenant',session=>insertRow(session,'grant_gift_links',linkRow(A,B.awarded))],
-    ['link whose currency differs from the grant currency',session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{currency:'EUR'}))],
-    ['link made by a non-member',session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{linked_by_identity_id:B.owner}))],
+    ['link on a grant of another tenant',session=>insertLink(session,A,linkRow(A,B.awarded))],
+    ['link whose currency differs from the grant currency',session=>insertLink(session,A,linkRow(A,A.awarded,{currency:'EUR'}))],
+    ['link made by a non-member',session=>insertLink(session,A,linkRow(A,A.awarded,{linked_by_identity_id:B.owner}))],
     ['event on a grant of another tenant',session=>insertRow(session,'grant_events',eventRow(A,B.grant))],
     ['event by an actor that is not a member of the tenant',session=>insertRow(session,'grant_events',eventRow(A,A.grant,{actor_identity_id:B.owner}))]
   ];
   for(const [label,operation] of cases){
-    const failure=await refused(()=>ownerTx(operation),'23503');
+    const failure=await refused(()=>ownerTx(A.tenant,operation),'23503');
     assert.equal(failure.code,PERSISTENCE_CODES.INVALID,label);
   }
   // A milestone cannot be completed with a document that belongs to a different grant of the same tenant.
-  const other=await ownerTx(async session=>{
+  const other=await ownerTx(A.tenant,async session=>{
     const row=awardedRow(A);
     await insertRow(session,'grant_applications',row);
     const document=docRow(A,row.grant_id);
     await insertRow(session,'grant_documents',document);
     return document;
   });
-  await refused(()=>ownerTx(session=>session.query(
+  await refused(()=>ownerTx(A.tenant,session=>session.query(
     "UPDATE grant_milestones SET status='completed',completed_on='2026-05-02',completion_document_id=$3,completion_reference='Other grant',completion_sha256=$4,completed_by_identity_id=$5,completed_at=now(),version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",
     [A.tenant,A.milestone,other.document_id,'a'.repeat(64),A.owner])),'23503');
   // The grant currency cannot drift while links point at it (the guard trigger and the composite foreign key both stand in the way).
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_applications SET currency='EUR' WHERE tenant_id=$1 AND grant_id=$2",[A.tenant,A.awarded])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_applications SET currency='EUR' WHERE tenant_id=$1 AND grant_id=$2",[A.tenant,A.awarded])),'23514');
 });
 
 test('grant checks and the stage guard trigger enforce the lifecycle (grant_applications_transition_check, frozen funder, award columns)',async()=>{
   const source=(await ownerQuery("SELECT prosrc FROM pg_proc WHERE proname='wimblo_grants_application_guard'")).rows[0].prosrc;
   for(const name of ['grant_applications_transition_check','grant_applications_frozen_check'])assert.ok(source.includes(name),`${name} is raised by the guard`);
-  const move=(grant,set)=>ownerTx(session=>session.query(`UPDATE grant_applications SET ${set},version=version+1 WHERE tenant_id=$1 AND grant_id=$2`,[A.tenant,grant]));
+  const move=(grant,set)=>ownerTx(A.tenant,session=>session.query(`UPDATE grant_applications SET ${set},version=version+1 WHERE tenant_id=$1 AND grant_id=$2`,[A.tenant,grant]));
   // The graph: prospect cannot jump to awarded or declined; staff-legal moves pass; closed reopens only to preparing or awarded.
   await refused(()=>move(A.grant,"stage='awarded',submitted_on='2026-03-01',decision_date='2026-04-01',awarded_cents=100"),'23514',/Illegal grant stage transition/);
   await refused(()=>move(A.grant,"stage='declined',submitted_on='2026-03-01',decision_date='2026-04-01'"),'23514',/Illegal grant stage transition/);
-  const walker=await ownerTx(async session=>{const row=grantRow(A);await insertRow(session,'grant_applications',row);return row.grant_id;});
+  const walker=await ownerTx(A.tenant,async session=>{const row=grantRow(A);await insertRow(session,'grant_applications',row);return row.grant_id;});
   await move(walker,"stage='submitted',submitted_on='2026-03-01'");
   await move(walker,"stage='declined',decision_date='2026-04-01'");
   await refused(()=>move(walker,"stage='awarded',awarded_cents=100"),'23514',/Illegal grant stage transition/);
@@ -255,7 +258,7 @@ test('grant checks and the stage guard trigger enforce the lifecycle (grant_appl
   await move(A.grant,`funder_party_id='${A.funder2}'`);
   await refused(()=>move(A.grant,`created_by_identity_id='${A.staff}'`),'23514',/frozen/);
   // Column checks.
-  const bad=(label,over,pattern)=>refused(()=>ownerTx(session=>insertRow(session,'grant_applications',grantRow(A,over))),'23514',pattern);
+  const bad=(label,over,pattern)=>refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_applications',grantRow(A,over))),'23514',pattern);
   await bad('awarded without an award',{stage:'awarded',submitted_on:'2026-03-01',decision_date:'2026-04-01'});
   await bad('award on a prospect',{awarded_cents:100});
   await bad('submitted without a submission date',{stage:'submitted'});
@@ -271,81 +274,81 @@ test('grant checks and the stage guard trigger enforce the lifecycle (grant_appl
 test('documents are frozen after registration, archive in one step, and an object revision is registered once per grant',async()=>{
   const source=(await ownerQuery("SELECT prosrc FROM pg_proc WHERE proname='wimblo_grants_document_guard'")).rows[0].prosrc;
   assert.ok(source.includes('grant_documents_frozen_check'));
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{external_location:null}))),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{category:'invoice'}))),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{sha256:'XYZ'}))),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{integrity_basis:'object_catalog'}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{external_location:null}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{category:'invoice'}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{sha256:'XYZ'}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{integrity_basis:'object_catalog'}))),'23514');
   const selfId=randomUUID();
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{document_id:selfId,supersedes_document_id:selfId}))),'23514');
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_documents SET title='Edited',version=version+1 WHERE tenant_id=$1 AND document_id=$2",[A.tenant,A.doc])),'23514',/frozen/);
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_documents SET archived_at=now() WHERE tenant_id=$1 AND document_id=$2",[A.tenant,A.doc])),'23514');
-  const target=await ownerTx(async session=>{const row=docRow(A,A.awarded,{title:'To archive'});await insertRow(session,'grant_documents',row);return row.document_id;});
-  await ownerTx(session=>session.query("UPDATE grant_documents SET archived_at=now(),archived_by_identity_id=$3,archive_reason='Superseded',version=version+1 WHERE tenant_id=$1 AND document_id=$2",[A.tenant,target,A.owner]));
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_documents SET version=version+1 WHERE tenant_id=$1 AND document_id=$2',[A.tenant,target])),'23514',/archived document cannot change/);
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_documents',docRow(A,A.awarded,{document_id:selfId,supersedes_document_id:selfId}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_documents SET title='Edited',version=version+1 WHERE tenant_id=$1 AND document_id=$2",[A.tenant,A.doc])),'23514',/frozen/);
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_documents SET archived_at=now() WHERE tenant_id=$1 AND document_id=$2",[A.tenant,A.doc])),'23514');
+  const target=await ownerTx(A.tenant,async session=>{const row=docRow(A,A.awarded,{title:'To archive'});await insertRow(session,'grant_documents',row);return row.document_id;});
+  await ownerTx(A.tenant,session=>session.query("UPDATE grant_documents SET archived_at=now(),archived_by_identity_id=$3,archive_reason='Superseded',version=version+1 WHERE tenant_id=$1 AND document_id=$2",[A.tenant,target,A.owner]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_documents SET version=version+1 WHERE tenant_id=$1 AND document_id=$2',[A.tenant,target])),'23514',/archived document cannot change/);
   // Object revisions: one registration per grant, the same revision may serve another grant.
-  await ownerTx(async session=>{await session.query(...objectRow(A.tenant,'obj-1'));});
+  await ownerTx(A.tenant,async session=>{await session.query(...objectRow(A.tenant,'obj-1'));});
   const objectDoc=(grant,over={})=>docRow(A,grant,{source:'object',object_id:'obj-1',object_revision:1,external_location:null,integrity_basis:'object_catalog',sha256:'b'.repeat(64),...over});
-  await ownerTx(session=>insertRow(session,'grant_documents',objectDoc(A.awarded)));
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_documents',objectDoc(A.awarded))),'23505');
-  await ownerTx(session=>insertRow(session,'grant_documents',objectDoc(A.grant)));
+  await ownerTx(A.tenant,session=>insertRow(session,'grant_documents',objectDoc(A.awarded)));
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_documents',objectDoc(A.awarded))),'23505');
+  await ownerTx(A.tenant,session=>insertRow(session,'grant_documents',objectDoc(A.grant)));
 });
 
 test('milestones: open on insert, completion columns as a unit, frozen when completed, admin evidence and admin-only are sticky (grant_milestones_admin_only_sticky_check)',async()=>{
   const source=(await ownerQuery("SELECT prosrc FROM pg_proc WHERE proname='wimblo_grants_milestone_guard'")).rows[0].prosrc;
   for(const name of ['grant_milestones_admin_only_sticky_check','grant_milestones_completed_frozen_check','grant_milestones_admin_evidence_check','grant_milestones_open_on_insert_check','grant_milestones_frozen_check'])assert.ok(source.includes(name),name);
-  const fresh=async(over={})=>ownerTx(async session=>{const row=milestoneRow(A,A.awarded,over);await insertRow(session,'grant_milestones',row);return row.milestone_id;});
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_milestones',milestoneRow(A,A.awarded,{status:'completed'}))),'23514',/created open/);
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_milestones',milestoneRow(A,A.awarded,{kind:'audit'}))),'23514');
-  for(const days of [0,91])await refused(()=>ownerTx(session=>insertRow(session,'grant_milestones',milestoneRow(A,A.awarded,{reminder_days_before:days}))),'23514');
-  const complete=(id,document,extra='')=>ownerTx(session=>session.query(
+  const fresh=async(over={})=>ownerTx(A.tenant,async session=>{const row=milestoneRow(A,A.awarded,over);await insertRow(session,'grant_milestones',row);return row.milestone_id;});
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_milestones',milestoneRow(A,A.awarded,{status:'completed'}))),'23514',/created open/);
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_milestones',milestoneRow(A,A.awarded,{kind:'audit'}))),'23514');
+  for(const days of [0,91])await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_milestones',milestoneRow(A,A.awarded,{reminder_days_before:days}))),'23514');
+  const complete=(id,document,extra='')=>ownerTx(A.tenant,session=>session.query(
     `UPDATE grant_milestones SET status='completed',completed_on='2026-05-02',completion_document_id=$3,completion_reference='Report v2',completion_sha256=$4,completed_by_identity_id=$5,completed_at=now()${extra},version=version+1 WHERE tenant_id=$1 AND milestone_id=$2`,
     [A.tenant,id,document,'a'.repeat(64),A.owner]));
   const partial=await fresh();
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_milestones SET status='completed',version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial])),'23514');
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_milestones SET completed_on='2026-05-02',version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_milestones SET status='completed',version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial])),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_milestones SET completed_on='2026-05-02',version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial])),'23514');
   // Completed with staff evidence, then frozen until reopened; reopening clears the columns together.
   await complete(partial,A.doc);
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_milestones SET completion_reference='Changed',version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial])),'23514',/completed milestone is frozen/);
-  await ownerTx(session=>session.query(
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_milestones SET completion_reference='Changed',version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial])),'23514',/completed milestone is frozen/);
+  await ownerTx(A.tenant,session=>session.query(
     "UPDATE grant_milestones SET status='open',completed_on=NULL,completion_document_id=NULL,completion_reference=NULL,completion_sha256=NULL,completed_by_identity_id=NULL,completed_at=NULL,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,partial]));
   // Admin evidence forces admin_only, and admin_only never goes back.
   const hidden=await fresh();
   await refused(()=>complete(hidden,A.adminDoc),'23514',/admin evidence must be admin-only|admin-only/);
   await complete(hidden,A.adminDoc,',admin_only=true');
-  await ownerTx(session=>session.query("UPDATE grant_milestones SET status='open',completed_on=NULL,completion_document_id=NULL,completion_reference=NULL,completion_sha256=NULL,completed_by_identity_id=NULL,completed_at=NULL,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,hidden]));
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_milestones SET admin_only=false,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2',[A.tenant,hidden])),'23514',/stays admin-only/);
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_milestones SET grant_id=$3,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2',[A.tenant,partial,A.grant])),'23514',/frozen/);
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_milestones SET created_by_identity_id=$3,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2',[A.tenant,partial,A.staff])),'23514',/frozen/);
+  await ownerTx(A.tenant,session=>session.query("UPDATE grant_milestones SET status='open',completed_on=NULL,completion_document_id=NULL,completion_reference=NULL,completion_sha256=NULL,completed_by_identity_id=NULL,completed_at=NULL,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2",[A.tenant,hidden]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_milestones SET admin_only=false,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2',[A.tenant,hidden])),'23514',/stays admin-only/);
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_milestones SET grant_id=$3,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2',[A.tenant,partial,A.grant])),'23514',/frozen/);
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_milestones SET created_by_identity_id=$3,version=version+1 WHERE tenant_id=$1 AND milestone_id=$2',[A.tenant,partial,A.staff])),'23514',/frozen/);
 });
 
 test('gift links unlink once, keep their amount snapshot, allow one active link per gift, and a gift may be linked again after an unlink',async()=>{
   const source=(await ownerQuery("SELECT prosrc FROM pg_proc WHERE proname='wimblo_grants_gift_link_guard'")).rows[0].prosrc;
   assert.ok(source.includes('grant_gift_links_frozen_check'));
   const giftId=randomUUID(),first=randomUUID();
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{amount_cents_at_link:0}))),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{currency:'usd'}))),'23514');
-  await ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{link_id:first,gift_id:giftId})));
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{gift_id:giftId}))),'23505',/active_gift/);
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(B,B.awarded,{gift_id:giftId,tenant_id:A.tenant}))),'23505',/active_gift/);
-  await ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(B,B.awarded,{gift_id:giftId})));
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_gift_links SET amount_cents_at_link=5 WHERE tenant_id=$1 AND link_id=$2',[A.tenant,first])),'23514',/only unlinking/);
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_gift_links SET unlinked_at=now(),version=version+1 WHERE tenant_id=$1 AND link_id=$2',[A.tenant,first])),'23514');
-  await ownerTx(session=>session.query("UPDATE grant_gift_links SET unlinked_at=now(),unlinked_by_identity_id=$3,unlink_reason='Gift reversed',version=version+1 WHERE tenant_id=$1 AND link_id=$2",[A.tenant,first,A.owner]));
-  await refused(()=>ownerTx(session=>session.query('UPDATE grant_gift_links SET version=version+1 WHERE tenant_id=$1 AND link_id=$2',[A.tenant,first])),'23514',/unlinked gift link cannot change/);
-  await ownerTx(session=>insertRow(session,'grant_gift_links',linkRow(A,A.awarded,{gift_id:giftId})));
+  await refused(()=>ownerTx(A.tenant,session=>insertLink(session,A,linkRow(A,A.awarded,{amount_cents_at_link:0}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertLink(session,A,linkRow(A,A.awarded,{currency:'usd'}))),'23514');
+  await ownerTx(A.tenant,session=>insertLink(session,A,linkRow(A,A.awarded,{link_id:first,gift_id:giftId})));
+  await refused(()=>ownerTx(A.tenant,session=>insertLink(session,A,linkRow(A,A.awarded,{gift_id:giftId}))),'23505',/active_gift/);
+  await refused(()=>ownerTx(A.tenant,session=>insertLink(session,A,linkRow(B,B.awarded,{gift_id:giftId,tenant_id:A.tenant}))),'23505',/active_gift/);
+  await ownerTx(B.tenant,session=>insertLink(session,B,linkRow(B,B.awarded,{gift_id:giftId})));
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_gift_links SET amount_cents_at_link=5 WHERE tenant_id=$1 AND link_id=$2',[A.tenant,first])),'23514',/only unlinking/);
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_gift_links SET unlinked_at=now(),version=version+1 WHERE tenant_id=$1 AND link_id=$2',[A.tenant,first])),'23514');
+  await ownerTx(A.tenant,session=>session.query("UPDATE grant_gift_links SET unlinked_at=now(),unlinked_by_identity_id=$3,unlink_reason='Gift reversed',version=version+1 WHERE tenant_id=$1 AND link_id=$2",[A.tenant,first,A.owner]));
+  await refused(()=>ownerTx(A.tenant,session=>session.query('UPDATE grant_gift_links SET version=version+1 WHERE tenant_id=$1 AND link_id=$2',[A.tenant,first])),'23514',/unlinked gift link cannot change/);
+  await ownerTx(A.tenant,session=>insertLink(session,A,linkRow(A,A.awarded,{gift_id:giftId})));
 });
 
 test('grant history is append-only for every role and rejects non-object or oversized details',async()=>{
   assert.ok((await ownerQuery("SELECT 1 FROM pg_trigger WHERE tgname IN ('grant_events_append_only','grant_events_no_truncate') HAVING count(*)=2")).rowCount===1);
   await main.tenantPool.withTransaction(A.tenant,session=>insertRow(session,'grant_events',eventRow(A,A.grant,{details:JSON.stringify({note:'ok'})})));
-  await refused(()=>ownerTx(session=>session.query("UPDATE grant_events SET action='tampered' WHERE tenant_id=$1 AND event_id=$2",[A.tenant,A.event])),'55000');
-  await refused(()=>ownerTx(session=>session.query('DELETE FROM grant_events WHERE tenant_id=$1 AND event_id=$2',[A.tenant,A.event])),'55000');
-  await refused(()=>ownerTx(session=>session.query('TRUNCATE grant_events')),'55000');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_events',eventRow(A,A.grant,{details:'[]'}))),'23514');
-  await refused(()=>ownerTx(session=>session.query(
+  await refused(()=>ownerTx(A.tenant,session=>session.query("UPDATE grant_events SET action='tampered' WHERE tenant_id=$1 AND event_id=$2",[A.tenant,A.event])),'55000');
+  await refused(()=>ownerTx(A.tenant,session=>session.query('DELETE FROM grant_events WHERE tenant_id=$1 AND event_id=$2',[A.tenant,A.event])),'55000');
+  await refused(()=>ownerTx(A.tenant,session=>session.query('TRUNCATE grant_events')),'55000');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_events',eventRow(A,A.grant,{details:'[]'}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>session.query(
     "INSERT INTO grant_events(tenant_id,event_id,grant_id,target_type,target_id,action,actor_identity_id,details) SELECT $1,gen_random_uuid(),$2,'application',$2,'x.y',$3,jsonb_build_object('blob',string_agg(md5(g::text),'')) FROM generate_series(1,12000) g",[A.tenant,A.grant,A.owner])),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_events',eventRow(A,A.grant,{target_type:'tenant'}))),'23514');
-  await refused(()=>ownerTx(session=>insertRow(session,'grant_events',eventRow(A,A.grant,{action:''}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_events',eventRow(A,A.grant,{target_type:'tenant'}))),'23514');
+  await refused(()=>ownerTx(A.tenant,session=>insertRow(session,'grant_events',eventRow(A,A.grant,{action:''}))),'23514');
   const surviving=await ownerQuery('SELECT count(*)::int AS n FROM grant_events WHERE tenant_id=$1 AND event_id=$2',[A.tenant,A.event]);
   assert.equal(surviving.rows[0].n,1,'the seeded event is untouched');
 });
@@ -411,8 +414,9 @@ test('migration 23 applies forward on a populated version 22 database without ch
 });
 
 test('every new access path is usable by the planner at a realistic volume, for the exact shapes the repository sends',async()=>{
-  const volume=await ownerTx(async session=>{
-    const ctx=await seedTenant(session,'volume');
+  const volume=await seedTenant('volume');
+  await ownerTx(volume.tenant,async session=>{
+    const ctx=volume;
     await session.query(
       `INSERT INTO grant_applications(tenant_id,grant_id,funder_party_id,name,currency,requested_cents,application_deadline,created_by_identity_id)
        SELECT $1::uuid,gen_random_uuid(),CASE WHEN g%2=0 THEN $2::uuid ELSE $4::uuid END,'Volume '||g,'USD',1000,date '2026-01-01'+(g%300),$3::uuid FROM generate_series(1,600) g`,[ctx.tenant,ctx.funder,ctx.owner,ctx.funder2]);

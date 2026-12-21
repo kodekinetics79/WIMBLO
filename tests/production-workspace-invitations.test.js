@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import {createProductionApp} from '../server/production/app.js';
+import {createIdentityService} from '../server/production/identityService.js';
+import {PERSISTENCE_CODES as C,persistenceFail} from '../server/persistence/contract.js';
+
+const origin='https://workspace.example',email='recipient@example.com',password='  keep exact bytes  ';
+const start='2027-01-01T00:00:00.000Z';
+function session(role,address){
+ const tenantId=randomUUID(),identityId=randomUUID();
+ return {tenantId,identityId,token:role,membershipVersion:1,securityVersion:4,mfaVerifiedAt:start,recentAuthenticatedAt:start,
+  tenant:{tenantId,status:'active'},identity:{identityId,status:'active',normalizedEmail:address,securityVersion:4},
+  membership:{tenantId,identityId,status:'active',role,version:1}};
+}
+async function fixture(t,{disabled=false,ambiguous=false}={}){
+ const f={owner:session('owner','owner@example.com'),viewer:session('viewer',email),inbox:[],logs:[],now:Date.parse(start),calls:[]};
+ const pool={healthy:async()=>true,withTransaction:async(id,fn)=>{
+  assert.equal(id,f.owner.tenantId);return fn({query:async()=>({rows:[{state:'enabled'}]})});
+ }};
+ const moduleService={authorize:async()=>({allowed:true})};
+ const repository={
+  async findIdentityByEmail(value){return value===email?{...f.viewer.identity,passwordHash:'encoded:'+password}:null;},
+  async getInvitation(id){assert.equal(id,f.record.invitationId);return f.record;},
+  async listManagedInvitations(){return {invitations:f.record?[f.record]:[],nextCursor:null};},
+  async createManagedInvitation(input){
+   if(f.record?.status==='pending')persistenceFail(C.CONFLICT,'Pending invitation.');
+   assert.equal(input.tenantId,f.owner.tenantId);assert.equal(input.actorIdentityId,f.owner.identityId);assert.equal(input.sessionToken,f.owner.token);
+   f.record={...input,normalizedEmail:input.email,version:1,status:'pending',createdAt:start};return f.record;
+  },
+  async revokeManagedInvitation({invitationId,expectedVersion}){
+   assert.equal(invitationId,f.record.invitationId);assert.equal(expectedVersion,1);
+   f.record={...f.record,status:'revoked',version:2};return f.record;
+  },
+  async acceptManagedInvitation(input){
+   f.calls.push(input);
+   assert.equal(input.expectedInvitation.email,email);
+   const identity={identityId:input.identityId,status:'active',normalizedEmail:email,securityVersion:1};
+   f.record={...f.record,status:'consumed',version:2};
+   return {identity,membership:{tenantId:f.owner.tenantId,identityId:input.identityId,status:'active',role:'staff',version:1},invitation:f.record};
+  }
+ };
+ for(const key of ['getIdentity','getMembership','listMemberships','listTenantMemberships','changeMembership','createInvitation','acceptInvitationMembership','revokeInvitation','changeIdentity']){
+  repository[key]=async()=>assert.fail('Unexpected legacy operation '+key);
+ }
+ const clock=()=>new Date(f.now);
+ const deliverInvitation=disabled?null:async delivery=>{
+  f.inbox.push(delivery);if(ambiguous)throw Error('provider lost connection '+delivery.token);
+ };
+ const identityService=createIdentityService({repository,tenantPool:pool,moduleService,clock,deliverInvitation,
+  invitationSecret:'x'.repeat(48),passwordHash:async value=>'encoded:'+value,verifyPassword:async(value,hash)=>hash==='encoded:'+value});
+ const sessionService={cookieName:'session',authenticate:async token=>f[token]??null,
+  verifyCsrf:(_,value)=>value==='yes',isRecent:current=>f.now-Date.parse(current.recentAuthenticatedAt)<=900000,
+  issue:async input=>{f.issued=input;return {cookie:'session=enrollment; HttpOnly',csrfToken:'enroll-csrf'};}};
+ f.identityService=identityService;
+ const services={identityService,moduleService,sessionService,mfaService:{}};
+ const app=createProductionApp({services,controlPool:pool,tenantPool:pool,clock,deliverInvitation,log:event=>f.logs.push(event),
+  config:{processRole:'web',appOrigin:origin,network:{trustedProxyCidrs:['127.0.0.1/32']}}});
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+ f.request=(path='',body,actor='owner',headers={})=>fetch('http://127.0.0.1:'+server.address().port+'/api/auth/invitations'+path,{
+  method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json','X-Forwarded-Proto':'https',
+   ...(actor?{Cookie:'session='+actor,'X-CSRF-Token':'yes'}:{}),...headers},body:JSON.stringify(body)});
+ f.invite=()=>f.request('',{email:' Recipient@example.com ',role:'staff'});
+ f.accept=(patch={},actor=null,headers={})=>f.request('/accept',{email,password,token:f.inbox[0].token,...patch},actor,headers);
+ return f;
+}
+
+test('owner issuance delivers one 7-day recipient token and never exposes it on list, revoke or errors',async t=>{
+ const f=await fixture(t);
+ assert.equal((await f.request('',{email,role:'staff'},'viewer')).status,403);
+ assert.equal((await f.request('',{email,role:'owner'})).status,400);
+ assert.equal((await f.request('',{email,role:'staff'},'owner',{'X-CSRF-Token':'no'})).status,403);
+ assert.equal((await f.request('',{email,role:'staff',tenantId:randomUUID()})).status,400);
+ const sent=await f.invite();assert.equal(sent.status,201);
+ const {invitation}=await sent.json();
+ assert.equal(invitation.status,'pending');assert.equal(invitation.expiresAt,'2027-01-08T00:00:00.000Z');
+ assert.equal(f.inbox[0].email,email);assert.ok(f.inbox[0].token);
+ assert.equal((await f.invite()).status,409);assert.equal(f.inbox.length,1);
+ const page=await (await f.request('?limit=25')).json();
+ assert.deepEqual(page,{invitations:[invitation],nextCursor:null,deliveryAvailable:true});
+ assert.deepEqual(Object.keys(invitation).sort(),['createdAt','expiresAt','invitationId','normalizedEmail','role','status','version']);
+ const revoked=await (await f.request('/'+invitation.invitationId+'/revoke',{expectedVersion:1})).json();
+ assert.equal(revoked.invitation.status,'revoked');
+ assert.equal((await f.accept({displayName:'New member'})).status,409);
+ assert.equal(JSON.stringify([page,revoked,f.logs]).includes(f.inbox[0].token),false);
+});
+
+test('disabled delivery creates no invitation and ambiguous delivery stays pending without resending',async t=>{
+ const off=await fixture(t,{disabled:true});
+ const unavailable=await off.invite();assert.equal(unavailable.status,503);
+ assert.equal((await unavailable.json()).code,'INVITATION_DELIVERY_DISABLED');assert.equal(off.record,undefined);
+ assert.equal((await (await off.request()).json()).deliveryAvailable,false);
+ const f=await fixture(t,{ambiguous:true});
+ const response=await f.invite();assert.equal(response.status,503);
+ assert.equal((await response.clone().json()).code,'INVITATION_DELIVERY_UNCONFIRMED');
+ assert.equal(f.record.status,'pending');assert.equal((await f.invite()).status,409);
+ assert.equal(f.inbox.length,1);assert.equal(JSON.stringify([await response.json(),f.logs]).includes(f.inbox[0].token),false);
+});
+
+test('signed-out acceptance binds token and email, preserves password bytes and grants only MFA enrollment',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);
+ const patch={displayName:'New member'};
+ assert.equal((await f.accept({...patch,password:'short'})).status,400);
+ assert.equal((await f.accept({...patch,password:' '.repeat(18)})).status,400);
+ assert.equal((await f.accept(patch,null,{Origin:''})).status,403);
+ assert.equal((await f.accept({...patch,email:'other@example.org'})).status,409);
+ assert.equal((await f.accept({...patch,token:'invalid'})).status,409);
+ assert.equal(f.calls.length,0);
+ const joined=await f.accept(patch);assert.equal(joined.status,200);
+ assert.deepEqual(await joined.json(),{accepted:true,mfaEnrollmentRequired:true,csrfToken:'enroll-csrf'});
+ assert.equal(f.calls[0].newIdentity.passwordHash,'encoded:'+password);
+ assert.equal(f.issued.mfaVerifiedAt,null);assert.equal(f.issued.membership.tenantId,f.owner.tenantId);
+ assert.match(joined.headers.get('set-cookie'),/session=enrollment/);
+ assert.equal((await f.accept(patch)).status,409);assert.equal(f.calls.length,1);
+});
+
+test('existing account requires its verified session, matching identity, CSRF and fresh password reproof',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);
+ assert.equal((await f.accept({},'owner')).status,409);
+ assert.equal((await f.accept({},'viewer',{'X-CSRF-Token':'no'})).status,403);
+ assert.equal((await f.accept({password:password.trim()},'viewer')).status,409);
+ assert.equal(f.calls.length,0);
+ const joined=await f.accept({},'viewer');assert.equal(joined.status,200);
+ assert.deepEqual(await joined.json(),{accepted:true,mfaEnrollmentRequired:false});
+ assert.equal(f.calls[0].identityId,f.viewer.identityId);assert.equal(f.calls[0].expectedSecurityVersion,4);
+ assert.equal(f.calls[0].sessionToken,f.viewer.token);assert.equal(f.issued,undefined);
+});
+
+test('expiry, rate limits and opaque generic acceptance errors apply before workspace access',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);
+ f.now+=7*86400000;
+ assert.equal((await f.accept({},'viewer')).status,403);
+ const response=await f.accept({displayName:'Member'});assert.equal(response.status,409);
+ for(let i=0;i<10;i++)await f.accept({displayName:'Member'});
+ assert.equal((await f.accept({displayName:'Member'})).status,429);
+ assert.equal(f.calls.length,0);
+});
+
+test('workspace invitations cannot be used with the legacy acceptance service or read from a URL',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);
+ const token=f.inbox[0].token;
+ await assert.rejects(f.identityService.acceptInvitation({token,password,displayName:'Recipient'}),{status:409});
+ assert.equal((await f.request('?token=invalid')).status,400);
+ assert.equal((await f.request('/accept?token=invalid')).status,404);
+ assert.equal(f.calls.length,0);
+});
+
+test('fresh password authentication cannot substitute for recent MFA on either side',async t=>{
+ const f=await fixture(t);
+ const stale=new Date(f.now-900001).toISOString();
+ f.owner.mfaVerifiedAt=stale;
+ assert.equal((await f.request()).status,403);
+ assert.equal((await f.invite()).status,403);assert.equal(f.inbox.length,0);
+ f.owner.mfaVerifiedAt=start;
+ assert.equal((await f.invite()).status,201);
+ f.owner.mfaVerifiedAt=stale;
+ assert.equal((await f.request('/'+f.record.invitationId+'/revoke',{expectedVersion:1})).status,403);
+ f.viewer.mfaVerifiedAt=stale;
+ assert.equal((await f.accept({},'viewer')).status,403);
+ assert.equal(f.record.status,'pending');assert.equal(f.calls.length,0);
+});

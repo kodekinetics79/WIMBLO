@@ -1,0 +1,36 @@
+.mb-workspace,.mb-form{min-width:0;overflow-wrap:anywhere;color:var(--ink);line-height:1.45}
+.mb-workspace h1,.mb-workspace h2,.mb-workspace h3,.mb-workspace p,.mb-form p{margin:0}
+.mb-workspace h1{font-size:clamp(1.75rem,4vw,2.25rem)}
+.mb-workspace h2{font-size:1.35rem;line-height:1.25}
+.mb-workspace h3{font-size:1.15rem;line-height:1.25}
+.mb-workspace small,.mb-form small,.mb-workspace time{font-size:.88rem;line-height:1.45}
+.mb-workspace code,.mb-form code{font-size:.9em}
+.mb-workspace header>*,.mb-workspace button,.mb-form button{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.mb-workspace :is(h2,[role=status],[role=alert]){scroll-margin-block-start:7rem}
+.mb-panel{padding:clamp(1rem,2vw,1.5rem);background:var(--paper);border:1px solid var(--line);border-radius:.75rem}
+.mb-stack,.mb-identity,.mb-form,.mb-form label,.mb-search label{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:.85rem}
+.mb-identity,.mb-form label,.mb-search label{gap:.3rem}
+.mb-line,.mb-labels{display:flex;flex-wrap:wrap;align-items:center;gap:.8rem 1.2rem;justify-content:space-between}
+.mb-line>*{min-width:0;max-width:100%}
+.mb-labels{gap:.35rem;justify-content:flex-start}
+.mb-labels span{font-size:.85rem;font-weight:600;background:var(--mineral);padding:.22rem .55rem;border-radius:.35rem}
+.mb-labels .mb-block{background:var(--apricot);color:var(--ink)}
+.mb-labels .mb-eligible,.mb-workspace header .mb-labels span{background:var(--river);color:var(--paper)}
+.mb-list{list-style:none;margin:0;padding:0}
+.mb-list>li{padding-block:1.1rem;border-top:1px solid var(--line)}
+.mb-list>li:last-child{padding-bottom:.2rem}
+.mb-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.8rem;align-items:end}
+.mb-form{margin-top:1rem}
+.mb-form label,.mb-search label{font-weight:600;font-size:.95rem}
+.mb-form input,.mb-search input,.mb-form select{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:.45rem;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
+@media(max-width:620px){
+ .mb-search{grid-template-columns:minmax(0,1fr)}
+ .mb-workspace .fr-actions button,.mb-list .mb-line>button,.mb-form .fr-actions button{flex:1 1 auto}
+}
+
+.mb-form select,.mb-form input{max-width:100%}
+.mb-options li{padding:.5rem 0}
+.mb-options button{display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:left;gap:.2rem;padding:.65rem}
+.mb-options small{font-weight:400}
+.mb-form input[type=date]{appearance:none;display:block}
+.mb-form select{text-overflow:ellipsis}

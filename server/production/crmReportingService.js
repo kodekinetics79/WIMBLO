@@ -1,3 +1,5 @@
+import {salesScale} from '../../shared/salesMoney.js';
+import {hasManagerGrant,requireCurrentGrant} from './crmManagerGrants.js';
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
@@ -8,14 +10,14 @@ const EXPORT_ROLES=new Set(['owner','admin']);
 // Only export roles may pull a dataset out in bulk. Everyone else gets an on-screen preview, so executeReport cannot stand in for an export that skips the role check.
 const VIEW_ROW_CAP=100;
 // A dataset is only usable (and its saved reports only listed) while the pack that owns its table is readable.
-const DATASET_MODULE=Object.freeze({leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants'});
+export const DATASET_MODULE=Object.freeze({leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants'});
 // plainDate marks true SQL date columns; every other 'date' field is a timestamptz compared as a UTC day. An 'id' field is a uuid (eq/neq only).
 // A dataset flagged datePlain has a SQL date as its range/dashboard column, so those windows use plain ::date comparisons.
 const field=(column,type,plainDate=false)=>Object.freeze({column,type,plainDate});
 const DATASETS=Object.freeze({
  parties:{table:'parties',id:'party_id',date:'created_at',fields:{displayName:field('display_name','text'),status:field('status','text'),createdAt:field('created_at','date')}},
- leads:{table:'leads',id:'lead_id',date:'created_at',fields:{source:field('source','text'),status:field('status','text'),expectedValueCents:field('expected_value_cents','integer'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
- opportunities:{table:'opportunities',id:'opportunity_id',date:'created_at',fields:{name:field('name','text'),status:field('status','text'),amountCents:field('amount_cents','integer'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
+ leads:{table:'leads',id:'lead_id',date:'created_at',fields:{source:field('source','text'),status:field('status','text'),expectedValueCents:field('expected_value_cents','integer'),expectedValueText:field('expected_value_text','text'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
+ opportunities:{table:'opportunities',id:'opportunity_id',date:'created_at',fields:{name:field('name','text'),status:field('status','text'),amountCents:field('amount_cents','integer'),amountText:field('amount_text','text'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
  tasks:{table:'crm_tasks',id:'task_id',date:'created_at',fields:{title:field('title','text'),status:field('status','text'),dueAt:field('due_at','date'),completedAt:field('completed_at','date'),createdAt:field('created_at','date')}},
  activities:{table:'crm_activities',id:'activity_id',date:'occurred_at',fields:{activityType:field('activity_type','text'),summary:field('summary','text'),occurredAt:field('occurred_at','date'),createdAt:field('created_at','date')}},
  gifts:{table:'fundraising_gifts',id:'gift_id',date:'gift_date',datePlain:true,fields:{giftType:field('gift_type','text'),paymentMethod:field('payment_method','text'),giftKind:field('gift_kind','text'),status:field('status','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),amountCents:field('amount_cents','integer'),giftDate:field('gift_date','date',true),acknowledgedOn:field('acknowledged_on','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),pledgeId:field('pledge_id','id'),createdAt:field('created_at','date')}},
@@ -27,19 +29,25 @@ const OPERATORS=new Set(['eq','neq','contains','gte','lte']);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const exactKeys=(object,allowed)=>{for(const key of Object.keys(object))if(!allowed.has(key))fail('Report definition contains an unknown key.');};
-const isoDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+const knownKey=(fields,key)=>typeof key==='string'&&Object.hasOwn(fields,key);
+const isoDate=value=>{
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith('0000-'))return false;
+ const date=new Date(value);
+ return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===value;
+};
 
 export function validateReportDefinition(input){
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Report definition is required.');
  exactKeys(input,new Set(['dataset','columns','filters','sort','dateRange']));
- const spec=DATASETS[input.dataset];if(!spec)fail('Report dataset is invalid.');
+ if(!knownKey(DATASETS,input.dataset))fail('Report dataset is invalid.');
+ const spec=DATASETS[input.dataset];
  if(!Array.isArray(input.columns)||input.columns.length<1||input.columns.length>20||new Set(input.columns).size!==input.columns.length)fail('Report columns are invalid.');
- for(const field of input.columns)if(!Object.hasOwn(spec.fields,field))fail('Report field is invalid.');
+ for(const field of input.columns)if(!knownKey(spec.fields,field))fail('Report field is invalid.');
  const filters=input.filters??[];if(!Array.isArray(filters)||filters.length>10)fail('Report filter limit was exceeded.');
  const normalizedFilters=filters.map(filter=>{
   if(!filter||typeof filter!=='object'||Array.isArray(filter))fail('Report filter is invalid.');
   exactKeys(filter,new Set(['field','operator','value']));
-  if(!Object.hasOwn(spec.fields,filter.field)||!OPERATORS.has(filter.operator))fail('Report filter is invalid.');
+  if(!knownKey(spec.fields,filter.field)||!OPERATORS.has(filter.operator))fail('Report filter is invalid.');
   const fieldSpec=spec.fields[filter.field];
   const valid=fieldSpec.type==='text'
    ? ['eq','neq','contains'].includes(filter.operator)&&typeof filter.value==='string'
@@ -52,7 +60,7 @@ export function validateReportDefinition(input){
   if(typeof filter.value==='string'&&filter.value.length>500)fail('Report filter is too long.');
   return {field:filter.field,operator:filter.operator,value:filter.value};
  });
- let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!Object.hasOwn(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
+ let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!knownKey(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
  let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');const from=Date.parse(`${range.from}T00:00:00Z`),to=Date.parse(`${range.to}T00:00:00Z`);if(to<from||(to-from)/86400000>366)fail('Report date range exceeds 366 days.');dateRange={from:range.from,to:range.to};}
  return {dataset:input.dataset,columns:[...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
 }
@@ -71,9 +79,50 @@ function dateExpression(fieldSpec,operator,index){
 
 // A dataset with adminOnlyColumn hides rows flagged admin-only from every role except owner and admin. The predicate is appended last, after tenant_id=$1 and every user filter.
 const hidesAdminOnly=(spec,actorRole)=>Boolean(spec.adminOnlyColumn)&&!EXPORT_ROLES.has(actorRole);
-function compile(definition,{limit=1001,actorRole}={}){
+export const isWorkDataset=dataset=>dataset==='tasks'||dataset==='activities';
+
+// Work can belong to a party or to Sales. Apply visibility before counting,
+// sorting or limiting. Recheck the tenant's lifecycle in the query snapshot.
+async function workFilter(moduleService,session,tenantId,dataset,action,delegated=false){
+ if(!isWorkDataset(dataset))return '';
+ const table=DATASETS[dataset].table;
+ const sales=!delegated&&(await moduleService.authorize({tenantId,code:'sales',action},session))?.allowed===true;
+ const commercial=sales?` OR (s.subject_type IN ('lead','opportunity') AND EXISTS (
+    SELECT 1 FROM wimblo_platform.tenant_modules m WHERE m.tenant_id=s.tenant_id
+    AND m.module_key='sales' AND m.state IN ('enabled','suspended','retiring')))`:'';
+ return `EXISTS (SELECT 1 FROM crm_subjects s WHERE s.tenant_id=${table}.tenant_id
+   AND s.subject_id=${table}.subject_id AND (s.subject_type='party'${commercial}))`;
+}
+
+// Resolve units before filtering, sorting and limiting. Only fixed server
+// identifiers and validated ISO codes enter these expressions. PostgreSQL
+// numeric multiplication preserves trailing zeros even for large integers.
+const currencyList=digits=>Intl.supportedValuesOf('currency')
+ .filter(code=>/^[A-Z]{3}$/.test(code)&&salesScale(code)===digits)
+ .map(code=>"'"+code+"'").join(',')||'NULL';
+const centsCondition=`currency_scale IS NULL AND currency IN (${currencyList(2)})`;
+function salesSource(spec,raw,exact){
+ const fields=Object.values(spec.fields).map(field=>field.column).filter(column=>column!==raw&&column!==exact);
+ return `(SELECT tenant_id,${spec.id},${fields.join(',')},
+   CASE WHEN ${centsCondition} THEN ${raw} END AS ${raw},
+   CASE WHEN ${centsCondition} THEN currency||' '||(${raw}*0.01)::text
+    WHEN currency_scale=0 AND currency IN (${currencyList(0)}) THEN currency||' '||${raw}::text
+    WHEN currency_scale=3 AND currency IN (${currencyList(3)}) THEN currency||' '||(${raw}*0.001)::text
+   END AS ${exact}
+   FROM ${spec.table} WHERE tenant_id=$1) AS ${spec.table}`;
+}
+const salesSources={
+ leads:salesSource(DATASETS.leads,'expected_value_cents','expected_value_text'),
+ opportunities:salesSource(DATASETS.opportunities,'amount_cents','amount_text')
+};
+
+function compile(definition,{limit=1001,actorRole,visibility}={}){
  const def=validateReportDefinition(definition),spec=DATASETS[def.dataset],values=[],where=[];
  values.push(null);where.push('tenant_id=$1');
+ if(isWorkDataset(def.dataset)){
+  if(!visibility)fail('Work report scope is required.');
+  where.push(visibility);
+ }
  for(const filter of def.filters){
   const fieldSpec=spec.fields[filter.field],column=fieldSpec.column,index=values.push(filter.operator==='contains'?escapeLike(filter.value):filter.value);
   where.push(fieldSpec.type==='date'?dateExpression(fieldSpec,filter.operator,index):fieldSpec.type==='id'?`${column}${filter.operator==='eq'?'=':'<>'}$${index}::uuid`:filter.operator==='eq'?`${column}=$${index}`:filter.operator==='neq'?`${column}<>$${index}`:filter.operator==='contains'?`${column} ILIKE '%' || $${index} || '%' ESCAPE '\\'`:filter.operator==='gte'?`${column}>=$${index}`:`${column}<=$${index}`);
@@ -85,7 +134,7 @@ function compile(definition,{limit=1001,actorRole}={}){
  const order=def.sort?`${sortColumn} ${def.sort.direction.toUpperCase()}, ${spec.id}`:`${spec.id}`;
  if(hidesAdminOnly(spec,actorRole))where.push(`NOT ${spec.adminOnlyColumn}`);
  const bound=values.push(limit);
- return {definition:def,sql:`SELECT ${selected.join(',')} FROM ${spec.table} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $${bound}`,values};
+ return {definition:def,sql:`SELECT ${selected.join(',')} FROM ${salesSources[def.dataset]??spec.table} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $${bound}`,values};
 }
 
 const mapReport=row=>({reportId:row.report_id,name:row.name,dataset:row.dataset,definition:row.definition,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at});
@@ -105,7 +154,14 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
  if(!tenantPool||typeof tenantPool.withTenantSession!=='function'||!moduleService||typeof moduleService.authorize!=='function')fail('Reporting dependencies are required.');
  const exportPool=typeof tenantPool.withTransaction==='function'?tenantPool:null;
  const audit=auditService??(exportPool?createSensitiveAuditService({tenantPool:exportPool,clock}):null);
- async function executeReport(input){const definition=validateReportDefinition(input.definition);await authorize(moduleService,{...input,dataset:definition.dataset,action:'read'});const compiled=compile(definition,{actorRole:input.actorRole});compiled.values[0]=input.tenantId;const {rows}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(compiled.sql,compiled.values));const cap=EXPORT_ROLES.has(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(definition.dataset,row)),truncated};}
+ async function executeReport(input){const definition=validateReportDefinition(input.definition);await authorize(moduleService,{...input,dataset:definition.dataset,action:'read'});
+  const {rows}=await tenantPool.withTenantSession(input.tenantId,async session=>{
+   const visibility=await workFilter(moduleService,session,input.tenantId,definition.dataset,'read');
+   const compiled=compile(definition,{actorRole:input.actorRole,visibility});
+   compiled.values[0]=input.tenantId;
+   return session.query(compiled.sql,compiled.values);
+  });
+  const cap=EXPORT_ROLES.has(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(definition.dataset,row)),truncated};}
  async function saveReport(input){const definition=validateReportDefinition(input.definition);await authorize(moduleService,{...input,dataset:definition.dataset,action:'write'});const reportId=input.reportId??randomUUID(),name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:insert*/ INSERT INTO crm_saved_reports(tenant_id,report_id,name,kind,dataset,definition,owner_identity_id,created_at,updated_at) VALUES($1,$2,$3,'report',$4,$5::jsonb,$6,$7,$7) RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,reportId,name,definition.dataset,JSON.stringify(definition),input.actorIdentityId,now]));return mapReport(row);}
  async function updateReport(input){
   const definition=validateReportDefinition(input.definition);if(!UUID.test(input.reportId)||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)fail('Report update identity is invalid.');
@@ -122,16 +178,50 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
   const core=await moduleService.authorize({tenantId:input.tenantId,code:'core',action:'read'});if(!core?.allowed)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
   const denied=new Set();for(const code of new Set(Object.values(DATASET_MODULE))){const access=await moduleService.authorize({tenantId:input.tenantId,code,action:'read'});if(!access?.allowed)denied.add(code);}
   const hidden=Object.keys(DATASET_MODULE).filter(dataset=>denied.has(DATASET_MODULE[dataset]));
-  const {rows}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:list*/ SELECT report_id,name,dataset,definition,version,created_at,updated_at FROM crm_saved_reports WHERE tenant_id=$1 AND state='active' AND dataset<>ALL($3::text[]) ORDER BY updated_at DESC, report_id LIMIT $2`,[input.tenantId,limit+1,hidden]));
+  const {before}=input;
+  if(before!==undefined&&(typeof before!=='string'||!UUID.test(before)))fail('Invalid saved report cursor.');
+  const visible="tenant_id=$1 AND state='active' AND dataset<>ALL($3::text[]) AND kind='report'";
+  const select=`SELECT report_id,name,dataset,definition,version,created_at,updated_at FROM crm_saved_reports WHERE ${visible}`;
+  const order='ORDER BY updated_at DESC, report_id LIMIT $2';
+  // Keep the cursor and page in a single snapshot. The left join distinguishes
+  // an exhausted page from an absent or no-longer-visible report.
+  const sql=before?`/*report:list*/ WITH anchor AS (
+    SELECT updated_at AS stamp,report_id AS boundary FROM crm_saved_reports WHERE ${visible} AND report_id=$4
+   ) SELECT page.* FROM anchor LEFT JOIN LATERAL (
+    ${select} AND (updated_at<stamp OR (updated_at=stamp AND report_id>boundary)) ${order}
+   ) page ON true ORDER BY page.updated_at DESC,page.report_id`:`/*report:list*/ ${select} ${order}`;
+  const args=[input.tenantId,limit+1,hidden];
+  if(before)args.push(before);
+  const {rows}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(sql,args));
+  if(before&&!rows.length)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report not found.');
+  if(before&&rows[0].report_id===null)return {reports:[],hasMore:false};
   return {reports:rows.slice(0,limit).map(mapReport),hasMore:rows.length>limit};
  }
- async function dashboard(input){const dataset=input.dataset??'opportunities',spec=DATASETS[dataset];if(!spec)fail('Dashboard dataset is invalid.');validateReportDefinition({dataset,columns:[Object.keys(spec.fields)[0]],dateRange:{from:input.from,to:input.to}});await authorize(moduleService,{...input,dataset,action:'read'});const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`SELECT COUNT(*)::int AS total FROM ${spec.table} WHERE tenant_id=$1 AND ${rangeExpression(spec,2,3)}${hidesAdminOnly(spec,input.actorRole)?` AND NOT ${spec.adminOnlyColumn}`:''}`,[input.tenantId,input.from,input.to]));return {dataset,total:Number(row?.total??0)};}
+ async function dashboard(input){const dataset=input.dataset??'opportunities';if(!knownKey(DATASETS,dataset))fail('Dashboard dataset is invalid.');const spec=DATASETS[dataset];validateReportDefinition({dataset,columns:[Object.keys(spec.fields)[0]],dateRange:{from:input.from,to:input.to}});await authorize(moduleService,{...input,dataset,action:'read'});
+  const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,async session=>{
+   const visibility=await workFilter(moduleService,session,input.tenantId,dataset,'read');
+   return session.query(`SELECT COUNT(*)::int AS total FROM ${spec.table} WHERE tenant_id=$1 AND ${rangeExpression(spec,2,3)}${visibility?' AND '+visibility:''}${hidesAdminOnly(spec,input.actorRole)?` AND NOT ${spec.adminOnlyColumn}`:''}`,[input.tenantId,input.from,input.to]);
+  });
+  return {dataset,total:Number(row?.total??0)};}
  async function exportReport(input){
-  if(!EXPORT_ROLES.has(input.actorRole))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized export role is required.');
+  const {actorRole,actorIdentityId,tenantId,auditSession}=input;
+  const delegated=actorRole==='staff';
+  const refuse=()=>persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized export role is required.');
+  if(auditSession?.membership?.role&&auditSession.membership.role!==actorRole)refuse();
+  if(delegated){
+   if(!hasManagerGrant(auditSession,'export',input.definition?.dataset)||actorIdentityId!==auditSession.identityId||
+      tenantId!==auditSession.tenantId||!audit?.assertActor||!exportPool)refuse();
+  }else if(!EXPORT_ROLES.has(actorRole))refuse();
   const definition=validateReportDefinition(input.definition);
-  await authorize(moduleService,{...input,dataset:definition.dataset,action:'export'});
+  if(!delegated)await authorize(moduleService,{...input,dataset:definition.dataset,action:'export'});
   const generate=async session=>{
-   const compiled=compile(definition,{limit:10001,actorRole:input.actorRole});compiled.values[0]=input.tenantId;
+   if(delegated){
+    await audit.assertActor(session,tenantId,actorIdentityId,auditSession);
+    await requireCurrentGrant(session,auditSession,'export');
+    if(!(await moduleService.authorize({tenantId,code:'core',action:'export'},session))?.allowed)refuse();
+   }
+   const visibility=await workFilter(moduleService,session,tenantId,definition.dataset,'export',delegated);
+   const compiled=compile(definition,{limit:10001,actorRole:input.actorRole,visibility});compiled.values[0]=input.tenantId;
    const {rows}=await session.query(compiled.sql,compiled.values);
    if(rows.length>10000)fail('CSV export row limit was exceeded.');
    return {...csvFromRows(rows.map(row=>mapRow(definition.dataset,row)),definition.columns),filename:`wimblo-${definition.dataset}.csv`};

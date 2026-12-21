@@ -490,11 +490,13 @@ async function main(){
   // ------------------------------- 9. private object storage against MinIO
   line('\n9. Private object storage against a real S3-compatible store');
   const residency=resolveResidency({databaseRegion:'us-east-1',storageRegion:'us-east-1',custody:'application-managed-key',endpoint:S3_ENDPOINT});
-  const store=createPrivateObjectStore({
-   backend:createS3ObjectBackend({client:s3,bucket}),
-   catalog:createPostgresObjectCatalog({pool,tenantId:tenantA}),
-   residency,encryptionKey:OBJECT_KEY,namespace:'verify',commands:COMMANDS
-  });
+  const storageOptions={backend:createS3ObjectBackend({client:s3,bucket}),catalog:createPostgresObjectCatalog({pool,tenantId:tenantA}),residency,encryptionKey:OBJECT_KEY,namespace:'verify',commands:COMMANDS};
+  const store=createPrivateObjectStore(storageOptions);
+  // Use the database's real calendar; an injected JS clock must never waive database retention.
+  const {rows:[retentionDates]}=await pool.withTenantSession(tenantA,s=>s.query(`SELECT
+   to_char(current_date+3650,'YYYY-MM-DD') AS initial,to_char(current_date+1825,'YYYY-MM-DD') AS shortened,
+   to_char(current_date+7300,'YYYY-MM-DD') AS extended,to_char(current_date+7302,'YYYY-MM-DD') AS future,
+   to_char(current_date-2,'YYYY-MM-DD') AS expired`));
   const document=Buffer.from('%PDF-1.7\nSynthetic private evidence for Wimblo persistence verification.\n'.repeat(40));
   await step('residency defaults to the US/Canada profile and refuses regions outside it',()=>{
    equal(residency.profile,'us-ca','default profile');
@@ -507,11 +509,13 @@ async function main(){
   });
   let stored=null;
   await step('an encrypted object round-trips with checksum, size and content-type recorded',async()=>{
-   stored=await store.put({tenantId:tenantA,objectId:'grant-agreement',revision:1,bytes:document,contentType:'application/pdf',retainUntil:'2036-01-01'});
+   stored=await store.put({tenantId:tenantA,objectId:'grant-agreement',revision:1,bytes:document,contentType:'application/pdf',retainUntil:retentionDates.initial});
+   assert(stored.providerVersion&&stored.providerVersion!=='null','retained object missing version ID');
    const read=await store.get({tenantId:tenantA,objectId:'grant-agreement',revision:1});
    assert(read.bytes.equals(document),'round-tripped bytes differ from the source');
    equal(read.metadata.sha256,createHash('sha256').update(document).digest('hex'),'plaintext checksum');
    equal(read.metadata.state,'active','object state');
+   equal(read.metadata.providerVersion,stored.providerVersion,'retained catalogue version');
    return {size:stored.size,sha256:stored.sha256.slice(0,16)+'…',contentType:stored.contentType,encryption:stored.encryptionAlgorithm,custody:stored.custody,region:stored.region,providerVersion:stored.providerVersion};
   });
   await step('the bytes actually held by the object store are ciphertext, not the document',async()=>{
@@ -545,33 +549,52 @@ async function main(){
    await pool.withTenantSession(tenantA,s=>s.query('UPDATE object_metadata SET ciphertext_sha256=$1 WHERE object_id=$2',[stored.ciphertextSha256,'grant-agreement']));
    return error.message.slice(0,70);
   });
-  await step('retention extends but never shortens, and blocks deletion',async()=>{
-   await throws(()=>store.setRetention({tenantId:tenantA,objectId:'grant-agreement',revision:1},'2030-01-01'),PERSISTENCE_CODES.CONFLICT,'shortened retention');
-   const extended=await store.setRetention({tenantId:tenantA,objectId:'grant-agreement',revision:1},'2040-01-01');
-   const blocked=await throws(()=>store.requestDeletion({tenantId:tenantA,objectId:'grant-agreement',revision:1}),PERSISTENCE_CODES.CONFLICT,'retained deletion');
-   return {retainUntil:extended.retainUntil,deletionBlocked:blocked.message.slice(0,60)};
+  await step('retention extends but never shortens, and blocks deletion even with a forward app clock',async()=>{
+   const retained={tenantId:tenantA,objectId:'grant-agreement',revision:1};
+   await throws(()=>store.setRetention(retained,retentionDates.shortened),PERSISTENCE_CODES.CONFLICT,'shortened retention');
+   const extended=await store.setRetention(retained,retentionDates.extended);
+   const blocked=await throws(()=>store.requestDeletion(retained),PERSISTENCE_CODES.CONFLICT,'retained deletion');
+   const future=createPrivateObjectStore({...storageOptions,clock:()=>new Date(`${retentionDates.future}T00:00:00.000Z`)});
+   const databaseBlocked=await throws(()=>future.requestDeletion(retained),PERSISTENCE_CODES.INVALID,'future app clock cannot override database retention');
+   assert(databaseBlocked.detail?.pgCode==='23514'&&/inside its retention window/.test(databaseBlocked.message),'the PostgreSQL retention guard did not reject deletion');
+   equal((await store.describe(retained)).state,'active','retained state');
+   assert((await store.get(retained)).bytes.equals(document),'retained object bytes changed');
+   return {retainUntil:extended.retainUntil,deletionBlocked:blocked.message.slice(0,60),databaseClockGuard:true};
   });
-  let deletionObject=null;
-  const deletionRef={tenantId:tenantA,objectId:'expired-deletion-fixture',revision:1};
+  const expired={tenantId:tenantA,objectId:'expired-agreement',revision:1};
+  let expiredStored=null;
   await step('legal hold blocks deletion even once retention has passed',async()=>{
-   // Both application and database enforce retention. A future JS clock cannot advance
-   // PostgreSQL current_date; use a separate expired fixture without shortening any hold.
-   const {rows:[date]}=await pool.withTenantSession(tenantA,s=>s.query("SELECT (current_date-1)::text AS expired"));
-   deletionObject=await store.put({...deletionRef,bytes:document,contentType:'application/pdf',retainUntil:date.expired});
-   await store.setLegalHold(deletionRef,true);
-   const held=await throws(()=>store.requestDeletion(deletionRef),PERSISTENCE_CODES.CONFLICT,'legal hold');
-   await store.setLegalHold(deletionRef,false);
+   expiredStored=await store.put({...expired,bytes:document,contentType:'application/pdf',retainUntil:retentionDates.expired});
+   assert(expiredStored.providerVersion&&expiredStored.providerVersion!=='null','expired object missing version ID');
+   equal((await store.describe(expired)).providerVersion,expiredStored.providerVersion,'expired catalogue version');
+   await store.setLegalHold(expired,true);
+   const held=await throws(()=>store.requestDeletion(expired),PERSISTENCE_CODES.CONFLICT,'legal hold');
+   await store.setLegalHold(expired,false);
    return held.message.slice(0,60);
   });
-  await step('deletion is a two-step state machine and leaves a metadata tombstone',async()=>{
-   await throws(()=>store.confirmDeletion(deletionRef),PERSISTENCE_CODES.CONFLICT,'confirm before request');
-   const requested=await store.requestDeletion(deletionRef,{reason:'synthetic verification'});
-   const deleted=await store.confirmDeletion(deletionRef);
-   await throws(()=>store.get(deletionRef),PERSISTENCE_CODES.NOT_FOUND,'read after deletion');
-   const gone=await (async()=>{try{await s3.send(new GetObjectCommand({Bucket:bucket,Key:deletionObject.objectKey,VersionId:deletionObject.providerVersion}));return false;}catch{return true;}})();
-   assert(gone,'the object bytes are still present in the store after a confirmed deletion');
-   assert((await store.get({tenantId:tenantA,objectId:'grant-agreement',revision:1})).bytes.equals(document),'the retained original must survive the deletion check');
-   return {states:['active',requested.state,deleted.state],deletedAt:deleted.deletedAt,bytesRemoved:gone,tombstoneRetained:true};
+  await step('deletion is durably requested then confirmed and leaves a metadata tombstone',async()=>{
+   await throws(()=>store.confirmDeletion(expired),PERSISTENCE_CODES.CONFLICT,'confirm before request');
+   // Another upload to the same key must survive confirmation and replay of the older pinned revision.
+   const key=expiredStored.objectKey;
+   const sibling=await s3.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:Buffer.from('newer synthetic version')}));
+   assert(sibling.VersionId&&sibling.VersionId!=='null'&&sibling.VersionId!==expiredStored.providerVersion,'distinct newer version required');
+   const requested=await store.requestDeletion(expired,{reason:'synthetic verification'});
+   // Recheck a hold placed after request but before irreversible provider confirmation.
+   await store.setLegalHold(expired,true);
+   await throws(()=>store.confirmDeletion(expired),PERSISTENCE_CODES.CONFLICT,'hold before confirmation');
+   assert((await store.get(expired)).bytes.equals(document),'hold-blocked deletion removed provider bytes');
+   await store.setLegalHold(expired,false);
+   const deleted=await store.confirmDeletion(expired);
+   equal((await store.describe(expired)).state,'deleted','metadata tombstone');
+   equal(await store.confirmDeletion(expired),deleted,'exact deletion replay');
+   await throws(()=>store.get(expired),PERSISTENCE_CODES.NOT_FOUND,'read after deletion');
+   const versions=await s3.send(new ListObjectVersionsCommand({Bucket:bucket,Prefix:key}));
+   assert(!versions.IsTruncated,'incomplete deletion evidence');
+   const remaining=versions.Versions?.filter(version=>version.Key===key)??[];
+   equal(remaining.map(version=>version.VersionId),[sibling.VersionId],'only the newer version survives deletion');
+   assert(remaining[0].IsLatest&&!versions.DeleteMarkers?.some(marker=>marker.Key===key),'deletion left a marker over the newer version');
+   assert((await store.get({tenantId:tenantA,objectId:'grant-agreement',revision:1})).bytes.equals(document),'the separately retained object was deleted or changed');
+   return {states:['active',requested.state,deleted.state],deletedAt:deleted.deletedAt,bytesRemoved:true,newerVersionRetained:true,tombstoneRetained:true};
   });
 
   // -------------------------------------------------------------- summary

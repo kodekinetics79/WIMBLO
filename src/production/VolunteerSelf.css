@@ -1,0 +1,7 @@
+.vs-workspace{max-width:64rem;margin:0 auto;padding:clamp(1rem,4vw,2.5rem)}
+.vs-workspace .ev-actions{align-items:end}
+.vs-workspace .ev-actions label{min-width:0;max-width:100%}
+.vs-workspace .ev-list{margin-top:.85rem}
+.vs-workspace .is-confirmed{background:var(--river);color:var(--paper)}
+.vs-workspace article h3{margin:0}
+@media print{.vs-workspace{display:none}}

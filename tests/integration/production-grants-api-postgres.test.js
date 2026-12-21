@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {applyMigrations,applicationRoleGrants,createPostgresPool,PERSISTENCE_CODES} from '../../server/persistence/index.js';
 import {createJobRepository} from '../../server/production/jobRepository.js';
+import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
 import {createGrantsRepository} from '../../server/production/grantsRepository.js';
 
 // Real-PostgreSQL checks for the grants repository: lifecycle, lock ordering under concurrency, transactional reminders, visibility
@@ -36,6 +37,9 @@ async function fixture(){
         await q("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,$3,'x')",[identity,`grants-${identity}@example.invalid`,`Member ${role}`]);
         await q('INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,$4,\'active\')',[randomUUID(),w.tenantId,identity,role]);
       }
+    });
+    await owner.withTransaction(w.tenantId,async session=>{
+      const q=(sql,values)=>session.query(sql,values);
       await q("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'organization','Acme Foundation'),($1,$3,'organization','Beta Trust'),($1,$4,'person','Pat Person')",[w.tenantId,w.funderId,w.otherFunderId,w.personId]);
       await q("INSERT INTO organizations(tenant_id,party_id,legal_name) VALUES($1,$2,'Acme Foundation'),($1,$3,'Beta Trust')",[w.tenantId,w.funderId,w.otherFunderId]);
       await q("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[w.tenantId]);
@@ -46,11 +50,9 @@ async function fixture(){
   // A posted grant-type fundraising gift, seeded the way the fundraising pack stores it (gift and allocation commit together).
   const gift=async(w,over={})=>{
     const row={giftId:randomUUID(),partyId:w.funderId,amountCents:60000,currency:'USD',giftType:'grant',giftDate:'2026-06-01',...over};
-    await owner.withAdminSession(async session=>{
-      await session.query('BEGIN');
+    await owner.withTransaction(w.tenantId,async session=>{
       await session.query("INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id) VALUES($1,$2,$3,$4,$5,$6,$7,'check',$8)",[w.tenantId,row.giftId,row.partyId,row.giftDate,row.amountCents,row.currency,row.giftType,w.ownerId]);
       await session.query('INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) VALUES($1,$2,$3,$4,$5)',[w.tenantId,row.giftId,w.designationId,row.amountCents,row.currency]);
-      await session.query('COMMIT');
     });
     return {giftId:row.giftId,partyId:row.partyId,amountCents:row.amountCents,currency:row.currency,giftType:row.giftType,status:'posted',giftDate:row.giftDate};
   };
@@ -296,5 +298,99 @@ test('linking, unlinking and amending awards never change a fundraising row',asy
     const foreign=await f.owner.withAdminSession(session=>session.query(
       "SELECT count(*)::int AS n FROM pg_constraint WHERE contype='f' AND conrelid='grant_gift_links'::regclass AND confrelid::regclass::text LIKE 'fundraising_%'"));
     assert.equal(foreign.rows[0].n,0,'no foreign key from grants to fundraising');
+  }finally{await f.cleanup();}
+});
+
+test('a posted grant gift can settle one pledge or one award, including across concurrent writes',async t=>{
+  const f=await fixture();
+  try{
+    const w=await f.world(),repo=make(f),ctx=ctxOf(w,'staff'),{tenantId}=w;
+    const tenantPool=f.tenantPool(),giving=createFundraisingRepository({tenantPool,clock});
+    const {grantId}=await awardedGrant(repo,w,{awardedCents:100000});
+    const {pledgeId}=await giving.createPledge({...ctx,partyId:w.funderId,name:'Community pledge',amountCents:100000,
+      startDate:'2026-01-01',installments:4,frequency:'quarterly',designationId:w.designationId});
+    const pledge=()=>giving.getPledge(tenantId,pledgeId);
+    const read=async giftId=>(await giving.getGift(tenantId,giftId)).gift;
+    const fresh=async()=>read((await f.gift(w,{amountCents:10000})).giftId);
+    const link=gift=>repo.createGiftLink({...ctx,grantId,gift});
+    const amend=(gift,fields)=>giving.correctGift({...ctx,giftId:gift.giftId,expectedVersion:gift.version,reason:'Synthetic allocation correction',...fields});
+    const apply=gift=>amend(gift,{pledgeId,giftKind:'pledge_payment'});
+    const sql=(query,...params)=>tenantPool.withTransaction(tenantId,session=>session.query(query,[tenantId,...params]));
+    const guarded=operation=>assert.rejects(operation,error=>error.detail?.pgCode==='23514');
+    const rawLink=gift=>sql(`INSERT INTO grant_gift_links
+      (tenant_id,link_id,grant_id,currency,gift_id,amount_cents_at_link,gift_date_at_link,linked_by_identity_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7::date,$8)`,randomUUID(),grantId,gift.currency,gift.giftId,gift.amountCents,gift.giftDate,w.staffId);
+    const active=()=>repo.listActiveGiftLinks(tenantId,grantId);
+
+    await t.test('pledge credit blocks an award through both the repository and tenant SQL',async()=>{
+      const gift=await fresh(),{gift:allocated}=await apply(gift);
+      assert.equal(allocated.pledgeId,pledgeId);
+      assert.equal((await pledge()).receivedCents,10000);
+      await expectCode('current pledge credit',link(allocated),PERSISTENCE_CODES.CONFLICT);
+      await expectCode('gift read before pledge credit',link(gift),PERSISTENCE_CODES.CONFLICT);
+      await guarded(()=>rawLink(allocated));
+      assert.deepEqual(await active(),[]);
+      assert.equal((await pledge()).balanceCents,90000);
+    });
+
+    await t.test('an active award blocks pledge assignment until explicitly unlinked',async()=>{
+      const gift=await fresh(),record=await link(gift);
+      const before=await snapshotFundraising(f,tenantId);
+      await expectCode('pledge credit on linked gift',apply(gift),PERSISTENCE_CODES.CONFLICT);
+      await guarded(()=>sql('UPDATE fundraising_gifts SET pledge_id=$3,version=version+1 WHERE tenant_id=$1 AND gift_id=$2',gift.giftId,pledgeId));
+      assert.deepEqual(await snapshotFundraising(f,tenantId),before);
+      assert.equal((await active())[0].giftId,gift.giftId);
+      const removed=await repo.unlinkGift({...ctx,linkId:record.linkId,expectedVersion:record.version,reason:'Apply to pledge instead'});
+      assert.equal(removed.unlinked.reason,'Apply to pledge instead');
+      assert.deepEqual(await active(),[]);
+      const {gift:allocated}=await apply(gift);
+      await expectCode('relinking a reallocated gift',link(allocated),PERSISTENCE_CODES.CONFLICT);
+      assert.equal((await pledge()).receivedCents,20000);
+      assert.equal((await pledge()).balanceCents,80000);
+    });
+
+    await t.test('stale gift snapshots cannot reserve award funds after correction or void',async()=>{
+      for(const change of [
+        gift=>amend(gift,{amountCents:9000,allocations:[{designationId:w.designationId,amountCents:9000}]}),
+        gift=>amend(gift,{giftDate:'2026-06-02'}),
+        gift=>amend(gift,{giftType:'cash'}),
+        gift=>amend(gift,{partyId:w.otherFunderId}),
+        gift=>giving.voidGift({...ctx,giftId:gift.giftId,expectedVersion:gift.version,reason:'Synthetic duplicate'})
+      ]){
+        const snapshot=await fresh();
+        await change(snapshot);
+        assert.equal((await read(snapshot.giftId)).version,snapshot.version+1);
+        await expectCode('stale gift facts',link(snapshot),PERSISTENCE_CODES.CONFLICT);
+        await guarded(()=>rawLink(snapshot));
+      }
+      assert.deepEqual(await active(),[]);
+      const history=await sql("SELECT action FROM grant_events WHERE tenant_id=$1 AND action='gift_link.created'");
+      assert.equal(history.rowCount,1,'only the award link subsequently released was created');
+    });
+
+    await t.test('competing allocation and award writes settle every cent exactly once',async()=>{
+      let expectedReceived=20000,expectedLinked=0;
+      for(let i=0;i<4;i++){
+        const gift=await fresh();
+        const attempts=await Promise.allSettled(i%2?[link(gift),apply(gift)]:[apply(gift),link(gift)]);
+        assert.equal(attempts.filter(result=>result.status==='fulfilled').length,1);
+        assert.equal(attempts.find(result=>result.status==='rejected').reason.code,PERSISTENCE_CODES.CONFLICT);
+        const current=await read(gift.giftId),links=await active();
+        const credited=current.pledgeId===pledgeId?current.amountCents:0;
+        const linked=links.find(item=>item.giftId===gift.giftId)?.amountCentsAtLink??0;
+        assert.equal(credited+linked,gift.amountCents);
+        assert.equal(current.allocations.reduce((sum,line)=>sum+line.amountCents,0),gift.amountCents);
+        expectedReceived+=credited;
+        expectedLinked+=linked;
+        const totals=await pledge();
+        assert.equal(totals.receivedCents,expectedReceived);
+        assert.equal(totals.balanceCents,100000-expectedReceived);
+        assert.equal(links.reduce((sum,item)=>sum+item.amountCentsAtLink,0),expectedLinked);
+      }
+      assert.equal(expectedReceived+expectedLinked,60000);
+      const overlaps=await sql(`SELECT g.gift_id FROM fundraising_gifts g JOIN grant_gift_links l USING(tenant_id,gift_id)
+        WHERE g.tenant_id=$1 AND g.pledge_id IS NOT NULL AND l.unlinked_at IS NULL`);
+      assert.equal(overlaps.rowCount,0);
+    });
   }finally{await f.cleanup();}
 });

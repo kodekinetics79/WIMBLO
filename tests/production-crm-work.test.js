@@ -96,6 +96,32 @@ test('task creation appends history and reminder inside one transaction',async()
  assert.equal(f.calls.at(-1).sql,'COMMIT');
 });
 
+test('Service and Event tasks limit owner selection in Core without exposing private case details',async()=>{
+ const taskId=randomUUID(),viewer=randomUUID();
+ const f=scriptedPool((sql,values)=>{
+  if(sql.includes('/*task:get*/')||sql.includes('/*task:lock*/')){
+   assert.deepEqual(values,[tenantId,taskId]);
+   assert.match(sql,/event_follow_ups/);
+   assert.match(sql,/service_case_tasks/);
+   assert.doesNotMatch(sql,/service_cases\b|case_id/);
+   return {rowCount:1,rows:[{tenant_id:tenantId,task_id:taskId,subject_id:subjectId,owner_identity_id:ownerId,
+    title:'Follow up',status:'open',version:1,requires_writer_owner:true,created_at:now,updated_at:now}]};
+  }
+  if(sql.includes('/*membership:active*/'))return {rows:[{active:true}],rowCount:1};
+  if(sql.includes('/*task:follow-up-owner*/')){
+   assert.deepEqual(values,[viewer]);return {rows:[{role:'viewer'}],rowCount:1};
+  }
+  assert.fail('No task change is allowed.');
+ });
+ const repo=createCrmRepository({tenantPool:f.pool,clock});
+ const task=await repo.getTask(tenantId,taskId);
+ assert.equal(task.requiresWriterOwner,true);
+ assert.equal('caseId' in task,false);
+ await assert.rejects(()=>repo.updateTask({tenantId,taskId,expectedVersion:1,ownerIdentityId:viewer,actorIdentityId:actorId}),
+  error=>error.code===PERSISTENCE_CODES.CONFLICT);
+ assert.equal(f.calls.at(-1).sql,'ROLLBACK');
+});
+
 test('stale task update rolls back without history or reminder',async()=>{
  const taskId=randomUUID();
  const f=scriptedPool(sql=>sql.includes('/*task:lock*/')?{rows:[{tenant_id:tenantId,task_id:taskId,subject_id:subjectId,status:'open',version:2}],rowCount:1}:{rows:[],rowCount:0});
@@ -127,7 +153,7 @@ test('notes are revised immutably and attachment responses expose no storage top
 
 test('ownership change validates active membership and records one optimistic transition',async()=>{
  const f=scriptedPool(sql=>{
-  if(sql.includes('/*subject:lock*/'))return {rows:[{tenant_id:tenantId,subject_id:subjectId,subject_type:'party',owner_identity_id:null,version:1}],rowCount:1};
+  if(sql.includes('/*subject:get*/')||sql.includes('/*subject:lock*/'))return {rows:[{tenant_id:tenantId,subject_id:subjectId,subject_type:'party',owner_identity_id:null,version:1}],rowCount:1};
   if(sql.includes('/*membership:active*/'))return {rows:[{active:true}],rowCount:1};
   if(sql.includes('/*subject:owner-update*/'))return {rows:[{tenant_id:tenantId,subject_id:subjectId,subject_type:'party',owner_identity_id:ownerId,version:2,created_at:now,updated_at:now}],rowCount:1};
   return {rows:[],rowCount:1};

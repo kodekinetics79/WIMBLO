@@ -1,0 +1,9 @@
+.import-history{min-width:0;margin-block:1rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.import-history section{padding-block:.5rem}
+.import-history button,.import-history code{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.import-history h4{margin:1.25rem 0 .65rem}
+.import-history p{margin:.5rem 0}
+.import-history .fr-field{flex:1 1 18rem;max-width:26rem}
+.import-history .history-item{border-top:1px solid var(--line);padding-block:1rem}
+.import-history .history-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem;padding-block:.75rem}
+.import-history .history-pair>div{min-width:0;background:var(--mineral);color:var(--ink);border-radius:.4rem;padding:.75rem}

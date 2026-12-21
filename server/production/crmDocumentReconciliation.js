@@ -13,6 +13,7 @@ export async function listUnpublishedDocumentObjects({tenantPool,tenantId,namesp
     (SELECT s.status FROM crm_document_scans s WHERE s.tenant_id=o.tenant_id AND s.object_id=o.object_id AND s.object_revision=o.revision ORDER BY s.created_at DESC,CASE WHEN s.status='pending' THEN 0 ELSE 1 END DESC LIMIT 1) AS scan_status
    FROM object_metadata o WHERE o.tenant_id=$1 AND o.namespace=$2 AND o.state<>'deleted'
     AND NOT EXISTS (SELECT 1 FROM crm_document_revisions r WHERE r.tenant_id=o.tenant_id AND r.object_id=o.object_id AND r.object_revision=o.revision)
+    AND NOT EXISTS (SELECT 1 FROM grant_documents g WHERE g.tenant_id=o.tenant_id AND g.object_id=o.object_id AND g.object_revision=o.revision)
    ORDER BY o.object_id COLLATE "C",o.revision LIMIT $3 OFFSET $4`,[tenant,namespace,limit+1,offset]);
   return {tenantId:tenant,namespace,objects:rows.slice(0,limit),hasMore:rows.length>limit,nextOffset:rows.length>limit?offset+limit:null,notice:'Read-only inventory. Recheck exact provider custody, publication, retention and legal hold before separately authorized reconciliation. No objects were deleted.'};
  });

@@ -34,11 +34,13 @@ function fixture(){
  const tenantPool={withTransaction:async(tenant,fn)=>fn({query:async(sql,values)=>{
   calls.push({sql,values});const marker=/\/\*([^*]+)\*\//.exec(sql)?.[1];
   switch(marker){
+   case 'import-actor:active':return {rows:[{active:true}]};
+   case 'import-people:duplicates':return {rows:[]};
    case 'import-batch:by-key':return {rows:batch?[batch]:[]};
    case 'import-map:snapshot':case 'import-map:commit-snapshot':return {rows:values[2].flatMap(key=>sourceMappings.has(key)?[sourceMappings.get(key)]:[])};
-   case 'import-batch:insert':batch={tenant_id:tenantId,batch_id:values[1],idempotency_key:values[2],source_system:values[3],source_sha256:values[4],mapping_sha256:values[5],preview_sha256:values[6],row_count:values[8],valid_count:values[9],invalid_count:values[10],inserted_count:values[11],updated_count:values[12],unchanged_count:values[13],actor_identity_id:values[14],expires_at:values[15],status:'previewed',version:1};return {rows:[batch]};
+   case 'import-batch:insert':batch={tenant_id:tenantId,batch_id:values[1],idempotency_key:values[2],source_system:values[3],entity_type:'people',source_sha256:values[4],mapping_sha256:values[5],preview_sha256:values[6],row_count:values[8],valid_count:values[9],invalid_count:values[10],inserted_count:values[11],updated_count:values[12],unchanged_count:values[13],actor_identity_id:values[14],expires_at:values[15],status:'previewed',version:1};return {rows:[batch]};
    case 'import-batch:lock':return {rows:batch?[batch]:[]};
-   case 'import-map:insert':sourceMappings.set(values[2],{external_key:values[2],target_subject_id:values[3],source_row_hash:values[4],target_version:1,current_target_version:1});return {rows:[],rowCount:1};
+   case 'import-map:insert':sourceMappings.set(values[2],{external_key:values[2],target_subject_id:values[3],source_row_hash:values[4],target_version:1,current_target_version:1,current_target_status:'active'});return {rows:[],rowCount:1};
    case 'import-batch:commit':batch={...batch,status:'committed',inserted_count:values[2],updated_count:values[3],unchanged_count:values[4],version:2};return {rows:[batch]};
    case 'import-map:review-conflicts':return {rows:values[2].map(external_key=>({external_key,target_subject_id:randomUUID(),source_row_hash:'a'.repeat(64),target_version:1,current_target_version:2}))};
    case 'import-party:insert':case 'import-person:insert':case 'import-subject:insert':case 'import-party-event:insert':return {rows:[],rowCount:1};
@@ -66,7 +68,7 @@ test('import HTTP forwards validated Unicode mapping on preview, commit and conf
  installCrmRoutes(app,{crmService:{},crmImportService:{previewPeople:async input=>{calls.push(input);return {};},commitPeople:async input=>{calls.push(input);return {};},reviewPeopleMappingConflicts:async input=>{calls.push(input);return {conflicts:[]};}},requireTenantSession:(req,res,next)=>{req.productionSession={tenantId,identityId:actorIdentityId,membership:{role:'admin'}};next();},requireCsrf:pass,requireRecentAuthentication:pass});app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.message}));
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));const origin=`http://127.0.0.1:${server.address().port}/api/crm/imports`;
  const unicode={...mapping,displayName:'全名'},source=csv.replace('Full name','全名');
- const request=(path,query)=>fetch(origin+path+query,{method:'POST',headers:{'Content-Type':'text/csv','X-Source-System':'upload','Idempotency-Key':'test','If-Match':'1'},body:source});
+ const request=(path,query)=>fetch(origin+path+query,{method:'POST',headers:{'Content-Type':'text/csv','X-Source-System':'upload','Idempotency-Key':'test','If-Match':'1','X-Source-SHA256':hash(source)},body:source});
  for(const path of ['/preview',`/${randomUUID()}/commit`,'/mappings/review']){const response=await request(path,'?mapping='+encodeURIComponent(JSON.stringify(unicode)));assert.ok(response.ok,await response.text());const actual=calls.at(-1);assert.deepEqual(actual.mapping,unicode);assert.equal(actual.csv,source);assert.equal(actual.tenantId,tenantId);assert.equal(actual.actorIdentityId,actorIdentityId);}
  for(const query of ['?mapping=broken','?mapping=null','?mapping=%7B%7D','?mapping='+encodeURIComponent(JSON.stringify({...unicode,tenantId:'fake'})),'?mapping=a&mapping=b','?actorRole=owner','?mapping='+encodeURIComponent('x'.repeat(4097))])assert.equal((await request('/preview',query)).status,400);
  assert.equal(calls.length,3);

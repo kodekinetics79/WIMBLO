@@ -60,7 +60,7 @@ async function fixture(t){
    world.accounts[role]={...issued,identityId:identity.identityId,role};
    await restoreOwner.withAdminSession(async session=>{await session.query('INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,$3,$4)',[identity.identityId,identity.normalizedEmail,role,'test-only-password']);await session.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,$4,'active')",[membership.membershipId,world.tenantId,identity.identityId,role]);});
   }
-  await owner.withAdminSession(async session=>{await session.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person','Disposable subject')",[world.tenantId,world.subjectId]);await session.query("INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id) VALUES($1,$2,'party',$2)",[world.tenantId,world.subjectId]);});
+  await owner.withTransaction(world.tenantId,async session=>{await session.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person','Disposable subject')",[world.tenantId,world.subjectId]);await session.query("INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id) VALUES($1,$2,'party',$2)",[world.tenantId,world.subjectId]);});
   await modules.enable({tenantId:world.tenantId,code:'core',expectedVersion:0,reason:'Disposable document verification'});
  }
  const audit=createSensitiveAuditService({tenantPool}),repository=createCrmDocumentRepository({tenantPool,auditService:audit}),backend=createS3ObjectBackend({client,bucket});

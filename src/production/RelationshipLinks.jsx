@@ -53,7 +53,7 @@ export default function RelationshipLinks({client,party,writable=false}){
    const result=await client.request(`/crm/parties?search=${encodeURIComponent(term.trim())}&limit=${PAGE_SIZE}&offset=${offset}`);
    if(!current(token)||request!==searchRequest.current)return;
    if(!Array.isArray(result.parties))throw new Error('Party search could not be read. Please retry.');
-   setSearch({status:'ready',rows:result.parties.filter(item=>item.partyId!==party.partyId&&item.status!=='merged'),count:result.parties.length,offset,query:term,error:''});
+   setSearch({status:'ready',rows:result.parties.filter(item=>item.partyId!==party.partyId&&!item.importRetiredAt&&item.status!=='merged'),count:result.parties.length,offset,query:term,error:''});
   }catch(e){if(current(token)&&request===searchRequest.current)setSearch(value=>({...value,status:'error',error:e.message}));}
  }
  useEffect(()=>{
@@ -80,7 +80,7 @@ export default function RelationshipLinks({client,party,writable=false}){
   finally{if(current(token)){busy.current=false;setSaving(false);}}
  }
  function startChange(link){
-  if(!canWrite(scope.current)||!['active','ended'].includes(link.status))return;
+  if(link.importRetiredAt||!canWrite(scope.current)||!['active','ended'].includes(link.status))return;
   setError('');setSaved('');setEdit({link,status:link.status==='active'?'ended':'active',endDate:'',reason:'',review:null});
  }
  async function changeLink(event){
@@ -122,7 +122,7 @@ export default function RelationshipLinks({client,party,writable=false}){
     <strong>{link.fromPartyId===party.partyId?'Outgoing':'Incoming'} · {link.type}</strong>
     <p>From {names[link.fromPartyId]} to {names[link.toPartyId]}</p>
     <p>Start {link.effectiveFrom} · End {link.effectiveTo||'Not set'} · {link.status} · Version {link.version}</p>
-    {writable&&['active','ended'].includes(link.status)?<button type="button" disabled={saving||changing} onClick={()=>startChange(link)}>{link.status==='active'?'End link':'Reactivate link'}</button>:null}
+    {link.importRetiredAt?<p>Import reversed. This link is retained for its history.</p>:writable&&['active','ended'].includes(link.status)?<button type="button" disabled={saving||changing} onClick={()=>startChange(link)}>{link.status==='active'?'End link':'Reactivate link'}</button>:null}
    </li>)}</ul>}
    <p>Link page {Math.floor(list.offset/PAGE_SIZE)+1} · Up to {PAGE_SIZE} links per page</p>
    <button type="button" disabled={saving||changing||list.offset===0} onClick={()=>loadLinks(Math.max(0,list.offset-PAGE_SIZE))}>Previous links</button>{' '}

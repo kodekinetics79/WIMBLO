@@ -1,0 +1,147 @@
+import React,{useEffect,useRef,useState} from 'react';
+import FundraisingDialog from './FundraisingDialog.jsx';
+import {salesScale} from '../../shared/salesMoney.js';
+import {createPaymentsApi,currencies,formatMoney,paymentCommand,titles} from './PaymentsApi.js';
+
+export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}){
+ const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[view,setView]=useState(null);
+ const input=useRef(null);
+ const search=query.trim();
+ useEffect(()=>{
+  if(!search||party||disabled)return;
+  const controller=new AbortController(),{signal}=controller;
+  const timer=setTimeout(async()=>{
+   try{
+    const data=await createPaymentsApi(client).search(search,offset,signal);
+    if(!signal.aborted)setView(data);
+   }catch(err){
+    if(signal.aborted)return;
+    if([401,403].includes(err?.status))onRefused(err.status);
+    else setView({error:true});
+   }
+  },220);
+  return ()=>{clearTimeout(timer);controller.abort();};
+ },[client,search,offset,party,disabled]);
+ function reset(next=''){setQuery(next);setOffset(0);setView(null);}
+ function page(value){setView(null);setOffset(value);input.current?.focus();}
+ if(party)return <div className="pay-identity">
+  <strong>{party.displayName}</strong><small>CRM record ID <code>{party.partyId}</code></small>
+  <div><button type="button" className="prod-secondary" disabled={disabled} onClick={()=>{reset();onChange(null);}}>Change contact</button></div>
+ </div>;
+ return <div className="pay-identity">
+  <label>Find a contact<input ref={input} type="search" maxLength={100} autoComplete="off" disabled={disabled} value={query}
+   placeholder="Person or organization" onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
+  <small role="status">{!search?'Enter at least one character of a CRM name.':!view?'Searching…':view.error?'Search unavailable. Edit your search to try again.':
+   view.rows.length?'Choose the matching record by name and ID.':'No active records on this page.'}</small>
+  {view?.rows?.length?<ul className="pay-list pay-options" aria-label="Matching contacts">
+   {view.rows.map(match=><li key={match.partyId}>
+    <button type="button" disabled={disabled} className="prod-secondary" onClick={()=>{reset();onChange(match);}}>
+     <strong>{match.displayName}</strong><small>{match.partyType} · <code>{match.partyId}</code></small>
+    </button>
+   </li>)}
+  </ul>:null}
+  {offset||view?.next?<div className="fr-actions">
+   {offset?<button type="button" className="prod-secondary" disabled={disabled} onClick={()=>page(offset-8)}>Previous matches</button>:null}
+   {view?.next?<button type="button" className="prod-secondary" disabled={disabled} onClick={()=>page(offset+8)}>Next matches</button>:null}
+  </div>:null}
+ </div>;
+}
+
+const confirms={prepare:'Confirm preparation',cancel:'Confirm cancellation',simulate:'Confirm simulation',
+ refund:'Confirm refund',dispute:'Confirm dispute',release:'Confirm release',loss:'Confirm loss'};
+const reviews={prepare:'Review intent',simulate:'Review test checkout',cancel:'Review cancellation',
+ refund:'Review refund',dispute:'Review dispute',release:'Review release',loss:'Review loss'};
+const descriptions={
+ prepare:'Save an internal tracking record for this amount. No checkout starts and no funds move.',
+ simulate:'Record one simulated capture using the local test provider. No money will be collected.',
+ cancel:'Cancel this prepared intent. Its history stays available. No refund or other payment action occurs.',
+ refund:'Reduce the available test balance by this amount. No money will be returned.',
+ dispute:'Hold this amount in the simulation until you record a release or a loss.',
+ release:'Close the simulated dispute and return the full amount to the available test balance.',
+ loss:'Close the simulated dispute and record the full amount as lost. This cannot be released later.'
+};
+
+export function PaymentsDialog({client,access,provider,action,row,balances,recovery,recoveryRef,onClose,onRefused,onSaved}){
+ const [fields,setFields]=useState({party:null,currency:'',amount:''});
+ const [review,setReview]=useState(recovery||null),[pending,setPending]=useState(recovery||null);
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const flight=useRef(null),feedback=useRef(null),heading=useRef(null),editor=useRef(null);
+ const prepare=action==='prepare',partial=action==='refund'||action==='dispute';
+ const editing=(prepare||partial)&&!review,adjusting=row?.status==='simulated';
+ useEffect(()=>()=>flight.current?.controller.abort(),[client]);
+ useEffect(()=>{if(error)feedback.current?.focus();},[error]);
+ useEffect(()=>{if(review)heading.current?.focus();else if(fields.party||partial)editor.current?.focus();},[review]);
+ function update(name,value){setFields({...fields,[name]:value});setError('');}
+ function close(){
+  const command=flight.current?.command||pending;
+  flight.current?.controller.abort();onClose(command);
+ }
+ async function submit(e){
+  e.preventDefault();if(flight.current)return;
+  let command;
+  try{command=pending||review||paymentCommand(access,provider,action,row,fields,balances);}
+  catch(err){setError(err.message);return;}
+  if(editing){setReview(command);setError('');return;}
+  const controller=new AbortController(),{signal}=controller;
+  if(recoveryRef)recoveryRef.current={kind:'intent',command};
+  flight.current={command,controller};setBusy(true);setError('');
+  let result;
+  try{result=await createPaymentsApi(client).save(command,signal);}
+  catch(err){
+   if(signal.aborted)return;
+   if([400,401,403,404,409].includes(err?.status)){
+    if(recoveryRef?.current?.command===command)recoveryRef.current=null;
+    onRefused(err.status,action);return;
+   }
+   setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');
+  }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
+  if(result&&!signal.aborted){
+   if(recoveryRef?.current?.command===command)recoveryRef.current=null;
+   onSaved({command,result});
+  }
+ }
+ const scale=salesScale(prepare?fields.currency:row.currency),item=prepare?review?.body:row;
+ const totals=review?.balances||balances;
+ const amountMinor=adjusting?(partial?review?.body.amountMinor:totals.disputedMinor):item?.amountMinor;
+ return <FundraisingDialog title={titles[action]} idPrefix="pay-dialog" onClose={close}>
+  <form className="pay-form" aria-label={titles[action]} onSubmit={submit}>
+   {editing?<>
+    {prepare?<>
+    <p>Use an existing CRM contact. Enter only the amount and currency. Never enter card or bank details.</p>
+    <PaymentsContactPicker client={client} party={fields.party} onChange={party=>update('party',party)}
+     onRefused={onRefused} disabled={busy}/>
+    <label>Currency<select ref={editor} required aria-label="Currency" name="currency" value={fields.currency}
+     onChange={e=>update('currency',e.target.value)}>
+     <option value="">Choose a currency</option>
+     {currencies.map(code=><option value={code} key={code}>{code}</option>)}
+    </select></label>
+    </>:<div className="pay-identity">
+     <strong>{row.partyName}</strong>
+     <small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>
+     <p>Available to simulate <strong>{formatMoney({...row,amountMinor:totals.availableMinor})}</strong></p>
+     <small>Test only. No money moves and no gift or receipt changes.</small>
+    </div>}
+    <label>Amount<input ref={partial?editor:null} name="amount" type="text" autoComplete="off" inputMode="decimal" required maxLength={40}
+     aria-describedby="pay-precision" value={fields.amount} onChange={e=>update('amount',e.target.value)}/></label>
+    <small id="pay-precision">{scale===null?'Choose a currency to see the allowed precision.':scale===0?'Whole units only.':'Use up to '+scale+' decimal places.'}</small>
+   </>:<div className="pay-stack">
+    <h3 tabIndex={-1} ref={heading}>{reviews[action]}</h3>
+    <div className="pay-identity">
+     <strong>{prepare?review.partyName:row.partyName}</strong>
+     <small>CRM record ID <code>{item.partyId}</code></small>
+     {row?<small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>:null}
+    </div>
+    <strong className="pay-amount">{formatMoney({...item,amountMinor})}</strong>
+    <p>{descriptions[action]}</p>
+    {adjusting?<small>Test only. No money moves and no gift or receipt changes.</small>:null}
+   </div>}
+   {busy?<p role="status">Saving…</p>:null}
+   {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}
+   <div className="fr-actions">
+    <button type="submit" className={action==='cancel'?'prod-danger':''} disabled={busy}>{pending?'Retry save':editing?reviews[action]:confirms[action]}</button>
+    {(prepare||partial)&&review&&!pending&&!busy?<button type="button" className="prod-secondary" onClick={()=>setReview(null)}>Edit details</button>:null}
+    <button type="button" className="prod-secondary" onClick={close}>{busy||pending?'Keep for retry':'Go back'}</button>
+   </div>
+  </form>
+ </FundraisingDialog>;
+}

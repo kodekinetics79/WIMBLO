@@ -17,7 +17,142 @@ if(process.argv.includes('--check')||process.env.PRODUCT_E2E_CHECK_ONLY==='1'||p
  process.exit(0);
 }
 try{
- if(process.argv.includes('--core-task-create')){
+ if(process.argv.includes('--core-owner-setup')){
+  const {runCoreAccess}=await import('../tests/e2e/core-access-workflows.mjs');
+  console.log('CORE_OWNER_RESULT '+JSON.stringify(await runCoreAccess({root,chrome,firstOwner:true})));
+ }else if(process.argv.includes('--workspace-guide')){
+  const {runWorkspaceGuide}=await import('../tests/e2e/workspace-guide.mjs');
+  console.log('WORKSPACE_GUIDE_RESULT '+JSON.stringify(await runWorkspaceGuide({root,chrome})));
+ }else if(process.argv.includes('--intelligence-priorities')){
+  const {runIntelligencePriorities}=await import('../tests/e2e/intelligence-priorities.mjs');
+  console.log('INTELLIGENCE_PRIORITIES_RESULT '+JSON.stringify(await runIntelligencePriorities({root,chrome})));
+ }else if(process.argv.includes('--payment-sources')){
+  const {runPaymentSources}=await import('../tests/e2e/payment-sources.mjs');
+  console.log('PAYMENT_SOURCES_RESULT '+JSON.stringify(await runPaymentSources({root,chrome})));
+ }else if(process.argv.includes('--payment-settlements')){
+  const {runPaymentSettlements}=await import('../tests/e2e/payment-settlements.mjs');
+  console.log('PAYMENT_SETTLEMENTS_RESULT '+JSON.stringify(await runPaymentSettlements({root,chrome})));
+ }else if(process.argv.includes('--payment-adjustments')){
+  const {runPaymentAdjustments}=await import('../tests/e2e/payment-adjustments.mjs');
+  console.log('PAYMENT_ADJUSTMENTS_RESULT '+JSON.stringify(await runPaymentAdjustments({root,chrome})));
+ }else if(process.argv.includes('--payment-intents')){
+  const {runPaymentIntents}=await import('../tests/e2e/payment-intents.mjs');
+  console.log('PAYMENT_INTENTS_RESULT '+JSON.stringify(await runPaymentIntents({root,chrome})));
+ }else if(process.argv.includes('--service-tasks')){
+  const {runServiceTasks}=await import('../tests/e2e/service-tasks.mjs');
+  console.log('SERVICE_TASKS_RESULT '+JSON.stringify(await runServiceTasks({root,chrome})));
+ }else if(process.argv.includes('--service-deadlines')){
+  const {runServiceDeadlines}=await import('../tests/e2e/service-deadlines.mjs');
+  console.log('SERVICE_DEADLINES_RESULT '+JSON.stringify(await runServiceDeadlines({root,chrome})));
+ }else if(process.argv.includes('--service-cases')){
+  const {runServiceCases}=await import('../tests/e2e/service-cases.mjs');
+  console.log('SERVICE_CASES_RESULT '+JSON.stringify(await runServiceCases({root,chrome})));
+ }else if(process.argv.includes('--membership-dues')){
+  const {runMembershipDues}=await import('../tests/e2e/membership-dues.mjs');
+  console.log('MEMBERSHIP_DUES_RESULT '+JSON.stringify(await runMembershipDues({root,chrome})));
+ }else if(process.argv.includes('--membership-self')){
+  const {runMembershipSelf}=await import('../tests/e2e/membership-self.mjs');
+  console.log('MEMBERSHIP_SELF_RESULT '+JSON.stringify(await runMembershipSelf({root,chrome})));
+ }else if(process.argv.includes('--membership-terms')){
+  const {runMembershipTerms}=await import('../tests/e2e/membership-terms.mjs');
+  console.log('MEMBERSHIP_TERMS_RESULT '+JSON.stringify(await runMembershipTerms({root,chrome})));
+ }else if(process.argv.includes('--marketing-runs')){
+  const {runMarketingRuns}=await import('../tests/e2e/marketing-runs.mjs');
+  console.log('MARKETING_RUNS_RESULT '+JSON.stringify(await runMarketingRuns({root,chrome})));
+ }else if(process.argv.includes('--marketing-campaigns')){
+  const {runMarketingCampaigns}=await import('../tests/e2e/marketing-campaigns.mjs');
+  console.log('MARKETING_CAMPAIGNS_RESULT '+JSON.stringify(await runMarketingCampaigns({root,chrome})));
+ }else if(process.argv.includes('--marketing-definitions')){
+  const {runMarketingDefinitions}=await import('../tests/e2e/marketing-definitions.mjs');
+  console.log('MARKETING_DEFINITIONS_RESULT '+JSON.stringify(await runMarketingDefinitions({root,chrome})));
+ }else if(process.argv.includes('--marketing-consent')){
+  const {runMarketingConsent}=await import('../tests/e2e/marketing-consent.mjs');
+  console.log('MARKETING_CONSENT_RESULT '+JSON.stringify(await runMarketingConsent({root,chrome})));
+ }else if(process.argv.includes('--volunteer-reminders')){
+  const {runVolunteerReminders}=await import('../tests/e2e/volunteer-reminders.mjs');
+  console.log('VOLUNTEER_REMINDERS_RESULT '+JSON.stringify(await runVolunteerReminders({root,chrome})));
+ }else if(process.argv.includes('--volunteer-self')){
+  const {runVolunteerSelf}=await import('../tests/e2e/volunteer-self.mjs');
+  console.log('VOLUNTEER_SELF_RESULT '+JSON.stringify(await runVolunteerSelf({root,chrome})));
+ }else if(process.argv.includes('--volunteer-hours')){
+  const {runVolunteerHours}=await import('../tests/e2e/volunteer-hours.mjs');
+  console.log('VOLUNTEER_HOURS_RESULT '+JSON.stringify(await runVolunteerHours({root,chrome})));
+ }else if(process.argv.includes('--volunteer-scheduling')){
+  const {runVolunteerScheduling}=await import('../tests/e2e/volunteer-scheduling.mjs');
+  console.log('VOLUNTEER_SCHEDULING_RESULT '+JSON.stringify(await runVolunteerScheduling({root,chrome})));
+ }else if(process.argv.includes('--event-sponsorships')){
+  const {runEventSponsorships}=await import('../tests/e2e/event-sponsorships.mjs');
+  console.log('EVENT_SPONSORSHIPS_RESULT '+JSON.stringify(await runEventSponsorships({root,chrome})));
+ }else if(process.argv.includes('--event-follow-ups')){
+  const {runEventFollowUps}=await import('../tests/e2e/event-follow-ups.mjs');
+  console.log('EVENT_FOLLOW_UPS_RESULT '+JSON.stringify(await runEventFollowUps({root,chrome})));
+ }else if(process.argv.includes('--event-helpers')){
+  const {runEventHelpers}=await import('../tests/e2e/event-helpers.mjs');
+  console.log('EVENT_HELPERS_RESULT '+JSON.stringify(await runEventHelpers({root,chrome})));
+ }else if(process.argv.includes('--events-registration')){
+  const {runEventsRegistration}=await import('../tests/e2e/events-registration.mjs');
+  console.log('EVENTS_REGISTRATION_RESULT '+JSON.stringify(await runEventsRegistration({root,chrome})));
+ }else if(process.argv.includes('--grants-reminders')){
+  const {runGrantsReminders}=await import('../tests/e2e/grants-reminders.mjs');
+  console.log('GRANTS_REMINDERS_RESULT '+JSON.stringify(await runGrantsReminders({root,chrome})));
+ }else if(process.argv.includes('--grants-awards')){
+  const {runGrantsAwards}=await import('../tests/e2e/grants-awards.mjs');
+  console.log('GRANTS_AWARDS_RESULT '+JSON.stringify(await runGrantsAwards({root,chrome})));
+ }else if(process.argv.includes('--grants-evidence')){
+  const {runGrantsEvidence}=await import('../tests/e2e/grants-evidence.mjs');
+  console.log('GRANTS_EVIDENCE_RESULT '+JSON.stringify(await runGrantsEvidence({root,chrome})));
+ }else if(process.argv.includes('--fundraising-recognition')){
+  const {runFundraisingRecognition}=await import('../tests/e2e/fundraising-recognition.mjs');
+  console.log('FUNDRAISING_RECOGNITION_RESULT '+JSON.stringify(await runFundraisingRecognition({root,chrome})));
+ }else if(process.argv.includes('--fundraising-import')){
+  const {runFundraisingImport}=await import('../tests/e2e/fundraising-import.mjs');
+  console.log('FUNDRAISING_IMPORT_RESULT '+JSON.stringify(await runFundraisingImport({root,chrome})));
+ }else if(process.argv.includes('--sales-catalog')){
+  const {runSalesCatalog}=await import('../tests/e2e/sales-catalog.mjs');
+  console.log('SALES_CATALOG_RESULT '+JSON.stringify(await runSalesCatalog({root,chrome})));
+ }else if(process.argv.includes('--sales-scales')){
+  const {runSalesScales}=await import('../tests/e2e/sales-scales.mjs');
+  console.log('SALES_SCALES_RESULT '+JSON.stringify(await runSalesScales({root,chrome})));
+ }else if(process.argv.includes('--sales-targets')){
+  const {runSalesTargets}=await import('../tests/e2e/sales-targets.mjs');
+  console.log('SALES_TARGETS_RESULT '+JSON.stringify(await runSalesTargets({root,chrome})));
+ }else if(process.argv.includes('--sales-owners')){
+  const {runSalesOwners}=await import('../tests/e2e/sales-owners.mjs');
+  console.log('SALES_OWNERS_RESULT '+JSON.stringify(await runSalesOwners({root,chrome})));
+ }else if(process.argv.includes('--sales-multiple')){
+  const {runMultiplePipelines}=await import('../tests/e2e/sales-multiple.mjs');
+  console.log('SALES_MULTIPLE_RESULT '+JSON.stringify(await runMultiplePipelines({root,chrome})));
+ }else if(process.argv.includes('--sales-pipeline')){
+  const {runSalesWorkflow}=await import('../tests/e2e/sales-workflow.mjs');
+  console.log('SALES_PIPELINE_RESULT '+JSON.stringify(await runSalesWorkflow({root,chrome})));
+ }else if(process.argv.includes('--core-mapped-constituents')){
+  const {runMappedConstituents}=await import('../tests/e2e/core-constituent-workflows.mjs');
+  console.log('CORE_MAPPED_CONSTITUENTS_RESULT '+JSON.stringify(await runMappedConstituents({root,chrome})));
+ }else if(process.argv.includes('--core-constituents')){
+  const {runCoreConstituents}=await import('../tests/e2e/core-constituent-workflows.mjs');
+  console.log('CORE_CONSTITUENTS_RESULT '+JSON.stringify(await runCoreConstituents({root,chrome})));
+ }else if(process.argv.includes('--core-connection')){
+  const {runCoreConnection}=await import('../tests/e2e/core-connection-workflows.mjs');
+  console.log('CORE_CONNECTION_RESULT '+JSON.stringify(await runCoreConnection({root,chrome})));
+ }else if(process.argv.includes('--core-teams')){
+  const {runCoreTeams}=await import('../tests/e2e/core-team-workflows.mjs');
+  console.log('CORE_TEAMS_RESULT '+JSON.stringify(await runCoreTeams({root,chrome})));
+ }else if(process.argv.includes('--core-invitations')){
+  const {runCoreInvitations}=await import('../tests/e2e/core-invitation-workflows.mjs');
+  console.log('CORE_INVITE_RESULT '+JSON.stringify(await runCoreInvitations({root,chrome})));
+ }else if(process.argv.includes('--core-customization')){
+  const {runCoreCustomization}=await import('../tests/e2e/core-customization-workflows.mjs');
+  console.log('CORE_CUSTOMIZATION_RESULT '+JSON.stringify(await runCoreCustomization({root,chrome})));
+ }else if(process.argv.includes('--core-administration')){
+  const {runCoreAdministration}=await import('../tests/e2e/core-administration-workflows.mjs');
+  console.log('CORE_ADMINISTRATION_RESULT '+JSON.stringify(await runCoreAdministration({root,chrome})));
+ }else if(process.argv.includes('--core-access')){
+  const {runCoreAccess}=await import('../tests/e2e/core-access-workflows.mjs');
+  console.log('CORE_ACCESS_RESULT '+JSON.stringify(await runCoreAccess({root,chrome})));
+ }else if(process.argv.includes('--core-merge')){
+  const {runCoreMerge}=await import('../tests/e2e/core-merge-workflows.mjs');
+  console.log(`CORE_MERGE_RESULT ${JSON.stringify(await runCoreMerge({root,chrome}))}`);
+ }else if(process.argv.includes('--core-task-create')){
   const {runCoreTaskCreate}=await import('../tests/e2e/core-task-create-workflows.mjs');
   console.log(`CORE_TASK_CREATE_RESULT ${JSON.stringify(await runCoreTaskCreate({root,chrome}))}`);
  }else if(process.argv.includes('--core-import-mapping')){

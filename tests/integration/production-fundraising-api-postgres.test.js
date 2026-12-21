@@ -31,6 +31,8 @@ async function fixture(){
       await session.query("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Fundraising tenant','north-america','us-east-1','us-east-1')",[tenantId]);
       await session.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Actor','x')",[identityId,`actor-${identityId}@example.invalid`]);
       await session.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'owner','active')",[randomUUID(),tenantId,identityId]);
+    });
+    await owner.withTransaction(tenantId,async session=>{
       await session.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person','Ada Donor')",[tenantId,partyId]);
       await session.query("INSERT INTO people(tenant_id,party_id,first_name,last_name) VALUES($1,$2,'Ada','Donor')",[tenantId,partyId]);
     });

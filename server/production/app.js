@@ -1,4 +1,16 @@
+import {createCrmDirectoryService} from './crmDirectoryService.js';
+import {installCrmDirectoryRoutes} from './crmDirectoryRoutes.js';
+import {createCrmCustomizationService} from './crmCustomizationService.js';
+import {installCrmCustomizationRoutes} from './crmCustomizationRoutes.js';
+import {createCrmConnectionService} from './crmConnectionService.js';
+import {installCrmConnectionRoutes} from './crmConnectionRoutes.js';
+import {createCrmNoticeService} from './crmNoticeService.js';
+import {installCrmNoticeRoutes} from './crmNoticeRoutes.js';
+import {createCrmReportScheduleService} from './crmReportScheduleService.js';
+import {installCrmReportScheduleRoutes} from './crmReportScheduleRoutes.js';
 import {createCrmDocumentRepository} from './crmDocumentRepository.js';
+import {createCrmMergeService} from './crmMergeService.js';
+import {installCrmMergeRoutes} from './crmMergeRoutes.js';
 import {createCrmDocumentService} from './crmDocumentService.js';
 import {installCrmDocumentRoutes} from './crmDocumentRoutes.js';
 import express from 'express';
@@ -16,6 +28,11 @@ import {createCrmService} from './crmService.js';
 import {createCrmReportingService} from './crmReportingService.js';
 import {createCrmImportService} from './crmImportService.js';
 import {createJobRepository} from './jobRepository.js';
+import {installSalesQuoteDraftRoutes} from './salesQuoteDrafts.js';
+import {installRecognitionRoutes} from './fundraisingRecognitionRoutes.js';
+import {installGiftImportRoutes} from './fundraisingImport.js';
+import {installSalesTargetRoutes} from './salesTargets.js';
+import {installSalesCatalogRoutes} from './salesCatalog.js';
 import {installCrmRoutes} from './crmRoutes.js';
 import {installProductionAuthRoutes} from './authRoutes.js';
 import {installModuleRoutes} from './moduleRoutes.js';
@@ -26,8 +43,56 @@ import {createFundraisingSummary} from './fundraisingSummary.js';
 import {createFundraisingReceiptService} from './fundraisingReceipts.js';
 import {installFundraisingReceiptRoutes} from './fundraisingReceiptRoutes.js';
 import {createAnnualReceiptService} from './fundraisingAnnualReceipts.js';
+import {disabledPaymentProvider} from './providers/paymentProvider.js';
+import {createPaymentSettlementService} from './paymentSettlements.js';
+import {installPaymentSettlementRoutes} from './paymentSettlementRoutes.js';
+import {createPaymentSourceService} from './paymentSources.js';
+import {installPaymentSourceRoutes} from './paymentSourceRoutes.js';
+import {createIntelligenceService} from './intelligenceService.js';
+import {installIntelligenceRoutes} from './intelligenceRoutes.js';
+import {createPaymentService} from './paymentService.js';
+import {installPaymentRoutes} from './paymentRoutes.js';
+import {disabledMarketingProvider} from './providers/marketingProvider.js';
+import {createMemberSelfService} from './memberSelf.js';
+import {installMemberSelfRoutes} from './memberSelfRoutes.js';
+import {createMembershipDuesService} from './membershipDues.js';
+import {installMembershipDuesRoutes} from './membershipDuesRoutes.js';
+import {createServiceTaskService} from './serviceTasks.js';
+import {installServiceTaskRoutes} from './serviceTaskRoutes.js';
+import {createServiceDesk} from './serviceDesk.js';
+import {installServiceRoutes} from './serviceRoutes.js';
+import {createMembershipService} from './membershipService.js';
+import {installMembershipRoutes} from './membershipRoutes.js';
+import {createMarketingRunService} from './marketingRuns.js';
+import {installMarketingRunRoutes} from './marketingRunRoutes.js';
+import {createMarketingCampaignService} from './marketingCampaigns.js';
+import {installMarketingCampaignRoutes} from './marketingCampaignRoutes.js';
+import {createMarketingDefinitionService} from './marketingDefinitions.js';
+import {installMarketingDefinitionRoutes} from './marketingDefinitionRoutes.js';
+import {createMarketingService} from './marketingService.js';
+import {installMarketingRoutes} from './marketingRoutes.js';
+import {createVolunteerReminderService} from './volunteerReminders.js';
+import {installVolunteerReminderRoutes} from './volunteerReminderRoutes.js';
+import {createVolunteerSelfService} from './volunteerSelf.js';
+import {installVolunteerSelfRoutes} from './volunteerSelfRoutes.js';
+import {createVolunteerHoursService} from './volunteerHours.js';
+import {installVolunteerHourRoutes} from './volunteerHourRoutes.js';
+import {createVolunteerRepository} from './volunteerRepository.js';
+import {createVolunteerService} from './volunteerService.js';
+import {installVolunteerRoutes} from './volunteerRoutes.js';
+import {createEventsRepository} from './eventsRepository.js';
+import {createEventsService} from './eventsService.js';
+import {createEventSponsorshipService} from './eventSponsorships.js';
+import {installEventSponsorshipRoutes} from './eventSponsorshipRoutes.js';
+import {createEventFollowUpService} from './eventFollowUps.js';
+import {installEventFollowUpRoutes} from './eventFollowUpRoutes.js';
+import {createEventHelperService} from './eventHelpers.js';
+import {installEventHelperRoutes,ordinaryTenantSession} from './eventHelperRoutes.js';
+import {installEventsRoutes} from './eventsRoutes.js';
 import {createGrantsRepository} from './grantsRepository.js';
 import {createGrantsService,giftReaderFor} from './grantsService.js';
+import {createGrantEvidenceService} from './grantEvidence.js';
+import {installGrantEvidenceRoutes} from './grantEvidenceRoutes.js';
 import {installGrantsRoutes} from './grantsRoutes.js';
 import {createGrantsSummary} from './grantsSummary.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
@@ -50,15 +115,17 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
  };
 }
 
-function defaultServices({config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument}){
+function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,deliverInvitation,noticeReceiver}){
  const repository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
- const identityService=createIdentityService({repository,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
  const moduleService=createModuleService({tenantPool,auditService,clock:()=>new Date(nowMs(clock))});
+ const identityService=createIdentityService({repository,tenantPool,moduleService,deliverInvitation,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
  const jobRepository=createJobRepository({tenantPool,clock:()=>new Date(nowMs(clock))});
  const crmRepository=createCrmRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingRepository=createFundraisingRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
+ const volunteerRepository=createVolunteerRepository({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))});
+ const eventsRepository=createEventsRepository({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))});
  const grantsRepository=createGrantsRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  return {
@@ -73,10 +140,38 @@ function defaultServices({config,controlPool,tenantPool,clock,objectStoreForTena
   fundraisingService,
   grantsRepository,
   // Grants reads gifts only through the fundraising service (which authorizes fundraising itself); without it, links are forbidden and reconciliation is unavailable.
+  memberSelfService:createMemberSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
+  membershipDuesService:createMembershipDuesService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  serviceTaskService:createServiceTaskService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
+  serviceDesk:createServiceDesk({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  membershipService:createMembershipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  paymentSettlementService:createPaymentSettlementService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
+  paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
+  intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
+   proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
+  paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
+  marketingRunService:createMarketingRunService({tenantPool,moduleService,auditService,provider:marketingProvider,clock:()=>new Date(nowMs(clock))}),
+  marketingCampaignService:createMarketingCampaignService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  marketingDefinitionService:createMarketingDefinitionService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  marketingService:createMarketingService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  volunteerReminderService:createVolunteerReminderService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
+  volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  volunteerService:createVolunteerService({repository:volunteerRepository}),
+  eventsService:createEventsService({repository:eventsRepository}),
+  eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  eventFollowUpService:createEventFollowUpService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
+  eventHelperService:createEventHelperService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   grantsService:createGrantsService({repository:grantsRepository,moduleService,giftReader:giftReaderFor(fundraisingService),summary:createGrantsSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),clock:()=>new Date(nowMs(clock))}),
   fundraisingReceiptInstaller:(router,{guards})=>installFundraisingReceiptRoutes(router,{receiptService:createFundraisingReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),annualReceiptService:createAnnualReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),guards}),
   crmDocumentService:createCrmDocumentService({repository:createCrmDocumentRepository({tenantPool,auditService}),moduleService,objectStoreForTenant,scanDocument}),
+  crmMergeService:createCrmMergeService({tenantPool,moduleService,auditService,reviewSecret:derivedSecret(config.sessionSecret,'crm-party-merge-review'),clock:()=>new Date(nowMs(clock))}),
   crmService:createCrmService({repository:crmRepository,moduleService,memberDirectory:identityService}),
+  crmDirectoryService:createCrmDirectoryService({tenantPool,moduleService,auditService,reviewSecret:derivedSecret(config.sessionSecret,'crm-directory-review'),clock}),
+  crmCustomizationService:createCrmCustomizationService({tenantPool,moduleService,auditService,clock}),
+  crmConnectionService:createCrmConnectionService({tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver}),
+  crmNoticeService:createCrmNoticeService({tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-notice'),receiver:noticeReceiver}),
+  crmReportScheduleService:createCrmReportScheduleService({tenantPool,moduleService,clock}),
   crmReportingService:createCrmReportingService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   crmImportService:createCrmImportService({tenantPool,moduleService,reconciliationSecret:derivedSecret(config.sessionSecret,'crm-import-reconciliation'),auditService,clock:()=>new Date(nowMs(clock))})
  };
@@ -87,14 +182,15 @@ const ipKey=req=>`ip:${req.ip||'unknown'}`;
 const accountKey=req=>{const email=req.body?.email;return typeof email==='string'&&email.trim()?`account:${email.trim().toLowerCase().slice(0,320)}`:ipKey(req);};
 const challengeKey=req=>{const token=req.body?.challengeToken;return typeof token==='string'&&token?`challenge:${createHash('sha256').update(token.slice(0,4096)).digest('base64url')}`:ipKey(req);};
 const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
-const BULK_PATHS=['/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/imports','/api/crm/imports/*path'];
+const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
+const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,log=stderrSink}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,noticeReceiver=null,log=stderrSink}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
  if(!renderProxy&&(!Array.isArray(config.network?.trustedProxyCidrs)||!config.network.trustedProxyCidrs.length))throw new TypeError('Production application requires an explicit trusted proxy allowlist.');
- const app=express(),resolved=services||defaultServices({config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument});
+ const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,deliverInvitation,noticeReceiver});
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
@@ -112,13 +208,29 @@ export function createProductionApp({config,controlPool,tenantPool,clock=()=>new
   const origin=req.get('Origin');
   if(origin&&origin!==config.appOrigin){emit(req,res,'origin_refused',403,'ORIGIN_REFUSED');return res.status(403).json({error:'Origin is not allowed.',code:'ORIGIN_REFUSED'});}
   if(origin===config.appOrigin){res.setHeader('Access-Control-Allow-Origin',config.appOrigin);res.setHeader('Access-Control-Allow-Credentials','true');res.vary('Origin');}
-  if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH');res.setHeader('Access-Control-Allow-Headers','Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256');return res.status(204).end();}
+  if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH,PUT');res.setHeader('Access-Control-Allow-Headers','Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256,X-Entity-Type');return res.status(204).end();}
   next();
  });
  const bulkIpLimit=createRateLimit({clock,limit:60,rejectAtCapacity:true,keyFor:ipKey});
  const bulkIdentityLimit=createRateLimit({clock,limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession?.identityId||req.ip||'unknown'}`});
  app.post(BULK_PATHS,bulkIpLimit);
- app.use('/api/crm/imports',express.text({limit:'1mb',type:'text/csv'}));
+ app.use('/api/crm/imports',express.raw({limit:'1mb',type:'text/csv'}));
+ // Allow all 50 profile text values and both label sets in UTF-8 without raising other request limits.
+ app.put('/api/crm/parties/:partyId/profile',express.json({limit:'128kb',strict:true,type:'application/json'}));
+ // The bounded CSV also needs room for JSON escaping and the signed review.
+ app.post(GIFT_IMPORT_PATHS,express.json({limit:'132kb',strict:true,type:'application/json'}));
+ // Node 24 retains the original numeric token even if JSON parsing rounded it.
+ // All number fields on these commands are integral minor units, scales or revisions.
+ const integerCommand=express.json({limit:'64kb',strict:true,type:'application/json',reviver(key,value,context){
+  if(typeof value==='number'&&(!Number.isSafeInteger(value)||!/^(0|[1-9]\d*)$/.test(context.source))){
+   throw new SyntaxError('Expected a nonnegative integer.');
+  }
+  return value;
+ }});
+ app.use('/api/service',integerCommand);
+ app.post('/api/membership/enrollments/:enrollmentId/dues/:termVersion',integerCommand);
+ app.use('/api/payments',integerCommand);
+ app.post('/api/intelligence/policy',integerCommand);
  app.use(express.json({limit:'64kb',strict:true,type:'application/json'}));
  let readyResult=null,readyUntil=0,readyProbe=null;
  const probeReady=()=>{
@@ -131,14 +243,66 @@ export function createProductionApp({config,controlPool,tenantPool,clock=()=>new
  app.use(['/api/auth/login','/api/auth/mfa/verify'],createRateLimit({clock}));
  app.use('/api/auth/login',createRateLimit({clock,rejectAtCapacity:true,keyFor:accountKey}));
  app.use('/api/auth/mfa/verify',createRateLimit({clock,rejectAtCapacity:true,keyFor:challengeKey}));
+ for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
+  app.post(path,createRateLimit({clock,limit:30,rejectAtCapacity:true}),createRateLimit({clock,keyFor:accountKey,rejectAtCapacity:true}));
+ }
+ const invitationIssueLimit=createRateLimit({clock,limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
  const mfaConfirmationRateLimit=createRateLimit({clock,rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:`ip:${req.ip||'unknown'}`});
- const auth=installProductionAuthRoutes(app,{identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit});
+ const account=installProductionAuthRoutes(app,{identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
+ if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
+  ...account,service:resolved.volunteerReminderService,selfService:resolved.volunteerSelfService
+ });
+ if(resolved.volunteerSelfService)installVolunteerSelfRoutes(app,{...account,service:resolved.volunteerSelfService});
+ if(resolved.eventHelperService)installEventHelperRoutes(app,{...account,service:resolved.eventHelperService});
+ const auth={...account,requireTenantSession:ordinaryTenantSession(account.requireTenantSession)};
  app.post(BULK_PATHS,auth.requireTenantSession,bulkIdentityLimit);
  app.locals.moduleService=resolved.moduleService;if(resolved.auditService)installOperatorAuditRoutes(app,{auditService:resolved.auditService,requireTenantSession:auth.requireTenantSession,requireRecentAuthentication:auth.requireRecentAuthentication});installModuleRoutes(app,{moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.fundraisingService)installFundraisingRoutes(app,{fundraisingService:resolved.fundraisingService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule,receiptInstaller:resolved.fundraisingReceiptInstaller??null});
  if(resolved.grantsService)installGrantsRoutes(app,{grantsService:resolved.grantsService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule});
  if(resolved.crmDocumentService)installCrmDocumentRoutes(app,{documentService:resolved.crmDocumentService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
- if(resolved.crmService)installCrmRoutes(app,{crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(resolved.crmMergeService)installCrmMergeRoutes(app,{mergeService:resolved.crmMergeService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(resolved.crmCustomizationService)installCrmCustomizationRoutes(app,{customizationService:resolved.crmCustomizationService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};
+ if(resolved.eventSponsorshipService)installEventSponsorshipRoutes(app,{...connectionGuards,service:resolved.eventSponsorshipService});
+ if(resolved.eventFollowUpService)installEventFollowUpRoutes(app,{...connectionGuards,service:resolved.eventFollowUpService});
+ if(resolved.membershipDuesService)installMembershipDuesRoutes(app,{...connectionGuards,service:resolved.membershipDuesService,requireModule});
+ if(resolved.serviceTaskService)installServiceTaskRoutes(app,{...connectionGuards,service:resolved.serviceTaskService,requireModule});
+ if(resolved.serviceDesk)installServiceRoutes(app,{...connectionGuards,service:resolved.serviceDesk,requireModule});
+ if(resolved.membershipService)installMembershipRoutes(app,{...connectionGuards,service:resolved.membershipService,requireModule});
+ if(resolved.paymentSettlementService)installPaymentSettlementRoutes(app,{...connectionGuards,service:resolved.paymentSettlementService,requireModule});
+ if(resolved.paymentSourceService)installPaymentSourceRoutes(app,{...connectionGuards,service:resolved.paymentSourceService,requireModule});
+ if(resolved.intelligenceService)installIntelligenceRoutes(app,{...connectionGuards,service:resolved.intelligenceService,requireModule});
+ if(resolved.paymentService)installPaymentRoutes(app,{...connectionGuards,service:resolved.paymentService,requireModule});
+ if(resolved.marketingRunService)installMarketingRunRoutes(app,{...connectionGuards,service:resolved.marketingRunService,requireModule});
+ if(resolved.marketingCampaignService)installMarketingCampaignRoutes(app,{...connectionGuards,service:resolved.marketingCampaignService,requireModule});
+ if(resolved.marketingDefinitionService)installMarketingDefinitionRoutes(app,{...connectionGuards,service:resolved.marketingDefinitionService,requireModule});
+ if(resolved.marketingService)installMarketingRoutes(app,{...connectionGuards,service:resolved.marketingService,requireModule});
+ if(resolved.volunteerHoursService)installVolunteerHourRoutes(app,{...connectionGuards,service:resolved.volunteerHoursService});
+ if(resolved.volunteerService)installVolunteerRoutes(app,{...connectionGuards,service:resolved.volunteerService,requireModule});
+ if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,requireModule});
+ if(tenantPool&&resolved.grantsService&&resolved.auditService&&resolved.moduleService){
+  const currentTime=()=>new Date(nowMs(clock));
+  const service=createGrantEvidenceService({tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,objectStoreForTenant,scanDocument,clock:currentTime});
+  installGrantEvidenceRoutes(app,{...connectionGuards,service,clock:currentTime});
+ }
+ if(tenantPool&&resolved.fundraisingService&&resolved.moduleService&&resolved.auditService){
+  installRecognitionRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,clock:()=>new Date(nowMs(clock))});
+  installGiftImportRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,
+   reviewSecret:derivedSecret(config.sessionSecret,'gift-import-review'),clock:()=>new Date(nowMs(clock))});
+ }
+ if(tenantPool&&resolved.crmService&&resolved.moduleService&&resolved.auditService){
+  const salesOptions={...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,clock};
+  installSalesCatalogRoutes(app,salesOptions);
+  installSalesTargetRoutes(app,salesOptions);
+  installSalesQuoteDraftRoutes(app,salesOptions);
+ }
+ if(resolved.crmConnectionService)installCrmConnectionRoutes(app,{...connectionGuards,connectionService:resolved.crmConnectionService,
+  machineRateLimit:createRateLimit({clock,limit:120,rejectAtCapacity:true,keyFor:ipKey})});
+ if(resolved.crmNoticeService)installCrmNoticeRoutes(app,{...connectionGuards,noticeService:resolved.crmNoticeService});
+ if(resolved.crmReportScheduleService)installCrmReportScheduleRoutes(app,{scheduleService:resolved.crmReportScheduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(resolved.crmService)installCrmRoutes(app,{tenantPool,auditCursorSecret:config.sessionSecret?derivedSecret(config.sessionSecret,'crm-audit-cursor'):null,crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(typeof config.root==='string')app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));
  app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;

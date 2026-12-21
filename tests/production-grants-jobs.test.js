@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,PersistenceError} from '../server/persistence/contract.js';
+import {WORKER_TASK_GUARD,createCrmRepository} from '../server/production/crmRepository.js';
 import {createGrantsJobHandlers,MILESTONE_REMINDER_KIND} from '../server/production/grantsJobs.js';
 import {createProductionJobHandlers,loadGrantsRepository,runWorker} from '../server/production/worker.js';
 
@@ -37,7 +38,8 @@ test('an open milestone becomes a task whose id is the job id, owned by the mile
  const result=await run(f);
  assert.deepEqual(result,{outcome:'delivered',replayed:false,taskId:jobId,milestoneId,subjectId:funderId});
  assert.equal(f.created.length,1);
- const {title,...rest}=f.created[0];
+ const {title,[WORKER_TASK_GUARD]:guard,...rest}=f.created[0];
+ assert.equal(typeof guard,'function');
  assert.deepEqual(rest,{tenantId,taskId:jobId,subjectId:funderId,ownerIdentityId:owner,actorIdentityId:owner});
  assert.equal(title,'Grant milestone due 2026-09-30: Final report (Community fund)');
  assert.ok(!('dueAt' in f.created[0])||f.created[0].dueAt==null,'a date-only value must not become an instant');
@@ -50,7 +52,7 @@ test('the task title never exceeds 300 characters, even with long names, and kee
 });
 
 test('an admin-only milestone produces a generic title that names neither the milestone nor the grant',async()=>{
- const f=fixture({milestone:milestoneRow({adminOnly:true,name:'Confidential audit',grantName:'Secret grant'})});
+ const f=fixture({milestone:milestoneRow({adminOnly:true,ownerRole:'admin',name:'Confidential audit',grantName:'Secret grant'})});
  await run(f);
  assert.equal(f.created[0].title,'Grant milestone due 2026-09-30');
  assert.doesNotMatch(f.created[0].title,/Confidential|Secret/);
@@ -76,6 +78,8 @@ test('authorization comes first: a suspended or disabled grants or core pack sup
 
 test('each stale or ineligible milestone is suppressed with its own reason and never writes',async()=>{
  const cases=[
+  ['invalid_payload',milestoneRow({grantId:randomUUID()})],['owner_ineligible',milestoneRow({adminOnly:true})],
+  ['reminder_disabled',milestoneRow({reminderDaysBefore:null})],['not_open',milestoneRow({grantStage:'closed'})],
   ['missing_milestone',null],['stale_version',milestoneRow({version:3})],['stale_version',milestoneRow({version:1})],['not_open',milestoneRow({status:'completed'})],
   ['owner_ineligible',milestoneRow({ownerRole:null})],['owner_ineligible',milestoneRow({ownerRole:'viewer'})],['owner_ineligible',milestoneRow({ownerRole:'helper'})]
  ];
@@ -211,5 +215,64 @@ test('unclassified isolation and database audit permission failures propagate fo
  for(const detail of [{},{pgCode:'42501'},{reason:'audit_context'}]){
   const failure=new PersistenceError(PERSISTENCE_CODES.ISOLATION,'audit unavailable',detail);
   await assert.rejects(()=>run(fixture({createTask:async()=>{throw failure;}})),error=>error===failure);
+ }
+});
+
+
+test('reminders recheck the locked source on the CRM insert session before any task or audit write',async()=>{
+ for(const [reason,change] of [
+  ['stale_version',{version:3}],['owner_ineligible',{ownerRole:'viewer'}],['stale_version',{ownerIdentityId:randomUUID()}],
+  ['owner_ineligible',{adminOnly:true}],['not_open',{status:'completed'}],['reminder_disabled',{reminderDaysBefore:null}],
+  ['stale_version',{version:3,grantName:'Changed'}],['module_suspended',{moduleSuspended:true}]
+ ]){
+  const session={async query(){assert.fail('No CRM write or audit before checking the locked source');}};
+  const crmRepository=createCrmRepository({tenantPool:{withTransaction:async(id,fn)=>fn(session),withTenantSession:async()=>{throw missing();}}});
+  const grantsRepository={async getMilestoneForJob(tenant,id,options){
+   if(!options)return milestoneRow();
+   assert.equal(options.session,session);assert.equal(options.ownerIdentityId,owner);assert.equal(options.grantId,grantId);
+   return milestoneRow(change);
+  }};
+  const handlers=createGrantsJobHandlers({grantsRepository,crmRepository,moduleService:{authorize:async()=>({allowed:true})}});
+  assert.deepEqual(await handlers[KIND](job()),{outcome:'suppressed',reason,milestoneId});
+ }
+});
+
+test('a grant edit without a replacement milestone job retries instead of completing a stale delivery',async()=>{
+ for(const change of [{grantName:'Changed'},{funderPartyId:randomUUID()}]){
+  const session={async query(){assert.fail('The stale task must not reach CRM');}};
+  const crmRepository=createCrmRepository({tenantPool:{withTransaction:async(id,fn)=>fn(session),withTenantSession:async()=>{throw missing();}}});
+  const grantsRepository={getMilestoneForJob:async(tenant,id,options)=>milestoneRow(options?change:{})};
+  const handlers=createGrantsJobHandlers({grantsRepository,crmRepository,moduleService:{authorize:async()=>({allowed:true})}});
+  await assert.rejects(handlers[KIND](job()),error=>error.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.reason==='grant_changed');
+ }
+});
+
+test('the task creation event identifies the exact reminder and never includes private milestone names',async()=>{
+ let task,event,lookup;
+ const session={async query(sql,args){
+  if(sql.includes('/*task:get*/')){
+   lookup=args[2];
+   return {rows:task?[{...task,creation_matches:event[1]===lookup}]:[]};
+  }
+  if(sql.includes('/*subject:get*/'))return {rows:[{subject_id:funderId}]};
+  if(sql.includes('/*membership:active*/'))return {rows:[{active:true}]};
+  if(sql.includes('/*task:insert*/')){
+   task={tenant_id:args[0],task_id:args[1],subject_id:args[2],title:args[3],owner_identity_id:args[5],version:1};
+   return {rows:[task]};
+  }
+  if(sql.includes('/*task-event:insert*/')){event=args;return {rows:[]};}
+  assert.fail(sql);
+ }};
+ const pool={withTransaction:async(id,fn)=>fn(session),withTenantSession:async(id,fn)=>fn(session)};
+ const crmRepository=createCrmRepository({tenantPool:pool});
+ const grantsRepository={getMilestoneForJob:async()=>milestoneRow({adminOnly:true,ownerRole:'owner'})};
+ const handlers=createGrantsJobHandlers({grantsRepository,crmRepository,moduleService:{authorize:async()=>({allowed:true})}});
+ assert.equal((await handlers[KIND](job())).replayed,false);
+ assert.equal(task.title,'Grant milestone due 2026-09-30');
+ assert.deepEqual(JSON.parse(event[6]),{status:'open'});
+ assert.equal(event[1],lookup);
+ assert.equal((await handlers[KIND](job())).replayed,true);
+ for(const payload of [{milestoneVersion:3},{grantId:randomUUID()},{milestoneId:randomUUID()}]){
+  assert.equal((await handlers[KIND](job(payload))).reason,'task_identity_conflict');
  }
 });

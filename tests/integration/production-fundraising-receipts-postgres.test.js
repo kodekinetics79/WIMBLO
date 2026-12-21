@@ -66,20 +66,13 @@ async function disposableDatabase(){
 
 // Gift and allocations commit together because the allocation-sum constraint trigger is deferred to commit.
 async function seedGift(tenant,{partyId,designationId,actor,giftId=randomUUID(),amountCents=10000}){
-  await fixture.owner.withAdminSession(async session=>{
-    await session.query('BEGIN');
-    try{
+  await fixture.owner.withTransaction(tenant,async session=>{
       await session.query(
         `INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id,idempotency_key,request_sha256)
          VALUES($1,$2,$3,$4,$5,'USD','cash','check',$6,$7,$8)`,
         [tenant,giftId,partyId,GIFT_DATE,amountCents,actor,`receipt-it-${giftId}`,'0'.repeat(64)]
       );
       await session.query('INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) VALUES($1,$2,$3,$4,\'USD\')',[tenant,giftId,designationId,amountCents]);
-      await session.query('COMMIT');
-    }catch(error){
-      await session.query('ROLLBACK');
-      throw error;
-    }
   });
   return giftId;
 }
@@ -96,13 +89,15 @@ before(async()=>{
     await session.query("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region,status) VALUES($1,'Receipts A','north-america','us-east-1','us-east-1','active'),($2,'Receipts B','north-america','us-east-1','us-east-1','active')",[tenantA,tenantB]);
     await session.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,'receipts-a@example.invalid','A','x'),($2,'receipts-b@example.invalid','B','x')",[actorA,actorB]);
     await session.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'owner','active'),($4,$5,$6,'owner','active')",[randomUUID(),tenantA,actorA,randomUUID(),tenantB,actorB]);
+  });
     for(const [tenant,party,designation] of [[tenantA,partyA,designationA],[tenantB,partyB,designationB]]){
+      await fixture.owner.withTransaction(tenant,async session=>{
       await session.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person','Ada Lovelace')",[tenant,party]);
       await session.query("INSERT INTO people(tenant_id,party_id,first_name,last_name) VALUES($1,$2,'Ada','Lovelace')",[tenant,party]);
       await session.query("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[tenant]);
       await session.query("INSERT INTO fundraising_designations(tenant_id,designation_id,name,department,account_code) VALUES($1,$2,'General fund','Development','4000')",[tenant,designation]);
+      });
     }
-  });
   tenantPool=fixture.makeTenantPool();
   service=createFundraisingReceiptService({tenantPool,moduleService:{authorize:async()=>({allowed:true})}});
   for(const [tenant,actor] of [[tenantA,actorA],[tenantB,actorB]]){
@@ -161,7 +156,7 @@ test('the partial unique index refuses a second issued receipt for a gift even w
   const first=await prepareFor(tenantA,actorA,giftId),second=await prepareFor(tenantA,actorA,giftId);
   await issueFor(tenantA,actorA,first);
   await assert.rejects(
-    ()=>fixture.owner.withAdminSession(session=>session.query(
+    ()=>fixture.owner.withTransaction(tenantA,session=>session.query(
       "UPDATE fundraising_receipts SET status='issued',receipt_number='R-99999999',issue_date=$3::date,issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$4 WHERE tenant_id=$1 AND receipt_id=$2",
       [tenantA,second.receiptId,ISSUE_DATE,actorA]
     )),

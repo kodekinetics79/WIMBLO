@@ -1,0 +1,9 @@
+.fr-recognition{margin-block:1rem;min-width:0;overflow-wrap:anywhere}
+.fr-recognition section{margin-top:.75rem;border-block:1px solid var(--line);padding-block:.5rem 1.25rem}
+.fr-recognition h3,.fr-recognition h4{margin:.75rem 0}
+.fr-recognition ol{padding-left:1.5rem}
+.fr-recognition ol li{border-top:1px solid var(--line);padding:.75rem 0}
+.fr-recognition ol li>div{margin-bottom:.4rem}
+.fr-recognition form,.fr-recognition .fr-donor-picker{max-width:34rem;grid-template-columns:minmax(0,1fr);margin-block:.8rem}
+.fr-recognition button,.fr-recognition input,.fr-recognition textarea,.fr-recognition select,.fr-recognition .fr-donor-chosen p{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.fr-recognition [role=alert],.fr-recognition [role=status]{margin-block:.75rem}

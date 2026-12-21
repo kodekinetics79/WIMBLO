@@ -1,0 +1,455 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {createPaymentsApi,paymentCommand,actionsFor,verifySaved,accessFor} from '../src/production/PaymentsApi.js';
+
+function component(react=React,source='PaymentsWorkspace'){
+ const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
+ const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
+ const module={exports:{}};
+ new Function('require','module','exports',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports);
+ return module.exports;
+}
+const access={role:'owner',admin:true,writable:true};
+
+const tick=()=>new Promise(done=>setImmediate(done));
+const fail=status=>{throw Object.assign(new Error('private diagnostic'),{status});};
+
+function find(node,predicate){
+ if(!React.isValidElement(node))return;
+ if(predicate(node))return node;
+ for(const child of React.Children.toArray(node.props.children)){const hit=find(child,predicate);if(hit)return hit;}
+}
+function setup(name,reply,props={},source){
+ const state=[],calls=[],effects=[];
+ let i=0;
+ const Component=component({...React,
+  useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+  useRef(v){return state[i++]??={current:v};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}},source)[name];
+ const client={request:async(path,options)=>{calls.push({path,...options});return reply(path,options,calls.length);}};
+ const tree=()=>{i=0;effects.length=0;return Component({client,access,...props});};
+ const click=label=>{
+  const el=find(tree(),n=>n.type==='button'&&(n.props.children===label||n.props['aria-label']===label));
+  assert.ok(el,label);assert.ok(!el.props.disabled);return el.props.onClick();
+ };
+ const mount=async()=>{tree();const cleanup=effects[0]();await tick();return cleanup;};
+ return {calls,tree,click,mount,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
+}
+
+
+
+const party={partyId:randomUUID(),partyType:'person',displayName:'王',version:2,status:'active'};
+const fields={party,currency:'KWD',amount:'12.346'};
+const money={amountMinor:12346,currency:'KWD',currencyScale:3};
+const intentId=randomUUID(),at='2026-12-04T11:00:00.000Z';
+const prepared={intentId,...money,partyId:party.partyId,partyName:party.displayName,partyActive:true,partyVersionCurrent:true,version:1,status:'prepared',createdAt:at,updatedAt:at};
+const cancelled={...prepared,status:'cancelled',version:2};
+const simulated={...prepared,status:'simulated',version:2};
+const capture={eventId:randomUUID(),type:'capture',...money,at};
+const base='/payments/intents',path=base+'/'+intentId;
+const list=(...intents)=>({provider:'test',intents,page:1,hasMore:false});
+function balances(refundedMinor=0,disputedMinor=0,lostMinor=0,capturedMinor=money.amountMinor){
+ return {capturedMinor,refundedMinor,disputedMinor,lostMinor,availableMinor:capturedMinor-refundedMinor-disputedMinor-lostMinor};
+}
+const detail=(intent=prepared,provider='test')=>({provider,intent,settlement:null,page:1,hasMore:false,
+ balances:balances(0,0,0,intent.status==='simulated'?intent.amountMinor:0),events:intent.status==='simulated'?[capture]:[]});
+const receipt=(body,status,patch={})=>({intentId,requestId:body.requestId,version:(body.expectedVersion||0)+1,status,replayed:false,...patch});
+const session=(reply,props={})=>setup('PaymentsSession',reply,props);
+function dialog(h,reply){
+ const {client,...props}=find(h.tree(),n=>n.type.name==='PaymentsDialog').props;
+ return setup('PaymentsDialog',reply,props,'PaymentsDialog');
+}
+const input=(h,name,value)=>find(h.tree(),n=>n.props.name===name).props.onChange({target:{value}});
+test('staff, viewer, helper and demo sessions cannot open Payments; suspension disables all writes',async()=>{
+ for(const role of ['staff','helper','viewer']){
+  assert.equal(accessFor({...access,role}).read,false);
+  const html=renderToStaticMarkup(React.createElement(component().default,{client:{},access:{...access,role}}));
+  assert.doesNotMatch(html,/New intent|Open intent/);
+ }
+ assert.doesNotMatch(renderToStaticMarkup(React.createElement(component().default,{client:{synthetic:true},access})),/New intent/);
+ const h=session((p,o,n)=>n===1?list(prepared):detail(),{access:{...access,writable:false}});
+ await h.mount();assert.doesNotMatch(h.html(),/New intent/);await h.click('Open intent');assert.doesNotMatch(h.html(),/Simulate checkout|Cancel intent/);
+});
+test('preparation contains only a reviewed active party, integer minor units and explicit scale',()=>{
+ for(const [currency,amount,amountMinor,currencyScale] of [['KWD','12.346',12346,3],['JPY','1500',1500,0],
+  ['USD','0.05',5,2],['USD','90071992547409.91',Number.MAX_SAFE_INTEGER,2]]){
+  const cmd=paymentCommand(access,'disabled','prepare',null,{party,currency,amount,reason:'never submit',secret:'private'});
+  assert.equal(cmd.path,base);
+  assert.deepEqual(cmd.body,{requestId:cmd.body.requestId,partyId:party.partyId,partyVersion:2,amountMinor,currency,currencyScale});
+ }
+ for(const [currency,amount] of [['','10'],['JPY','1.0'],['KWD','0'],['KWD','0.0001'],['USD','123,45'],['USD','90071992547409.92'],['ZZZ','1']])
+  assert.throws(()=>paymentCommand(access,'test','prepare',null,{party,currency,amount}));
+ for(const patch of [{person:{isDeceased:true}},{status:'inactive'},{importRetiredAt:at},{version:0}])
+  assert.throws(()=>paymentCommand(access,'test','prepare',null,{...fields,party:{...party,...patch}}));
+});
+test('test provider permits one explicit simulation only, while inactive party or disabled mode still allows cancellation',()=>{
+ assert.deepEqual(actionsFor(access,'test',prepared).sort(),['cancel','simulate']);
+ assert.deepEqual(actionsFor(access,'disabled',prepared),['cancel']);
+ for(const status of [cancelled,simulated])assert.deepEqual(actionsFor(access,'test',status),[]);
+ const inactive={...prepared,partyActive:false};
+ assert.deepEqual(actionsFor(access,'test',inactive),['cancel']);
+ for(const [provider,item] of [['disabled',prepared],['test',inactive],['test',simulated],['unknown',prepared]])assert.throws(()=>paymentCommand(access,provider,'simulate',item));
+ for(const action of ['simulate','cancel']){
+  const cmd=paymentCommand(access,'test',action,prepared,fields);
+  assert.equal(cmd.path,path+'/'+action);assert.deepEqual(cmd.body,{requestId:cmd.body.requestId,expectedVersion:1});
+ }
+});
+test('the contact picker supports one character names, exact IDs and organizations and never selects a retired party',async()=>{
+ const org={...party,partyType:'organization',partyId:randomUUID()};
+ let url;const api=createPaymentsApi({request:async p=>{url=p;return {parties:[party,org,{...party,status:'inactive'},
+  {...party,person:{isDeceased:true}},{...party,importRetiredAt:at}]};}});
+ const result=await api.search('王',0);assert.ok(url.includes(encodeURIComponent('王')));
+ assert.deepEqual(result.rows.map(item=>item.partyId),[party.partyId,org.partyId]);
+});
+test('foreign, inconsistent, duplicate or malformed simulated proof cannot render a successful action',async()=>{
+ for(const value of [detail({...prepared,intentId:randomUUID()}),detail({...prepared,amountMinor:0}),detail({...prepared,status:'paid'}),
+  detail({...simulated,currencyScale:2}),detail(prepared,'live'),{...detail(),events:[capture]},{...detail(simulated),events:[]},
+  {...detail(simulated),events:[capture,capture]},...['refund','other'].map(type=>({...detail(simulated),events:[{...capture,type}]})),
+  {...detail(simulated),events:[{...capture,amountMinor:1}]}]){
+  await assert.rejects(createPaymentsApi({request:async()=>value}).detail(intentId));
+ }
+ const command=paymentCommand(access,'test','simulate',prepared);
+ for(const patch of [{intentId:randomUUID()},{requestId:randomUUID()},{version:3},{status:'cancelled'},{replayed:1}]){
+  await assert.rejects(createPaymentsApi({request:async()=>receipt(command.body,'simulated',patch)}).save(command));
+ }
+});
+test('preparing requires a distinct review step with the exact party and amount, never accepts account details',async()=>{
+ const h=session((p,o,n)=>n===1?list():detail());await h.mount();h.click('New intent');
+ const f=dialog(h,(p,{body})=>receipt(body,'prepared'));
+ find(f.tree(),n=>n.type.name==='PaymentsContactPicker').props.onChange(party);
+ input(f,'currency','KWD');input(f,'amount','12.346');await f.submit();
+ assert.equal(f.calls.length,0);assert.match(f.html(),/Confirm preparation/);assert.match(f.html(),/KWD 12.346/);
+ assert.ok(f.html().includes(party.partyId));assert.ok(!find(f.tree(),n=>n.type==='input'));
+ await f.submit();await tick();assert.equal(f.calls.length,1);assert.match(h.html(),/Prepared/);assert.match(h.html(),/No money collected\./);
+});
+test('disabled provider still shows exact historical test evidence with no new simulation control',async()=>{
+ const h=session((p,o,n)=>n===1?{...list(simulated),provider:'disabled'}:detail(simulated,'disabled'));
+ await h.mount();assert.match(h.html(),/Provider disabled/);await h.click('Open intent');const html=h.html();
+ assert.match(html,/Simulated capture/);assert.ok(html.includes(capture.eventId));assert.match(html,/No money collected\./);
+ assert.doesNotMatch(html,/Simulate checkout|Cancel intent|>Paid</);
+});
+test('simulation retry retains only the exact original command after a lost reply and blocks parent navigation',async()=>{
+ const h=session((p,o,n)=>n===1?list(prepared):n===2?detail():detail(simulated));
+ await h.mount();await h.click('Open intent');h.click('Simulate checkout');
+ const f=dialog(h,()=>fail(503));await f.submit();assert.match(f.html(),/Save unconfirmed/);f.click('Keep for retry');
+ assert.doesNotMatch(h.html(),/Back to intents|Refresh intent|Cancel intent|New intent/);
+ h.click('Resume save');const retry=dialog(h,(p,{body})=>receipt(body,'simulated',{replayed:true}));
+ await retry.submit();await tick();assert.equal(retry.calls[0].body,f.calls[0].body);
+ assert.match(h.html(),/Simulated capture/);assert.doesNotMatch(h.html(),/Simulate checkout/);
+});
+test('stale simulation and access denial discard stale names, never echo diagnostics and require fresh review',async()=>{
+ for(const status of [403,404,409]){
+  const h=session((p,o,n)=>n===1?list(prepared):n===2?detail():detail({...prepared,partyActive:false}));
+  await h.mount();await h.click('Open intent');h.click('Simulate checkout');const f=dialog(h,()=>fail(status));await f.submit();
+  assert.match(h.html(),status===403?/Sign out and sign in again/:/role="alert"/);
+  assert.doesNotMatch(h.html(),/KWD 12.346|private diagnostic|Simulate checkout/);
+  await h.click('Reload');assert.match(h.html(),/Cancel intent/);assert.doesNotMatch(h.html(),/Simulate checkout/);
+ }
+});
+test('accepted cancellation verifies the exact result without replaying a successful mutation',async()=>{
+ const h=session((p,o,n)=>n===1?list(prepared):n===2?detail():n===3?fail(503):detail(cancelled));
+ await h.mount();await h.click('Open intent');h.click('Cancel intent');const f=dialog(h,(p,{body})=>receipt(body,'cancelled'));await f.submit();await tick();
+ assert.match(h.html(),/accepted/i);await h.click('Reload');assert.match(h.html(),/Cancelled/);
+ assert.equal(f.calls.length,1);assert.ok(h.calls.every(c=>!c.method));
+ const cmd=paymentCommand(access,'test','prepare',null,fields);
+ assert.match(verifySaved(detail(cancelled),{command:cmd,result:receipt(cmd.body,'prepared')}),/newer/i);
+ assert.throws(()=>verifySaved(detail({...prepared,amountMinor:1}),{command:cmd,result:receipt(cmd.body,'prepared')}));
+});
+test('paged contact searches preserve literal punctuation, discard late reads and return to the same page',async()=>{
+ let finish;
+ const rows=Array.from({length:25},()=>({...prepared,intentId:randomUUID()}));
+ const h=session((p,o,n)=>n===1?list():n===2?new Promise(done=>{finish=done;}):n===3?{...list(...rows),hasMore:true}:
+  n===5?detail():{...list(prepared),page:2});
+ await h.mount();input(h,'q','Old');const old=h.submit();input(h,'q','A + B%_');await h.submit();finish(list());await old;
+ assert.ok(h.calls[1].signal.aborted);await h.click('Next intents');await h.click('Open intent');await h.click('Back to intents');
+ assert.equal(h.calls.at(-1).path,base+'?q=A+%2B+B%25_&page=2');assert.match(h.html(),/Open intent/);
+});
+
+test('editing a prepared review requires a new confirmation at the revised precision',async()=>{
+ const updated={...prepared,currency:'JPY',currencyScale:0,amountMinor:27};
+ const h=session((p,o,n)=>n===1?list():detail(updated));await h.mount();h.click('New intent');
+ const f=dialog(h,(p,{body})=>receipt(body,'prepared'));find(f.tree(),n=>n.type.name==='PaymentsContactPicker').props.onChange(party);
+ input(f,'currency','KWD');input(f,'amount','12.346');await f.submit();f.click('Edit details');
+ input(f,'currency','JPY');await f.submit();assert.match(f.html(),/whole units/);assert.equal(f.calls.length,0);
+ input(f,'amount','27');await f.submit();assert.match(f.html(),/JPY 27/);assert.equal(f.calls.length,0);
+ await f.submit();await tick();assert.equal(f.calls[0].body.amountMinor,27);assert.equal(f.calls[0].body.currencyScale,0);
+ assert.match(h.html(),/JPY 27/);
+});
+test('closing during initial preparation keeps the exact reviewed intent and ignores a late reply',async()=>{
+ const h=session((path,opts,n)=>n===1?list():detail());await h.mount();h.click('New intent');
+ let finish;
+ const f=dialog(h,()=>new Promise(done=>{finish=done;}));
+ find(f.tree(),n=>n.type.name==='PaymentsContactPicker').props.onChange(party);
+ input(f,'currency','KWD');input(f,'amount','12.346');await f.submit();const flight=f.submit();
+ f.click('Keep for retry');assert.ok(f.calls[0].signal.aborted);finish(receipt(f.calls[0].body,'prepared'));await flight;
+ assert.match(h.html(),/Resume save/);assert.equal(h.calls.length,1);h.click('Resume save');
+ const retry=dialog(h,(p,{body})=>receipt(body,'prepared',{replayed:true}));
+ assert.ok(retry.html().includes(party.partyId));assert.match(retry.html(),/KWD 12.346/);
+ await retry.submit();await tick();assert.equal(retry.calls[0].body,f.calls[0].body);assert.match(h.html(),/Intent prepared/);
+});
+test('client only exposes whitelisted intent and event fields',async()=>{
+ const extra={annotation:'do not display',providerData:{internal:true}};
+ const raw={...detail(simulated),...extra,intent:{...simulated,...extra},events:[{...capture,...extra}]};
+ const api=createPaymentsApi({request:async()=>raw});
+ assert.deepEqual(await api.detail(intentId),detail(simulated));
+});
+test('administrators must inspect a current detail before simulation, a disabled configuration still supports cancellation',async()=>{
+ const h=session((path,o,n)=>n===1?list(prepared):detail(prepared,'disabled'));await h.mount();
+ assert.doesNotMatch(h.html(),/Simulate checkout/);await h.click('Open intent');
+ assert.match(h.html(),/Provider disabled/);assert.match(h.html(),/Cancel intent/);assert.doesNotMatch(h.html(),/Simulate checkout/);
+});
+
+test('delayed first directory cannot be interrupted by typing and clearing a search before provider readiness',async()=>{
+ for(const provider of ['disabled','test']){
+  let release;
+  const first=new Promise(done=>{release=done;});
+  const h=session(()=>first);await h.mount();
+  const search=()=>find(h.tree(),n=>n.props.name==='q');
+  const button=label=>find(h.tree(),n=>n.type==='button'&&n.props.children===label);
+  const blocked=search().props.disabled&&button('Search').props.disabled&&button('Clear search').props.disabled;
+  const type=value=>{if(!search().props.disabled)input(h,'q',value);};
+  type('A');type('');
+  release({...list(),provider});await tick();
+  assert.equal(button('New intent').props.disabled,false,'empty initial list must unlock preparation after provider check');
+  assert.ok(blocked);assert.ok(!h.calls[0].signal.aborted);assert.ok(!search().props.disabled);
+  assert.equal(h.calls.length,1);assert.match(h.html(),provider==='disabled'?/Provider disabled/:/Test only/);
+ }
+});
+test('a failed initial provider check offers retry without enabling preparation or search until verified',async()=>{
+ const h=session((p,o,n)=>n===1?fail(503):list());
+ await h.mount();assert.doesNotMatch(h.html(),/New intent|Contact name/);await h.click('Reload');
+ assert.ok(!find(h.tree(),n=>n.props.name==='q').props.disabled);
+ assert.ok(!find(h.tree(),n=>n.type==='button'&&n.props.children==='New intent').props.disabled);
+});
+
+test('changed active contact version suppresses simulation on refresh and explains how to prepare again',async()=>{
+ const changed={...prepared,partyVersionCurrent:false};
+ const h=session((p,o,n)=>n===1?list(prepared):n===2?detail():detail(changed));
+ await h.mount();await h.click('Open intent');assert.match(h.html(),/Simulate checkout/);
+ await h.click('Refresh intent');
+ assert.doesNotMatch(h.html(),/Simulate checkout|unavailable for checkout simulation|can record one local simulation/);
+ assert.match(h.html(),/This CRM contact changed\. Cancel this intent and prepare a new one\./);
+ assert.match(h.html(),/Cancel intent/);
+ assert.throws(()=>paymentCommand(access,'test','simulate',changed));
+ assert.equal(paymentCommand(access,'test','cancel',changed).action,'cancel');
+});
+test('current contact version flag is required on intent reads and independent of active status',async()=>{
+ for(const partyVersionCurrent of [undefined,'true',0]){
+  const row={...prepared,partyVersionCurrent};
+  await assert.rejects(createPaymentsApi({request:async()=>list(row)}).list('',1));
+  await assert.rejects(createPaymentsApi({request:async()=>detail(row)}).detail(intentId));
+ }
+ const h=session((p,o,n)=>n===1?list(prepared):detail({...prepared,partyActive:false}));
+ await h.mount();await h.click('Open intent');
+ assert.match(h.html(),/unavailable for checkout simulation/);
+ assert.doesNotMatch(h.html(),/Simulate checkout|This CRM contact changed|can record one local simulation/);
+});
+
+const adjustment=(type,amountMinor)=>({...capture,eventId:randomUUID(),type,amountMinor});
+function snapshot(changes,totals,page=1){
+ const events=[capture,...changes].reverse();
+ return {...detail({...simulated,version:events.length+1}),balances:totals,page,
+  events:events.slice(25*(page-1),25*page),hasMore:events.length>25*page};
+}
+const hold=adjustment('dispute',3000),part=adjustment('refund',2000);
+test('simulated balances govern corrective actions independently of contact activity',async()=>{
+ const inactive={...simulated,partyActive:false,partyVersionCurrent:false,version:3};
+ const actions=(totals,provider='test',user=access)=>actionsFor(user,provider,inactive,totals);
+ assert.deepEqual(actions(balances(2000)).sort(),['dispute','refund']);
+ assert.deepEqual(actions(balances(0,3000)).sort(),['loss','refund','release']);
+ assert.deepEqual(actions(balances(0,12346)).sort(),['loss','release']);
+ assert.deepEqual(actions(balances(12346)),[]);
+ assert.deepEqual(actions(balances(1000),'disabled'),[]);
+ assert.deepEqual(actions(balances(1000),'test',{...access,writable:false}),[]);
+ const h=session((p,o,n)=>n===1?list(inactive):{...snapshot([hold],balances(0,3000)),intent:inactive});
+ await h.mount();await h.click('Open intent');
+ assert.equal(h.calls[1].path,path+'?page=1');
+ assert.match(h.html(),/Simulate refund/);assert.match(h.html(),/Simulate release/);
+ assert.doesNotMatch(h.html(),/Simulate dispute|Simulate checkout/);
+ assert.match(h.html(),/In dispute<\/dt><dd>KWD 3.000/);assert.match(h.html(),/Available<\/dt><dd>KWD 9.346/);
+});
+test('adjustment review uses original units and exact remaining minor balance, rejecting excess or fractional input',()=>{
+ for(const [currency,currencyScale,amount,bad] of [['JPY',0,'1','1.1'],['USD',2,'0.01','0.001'],['KWD',3,'0.001','0.0001']]){
+  const row={...simulated,version:3,currency,currencyScale};
+  for(const action of ['refund','dispute']){
+   const create=value=>paymentCommand(access,'test',action,row,{amount:value,currency:'EUR'},balances(12345));
+   for(const value of [bad,'0','-1','2','1e2','', '99999999999999999'])assert.throws(()=>create(value));
+   const cmd=create(amount);
+   assert.equal(cmd.path,path+'/'+action);
+   assert.deepEqual(cmd.body,{requestId:cmd.body.requestId,amountMinor:1,expectedVersion:3});
+  }
+ }
+ assert.throws(()=>paymentCommand(access,'test','dispute',simulated,{amount:'1'},balances(0,1)));
+ assert.throws(()=>paymentCommand(access,'disabled','refund',simulated,{amount:'1'},balances()));
+ assert.throws(()=>paymentCommand(access,'test','release',simulated,{},balances()));
+});
+test('partial refund while disputed must be reviewed and can resume the exact request after a lost reply',async()=>{
+ const h=session((p,o,n)=>n===1?list(simulated):n===2?snapshot([hold],balances(0,3000)):snapshot([hold,part],balances(2000,3000)));
+ await h.mount();await h.click('Open intent');h.click('Simulate refund');
+ const f=dialog(h,()=>fail(503));input(f,'amount','9.347');await f.submit();
+ assert.match(f.html(),/Enter an amount no greater than KWD 9.346/);
+ input(f,'amount','2');await f.submit();assert.equal(f.calls.length,0);
+ assert.match(f.html(),/Confirm refund/);assert.match(f.html(),/KWD 2.000/);assert.ok(f.html().includes(intentId));
+ f.click('Edit details');assert.equal(find(f.tree(),n=>n.props.name==='amount').props.value,'2');
+ await f.submit();await f.submit();assert.equal(f.calls[0].body.amountMinor,2000);
+ f.click('Keep for retry');assert.doesNotMatch(h.html(),/Back to intents|Refresh intent|Simulate release/);
+ h.click('Resume save');const retry=dialog(h,(p,{body})=>receipt(body,'simulated',{replayed:true}));
+ assert.match(retry.html(),/KWD 2.000/);await retry.submit();await tick();
+ assert.equal(retry.calls[0].body,f.calls[0].body);assert.match(h.html(),/Refund simulation recorded/);
+ assert.match(h.html(),/Simulated refund/);assert.match(h.html(),/KWD 7.346/);
+});
+test('reviewing a dispute then resolving in full has distinct release and loss confirmations',async()=>{
+ for(const action of ['release','loss']){
+  const resolved=snapshot([hold,adjustment(action,3000)],balances(0,0,action==='loss'?3000:0));
+  const h=session((p,o,n)=>n===1?list(simulated):n===2?detail(simulated):n===3?snapshot([hold],balances(0,3000)):resolved);
+  await h.mount();await h.click('Open intent');h.click('Simulate dispute');
+  const f=dialog(h,(p,{body})=>receipt(body,'simulated'));
+  input(f,'amount','3');await f.submit();assert.match(f.html(),/Confirm dispute/);assert.equal(f.calls.length,0);
+  await f.submit();await tick();assert.match(h.html(),/Dispute simulation recorded/);assert.doesNotMatch(h.html(),/Simulate dispute/);
+  h.click('Simulate '+action);const resolve=dialog(h,(p,{body})=>receipt(body,'simulated'));
+  assert.match(resolve.html(),new RegExp('Confirm '+action));assert.match(resolve.html(),/KWD 3.000/);
+  assert.ok(!find(resolve.tree(),n=>n.type==='input'));await resolve.submit();await tick();
+  assert.deepEqual(resolve.calls[0].body,{expectedVersion:3,requestId:resolve.calls[0].body.requestId});
+  assert.match(h.html(),new RegExp('Simulated '+action));assert.doesNotMatch(h.html(),/Simulate loss|Simulate release/);
+  assert.match(h.html(),action==='loss'?/Available<\/dt><dd>KWD 9.346/:/Available<\/dt><dd>KWD 12.346/);
+ }
+});
+test('history rejects invalid money conservation, incompatible currency and invalid dispute lifecycle',async()=>{
+ const valid=snapshot([hold,part],balances(2000,3000));
+ const api=value=>createPaymentsApi({request:async()=>value}).detail(intentId);
+ assert.deepEqual(await api(valid),valid);
+ for(const patch of [{balances:null},{balances:balances(1000,3000)},{balances:{...valid.balances,availableMinor:3}},
+  {balances:balances(-1,3000)},{balances:balances(10000,3000)},{events:[hold,hold,capture]},
+  {events:[{...part,currency:'USD'},hold,capture]},{events:[{...part,amountMinor:0},hold,capture]},
+  {events:[part,capture,hold]},{events:[part,hold]},{page:2},{hasMore:true}])await assert.rejects(api({...valid,...patch}));
+ for(const bad of [snapshot([hold,adjustment('release',2999)],balances()),snapshot([adjustment('loss',3000)],balances(0,0,3000)),
+  snapshot([hold,adjustment('dispute',2000)],balances(0,5000))])await assert.rejects(api(bad));
+});
+test('stale dispute action discards old controls and reloads current availability, including disabled provider',async()=>{
+ const h=session((p,o,n)=>n===1?list(simulated):n===2?snapshot([hold],balances(0,3000)):
+  {...snapshot([hold,adjustment('loss',3000)],balances(0,0,3000)),provider:'disabled'});
+ await h.mount();await h.click('Open intent');h.click('Simulate release');
+ const f=dialog(h,()=>fail(409));await f.submit();assert.match(h.html(),/Reload/);assert.doesNotMatch(h.html(),/Simulate release/);
+ await h.click('Reload');assert.match(h.html(),/Simulated loss/);assert.doesNotMatch(h.html(),/Simulate refund|Simulate dispute|Simulate release/);
+});
+test('older event pages keep exact order and reset to current detail if a concurrent adjustment shifts history',async()=>{
+ const changes=Array.from({length:25},()=>adjustment('refund',1));
+ const older=snapshot(changes,balances(25),2),updated=[...changes,adjustment('refund',2)];
+ const h=session((p,o,n)=>n===1?list(simulated):n===2?snapshot(changes,balances(25)):n===3?older:snapshot(updated,balances(27),p.endsWith('page=2')?2:1));
+ await h.mount();await h.click('Open intent');
+ const changePage=label=>{
+  const section=find(h.tree(),n=>n.type.name==='EventHistory');
+  const control=find(section.type(section.props),n=>n.type==='button'&&n.props.children===label);
+  assert.ok(control,label);return control.props.onClick();
+ };
+ assert.doesNotMatch(h.html(),/Simulated capture/);await changePage('Older events');
+ assert.equal(h.calls.at(-1).path,path+'?page=2');assert.match(h.html(),/Simulated capture/);
+ await changePage('Newer events');assert.equal(h.calls.at(-1).path,path+'?page=1');
+ assert.match(h.html(),/KWD 12.319/);
+ await changePage('Older events');assert.ok(h.html().includes(capture.eventId));
+ const stale=session((p,o,n)=>n===1?list(simulated):n===2?snapshot(changes,balances(25)):snapshot(updated,balances(27),n===3?2:1));
+ await stale.mount();await stale.click('Open intent');
+ await find(stale.tree(),n=>n.type.name==='EventHistory').props.onPage(2);
+ assert.deepEqual(stale.calls.slice(-2).map(c=>c.path),[path+'?page=2',path+'?page=1']);
+ assert.match(stale.html(),/The intent changed/);assert.match(stale.html(),/KWD 12.319/);
+});
+test('only corresponding newly recorded event verifies an adjustment save, later replay reports the newer version',()=>{
+ const command=paymentCommand(access,'test','refund',simulated,{amount:'2'},balances());
+ const result=receipt(command.body,'simulated');
+ assert.throws(()=>verifySaved(snapshot([hold],balances(0,3000)),{command,result}));
+ assert.throws(()=>verifySaved(snapshot([adjustment('refund',2001)],balances(2001)),{command,result}));
+ assert.throws(()=>verifySaved(snapshot([hold,part],balances(2000,3000)),{command,result}));
+ assert.match(verifySaved(snapshot([part,hold],balances(2000,3000)),{command,result}),/newer/i);
+ const newer=Array.from({length:25},()=>adjustment('refund',1));
+ assert.match(verifySaved(snapshot([part,...newer],balances(2025)),{command,result}),/Review older events/);
+});
+
+test('payments directory leads with the contact and amount and keeps distinct full IDs for namesakes',async()=>{
+ const other={...prepared,partyId:randomUUID(),intentId:randomUUID()};
+ const h=session(()=>list(prepared,other));await h.mount();const html=h.html();
+ const rows=[...html.matchAll(/<li\b[^>]*>(.*?)<\/li>/gs)].map(m=>m[1]);
+ assert.equal(rows.length,2);
+ for(const [i,row] of [prepared,other].entries()){
+  const content=rows[i];
+  assert.ok(content.indexOf(row.partyName)>=0&&content.indexOf(row.partyName)<content.indexOf('KWD 12.346'));
+  assert.ok(content.includes(row.partyId)&&content.includes(row.intentId)&&content.includes(row.updatedAt));
+  assert.ok(content.includes('aria-describedby="pay-'+row.intentId+'"'));assert.match(content,/Open intent/);
+ }
+});
+test('test balance figures precede IDs and timestamps while the confirmation preserves a single focus target',async()=>{
+ const h=session((p,o,n)=>n===1?list(simulated):n===2?detail(simulated):snapshot([part],balances(2000)));
+ await h.mount();await h.click('Open intent');h.click('Simulate refund');
+ const f=dialog(h,(p,{body})=>receipt(body,'simulated'));input(f,'amount','2');await f.submit();await f.submit();await tick();
+ const html=h.html(),available=html.indexOf('Available</dt><dd>KWD 10.346');
+ assert.ok(available>0&&available<html.indexOf('CRM record ID')&&available<html.indexOf('<time'));
+ assert.ok([intentId,party.partyId,part.eventId,capture.eventId].every(value=>html.includes(value)));
+ assert.match(html,/No money collected\./);assert.match(html,/Test only/);
+ const notice=find(h.tree(),n=>n.props.role==='status'&&n.props.children==='Refund simulation recorded.');
+ assert.equal(notice.props.tabIndex,-1);assert.ok(notice.props.ref);
+ assert.doesNotMatch(html,/fr-saved/);
+});
+
+test('simulated intent shows an accessible settlement link instead of adjustment controls until unmatched',async()=>{
+ const settlementId=randomUUID();
+ for(const status of ['matched','posted']){
+  const linked={...detail(simulated),settlement:{settlementId,status,version:status==='posted'?3:2}};
+  const h=session((p,o,n)=>n===1?list(simulated):n===2?linked:detail(simulated));
+  await h.mount();await h.click('Open intent');
+  assert.doesNotMatch(h.html(),/Simulate refund|Simulate dispute/);
+  assert.match(h.html(),status==='matched'?/Unmatch/:/locked/);assert.ok(h.html().includes(settlementId));
+  assert.match(h.html(),/Review settlement/);
+  await h.click('Refresh intent');assert.match(h.html(),/Simulate refund/);
+ }
+ for(const settlement of [undefined,{settlementId,status:'matched',version:0},{settlementId,status:'unmatched',version:1}]){
+  await assert.rejects(createPaymentsApi({request:async()=>({...detail(simulated),settlement})}).detail(intentId));
+ }
+});
+
+test('route exit before preparation reply preserves exact intent request until verified on remount',async()=>{
+ const recoveryRef={current:null};
+ const h=session(()=>list(),{recoveryRef});await h.mount();h.click('New intent');
+ let finish;
+ const f=dialog(h,()=>new Promise(done=>{finish=done;}));const unmount=await f.mount();
+ find(f.tree(),n=>n.type.name==='PaymentsContactPicker').props.onChange(party);
+ input(f,'currency','KWD');input(f,'amount','12.346');await f.submit();assert.equal(recoveryRef.current,null);
+ const saving=f.submit();unmount();finish(receipt(f.calls[0].body,'prepared'));await saving;
+ assert.equal(recoveryRef.current.command.body,f.calls[0].body);
+ const remounted=session((p,o,n)=>n===1?list(prepared):detail(),{recoveryRef});
+ await remounted.mount();assert.doesNotMatch(remounted.html(),/New intent|Open intent/);
+ remounted.click('Resume save');const retry=dialog(remounted,(p,{body})=>receipt(body,'prepared',{replayed:true}));
+ await retry.submit();await tick();assert.equal(retry.calls[0].body,f.calls[0].body);
+ assert.equal(recoveryRef.current,null);assert.match(remounted.html(),/Intent prepared/);
+});
+test('interrupted simulated payout survives route remount, blocks new commands and clears only on exact verified retry',async()=>{
+ const recoveryRef={current:null};
+ function mountPanel(h,reply){
+  const child=find(h.tree(),n=>n.type.name==='PaymentsSettlements');
+  const {client,...props}=child.props;
+  return setup('default',reply,props,'PaymentsSettlements');
+ }
+ function payout(panel,reply){
+  const {client,...props}=find(panel.tree(),n=>n.type.name==='SettlementDialog').props;
+  return setup('SettlementDialog',reply,props,'PaymentsSettlements');
+ }
+ const h=session(()=>list(),{recoveryRef});await h.mount();h.click('Settlements');
+ const panel=mountPanel(h,()=>({settlements:[],page:1,hasMore:false}));await panel.mount();panel.click('New simulated payout');
+ const draft=payout(panel,()=>fail(503));
+ const fields={currency:'KWD',gross:'12.346',fee:'0.123',refund:'2.001',loss:'0',net:'10.222'};
+ const edit=find(draft.tree(),n=>n.type.name==='PayoutFields');
+ for(const [key,value] of Object.entries(fields))find(draft.tree(),n=>n.type===edit.type).props.update(key,value);
+ await draft.submit();assert.match(draft.html(),/KWD 10.222/);await draft.submit();
+ draft.click('Keep for retry');assert.equal(recoveryRef.current.command.body,draft.calls[0].body);
+ const blocked=session(()=>fail(403),{recoveryRef});await blocked.mount();
+ assert.doesNotMatch(blocked.html(),/Resume save|New intent|KWD/);
+ const restored=session(()=>list(),{recoveryRef});await restored.mount();
+ assert.ok(find(restored.tree(),n=>n.props.children==='Intents').props.disabled);
+ const next=mountPanel(restored,()=>fail(503));await next.mount();assert.doesNotMatch(next.html(),/New simulated payout/);
+ next.click('Resume save');
+ const retry=payout(next,(p,{body})=>({requestId:body.requestId,settlementId:randomUUID(),postingId:null,status:'unmatched',replayed:true,version:1}));
+ await retry.submit();await tick();assert.equal(retry.calls[0].body,draft.calls[0].body);
+ assert.equal(recoveryRef.current,null);assert.match(next.html(),/Change accepted/);
+});

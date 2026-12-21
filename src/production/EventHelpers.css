@@ -1,0 +1,7 @@
+.eh-workspace{max-width:64rem;margin:0 auto;padding:clamp(1rem,4vw,2.5rem)}
+.eh-workspace .ev-actions{align-items:end}
+.eh-workspace .ev-actions label{min-width:0;max-width:100%}
+.eh-workspace .ev-list{margin-top:.85rem}
+.eh-access .ev-stack{margin-top:.8rem}
+.eh-access h3{margin:0}
+@media print{.eh-workspace,.eh-access{display:none}}

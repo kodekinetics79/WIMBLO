@@ -1,5 +1,25 @@
+import {createWorkspaceInvitations} from './workspaceInvitations.js';
+import {z} from 'zod';
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+
+const publicMember=({identityId,displayName,role,status,version})=>({identityId,displayName,role,status,version});
+export const memberPage=z.object({limit:z.number().int().min(1).max(100).default(25),cursor:z.string().uuid().nullable().default(null)}).strict();
+export const memberChange=z.object({
+ expectedVersion:z.number().int().positive(),role:z.enum(['admin','staff','viewer']).optional(),status:z.enum(['active','suspended']).optional()
+}).strict().refine(input=>(input.role===undefined)!==(input.status===undefined));
+
+const ownerAcceptance=z.strictObject({
+ token:z.string().trim().min(1).max(4096),
+ email:z.string().trim().toLowerCase().max(320).email(),
+ displayName:z.string().trim().min(1).max(120).refine(value=>value.isWellFormed()&&!/[\u0000-\u001f\u007f]/.test(value)),
+ password:z.string().max(256).refine(value=>value.isWellFormed()&&value.trim().length>0&&[...value].length>=14)
+});
+// Provisioning predates typed workspace invitations. Its signature alone does not confer owner authority.
+const ownerClaims=z.strictObject({
+ invitationId:z.string().uuid(),tenantId:z.string().uuid(),email:z.string().email(),role:z.literal('owner'),
+ expiresAt:z.string().datetime(),nonce:z.string().regex(/^[a-zA-Z0-9_-]{43}$/)
+});
 
 const ROLES=new Set(['owner','admin','staff','viewer','helper']);
 const ADMIN_ROLES=new Set(['owner','admin']);
@@ -13,7 +33,7 @@ const cleanMembership=membership=>membership&&({...membership});
 const encode=value=>Buffer.from(value,'utf8').toString('base64url');
 const decode=value=>Buffer.from(value,'base64url').toString('utf8');
 
-export function createIdentityService({repository,passwordHash,verifyPassword,invitationSecret,clock=()=>new Date()}={}){
+export function createIdentityService({repository,tenantPool,moduleService,deliverInvitation=null,passwordHash,verifyPassword,invitationSecret,clock=()=>new Date()}={}){
  if(!repository||typeof repository!=='object')persistenceFail(PERSISTENCE_CODES.INVALID,'An identity repository is required.');
  for(const method of ['findIdentityByEmail','getIdentity','getMembership','listMemberships','listTenantMemberships','changeMembership','createInvitation','getInvitation','acceptInvitationMembership','revokeInvitation','changeIdentity'])
   if(typeof repository[method]!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,`Identity repository is missing ${method}.`);
@@ -31,14 +51,14 @@ export function createIdentityService({repository,passwordHash,verifyPassword,in
   return `${payload}.${sign(payload)}`;
  }
 
- function verifyToken(token){
+ function verifyToken(token,kind=undefined){
   try{
    const parts=typeof token==='string'?token.split('.'):[];
    if(parts.length!==2)return unavailableInvitation();
    const expected=Buffer.from(sign(parts[0]),'base64url'),actual=Buffer.from(parts[1],'base64url');
    if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return unavailableInvitation();
    const claims=JSON.parse(decode(parts[0]));
-   if(!claims||typeof claims!=='object'||typeof claims.invitationId!=='string'||typeof claims.tenantId!=='string'||typeof claims.email!=='string'||!ROLES.has(claims.role)||typeof claims.expiresAt!=='string'||typeof claims.nonce!=='string')return unavailableInvitation();
+   if(!claims||claims.kind!==kind||typeof claims!=='object'||typeof claims.invitationId!=='string'||typeof claims.tenantId!=='string'||typeof claims.email!=='string'||!ROLES.has(claims.role)||typeof claims.expiresAt!=='string'||typeof claims.nonce!=='string')return unavailableInvitation();
    if(new Date(claims.expiresAt).getTime()<=now().getTime())return unavailableInvitation();
    return claims;
   }catch(error){
@@ -98,6 +118,32 @@ export function createIdentityService({repository,passwordHash,verifyPassword,in
   return {identity:cleanIdentity(accepted.identity),membership:cleanMembership(accepted.membership)};
  }
 
+ async function acceptFirstOwner({body,session=null,sessionToken=null}={}){
+  if(session||sessionToken)return unavailableInvitation();
+  const parsed=ownerAcceptance.safeParse(body);
+  if(!parsed.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid invitation request.');
+  const {token,email,password,displayName}=parsed.data;
+  const signed=ownerClaims.safeParse(verifyToken(token));
+  if(!signed.success||signed.data.email!==email||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]{43}$/.test(token))return unavailableInvitation();
+  if(typeof repository.acceptFirstOwner!=='function')persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'Owner setup is unavailable.');
+  const {tenantId,invitationId,role,expiresAt}=signed.data;
+  try{
+   // Avoid hashing a stale credential. The real authorization is repeated under row locks in the repository.
+   const pending=await repository.getInvitation(invitationId);
+   if(pending.status!=='pending'||pending.version!==1||pending.tenantId!==tenantId||pending.invitationId!==invitationId||
+      pending.role!==role||pending.normalizedEmail!==email||pending.expiresAt!==expiresAt)return unavailableInvitation();
+   const {identity,membership}=await repository.acceptFirstOwner({
+    token,identityId:randomUUID(),membershipId:randomUUID(),expectedVersion:1,
+    expectedInvitation:{tenantId,invitationId,email,role,expiresAt},
+    newIdentity:{email,displayName,passwordHash:await passwordHash(password)}
+   });
+   return {identity:{identityId:identity.identityId,status:identity.status,securityVersion:identity.securityVersion},membership};
+  }catch(error){
+   if([PERSISTENCE_CODES.INVALID,PERSISTENCE_CODES.ISOLATION].includes(error?.code))return unavailableInvitation();
+   return invitationError(error);
+  }
+ }
+
  async function revokeInvitation({actorIdentityId,invitationId,expectedVersion}){
   let invitation;
   try{invitation=await repository.getInvitation(invitationId);}catch(error){return invitationError(error);}
@@ -130,6 +176,47 @@ export function createIdentityService({repository,passwordHash,verifyPassword,in
   return safe.sort((a,b)=>Number(b.identityId===actorIdentityId)-Number(a.identityId===actorIdentityId)||a.displayName.localeCompare(b.displayName)||a.identityId.localeCompare(b.identityId));
  }
 
+ async function withOwner(session,sessionToken,fn){
+  const membership=session?.membership,age=now().getTime()-Date.parse(session?.recentAuthenticatedAt);
+  if(!sessionToken||session?.token!==sessionToken||!session.mfaVerifiedAt||!Number.isFinite(age)||age<0||age>15*60_000||
+     session.tenant?.status!=='active'||session.tenant.tenantId!==session.tenantId||
+     session.identity?.status!=='active'||session.identity.identityId!==session.identityId||
+     membership?.role!=='owner'||membership.status!=='active'||membership.tenantId!==session.tenantId||
+     membership.identityId!==session.identityId||membership.version!==session.membershipVersion){
+   persistenceFail(PERSISTENCE_CODES.ISOLATION,'A verified active workspace owner is required.');
+  }
+  const {tenantId,identityId:actorIdentityId}=session;
+  return withCore(tenantId,()=>fn({tenantId,actorIdentityId,actorMembershipVersion:membership.version,sessionToken}));
+ }
+
+ async function withCore(tenantId,fn){
+  if(!tenantPool?.withTransaction||!moduleService?.authorize)persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'Membership administration is unavailable.');
+  // Hold Core enabled while the control repository rechecks the owner, session and target.
+  return tenantPool.withTransaction(tenantId,async connection=>{
+   const {rows:[core]}=await connection.query("SELECT state FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core' FOR SHARE",[tenantId]);
+   if(core?.state!=='enabled'||!(await moduleService.authorize({tenantId,code:'core',action:'admin'},connection))?.allowed){
+    persistenceFail(PERSISTENCE_CODES.ISOLATION,'Core administration is unavailable.');
+   }
+   return fn();
+  });
+ }
+
+ async function listManageableMembers({session,sessionToken,...input}){
+  const page=memberPage.safeParse(input);
+  if(!page.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid member list request.');
+  return withOwner(session,sessionToken,async actor=>{
+   const {members,nextCursor}=await repository.listManageableMembers({...actor,...page.data});
+   return {members:members.map(publicMember),nextCursor};
+  });
+ }
+
+ async function changeManagedMember({session,sessionToken,identityId,...input}){
+  const edit=memberChange.safeParse(input);
+  if(!edit.success||!z.string().uuid().safeParse(identityId).success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid member change.');
+  if(identityId.toLowerCase()===session?.identityId?.toLowerCase())persistenceFail(PERSISTENCE_CODES.ISOLATION,'Owners cannot change their own membership.');
+  return withOwner(session,sessionToken,async actor=>publicMember(await repository.changeManagedMember({...actor,identityId,...edit.data})));
+ }
+
  async function changeMembership({actorIdentityId,membershipId,role,status,expectedVersion}){
   const target=await repository.getMembership(membershipId);
   const actor=await authorizedMembership(actorIdentityId,target.tenantId);
@@ -147,5 +234,17 @@ export function createIdentityService({repository,passwordHash,verifyPassword,in
   return cleanIdentity(await repository.changeIdentity({identityId,status:'suspended',expectedSecurityVersion,actorIdentityId}));
  }
 
- return Object.freeze({issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,listActiveMemberships,listAssignmentMembers,changeMembership,suspendIdentity});
+ const teamOperation=method=>async({session,sessionToken,body,identityId,teamId,roleId})=>{
+  const age=now().getTime()-Date.parse(session?.mfaVerifiedAt);
+  if(!Number.isFinite(age)||age<0||age>15*60_000)
+   persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent MFA is required.');
+  return withOwner(session,sessionToken,actor=>repository[method]({...actor,body,identityId,teamId,roleId}));
+ };
+ const teams={
+  createCoreRole:teamOperation('createCoreRole'),updateCoreRole:teamOperation('updateCoreRole'),
+  listCoreTeams:teamOperation('listCoreTeams'),createCoreTeam:teamOperation('createCoreTeam'),
+  updateCoreTeam:teamOperation('updateCoreTeam'),changeCoreAccess:teamOperation('changeCoreAccess')
+ };
+ const managedInvitations=createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,now});
+ return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
 }

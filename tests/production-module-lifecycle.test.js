@@ -48,6 +48,23 @@ test('failed enablement stays non-callable, records reason and retries idempoten
  const same=await service.enable({tenantId,code:'core',expectedVersion:enabled.version,reason:'safe replay'});assert.equal(same.version,enabled.version);
 });
 
+test('failed admission retains saved configuration for a later retry',async()=>{
+ const f=poolFixture(),tenantId=randomUUID(),config={brandingName:'Saved label',unrelated:{flag:true}};
+ const input={tenantId,code:'core',reason:'Resume workspace'};
+ const service=createModuleService({tenantPool:f.pool});
+ const enabled=await service.enable({...input,expectedVersion:0});
+ f.rows.get('core').config=config;
+ const suspended=await service.suspend({...input,expectedVersion:enabled.version});
+ const catalog=CAPABILITY_CATALOG.map(item=>item.code==='core'?{...item,admission:async()=>{throw new Error('schema unavailable');}}:item);
+ const unavailable=createModuleService({tenantPool:f.pool,catalog});
+ await assert.rejects(unavailable.enable({...input,expectedVersion:suspended.version}),/schema unavailable/);
+ const row=f.rows.get('core');
+ assert.equal(row.state,'disabled');
+ assert.deepEqual(row.config,config);
+ const resumed=await service.enable({...input,expectedVersion:row.version});
+ assert.deepEqual(resumed.config,config);
+});
+
 test('suspension permits read/export only; reviewed retirement disables routes without deleting retained state',async()=>{
  const f=poolFixture(),tenantId=randomUUID(),service=createModuleService({tenantPool:f.pool});
  const enabled=await service.enable({tenantId,code:'core',expectedVersion:0,reason:'launch'});

@@ -191,6 +191,7 @@ export function assertGiftLinkable({gift,grant:current,linkedCents,activeLinks,t
   if(!Number.isSafeInteger(activeLinks)||activeLinks<0)fail('The active link count must be a non-negative integer.');
   if(!['awarded','closed'].includes(current?.stage))conflict('Gifts can be linked only to an awarded or closed grant.');
   if(!Number.isSafeInteger(current.awardedCents))conflict('This grant has no award to link gifts to.');
+  if(gift.pledgeId)conflict('This gift already applies to a pledge.');
   if(gift.status!=='posted')conflict('Only posted gifts can be linked.');
   if(gift.giftType!=='grant')conflict('Only grant-type gifts can be linked.');
   if(gift.partyId!==current.funderPartyId)conflict('The gift must come from the grant funder.');

@@ -14,7 +14,7 @@ function fixture(){
    staleConflict:{status:409,draftRetained:true,noWrite:true,explicitReloadRetry:true},timeline:{renderedItems:7,verifiedEvents:7},
    timelineRecovery:{kind:'controlled-request-abort',abortedRequests:1,unavailableNotEmpty:true,realRetryStatus:200,restoredItems:7,errorCleared:true},
    partyUpdateAuditEvents:3,noOverflow:true,ownerSessionPreserved:true,excluded:['attachments','other Core workflows','restart durability','deployment','customer acceptance']},
-   data:{dashboard:true,reportExecution:true,savedReportReload:true,savedSortReloadExecution:true,savedReportId:randomUUID(),csvExactRows:3,exportAudit:true,invalidImportRetainsSource:true,importPreview:true,importCommit:true,fixedTemplateSourceMappings:true,importMappingUpdate:true,importReplay:true,importReload:true,importAudit:true,importedPartyIds:[randomUUID(),randomUUID()],expectedPartyCount:3,viewerDenied:{role:'viewer',csrfPresent:true,export:403,preview:403,commit:403},ownerSessionPreserved:true,noOverflow:true},
+   data:{dashboard:true,reportExecution:true,savedReportReload:true,savedSortReloadExecution:true,savedDateRangeReload:true,preparedReportReload:true,preparationCancellation:true,auditLogRead:true,privateToolsDenied:true,savedReportId:randomUUID(),csvExactRows:3,exportAudit:true,invalidImportRetainsSource:true,importPreview:true,importCommit:true,fixedTemplateSourceMappings:true,importMappingUpdate:true,importReplay:true,importReload:true,importAudit:true,importedPartyIds:[randomUUID(),randomUUID()],expectedPartyCount:3,viewerDenied:{role:'viewer',csrfPresent:true,export:403,preview:403,commit:403},ownerSessionPreserved:true,noOverflow:true},
    security:{csrfDenied:true,tenantSwitch:true,sessionRotated:true,formerSessionRevoked:true,crossTenantReadDenied:true,viewerWriteDenied:true,tenantRestore:true,revokedSessionClearsWorkspace:true,databaseUnchanged:true}};
  };
  return {mode:'journey',scope:'core-expanded-workflows',cleanup:true,schemaVersion:1,journeys:['desktop','mobile'].map(journey)};
@@ -107,6 +107,11 @@ test('controlled timeline failure requires one abort and a real HTTP 200 retry',
 });
 
 test('reports the missing evidence path to the parent gate',()=>{
+ for(const key of ["preparedReportReload","preparationCancellation","auditLogRead","privateToolsDenied"])for(const index of [0,1]){
+  const partial=fixture();delete partial.journeys[index].data[key];refused(partial, `Missing ${key} at ${index}`);
+ }
+ const incomplete=fixture();delete incomplete.journeys[1].data.savedDateRangeReload;
+ assert.throws(()=>validateCoreEvidence(incomplete),/savedDateRangeReload/);
  const result=fixture();delete result.journeys[1].data.savedSortReloadExecution;
  assert.throws(()=>validateCoreEvidence(result),/journeys\[1\]\.data\.savedSortReloadExecution/);
 });

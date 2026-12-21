@@ -68,7 +68,7 @@ const ROUTES=[
   ['POST',`/${grantId}/award`,{expectedVersion:3,awardedCents:300000,reason:'amended'},'staff','amendAward',200],
   ['POST',`/${grantId}/documents`,externalDocument,'staff','addDocument',201],
   ['POST',`/${grantId}/milestones`,{expectedGrantVersion:1,name:'Final report',kind:'report',dueDate:'2026-12-01',ownerIdentityId:ownerId,reminderDaysBefore:14},'staff','createMilestone',201],
-  ['POST',`/${grantId}/gift-links`,{giftId},'staff','linkGift',201],
+  ['POST',`/${grantId}/gift-links`,{giftId,expectedGiftVersion:2,expectedGrantVersion:3},'staff','linkGift',201],
   ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200]
 ].map(([method,path,body,role,serviceMethod,ok])=>({method,path,body,role,serviceMethod,ok,write:method!=='GET'}));
 const call=(app,route,over={})=>request(app,route.path,{method:route.method,body:route.body,headers:{...route.headers,...over.headers}});
@@ -172,6 +172,20 @@ test('request bodies are strict: unknown keys, wrong types and bad identifiers r
     assert.equal((await request(app,`/gift-links/${bad}/unlink`,{method:'POST',body:{expectedVersion:1,reason:'x'}})).status,400);
   }
   assert.equal(calls.length,0);
+});
+
+test('gift linking requires just the selected gift ID and the two reviewed versions',async()=>{
+  const {service,calls}=stubService(),{app}=buildApp({service});
+  const link=body=>request(app,`/${grantId}/gift-links`,{method:'POST',body});
+  const selected={giftId,expectedGiftVersion:2,expectedGrantVersion:3};
+  for(const field of ['expectedGiftVersion','expectedGrantVersion']){
+    for(const bad of [undefined,null,0,-1,1.5,'2'])assert.equal((await link({...selected,[field]:bad})).status,400);
+  }
+  assert.equal((await link({giftId})).status,400);
+  assert.equal((await link({...selected,amountCents:1})).status,400);
+  assert.equal(calls.length,0);
+  assert.equal((await link(selected)).status,201);
+  assert.deepEqual(calls,[['linkGift',{...selected,grantId,tenantId,actorRole:'staff',actorIdentityId:identityId}]]);
 });
 
 test('static paths are not captured by /:grantId',async()=>{

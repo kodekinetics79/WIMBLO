@@ -1,0 +1,23 @@
+.gr-evidence-form,.gr-evidence-file,.gr-evidence-name{min-width:0;overflow-wrap:anywhere}
+.gr-evidence-form input,.gr-evidence-form select{min-width:0;max-width:100%}
+.gr-evidence-form .fr-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))}
+.gr-evidence-form .fr-actions{margin-block:0}
+.gr-evidence-file{display:grid;gap:.3rem;max-width:16rem}
+.gr-evidence-file [role=alert]{white-space:normal}
+.gr-evidence-name{display:block;max-width:18rem;white-space:normal}
+
+/* The same row and column relationships survive when the fields stack. */
+.gr-detail-table{display:block;position:relative;min-width:0;overflow-wrap:anywhere}
+.gr-detail-table caption{display:block}
+.gr-detail-table tbody{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.gr-detail-table tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));border:1px solid var(--line)}
+.gr-detail-table tbody th,.gr-detail-table tbody td{display:block;min-width:0;white-space:normal;border-bottom:0}
+.gr-detail-table tbody th{grid-column:1/-1;background:var(--mineral)}
+.gr-detail-table .gr-evidence-label{display:block;color:var(--ink);font-size:.82rem;font-weight:600;margin-bottom:.25rem}
+.gr-detail-table .fr-flag,.gr-detail-table code{white-space:normal;overflow-wrap:anywhere}
+.gr-detail-table summary{cursor:pointer;min-height:44px}
+.gr-detail-table button{max-width:100%;overflow-wrap:anywhere}
+.gr-detail-table .fr-row-actions{align-content:start}
+
+.gr-detail-table .fr-status{white-space:normal;max-width:100%}
+.gr-detail .gr-drift,.gr-detail .gr-drift .fr-flag{white-space:normal;overflow-wrap:anywhere}

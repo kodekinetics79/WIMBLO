@@ -9,6 +9,7 @@ const relation=value=>value.split('.').map(quote).join('.');
 // Independent recovery contract: these are separately represented legacy rows or control-plane
 // prerequisites, NOT imports of TENANT_TABLES or the repository's recovery inventory.
 const SEPARATE_TABLES=new Set(['tenants','records','users','settings','audit_entries','gift_ledger','gift_allocations',
+ 'wimblo_platform.core_roles','wimblo_platform.core_teams','wimblo_platform.core_team_members',
  'wimblo_platform.memberships','wimblo_platform.invitations','wimblo_platform.opaque_sessions','wimblo_platform.control_audit']);
 const KEY='d'.repeat(64);
 const HISTORY=['fundraising_gift_adjustments','wimblo_platform.sensitive_audit'];
@@ -20,14 +21,29 @@ async function triggers(pool){
 }
 
 export async function verifyPopulatedHistoryRecovery({owner,restoreOwner,tenantPool,restoreTenantPool}){
- const tenantId=randomUUID(),identityId=randomUUID(),partyId=randomUUID();
+ const tenantId=randomUUID(),identityId=randomUUID(),partyId=randomUUID(),manager=randomUUID();
+ const rosters=['wimblo_platform.memberships','wimblo_platform.core_roles','wimblo_platform.core_teams','wimblo_platform.core_team_members'];
+ const targetRoster={};
  for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{
   await s.query("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Recovery fixture','north-america','us-east-1','us-east-1')",[tenantId]);
   await s.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Recovery actor','fixture')",[identityId,`${identityId}@example.invalid`]);
   await s.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'owner','active')",[randomUUID(),tenantId,identityId]);
+  // Team assignments belong to the same control database as memberships.
+  // Seed different rosters to verify a tenant restore cannot transplant access.
+  const role=randomUUID(),title=pool===owner?'Origin role':'Destination role',exportsAllowed=pool===owner;
+  await s.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Recovery manager','fixture')",[manager,`${manager}@example.invalid`]);
+  await s.query('INSERT INTO wimblo_platform.core_roles(tenant_id,role_id,name,core_export) VALUES($1,$2,$3,$4)',[tenantId,role,title,exportsAllowed]);
+  await s.query(`INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status,core_profile,core_title,core_role_id,core_export)
+   VALUES($1,$2,$3,'staff','active','manager',$4,$5,$6)`,[randomUUID(),tenantId,manager,title,role,exportsAllowed]);
+  const teamId=randomUUID();
+  await s.query("INSERT INTO wimblo_platform.core_teams(tenant_id,team_id,name) VALUES($1,$2,$3)",[tenantId,teamId,pool===owner?'Origin':'Destination']);
+  await s.query("INSERT INTO wimblo_platform.core_team_members(tenant_id,team_id,identity_id) VALUES($1,$2,$3)",[tenantId,teamId,identityId]);
+ });
+ for(const table of rosters)targetRoster[table]=await rowsOf(restoreOwner,table,tenantId);
+ await owner.withTransaction(tenantId,async s=>{
+  await s.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person','Recovery donor')",[tenantId,partyId]);
  });
  await owner.withAdminSession(async s=>{
-  await s.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) VALUES($1,$2,'person','Recovery donor')",[tenantId,partyId]);
   // Exercise exact bigint identity preservation, beyond the JavaScript safe-integer range.
   await s.query("SELECT setval('wimblo_platform.sensitive_audit_audit_id_seq',9007199254741000)");
  });
@@ -46,7 +62,7 @@ export async function verifyPopulatedHistoryRecovery({owner,restoreOwner,tenantP
   await audit.recordInTransaction(s,{...actor,transactionKey:correlation,action:'export.report.downloaded',targetType:'report',targetId:'recovery-report',details:{format:'csv'}});
  });
  // An exact microsecond timestamp must not be truncated by pg's Date conversion during export.
- await owner.withAdminSession(s=>s.query(`INSERT INTO wimblo_platform.sensitive_audit(transaction_key,tenant_id,actor_identity_id,action,target_type,target_id,details,at)
+ await owner.withTransaction(tenantId,s=>s.query(`INSERT INTO wimblo_platform.sensitive_audit(transaction_key,tenant_id,actor_identity_id,action,target_type,target_id,details,at)
  VALUES($1,$2,$3,'export.report.generated','report','microsecond-report','{"nested":{"items":[1,"two",null]}}','2026-12-18T12:00:00.123456Z')`,[randomUUID(),tenantId,identityId]));
  const source=await createPostgresRepository({pool:tenantPool,tenantId,ensureTenant:false});
  const backup=await createTenantBackup({repository:source,encryptionKey:KEY});
@@ -88,6 +104,11 @@ export async function verifyPopulatedHistoryRecovery({owner,restoreOwner,tenantP
  const restored=await restoreTenantBackup({archive:backup.archive,encryptionKey:KEY,expectedTenantId:tenantId,createTargetRepository:makeTarget,
   validateControlPlanePrerequisites:async()=>({identityIds:[identityId],membershipIdentityIds:[identityId]})});
  assert.equal(restored.verification.verified,true);
+ for(const table of rosters){
+  assert.equal(Object.hasOwn(dump.tenantData,table),false);
+  assert.deepEqual(await rowsOf(restoreOwner,table,tenantId),targetRoster[table],'preserved control-plane roster: '+table);
+  await assert.rejects(restoreTenantPool.withTransaction(tenantId,s=>s.query('SELECT * FROM '+relation(table))),/permission/i);
+ }
  await verifyRestore({manifest:backup.manifest,source,restored:target});
  for(const table of inventory)assert.deepEqual(await rowsOf(restoreOwner,table,tenantId),original[table],`exact independent row equality: ${table}`);
  assert.deepEqual(await triggers(restoreOwner),baselineTriggers,'successful restore re-enables all original guards');

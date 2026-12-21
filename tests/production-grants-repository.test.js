@@ -62,7 +62,7 @@ test('constructor requires a tenant pool and a clock function',()=>{
  assert.throws(()=>createGrantsRepository({}),INVALID);
  assert.throws(()=>createGrantsRepository({tenantPool:{}}),INVALID);
  assert.throws(()=>createGrantsRepository({tenantPool:scripted().pool,clock:'now'}),INVALID);
- assert.deepEqual(Object.keys(createGrantsRepository({tenantPool:scripted().pool})).sort(),['amendAward','archiveDocument','completeMilestone','createDocument','createGiftLink','createGrant','createMilestone','getGrantDetail','getMilestone','getMilestoneForJob','giftHasActiveGrantLink','listActiveGiftLinks','listGrants','listMilestones','reopenMilestone','transitionStage','unlinkGift','updateGrant','updateMilestone']);
+ assert.deepEqual(Object.keys(createGrantsRepository({tenantPool:scripted().pool})).sort(),['amendAward','archiveDocument','completeMilestone','createDocument','createGiftLink','createGrant','createMilestone','getGrantDetail','getMilestone','getMilestoneForJob','getReconciliationState','giftHasActiveGrantLink','listActiveGiftLinks','listGrants','listMilestones','reopenMilestone','transitionStage','unlinkGift','updateGrant','updateMilestone']);
  assert.ok(Object.isFrozen(createGrantsRepository({tenantPool:scripted().pool})));
 });
 
@@ -572,15 +572,40 @@ test('getMilestone returns the milestone and its events, or null when it does no
 });
 
 test('getMilestoneForJob returns the section 6 shape with the owner role from membership_role, or null',async()=>{
- const row={milestone_id:milestoneId,grant_id:grantId,grant_name:'Community Fund 2026',funder_party_id:funderId,name:'Final report due',kind:'report',due_date:'2026-12-01',status:'open',owner_identity_id:ownerId,admin_only:false,version:3};
+ const row={grant_stage:'awarded',reminder_days_before:7,milestone_id:milestoneId,grant_id:grantId,grant_name:'Community Fund 2026',funder_party_id:funderId,name:'Final report due',kind:'report',due_date:'2026-12-01',status:'open',owner_identity_id:ownerId,admin_only:false,version:3};
  const f=make({'gr-milestone:job':[row],'membership:role':[{role:'staff'}]});
- assert.deepEqual(await f.repo.getMilestoneForJob(tenantId,milestoneId),{milestoneId,grantId,grantName:'Community Fund 2026',funderPartyId:funderId,name:'Final report due',kind:'report',dueDate:'2026-12-01',status:'open',ownerIdentityId:ownerId,ownerRole:'staff',adminOnly:false,version:3});
+ assert.deepEqual(await f.repo.getMilestoneForJob(tenantId,milestoneId),{grantStage:'awarded',reminderDaysBefore:7,milestoneId,grantId,grantName:'Community Fund 2026',funderPartyId:funderId,name:'Final report due',kind:'report',dueDate:'2026-12-01',status:'open',ownerIdentityId:ownerId,ownerRole:'staff',adminOnly:false,version:3});
  assertScoped(f.calls);assert.equal(f.pool.reads,1);
  const inactive=make({'gr-milestone:job':[row],'membership:role':[{role:null}]});
  assert.equal((await inactive.repo.getMilestoneForJob(tenantId,milestoneId)).ownerRole,null);
  assert.equal(await make({'gr-milestone:job':[]}).repo.getMilestoneForJob(tenantId,milestoneId),null);
  assert.equal((await make({'gr-milestone:job':[{...row,admin_only:true}],'membership:role':[]}).repo.getMilestoneForJob(tenantId,milestoneId)).ownerRole,null);
  await assert.rejects(()=>make({}).repo.getMilestoneForJob(tenantId,'nope'),INVALID);
+});
+
+test('the reminder locks lifecycle, active modules, current owner, grant and milestone on the caller transaction',async()=>{
+ const f=make({
+  'gr-reminder:lifecycle':[],
+  'gr-reminder:modules':[{module_key:'core'},{module_key:'grants'}],
+  'gr-reminder:actor':[{role:'viewer'}],
+  'gr-reminder:grant':[{grant_id:grantId}],
+  'gr-milestone:job':[milestoneRow({reminder_days_before:5,grant_stage:'awarded'})]
+ });
+ const row=await f.repo.getMilestoneForJob(tenantId,milestoneId,{session:f.session,grantId,ownerIdentityId:ownerId});
+ assert.equal(row.ownerRole,'viewer');
+ assert.equal(row.reminderDaysBefore,5);
+ assert.equal(f.pool.reads+f.pool.transactions,0);
+ assertScoped(f.calls);
+ assert.deepEqual(f.names(),['gr-reminder:lifecycle','gr-reminder:lifecycle','gr-reminder:modules','gr-reminder:actor','gr-reminder:grant','gr-milestone:job']);
+ assert.deepEqual(f.calls.map(c=>c.values[1]),['membership','module',undefined,ownerId,grantId,milestoneId]);
+ assert.match(f.calls[2].sql,/state='enabled'.*FOR SHARE/);
+ assert.match(f.calls[3].sql,/public.wimblo_crm_customization_role/);
+ assert.match(f.calls[4].sql,/FOR SHARE/);
+ assert.match(f.calls[5].sql,/FOR SHARE OF m/);
+ for(const module_key of ['core','grants']){
+  const off=make({'gr-reminder:lifecycle':[],'gr-reminder:modules':[{module_key}]});
+  assert.deepEqual(await off.repo.getMilestoneForJob(tenantId,milestoneId,{session:off.session,grantId,ownerIdentityId:ownerId}),{moduleSuspended:true});
+ }
 });
 
 // ---- gift links --------------------------------------------------------------------------------------------------
@@ -590,13 +615,23 @@ const linkHandlers=(over={})=>({'gr-grant:lock':[awardedRow({version:3})],'gr-li
 
 test('createGiftLink locks the grant for update, re-checks totals under the lock and inserts the link with the amount snapshot',async()=>{
  const f=make(linkHandlers());
- const link=await f.repo.createGiftLink({...ctx,grantId,gift:giftSnapshot()});
+ const link=await f.repo.createGiftLink({...ctx,grantId,expectedGrantVersion:3,gift:giftSnapshot()});
  assert.equal(link.linkId,linkId);assert.equal(link.amountCentsAtLink,100000);
  assert.deepEqual(f.names(),['BEGIN','membership:active','gr-grant:lock','gr-link:totals','gr-link:insert','gr-event:insert','COMMIT']);
  const insert=f.calls.find(call=>call.sql.includes('/*gr-link:insert*/'));
  for(const expected of [tenantId,grantId,'USD',giftId,100000,'2026-06-01',actorIdentityId])assert.ok(insert.values.includes(expected),String(expected));
  const [event]=eventInserts(f.calls);assert.ok(event.values.includes('gift_link.created')&&event.values.includes('gift_link'));
  assertScoped(f.calls);
+});
+
+test('linking rechecks the reviewed grant version under the grant lock before totals, insert or audit',async()=>{
+ const f=make(linkHandlers());
+ await assert.rejects(f.repo.createGiftLink({...ctx,grantId,expectedGrantVersion:2,gift:giftSnapshot()}),CONFLICT);
+ assert.deepEqual(f.names(),['BEGIN','membership:active','gr-grant:lock','ROLLBACK']);
+ assert.match(f.calls[2].sql,/FOR UPDATE/);
+ const bad=make(linkHandlers());
+ await assert.rejects(bad.repo.createGiftLink({...ctx,grantId,expectedGrantVersion:null,gift:giftSnapshot()}),INVALID);
+ assert.deepEqual(bad.calls,[]);
 });
 
 test('createGiftLink refuses over-award, the 120 link cap, wrong stage, funder, currency, gift state and viewers',async()=>{
@@ -634,6 +669,17 @@ test('unlinkGift locks grant then link, needs a reason and the current version, 
  await assert.rejects(()=>viewer.repo.unlinkGift({...ctx,actorRole:'viewer',linkId,expectedVersion:1,reason:'x'}),ISOLATION);assert.equal(viewer.calls.length,0);
 });
 
+test('reconciliation rechecks the grant version and active link IDs in one tenant-scoped snapshot',async()=>{
+ const f=make({'gr-link:state':[{version:4,link_ids:[linkId]}]});
+ assert.deepEqual(await f.repo.getReconciliationState(tenantId,grantId),{version:4,linkIds:[linkId]});
+ assert.deepEqual(f.names(),['gr-link:state']);
+ assertScoped(f.calls);
+ assert.deepEqual(f.calls[0].values,[tenantId,grantId]);
+ assert.match(f.calls[0].sql,/g\.version/);
+ assert.match(f.calls[0].sql,/l\.tenant_id=g\.tenant_id AND l\.grant_id=g\.grant_id AND l\.unlinked_at IS NULL/);
+ assert.equal(await make({'gr-link:state':[]}).repo.getReconciliationState(tenantId,grantId),null);
+});
+
 test('listActiveGiftLinks returns only active links for the grant, tenant scoped',async()=>{
  const f=make({'gr-link:active':[linkRow()]});
  const links=await f.repo.listActiveGiftLinks(tenantId,grantId);
@@ -648,7 +694,8 @@ test('listActiveGiftLinks returns only active links for the grant, tenant scoped
 test('no statement in the repository can delete, empty or touch fundraising tables, and every statement is marked and tenant scoped',()=>{
  const source=readFileSync(new URL('../server/production/grantsRepository.js',import.meta.url),'utf8');
  assert.doesNotMatch(source,new RegExp(`\\bDELETE\\s+FROM\\b|\\b${['TRUNC','ATE'].join('')}\\b`,'i'));
- assert.doesNotMatch(source,/fundraising_|\brecords\b|crm_/);
+ // Only this role lookup may cross into Core. It locks the identity and membership, without exposing CRM data.
+ assert.doesNotMatch(source.replace('public.wimblo_crm_customization_role($2::uuid)',''),/fundraising_|\brecords\b|crm_/);
  const sql=[...source.matchAll(/`(\/\*[a-z:-]+\*\/[^`]*)`/g)].map(match=>match[1]);
  assert.ok(sql.length>25,`found ${sql.length} statements`);
  for(const statement of sql)assert.match(statement,/^\/\*(gr-[a-z-]+:[a-z-]+|membership:active|membership:role)\*\//);

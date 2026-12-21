@@ -10,7 +10,7 @@ import {PersistenceError,PERSISTENCE_CODES} from '../server/persistence/index.js
 const key=randomBytes(32).toString('base64');
 
 function routeHarness(overrides={}){
- const routes=new Map(),app={get(path,...handlers){routes.set(`GET ${path}`,handlers);},post(path,...handlers){routes.set(`POST ${path}`,handlers);}};
+ const routes=new Map(),app={get(path,...handlers){routes.set(`GET ${path}`,handlers);},post(path,...handlers){routes.set(`POST ${path}`,handlers);},patch(path,...handlers){routes.set(`PATCH ${path}`,handlers);}};
  const identity={identityId:randomUUID(),normalizedEmail:'owner@example.test',displayName:'Owner',passwordHash:'never-serialize-me',status:'active',securityVersion:3};
  const membership={membershipId:randomUUID(),identityId:identity.identityId,tenantId:randomUUID(),role:'owner',status:'active',version:1};
  const session={...identity,identity,membership,identityId:identity.identityId,mfaVerifiedAt:new Date().toISOString(),csrfToken:'csrf'};

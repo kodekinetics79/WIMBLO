@@ -1,0 +1,30 @@
+.quote-drafts{z-index:1000;width:min(44rem,calc(100vw - 1.5rem));max-width:100%;max-height:90dvh;padding:clamp(.75rem,3vw,1.4rem);border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);overflow:auto;overscroll-behavior:contain;font-size:.95rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.quote-drafts::backdrop{background:rgb(12 30 42 / .52)}
+.quote-layout,.quote-editor,.quote-lines{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem;min-width:0}
+.quote-layout>header,.quote-search,.quote-lines li,.quote-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+.quote-layout>header,.quote-lines li{justify-content:space-between}
+.quote-drafts h2,.quote-drafts h3,.quote-drafts p,.quote-drafts ul{margin:0}
+.quote-drafts h2{font-size:1.15rem}
+.quote-drafts h3,.quote-drafts summary{font-size:1rem;font-weight:600}
+.quote-lines{padding:0;list-style:none}
+.quote-lines li,.quote-drafts details{border-top:1px solid var(--line);padding-top:.65rem}
+.quote-lines li>div{min-width:0;flex:1 1 12rem}
+.quote-lines p,.quote-drafts details>p{font-size:.88rem;color:#425560;margin-block:.25rem}
+.quote-drafts details>p{margin-bottom:.65rem}
+.quote-drafts summary{cursor:pointer;min-height:44px;padding-block:.6rem}
+.quote-editor{background:var(--mineral);border-radius:7px;padding:.8rem}
+.quote-search{align-items:end}
+.quote-search label{flex:1 1 16rem}
+.quote-drafts label{display:grid;gap:.25rem;font-size:.875rem;font-weight:600;min-width:0}
+.quote-drafts input{width:100%;min-width:0;min-height:44px;background:var(--paper);color:var(--ink);border:1px solid #697e86;border-radius:6px;padding:.5rem;font:inherit;font-weight:400}
+.quote-drafts input[type=number]{width:6.25rem}
+.quote-drafts button{max-width:100%;min-height:44px;border:0;border-radius:7px;background:var(--river);color:var(--paper);padding:.65rem 1rem}
+.quote-drafts button.quote-secondary{background:var(--paper);border:1px solid var(--river);color:var(--river)}
+.quote-drafts button:disabled{background:var(--mineral);border:1px solid var(--line);color:#526167}
+.quote-drafts :focus-visible{outline:3px solid var(--river);outline-offset:3px}
+.quote-drafts .prod-inline-error button{margin-top:.65rem}
+@media(max-width:500px){
+ .quote-search,.quote-layout>header,.quote-actions{display:grid;grid-template-columns:minmax(0,1fr)}
+ .quote-lines li>div{flex-basis:100%}
+ .quote-lines li>strong{flex-basis:100%}
+}

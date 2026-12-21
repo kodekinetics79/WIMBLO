@@ -2,6 +2,23 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {login,openPeople,responseFor,noOverflow} from './core-journey.mjs';
 
+// A reversible creation must bind the mapped source and the original stored person,
+// including PostgreSQL timestamps before the driver's millisecond conversion.
+export async function personCreationProof(harness,account,mapping){
+ const {rows:[row]}=await harness.tenantPool.withTenantSession(account.tenantId,db=>db.query(
+  `SELECT jsonb_build_array(p.party_type,p.display_name,p.status,p.version,
+    pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date,pe.is_deceased,
+    extract(epoch from pe.created_at),extract(epoch from pe.updated_at),
+    extract(epoch from p.created_at),extract(epoch from p.updated_at),
+    extract(epoch from m.created_at),extract(epoch from m.updated_at))::text AS snapshot
+   FROM parties p JOIN people pe USING (tenant_id,party_id)
+   JOIN crm_import_source_mappings m ON m.tenant_id=p.tenant_id AND m.target_subject_id=p.party_id
+   WHERE p.tenant_id=$1 AND p.party_id=$2 AND m.last_batch_id=$3 AND m.external_key=$4`,
+   [account.tenantId,mapping.target_subject_id,mapping.last_batch_id,mapping.external_key]));
+ assert.ok(row?.snapshot);
+ return {sourceRowHash:mapping.source_row_hash,targetSha256:createHash('sha256').update(row.snapshot).digest('hex')};
+}
+
 const headers='external_key,display_name,first_name,last_name\r\n';
 const cell=value=>/[",\r\n]/.test(value)?`"${value.replaceAll('"','""')}"`:value;
 const csvFor=rows=>headers+rows.map(row=>[row.externalKey,row.displayName,row.firstName,row.lastName].map(cell).join(',')).join('\r\n')+'\r\n';
@@ -14,6 +31,8 @@ async function navigate(page,mobile,label,heading){
 const openReports=(page,mobile)=>navigate(page,mobile,'Reports & data','Reports & data exchange');
 async function json(response,status){assert.equal(response.status(),status,await response.text());return response.json();}
 async function previewFile(page,csv,name){
+ // The preceding commit can be acknowledged before the dashboard refresh releases the input.
+ await page.locator('.import-card input[type=file]:enabled').waitFor();
  await page.getByLabel('CSV file',{exact:true}).setInputFiles({name,mimeType:'text/csv',buffer:Buffer.from(csv)});
  await page.locator('.import-card').getByText(name,{exact:true}).waitFor();
  const pending=responseFor(page,'/api/crm/imports/preview','POST');
@@ -44,7 +63,7 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  assert.equal(starting.parties.length,1,'Parent provides one saved relationship per tenant');
  assert.equal(starting.parties[0].party_id,party.partyId);assert.equal(starting.parties[0].display_name,displayName);
  await navigate(page,mobile,'Operating brief','Today’s operating brief');
- await page.locator('.recent-parties').getByRole('button').filter({hasText:displayName}).waitFor();
+ await page.getByRole('region',{name:'Directory preview'}).getByRole('button').filter({hasText:displayName}).waitFor();
  const dashboardPending=responseFor(page,'/api/crm/dashboard','GET');
  await openReports(page,mobile);
  const dashboard=(await json(await dashboardPending,200)).dashboard;
@@ -67,6 +86,17 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
   assert.deepEqual(await table.locator('tbody tr').allTextContents(),expectedRows.map(row=>`${row.displayName}${row.status}`));
  }
  await execute();
+ const rangeDay=await harness.tenantPool.withTenantSession(account.tenantId,async session=>
+  (await session.query("SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day FROM parties WHERE party_id=$1",[party.partyId])).rows[0].day);
+ const fromDate=form.getByLabel('From date',{exact:true}),throughDate=form.getByLabel('Through date',{exact:true});
+ const sortBy=form.getByLabel('Sort by',{exact:true}),direction=form.getByLabel('Sort direction',{exact:true});
+ await fromDate.fill(rangeDay);
+ assert.equal(await form.getByRole('table').count(),0,'A changed definition must hide the previous result');
+ await throughDate.fill(rangeDay);
+ await sortBy.selectOption('displayName');await direction.selectOption('asc');
+ definition.dateRange={from:rangeDay,to:rangeDay};
+ definition.sort={field:'displayName',direction:'asc'};
+ await execute();
  const reportName=`Relationships ${randomUUID()}`;
  await page.getByLabel('Report name',{exact:true}).fill(reportName);
  const savePending=responseFor(page,'/api/crm/reports','POST');
@@ -80,11 +110,15 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  await page.reload();
  const restored=(await json(await reportsPending,200)).reports.find(item=>item.reportId===report.reportId);
  assert.equal(restored?.name,reportName);assert.deepEqual(restored.definition,definition);
- await page.getByRole('button',{name:reportName,exact:true}).click();
+ await page.getByRole('button',{name:reportName,exact:true}).press('Enter');
+ assert.equal(await fromDate.inputValue(),rangeDay);assert.equal(await throughDate.inputValue(),rangeDay);
+ assert.equal(await sortBy.inputValue(),'displayName');assert.equal(await direction.inputValue(),'asc');
  assert.equal(await page.getByLabel('Value 1',{exact:true}).inputValue(),displayName);
  await execute();
- // The API supports saved sort even though the builder has no sort editor. Persist it through
- // the real authenticated route, reload the actual UI and prove reopening retains the exact DSL.
+ await form.getByRole('button',{name:'Clear dates',exact:true}).click();
+ assert.equal(await fromDate.inputValue(),'');assert.equal(await throughDate.inputValue(),'');
+ assert.equal(await form.getByRole('table').count(),0);
+ // Change the saved sort through the authenticated API and verify the UI reads the latest version.
  definition.sort={field:'displayName',direction:'desc'};
  const sortedSave=await page.evaluate(async({report,definition})=>{
   const me=await fetch('/api/auth/me').then(response=>response.json());
@@ -123,7 +157,7 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
   const person=postCommit.parties.find(row=>row.party_id===mapping.target_subject_id);
   assert.deepEqual(person,{party_id:mapping.target_subject_id,party_type:'person',display_name:input.displayName,status:'active',version:1,first_name:input.firstName,last_name:input.lastName});
   assert.equal(mapping.target_version,person.version);assert.equal(mapping.last_batch_id,batch.batchId);
-  assert.deepEqual(postCommit.events.filter(row=>row.target_id===person.party_id),[{target_id:person.party_id,action:'party.created',actor_identity_id:account.owner.identityId,details:{batchId:batch.batchId,sourceSystem:'wimblo-ui',externalKey:input.externalKey}}]);
+  assert.deepEqual(postCommit.events.filter(row=>row.target_id===person.party_id),[{target_id:person.party_id,action:'party.created',actor_identity_id:account.owner.identityId,details:{batchId:batch.batchId,sourceSystem:'wimblo-ui',externalKey:input.externalKey,...await personCreationProof(harness,account,mapping)}}]);
  }
  assert.equal(postCommit.audit.filter(row=>row.action==='import.committed'&&row.target_id===batch.batchId&&row.actor_identity_id===account.owner.identityId).length,1);
  // Reissue the exact successful commit with the original idempotency/version/source headers.
@@ -162,7 +196,14 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  // Run a persisted descending definition over all three actual relationships, so sort also
  // has an observable effect on row order, rather than only being present in the HTTP request.
  definition.filters=[];
- expectedRows=updatedFacts.parties.map(row=>({displayName:row.display_name,status:row.status})).sort((a,b)=>a.displayName<b.displayName?1:a.displayName>b.displayName?-1:0);
+ // Derive both edges from persisted records, including a run across UTC midnight.
+ const days=await harness.tenantPool.withTenantSession(account.tenantId,async session=>
+  (await session.query("SELECT to_char(min(created_at) AT TIME ZONE 'UTC','YYYY-MM-DD') AS \"from\",to_char(max(created_at) AT TIME ZONE 'UTC','YYYY-MM-DD') AS \"to\" FROM parties")).rows[0]);
+ definition.dateRange=days;
+ // PostgreSQL locale controls punctuation order, which can differ from JavaScript code units.
+ expectedRows=await harness.tenantPool.withTenantSession(account.tenantId,async session=>
+  (await session.query('SELECT display_name AS "displayName",status FROM parties ORDER BY display_name DESC,party_id')).rows);
+ assert.equal(expectedRows.length,3);assert.equal(expectedRows.at(-1).displayName,displayName);
  const allRowsSaved=await page.evaluate(async({reportId,version,reportName,definition})=>{
   const me=await fetch('/api/auth/me').then(response=>response.json());
   const response=await fetch(`/api/crm/reports/${reportId}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrfToken},body:JSON.stringify({name:reportName,definition,expectedVersion:version})});
@@ -182,6 +223,10 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
   const viewer=await viewerContext.newPage();await login(viewer,harness.origin,account.viewer,'viewer');await openReports(viewer,mobile);
   for(const name of ['Export complete CSV','Save report','Preview file','Commit import'])assert.equal(await viewer.getByRole('button',{name,exact:true}).isDisabled(),true);
   assert.equal(await viewer.getByLabel('CSV file',{exact:true}).isDisabled(),true);
+  assert.equal(await viewer.getByRole('region',{name:'Scheduled reports'}).count(),0);
+  assert.equal(await viewer.getByRole('button',{name:'Audit log',exact:true}).count(),0);
+  const refused=await viewer.evaluate(()=>Promise.all(['/api/crm/report-schedules','/api/crm/audit'].map(async path=>(await fetch(path)).status)));
+  assert.deepEqual(refused,[403,403]);
   denied=await viewer.evaluate(async({definition,batch,source})=>{
    const me=await fetch('/api/auth/me').then(response=>response.json()),headers={'X-CSRF-Token':me.csrfToken,'Content-Type':'text/csv','Idempotency-Key':batch.idempotencyKey,'X-Source-System':'wimblo-ui','If-Match':String(batch.version),'X-Source-SHA256':batch.sourceSha256};
    const results={role:me.membership.role,csrfPresent:Boolean(me.csrfToken)};
@@ -198,6 +243,8 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  const downloadPending=page.waitForEvent('download');downloadPending.catch(()=>{});
  await page.getByRole('button',{name:'Export complete CSV',exact:true}).click();
  const exported=await exportPending;
+ const exportedDefinition=exported.request().postDataJSON().definition;
+ assert.deepEqual({...exportedDefinition,filters:exportedDefinition.filters??[]},definition);
  assert.equal(exported.status(),200,await exported.text());
  const expectedCsv='displayName,status\r\n'+expectedRows.map(row=>`${cell(row.displayName)},${cell(row.status)}\r\n`).join('');
  assert.equal(await exported.text(),expectedCsv);
@@ -207,7 +254,116 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  const exportedFacts=await facts(harness,account),exportAudit=exportedFacts.audit.filter(row=>row.action==='export.report.generated');
  assert.deepEqual(exportAudit,[{action:'export.report.generated',actor_identity_id:account.owner.identityId,target_id:'parties',details:{dataset:'parties',columns:definition.columns}}]);
 
+ await verifyPreparation({page,harness,account,report:allRowsSaved.body.report,expectedRows});
+ await verifyAuditLog({page,mobile,reportName,displayName});
  const owner=await page.evaluate(async()=>{const me=await fetch('/api/auth/me').then(response=>response.json());return {role:me.membership.role,identityId:me.identity.identityId};});
  assert.deepEqual(owner,{role:'owner',identityId:account.owner.identityId});
- return {dashboard:true,reportExecution:true,savedReportReload:true,savedSortReloadExecution:true,savedReportId:report.reportId,csvExactRows:expectedRows.length,exportAudit:true,invalidImportRetainsSource:true,importPreview:true,importCommit:true,fixedTemplateSourceMappings:true,importMappingUpdate:true,importReplay:true,importReload:true,importAudit:true,importedPartyIds:updatedFacts.mappings.map(row=>row.target_subject_id),expectedPartyCount:updatedFacts.parties.length,viewerDenied:denied,ownerSessionPreserved:true,noOverflow:true};
+ return {dashboard:true,reportExecution:true,savedReportReload:true,savedSortReloadExecution:true,savedDateRangeReload:true,preparedReportReload:true,preparationCancellation:true,auditLogRead:true,privateToolsDenied:true,savedReportId:report.reportId,csvExactRows:expectedRows.length,exportAudit:true,invalidImportRetainsSource:true,importPreview:true,importCommit:true,fixedTemplateSourceMappings:true,importMappingUpdate:true,importReplay:true,importReload:true,importAudit:true,importedPartyIds:updatedFacts.mappings.map(row=>row.target_subject_id),expectedPartyCount:updatedFacts.parties.length,viewerDenied:denied,ownerSessionPreserved:true,noOverflow:true};
+}
+
+// The generated snapshot must survive a reload. Only the worker's clock advances.
+async function verifyPreparation({page,harness,account,report,expectedRows}){
+ const box=page.getByRole('region',{name:'Scheduled reports',exact:true});
+ const button=name=>box.getByRole('button',{name,exact:true});
+ const path='/api/crm/report-schedules';
+ const future=minutes=>new Date(Date.now()+minutes*60000).toISOString().slice(0,16);
+ async function schedule(minutes){
+  const due=future(minutes);
+  await box.getByLabel('Saved report',{exact:true}).selectOption(report.reportId);
+  await box.getByLabel('Preparation time (UTC)',{exact:true}).fill(due);
+  const created=responseFor(page,path,'POST');
+  await button('Schedule report').press('Enter');
+  const {schedule}=await json(await created,201);
+  assert.equal(schedule.reportId,report.reportId);
+  assert.equal(schedule.reportVersion,report.version);
+  assert.equal(new Date(schedule.dueAt).toISOString(),due+':00.000Z');
+  await box.getByText('Pending',{exact:true}).waitFor();
+  return schedule;
+ }
+ const first=await schedule(5);
+ const cancelling=responseFor(page,path+'/'+first.scheduleId+'/cancel','POST');
+ await button('Cancel preparation').click();
+ const cancelled=await json(await cancelling,200);
+ assert.equal(cancelled.schedule.scheduleId,first.scheduleId);
+ await box.getByText('Cancelled',{exact:true}).waitFor();
+ const second=await schedule(10);
+ const {createModuleService}=await import('../../server/production/moduleService.js');
+ const {createCrmReportScheduleService}=await import('../../server/production/crmReportScheduleService.js');
+ const {tenantPool}=harness,moduleService=createModuleService({tenantPool});
+ const run=()=>createCrmReportScheduleService({tenantPool,moduleService,clock:()=>new Date(second.dueAt)}).runDue({tenantId:account.tenantId});
+ const prepared=await run();assert.equal(prepared.ready,1);assert.equal(prepared.failed,0);
+ assert.equal((await run()).ready,0,'A restarted worker must not repeat a completed occurrence');
+ await button('Refresh schedules').click();
+ await box.getByText('Ready',{exact:true}).waitFor();
+ await page.reload();
+ await box.getByText('Cancelled',{exact:true}).waitFor();
+ await box.getByText('Ready',{exact:true}).waitFor();
+ const read=responseFor(page,path+'/'+second.scheduleId+'/result','GET');
+ await button('View prepared report').press('Enter');
+ const {result}=await json(await read,200);
+ assert.deepEqual(result.rows,expectedRows);assert.equal(result.truncated,false);
+ const table=box.getByRole('table',{name:'Prepared report',exact:true});
+ await table.getByRole('cell',{name:expectedRows[0].displayName,exact:true}).waitFor();
+ assert.deepEqual(await table.locator('tbody tr').allTextContents(),expectedRows.map(row=>row.displayName+row.status));
+ await reflow(page);
+ await button('Close prepared report').click();
+ assert.equal(await table.count(),0);
+ // A monthly run keeps its original day after a short month. Retain the
+ // completed occurrence if the owner cancels the remaining series.
+ const anchor=new Date().getUTCFullYear()+2;
+ const firstRun=anchor+'-01-31T11:45';
+ await box.getByLabel('Saved report',{exact:true}).selectOption(report.reportId);
+ await box.getByLabel('Preparation time (UTC)',{exact:true}).fill(firstRun);
+ await box.getByRole('combobox',{name:'Repeat',exact:true}).selectOption('monthly');
+ await box.getByRole('spinbutton',{name:'Number of runs',exact:true}).fill('3');
+ await button('Review dates').press('Enter');
+ const dates=box.getByRole('list',{name:'Run dates (UTC)'});
+ await dates.waitFor();
+ assert.equal(await dates.getByRole('listitem').count(),3);
+ await reflow(page);
+ const recurring=responseFor(page,path,'POST');
+ await button('Confirm schedule').press('Enter');
+ const {schedules}=await json(await recurring,201);
+ assert.equal(schedules.length,3);
+ assert.deepEqual(schedules.map(item=>item.dueAt),[0,1,2].map(month=>new Date(Date.UTC(anchor,month+1,0,11,45)).toISOString()));
+ assert.deepEqual(schedules.map(item=>item.seriesIndex),[1,2,3]);
+ assert.ok(schedules[0].seriesId&&schedules.every(item=>item.seriesId===schedules[0].seriesId));
+ const worker=createCrmReportScheduleService({tenantPool,moduleService,clock:()=>new Date(schedules[0].dueAt)});
+ assert.deepEqual(await worker.runDue({tenantId:account.tenantId}),{ready:1,failed:0});
+ await page.reload();
+ await button('Cancel series').first().waitFor();
+ await button('Cancel series').first().click();
+ const pending=page.waitForResponse(res=>res.request().method()==='POST'&&new URL(res.url()).pathname.endsWith('/cancel-series'));
+ await button('Confirm cancellation').click();
+ assert.equal((await json(await pending,200)).cancelledCount,2);
+ await page.reload();
+ await box.getByText('Cancelled',{exact:true}).first().waitFor();
+ assert.equal(await button('Cancel series').count(),0);
+ const seriesFacts=await tenantPool.withTenantSession(account.tenantId,async db=>(await db.query(
+  'SELECT status FROM crm_report_schedules WHERE tenant_id=$1 AND series_id=$2 ORDER BY series_index',
+  [account.tenantId,schedules[0].seriesId])).rows.map(row=>row.status));
+ assert.deepEqual(seriesFacts,['ready','cancelled','cancelled']);
+ await reflow(page);
+}
+
+async function reflow(page){
+ const original=page.viewportSize();
+ try{await page.setViewportSize({width:320,height:844});await noOverflow(page);}
+ finally{await page.setViewportSize(original);}
+}
+
+async function verifyAuditLog({page,mobile,reportName,displayName}){
+ const pending=responseFor(page,'/api/crm/audit','GET');
+ await navigate(page,mobile,'Audit log','Audit log');
+ const {events}=await json(await pending,200);
+ assert.ok(events.some(event=>event.action==='export.report.generated'));
+ for(const event of events)assert.deepEqual(Object.keys(event).sort(),['action','auditId','occurredAt','targetType']);
+ const list=page.getByRole('list',{name:'Audit events',exact:true});
+ await list.getByText('Report exported',{exact:true}).waitFor();
+ assert.equal(await list.getByRole('listitem').count(),events.length);
+ for(const privateValue of [reportName,displayName])assert.ok(!(await list.innerText()).includes(privateValue));
+ await reflow(page);
+ await page.reload();
+ await list.getByText('Report exported',{exact:true}).waitFor();
+ await noOverflow(page);
 }

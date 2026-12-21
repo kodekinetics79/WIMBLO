@@ -1,0 +1,175 @@
+import React, {useEffect, useRef, useState} from 'react';
+
+const path = '/auth/invitations';
+const roles = {viewer: 'Viewer', staff: 'Staff', admin: 'Admin'};
+const statuses = {pending: 'Pending', expired: 'Expired', revoked: 'Revoked', consumed: 'Accepted'};
+const empty = {rows: [], cursor: null, available: false, loaded: false, email: '', role: 'viewer',
+  review: null, busy: '', error: '', notice: '', focus: ''};
+const uuid = value => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
+const address = value => typeof value === 'string' && value.length <= 320
+  && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/u.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
+const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const pending = row => row.status === 'pending' && Date.parse(row.expiresAt) > Date.now();
+const denied = 'Invitations require owner access and a recent sign-in. Check your access or sign in again.';
+const refused = error => [401, 403, 428].includes(error?.status);
+
+function invitation(row) {
+  const {invitationId, normalizedEmail, role, status, expiresAt, createdAt, version} = row;
+  if (!uuid(invitationId) || !address(normalizedEmail) || !Object.hasOwn(roles, role)
+    || !Object.hasOwn(statuses, status) || !instant(expiresAt) || !instant(createdAt)
+    || !Number.isSafeInteger(version) || version < 1) throw new Error();
+  return {invitationId, normalizedEmail, role, status, expiresAt, createdAt, version};
+}
+
+export default function WorkspaceInvitations({client, role}) {
+  const [state, setState] = useState(empty);
+  const session = useRef(null), destination = useRef(null);
+  const current = token => token && session.current === token && !token.signal.aborted;
+  function update(token, patch) {
+    if (!current(token)) return;
+    token.state = {...token.state, focus: '', ...patch};
+    setState(token.state);
+  }
+
+  async function load(token, cursor = null, warning = '', focus = true) {
+    if (!current(token) || token.state.busy || token.state.review || (cursor && token.state.cursor !== cursor)) return;
+    const previous = cursor ? token.state.rows : [];
+    update(token, {...empty, rows: previous, busy: 'Loading invitations…'});
+    try {
+      const result = await client.request(path + '?limit=25' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), {signal: token.signal});
+      if (!current(token)) return;
+      const {invitations, nextCursor, deliveryAvailable} = result;
+      if (!Array.isArray(invitations) || invitations.length > 25 || typeof deliveryAvailable !== 'boolean'
+        || !(nextCursor === null || (uuid(nextCursor) && nextCursor !== cursor && invitations.length))) throw new Error();
+      const rows = previous.concat(invitations.map(invitation));
+      if (new Set(rows.map(row => row.invitationId)).size !== rows.length) throw new Error();
+      update(token, {rows, cursor: nextCursor, available: deliveryAvailable, loaded: true, busy: '',
+        error: warning, focus: warning ? 'message' : !focus ? '' : cursor ? 'row-' + previous.length : 'history'});
+    } catch (cause) {
+      const error = refused(cause) ? denied : 'Invitation history is unavailable. Refresh invitations to try again.';
+      update(token, {...empty, error: warning ? warning + ' ' + error : error, focus: focus ? 'message' : ''});
+    }
+  }
+
+  useEffect(() => {
+    if (role !== 'owner') return;
+    const controller = new AbortController();
+    const token = {client, signal: controller.signal, state: empty};
+    session.current = token;
+    load(token, null, '', false);
+    return () => {controller.abort(); session.current = null;};
+  }, [client, role]);
+  useEffect(() => {
+    if (state.focus) destination.current?.focus();
+  }, [state]);
+
+  if (role !== 'owner') return null;
+  const token = session.current;
+  if (token?.client !== client || token.state !== state) return <p role="status">Loading invitations…</p>;
+  const idle = () => current(token) && !token.state.busy && !token.state.review && token.state.loaded;
+  const {rows, available, busy, loaded, review, error, notice, cursor} = state;
+  const locked = Boolean(busy || review);
+  const focus = name => state.focus === name ? {ref: destination, tabIndex: -1} : {};
+  const focusButton = name => state.focus === name ? destination : undefined;
+
+  function change(event) {
+    if (!idle() || !token.state.available) return;
+    const {name, value} = event.target;
+    if (name === 'email' || (name === 'role' && Object.hasOwn(roles, value)))
+      update(token, {[name]: value, error: '', notice: ''});
+  }
+  function reviewSend(event) {
+    event.preventDefault();
+    if (!idle() || !token.state.available) return;
+    const email = token.state.email.trim().toLowerCase();
+    if (!address(email)) {
+      update(token, {error: 'Enter one complete email address.', notice: '', focus: 'email'});
+      return;
+    }
+    update(token, {review: {email, role: token.state.role}, error: '', notice: '', focus: 'review'});
+  }
+  function reviewRevoke(row) {
+    if (!idle() || !token.state.rows.includes(row)) return;
+    if (!pending(row)) return load(token, null, 'The invitation expired. Check the refreshed history.');
+    update(token, {review: {row, email: row.normalizedEmail, role: row.role}, error: '', notice: '', focus: 'review'});
+  }
+  function cancel() {
+    if (current(token) && token.state.review === review && !token.state.busy)
+      update(token, {review: null, focus: review.row?.invitationId ?? 'send'});
+  }
+  async function confirm() {
+    if (!current(token) || !review || token.state.review !== review || token.state.busy) return;
+    const {row, email, role: invitedRole} = review;
+    if (!row && !token.state.available) return;
+    update(token, {busy: row ? 'Revoking invitation…' : 'Creating invitation…'});
+    try {
+      if (row && !pending(row)) throw new Error();
+      const url = row ? path + '/' + row.invitationId + '/revoke' : path;
+      const body = row ? {expectedVersion: row.version} : {email, role: invitedRole};
+      const result = await client.request(url, {method: 'POST', body, signal: token.signal});
+      if (!current(token)) return;
+      const saved = invitation(result.invitation);
+      if (saved.normalizedEmail !== email || saved.role !== invitedRole || (row
+        ? saved.invitationId !== row.invitationId || saved.status !== 'revoked' || saved.version !== row.version + 1
+        : !pending(saved) || token.state.rows.some(item => item.invitationId === saved.invitationId))) throw new Error();
+      const updated = row ? token.state.rows.map(item => item === row ? saved : item) : [saved, ...token.state.rows];
+      update(token, {rows: updated, busy: '', review: null, focus: 'message',
+        ...(!row && {email: '', role: 'viewer'}), notice: row ? 'Invitation revoked.' : 'Invitation created.'});
+    } catch (cause) {
+      if (!current(token)) return;
+      if (refused(cause)) return update(token, {...empty, error: denied, focus: 'message'});
+      const warning = row ? 'Revocation was not confirmed. Check the invitation status before trying again.'
+        : 'We couldn’t confirm this invitation. Check the history and revoke any pending invitation for this address before sending another.';
+      update(token, {busy: '', review: null});
+      await load(token, null, warning);
+    }
+  }
+
+  return <section className="workspace-invitations" aria-labelledby="invitations-title">
+    <div className="invitation-heading">
+      <h2 id="invitations-title">Workspace invitations</h2>
+      <button type="button" disabled={locked} onClick={() => load(token)}>Refresh invitations</button>
+    </div>
+    {busy && <p role="status">{busy}</p>}
+    {error && <p className="prod-inline-error" id="invitation-error" role="alert" {...focus('message')}>{error}</p>}
+    {notice && <p className="prod-notice" role="status" {...focus('message')}>{notice}</p>}
+    {loaded && !available && <p className="prod-readonly-banner" role="status">Invitation delivery is unavailable. You can still review and revoke pending invitations.</p>}
+    {loaded && available && <form aria-label="Invite a member" noValidate onSubmit={reviewSend}>
+      <label>Email address<input type="email" name="email" value={state.email} autoComplete="off" spellCheck={false}
+        maxLength={320} required disabled={locked} onChange={change} ref={focusButton('email')}
+        aria-invalid={state.focus === 'email' || undefined} aria-describedby={state.focus === 'email' ? 'invitation-error' : undefined}/></label>
+      <label>Invitation role<select name="role" value={state.role} disabled={locked} onChange={change}>
+        {Object.entries(roles).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      </select></label>
+      <button type="submit" ref={focusButton('send')} disabled={locked}>Review invitation</button>
+    </form>}
+    {review && <div role="group" aria-labelledby="invitation-review" className="invitation-review">
+      <h3 id="invitation-review" {...focus('review')}>{review.row ? 'Revoke this invitation?' : 'Review invitation'}</h3>
+      <p><strong>{review.email}</strong> · {roles[review.role]}</p>
+      <p id="invitation-impact">{review.row ? 'The recipient will no longer be able to use this invitation.'
+        : 'The recipient can join this workspace with the selected role when they accept.'}</p>
+      <div className="invitation-actions">
+        <button type="button" disabled={Boolean(busy)} onClick={cancel}>{review.row ? 'Cancel revocation' : 'Cancel invitation'}</button>
+        <button type="button" disabled={Boolean(busy)} onClick={confirm} aria-describedby="invitation-impact">{review.row ? 'Confirm revocation' : 'Send invitation'}</button>
+      </div>
+    </div>}
+    {loaded && <h3 {...focus('history')}>Invitation history</h3>}
+    {loaded && !rows.length && <p role="status">No invitations yet.</p>}
+    {rows.length > 0 && <ul aria-label="Invitation history">
+      {rows.map((entry, index) => {
+        const active = pending(entry);
+        const status = !active && entry.status === 'pending' ? 'expired' : entry.status;
+        const at = active || status === 'expired' ? entry.expiresAt : entry.createdAt;
+        return <li key={entry.invitationId} {...focus('row-' + index)}>
+          <div id={'invitation-' + index}>
+            <strong>{entry.normalizedEmail}</strong> · {roles[entry.role]}
+            <p>{statuses[status]} · {active ? 'Expires' : status === 'expired' ? 'Expired on' : 'Created'} <time dateTime={at}>{new Date(at).toLocaleString()}</time></p>
+          </div>
+          {active && <button type="button" disabled={locked} ref={focusButton(entry.invitationId)}
+            aria-describedby={'invitation-' + index} onClick={() => reviewRevoke(entry)}>Revoke invitation</button>}
+        </li>;
+      })}
+    </ul>}
+    {cursor && <button type="button" disabled={locked} onClick={() => load(token, cursor)}>Load more invitations</button>}
+  </section>;
+}

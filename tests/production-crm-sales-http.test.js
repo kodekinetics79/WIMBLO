@@ -115,3 +115,104 @@ test('disabled module and stale version return safe errors without leaking inter
   assert.equal(staleResponse.status,409);
   assert.doesNotMatch(JSON.stringify(await staleResponse.json()),/SQL|SELECT|INSERT|internal/i);
 });
+
+test('Sales write schemas reject unrecognized keys, invalid dates, bad path IDs and imprecise money',async()=>{
+ let writes=0;
+ const run=async()=>{writes++;return {};};
+ const app=buildApp({ensureDefaultPipeline:run,createLead:run,convertLead:run,changeOpportunityStage:run});
+ const lead={partyId:randomUUID(),pipelineId:randomUUID(),stageId:randomUUID(),source:'web',expectedValueCents:0,currency:'USD',probability:1,expectedCloseDate:'2028-02-29'};
+ const convert={expectedVersion:1,name:'Order',probability:5,expectedCloseDate:'2028-02-29'};
+ const stage={stageId:randomUUID(),expectedVersion:1};
+ for(const [path,body] of [
+  ['/leads',{...lead,tenantId:randomUUID()}],['/leads',{...lead,expectedCloseDate:'2027-02-29'}],
+  ['/leads',{...lead,expectedCloseDate:'0000-01-01'}],['/leads',{...lead,expectedValueCents:0.5}],
+  ['/leads',{...lead,source:'bad\0text'}],['/leads',{...lead,expectedValueCents:Number.MAX_SAFE_INTEGER+1}],
+  ['/leads/'+randomUUID()+'/convert',{...convert,partyId:randomUUID()}],['/leads/invalid/convert',convert],
+  ['/leads/'+randomUUID()+'/convert',{...convert,amountCents:-1}],
+  ['/opportunities/'+randomUUID()+'/stage',{...stage,ownerIdentityId:randomUUID()}],['/opportunities/invalid/stage',stage]
+ ]){
+  assert.equal((await request(app,'/api/crm'+path,{method:'POST',body})).status,400,path);
+ }
+ assert.equal(writes,0);
+});
+
+test('named pipeline writes require complete IDs, trusted authority and matching path/body IDs',async()=>{
+  const calls=[];
+  const service={
+    createPipeline:async input=>{calls.push(input);return {pipelineId:input.pipelineId,created:calls.length===1};},
+    updatePipelineSettings:async input=>{calls.push(input);return {pipelineId:input.pipelineId};}
+  };
+  const app=buildApp(service,{actor:'admin'}),path='/api/crm/pipelines',pipelineId=randomUUID();
+  const stages=['open','won','lost'].map((kind,i)=>({stageId:randomUUID(),kind,position:i+1,name:kind,probability:[20,100,0][i]}));
+  const body={pipelineId,name:'Renewals',stages},post={method:'POST',body};
+  for(const data of [{...body,pipelineId:undefined},{...body,actorRole:'admin'},{...body,stages:stages.map(stage=>({...stage,version:1}))}]){
+    assert.equal((await request(app,path,{...post,body:data})).status,400);
+  }
+  for(const options of [{actor:'staff'},{actor:'owner',csrf:refuse},{actor:'owner',recent:refuse}]){
+    assert.equal((await request(buildApp(service,options),path,post)).status,403);
+  }
+  assert.equal(calls.length,0);
+  assert.equal((await request(app,path,post)).status,201);
+  assert.equal((await request(app,path,post)).status,200);
+  const patch={method:'PATCH',body:{...body,expectedVersion:1,stages:stages.map(({stageId,name,probability})=>({stageId,name,probability}))}};
+  assert.equal((await request(app,path+'/'+randomUUID(),patch)).status,400);
+  for(const suffix of ['default',pipelineId]){
+    assert.equal((await request(app,path+'/'+suffix,{...patch,body:{...patch.body,namedPipeline:true}})).status,400);
+  }
+  assert.equal((await request(app,path+'/'+pipelineId,patch)).status,200);
+  assert.equal((await request(app,path+'/default',patch)).status,200);
+  assert.deepEqual(calls.map(c=>c.namedPipeline),[undefined,undefined,true,undefined]);
+  for(const input of calls){
+    assert.equal(input.pipelineId,pipelineId);
+    assert.equal(input.tenantId,tenantId);
+    assert.equal(input.actorRole,'admin');
+    assert.equal(input.actorIdentityId,input.auditSession.identityId);
+  }
+});
+
+test('sales reads accept one valid pipeline ID on both collections',async()=>{
+  const calls=[],pipelineId=randomUUID(),list=async input=>{calls.push(input);return [];};
+  const app=buildApp({listLeads:list,listOpportunities:list},{actor:'viewer'});
+  for(const path of ['/api/crm/leads','/api/crm/opportunities']){
+    for(const id of ['','bad',pipelineId+'&pipelineId='+pipelineId]){
+      assert.equal((await request(app,path+'?pipelineId='+id)).status,400);
+    }
+    assert.equal((await request(app,path+'?pipelineId='+pipelineId+'&limit=7&offset=14')).status,200);
+  }
+  assert.deepEqual(calls.map(({pipelineId,limit,offset})=>[pipelineId,limit,offset]),[[pipelineId,7,14],[pipelineId,7,14]]);
+});
+
+test('lead creation passes a reviewed pipeline revision and rejects invalid revisions',async()=>{
+ const received=[];
+ const app=buildApp({createLead:async input=>{received.push(input);return {}; }});
+ const lead={partyId:randomUUID(),pipelineId:randomUUID(),stageId:randomUUID(),source:'web',expectedValueCents:0,currency:'USD',probability:1,expectedCloseDate:'2028-02-29'};
+ for(const expectedPipelineVersion of [0,-1,1.5,null,'2',Number.MAX_SAFE_INTEGER+1]){
+  assert.equal((await request(app,'/api/crm/leads',{method:'POST',body:{...lead,expectedPipelineVersion}})).status,400);
+ }
+ assert.equal((await request(app,'/api/crm/leads',{method:'POST',body:{...lead,expectedPipelineVersion:2}})).status,201);
+ assert.deepEqual(received.map(row=>row.expectedPipelineVersion),[2]);
+});
+
+test('lead qualification binds the reviewed revisions to the authenticated writer and path ID',async()=>{
+ const calls=[],leadId=randomUUID(),identityId=randomUUID(),path='/api/crm/leads/'+leadId+'/status';
+ const service={changeLeadStatus:async input=>{calls.push(input);return {leadId,status:input.status,version:2,ownerVersion:3};}};
+ const app=buildApp(service,{identityId});
+ const body={status:'qualified',expectedVersion:1,expectedOwnerVersion:3};
+ const post={method:'POST',body};
+ for(const options of [{actor:'viewer'},{csrf:refuse},{recent:refuse}]){
+  assert.equal((await request(buildApp(service,options),path,post)).status,403);
+ }
+ assert.equal((await request(app,'/api/crm/leads/bad/status',post)).status,400);
+ for(const patch of [{status:'new'},{status:'converted'},{status:'bad'},{expectedVersion:0},{expectedVersion:'1'},
+  {expectedOwnerVersion:undefined},{expectedOwnerVersion:1.5},{leadId},{actorIdentityId:identityId},{reason:'private'}]){
+  assert.equal((await request(app,path,{...post,body:{...body,...patch}})).status,400);
+ }
+ assert.equal(calls.length,0);
+ const response=await request(app,path,post);
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{lead:{leadId,status:'qualified',version:2,ownerVersion:3}});
+ assert.equal(calls.length,1);
+ const {auditSession,...input}=calls[0];
+ assert.equal(auditSession.identityId,identityId);
+ assert.deepEqual(input,{...body,leadId,tenantId,actorIdentityId:identityId,actorRole:'staff'});
+});

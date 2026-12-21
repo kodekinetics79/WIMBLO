@@ -23,15 +23,16 @@ function parseCells(source){
   if(char===','){row.push(cell);cell='';afterQuote=false;continue;}
   if(char==='\n'||char==='\r'){
    if(char==='\r'&&source[index+1]==='\n')index++;
+   const nonblank=row.length>0||cell.length>0||afterQuote;
    row.push(cell);cell='';afterQuote=false;
-   if(row.some(value=>value!==''))rows.push(row);
+   if(nonblank)rows.push(row);
    row=[];
    continue;
   }
   cell+=char;
  }
  if(quoted)fail('CSV quote is malformed.');
- if(cell||row.length){row.push(cell);if(row.some(value=>value!==''))rows.push(row);}
+ if(cell||row.length||afterQuote){row.push(cell);rows.push(row);}
  return rows;
 }
 
@@ -40,7 +41,8 @@ export function readPeopleCsv(source){
  if(source.includes('\uFFFD'))fail('CSV encoding is invalid.');
  const byteCount=byteLength(source);
  if(byteCount<1||byteCount>IMPORT_LIMITS.maxBytes)fail('CSV byte limit was exceeded.');
- const matrix=parseCells(source);
+ // A BOM precedes the first field, including a quoted header. Hash and count the original input.
+ const matrix=parseCells(source.startsWith('\uFEFF')?source.slice(1):source);
  if(!matrix.length)fail('CSV header is required.');
  if(matrix[0].length>IMPORT_LIMITS.maxColumns||matrix[0].some(value=>!validHeader(value)))fail('CSV headers are invalid or exceed their byte limit.');
  const headers=matrix[0].map(value=>value.trim());
@@ -50,15 +52,51 @@ export function readPeopleCsv(source){
  return {headers,matrix,byteCount};
 }
 
-export function normalizePeopleMapping(mapping=DEFAULT_PEOPLE_MAPPING,headers=null){
- const fields=Object.keys(DEFAULT_PEOPLE_MAPPING);
- if(!mapping||typeof mapping!=='object'||Array.isArray(mapping)||Object.keys(mapping).length!==fields.length||Object.keys(mapping).some(field=>!Object.hasOwn(DEFAULT_PEOPLE_MAPPING,field)))fail('CSV mapping must select exactly the four supported people fields.');
+export const ENTITY_MAPPINGS=Object.freeze({
+ people:DEFAULT_PEOPLE_MAPPING,
+ organizations:Object.freeze({externalKey:'external_key',displayName:'display_name',legalName:'legal_name'}),
+ contacts:Object.freeze({externalKey:'external_key',partyType:'party_type',partyExternalKey:'party_external_key',type:'type',value:'value'}),
+ relationships:Object.freeze({externalKey:'external_key',fromPartyType:'from_party_type',fromPartyExternalKey:'from_party_external_key',toPartyType:'to_party_type',toPartyExternalKey:'to_party_external_key',type:'type',effectiveFrom:'effective_from'})
+});
+export const ENTITY_FIELD_LABELS=Object.freeze({
+ people:PEOPLE_IMPORT_FIELDS,
+ organizations:Object.freeze({externalKey:'External key',displayName:'Display name',legalName:'Legal name'}),
+ contacts:Object.freeze({externalKey:'External key',partyType:'Party type',partyExternalKey:'Party external key',type:'Contact type',value:'Contact value'}),
+ relationships:Object.freeze({externalKey:'External key',fromPartyType:'From party type',fromPartyExternalKey:'From party external key',toPartyType:'To party type',toPartyExternalKey:'To party external key',type:'Relationship type',effectiveFrom:'Effective from'})
+});
+
+export function normalizeEntityMapping(entityType,mapping,headers=null){
+ if(typeof entityType!=='string'||!Object.hasOwn(ENTITY_MAPPINGS,entityType))fail('Invalid CSV record type.');
+ const expected=ENTITY_MAPPINGS[entityType],fields=Object.keys(expected);
+ if(!mapping||typeof mapping!=='object'||Array.isArray(mapping)||Object.keys(mapping).length!==fields.length||Object.keys(mapping).some(field=>!Object.hasOwn(expected,field)))
+  fail(entityType==='people'?'CSV mapping must select exactly the four supported people fields.':'CSV mapping must select exactly the supported fields.');
  const selected=fields.map(field=>{
-  if(!Object.hasOwn(mapping,field)||!validHeader(mapping[field]))fail('CSV mapping requires a bounded header for every people field.');
+  if(!Object.hasOwn(mapping,field)||!validHeader(mapping[field]))fail('CSV mapping requires a bounded header for every '+(entityType==='people'?'people ':'')+'field.');
   const header=mapping[field].trim();
   if(headers&&!headers.includes(header))fail('CSV mapping references an unknown or missing header.');
   return [field,header];
  });
  if(new Set(selected.map(([,header])=>header)).size!==fields.length)fail('CSV mapping must use a different header for each field.');
  return Object.fromEntries(selected);
+}
+
+export function normalizePeopleMapping(mapping=DEFAULT_PEOPLE_MAPPING,headers=null){
+ return normalizeEntityMapping('people',mapping,headers);
+}
+
+// Carry column names separately from the untouched file and keep them out of URLs.
+export function encodeColumnMapping(mapping){
+ const bytes=encoder.encode(JSON.stringify(mapping));
+ if(bytes.length>4096)fail('CSV mapping is too large.');
+ return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+}
+
+// Compare the server's interpretation with the selection before approving any writes.
+export async function expectedMappingSha256(kind,selection,headers){
+ const mapping=normalizeEntityMapping(kind,selection,headers);
+ if(kind==='organizations'&&!headers.includes('existing_party_id')&&JSON.stringify(mapping)===JSON.stringify(ENTITY_MAPPINGS.organizations)){
+  mapping.existingPartyId='existing_party_id';
+ }
+ const bytes=await globalThis.crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(mapping)));
+ return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
 }

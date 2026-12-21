@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {TENANT_TABLES,TENANT_FOUNDATION_TABLES} from '../server/persistence/roles.js';
+import {TENANT_TABLES,TENANT_FOUNDATION_TABLES,TENANT_RUNTIME_FUNCTIONS} from '../server/persistence/roles.js';
 const forcedTableCount=TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length;
-import {evaluateProductionFoundation,redactedReadinessJson,describeUnprobedGates,objectStorageEvidence,ACCEPTED_STORAGE_PROVIDERS,ATTESTED_GATE_IDS} from '../scripts/production-foundation-check.mjs';
+import {evaluateProductionFoundation,redactedReadinessJson,describeUnprobedGates,controlPrivilegeEvidence,objectStorageEvidence,ACCEPTED_STORAGE_PROVIDERS,ATTESTED_GATE_IDS} from '../scripts/production-foundation-check.mjs';
 
 // `probed:true` is what an independent probe (not an env string or an operator-written file) would set.
 // Nothing in collectProductionFoundationEvidence sets it today, so real runs can only reach Attested.
@@ -21,6 +21,16 @@ test('readiness evaluation has fixed gates and passes only complete current evid
   'runtime-profile','runtime-roles','schema-version','forced-rls','control-privileges','private-object-storage','mfa-key','web-worker-processes','dead-letters','backup-configuration'
  ]);
  assert.ok(report.gates.every(gate=>gate.status==='Pass'));
+});
+
+test('control privilege evidence requires the full tenant function set and no control table access',()=>{
+ const allowed={controlPlaneTables:0,tenantFunctions:TENANT_RUNTIME_FUNCTIONS.length};
+ assert.equal(controlPrivilegeEvidence(allowed).valid,true);
+ for(const tenantFunctions of [undefined,0,allowed.tenantFunctions-1,allowed.tenantFunctions+1]){
+  assert.equal(controlPrivilegeEvidence({...allowed,tenantFunctions}).valid,false);
+ }
+ assert.equal(controlPrivilegeEvidence({...allowed,controlPlaneTables:1}).valid,false);
+ assert.equal(controlPrivilegeEvidence(undefined).valid,false);
 });
 
 test('every missing or unsafe production gate blocks with a fixed reason code',()=>{

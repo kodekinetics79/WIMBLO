@@ -64,10 +64,12 @@ test('runtime hardening requires only the exact tenant and control function capa
   [{role_name:roles.tenant,can_create:false},{role_name:roles.control,can_create:false}],[],[],
   [
    {role_name:roles.tenant,signature:'public.wimblo_current_tenant()'},
+   {role_name:roles.tenant,signature:'wimblo_platform.can_reverse_import(uuid,uuid)'},
    {role_name:roles.tenant,signature:'wimblo_platform.active_membership(uuid,uuid)'},
    {role_name:roles.tenant,signature:'wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'},
    {role_name:roles.tenant,signature:'wimblo_platform.membership_role(uuid,uuid)'},
    {role_name:roles.tenant,signature:'wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamp with time zone)'},
+   {role_name:roles.control,signature:'wimblo_platform.lock_first_owner_workspace(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.tenant_state(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.runnable_tenant_ids()'},
    {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'}
@@ -77,7 +79,7 @@ test('runtime hardening requires only the exact tenant and control function capa
  const session={query:async(sql)=>{if(index===4)assert.match(sql,/to_regprocedure\('public\.wimblo_current_tenant\(\)'\)/);return {rows:baseRows[index++]};}};
  assert.deepEqual(await assertRuntimeRoleHardening(session,roles),{roles:2,leastPrivilege:true});
 
- for(const signature of ['public.wimblo_current_tenant()','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)']){
+ for(const signature of ['wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_current_tenant()','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)']){
   index=0;
   const missingSession={query:async()=>({rows:index===4?baseRows[index++].filter(row=>row.signature!==signature):baseRows[index++]})};
   await assert.rejects(()=>assertRuntimeRoleHardening(missingSession,roles),error=>error.message.includes(`${signature} required EXECUTE missing`));

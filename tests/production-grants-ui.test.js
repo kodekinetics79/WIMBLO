@@ -260,8 +260,8 @@ test('the API wrapper unwraps every response and sends the exact routes and bodi
   assert.equal((await api.updateMilestone(part.milestoneId,{expectedVersion:2})).version,3);
   assert.equal((await api.completeMilestone(part.milestoneId,{expectedVersion:2})).status,'completed');
   assert.equal((await api.reopenMilestone(part.milestoneId,{expectedVersion:3,reason:'r'})).milestoneId,part.milestoneId);
-  assert.equal((await api.linkGift(item.grantId,ID(500))).linkId,gl.linkId);
-  assert.deepEqual(client.calls.at(-1).body,{giftId:ID(500)});
+  assert.equal((await api.linkGift(item.grantId,{giftId:ID(500),expectedGiftVersion:3,expectedGrantVersion:4})).linkId,gl.linkId);
+  assert.deepEqual(client.calls.at(-1).body,{giftId:ID(500),expectedGiftVersion:3,expectedGrantVersion:4});
   assert.equal((await api.unlinkGift(gl.linkId,{expectedVersion:1,reason:'r'})).unlinked.reason,'r');
   assert.equal((await api.getReconciliation(item.grantId,{asOf:'2026-12-11'})).balanceCents,1250000);
   assert.equal(queryOf(client.calls.at(-1).path).asOf,'2026-12-11');
@@ -535,7 +535,7 @@ test('archiving a document needs a reason and states that it cannot be undone',a
 // Gift links: eligible gifts come from Fundraising read-only; the grant service stays the authority.
 // ---------------------------------------------------------------------------------------------------------------
 
-const giftRow=(extra={})=>({giftId:ID(500),partyId:FUNDER,giftDate:'2026-11-20',amountCents:750000,currency:'USD',giftType:'grant',status:'posted',externalRef:'RCF-PAY-1',...extra});
+const giftRow=(extra={})=>({giftId:ID(500),version:3,partyId:FUNDER,giftDate:'2026-11-20',amountCents:750000,currency:'USD',giftType:'grant',status:'posted',externalRef:'RCF-PAY-1',...extra});
 
 test('the link dialog offers only posted same-currency grant gifts from the funder that are not already linked',async()=>{
   const gifts=[giftRow(),giftRow({giftId:ID(501),giftType:'cash'}),giftRow({giftId:ID(502),currency:'EUR'}),giftRow({giftId:ID(503),status:'voided'}),giftRow({giftId:ID(504),giftDate:'2027-01-02'}),
@@ -547,7 +547,7 @@ test('the link dialog offers only posted same-currency grant gifts from the fund
   assert.match(dialog.props.fields.find(spec=>spec.name==='giftId').options[0].label,/2026-11-20 · \$7,500\.00 · RCF-PAY-1/);
   assert.match(renderToStaticMarkup(dialog.props.intro),/\$20,000\.00 awarded/);
   await dialog.props.onSubmit({giftId:ID(500)});
-  assert.deepEqual(client.calls.at(-1).body,{giftId:ID(500)});assert.deepEqual(done,['Gift linked.']);
+  assert.deepEqual(client.calls.at(-1).body,{giftId:ID(500),expectedGiftVersion:3,expectedGrantVersion:4});assert.deepEqual(done,['Gift linked.']);
   const empty=hookHarness('src/production/GrantsGiftDialogs.jsx').render({...props,seedGifts:[]},'GiftLinkDialog');
   assert.match(empty.props.blocked,/No eligible posted grant gifts/);
 });
@@ -931,8 +931,8 @@ test('the Grants item sits after Fundraising and before the work timeline, and n
 
 test('CrmWorkspace lazy-loads Grants, routes only when the nav offers it, and hands over the signed-in identity',()=>{
   const text=source('src/production/CrmWorkspace.jsx');
-  assert.match(text,/lazy\(\(\)=>import\('\.\/GrantsWorkspace\.jsx'\)\)/);assert.match(text,/route==='grants'/);assert.match(text,/identityId=\{session\.identity\.identityId\}/);
-  assert.match(text,/navigate\(next\)\{if\(!navigation\.some\(item=>item\.key===next\)\)/,'navigation refuses a route the pack does not offer');
+  assert.match(text,/lazy\(\(\)=>import\('\.\/GrantsWorkspace\.jsx'\)\)/);assert.match(text,/route==='grants'\?<GrantsWorkspace\b[^>]*identityId=\{session\.identity\.identityId\}/);
+  assert.match(text,/navigate\(next,focus=true\)\{if\(!navigation\.some\(item=>item\.key===next\)\)\{[^}]*return;/,'navigation refuses a route the pack does not offer');
 });
 
 test('a deep link to Grants falls back to the operating brief when the pack is disabled and routes to it when enabled',()=>{
@@ -982,7 +982,7 @@ test('synthetic evaluation ships read-only deterministic Grants data and never t
     assert.deepEqual((await api.listGrants({funderPartyId:ID(99)})).grants,[]);
     const summary=await api.getSummary({asOf:'2026-11-30'});assert.equal(summary.asOf,'2026-11-30');assert.ok(summary.pipeline.length>=1);
     await assert.rejects(()=>api.getGrant(ID(98)),error=>error.status===404);
-    for(const attempt of [()=>api.createGrant({}),()=>api.changeStage(awarded.grantId,{}),()=>api.completeMilestone(full.milestones[0].milestoneId,{}),()=>api.linkGift(awarded.grantId,ID(5))])
+    for(const attempt of [()=>api.createGrant({}),()=>api.changeStage(awarded.grantId,{}),()=>api.completeMilestone(full.milestones[0].milestoneId,{}),()=>api.linkGift(awarded.grantId,{giftId:ID(5),expectedGiftVersion:1,expectedGrantVersion:awarded.version})])
       await assert.rejects(attempt,error=>error.status===403&&/read-only/i.test(error.message));
     assert.equal(fetched,0);
     const search=await client.request('/crm/parties?search=riverbend&type=organization&limit=8');

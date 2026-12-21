@@ -1,13 +1,18 @@
-import {normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
+import {pipelineSettingsSchema} from './salesPipelineSettings.js';
+import {hasManagerGrant} from './crmManagerGrants.js';
+import {DEFAULT_PEOPLE_MAPPING,normalizePeopleMapping,normalizeEntityMapping} from '../../shared/peopleCsvMapping.js';
 import {z} from 'zod';
+import {MIMEType,TextDecoder} from 'node:util';
+import {createCrmAuditService} from './crmAuditService.js';
+import {createCrmSettingsService} from './crmSettingsService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 
 const uuid=z.string().uuid();
 const partySchema=z.object({
-  partyId:uuid.optional(),displayName:z.string().trim().min(1).max(200),status:z.enum(['active','inactive','merged']).optional()
+  partyId:uuid.optional(),displayName:z.string().trim().min(1).max(200),status:z.enum(['active','inactive']).optional()
 });
 const partyUpdateSchema=z.object({
-  displayName:z.string().trim().min(1).max(200).optional(),status:z.enum(['active','inactive','merged']).optional(),
+  displayName:z.string().trim().min(1).max(200).optional(),status:z.enum(['active','inactive']).optional(),
   expectedVersion:z.number().int().min(1)
 });
 const personSchema=partySchema.extend({
@@ -31,28 +36,42 @@ const relationshipSchema=z.object({
   effectiveTo:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable()
 }).strict();
 const relationshipUpdateSchema=z.object({expectedVersion:z.number().int().min(1),status:z.enum(['active','ended']),effectiveTo:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),reason:z.string().trim().min(10).max(1000)}).strict();
+const salesText=max=>z.string().trim().min(1).max(max).refine(value=>!value.includes('\0'));
+const salesDate=z.iso.date().refine(value=>!value.startsWith('0000'));
+const currencyScale=z.union([z.literal(0),z.literal(3)]).optional();
+const salesCurrency=z.string().trim().regex(/^[A-Za-z]{3}$/);
 const stageSchema=z.object({
-  stageId:uuid,name:z.string().trim().min(1).max(160),kind:z.enum(['open','won','lost']),
+  stageId:uuid,name:salesText(160),kind:z.enum(['open','won','lost']),
   position:z.number().int().min(1).max(100),probability:z.number().int().min(0).max(100)
-});
+}).strict();
 const defaultPipelineSchema=z.object({
-  pipelineId:uuid.optional(),name:z.string().trim().min(1).max(200),stages:z.array(stageSchema).min(3).max(100)
-});
+  pipelineId:uuid.optional(),name:salesText(200),stages:z.array(stageSchema).min(3).max(100)
+}).strict();
+const namedPipelineSchema=defaultPipelineSchema.extend({pipelineId:uuid});
 const leadSchema=z.object({
-  leadId:uuid.optional(),partyId:uuid,pipelineId:uuid,stageId:uuid,source:z.string().trim().min(1).max(120),
-  expectedValueCents:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),currency:z.string().trim().length(3),
-  probability:z.number().int().min(0).max(100),expectedCloseDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  currencyScale,
+  leadId:uuid.optional(),partyId:uuid,pipelineId:uuid,stageId:uuid,source:salesText(120),
+  expectedPipelineVersion:z.number().int().positive().optional(),
+  expectedValueCents:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),currency:salesCurrency,
+  probability:z.number().int().min(0).max(100),expectedCloseDate:salesDate,
   ownerIdentityId:uuid.optional().nullable()
-});
+}).strict();
+const leadStatusSchema=z.object({
+  currencyScale,
+  status:z.enum(['working','qualified','disqualified']),
+  expectedVersion:z.number().int().positive(),expectedOwnerVersion:z.number().int().positive()
+}).strict();
 const convertLeadSchema=z.object({
-  opportunityId:uuid.optional(),expectedVersion:z.number().int().min(1),
-  name:z.string().trim().min(1).max(200),amountCents:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-  currency:z.string().trim().length(3).optional(),probability:z.number().int().min(0).max(100),
-  expectedCloseDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
-});
+  currencyScale,
+  opportunityId:uuid.optional(),expectedVersion:z.number().int().min(1),expectedOwnerVersion:z.number().int().min(1).optional(),
+  name:salesText(200),amountCents:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  currency:salesCurrency.optional(),probability:z.number().int().min(0).max(100),
+  expectedCloseDate:salesDate
+}).strict();
 const opportunityStageSchema=z.object({
-  stageId:uuid,expectedVersion:z.number().int().min(1)
-});
+  currencyScale,
+  stageId:uuid,expectedVersion:z.number().int().min(1),expectedPipelineVersion:z.number().int().min(1).optional(),expectedOwnerVersion:z.number().int().min(1).optional()
+}).strict();
 const activitySchema=z.object({
   activityId:uuid.optional(),activityType:z.enum(['call','meeting','email','message','other']),summary:z.string().trim().min(1).max(500),
   outcome:z.string().trim().min(1).max(2000).optional().nullable(),occurredAt:z.string().datetime().optional()
@@ -67,6 +86,12 @@ const taskUpdateSchema=z.object({
 });
 const noteSchema=z.object({noteId:uuid.optional(),title:z.string().trim().min(1).max(300),body:z.string().trim().min(1).max(10000)});
 const noteRevisionSchema=z.object({expectedVersion:z.number().int().min(1),body:z.string().trim().min(1).max(10000)});
+const savedReportPageSchema=z.object({limit:z.string().regex(/^(?:[1-9][0-9]?|100)$/).optional(),before:uuid.optional()}).strict();
+const importHistorySchema=z.object({before:uuid.optional()}).strict();
+const reversalReviewSchema=z.object({}).strict();
+const reversalApplySchema=z.object({reviewedToken:z.string().min(1).max(3000),reason:z.string().trim().min(10).max(300)}).strict();
+const importKeySchema=z.string().trim().min(1).max(200).refine(value=>!value.includes(','));
+const entitySchema=z.enum(['people','organizations','contacts','relationships']);
 const importReconciliationSchema=z.object({reviewedToken:z.string().min(1).max(3000),reason:z.string().trim().min(10).max(500)}).strict();
 const attachmentSchema=z.object({linkId:uuid.optional(),objectId:z.string().trim().min(1).max(500),objectRevision:z.number().int().min(1),fileName:z.string().trim().min(1).max(255)});
 const ownerSchema=z.object({newOwnerIdentityId:uuid.nullable(),expectedVersion:z.number().int().min(1)});
@@ -94,10 +119,12 @@ const parseSalesQuery=(req,allowedStatuses)=>{
   if(status!==undefined&&!allowedStatuses.includes(status))persistenceFail(PERSISTENCE_CODES.INVALID,'Status is invalid.');
   if(!Number.isSafeInteger(limit)||limit<1||limit>100)persistenceFail(PERSISTENCE_CODES.INVALID,'Limit must be between 1 and 100.');
   if(!Number.isSafeInteger(offset)||offset<0)persistenceFail(PERSISTENCE_CODES.INVALID,'Offset must be zero or a positive integer.');
-  return {status:status??null,limit,offset};
+  const query={status:status??null,limit,offset};
+  if(allowedStatuses.length&&req.query.pipelineId!==undefined)query.pipelineId=parse(uuid,req.query.pipelineId);
+  return query;
 };
 
-export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImportService=null,requireTenantSession,requireCsrf,requireRecentAuthentication}={}){
+export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImportService=null,tenantPool=null,auditCursorSecret=null,requireTenantSession,requireCsrf,requireRecentAuthentication}={}){
   if(!app||typeof app.get!=='function')throw new TypeError('CRM routes require an Express app.');
   if(!crmService||typeof crmService!=='object')throw new TypeError('CRM routes require crmService.');
   for(const [name,value] of [['requireTenantSession',requireTenantSession],['requireCsrf',requireCsrf],['requireRecentAuthentication',requireRecentAuthentication]])if(typeof value!=='function')throw new TypeError(`CRM routes require ${name}.`);
@@ -112,7 +139,10 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     next();
   };
   const exportRole=(req,res,next)=>{
-    if(!['owner','admin'].includes(req.productionSession?.membership?.role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM export role is required.');
+    if(!['owner','admin'].includes(req.productionSession?.membership?.role)&&
+       !hasManagerGrant(req.productionSession,'export',req.body?.definition?.dataset)){
+      return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM export role is required.');
+    }
     next();
   };
   const importRole=(req,res,next)=>{
@@ -120,9 +150,34 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     next();
   };
   const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,writeRole];
+  const pipelineAdmin=(req,res,next)=>{
+    if(!['owner','admin'].includes(req.productionSession?.membership?.role))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Pipeline administration is unavailable.');
+    next();
+  };
   const exporter=[requireTenantSession,requireCsrf,requireRecentAuthentication,exportRole];
   const importer=[requireTenantSession,requireCsrf,requireRecentAuthentication,importRole];
   const read=[requireTenantSession,readRole];
+  if(tenantPool){
+    const settings=createCrmSettingsService({tenantPool});
+    const preferences=(req,res,next)=>{
+      res.set('Cache-Control','private, no-store');
+      if(Object.keys(req.query).length)persistenceFail(PERSISTENCE_CODES.INVALID,'Workspace settings do not accept query parameters.');
+      next();
+    };
+    app.get('/api/crm/settings',...read,preferences,async(req,res)=>{
+      res.json({settings:await settings.read(req.productionSession)});
+    });
+    app.put('/api/crm/settings',requireTenantSession,requireCsrf,requireRecentAuthentication,preferences,async(req,res)=>{
+      res.json({settings:await settings.update(req.productionSession,req.body)});
+    });
+  }
+  if(tenantPool&&auditCursorSecret){
+    const audit=createCrmAuditService({tenantPool,auditCursorSecret});
+    app.get('/api/crm/audit',requireTenantSession,requireRecentAuthentication,async(req,res)=>{
+      res.set('Cache-Control','private, no-store');
+      res.json(await audit.list(req.productionSession,req.query));
+    });
+  }
   const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId,auditSession:req.productionSession});
 
   app.get('/api/crm/parties',...read,async(req,res)=>res.json({parties:await crmService.listParties({...parseQuery(req),...context(req)})}));
@@ -139,15 +194,47 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
   app.post('/api/crm/relationships',...write,async(req,res)=>res.status(201).json({relationship:await crmService.createRelationship({...parse(relationshipSchema,req.body),...context(req)})}));
   app.patch('/api/crm/relationships/:relationshipId',...write,async(req,res)=>res.json({relationship:await crmService.updateRelationship({...parse(relationshipUpdateSchema,req.body),relationshipId:parse(uuid,req.params.relationshipId),...context(req)})}));
   app.get('/api/crm/pipelines',...read,async(req,res)=>res.json({pipelines:await crmService.listPipelines({...parseSalesQuery(req,[]),...context(req)})}));
+  app.patch('/api/crm/pipelines/default',...write,async(req,res)=>{
+    const pipeline=await crmService.updatePipelineSettings({...parse(pipelineSettingsSchema,req.body),...context(req)});
+    res.json({pipeline});
+  });
+  app.patch('/api/crm/pipelines/:pipelineId',...write,pipelineAdmin,async(req,res)=>{
+    const settings=parse(pipelineSettingsSchema,req.body);
+    if(settings.pipelineId!==parse(uuid,req.params.pipelineId).toLowerCase())persistenceFail(PERSISTENCE_CODES.INVALID,'Pipeline ID does not match.');
+    const pipeline=await crmService.updatePipelineSettings({...settings,...context(req),namedPipeline:true});
+    res.json({pipeline});
+  });
+  app.post('/api/crm/pipelines',...write,pipelineAdmin,async(req,res)=>{
+    const pipeline=await crmService.createPipeline({...parse(namedPipelineSchema,req.body),...context(req)});
+    res.status(pipeline.created===false?200:201).json({pipeline});
+  });
   app.post('/api/crm/pipelines/default',...write,async(req,res)=>{
     const pipeline=await crmService.ensureDefaultPipeline({...parse(defaultPipelineSchema,req.body),...context(req)});
     res.status(pipeline?.created===false?200:201).json({pipeline});
   });
   app.get('/api/crm/leads',...read,async(req,res)=>res.json({leads:await crmService.listLeads({...parseSalesQuery(req,['new','working','qualified','converted','disqualified']),...context(req)})}));
-  app.post('/api/crm/leads',...write,async(req,res)=>res.status(201).json({lead:await crmService.createLead({...parse(leadSchema,req.body),...context(req)})}));
-  app.post('/api/crm/leads/:leadId/convert',...write,async(req,res)=>res.status(201).json(await crmService.convertLead({...parse(convertLeadSchema,req.body),leadId:req.params.leadId,...context(req)})));
+  app.post('/api/crm/leads',...write,async(req,res)=>{
+    const lead=await crmService.createLead({...parse(leadSchema,req.body),...context(req)});
+    res.status(lead.created===false?200:201).json({lead});
+  });
+  app.post('/api/crm/leads/:leadId/status',...write,async(req,res)=>{
+    const lead=await crmService.changeLeadStatus({...parse(leadStatusSchema,req.body),leadId:parse(uuid,req.params.leadId),...context(req)});
+    res.json({lead});
+  });
+  app.post('/api/crm/leads/:leadId/convert',...write,async(req,res)=>{
+    const result=await crmService.convertLead({...parse(convertLeadSchema,req.body),leadId:parse(uuid,req.params.leadId),...context(req)});
+    res.status(result.created===false?200:201).json(result);
+  });
+  const historyQuery=z.object({
+    expectedVersion:z.string().regex(/^[1-9]\d{0,9}$/).transform(Number),
+    offset:z.string().regex(/^(0|[1-9]\d{0,9})$/).transform(Number).optional()
+  }).strict();
+  app.get('/api/crm/opportunities/:opportunityId/history',...read,async(req,res)=>{
+    const input={...parse(historyQuery,req.query),opportunityId:parse(uuid,req.params.opportunityId),...context(req)};
+    res.set('Cache-Control','no-store').json(await crmService.listOpportunityHistory(input));
+  });
   app.get('/api/crm/opportunities',...read,async(req,res)=>res.json({opportunities:await crmService.listOpportunities({...parseSalesQuery(req,['open','won','lost']),...context(req)})}));
-  app.post('/api/crm/opportunities/:opportunityId/stage',...write,async(req,res)=>res.json({opportunity:await crmService.changeOpportunityStage({...parse(opportunityStageSchema,req.body),opportunityId:req.params.opportunityId,...context(req)})}));
+  app.post('/api/crm/opportunities/:opportunityId/stage',...write,async(req,res)=>res.json({opportunity:await crmService.changeOpportunityStage({...parse(opportunityStageSchema,req.body),opportunityId:parse(uuid,req.params.opportunityId),...context(req)})}));
   app.get('/api/crm/members',...read,async(req,res)=>res.json({members:await crmService.listAssignmentMembers(context(req))}));
   app.get('/api/crm/subjects/:subjectId',...read,async(req,res)=>res.json({subject:await crmService.getSubject({subjectId:req.params.subjectId,...context(req)})}));
   app.post('/api/crm/subjects/:subjectId/activities',...write,async(req,res)=>res.status(201).json({activity:await crmService.createActivity({...parse(activitySchema,req.body),subjectId:req.params.subjectId,...context(req)})}));
@@ -172,9 +259,9 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     res.json({dashboard:await crmReportingService.dashboard({dataset,from,to,...context(req)})});
    });
    app.get('/api/crm/reports',...read,async(req,res)=>{
-    const limit=req.query.limit===undefined?undefined:Number(req.query.limit);
-    if(limit!==undefined&&(!Number.isSafeInteger(limit)||limit<1||limit>100))persistenceFail(PERSISTENCE_CODES.INVALID,'Limit must be between 1 and 100.');
-    res.json(await crmReportingService.listReports({limit,...context(req)}));
+    const {before,limit}=parse(savedReportPageSchema,req.query);
+    res.set('Cache-Control','private, no-store');
+    res.json(await crmReportingService.listReports({limit:limit===undefined?undefined:Number(limit),...(before?{before}:{}),...context(req)}));
    });
    app.post('/api/crm/reports/execute',requireTenantSession,requireCsrf,readRole,async(req,res)=>res.json(await crmReportingService.executeReport({...parse(reportRequestSchema,req.body),...context(req)})));
    app.post('/api/crm/reports',...write,async(req,res)=>res.status(201).json({report:await crmReportingService.saveReport({...parse(reportSaveSchema,req.body),...context(req)})}));
@@ -182,20 +269,83 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
    app.post('/api/crm/exports',...exporter,async(req,res)=>{const result=await crmReportingService.exportReport({...parse(reportRequestSchema,req.body),...context(req)});res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition',`attachment; filename="${result.filename.replace(/[^A-Za-z0-9._-]/g,'_')}"`);res.setHeader('X-Content-Type-Options','nosniff');res.send(result.csv);});
   }
   if(crmImportService){
+   if(typeof crmImportService.listImportHistory==='function'){
+    app.get('/api/crm/imports/history',requireTenantSession,requireRecentAuthentication,importRole,async(req,res)=>{
+     res.set('Cache-Control','private, no-store');
+     const {before}=parse(importHistorySchema,req.query);
+     res.json(await crmImportService.listImportHistory({...context(req),before}));
+    });
+   }
    const importSource=req=>{
-    const sourceSystem=req.get('X-Source-System');if(!sourceSystem||typeof req.body!=='string')persistenceFail(PERSISTENCE_CODES.INVALID,'Import source or CSV body is invalid.');
-    if(Object.keys(req.query).some(key=>key!=='mapping'))persistenceFail(PERSISTENCE_CODES.INVALID,'Import query is invalid.');
-    if(req.query.mapping===undefined)return {sourceSystem,csv:req.body};
+    const sourceSystem=req.get('X-Source-System');
+    if(!sourceSystem||!req.is('text/csv'))persistenceFail(PERSISTENCE_CODES.INVALID,'Import source or CSV body is invalid.');
+    let csv;
+    try{
+     const charset=new MIMEType(req.get('Content-Type')).params.get('charset');
+     if(charset&&!['utf-8','utf8'].includes(charset.toLowerCase()))throw new Error('Unsupported charset.');
+     // The raw production parser enforces 1 MiB. Fatal UTF-8 decoding rejects invalid
+     // bytes; ignoreBOM preserves a leading BOM as part of the submitted source hash.
+     csv=Buffer.isBuffer(req.body)?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(req.body):req.body;
+    }catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import CSV encoding is invalid.');}
+    if(typeof csv!=='string')persistenceFail(PERSISTENCE_CODES.INVALID,'Import CSV body is invalid.');
+    const query=req.query;
+    if(Object.keys(query).some(key=>key!=='mapping'))persistenceFail(PERSISTENCE_CODES.INVALID,'Import query is invalid.');
+    const encoded=req.get('X-Column-Mapping');
+    if(encoded!==undefined){
+     const entityType=parse(entitySchema,req.get('X-Entity-Type')??'people');
+     try{
+      if(query.mapping!==undefined||!encoded||encoded.length>5462)throw new Error();
+      const bytes=Buffer.from(encoded,'base64url');
+      if(bytes.length>4096||bytes.toString('base64url')!==encoded)throw new Error();
+      const decoded=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      return {sourceSystem,csv,mapping:normalizeEntityMapping(entityType,JSON.parse(decoded))};
+     }catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import column mapping is invalid.');}
+    }
+    if(query.mapping===undefined)return {sourceSystem,csv};
+    if(req.get('X-Entity-Type')!==undefined&&req.get('X-Entity-Type')!=='people')persistenceFail(PERSISTENCE_CODES.INVALID,'Use a column mapping header for this record type.');
     let mapping;
-    try{if(typeof req.query.mapping!=='string'||Buffer.byteLength(req.query.mapping,'utf8')>4096)throw new Error();mapping=normalizePeopleMapping(JSON.parse(req.query.mapping));}
-    catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import column mapping is invalid.');}
-    return {sourceSystem,csv:req.body,mapping};
+    try{
+     if(typeof query.mapping!=='string'||Buffer.byteLength(query.mapping,'utf8')>4096)throw new Error();
+     mapping=normalizePeopleMapping(JSON.parse(query.mapping));
+    }catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import column mapping is invalid.');}
+    return {sourceSystem,csv,mapping};
    };
-   const importIdentity=req=>{const idempotencyKey=req.get('Idempotency-Key');if(!idempotencyKey)persistenceFail(PERSISTENCE_CODES.INVALID,'Import identity is invalid.');return {idempotencyKey,...importSource(req)};};
-   app.post('/api/crm/imports/preview',...importer,async(req,res)=>res.status(201).json({batch:await crmImportService.previewPeople({...importIdentity(req),...context(req)})}));
-   app.post('/api/crm/imports/mappings/review',...importer,async(req,res)=>res.json(await crmImportService.reviewPeopleMappingConflicts({...importSource(req),...context(req)})));
-   app.post('/api/crm/imports/mappings/reconcile',...importer,async(req,res)=>res.json({mapping:await crmImportService.reconcilePeopleMapping({...parse(importReconciliationSchema,req.body),...context(req)})}));
-   app.post('/api/crm/imports/:batchId/commit',...importer,async(req,res)=>{const expectedVersion=Number(req.get('If-Match')),expectedSourceSha256=req.get('X-Source-SHA256');if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)persistenceFail(PERSISTENCE_CODES.INVALID,'Import version is invalid.');res.json({batch:await crmImportService.commitPeople({...importIdentity(req),batchId:req.params.batchId,expectedVersion,expectedSourceSha256,...context(req)})});});
+   const importIdentity=req=>({idempotencyKey:parse(importKeySchema,req.get('Idempotency-Key')),...importSource(req)});
+   const jsonAction=req=>{
+    if(req.get('X-Column-Mapping')!==undefined||!req.is('application/json')||Object.keys(req.query).length)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid import request.');
+    return req.body;
+   };
+   const runImport=async(method,legacy,req,input,{mappingReview=false}={})=>{
+    const entityType=parse(entitySchema,req.get('X-Entity-Type')??'people');
+    if(mappingReview&&!['people','organizations'].includes(entityType))persistenceFail(PERSISTENCE_CODES.INVALID,'Mapping review supports people and organizations only.');
+    if(typeof crmImportService[method]==='function'){
+     // Older clients treat unmapped columns as metadata. Only explicit typed
+     // templates may interpret existing_party_id as a request to link a record.
+     const defaults=input.csv!==undefined&&req.get('X-Entity-Type')===undefined?{mapping:DEFAULT_PEOPLE_MAPPING}:{};
+     return crmImportService[method]({...defaults,...input,...context(req),entityType});
+    }
+    if(entityType!=='people')persistenceFail(PERSISTENCE_CODES.INVALID,'Import entity type is unavailable.');
+    return crmImportService[legacy]({...input,...context(req)});
+   };
+   app.post('/api/crm/imports/preview',...importer,async(req,res)=>res.status(201).json({batch:await runImport('previewEntity','previewPeople',req,importIdentity(req))}));
+   app.post('/api/crm/imports/mappings/review',...importer,async(req,res)=>res.json(await runImport('reviewEntityMappingConflicts','reviewPeopleMappingConflicts',req,importSource(req),{mappingReview:true})));
+   app.post('/api/crm/imports/mappings/reconcile',...importer,async(req,res)=>res.json({mapping:await runImport('reconcileEntityMapping','reconcilePeopleMapping',req,parse(importReconciliationSchema,jsonAction(req)),{mappingReview:true})}));
+   if(typeof crmImportService.reviewReversal==='function'&&typeof crmImportService.reverseImport==='function'){
+    app.post('/api/crm/imports/:batchId/reversal/review',...importer,async(req,res)=>{
+     const batchId=parse(uuid,req.params.batchId).toLowerCase();parse(reversalReviewSchema,jsonAction(req));
+     res.json({review:await crmImportService.reviewReversal({batchId,...context(req)})});
+    });
+    app.post('/api/crm/imports/:batchId/reversal/apply',...importer,async(req,res)=>{
+     const batchId=parse(uuid,req.params.batchId).toLowerCase(),input=parse(reversalApplySchema,jsonAction(req)),idempotencyKey=parse(importKeySchema,req.get('Idempotency-Key'));
+     res.json({reversal:await crmImportService.reverseImport({...input,batchId,idempotencyKey,...context(req)})});
+    });
+   }
+   app.post('/api/crm/imports/:batchId/commit',...importer,async(req,res)=>{
+    const versionHeader=req.get('If-Match'),expectedVersion=Number(versionHeader),expectedSourceSha256=req.get('X-Source-SHA256');
+    if(!/^[1-9][0-9]*$/.test(versionHeader??'')||!Number.isSafeInteger(expectedVersion))persistenceFail(PERSISTENCE_CODES.INVALID,'Import version is invalid.');
+    if(!/^[a-f0-9]{64}$/.test(expectedSourceSha256??''))persistenceFail(PERSISTENCE_CODES.INVALID,'Import source digest is invalid.');
+    res.json({batch:await runImport('commitEntity','commitPeople',req,{...importIdentity(req),batchId:parse(uuid,req.params.batchId).toLowerCase(),expectedVersion,expectedSourceSha256})});
+   });
   }
   return crmService;
 }

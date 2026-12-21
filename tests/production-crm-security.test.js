@@ -169,6 +169,7 @@ test('receipt writes record exactly one sensitive audit fact',async()=>{
 test('import preview and commit record one audit fact each',async()=>{
  const tenantId=randomUUID(),actorId=randomUUID(),audit=auditStub(),csv='external_key,display_name,first_name,last_name\nA-1,Ada,Ada,Lovelace\n';
  const pool={withTransaction:async(_tenant,fn)=>fn({query:async(sql)=>{
+  if(sql.includes('import-actor:active'))return {rows:[{active:true}],rowCount:1};
   if(sql.includes('import-batch:by-key'))return {rows:[],rowCount:0};
   if(sql.includes('import-map:snapshot'))return {rows:[],rowCount:0};
   if(sql.includes('import-batch:insert'))return {rows:[{batch_id:randomUUID(),status:'previewed',version:1,inserted_count:1,updated_count:0,unchanged_count:0,expires_at:'2026-01-02T00:00:00Z'}],rowCount:1};

@@ -1,0 +1,6 @@
+.ms-workspace{max-width:64rem;margin:0 auto;padding:clamp(1rem,4vw,2.5rem)}
+.ms-workspace .fr-actions{align-items:end}
+.ms-workspace label{display:grid;min-width:0;max-width:100%;gap:.35rem}
+.ms-workspace select{max-width:100%;width:100%;min-width:0}
+.mb-labels .ms-requested{background:var(--river);color:var(--paper)}
+@media print{.ms-workspace{display:none}}

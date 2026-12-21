@@ -1,0 +1,180 @@
+export const registrationLabels={confirmed:'Confirmed',waitlisted:'Waitlisted',checked_in:'Checked in',cancelled:'Cancelled'};
+export const activityLabels={created:'Event created',registered:'Registration confirmed',waitlisted:'Added to waitlist',promoted:'Promoted from waitlist',
+ cancelled:'Registration cancelled',checked_in:'Checked in',closed:'Event closed'};
+
+const id=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const text=value=>typeof value==='string'&&Boolean(value.trim());
+const instant=value=>text(value)&&value.endsWith('Z')&&Number.isFinite(Date.parse(value));
+const count=n=>Number.isSafeInteger(n)&&n>=0;
+const positive=n=>count(n)&&n>0;
+function check(ok,message='Could not verify event data.'){if(!ok)throw new Error(message);}
+
+export function eventAccess(session,readOnly){
+ const {role,status}=session?.membership||{};
+ const read=['owner','admin','staff','viewer'].includes(role)&&(!status||status==='active');
+ const write=read&&!readOnly&&role!=='viewer';
+ return {read,write,admin:write&&role!=='staff'};
+}
+
+function summary(event){
+ check(id(event.eventId)&&text(event.name)&&text(event.location)&&positive(event.version)&&['open','closed'].includes(event.status));
+ check(instant(event.startsAt)&&instant(event.endsAt)&&Date.parse(event.startsAt)<Date.parse(event.endsAt));
+ check(positive(event.capacity)&&event.capacity<=10000&&count(event.confirmedCount)&&event.confirmedCount<=event.capacity);
+ check(count(event.waitlistedCount)&&count(event.checkedInCount)&&event.checkedInCount<=event.confirmedCount);
+}
+
+function verifyDetail(detail,eventId){
+ const {event,ticketTypes,registrations,history}=detail;
+ summary(event);
+ check(event.eventId===eventId&&Array.isArray(ticketTypes)&&ticketTypes.length>0&&ticketTypes.length<=10);
+ check(Array.isArray(registrations)&&Array.isArray(history));
+ const tickets=new Map(),people=new Set(),ids=new Set(),activityIds=new Set();
+ for(const ticket of ticketTypes){
+  check(id(ticket.ticketTypeId)&&!tickets.has(ticket.ticketTypeId)&&text(ticket.name)&&positive(ticket.capacity)&&ticket.capacity<=event.capacity);
+  tickets.set(ticket.ticketTypeId,{confirmed:0,waiting:0});
+ }
+ let checkedIn=0,waiting=0;
+ for(const row of registrations){
+  check(id(row.registrationId)&&!ids.has(row.registrationId)&&id(row.partyId)&&text(row.displayName)&&positive(row.version)&&instant(row.createdAt));
+  check(typeof row.status==='string'&&Object.hasOwn(registrationLabels,row.status)&&tickets.has(row.ticketTypeId));
+  ids.add(row.registrationId);
+  check(row.status==='checked_in'?instant(row.checkedInAt):row.checkedInAt===null);
+  check(row.status==='cancelled'?instant(row.cancelledAt):row.cancelledAt===null);
+  if(row.status==='cancelled')continue;
+  check(!people.has(row.partyId));people.add(row.partyId);
+  const stats=tickets.get(row.ticketTypeId);
+  if(row.status==='waitlisted'){stats.waiting++;waiting++;}
+  else stats.confirmed++;
+  if(row.status==='checked_in')checkedIn++;
+ }
+ check(event.confirmedCount===people.size-waiting&&event.waitlistedCount===waiting&&event.checkedInCount===checkedIn);
+ for(const ticket of ticketTypes){
+  const stats=tickets.get(ticket.ticketTypeId);
+  check(ticket.confirmedCount===stats.confirmed&&ticket.confirmedCount<=ticket.capacity&&ticket.waitlistedCount===stats.waiting);
+ }
+ for(const item of history){
+  check(id(item.activityId)&&!activityIds.has(item.activityId)&&id(item.actorIdentityId)&&instant(item.at));
+  check(typeof item.action==='string'&&Object.hasOwn(activityLabels,item.action));
+  check(['created','closed'].includes(item.action)?item.registrationId===null:ids.has(item.registrationId));
+  activityIds.add(item.activityId);
+ }
+ return detail;
+}
+
+function clean(value,title,max,min=1){
+ const label=String(value??'').trim();
+ check(label.length>=min&&label.length<=max&&!/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(label),
+  'Enter '+min+' to '+max+' characters on one line for '+title+'.');
+ return label;
+}
+function utc(value){
+ const date=new Date(value+':00Z');
+ check(Number.isFinite(date.getTime())&&!value.startsWith('0000')&&date.toISOString().slice(0,16)===value,'Enter valid start and end dates and times in UTC.');
+ return date.toISOString();
+}
+function capacity(value,limit,label){
+ check(/^[1-9]\d*$/.test(value)&&Number(value)<=limit,'Enter a whole number between 1 and '+limit+' for '+label+'.');
+ return Number(value);
+}
+function creation(fields){
+ const name=clean(fields.name,'the event name',160),location=clean(fields.location,'the location',200);
+ const startsAt=utc(fields.startsAt),endsAt=utc(fields.endsAt);
+ check(startsAt<endsAt,'The end must be after the start.');
+ const seats=capacity(fields.capacity,10000,'event capacity');
+ const names=new Set();
+ check(fields.ticketTypes.length>=1&&fields.ticketTypes.length<=10,'Add 1 to 10 ticket types.');
+ const ticketTypes=fields.ticketTypes.map((ticket,index)=>{
+  const name=clean(ticket.name,'ticket name '+(index+1),80),key=name.normalize('NFKC').toLowerCase();
+  check(!names.has(key),'Give each ticket type a different name.');
+  names.add(key);
+  return {name,capacity:capacity(ticket.capacity,seats,'ticket capacity '+(index+1))};
+ });
+ return {name,location,startsAt,endsAt,capacity:seats,ticketTypes};
+}
+
+export function eventCommand(action,detail,registration,fields){
+ const event=detail?.event,eventId=event?.eventId,registrationId=registration?.registrationId;
+ const command=(suffix,body)=>({action,eventId,registrationId,path:'/events'+(eventId?'/'+eventId:'')+suffix,body:{requestId:crypto.randomUUID(),...body}});
+ if(action==='create')return command('',creation(fields));
+ check(id(eventId)&&event.status==='open','This event is closed.');
+ if(action==='close')return command('/close',{expectedVersion:event.version});
+ if(action==='register'){
+  const partyId=fields.person?.partyId,ticketTypeId=fields.ticketTypeId;
+  check(id(partyId),'Select a person from the results.');
+  check(detail.ticketTypes.some(t=>t.ticketTypeId===ticketTypeId),'Select a ticket type.');
+  check(!detail.registrations.some(r=>r.partyId===partyId&&r.status!=='cancelled'),'This person is already registered or waitlisted.');
+  return command('/registrations',{partyId,ticketTypeId});
+ }
+ const entry=detail.registrations.find(r=>r.registrationId===registrationId);
+ check(entry&&entry.version===registration.version,'Refresh this registration and try again.');
+ const path='/registrations/'+registrationId+'/',expectedVersion=entry.version;
+ if(action==='cancel'){
+  check(['confirmed','waitlisted'].includes(entry.status),'This registration cannot be cancelled.');
+  return command(path+'cancel',{expectedVersion,reason:clean(fields.reason,'the cancellation reason',500,3)});
+ }
+ check(action==='check-in'&&['confirmed','checked_in'].includes(entry.status),'Only confirmed attendees can check in.');
+ return command(path+'check-in',{expectedVersion});
+}
+
+export function createEventsApi(client){
+ return {
+  async list(signal){
+   const {events}=await client.request('/events',{signal});
+   check(Array.isArray(events)&&new Set(events.map(e=>e.eventId)).size===events.length);
+   events.forEach(summary);return events;
+  },
+  async detail(eventId,signal){
+   check(id(eventId));
+   return verifyDetail(await client.request('/events/'+eventId,{signal}),eventId);
+  },
+  async people(search,offset,signal){
+   if(!search.trim())return {people:[],next:false};
+   const query=new URLSearchParams({search:search.trim(),type:'person',limit:'8',offset:String(offset)});
+   const {parties}=await client.request('/crm/parties?'+query,{signal});
+   check(Array.isArray(parties));
+   const people=parties.filter(p=>p.status==='active'&&p.partyType==='person'&&!p.importRetiredAt&&!p.person?.isDeceased&&text(p.displayName)&&id(p.partyId))
+    .map(({partyId,displayName})=>({partyId,displayName}));
+   return {people,next:parties.length===8};
+  },
+  async save({action,path,body,eventId,registrationId},signal){
+   const result=await client.request(path,{method:'POST',body,signal});
+   check(result.requestId===body.requestId&&id(result.eventId)&&(!eventId||eventId===result.eventId));
+   check(typeof result.replayed==='boolean'&&typeof result.alreadyCheckedIn==='boolean'&&(action==='check-in'||!result.alreadyCheckedIn));
+   check(['create','close'].includes(action)?result.registrationId===null:id(result.registrationId)&&(!registrationId||result.registrationId===registrationId));
+   check(result.promotedRegistrationId===null||['cancel','register'].includes(action)&&id(result.promotedRegistrationId)&&result.promotedRegistrationId!==result.registrationId);
+   return result;
+  }
+ };
+}
+
+// A request may be replayed after someone changes the roster. Read status from the refreshed record.
+function identity(row){
+ return row.displayName+' (record ID '+row.partyId+')';
+}
+function promotionMessage(result,detail){
+ const id=result.promotedRegistrationId;
+ if(!id)return '';
+ const promoted=detail.registrations.find(r=>r.registrationId===id);
+ check(promoted&&id!==result.registrationId&&promoted.status!=='waitlisted');
+ if(promoted.status==='cancelled')check(detail.history.some(item=>item.registrationId===id&&item.action==='promoted'));
+ return ' Promoted '+identity(promoted)+'. Current status · '+registrationLabels[promoted.status]+'. See event history for all promotions.';
+}
+export function saveMessage(command,result,detail){
+ const {event,registrations}=detail;
+ check(event.eventId===result.eventId);
+ if(command.action==='create')return result.replayed?'Event already created.':'Event created.';
+ if(command.action==='close'){check(event.status==='closed');return 'Event closed.';}
+ const row=registrations.find(r=>r.registrationId===result.registrationId);
+ check(row);
+ if(command.action==='register'){
+  check(row.partyId===command.body.partyId&&row.ticketTypeId===command.body.ticketTypeId);
+  return identity(row)+' · '+registrationLabels[row.status]+'.'+promotionMessage(result,detail);
+ }
+ check(command.registrationId===row.registrationId);
+ if(command.action==='check-in'){
+  check(row.status==='checked_in');
+  return result.alreadyCheckedIn?'Already checked in. '+identity(row):identity(row)+' checked in.';
+ }
+ check(row.status==='cancelled');
+ return 'Registration cancelled for '+identity(row)+'.'+promotionMessage(result,detail);
+}

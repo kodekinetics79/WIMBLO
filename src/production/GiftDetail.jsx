@@ -1,4 +1,5 @@
 import React,{useMemo,useState} from 'react';
+import {GiftRecognition} from './FundraisingRecognition.jsx';
 import FundraisingActionDialog from './FundraisingActionDialog.jsx';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {ReceiptPrepareDialog} from './FundraisingReceiptDialogs.jsx';
@@ -10,20 +11,21 @@ import {useDonorNames} from './fundraisingDonors.js';
 import {ACK_CHANNELS,GIFT_KINDS,GIFT_STATUSES,GIFT_TYPES,PAYMENT_METHODS,designationPath,labelOf,RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
 
-const EVENT_LABELS={'gift.created':'Gift recorded','gift.corrected':'Gift corrected','gift.voided':'Gift voided','gift.refunded':'Gift refunded','gift.acknowledged':'Gift acknowledged',
+const EVENT_LABELS={'gift.imported':'Historical gift imported','gift.created':'Gift recorded','gift.corrected':'Gift corrected','gift.voided':'Gift voided','gift.refunded':'Gift refunded','gift.acknowledged':'Gift acknowledged',
   'gift.fiscal_year_reassigned':'Fiscal year reassigned','receipt.prepared':'Receipt prepared','receipt.issued':'Receipt issued','receipt.voided':'Receipt voided','receipt.reissue_prepared':'Replacement receipt prepared'};
 const REASON={name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Recorded in the gift history.'};
 function fiscalStartYear(gift){const label=gift.fiscalAssignment?.fiscalYearLabel,start=label?.split('–')[0]??gift.giftDate.slice(0,4);return String(Number(start));}
 
 // One gift: facts, allocations, history and the actions the signed-in role may take. Every change carries the saved version;
 // a 409 from the server becomes a Reload prompt rather than a silent overwrite.
-export default function GiftDetail({client,access,giftId,reference,donors,locale,seed=null,today=todayIso(),onClose,onChanged}){
+export default function GiftDetail({client,access,giftId,reference,donors,locale,seed=null,today=todayIso(),onClose,onChanged,fromRecognition=false}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const resource=useResource(signal=>api.getGift(giftId,{signal}),[client,giftId],seed?.detail);
   const [dialog,setDialog]=useState(null);
   const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.partyId]:[]);
   const gate=resourceGate(resource,{loading:'Opening the gift…'});
-  if(gate)return <section aria-label="Gift">{onClose?<button type="button" className="prod-secondary" onClick={onClose}>Back to gifts</button>:null}{gate}</section>;
+  const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':'Back to gifts'}</button>:null;
+  if(gate)return <section aria-label="Gift">{back}{gate}</section>;
   const {events,receipts,adjustments}=resource.data,money=cents=>formatMoney(cents,gift.currency,locale),campaigns=reference?.campaigns||[],designations=reference?.designations||[];
   const posted=gift.status==='posted',hasReceipt=Boolean(gift.activeReceipt),isFee=gift.giftType==='fee_payment';
   const close=()=>setDialog(null),done=updated=>{setDialog(null);resource.reload();onChanged?.(updated);};
@@ -54,7 +56,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
     receipt:<ReceiptPrepareDialog client={client} gift={gift} locale={locale} onClose={close} onReload={reload} onDone={done}/>
   };
   return <article className="fr-detail" aria-labelledby="fr-gift-title">
-    <header className="fr-panel-head"><div>{onClose?<button type="button" className="prod-secondary" onClick={onClose}>Back to gifts</button>:null}
+    <header className="fr-panel-head"><div>{back}
       <h2 id="fr-gift-title">Gift of {money(gift.amountCents)}</h2></div>{statusBadge(gift.status,GIFT_STATUSES)}</header>
     {gift.status!=='posted'?<p className="fr-note">This gift is {gift.status}{gift.statusReason?`: ${gift.statusReason}`:''}{gift.refundDate?` (refunded ${gift.refundDate})`:''}. It no longer counts toward totals.</p>:null}
     <dl className="fr-facts">
@@ -74,6 +76,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       {access.canAdmin&&posted?<button type="button" className="prod-danger" onClick={()=>setDialog('refund')}>Refund gift</button>:null}
     </div>:null}
     {access.canWrite&&posted&&hasReceipt?<p className="fr-note">A receipt has been issued for this gift. Void the receipt before correcting it.</p>:null}
+    {access.canWrite&&access.canRecognize!==false&&!client.synthetic?<GiftRecognition key={gift.giftId+':'+gift.version} client={client} access={access} gift={gift} onReload={reload}/>:null}
     <h3>Allocations</h3>
     <div className="fr-table-wrap"><table className="fr-table"><thead><tr><th scope="col">Designation</th><th scope="col">Amount</th></tr></thead>
       <tbody>{gift.allocations.map(row=><tr key={row.designationId}><th scope="row">{pathOf(row.designationId)}</th><td className="fr-num">{money(row.amountCents)}</td></tr>)}</tbody>
@@ -87,6 +90,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       :<p>No financial adjustments. The posted gift remains the current effective fact.</p>}
     <h3>History</h3>
     {events.length?<ol className="fr-history">{events.map(event=><li key={event.eventId}><strong>{EVENT_LABELS[event.action]||event.action}</strong> <time dateTime={event.at}>{String(event.at).slice(0,16).replace('T',' ')}</time>
+      {event.action==='gift.imported'&&access.canAdmin&&event.details?.batchId?
+        <p>Find this batch under Import gifts → Review earlier batches. Batch ID <code style={{overflowWrap:'anywhere'}}>{event.details.batchId}</code></p>:null}
       {event.details?.reason?<p>Reason: {event.details.reason}</p>:null}{event.details?.changedFields?.length?<p>Changed: {event.details.changedFields.join(', ')}</p>:null}</li>)}</ol>:<p>No history recorded.</p>}
     <h3>Receipts</h3>
     {receipts.length?<ul className="fr-receipt-list">{receipts.map(item=>

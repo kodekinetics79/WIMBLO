@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+
+function component(name,react=React){
+ const entry=fileURLToPath(new URL('../src/production/'+name+'.jsx',import.meta.url));
+ const built=buildSync({entryPoints:[entry],bundle:true,write:false,platform:'node',format:'cjs',loader:{'.css':'empty'},external:['react']});
+ const module={exports:{}};
+ new Function('require','module','exports',built.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports);
+ return module.exports.default;
+}
+const partyId=randomUUID(),designationId=randomUUID(),pledgeId=randomUUID();
+const header='external_ref,party_id,gift_date,amount_cents,currency,payment_method,designation_id,pledge_id,receipt_status';
+const source='\uFEFF'+header+'\r\n"REF-1",'+partyId+',2026-01-01,1234,USD,check,'+designationId+','+pledgeId+',none\r\n';
+const preview={reviewToken:'a'.repeat(64),committed:false,count:1,totalCents:1234,currency:'USD',receiptCount:0,
+ rows:[{externalRef:'REF-1',partyId,donorName:'Avery Lane',giftDate:'2026-01-01',amountCents:1234,paymentMethod:'check',designationId,designationName:'Housing',pledgeId}],
+ designations:[{designationId,name:'Housing',amountCents:1234}],pledges:[{pledgeId,name:'Summer',beforeCents:2000,afterCents:766}]};
+const saved={...preview,committed:true,batchId:randomUUID(),giftIds:[randomUUID()],replayed:true};
+const find=(node,fn)=>{
+ if(!React.isValidElement(node))return;
+ if(fn(node))return node;
+ for(const child of React.Children.toArray(node.props.children)){const hit=find(child,fn);if(hit)return hit;}
+};
+function setup(respond){
+ let i=0;
+ const state=[],calls=[];
+ const Import=component('FundraisingImport',{...React,
+  useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+  useRef(v){return state[i++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
+ const client={request:async(path,{method,body})=>{assert.equal(method,'POST');calls.push({path,body});return respond(calls.length);}};
+ const render=()=>{i=0;return Import({client,currency:'USD',access:{canAdmin:true},reference:{designations:[{designationId,name:'Housing',status:'active'},{designationId:randomUUID(),name:'Retired fund',status:'inactive'}]}});};
+ const change=(name,target)=>find(render(),n=>n.props.name===name).props.onChange({target});
+ const button=s=>find(render(),n=>n.type==='button'&&n.props.children===s);
+ const review=()=>find(render(),n=>n.type==='form').props.onSubmit({preventDefault(){}});
+ change('giftFile',{files:[new File([source],'history.csv')]});
+ change('giftCount',{value:'1'});change('giftTotal',{value:'1234'});
+ const approve=()=>change('approveImport',{checked:true});
+ return {change,calls,button,review,approve,html:()=>renderToStaticMarkup(render())};
+}
+
+test('only live owner/admin with both write capabilities can import',()=>{
+ const Workspace=component('FundraisingWorkspace');
+ const modules=['core','fundraising'].map(code=>({code,state:'enabled',capabilities:{read:true,write:true}}));
+ const seed={settings:{configured:true,baseCurrency:'USD'},reference:{campaigns:[],designations:[]}};
+ for(const [role,synthetic,state,allowed] of [['admin',false,'enabled',true],['owner',false,'enabled',true],['viewer',false,'enabled',false],
+  ['staff',false,'enabled',false],['owner',true,'enabled',false],['owner',false,'suspended',false]]){
+  modules[1].state=state;
+  const html=renderToStaticMarkup(React.createElement(Workspace,{client:{},modules,seed,role,synthetic,initialTab:'import'}));
+  assert.equal(html.includes('Gift CSV file'),allowed);
+  assert.equal(html.includes('>Import gifts</button>'),allowed);
+ }
+});
+test('independent controls, exact UTF-8 bytes and explicit approval precede posting',async()=>{
+ const h=setup(()=>preview);
+ h.change('giftCount',{value:'101'});await h.review();assert.equal(h.calls.length,0);
+ h.change('giftCount',{value:'1'});await h.review();
+ assert.deepEqual(h.calls[0],{path:'/fundraising/gift-imports/preview',body:{source,expectedCount:1,expectedCents:1234}});
+ assert.match(h.html(),/Avery Lane/);assert.match(h.html(),/Summer/);assert.match(h.html(),/7.66/);
+ assert.ok(h.button('Post gifts').props.disabled);await h.button('Post gifts').props.onClick();assert.equal(h.calls.length,1);
+ h.approve();assert.equal(h.button('Post gifts').props.disabled,false);
+ h.change('giftTotal',{value:'999'});assert.equal(h.button('Post gifts'),undefined);
+});
+test('preview with wrong donor, totals, pledge balance, token or duplicate lines cannot be approved',async()=>{
+ for(const patch of [{rows:[{...preview.rows[0],partyId:randomUUID()}]},{totalCents:99},{currency:'EUR'},{reviewToken:''},{receiptCount:1},
+  {pledges:[{...preview.pledges[0],afterCents:0}]},{designations:[]},{rows:[...preview.rows,...preview.rows]}]){
+  const h=setup(()=>({...preview,...patch}));await h.review();
+  assert.match(h.html(),/role="alert"/);assert.equal(h.button('Post gifts'),undefined);
+ }
+});
+test('unconfirmed commit locks input and reuses the exact review token, replay restores gift IDs',async()=>{
+ const h=setup(n=>{if(n===2)throw new Error('network');return n===1?preview:saved;});
+ await h.review();h.approve();await h.button('Post gifts').props.onClick();
+ assert.equal(h.calls[1].path,'/fundraising/gift-imports/commit');
+ assert.deepEqual(h.calls[1].body,{...h.calls[0].body,reviewToken:preview.reviewToken});
+ await h.button('Retry posting').props.onClick();assert.deepEqual(h.calls[1],h.calls[2]);
+ assert.ok(h.html().includes(saved.batchId));assert.ok(h.html().includes(saved.giftIds[0]));
+ const reload=setup(()=>saved);await reload.review();
+ assert.match(reload.html(),/Import already posted/);assert.equal(reload.button('Post gifts'),undefined);
+});
+test('stale review demands a fresh preview and malformed commit stays unconfirmed',async()=>{
+ const h=setup(n=>{if(n===2)throw Object.assign(new Error('private'),{status:409});return n===1?preview:{...saved,giftIds:[]};});
+ await h.review();h.approve();await h.button('Post gifts').props.onClick();
+ assert.equal(h.button('Post gifts'),undefined);assert.doesNotMatch(h.html(),/private/);
+ const bad=setup(n=>n===1?preview:{...saved,giftIds:[]});await bad.review();bad.approve();await bad.button('Post gifts').props.onClick();
+ assert.ok(bad.button('Retry posting'));assert.doesNotMatch(bad.html(),/Gifts posted/);
+});
+
+test('CSV template and inline ID lookup expose active designations only',()=>{
+ const h=setup(()=>preview);
+ const link=/href="data:text\/csv[^,]*,([^"]+)"/.exec(h.html());
+ assert.equal(decodeURIComponent(link[1]).trim(),header);
+ h.button('Find record IDs').props.onClick();
+ const html=h.html();
+ assert.match(html,/Search donors/);
+ assert.match(html,/Designation ID for Housing/);
+ assert.ok(html.includes(designationId));
+ assert.doesNotMatch(html,/Retired fund/);
+ assert.equal(h.calls.length,0);
+});
+
+test('recovered confirmation distinguishes original balances from current records',async()=>{
+ const h=setup(()=>saved);await h.review();
+ assert.match(h.html(),/Original posting snapshot/);
+});
+
+test('server 400 gives local correction guidance for header, count and cents mismatches only after checking with the server',async()=>{
+ for(const [field,entry,message] of [
+  ['giftCount',{value:'2'},/CSV contains 1 gift.*expected 2/],
+  ['giftTotal',{value:'999'},/CSV totals 1234 cents.*expected 999/],
+  ['giftFile',{files:[new File([source.replace('external_ref','reference')],'gifts.csv')]},/CSV header/]
+ ]){
+  const h=setup(()=>{throw Object.assign(new Error('private'),{status:400});});
+  h.change(field,entry);await h.review();
+  assert.equal(h.calls.length,1);assert.match(h.html(),message);
+  assert.doesNotMatch(h.html(),/private/);assert.equal(h.button('Post gifts'),undefined);
+ }
+});

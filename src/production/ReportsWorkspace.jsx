@@ -1,5 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
+import ReportSchedules from './ReportSchedules.jsx';
 import {formatMoney} from './fundraisingMoney.js';
+import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {IMPORT_LIMITS,DEFAULT_PEOPLE_MAPPING,PEOPLE_IMPORT_FIELDS,readPeopleCsv,normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
 
 const today=()=>new Date().toISOString().slice(0,10);
@@ -11,53 +13,74 @@ const allows=(module,action)=>Array.isArray(module?.capabilities)?module.capabil
 // Every field is [label, type]; an 'integer' ending in Cents is money. The server stays the authority: it re-validates everything.
 const fields=list=>Object.freeze(Object.fromEntries(list.map(([name,label,type])=>[name,Object.freeze({label,type})])));
 export const REPORT_DATASETS=Object.freeze({
-  parties:Object.freeze({label:'People and organizations',pack:'core',pulse:'Relationship pulse',defaultColumns:['displayName','status'],
+  parties:Object.freeze({label:'People and organizations',pack:'core',pulse:'Relationship pulse',dateBasis:'Created date (UTC)',defaultColumns:['displayName','status'],
     fields:fields([['displayName','Name','text'],['status','Status','text'],['createdAt','Created','date']])}),
-  opportunities:Object.freeze({label:'Opportunities',pack:'sales',pulse:'Pipeline pulse',defaultColumns:['name','status','amountCents','currency'],
-    fields:fields([['name','Name','text'],['status','Status','text'],['amountCents','Amount','integer'],['currency','Currency','text'],['probability','Probability','integer'],
+  tasks:Object.freeze({label:'Tasks',pack:'core',pulse:'Task pulse',dateBasis:'Created date (UTC)',defaultColumns:['title','status','dueAt'],
+    fields:fields([['title','Title','text'],['status','Status','text'],['dueAt','Due','date'],['completedAt','Completed','date'],['createdAt','Created','date']])}),
+  activities:Object.freeze({label:'Activities',pack:'core',pulse:'Activity pulse',dateBasis:'Activity date (UTC)',defaultColumns:['activityType','summary','occurredAt'],
+    fields:fields([['activityType','Activity type','text'],['summary','Summary','text'],['occurredAt','Activity date','date'],['createdAt','Created','date']])}),
+  leads:Object.freeze({label:'Leads',pack:'sales',pulse:'Lead pulse',dateBasis:'Created date (UTC)',defaultColumns:['source','status','expectedValueText','currency'],
+    fields:fields([['source','Source','text'],['status','Status','text'],['expectedValueCents','Expected value','integer'],['expectedValueText','Expected value with currency (text)','text'],['currency','Currency','text'],
+      ['probability','Probability','integer'],['expectedCloseDate','Expected close date','date'],['createdAt','Created','date']])}),
+  opportunities:Object.freeze({label:'Opportunities',pack:'sales',pulse:'Pipeline pulse',dateBasis:'Created date (UTC)',defaultColumns:['name','status','amountText','currency'],
+    fields:fields([['name','Name','text'],['status','Status','text'],['amountCents','Amount','integer'],['amountText','Amount with currency (text)','text'],['currency','Currency','text'],['probability','Probability','integer'],
       ['expectedCloseDate','Expected close date','date'],['createdAt','Created','date']])}),
-  gifts:Object.freeze({label:'Gifts',pack:'fundraising',pulse:'Giving pulse',defaultColumns:['giftDate','amountCents','currency','status','giftType','paymentMethod'],
+  gifts:Object.freeze({label:'Gifts',pack:'fundraising',pulse:'Giving pulse',dateBasis:'Gift date',defaultColumns:['giftDate','amountCents','currency','status','giftType','paymentMethod'],
     fields:fields([['giftType','Gift type','text'],['paymentMethod','Payment method','text'],['giftKind','Gift kind','text'],['status','Status','text'],['currency','Currency','text'],
       ['externalRef','External reference','text'],['amountCents','Amount','integer'],['giftDate','Gift date','date'],['acknowledgedOn','Acknowledged on','date'],['partyId','Donor ID','id'],
       ['campaignId','Campaign ID','id'],['pledgeId','Pledge ID','id'],['createdAt','Created','date']])}),
-  pledges:Object.freeze({label:'Pledges',pack:'fundraising',pulse:'Pledge pulse',defaultColumns:['name','startDate','amountCents','currency','status','frequency'],
+  pledges:Object.freeze({label:'Pledges',pack:'fundraising',pulse:'Pledge pulse',dateBasis:'Start date',defaultColumns:['name','startDate','amountCents','currency','status','frequency'],
     fields:fields([['name','Name','text'],['status','Status','text'],['frequency','Frequency','text'],['amountCents','Amount','integer'],['installments','Installments','integer'],
       ['currency','Currency','text'],['startDate','Start date','date'],['partyId','Donor ID','id'],['campaignId','Campaign ID','id'],
       ['designationId','Designation ID','id'],['createdAt','Created','date']])}),
-  grants:Object.freeze({label:'Grants',pack:'grants',pulse:'Grants pulse',defaultColumns:['name','stage','currency','requestedCents','awardedCents','applicationDeadline'],
+  grants:Object.freeze({label:'Grants',pack:'grants',pulse:'Grants pulse',dateBasis:'Application deadline',defaultColumns:['name','stage','currency','requestedCents','awardedCents','applicationDeadline'],
     fields:fields([['name','Name','text'],['stage','Stage','text'],['currency','Currency','text'],['externalRef','Funder reference','text'],['requestedCents','Requested amount','integer'],
       ['awardedCents','Awarded amount','integer'],['applicationDeadline','Application deadline','date'],['submittedOn','Submitted on','date'],['decisionDate','Decision date','date'],
       ['awardPeriodStart','Award period start','date'],['awardPeriodEnd','Award period end','date'],['funderPartyId','Funder ID','id'],['createdAt','Created','date']])}),
-  grant_milestones:Object.freeze({label:'Grant milestones',pack:'grants',pulse:'Milestone pulse',defaultColumns:['name','kind','status','dueDate','completedOn'],
+  grant_milestones:Object.freeze({label:'Grant milestones',pack:'grants',pulse:'Milestone pulse',dateBasis:'Due date',defaultColumns:['name','kind','status','dueDate','completedOn'],
     fields:fields([['name','Name','text'],['kind','Kind','text'],['status','Status','text'],['dueDate','Due date','date'],['completedOn','Completed on','date'],
       ['grantId','Grant ID','id'],['ownerIdentityId','Owner ID','id'],['createdAt','Created','date']])})
 });
 const MAX_FILTERS=10,MAX_TEXT=500,MAX_COLUMNS=20;
 const OPERATORS=Object.freeze({text:['eq','neq','contains'],integer:['eq','neq','gte','lte'],id:['eq','neq'],date:['eq','neq','gte','lte']});
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const importCountKeys=['rowCount','validCount','invalidCount','insertedCount','updatedCount','unchangedCount'];
+const confirmedPeopleBatch=(batch,expected)=>Boolean(batch&&batch.status==='committed'&&UUID.test(batch.batchId)&&
+  /^[a-f0-9]{64}$/.test(batch.sourceSha256)&&Number.isSafeInteger(batch.version)&&batch.version>=2&&
+  importCountKeys.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount>0&&batch.rowCount<=1000&&
+  batch.validCount===batch.rowCount&&batch.invalidCount===0&&batch.insertedCount+batch.updatedCount+batch.unchangedCount===batch.validCount&&
+  (batch.entityType===undefined||batch.entityType==='people')&&(batch.sourceSystem===undefined||batch.sourceSystem==='wimblo-ui')&&
+  (!expected||(batch.batchId===expected.batchId&&batch.sourceSha256===expected.sourceSha256&&batch.version===expected.version+1&&
+    importCountKeys.every(key=>batch[key]===expected[key])))&&
+  (batch.reversal===undefined||(batch.reversal?.batchId===batch.batchId&&batch.reversal.entityType==='people'&&
+    batch.updatedCount===0&&batch.unchangedCount===0&&batch.reversal.reversedCount===batch.insertedCount&&batch.insertedCount>0&&
+    typeof batch.reversal.reversedAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(batch.reversal.reversedAt)&&
+    Number.isFinite(Date.parse(batch.reversal.reversedAt)))));
 export const operatorsForType=type=>OPERATORS[type]?[...OPERATORS[type]]:[];
-const isoDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(`${value}T00:00:00Z`))&&new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+const isoDate=value=>typeof value==='string'&&!value.startsWith('0000-')&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(`${value}T00:00:00Z`))&&new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 const isMoney=(spec,name)=>spec.fields[name]?.type==='integer'&&/Cents$/.test(name);
 
-// Same access rule as before for one dataset: import needs core write; save needs staff and write on the owning pack; export needs owner/admin and export on core and the owning pack.
-export function reportAccessForDataset(modules,role,dataset){
+// A manager’s manual CSV grant applies only to enabled Core datasets.
+export function reportAccessForDataset(modules,role,dataset,membership){
   const pack=REPORT_DATASETS[dataset]?.pack??'core',core=modules.find(item=>item.code==='core'),owner=pack==='core'?null:modules.find(item=>item.code===pack),
     staff=['owner','admin','staff'].includes(role),admin=['owner','admin'].includes(role),packWrite=owner===null||allows(owner,'write'),packExport=owner===null||allows(owner,'export');
-  return {dataset,canImport:admin&&allows(core,'write'),canSave:staff&&allows(core,'write')&&packWrite,canExport:admin&&allows(core,'export')&&packExport};
+  const managerExport=role==='staff'&&membership?.role===role&&membership.status==='active'&&membership.coreProfile==='manager'&&membership.coreExport===true
+    &&REPORT_DATASETS[dataset]?.pack==='core'&&core?.state==='enabled'&&allows(core,'read');
+  return {dataset,canImport:admin&&allows(core,'write'),canSave:staff&&allows(core,'write')&&packWrite,canExport:(admin||managerExport)&&allows(core,'export')&&packExport};
 }
-export function reportAccessForModules(modules,role){
+export function reportAccessForModules(modules,role,membership){
   const sales=modules.find(item=>item.code==='sales');
-  return reportAccessForDataset(modules,role,allows(sales,'read')?'opportunities':'parties');
+  return reportAccessForDataset(modules,role,sales?.state!=='disabled'&&allows(sales,'read')?'opportunities':'parties',membership);
 }
 // Datasets the caller may pick: people with core read, and a pack's datasets only while that pack reads and is not disabled.
-export function availableReportDatasets(modules,role){
+export function availableReportDatasets(modules,role,membership){
   const core=modules.find(item=>item.code==='core');
   if(!allows(core,'read'))return [];
   return Object.entries(REPORT_DATASETS).filter(([,spec])=>{
     if(spec.pack==='core')return true;
     const owner=modules.find(item=>item.code===spec.pack);
     return allows(owner,'read')&&owner.state!=='disabled';
-  }).map(([dataset,spec])=>{const access=reportAccessForDataset(modules,role,dataset);return {dataset,label:spec.label,canSave:access.canSave,canExport:access.canExport};});
+  }).map(([dataset,spec])=>{const access=reportAccessForDataset(modules,role,dataset,membership);return {dataset,label:spec.label,canSave:access.canSave,canExport:access.canExport};});
 }
 
 export const reportColumnLabel=(spec,name,columns)=>{
@@ -65,18 +88,41 @@ export const reportColumnLabel=(spec,name,columns)=>{
   return isMoney(spec,name)&&!columns.includes('currency')?`${label} (cents)`:label;
 };
 const filterFieldLabel=(spec,name)=>isMoney(spec,name)?`${spec.fields[name].label} (cents)`:spec.fields[name].label;
+function reportDisplay(locale,displayTimezone,defaultCurrency){
+  const text=value=>typeof value==='string'?value.trim():'';
+  let language='en-US',zone='UTC';
+  const tag=text(locale),requested=text(displayTimezone),currency=text(defaultCurrency);
+  if(tag&&tag.length<=64){
+    try{language=Intl.DateTimeFormat.supportedLocalesOf(tag)[0]||language;}catch{}
+  }
+  if(requested&&requested.length<=64&&!/^[+-]/.test(requested)){
+    try{zone=new Intl.DateTimeFormat(language,{timeZone:requested}).resolvedOptions().timeZone;}catch{}
+  }
+  const clock=new Intl.DateTimeFormat(language,{timeZone:zone,dateStyle:'medium',timeStyle:'short'});
+  return {locale:language,zone,currency:/^[a-zA-Z]{3}$/.test(currency)?currency.toUpperCase():'USD',clock};
+}
 // Money shows in the row's own currency only when the currency column was selected; otherwise the integer is shown as it is.
-export function formatReportCell(spec,name,row,{columns=[],locale}={}){
+export function formatReportCell(spec,name,row,{columns=[],locale,clock}={}){
   const value=row?.[name];
   if(value===null||value===undefined)return '—';
+  if(spec.pack==='sales'&&isMoney(spec,name)&&columns.includes('currency')&&!isSalesCurrency(row.currency))return '—';
   if(isMoney(spec,name)&&columns.includes('currency')&&typeof row.currency==='string'&&row.currency&&Number.isSafeInteger(value))return formatMoney(value,row.currency,locale);
+  if(spec.fields[name]?.type==='date'&&clock&&typeof value==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)))return clock.format(new Date(value));
   return String(value);
 }
 
 // Turns what was typed into the exact definition the server accepts, or says what is wrong, field by field.
-export function buildReportDefinition({dataset,columns,filters=[]}){
+export function buildReportDefinition({dataset,columns,filters=[],dateRange,sort}){
   const spec=REPORT_DATASETS[dataset],errors={columns:'',filters:{},form:''};
-  if(!spec)return {ok:false,errors:{...errors,form:'Choose a report dataset.'}};
+  if(!Object.hasOwn(REPORT_DATASETS,dataset))return {ok:false,errors:{...errors,form:'Choose a report dataset.'}};
+  if(dateRange!==undefined){
+    const {from,to}=dateRange??{};
+    if(!from||!to)errors.dateRange='Enter both dates or clear the date range.';
+    else if(!isoDate(from)||!isoDate(to))errors.dateRange='Enter real dates for both ends of the range.';
+    else if(from>to)errors.dateRange='Through date must be on or after From date.';
+    else if(Date.parse(to)-Date.parse(from)>366*86400000)errors.dateRange='Choose dates no more than 366 days apart.';
+  }
+  if(sort!==undefined&&(!Object.hasOwn(spec.fields,sort?.field)||!['asc','desc'].includes(sort?.direction)))errors.sort='Choose a sort field and direction for this dataset.';
   if(!Array.isArray(columns)||columns.length<1)errors.columns='Choose at least one column.';
   else if(columns.length>MAX_COLUMNS||new Set(columns).size!==columns.length)errors.columns=`Choose up to ${MAX_COLUMNS} different columns.`;
   else if(columns.some(name=>!Object.hasOwn(spec.fields,name)))errors.columns='A selected column is unknown for this dataset.';
@@ -93,18 +139,23 @@ export function buildReportDefinition({dataset,columns,filters=[]}){
     if(field.type==='id')return UUID.test(value)?{field:filter.field,operator:filter.operator,value}:fail('Enter the full identifier (a UUID).');
     return isoDate(value)?{field:filter.field,operator:filter.operator,value}:fail('Enter a real date.');
   });
-  const ok=!errors.columns&&!errors.form&&!Object.keys(errors.filters).length;
-  return ok?{ok,errors,definition:{dataset,columns:[...columns],...(typed.length?{filters:typed}:{})}}:{ok,errors};
+  const ok=!errors.columns&&!errors.form&&!errors.dateRange&&!errors.sort&&!Object.keys(errors.filters).length;
+  return ok?{ok,errors,definition:{dataset,columns:[...columns],...(typed.length?{filters:typed}:{}),
+    ...(dateRange?{dateRange:{from:dateRange.from,to:dateRange.to}}:{}),...(sort?{sort:{field:sort.field,direction:sort.direction}}:{})}}:{ok,errors};
 }
 
 
-const blankBuilder=dataset=>({dataset,columns:[...REPORT_DATASETS[dataset].defaultColumns],filters:[]});
+const blankBuilder=(dataset,offline)=>{
+  const spec=REPORT_DATASETS[dataset];
+  const columns=spec.defaultColumns.map(name=>offline&&name==='amountText'?'amountCents':name);
+  return {dataset,columns,filters:[]};
+};
 const OPERATOR_LABELS={eq:'is',neq:'is not',contains:'contains'};
 const operatorLabel=(type,operator)=>operator==='gte'?(type==='date'?'on or after':'at least')
   :operator==='lte'?(type==='date'?'on or before':'at most'):OPERATOR_LABELS[operator];
 
 // Plain functions (not components) so the form's fields stay in the one tree the tests and the tab order see.
-function filterRow({spec,filter,index,failure,onChange,onRemove}){
+function filterRow({spec,filter,index,currency,failure,onChange,onRemove}){
   const type=spec.fields[filter.field].type,id=`report-filter-${index}`;
   return <div className="report-filter-row" key={index}>
     <div className="report-field"><label htmlFor={`${id}-field`}>Column {index+1}</label>
@@ -115,65 +166,123 @@ function filterRow({spec,filter,index,failure,onChange,onRemove}){
         {operatorsForType(type).map(operator=><option key={operator} value={operator}>{operatorLabel(type,operator)}</option>)}</select></div>
     <div className="report-field"><label htmlFor={`${id}-value`}>Value {index+1}</label>
       <input id={`${id}-value`} name={`filterValue-${index}`} type={type==='date'?'date':'text'} inputMode={type==='integer'?'numeric':undefined} maxLength={MAX_TEXT}
-        value={filter.value} aria-invalid={failure?'true':undefined} aria-describedby={failure?`${id}-error`:undefined} onChange={event=>onChange({value:event.target.value})}/>
+        placeholder={filter.field==='currency'?currency:undefined} value={filter.value} aria-invalid={failure?'true':undefined} aria-describedby={failure?`${id}-error`:undefined} onChange={event=>onChange({value:event.target.value})}/>
       {failure?<small id={`${id}-error`} className="fr-error" role="alert">{failure}</small>:null}</div>
     <button type="button" className="prod-secondary" onClick={onRemove}>Remove filter {index+1}</button>
   </div>;
 }
 
-function previewTable({spec,shown,locale}){
+function previewTable({spec,shown,display,prepared=false,fullExport=false}){
   if(shown?.status!=='ready')return null;
   if(!shown.rows.length)return <p role="status">No rows match this definition.</p>;
   return <>
-    <div className="report-table-wrap"><table className="report-table"><caption>Preview of {spec.label.toLowerCase()}</caption>
+    <div className="report-table-wrap"><table className="report-table"><caption>{prepared?'Prepared report':`Preview of ${spec.label.toLowerCase()}`}</caption>
       <thead><tr>{shown.columns.map(name=><th key={name} scope="col">{reportColumnLabel(spec,name,shown.columns)}</th>)}</tr></thead>
       <tbody>{shown.rows.map((row,index)=><tr key={index}>{shown.columns.map(name=><td key={name} className={isMoney(spec,name)?'report-num':undefined}>
-        {formatReportCell(spec,name,row,{columns:shown.columns,locale})}</td>)}</tr>)}</tbody></table></div>
-    {shown.truncated?<p role="status">Only the first rows are shown; more rows exist. Export the complete file to see them all.</p>:null}
+        {formatReportCell(spec,name,row,{columns:shown.columns,locale:display.locale,clock:display.clock})}</td>)}</tr>)}</tbody></table></div>
+    {shown.truncated?<p role="status">Only the first rows are shown. More rows exist.{fullExport?' Export the complete file to see them all.':null}</p>:null}
   </>;
 }
 
-export default function ReportsWorkspace({client,modules=[],role='viewer',initialDashboard=null,locale}){
-  const defaults=reportAccessForModules(modules,role),options=availableReportDatasets(modules,role),[picked,setPicked]=useState(null),
-    dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,spec=REPORT_DATASETS[dataset],{canImport,canSave,canExport}=reportAccessForDataset(modules,role,dataset);
-  const [builderState,setBuilder]=useState(()=>blankBuilder(dataset)),builder=builderState.dataset===dataset?builderState:blankBuilder(dataset),{columns,filters}=builder;
-  const [dashboard,setDashboard]=useState(initialDashboard),[dashboardFor,setDashboardFor]=useState(initialDashboard?dataset:null),[dashboardFailed,setDashboardFailed]=useState(''),
+export default function ReportsWorkspace({client,modules=[],role='viewer',membership,initialDashboard=null,locale,displayTimezone,defaultCurrency,synthetic=false,onOpenImport}){
+  // The offline preview has no task, activity or lead report data.
+  const offline=synthetic||client?.synthetic;
+  const defaults=reportAccessForModules(modules,role,membership),[picked,setPicked]=useState(null),
+    options=availableReportDatasets(modules,role,membership).filter(item=>!offline||!['tasks','activities','leads'].includes(item.dataset)),
+    dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,baseSpec=REPORT_DATASETS[dataset],
+    spec=offline&&dataset==='opportunities'?{...baseSpec,fields:Object.fromEntries(Object.entries(baseSpec.fields).filter(([key])=>key!=='amountText'))}:baseSpec,
+    {canImport:roleCanImport,canSave,canExport}=reportAccessForDataset(modules,role,dataset,membership);
+  const core=modules.find(item=>item.code==='core');
+  const canImport=roleCanImport&&!synthetic&&!client?.synthetic&&(core?.state===undefined||core.state==='enabled')
+    &&(!membership?.status||membership.status==='active');
+  const config=core?.config;
+  const display=reportDisplay(locale??config?.locale,displayTimezone??config?.displayTimezone,defaultCurrency??config?.defaultCurrency);
+  const enabled=code=>modules.some(item=>item.code===code&&(item.state===undefined||item.state==='enabled'));
+  const showPipelineScope=!offline&&spec.pack==='sales';
+  const workReport=['tasks','activities'].includes(dataset);
+  const managerWorkExport=role==='staff'&&canExport&&workReport;
+  // The same work definition can return different rows as Sales access changes.
+  const reportScope=workReport&&options.some(item=>item.dataset==='leads')?dataset+'-with-sales':dataset;
+  const showSchedules=!offline&&['owner','admin'].includes(role)&&allows(core,'read')&&enabled('core');
+  const scheduleWrite=allows(core,'write'),scheduleOptions=options.filter(item=>enabled(REPORT_DATASETS[item.dataset].pack));
+  const [builderState,setBuilder]=useState(()=>blankBuilder(dataset,offline)),builder=builderState.dataset===dataset?builderState:blankBuilder(dataset,offline),{columns,filters,dateRange,sort}=builder;
+  const reportsRequest=useRef(null),reportsHeading=useRef(null);
+  const exportScope=useRef(null),builderHeading=useRef(null),fromInput=useRef(null),throughInput=useRef(null);
+  const [dashboard,setDashboard]=useState(initialDashboard),[dashboardFor,setDashboardFor]=useState(initialDashboard?reportScope:null),[dashboardFailed,setDashboardFailed]=useState(''),
     [error,setError]=useState(''),[preview,setPreview]=useState(null),[buildErrors,setBuildErrors]=useState(null),[reconciliation,setReconciliation]=useState(null),
     [reconciliationReason,setReconciliationReason]=useState(''),[importPreview,setImportPreview]=useState(null),[fileName,setFileName]=useState(''),[reportName,setReportName]=useState(''),
-    [saved,setSaved]=useState(''),[savedReports,setSavedReports]=useState({status:'loading',reports:[]}),
-    [importSaved,setImportSaved]=useState(''),[importBusy,setImportBusy]=useState(false),[importMapping,setImportMapping]=useState(null),review=useRef(null),fileInput=useRef(null),previewRun=useRef(0),fileRun=useRef(0),previewedReview=useRef(null),reconciliationReview=useRef(null),commitRunning=useRef(false),importClient=useRef(client);
+    [saved,setSaved]=useState(''),[savedPage,setSavedPage]=useState(null),
+    [importSaved,setImportSaved]=useState(null),[importBusy,setImportBusy]=useState(false),[importMapping,setImportMapping]=useState(null),review=useRef(null),fileInput=useRef(null),previewRun=useRef(0),fileRun=useRef(0),previewedReview=useRef(null),reconciliationReview=useRef(null),commitRunning=useRef(false),importClient=useRef(client);
   useEffect(()=>{
-    importClient.current=client;fileRun.current++;review.current=null;commitRunning.current=false;
+    setPreview(null);importClient.current=client;fileRun.current++;review.current=null;commitRunning.current=false;
     setImportBusy(false);setFileName('');setImportMapping(null);clearImportApproval();if(fileInput.current)fileInput.current.value='';
-    return()=>{importClient.current=null;fileRun.current++;review.current=null;previewedReview.current=null;reconciliationReview.current=null;};
+    return()=>{previewRun.current++;importClient.current=null;fileRun.current++;review.current=null;previewedReview.current=null;reconciliationReview.current=null;};
   },[client]);
   async function load(signal){
     setError('');
     try{
       const result=await client.request(`/crm/dashboard?dataset=${dataset}&from=${yearStart()}&to=${today()}`,{signal});
-      setDashboard(result.dashboard);setDashboardFor(dataset);setDashboardFailed('');
-    }catch(e){if(e.name!=='AbortError'){setError(e.message);setDashboardFailed(dataset);}}
+      setDashboard(result.dashboard);setDashboardFor(reportScope);setDashboardFailed('');
+    }catch(e){if(e.name!=='AbortError'){setError(e.message);setDashboardFailed(reportScope);}}
   }
-  async function loadSavedReports(signal){
-    setSavedReports(current=>({...current,status:'loading'}));
-    try{const result=await client.request('/crm/reports?limit=100',{signal});if(!signal?.aborted)setSavedReports({status:'ready',reports:result.reports||[],hasMore:Boolean(result.hasMore)});}
-    catch(e){if(e.name!=='AbortError')setSavedReports({status:'error',reports:[],message:e.message});}
+  const savedReports=savedPage?.client===client?savedPage:{status:'loading',reports:[]};
+  async function loadSavedReports(trail){
+    if(importClient.current!==client)return;
+    const paging=Array.isArray(trail),history=trail??[],before=history.at(-1);
+    const controller=new AbortController();
+    reportsRequest.current?.abort();
+    reportsRequest.current=controller;
+    setSavedPage(paging?{...savedReports,paging:true,pageError:false}:null);
+    try{
+      const url='/crm/reports?limit=100'+(before?'&before='+encodeURIComponent(before):'');
+      const {reports,hasMore=false}=await client.request(url,{signal:controller.signal});
+      if(controller.signal.aborted||reportsRequest.current!==controller)return;
+      if(!Array.isArray(reports)||reports.length>100||typeof hasMore!=='boolean'||(hasMore&&!reports.length)
+        ||reports.some(row=>!row||typeof row.reportId!=='string'||!UUID.test(row.reportId)||typeof row.name!=='string')
+        ||new Set(reports.map(row=>row.reportId)).size!==reports.length||history.includes(reports.at(-1)?.reportId))throw new Error();
+      setSavedPage({client,status:'ready',reports,hasMore,history,focus:paging});
+    }catch(error){
+      if(controller.signal.aborted||reportsRequest.current!==controller)return;
+      const retry=paging&&![401,403,404,409].includes(error?.status);
+      setSavedPage(retry?{...savedReports,paging:false,pageError:true}:{client,status:'error',reports:[]});
+    }
   }
-  useEffect(()=>{const controller=new AbortController();loadSavedReports(controller.signal);return()=>controller.abort();},[client]);
+  useEffect(()=>{
+    loadSavedReports();
+    return()=>{reportsRequest.current?.abort();reportsRequest.current=null;};
+  },[client]);
+  useEffect(()=>{if(savedReports.focus)reportsHeading.current?.focus();},[savedReports.history]);
   function openSavedReport(report){
     const definition=report.definition;
-    if(!options.some(item=>item.dataset===definition?.dataset)||definition.dateRange){setError('This saved definition cannot be opened in this report builder.');return;}
-    previewRun.current++;setPicked(definition.dataset);setBuilder({dataset:definition.dataset,columns:[...definition.columns],...(definition.sort?{sort:{...definition.sort}}:{}),filters:(definition.filters||[]).map(filter=>({...filter,value:String(filter.value)}))});
-    setReportName(report.name);setPreview(null);setBuildErrors(null);setError('');setSaved('');
+    if(!options.some(item=>item.dataset===definition?.dataset)||!Array.isArray(definition.filters??[])||definition.filters?.some(filter=>!filter)
+      ||!buildReportDefinition({...definition,filters:definition.filters??[]}).ok){
+      setError('This saved definition cannot be opened in this report builder.');return;
+    }
+    previewRun.current++;setPicked(definition.dataset);
+    setBuilder({dataset:definition.dataset,columns:[...definition.columns],dateRange:definition.dateRange,sort:definition.sort,
+      filters:(definition.filters??[]).map(filter=>({...filter,value:String(filter.value)}))});
+    setReportName(report.name);setPreview(null);setBuildErrors(null);setError('');setSaved(`Loaded ${report.name}.`);
+    builderHeading.current?.focus();
   }
   // The dashboard belongs to one dataset; a seeded dashboard is only trusted for the dataset it was seeded for.
-  useEffect(()=>{if(dashboardFor===dataset)return undefined;const controller=new AbortController();load(controller.signal);return()=>controller.abort();},[client,dataset]);
-  const pulse=dashboardFor===dataset?'ready':dashboardFailed===dataset?'error':'loading',key=JSON.stringify([dataset,columns,filters,builder.sort]);
-  const update=next=>setBuilder({...builder,...next});
+  useEffect(()=>{if(dashboardFor===reportScope)return undefined;const controller=new AbortController();load(controller.signal);return()=>controller.abort();},[client,reportScope]);
+  const pulse=dashboardFor===reportScope?'ready':dashboardFailed===reportScope?'error':'loading',key=JSON.stringify([reportScope,columns,filters,dateRange,sort]);
+  function update(next){
+    previewRun.current++;
+    setPreview(current=>current&&current.status!=='error'?{status:'stale'}:null);
+    setBuildErrors(null);setSaved('');setBuilder({...builder,...next});
+  }
+  function changeDate(endpoint,value){
+    const range={...dateRange,[endpoint]:value};
+    update({dateRange:range.from||range.to?range:undefined});
+  }
+  useEffect(()=>{
+    if(buildErrors?.dateRange)(isoDate(dateRange?.from)?throughInput:fromInput).current?.focus();
+  },[buildErrors]);
   function chooseDataset(event){
     const next=event.target.value;
-    if(!REPORT_DATASETS[next]||next===dataset)return;
-    previewRun.current++;setPicked(next);setBuilder(blankBuilder(next));setPreview(null);setBuildErrors(null);setDashboardFailed('');setError('');setSaved('');
+    if(!options.some(item=>item.dataset===next)||next===dataset)return;
+    previewRun.current++;setPicked(next);setBuilder(blankBuilder(next,offline));setPreview(null);setBuildErrors(null);setDashboardFailed('');setError('');setSaved('');
   }
   function toggleColumn(name){
     const has=columns.includes(name);
@@ -186,7 +295,11 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
     if(at!==index)return filter;
     return change.field&&change.field!==filter.field?{field:change.field,operator:'eq',value:''}:{...filter,...change};
   })});
-  function definition(){const built=buildReportDefinition({dataset,columns,filters});setBuildErrors(built.ok?null:built.errors);return built.ok?{...built.definition,...(builder.sort?{sort:{...builder.sort}}:{})}:null;}
+  function definition(){
+    const built=buildReportDefinition(builder);
+    setBuildErrors(built.ok?null:built.errors);
+    return built.ok?built.definition:null;
+  }
   async function runPreview(event){
     event?.preventDefault?.();
     const body=definition();
@@ -198,14 +311,15 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
       if(run===previewRun.current)setPreview({key,status:'ready',columns:body.columns,rows:result.rows||[],truncated:Boolean(result.truncated)});
     }catch(e){if(run===previewRun.current&&e?.name!=='AbortError')setPreview({key,status:'error',message:e.message});}
   }
-  function clearImportApproval(){previewedReview.current=null;reconciliationReview.current=null;setImportPreview(null);setReconciliation(null);setReconciliationReason('');setImportSaved('');setError('');}
+  function clearImportApproval(){previewedReview.current=null;reconciliationReview.current=null;setImportPreview(null);setReconciliation(null);setReconciliationReason('');setImportSaved(null);setError('');}
   async function selectFile(event){
     if(importClient.current!==client||!canImport||commitRunning.current)return;
     const file=event.target.files?.[0];if(!file)return;
     const run=++fileRun.current;review.current=null;setImportMapping(null);setFileName('');clearImportApproval();
     try{
       if(file.size>IMPORT_LIMITS.maxBytes)throw new Error('CSV byte limit was exceeded. Choose a file no larger than 1 MiB.');
-      const source=await file.text();if(run!==fileRun.current)return;
+      const source=typeof file.arrayBuffer==='function'?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer()):await file.text();
+      if(run!==fileRun.current)return;
       const {headers}=readPeopleCsv(source),mapping=Object.fromEntries(Object.entries(DEFAULT_PEOPLE_MAPPING).map(([field,header])=>[field,headers.includes(header)?header:'']));
       review.current={...createImportReview(file.name,source),headers,mapping};setFileName(file.name);setImportMapping(mapping);
     }catch(e){if(run===fileRun.current)setError(e.message);}
@@ -217,19 +331,36 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
   }
   function importPath(path,draft){
     const mapping=normalizePeopleMapping(draft.mapping,draft.headers);
-    return JSON.stringify(mapping)===JSON.stringify(DEFAULT_PEOPLE_MAPPING)?path:`${path}?mapping=${encodeURIComponent(JSON.stringify(mapping))}`;
+    // A mapped people file never implicitly links an unselected existing_party_id column.
+    return !draft.headers.includes('existing_party_id')&&JSON.stringify(mapping)===JSON.stringify(DEFAULT_PEOPLE_MAPPING)?path:`${path}?mapping=${encodeURIComponent(JSON.stringify(mapping))}`;
   }
   async function reviewImportConflict(draft){
     const result=await client.request(importPath('/crm/imports/mappings/review',draft),{method:'POST',body:draft.source,headers:{'Content-Type':'text/csv','X-Source-System':'wimblo-ui'}});
     if(review.current!==draft)return null;
     const conflict=result.conflicts?.[0]||null;setReconciliation(conflict);reconciliationReview.current=conflict?draft:null;return conflict;
   }
+  function recordCommittedImport(batch,expected){
+    if(!confirmedPeopleBatch(batch,expected)){
+      setError('The commit result could not be confirmed. Keep this file and retry the same import.');
+      return false;
+    }
+    review.current=null;previewedReview.current=null;
+    setImportMapping(null);setFileName('');setImportPreview(null);
+    if(fileInput.current)fileInput.current.value='';
+    setImportSaved(batch);
+    return true;
+  }
   async function previewImport(){
     const draft=review.current;if(importClient.current!==client||!canImport||!draft||commitRunning.current)return;
     clearImportApproval();
     try{
       const result=await client.request(importPath('/crm/imports/preview',draft),{method:'POST',body:draft.source,headers:{'Content-Type':'text/csv','Idempotency-Key':draft.idempotencyKey,'X-Source-System':'wimblo-ui'}});
-      if(review.current===draft){setImportPreview(result.batch);previewedReview.current=draft;}
+      if(review.current!==draft)return;
+      if(result.batch?.status==='committed'){
+        if(recordCommittedImport(result.batch))await load();
+        return;
+      }
+      setImportPreview(result.batch);previewedReview.current=draft;
     }catch(e){
       if(review.current!==draft)return;
       if(e.status===409){try{const conflict=await reviewImportConflict(draft);if(review.current===draft)setError(conflict?'The import target changed after its last mapping. Review the exact saved target before continuing.':'The import preview is stale, but no reviewable mapping conflict was found.');}catch(reviewError){if(review.current===draft)setError(reviewError.message);}}
@@ -248,13 +379,11 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
   async function commitImport(){
     const draft=review.current;
     if(importClient.current!==client||!canImport||!importPreview||importPreview.invalidCount||!draft||draft!==previewedReview.current||commitRunning.current)return;
-    setError('');setImportSaved('');setImportBusy(true);commitRunning.current=true;
+    setError('');setImportSaved(null);setImportBusy(true);commitRunning.current=true;
     try{
       const {batch}=await client.request(importPath(`/crm/imports/${importPreview.batchId}/commit`,draft),{method:'POST',body:draft.source,headers:{'Content-Type':'text/csv','Idempotency-Key':draft.idempotencyKey,'X-Source-System':'wimblo-ui','If-Match':String(importPreview.version),'X-Source-SHA256':importPreview.sourceSha256}});
       if(review.current!==draft)return;
-      if(batch?.status!=='committed')throw new Error('The server did not confirm the import. Preview the file again.');
-      review.current=null;previewedReview.current=null;setImportMapping(null);setFileName('');setImportPreview(null);if(fileInput.current)fileInput.current.value='';
-      setImportSaved(`Import committed: ${batch.insertedCount} new, ${batch.updatedCount} updated, ${batch.unchangedCount} unchanged.`);await load();
+      if(recordCommittedImport(batch,importPreview))await load();
     }catch(e){
       if(review.current===draft){
         if(e.status===409){review.current={...draft,idempotencyKey:crypto.randomUUID()};clearImportApproval();}
@@ -267,56 +396,111 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
     event.preventDefault();setError('');setSaved('');
     const body=definition();
     if(!body)return;
-    try{await client.request('/crm/reports',{method:'POST',body:{name:reportName,definition:body}});setSaved('Report definition saved.');await loadSavedReports();}catch(e){setError(e.message);}
+    try{
+      await client.request('/crm/reports',{method:'POST',body:{name:reportName,definition:body}});
+      if(importClient.current!==client)return;
+      setSaved('Report definition saved.');await loadSavedReports();
+    }catch(e){if(importClient.current===client)setError(e.message);}
+  }
+  exportScope.current={client,key,canExport,membershipId:membership?.membershipId};
+  function exportAllowed(){
+    const live=exportScope.current;
+    return canExport&&live.canExport&&importClient.current===client&&live.client===client&&live.key===key&&live.membershipId===membership?.membershipId;
   }
   async function exportCsv(){
+    if(!exportAllowed())return;
     const body=definition();
     if(!body)return;
     try{
       const csv=await client.request('/crm/exports',{method:'POST',body:{definition:body},response:'text'});
+      if(!exportAllowed())return;
       const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');
       anchor.href=url;anchor.download=`wimblo-${dataset}.csv`;anchor.click();URL.revokeObjectURL(url);
-    }catch(e){setError(e.message);}
+    }catch(e){if(exportAllowed())setError(e.message);}
   }
-  const shown=preview&&preview.key===key?preview:null,stale=preview&&preview.key!==key&&preview.status==='ready';
+  const shown=preview&&preview.key===key?preview:null,stale=preview?.status==='stale';
   let validImportMapping=false;try{if(review.current){normalizePeopleMapping(review.current.mapping,review.current.headers);validImportMapping=true;}}catch{}
   return <section className="reports-workspace" aria-labelledby="reports-title">
     <header><div><span className="prod-eyebrow">Governed insight</span><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
     {error?<p className="prod-inline-error" role="alert">{error}</p>:null}{saved?<p role="status">{saved}</p>:null}
     <div className="report-layout">
-      <article><h2>{spec.pulse}</h2>
+      <article><h2>{spec.pulse}</h2><p className="report-hint">Year to date</p>
         {pulse==='loading'?<p role="status">Calculating the dashboard…</p>:pulse==='error'?<p role="status">Dashboard unavailable.</p>
           :<p className="report-number">{dashboard?.total??0}<small> {dataset} in range</small></p>}</article>
-      <form className="report-builder" aria-label="Report definition" noValidate onSubmit={runPreview}><h2>Build a report</h2>
+      <form className="report-builder" aria-label="Report definition" noValidate onSubmit={runPreview}><h2 ref={builderHeading} tabIndex={-1}>Build a report</h2>
+        <p id="report-display" className="report-hint">Locale {display.locale} · Time zone {display.zone} · Default currency {display.currency}</p>
         {options.length>1?<div className="report-field"><label htmlFor="report-dataset">Dataset</label>
-          <select id="report-dataset" name="dataset" value={dataset} onChange={chooseDataset}>
+          <select id="report-dataset" name="dataset" value={dataset} onChange={chooseDataset} aria-describedby={showPipelineScope?'report-pipeline-scope':undefined}>
             {options.map(item=><option key={item.dataset} value={item.dataset}>{item.label}</option>)}</select></div>:null}
-        {builder.sort?<p className="report-hint">Saved sort: {spec.fields[builder.sort.field]?.label??builder.sort.field}, {builder.sort.direction==='desc'?'descending':'ascending'}.</p>:null}
+        {showPipelineScope?<p id="report-pipeline-scope" className="report-hint">This report covers all pipelines you can access, regardless of your Sales board selection. Use the text column to show amounts with their currency. Cents columns and filters apply only to two-decimal currencies. Amounts with unknown units stay blank.</p>:null}
         <fieldset className="report-columns" aria-describedby={buildErrors?.columns?'report-columns-error':undefined}><legend>Columns</legend>
           {Object.entries(spec.fields).map(([name,field])=><label key={name} className="report-check">
             <input type="checkbox" name={`column-${name}`} checked={columns.includes(name)} onChange={()=>toggleColumn(name)}/> {isMoney(spec,name)?filterFieldLabel(spec,name):field.label}</label>)}
           {buildErrors?.columns?<small id="report-columns-error" className="fr-error" role="alert">{buildErrors.columns}</small>:null}</fieldset>
+        <fieldset><legend>Date range (optional)</legend>
+          <p id="report-date-hint" className="report-hint">{spec.dateBasis}. Both dates are included. Choose dates up to 366 days apart.</p>
+          <div className="report-filter-row">
+            <div className="report-field"><label htmlFor="report-from">From date</label>
+              <input ref={fromInput} type="date" id="report-from" name="fromDate" value={dateRange?.from??''} onChange={event=>changeDate('from',event.target.value)}
+                aria-invalid={buildErrors?.dateRange?'true':undefined} aria-describedby={buildErrors?.dateRange?'report-date-hint report-date-error':'report-date-hint'}/></div>
+            <div className="report-field"><label htmlFor="report-through">Through date</label>
+              <input ref={throughInput} type="date" id="report-through" name="throughDate" value={dateRange?.to??''} onChange={event=>changeDate('to',event.target.value)}
+                aria-invalid={buildErrors?.dateRange?'true':undefined} aria-describedby={buildErrors?.dateRange?'report-date-hint report-date-error':'report-date-hint'}/></div>
+            <button type="button" className="prod-secondary" disabled={!dateRange} onClick={()=>update({dateRange:undefined})}>Clear dates</button>
+          </div>
+          {buildErrors?.dateRange?<small id="report-date-error" className="fr-error" role="alert">{buildErrors.dateRange}</small>:null}
+        </fieldset>
+        <fieldset className="report-columns"><legend>Order</legend>
+          <div className="report-field"><label htmlFor="report-sort">Sort by</label>
+            <select id="report-sort" name="sortField" value={sort?.field??''} onChange={event=>update({sort:event.target.value?{field:event.target.value,direction:sort?.direction??'asc'}:undefined})}>
+              <option value="">Default order</option>
+              {Object.keys(spec.fields).map(name=><option key={name} value={name}>{filterFieldLabel(spec,name)}</option>)}
+            </select></div>
+          <div className="report-field"><label htmlFor="report-direction">Sort direction</label>
+            <select id="report-direction" name="sortDirection" value={sort?.direction??'asc'} disabled={!sort} onChange={event=>update({sort:{...sort,direction:event.target.value}})}>
+              <option value="asc">Ascending</option><option value="desc">Descending</option>
+            </select></div>
+          {buildErrors?.sort?<small className="fr-error" role="alert">{buildErrors.sort}</small>:null}
+        </fieldset>
         <fieldset className="report-filters"><legend>Filters</legend>
-          {filters.length?null:<p className="report-hint">No filters: every row is included.</p>}
-          {filters.map((filter,index)=>filterRow({spec,filter,index,failure:buildErrors?.filters?.[index],onChange:change=>changeFilter(index,change),onRemove:()=>removeFilter(index)}))}
+          {filters.length?null:<p className="report-hint">No additional filters.</p>}
+          {filters.map((filter,index)=>filterRow({spec,filter,index,currency:display.currency,failure:buildErrors?.filters?.[index],onChange:change=>changeFilter(index,change),onRemove:()=>removeFilter(index)}))}
           <button type="button" className="prod-secondary" disabled={filters.length>=MAX_FILTERS} onClick={addFilter}>Add filter</button>
           {buildErrors?.form?<small className="fr-error" role="alert">{buildErrors.form}</small>:null}</fieldset>
         <div className="prod-actions"><button type="submit" disabled={shown?.status==='loading'}>{shown?.status==='loading'?'Running…':'Run preview'}</button></div>
         {shown?.status==='error'?<p className="prod-inline-error" role="alert">{shown.message}</p>:null}
         {stale?<p role="status">The definition changed. Run the preview again to see matching rows.</p>:null}
-        {previewTable({spec,shown,locale})}</form>
-      <article><h2>Complete export or refuse</h2>
+        {previewTable({spec,shown,display,fullExport:canExport&&!managerWorkExport})}</form>
+      <article><h2>{managerWorkExport?'Export Core work':'Complete export or refuse'}</h2>
+        {managerWorkExport?<p id="report-export-scope">Your CSV includes only work linked to people and organizations. The preview may also show Sales work linked to leads and opportunities.</p>:null}
         <p>Exports never silently truncate rows. Wimblo refuses the download when the complete file exceeds its governed limit.</p>
-        <button disabled={!canExport} onClick={exportCsv}>Export complete CSV</button></article>
+        <button disabled={!canExport} aria-describedby={managerWorkExport?'report-export-scope':undefined} onClick={exportCsv}>{managerWorkExport?'Export Core CSV':'Export complete CSV'}</button></article>
       <form aria-label="Save report definition" onSubmit={saveReport}><h2>Save this report</h2>
         <label>Report name<input required name="reportName" maxLength="200" disabled={!canSave} value={reportName} onChange={event=>setReportName(event.target.value)}/></label>
         <button disabled={!canSave}>Save report</button></form>
-      <article aria-label="Saved reports"><h2>Saved reports</h2>
-        {savedReports.status==='loading'?<p role="status">Loading saved reports…</p>:savedReports.status==='error'?<><p role="alert">{savedReports.message}</p><button onClick={()=>loadSavedReports()}>Retry saved reports</button></>
-          :savedReports.reports.length?<ul>{savedReports.reports.map(report=><li key={report.reportId}><button onClick={()=>openSavedReport(report)}>{report.name}</button></li>)}</ul>:<p>No saved reports yet.</p>}
-        {savedReports.status==='ready'&&savedReports.hasMore?<p role="status">Only the 100 most recently updated reports are shown.</p>:null}
+      <article aria-label="Saved reports" aria-busy={savedReports.status==='loading'||!!savedReports.paging}>
+        <h2 tabIndex={-1} ref={reportsHeading}>Saved reports</h2>
+        {savedReports.status==='loading'?<p role="status">Loading saved reports…</p>:savedReports.status==='error'?<>
+          <p role="alert">Saved reports unavailable. Reload the list to try again.</p>
+          <button type="button" onClick={()=>loadSavedReports()}>Retry saved reports</button>
+        </>:<>
+          {savedReports.hasMore||savedReports.history.length>0?<p role="status">Page {savedReports.history.length+1} · Most recently updated first</p>:null}
+          {savedReports.reports.length?<ul>{savedReports.reports.map(report=><li key={report.reportId}><button type="button" onClick={()=>openSavedReport(report)}>{report.name}</button></li>)}</ul>
+            :<p>{savedReports.history.length?'No older reports available.':'No saved reports yet.'}</p>}
+          {savedReports.pageError?<p role="alert">Could not load that page. Try again.</p>:null}
+          {savedReports.paging?<p role="status">Loading saved reports…</p>:null}
+          {savedReports.hasMore||savedReports.history.length>0?<nav className="prod-actions" aria-label="Saved report pages">
+            {savedReports.history.length>0?<button type="button" className="prod-secondary" disabled={savedReports.paging}
+              onClick={()=>loadSavedReports(savedReports.history.slice(0,-1))}>Newer reports</button>:null}
+            {savedReports.hasMore?<button type="button" className="prod-secondary" disabled={savedReports.paging}
+              onClick={()=>loadSavedReports([...savedReports.history,savedReports.reports.at(-1).reportId])}>Older reports</button>:null}
+          </nav>:null}
+        </>}
       </article>
-      <article className="import-card"><h2>Preview people import</h2><p>The exact file stays in this browser only until you commit or leave.</p>
+      {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions])} client={client} savedReports={savedReports}
+        options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={REPORT_DATASETS} refreshReports={loadSavedReports}
+        renderResult={result=>previewTable({spec:REPORT_DATASETS[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
+      <article className="import-card"><h2>Preview people import</h2><p>Choose four source columns for people. For organizations, contacts or links, open People &amp; organizations and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
           <p className="report-hint">Choose a different source column for each people field. Unselected columns are not imported.</p>
@@ -327,8 +511,17 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
         </fieldset>:null}
         <div className="prod-actions"><button disabled={!canImport||!review.current||!validImportMapping||importBusy} onClick={previewImport}>Preview file</button>
           <button disabled={!canImport||!review.current||!importPreview||review.current!==previewedReview.current||Boolean(importPreview.invalidCount)||importBusy} onClick={commitImport}>Commit import</button></div>
-        {importSaved?<p role="status">{importSaved}</p>:null}
-        {importPreview?.invalidCount?<div role="alert"><p>Fix {importPreview.invalidCount} invalid row(s) and select the corrected file before committing.</p>
+        {canImport&&importSaved?<section className="constituent-import-result" aria-label="Confirmed import">
+          <div role="status"><h3>{importSaved.reversal?'Historical import':'Import complete'}</h3>
+            {importSaved.reversal?<><p>{importSaved.reversal.reversedCount} records retired. The original records were not deleted.</p>
+              <p>Confirmed at <time dateTime={importSaved.reversal.reversedAt}>{importSaved.reversal.reversedAt}</time></p></>:
+              <p>Import committed: {importSaved.insertedCount} new, {importSaved.updatedCount} updated, {importSaved.unchangedCount} unchanged.</p>}
+          </div>
+          <p className="constituent-party-id">Batch ID <code>{importSaved.batchId}</code></p>
+          {!importSaved.reversal&&importSaved.insertedCount>0&&!importSaved.updatedCount&&!importSaved.unchangedCount&&onOpenImport?
+            <button type="button" className="prod-secondary" onClick={()=>onOpenImport(importSaved.batchId)}>Open reversal review</button>:null}
+        </section>:null}
+        {importPreview?.invalidCount?<div role="alert"><p>Fix the invalid rows ({importPreview.invalidCount}) and select the corrected file before committing.</p>
           <ul>{importPreview.errors?.map((issue,index)=><li key={index}>Row {issue.rowNumber}: {issue.field} — {issue.code}</li>)}</ul></div>:null}
         {importPreview?<dl><div><dt>New</dt><dd>{importPreview.insertedCount??0}</dd></div><div><dt>Updates</dt><dd>{importPreview.updatedCount??0}</dd></div>
           <div><dt>Unchanged</dt><dd>{importPreview.unchangedCount??0}</dd></div></dl>:null}

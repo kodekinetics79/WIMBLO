@@ -1,0 +1,5 @@
+.mk-recipient-review{padding-top:1.2rem;border-top:1px solid var(--line)}
+.mk-recipient-review h3{scroll-margin-block-start:7rem}
+.mk-subject{white-space:pre-wrap}
+.mk-form select{max-width:100%;text-overflow:ellipsis}
+.mk-form .mk-identity{min-width:0;overflow-wrap:anywhere}

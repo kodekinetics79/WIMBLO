@@ -1,14 +1,26 @@
-import {randomUUID} from 'node:crypto';
+import {isSalesCurrency} from '../../shared/salesMoney.js';
+import {updatePipelineSettings} from './salesPipelineSettings.js';
+import {createHash,randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// Internal only. HTTP task inputs cannot supply a transaction callback or choose a creation event ID.
+export const WORKER_TASK_GUARD=Symbol('workerTaskGuard');
 const PARTY_TYPES=new Set(['person','organization']);
-const PARTY_STATUSES=new Set(['active','inactive','merged']);
+const PARTY_STATUSES=new Set(['active','inactive']);
 const CONTACT_TYPES=new Set(['email','phone','address','website']);
 const RELATIONSHIP_TYPES=new Set(['employee','owner','member','parent','partner','other']);
 const RELATIONSHIP_STATUSES=new Set(['active','ended','merged']);
 const STAGE_KINDS=new Set(['open','won','lost']);
 const LEAD_STATUSES=new Set(['new','working','qualified','converted','disqualified']);
+const LEAD_STATUS_TARGETS=new Set(['working','qualified','disqualified']);
+const LEAD_TRANSITIONS={
+  new:['working','qualified','disqualified'],
+  working:['qualified','disqualified'],
+  qualified:['working','disqualified'],
+  disqualified:['working'],
+  converted:[]
+};
 const OPPORTUNITY_STATUSES=new Set(['open','won','lost']);
 const ACTIVITY_TYPES=new Set(['call','meeting','email','message','other']);
 const TASK_STATUSES=new Set(['open','in_progress','completed','cancelled']);
@@ -31,7 +43,7 @@ const optionalText=(value,label,max)=>{
 };
 const oneOf=(value,allowed,label)=>{if(!allowed.has(value))fail(`${label} is invalid.`);return value;};
 const date=(value,label)=>{
-  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||Number.isNaN(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)fail(`${label} must be an ISO calendar date.`);
+  if(typeof value!=='string'||value.startsWith('0000')||!/^\d{4}-\d{2}-\d{2}$/.test(value)||Number.isNaN(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)fail(`${label} must be an ISO calendar date.`);
   return value;
 };
 const optionalDate=(value,label)=>value===undefined||value===null?null:date(value,label);
@@ -40,13 +52,24 @@ const count=(value,label,max)=>{if(!Number.isSafeInteger(value)||value<1||value>
 const safeOffset=(value)=>{if(!Number.isSafeInteger(value)||value<0)fail('Offset must be zero or a positive integer.');return value;};
 const timestamp=()=>new Date().toISOString();
 const instant=(value,label)=>{const parsed=new Date(value);if(Number.isNaN(parsed.getTime()))fail(`${label} must be a valid timestamp.`);return parsed.toISOString();};
-const currency=value=>{
+const salesHash=values=>createHash('sha256').update(JSON.stringify(values)).digest('hex');
+const replayed=result=>Object.defineProperty(result,'created',{value:false});
+const salesConflict=()=>persistenceFail(PERSISTENCE_CODES.CONFLICT,'The Sales record changed or that ID is already in use.');
+const currency=(value,scale)=>{
   const out=typeof value==='string'?value.trim().toUpperCase():'';
-  if(!/^[A-Z]{3}$/.test(out))fail('Currency must be an uppercase three-letter ISO code.');
+  if(!isSalesCurrency(out,scale))fail('Sales currency and minor units do not match.');
   return out;
 };
+// Legacy rows have no marker. Never infer the scale of a stored amount from
+// a newly supported currency or from a caller-provided marker.
+const reviewedCurrency=(row,scale)=>{
+  const code=currency(row.currency,row.currency_scale);
+  if((row.currency_scale??2)!==(scale??2))fail('Review the current currency scale before saving.');
+  return code;
+};
+const storedScale=row=>row.currency_scale===0||row.currency_scale===3?{currencyScale:row.currency_scale}:{};
 const cents=(value,label)=>{
-  if(!Number.isSafeInteger(value)||value<0||value>Number.MAX_SAFE_INTEGER)fail(`${label} must be exact non-negative safe integer cents.`);
+  if(!Number.isSafeInteger(value)||value<0||value>Number.MAX_SAFE_INTEGER)fail(`${label} must be exact non-negative safe integer minor units.`);
   return value;
 };
 const probability=value=>{
@@ -54,7 +77,7 @@ const probability=value=>{
   return value;
 };
 
-const normalizeContact=(type,value)=>{
+export const normalizeContact=(type,value)=>{
   const raw=text(value,'Contact value',500);
   if(type==='email')return raw.toLowerCase();
   if(type==='phone')return raw.replace(/[^\d+]/g,'').toLowerCase();
@@ -85,6 +108,7 @@ const mapParty=(row,subtype)=>{
     partyType:row.party_type,
     displayName:row.display_name,
     status:row.status,
+    ...(row.import_retired_at?{importRetiredAt:row.import_retired_at}:{}),
     version:Number(row.version),
     createdAt:row.created_at,
     updatedAt:row.updated_at
@@ -102,6 +126,7 @@ const mapContact=row=>row?{
   normalizedValue:row.normalized_value,
   displayValue:row.display_value,
   status:row.status,
+  ...(row.import_retired_at?{importRetiredAt:row.import_retired_at}:{}),
   isPrimary:row.is_primary===true,
   verifiedAt:row.verified_at??null,
   version:Number(row.version),
@@ -115,6 +140,7 @@ const mapRelationship=row=>row?{
   toPartyId:row.to_party_id,
   type:row.type,
   status:row.status,
+  ...(row.import_retired_at?{importRetiredAt:row.import_retired_at}:{}),
   effectiveFrom:row.effective_from,
   effectiveTo:row.effective_to??null,
   version:Number(row.version),
@@ -146,6 +172,7 @@ const mapStage=row=>row?{
 const mapLead=row=>row?{
   tenantId:row.tenant_id,
   leadId:row.lead_id,
+  ...(row.party_snapshot??{}),
   partyId:row.party_id,
   pipelineId:row.pipeline_id,
   stageId:row.stage_id,
@@ -153,9 +180,10 @@ const mapLead=row=>row?{
   status:row.status,
   ownerIdentityId:row.owner_identity_id??null,
   expectedValueCents:Number(row.expected_value_cents),
-  currency:row.currency,
+  currency:row.currency,...storedScale(row),
   probability:Number(row.probability),
-  expectedCloseDate:row.expected_close_date,
+  expectedCloseDate:row.close_day??row.expected_close_date,
+  ownerVersion:Number(row.owner_version??1),
   convertedOpportunityId:row.converted_opportunity_id??null,
   version:Number(row.version),
   createdAt:row.created_at,
@@ -170,9 +198,10 @@ const mapOpportunity=row=>row?{
   leadId:row.lead_id??null,
   name:row.name,
   amountCents:Number(row.amount_cents),
-  currency:row.currency,
+  currency:row.currency,...storedScale(row),
   probability:Number(row.probability),
-  expectedCloseDate:row.expected_close_date,
+  expectedCloseDate:row.close_day??row.expected_close_date,
+  ownerVersion:Number(row.owner_version??1),
   status:row.status,
   ownerIdentityId:row.owner_identity_id??null,
   version:Number(row.version),
@@ -180,7 +209,12 @@ const mapOpportunity=row=>row?{
   updatedAt:row.updated_at
 }:null;
 const mapSubject=row=>row?{tenantId:row.tenant_id,subjectId:row.subject_id,subjectType:row.subject_type,ownerIdentityId:row.owner_identity_id??null,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at}:null;
-const mapTask=row=>row?{tenantId:row.tenant_id,taskId:row.task_id,subjectId:row.subject_id,title:row.title,details:row.details??null,status:row.status,ownerIdentityId:row.owner_identity_id,dueAt:row.due_at??null,reminderAt:row.reminder_at??null,completedAt:row.completed_at??null,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at}:null;
+// Send the assignment rule with saved task details without exposing event or attendee IDs.
+const writerOwnerRule=`(EXISTS(SELECT 1 FROM event_follow_ups f
+ WHERE f.tenant_id=crm_tasks.tenant_id AND f.task_id=crm_tasks.task_id)
+ OR EXISTS(SELECT 1 FROM service_case_tasks link
+  WHERE link.tenant_id=crm_tasks.tenant_id AND link.task_id=crm_tasks.task_id)) AS requires_writer_owner`;
+const mapTask=row=>row?{...(row.requires_writer_owner?{requiresWriterOwner:true}:{}),tenantId:row.tenant_id,taskId:row.task_id,subjectId:row.subject_id,title:row.title,details:row.details??null,status:row.status,ownerIdentityId:row.owner_identity_id,dueAt:row.due_at??null,reminderAt:row.reminder_at??null,completedAt:row.completed_at??null,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at}:null;
 const mapTaskSummary=row=>row?{tenantId:row.tenant_id,taskId:row.task_id,subjectId:row.subject_id,title:row.title,status:row.status,ownerIdentityId:row.owner_identity_id,dueAt:row.due_at??null,reminderAt:row.reminder_at??null,completedAt:row.completed_at??null,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at}:null;
 const mapNote=row=>row?{tenantId:row.tenant_id,noteId:row.note_id,subjectId:row.subject_id,title:row.title,currentRevision:Number(row.current_revision),version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at}:null;
 const mapNoteDetail=row=>row?{...mapNote(row),body:row.body,revisionOccurredAt:row.revision_occurred_at}:null;
@@ -334,7 +368,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       await requireActiveMembership(session,tenant,actor);
       const {rows:[row]}=await session.query(
         `/*party:update*/ UPDATE parties SET display_name=COALESCE($3,display_name),status=COALESCE($4,status),version=version+1,updated_at=$5::timestamptz
-         WHERE tenant_id=$1 AND party_id=$2 AND version=$6
+         WHERE tenant_id=$1 AND party_id=$2 AND version=$6 AND status<>'merged' AND import_retired_at IS NULL
          RETURNING tenant_id,party_id,party_type,display_name,status,version,created_at,updated_at`,
         [tenant,partyId,displayName,status,now(),expected]
       );
@@ -373,7 +407,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
   async function listContacts(tenantId,{partyId=null,limit=50,offset=0}={}){
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset),party=partyId===null?null:uuid(partyId,'Party ID');
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*contact:list*/ SELECT tenant_id,contact_id,party_id,type,normalized_value,display_value,status,is_primary,verified_at,version,created_at,updated_at
+      `/*contact:list*/ SELECT tenant_id,contact_id,party_id,type,normalized_value,display_value,status,is_primary,verified_at,version,created_at,updated_at,import_retired_at
        FROM contact_points WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2)
        ORDER BY is_primary DESC,type,contact_id LIMIT $3 OFFSET $4`,
       [tenant,party,take,skip]
@@ -409,10 +443,11 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     if(status==='ended'&&!effectiveTo||status==='active'&&effectiveTo)fail('Ended relationships require an end date; reactivation clears it.');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor);
-      const {rows:[current]}=await session.query(`/*relationship:lock*/ SELECT tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from::text,effective_to::text,version,created_at,updated_at FROM relationships WHERE tenant_id=$1 AND relationship_id=$2 FOR UPDATE`,[tenant,id]);
+      const {rows:[current]}=await session.query(`/*relationship:lock*/ SELECT tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from::text,effective_to::text,version,created_at,updated_at,import_retired_at FROM relationships WHERE tenant_id=$1 AND relationship_id=$2 FOR UPDATE`,[tenant,id]);
       if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Relationship was not found.');
       if(Number(current.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Relationship version conflict. Reload and review the saved record.');
       if(current.status==='merged')persistenceFail(PERSISTENCE_CODES.CONFLICT,'Merged relationship history cannot be changed.');
+      if(current.import_retired_at)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Reversed relationship history cannot be changed.');
       if(current.status===status)fail('The relationship already has this status.');
       if(effectiveTo&&effectiveTo<current.effective_from)fail('Relationship end date must be on or after its start date.');
       const {rows:[updated]}=await session.query(`/*relationship:update*/ UPDATE relationships SET status=$4,effective_to=$5::date,version=version+1,updated_at=$6::timestamptz WHERE tenant_id=$1 AND relationship_id=$2 AND version=$3 RETURNING tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from::text,effective_to::text,version,created_at,updated_at`,[tenant,id,expected,status,effectiveTo,now()]);
@@ -426,7 +461,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset),party=partyId===null?null:uuid(partyId,'Party ID');
     if(!['both','from','to'].includes(direction))fail('Relationship direction is invalid.');
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*relationship:list*/ SELECT tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from::text,effective_to::text,version,created_at,updated_at
+      `/*relationship:list*/ SELECT tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from::text,effective_to::text,version,created_at,updated_at,import_retired_at
        FROM relationships WHERE tenant_id=$1 AND ($2::uuid IS NULL OR (from_party_id=$2 AND $3::text IN ('from','both')) OR (to_party_id=$2 AND $3::text IN ('to','both')))
        ORDER BY effective_from DESC,relationship_id LIMIT $4 OFFSET $5`,
       [tenant,party,direction,take,skip]
@@ -442,11 +477,60 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     );
   }
 
-  async function ensureDefaultPipeline(input){
-    const tenant=uuid(input.tenantId,'Tenant ID'),pipelineId=uuid(input.pipelineId??randomUUID(),'Pipeline ID'),name=text(input.name,'Pipeline name',200);
+  // Re-read the current writer and Sales state in the write transaction. The
+  // role function locks the active tenant, identity, membership and Core state.
+  async function salesWriter(session,input,tenant,adminOnly=false){
+    // Keep actorless internal bootstrap calls separate. Authenticated writes
+    // require a current actor, and only authenticated writes may replay.
+    if(!adminOnly&&input.actorIdentityId===undefined&&!input.actorRole&&!auditService)return null;
+    const actor=uuid(input.actorIdentityId,'Actor identity ID');
+    const {rows:[writer]}=await session.query(
+      `/*sales:writer*/ SELECT public.wimblo_crm_customization_role($2::uuid) AS role
+       FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='sales' AND state='enabled' FOR SHARE`,
+      [tenant,actor]);
+    if(!(adminOnly?['owner','admin']:['owner','admin','staff']).includes(writer?.role))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Sales write access is unavailable.');
+    return actor;
+  }
+
+  // Subject ownership and commercial terms have independent revisions. Legacy
+  // clients may omit the owner revision only before the first reassignment.
+  function checkSalesOwnerVersion(input,row){
+    const expected=input.expectedOwnerVersion===undefined?1:version(input.expectedOwnerVersion);
+    if(Number(row.owner_version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Sales ownership changed. Reload before retrying.');
+    return expected;
+  }
+
+  async function salesOwner(session,owner){
+    if(!owner)return;
+    const {rows:[member]}=await session.query('/*sales:owner*/ SELECT public.wimblo_crm_customization_role($1::uuid) AS role',[owner]);
+    if(!['owner','admin','staff'].includes(member?.role))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An active Sales owner is required.');
+  }
+
+  async function salesStage(session,tenant,stageId,partyId=null){
+    const partyJoin=partyId?"JOIN parties a ON a.tenant_id=s.tenant_id AND a.party_id=$3 AND a.status='active'":'';
+    const {rows:[stage]}=await session.query(
+      `/*pipeline-stage:get*/ SELECT s.stage_id,s.pipeline_id,s.kind,s.probability,p.version AS pipeline_version
+       FROM pipeline_stages s JOIN pipelines p ON p.tenant_id=s.tenant_id AND p.pipeline_id=s.pipeline_id AND p.status='active'
+       ${partyJoin} WHERE s.tenant_id=$1 AND s.stage_id=$2 FOR SHARE`,
+      partyId?[tenant,stageId,partyId]:[tenant,stageId]);
+    if(!stage)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'An active Sales reference was not found.');
+    return stage;
+  }
+
+  const ensureDefaultPipeline=input=>savePipeline(input,true);
+  const createPipeline=input=>savePipeline(input,false);
+
+  async function savePipeline(input,isDefault){
+    if(!isDefault&&(!['owner','admin'].includes(input.actorRole)||typeof auditService?.recordInTransaction!=='function')){
+      persistenceFail(PERSISTENCE_CODES.ISOLATION,'Pipeline administration is unavailable.');
+    }
+    const tenant=uuid(input.tenantId,'Tenant ID'),name=text(input.name,'Pipeline name',200);
+    const pipelineId=uuid(isDefault?input.pipelineId??randomUUID():input.pipelineId,'Pipeline ID');
     const stages=Array.isArray(input.stages)?input.stages:[];
     if(stages.length<3||stages.length>100)fail('A pipeline requires between 3 and 100 stages.');
-    const kinds=stages.map(stage=>stage?.kind);
+    if(stages.some(stage=>!stage||typeof stage!=='object'))fail('Invalid pipeline stage.');
+    if(!isDefault&&stages.some(stage=>!Number.isSafeInteger(stage.position)))fail('Stage position must be a number.');
+    const kinds=stages.map(stage=>stage.kind);
     if(!kinds.includes('open')||kinds.filter(kind=>kind==='won').length!==1||kinds.filter(kind=>kind==='lost').length!==1)fail('A pipeline requires at least one open stage and exactly one won and one lost stage.');
     const positions=stages.map(stage=>Number(stage?.position));
     if(new Set(positions).size!==positions.length||positions.some(position=>!Number.isSafeInteger(position)||position<1||position>100))fail('Pipeline stage positions must be unique integers between 1 and 100.');
@@ -457,176 +541,328 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       position:Number(stage.position),
       probability:probability(stage.probability)
     })).sort((left,right)=>left.position-right.position);
+    if(new Set(normalized.map(stage=>stage.stageId)).size!==normalized.length)fail('Pipeline stage IDs must be distinct.');
+    if(!isDefault){
+      const stageNames=normalized.map(stage=>stage.name.normalize('NFKC').toLowerCase());
+      if(new Set(stageNames).size!==normalized.length)fail('Pipeline stage names must be distinct.');
+      if([name,...stageNames].some(label=>/[\u0000-\u001f\u007f]/u.test(label)))fail('Invalid pipeline or stage name.');
+    }
     const open=normalized.filter(stage=>stage.kind==='open'),won=normalized.find(stage=>stage.kind==='won'),lost=normalized.find(stage=>stage.kind==='lost');
     const firstTerminal=Math.min(won.position,lost.position);
     if(open.some(stage=>stage.position>=firstTerminal))fail('Open stages must be ordered before terminal won and lost stages.');
     if(won.probability!==100||lost.probability!==0)fail('The won stage must use probability 100 and the lost stage probability 0.');
     return tenantPool.withTransaction(tenant,async session=>{
+      const actor=await salesWriter(session,input,tenant,!isDefault);
       await session.query("/*pipeline:lock*/ SELECT pg_advisory_xact_lock(hashtextextended('wimblo:pipeline-default:' || $1::text,0))",[tenant]);
-      const {rows:[existing]}=await session.query(
+      const {rows:[primary]}=await session.query(
         `/*pipeline:default*/ SELECT tenant_id,pipeline_id,name,is_default,status,version,created_at,updated_at
          FROM pipelines WHERE tenant_id=$1 AND is_default FOR UPDATE`,
         [tenant]
       );
+      let existing=primary;
+      if(!isDefault){
+        if(primary?.status!=='active')persistenceFail(PERSISTENCE_CODES.CONFLICT,'Set up an active default pipeline first.');
+        // The append-only audit identifies the creator without trusting a replay's actor claim.
+        const {rows:matches}=await session.query(
+          `/*pipeline:named*/ SELECT p.*,
+             (SELECT a.actor_identity_id FROM wimblo_platform.sensitive_audit a
+              WHERE a.tenant_id=p.tenant_id AND a.action='sales.pipeline.created'
+                AND a.target_type='pipeline' AND a.target_id=p.pipeline_id::text ORDER BY a.audit_id LIMIT 1) AS creator_id
+           FROM pipelines p WHERE p.tenant_id=$1 AND (p.pipeline_id=$2 OR lower(btrim(name))=lower(btrim($3::text))) FOR UPDATE OF p`,
+          [tenant,pipelineId,name]);
+        existing=matches[0];
+        if(matches.length>1||existing&&(existing.pipeline_id!==pipelineId||existing.name!==name||existing.is_default||
+          existing.status!=='active'||Number(existing.version)!==1||existing.creator_id!==actor))salesConflict();
+      }
       if(existing){
         const {rows:stageRows}=await session.query(
           `/*pipeline-stage:list*/ SELECT tenant_id,stage_id,pipeline_id,name,kind,position,probability,version,created_at,updated_at
            FROM pipeline_stages WHERE tenant_id=$1 AND pipeline_id=$2 ORDER BY position`,
           [tenant,existing.pipeline_id]
         );
-        return Object.defineProperty({...mapPipeline(existing),stages:stageRows.map(mapStage)},'created',{value:false});
+        const savedStages=stageRows.map(mapStage);
+        if(!isDefault&&(savedStages.length!==normalized.length||savedStages.some((stage,i)=>
+          stage.version!==1||Object.entries(normalized[i]).some(([key,value])=>stage[key]!==value))))salesConflict();
+        return Object.defineProperty({...mapPipeline(existing),stages:savedStages},'created',{value:false});
       }
       const {rows:[pipeline]}=await session.query(
         `/*pipeline:insert*/ INSERT INTO pipelines(tenant_id,pipeline_id,name,is_default,status,created_at,updated_at)
-         VALUES($1,$2,$3,true,'active',$4::timestamptz,$4::timestamptz)
+         VALUES($1,$2,$3,$5,'active',$4::timestamptz,$4::timestamptz) ON CONFLICT DO NOTHING
          RETURNING tenant_id,pipeline_id,name,is_default,status,version,created_at,updated_at`,
-        [tenant,pipelineId,name,now()]
+        [tenant,pipelineId,name,now(),isDefault]
       );
+      if(!pipeline)salesConflict();
       const inserted=[];
       for(const stage of normalized){
         const {rows:[row]}=await session.query(
           `/*pipeline-stage:insert*/ INSERT INTO pipeline_stages(tenant_id,stage_id,pipeline_id,name,kind,position,probability,created_at,updated_at)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz,$8::timestamptz)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz,$8::timestamptz) ON CONFLICT (tenant_id,stage_id) DO NOTHING
            RETURNING tenant_id,stage_id,pipeline_id,name,kind,position,probability,version,created_at,updated_at`,
           [tenant,stage.stageId,pipelineId,stage.name,stage.kind,stage.position,stage.probability,now()]
         );
+        if(!row)salesConflict();
         inserted.push(mapStage(row));
       }
+      if(!isDefault)await auditService.recordInTransaction(session,{
+        tenantId:tenant,actorIdentityId:actor,auditSession:input.auditSession,action:'sales.pipeline.created',
+        targetType:'pipeline',targetId:pipelineId,details:{version:Number(pipeline.version),stageCount:inserted.length}
+      });
       return Object.defineProperty({...mapPipeline(pipeline),stages:inserted},'created',{value:true});
     });
   }
 
   async function createLead(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),leadId=uuid(input.leadId??randomUUID(),'Lead ID'),partyId=uuid(input.partyId,'Party ID'),pipelineId=uuid(input.pipelineId,'Pipeline ID'),stageId=uuid(input.stageId,'Stage ID');
-    const source=text(input.source,'Lead source',120),expectedValueCents=cents(input.expectedValueCents,'Expected value'),money=currency(input.currency),chance=probability(input.probability),expectedCloseDate=date(input.expectedCloseDate,'Expected close date');
+    const source=text(input.source,'Lead source',120),expectedValueCents=cents(input.expectedValueCents,'Expected value'),money=currency(input.currency,input.currencyScale),chance=probability(input.probability),expectedCloseDate=date(input.expectedCloseDate,'Expected close date');
     const ownerIdentityId=optionalUuid(input.ownerIdentityId,'Owner identity ID');
+    const expectedPipeline=input.expectedPipelineVersion===undefined?undefined:version(input.expectedPipelineVersion);
     return tenantPool.withTransaction(tenant,async session=>{
-      const {rows:[stage]}=await session.query(
-        `/*pipeline-stage:get*/ SELECT tenant_id,stage_id,pipeline_id,name,kind,position,probability,version,created_at,updated_at
-         FROM pipeline_stages WHERE tenant_id=$1 AND stage_id=$2`,
-        [tenant,stageId]
-      );
-      if(!stage)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Pipeline stage was not found.');
+      const actor=await salesWriter(session,input,tenant);
+      const stage=await salesStage(session,tenant,stageId,partyId);
+      await salesOwner(session,ownerIdentityId);
+      // Preserve stored request digests for callers that never supplied a revision.
+      const fields=[Boolean(input.leadId),leadId,partyId,pipelineId,stageId,source,ownerIdentityId,expectedValueCents,money,chance,expectedCloseDate];
+      if(expectedPipeline!==undefined)fields.push(expectedPipeline);
+      if(input.currencyScale!==undefined)fields.push({currencyScale:input.currencyScale});
+      const requestSha256=salesHash(fields);
       if(stage.pipeline_id!==pipelineId)persistenceFail(PERSISTENCE_CODES.INVALID,'Pipeline stage does not belong to the requested pipeline.');
       if(stage.kind!=='open')persistenceFail(PERSISTENCE_CODES.INVALID,'A new lead must start in an open stage.');
-      const {rows:[lead]}=await session.query(
-        `/*lead:insert*/ INSERT INTO leads(tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,probability,expected_close_date,created_at,updated_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::timestamptz,$13::timestamptz)
-         RETURNING tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,probability,expected_close_date,converted_opportunity_id,version,created_at,updated_at`,
-        [tenant,leadId,partyId,pipelineId,stageId,source,'new',ownerIdentityId,expectedValueCents,money,chance,expectedCloseDate,now()]
+      // The pipeline is locked by salesStage. An outdated revision can only replay an earlier success.
+      const stale=expectedPipeline!==undefined&&Number(stage.pipeline_version)!==expectedPipeline;
+      const {rows:[lead]}=stale?{rows:[]}:await session.query(
+        `/*lead:insert*/ INSERT INTO leads(tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,probability,expected_close_date,created_at,updated_at,currency_scale)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::timestamptz,$13::timestamptz,$14)
+         ON CONFLICT (tenant_id,lead_id) DO NOTHING
+         RETURNING tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,converted_opportunity_id,version,created_at,updated_at`,
+        [tenant,leadId,partyId,pipelineId,stageId,source,'new',ownerIdentityId,expectedValueCents,money,chance,expectedCloseDate,now(),input.currencyScale??null]
       );
+      if(!lead){
+        if(!input.leadId||!actor)salesConflict();
+        const {rows:[prior]}=await session.query(
+          `/*lead:replay*/ SELECT l.*,l.expected_close_date::text AS close_day,e.actor_identity_id,e.details
+           FROM leads l JOIN party_events e ON e.tenant_id=l.tenant_id AND e.target_type='party' AND e.target_id=l.party_id
+             AND e.action='lead.created' AND e.details->>'leadId'=l.lead_id::text
+           JOIN crm_subjects c ON c.tenant_id=l.tenant_id AND c.lead_id=l.lead_id AND c.subject_id=l.lead_id AND c.version=1
+           WHERE l.tenant_id=$1 AND l.lead_id=$2 FOR SHARE OF l,c`,[tenant,leadId]);
+        if(!prior||prior.actor_identity_id!==actor||prior.details.requestSha256!==requestSha256||prior.status!=='new'||Number(prior.version)!==1||
+           prior.party_id!==partyId||prior.pipeline_id!==pipelineId||prior.stage_id!==stageId||prior.source!==source||prior.owner_identity_id!==ownerIdentityId||
+           Number(prior.expected_value_cents)!==expectedValueCents||prior.currency!==money||(prior.currency_scale??2)!==(input.currencyScale??2)||prior.probability!==chance||prior.close_day!==expectedCloseDate)salesConflict();
+        return replayed(mapLead(prior));
+      }
       await registerSubject(session,{tenantId:tenant,subjectId:leadId,subjectType:'lead',ownerIdentityId});
+      if(actor)await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:partyId,action:'lead.created',actorIdentityId:actor,details:{leadId,requestSha256}});
       return mapLead(lead);
+    });
+  }
+
+  // Qualification and conversion must lock the same commercial and ownership revisions.
+  async function lockSalesLead(session,tenant,leadId){
+    const {rows:[lead]}=await session.query(
+      `/*lead:lock*/ SELECT l.tenant_id,l.lead_id,l.party_id,pipeline_id,stage_id,source,status,l.owner_identity_id,expected_value_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,converted_opportunity_id,l.version,l.created_at,l.updated_at,c.version AS owner_version
+       FROM leads l JOIN crm_subjects c ON c.tenant_id=l.tenant_id AND c.lead_id=l.lead_id AND c.subject_id=l.lead_id
+         AND c.owner_identity_id IS NOT DISTINCT FROM l.owner_identity_id
+       WHERE l.tenant_id=$1 AND l.lead_id=$2 FOR UPDATE OF l,c`,
+      [tenant,leadId]
+    );
+    if(!lead)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Lead was not found.');
+    return lead;
+  }
+
+  async function changeLeadStatus(input){
+    const tenant=uuid(input.tenantId,'Tenant ID'),leadId=uuid(input.leadId,'Lead ID');
+    const status=oneOf(input.status,LEAD_STATUS_TARGETS,'Lead status');
+    const expected=version(input.expectedVersion),ownerVersion=version(input.expectedOwnerVersion);
+    if(typeof auditService?.assertActor!=='function')persistenceFail(PERSISTENCE_CODES.ISOLATION,'Lead status changes require an audited session.');
+    return tenantPool.withTransaction(tenant,async session=>{
+      const actor=await salesWriter(session,input,tenant);
+      await auditService.assertActor(session,tenant,actor,input.auditSession);
+      const lead=await lockSalesLead(session,tenant,leadId);
+      checkSalesOwnerVersion(input,lead);
+      reviewedCurrency(lead,input.currencyScale);
+      const current=Number(lead.version);
+      if(current!==expected){
+        // The status alone cannot prove a retry. A later reopen may revisit the same status.
+        if(current!==expected+1||lead.status!==status)salesConflict();
+        const {rows:[prior]}=await session.query(
+          `/*lead:status-replay*/ SELECT actor_identity_id,details FROM party_events
+           WHERE tenant_id=$1 AND target_type='party' AND target_id=$2 AND action='lead.status_changed'
+             AND details->>'leadId'=$3 AND details->>'version'=$4 ORDER BY at DESC LIMIT 1`,
+          [tenant,lead.party_id,leadId,String(current)]);
+        const details=prior?.details;
+        if(!details||prior.actor_identity_id!==actor||details.leadId!==leadId||details.previousVersion!==expected||
+           details.version!==current||details.ownerVersion!==ownerVersion||details.status!==status||
+           !LEAD_TRANSITIONS[details.previousStatus]?.includes(status))salesConflict();
+        return mapLead(lead);
+      }
+      if(!LEAD_TRANSITIONS[lead.status]?.includes(status))persistenceFail(PERSISTENCE_CODES.CONFLICT,'The lead cannot move to that status.');
+      const stage=await salesStage(session,tenant,lead.stage_id,lead.party_id);
+      if(stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')salesConflict();
+      await salesOwner(session,lead.owner_identity_id);
+      const {rows:[updated]}=await session.query(
+        `/*lead:status*/ UPDATE leads SET status=$3,version=version+1,updated_at=$4::timestamptz
+         WHERE tenant_id=$1 AND lead_id=$2 AND version=$5
+         RETURNING *,expected_close_date::text AS close_day`,
+        [tenant,leadId,status,now(),expected]);
+      if(!updated)salesConflict();
+      await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:lead.party_id,action:'lead.status_changed',actorIdentityId:actor,
+        details:{leadId,previousStatus:lead.status,status,previousVersion:expected,version:Number(updated.version),ownerVersion}});
+      return mapLead({...updated,owner_version:ownerVersion});
     });
   }
 
   async function convertLead(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),leadId=uuid(input.leadId,'Lead ID'),opportunityId=uuid(input.opportunityId??randomUUID(),'Opportunity ID'),expected=version(input.expectedVersion);
-    const name=text(input.name,'Opportunity name',200),requestedAmount=input.amountCents===undefined||input.amountCents===null?null:cents(input.amountCents,'Opportunity amount'),requestedCurrency=input.currency===undefined||input.currency===null?null:currency(input.currency),chance=probability(input.probability),expectedCloseDate=date(input.expectedCloseDate,'Expected close date');
+    const name=text(input.name,'Opportunity name',200),requestedAmount=input.amountCents===undefined||input.amountCents===null?null:cents(input.amountCents,'Opportunity amount'),requestedCurrency=input.currency===undefined||input.currency===null?null:currency(input.currency,input.currencyScale),chance=probability(input.probability),expectedCloseDate=date(input.expectedCloseDate,'Expected close date');
     return tenantPool.withTransaction(tenant,async session=>{
-      const {rows:[lead]}=await session.query(
-        `/*lead:lock*/ SELECT tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,probability,expected_close_date,version
-         FROM leads WHERE tenant_id=$1 AND lead_id=$2 FOR UPDATE`,
-        [tenant,leadId]
-      );
-      if(!lead)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Lead was not found.');
-      if(Number(lead.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Lead version conflict. Reload before retrying.');
-      if(lead.status==='converted')persistenceFail(PERSISTENCE_CODES.CONFLICT,'Lead is already converted.');
-      if(requestedCurrency!==null&&requestedCurrency!==lead.currency)fail('Opportunity currency must match the lead currency.');
-      const money=lead.currency,amount=requestedAmount??cents(Number(lead.expected_value_cents),'Opportunity amount');
-      const {rows:[stage]}=await session.query(
-        `/*pipeline-stage:get*/ SELECT tenant_id,stage_id,pipeline_id,name,kind,position,probability,version,created_at,updated_at
-         FROM pipeline_stages WHERE tenant_id=$1 AND stage_id=$2`,
-        [tenant,lead.stage_id]
-      );
-      if(!stage||stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')persistenceFail(PERSISTENCE_CODES.INVALID,'A lead can convert only from an open stage in its pipeline.');
+      const actor=await salesWriter(session,input,tenant);
+      const lead=await lockSalesLead(session,tenant,leadId);
+      const ownerVersion=checkSalesOwnerVersion(input,lead);
+      const convertedAlready=lead.status==='converted';
+      if(convertedAlready){
+        if(!actor||!input.opportunityId||lead.converted_opportunity_id!==opportunityId||Number(lead.version)!==expected+1)salesConflict();
+      }else if(Number(lead.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Lead version conflict. Reload before retrying.');
+      if(lead.status==='disqualified')fail('Disqualified leads cannot be converted.');
+      const stage=await salesStage(session,tenant,lead.stage_id,lead.party_id);
+      if(stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')fail('A lead can convert only from an open stage in its pipeline.');
+      await salesOwner(session,lead.owner_identity_id);
+      const money=reviewedCurrency(lead,input.currencyScale),amount=requestedAmount??cents(Number(lead.expected_value_cents),'Opportunity amount');
+      const fields=[Boolean(input.opportunityId),leadId,opportunityId,expected,ownerVersion,name,requestedAmount,requestedCurrency,chance,expectedCloseDate,lead.party_id,lead.pipeline_id,lead.stage_id,lead.owner_identity_id];
+      if(input.currencyScale!==undefined)fields.push({currencyScale:input.currencyScale});
+      const requestSha256=salesHash(fields);
+      if(convertedAlready){
+        const {rows:[prior]}=await session.query(
+          `/*opportunity:replay*/ SELECT o.*,o.expected_close_date::text AS close_day,e.actor_identity_id,e.details
+           FROM opportunities o JOIN opportunity_stage_events e ON e.tenant_id=o.tenant_id AND e.opportunity_id=o.opportunity_id
+             AND e.action='opportunity.created' AND e.to_stage_id=o.stage_id
+           JOIN crm_subjects c ON c.tenant_id=o.tenant_id AND c.opportunity_id=o.opportunity_id AND c.subject_id=o.opportunity_id AND c.version=1
+           WHERE o.tenant_id=$1 AND o.opportunity_id=$2 AND o.lead_id=$3 FOR SHARE OF o,c`,[tenant,opportunityId,leadId]);
+        if(!prior||prior.actor_identity_id!==actor||prior.details.requestSha256!==requestSha256||Number(prior.version)!==1||prior.status!=='open'||
+           prior.party_id!==lead.party_id||prior.pipeline_id!==lead.pipeline_id||prior.stage_id!==lead.stage_id||prior.owner_identity_id!==lead.owner_identity_id||
+           prior.name!==name||Number(prior.amount_cents)!==amount||prior.currency!==money||(prior.currency_scale??2)!==(input.currencyScale??2)||prior.probability!==chance||prior.close_day!==expectedCloseDate)salesConflict();
+        return replayed({lead:mapLead(lead),opportunity:mapOpportunity(prior)});
+      }
+      if(requestedCurrency!==null&&requestedCurrency!==money)fail('Opportunity currency must match the lead currency.');
       const {rows:[opportunity]}=await session.query(
-        `/*opportunity:insert*/ INSERT INTO opportunities(tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,created_at,updated_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::timestamptz,$14::timestamptz)
-         RETURNING tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,version,created_at,updated_at`,
-        [tenant,opportunityId,lead.party_id,lead.pipeline_id,lead.stage_id,leadId,name,amount,money,chance,expectedCloseDate,'open',lead.owner_identity_id,now()]
+        `/*opportunity:insert*/ INSERT INTO opportunities(tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,created_at,updated_at,currency_scale)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::timestamptz,$14::timestamptz,$15) ON CONFLICT DO NOTHING
+         RETURNING tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,status,owner_identity_id,version,created_at,updated_at`,
+        [tenant,opportunityId,lead.party_id,lead.pipeline_id,lead.stage_id,leadId,name,amount,money,chance,expectedCloseDate,'open',lead.owner_identity_id,now(),lead.currency_scale??null]
       );
+      if(!opportunity)salesConflict();
       await registerSubject(session,{tenantId:tenant,subjectId:opportunityId,subjectType:'opportunity',ownerIdentityId:lead.owner_identity_id});
       const {rows:[converted]}=await session.query(
         `/*lead:convert*/ UPDATE leads SET status='converted',converted_opportunity_id=$3,version=version+1,updated_at=$4::timestamptz
          WHERE tenant_id=$1 AND lead_id=$2
-         RETURNING tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,probability,expected_close_date,converted_opportunity_id,version,created_at,updated_at`,
+         RETURNING tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,converted_opportunity_id,version,created_at,updated_at`,
         [tenant,leadId,opportunityId,now()]
       );
-      await appendStageEvent(session,{tenantId:tenant,opportunityId,pipelineId:lead.pipeline_id,fromStageId:null,toStageId:lead.stage_id,action:'opportunity.created',actorIdentityId:optionalUuid(input.actorIdentityId,'Actor identity ID'),details:{leadId,name,amountCents:amount,currency:money}});
-      return {lead:mapLead(converted),opportunity:mapOpportunity(opportunity)};
+      await appendStageEvent(session,{tenantId:tenant,opportunityId,pipelineId:lead.pipeline_id,fromStageId:null,toStageId:lead.stage_id,action:'opportunity.created',actorIdentityId:actor,details:{leadId,requestSha256}});
+      return {lead:mapLead({...converted,owner_version:ownerVersion}),opportunity:mapOpportunity(opportunity)};
     });
   }
 
   async function changeOpportunityStage(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),opportunityId=uuid(input.opportunityId,'Opportunity ID'),stageId=uuid(input.stageId,'Stage ID'),expected=version(input.expectedVersion);
     return tenantPool.withTransaction(tenant,async session=>{
+      const actor=await salesWriter(session,input,tenant);
       const {rows:[opportunity]}=await session.query(
-        `/*opportunity:lock*/ SELECT tenant_id,opportunity_id,pipeline_id,stage_id,status,version
-         FROM opportunities WHERE tenant_id=$1 AND opportunity_id=$2 FOR UPDATE`,
+        `/*opportunity:lock*/ SELECT o.tenant_id,o.opportunity_id,o.pipeline_id,o.stage_id,o.status,o.currency,o.currency_scale,o.version,c.version AS owner_version
+         FROM opportunities o JOIN crm_subjects c ON c.tenant_id=o.tenant_id AND c.opportunity_id=o.opportunity_id AND c.subject_id=o.opportunity_id
+           AND c.owner_identity_id IS NOT DISTINCT FROM o.owner_identity_id
+         WHERE o.tenant_id=$1 AND o.opportunity_id=$2 FOR UPDATE OF o,c`,
         [tenant,opportunityId]
       );
       if(!opportunity)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Opportunity was not found.');
       if(Number(opportunity.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Opportunity version conflict. Reload before retrying.');
+      const ownerVersion=checkSalesOwnerVersion(input,opportunity);
+      reviewedCurrency(opportunity,input.currencyScale);
       if(stageId===opportunity.stage_id)fail('Opportunity is already in that stage.');
-      const {rows:[stage]}=await session.query(
-        `/*pipeline-stage:get*/ SELECT tenant_id,stage_id,pipeline_id,name,kind,position,probability,version,created_at,updated_at
-         FROM pipeline_stages WHERE tenant_id=$1 AND stage_id=$2`,
-        [tenant,stageId]
-      );
-      if(!stage)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Pipeline stage was not found.');
+      const stage=await salesStage(session,tenant,stageId);
+      const expectedPipeline=input.expectedPipelineVersion===undefined?1:version(input.expectedPipelineVersion);
+      if(Number(stage.pipeline_version)!==expectedPipeline)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Pipeline changed. Reload before moving the opportunity.');
       if(stage.pipeline_id!==opportunity.pipeline_id)persistenceFail(PERSISTENCE_CODES.INVALID,'Pipeline stage does not belong to the opportunity pipeline.');
       const status=stage.kind==='won'?'won':stage.kind==='lost'?'lost':'open';
       const {rows:[updated]}=await session.query(
         `/*opportunity:stage*/ UPDATE opportunities SET stage_id=$3,status=$4,probability=$5,version=version+1,updated_at=$6::timestamptz
          WHERE tenant_id=$1 AND opportunity_id=$2
-         RETURNING tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,version,created_at,updated_at`,
+         RETURNING tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,status,owner_identity_id,version,created_at,updated_at`,
         [tenant,opportunityId,stageId,status,stage.probability,now()]
       );
-      await appendStageEvent(session,{tenantId:tenant,opportunityId,pipelineId:opportunity.pipeline_id,fromStageId:opportunity.stage_id,toStageId:stageId,action:'opportunity.stage_changed',actorIdentityId:optionalUuid(input.actorIdentityId,'Actor identity ID'),details:{status,probability:stage.probability}});
-      return mapOpportunity(updated);
+      await appendStageEvent(session,{tenantId:tenant,opportunityId,pipelineId:opportunity.pipeline_id,fromStageId:opportunity.stage_id,toStageId:stageId,action:'opportunity.stage_changed',actorIdentityId:actor,details:{status,probability:stage.probability}});
+      return mapOpportunity({...updated,owner_version:ownerVersion});
+    });
+  }
+
+  async function listOpportunityHistory(tenantId,{opportunityId,expectedVersion,offset=0}){
+    const tenant=uuid(tenantId,'Tenant ID'),id=uuid(opportunityId,'Opportunity ID');
+    const expected=version(expectedVersion),skip=safeOffset(offset);
+    return tenantPool.withTenantSession(tenant,async session=>{
+      // Bind the page to the same board revision in a single statement snapshot.
+      const {rows}=await session.query(
+        `/*stage-event:page*/ SELECT o.version,e.event_id,e.from_stage_id,e.to_stage_id,e.at
+         FROM opportunities o LEFT JOIN LATERAL (
+           SELECT event_id,from_stage_id,to_stage_id,at FROM opportunity_stage_events
+           WHERE tenant_id=o.tenant_id AND opportunity_id=o.opportunity_id
+           ORDER BY at DESC,event_id DESC LIMIT 11 OFFSET $3
+         ) e ON true
+         WHERE o.tenant_id=$1 AND o.opportunity_id=$2
+         ORDER BY e.at DESC,e.event_id DESC`,[tenant,id,skip]);
+      if(!rows.length)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Opportunity was not found.');
+      if(Number(rows[0].version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Opportunity changed. Reload the board.');
+      const events=rows.slice(0,10).filter(row=>row.event_id).map(row=>({
+        eventId:row.event_id,fromStageId:row.from_stage_id,toStageId:row.to_stage_id,at:row.at
+      }));
+      return {events,hasMore:rows.length>10};
     });
   }
 
   async function listPipelines(tenantId,{limit=50,offset=0}={}){
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset);
-    return tenantPool.withTenantSession(tenant,async session=>{
-      const {rows}=await session.query(
-        `/*pipeline:list*/ SELECT tenant_id,pipeline_id,name,is_default,status,version,created_at,updated_at
-         FROM pipelines WHERE tenant_id=$1 ORDER BY is_default DESC,name,pipeline_id LIMIT $2 OFFSET $3`,
-        [tenant,take,skip]
-      );
-      if(!rows.length)return [];
-      const ids=rows.map(row=>row.pipeline_id);
-      const {rows:stages}=await session.query(
-        `/*pipeline-stage:list-many*/ SELECT tenant_id,stage_id,pipeline_id,name,kind,position,probability,version,created_at,updated_at
-         FROM pipeline_stages WHERE tenant_id=$1 AND pipeline_id=ANY($2::uuid[]) ORDER BY pipeline_id,position`,
-        [tenant,ids]
-      );
-      const byPipeline=new Map();
-      for(const stage of stages){const list=byPipeline.get(stage.pipeline_id)??[];list.push(mapStage(stage));byPipeline.set(stage.pipeline_id,list);}
-      return rows.map(row=>({...mapPipeline(row),stages:byPipeline.get(row.pipeline_id)??[]}));
-    });
+    // Page parents first and read their stage order and revision in the same snapshot.
+    const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
+      `/*pipeline:list*/ SELECT p.*,s.stage_id,s.kind,s.position,s.probability,s.name AS stage_name,
+         s.version AS stage_version,s.created_at AS stage_created_at,s.updated_at AS stage_updated_at
+       FROM (SELECT tenant_id,pipeline_id,name,is_default,status,version,created_at,updated_at
+             FROM pipelines WHERE tenant_id=$1 ORDER BY is_default DESC,name,pipeline_id LIMIT $2 OFFSET $3) p
+       LEFT JOIN pipeline_stages s ON s.tenant_id=p.tenant_id AND s.pipeline_id=p.pipeline_id
+       ORDER BY p.is_default DESC,p.name,p.pipeline_id,s.position`,
+      [tenant,take,skip]
+    ));
+    const byPipeline=new Map();
+    for(const row of rows){
+      if(!byPipeline.has(row.pipeline_id))byPipeline.set(row.pipeline_id,{...mapPipeline(row),stages:[]});
+      if(row.stage_id)byPipeline.get(row.pipeline_id).stages.push(mapStage({
+        ...row,name:row.stage_name,version:row.stage_version,created_at:row.stage_created_at,updated_at:row.stage_updated_at
+      }));
+    }
+    return [...byPipeline.values()];
   }
 
-  async function listLeads(tenantId,{status=null,limit=50,offset=0}={}){
+  async function listLeads(tenantId,{status=null,pipelineId=null,limit=50,offset=0}={}){
+    const pipeline=optionalUuid(pipelineId,'Pipeline ID');
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset);
     if(status!==null)oneOf(status,LEAD_STATUSES,'Lead status');
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*lead:list*/ SELECT tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,probability,expected_close_date,converted_opportunity_id,version,created_at,updated_at
-       FROM leads WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2) ORDER BY expected_close_date,lead_id LIMIT $3 OFFSET $4`,
-      [tenant,status,take,skip]
+      `/*lead:list*/ SELECT tenant_id,lead_id,party_id,pipeline_id,stage_id,source,status,owner_identity_id,expected_value_cents,currency,currency_scale,probability,
+         expected_close_date::text AS close_day,converted_opportunity_id,version,created_at,updated_at,
+         (SELECT c.version FROM crm_subjects c WHERE c.tenant_id=leads.tenant_id AND c.subject_id=leads.lead_id AND c.lead_id=leads.lead_id) AS owner_version,
+         (SELECT json_build_object('partyDisplayName',p.display_name,'partyStatus',p.status) FROM parties p WHERE p.tenant_id=leads.tenant_id AND p.party_id=leads.party_id) AS party_snapshot
+       FROM leads WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2)${pipeline?' AND pipeline_id=$5':''} ORDER BY expected_close_date,lead_id LIMIT $3 OFFSET $4`,
+      [tenant,status,take,skip,...(pipeline?[pipeline]:[])]
     ));
     return rows.map(mapLead);
   }
 
-  async function listOpportunities(tenantId,{status=null,limit=50,offset=0}={}){
+  async function listOpportunities(tenantId,{status=null,pipelineId=null,limit=50,offset=0}={}){
+    const pipeline=optionalUuid(pipelineId,'Pipeline ID');
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset);
     if(status!==null)oneOf(status,OPPORTUNITY_STATUSES,'Opportunity status');
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*opportunity:list*/ SELECT tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,version,created_at,updated_at
-       FROM opportunities WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2) ORDER BY expected_close_date,opportunity_id LIMIT $3 OFFSET $4`,
-      [tenant,status,take,skip]
+      `/*opportunity:list*/ SELECT tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,currency_scale,probability,
+         expected_close_date::text AS close_day,status,owner_identity_id,version,created_at,updated_at,
+         (SELECT c.version FROM crm_subjects c WHERE c.tenant_id=opportunities.tenant_id AND c.subject_id=opportunities.opportunity_id AND c.opportunity_id=opportunities.opportunity_id) AS owner_version
+       FROM opportunities WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2)${pipeline?' AND pipeline_id=$5':''} ORDER BY expected_close_date,opportunity_id LIMIT $3 OFFSET $4`,
+      [tenant,status,take,skip,...(pipeline?[pipeline]:[])]
     ));
     return rows.map(mapOpportunity);
   }
@@ -660,10 +896,16 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     return {tasks,nextCursor,asOf};
   }
 
-  async function getTask(tenantId,taskId){
+  async function getTask(tenantId,taskId,{creationEventId}={}){
     const tenant=uuid(tenantId,'Tenant ID'),task=uuid(taskId,'Task ID');
-    const {rows:[row]}=await tenantPool.withTenantSession(tenant,session=>session.query(`/*task:get*/ SELECT tenant_id,task_id,subject_id,title,details,status,owner_identity_id,due_at,reminder_at,completed_at,version,created_at,updated_at FROM crm_tasks WHERE tenant_id=$1 AND task_id=$2`,[tenant,task]));
-    if(!row)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Task was not found.');return mapTask(row);
+    const args=[tenant,task];
+    if(creationEventId!==undefined)args.push(uuid(creationEventId,'Creation event ID'));
+    const match=creationEventId===undefined?'':`,EXISTS(SELECT 1 FROM crm_task_events e WHERE e.tenant_id=$1 AND e.task_id=$2
+      AND e.subject_id=crm_tasks.subject_id AND e.action='created' AND e.event_id=$3) AS creation_matches`;
+    const {rows:[row]}=await tenantPool.withTenantSession(tenant,session=>session.query(`/*task:get*/ SELECT tenant_id,task_id,subject_id,title,details,status,owner_identity_id,due_at,reminder_at,completed_at,version,created_at,updated_at,${writerOwnerRule}${match} FROM crm_tasks WHERE tenant_id=$1 AND task_id=$2`,args));
+    if(!row)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Task was not found.');
+    if(creationEventId!==undefined&&row.creation_matches!==true)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Task creation event does not match.',{reason:'task_identity_conflict'});
+    return mapTask(row);
   }
 
   async function getNoteSubject(tenantId,noteId){
@@ -695,12 +937,12 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
-  async function appendTaskEvent(session,{tenant,taskId,subjectId,action,actor,details={}}){
+  async function appendTaskEvent(session,{tenant,taskId,subjectId,action,actor,details={},eventId=randomUUID()}){
     if(auditService)await auditService.recordInTransaction(session,{tenantId:tenant,actorIdentityId:actor,action:`crm.task.${action}`,targetType:'task',targetId:taskId,details});
     await session.query(
       `/*task-event:insert*/ INSERT INTO crm_task_events(tenant_id,event_id,task_id,subject_id,action,actor_identity_id,details,occurred_at)
        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::timestamptz)`,
-      [tenant,randomUUID(),taskId,subjectId,action,actor,JSON.stringify(details),now()]
+      [tenant,eventId,taskId,subjectId,action,actor,JSON.stringify(details),now()]
     );
   }
 
@@ -711,9 +953,21 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
   }
 
   async function createTask(input){
-    const tenant=uuid(input.tenantId,'Tenant ID'),taskId=uuid(input.taskId??randomUUID(),'Task ID'),subjectId=uuid(input.subjectId,'Subject ID'),owner=uuid(input.ownerIdentityId,'Owner identity ID'),actor=uuid(input.actorIdentityId,'Actor identity ID');
+    const tenant=uuid(input.tenantId,'Tenant ID');
+    const insert=prepareTask(tenant,input);
+    return tenantPool.withTransaction(tenant,insert);
+  }
+
+  // Composite workflows must write the task, timeline and source link atomically.
+  async function createTaskInTransaction(session,input){
+    return prepareTask(uuid(input.tenantId,'Tenant ID'),input)(session);
+  }
+
+  function prepareTask(tenant,input){
+    const taskId=uuid(input.taskId??randomUUID(),'Task ID'),subjectId=uuid(input.subjectId,'Subject ID'),owner=uuid(input.ownerIdentityId,'Owner identity ID'),actor=uuid(input.actorIdentityId,'Actor identity ID');
     const title=text(input.title,'Task title',300),details=optionalText(input.details,'Task details',4000),dueAt=input.dueAt==null?null:instant(input.dueAt,'Task due time'),reminderAt=input.reminderAt==null?null:instant(input.reminderAt,'Task reminder time');
-    return tenantPool.withTransaction(tenant,async session=>{
+    return async session=>{
+      const eventId=input[WORKER_TASK_GUARD]?uuid(await input[WORKER_TASK_GUARD](session),'Creation event ID'):undefined;
       await getSubjectWithSession(session,tenant,subjectId);await requireActiveMembership(session,tenant,owner,{actor:false});await requireActiveMembership(session,tenant,actor);
       const created=now();
       const {rows:[row]}=await session.query(
@@ -721,21 +975,28 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
          VALUES($1,$2,$3,$4,$5,'open',$6,$7::timestamptz,$8::timestamptz,$9::timestamptz,$9::timestamptz) RETURNING *`,
         [tenant,taskId,subjectId,title,details,owner,dueAt,reminderAt,created]
       );
-      await appendTaskEvent(session,{tenant,taskId,subjectId,action:'created',actor,details:{status:'open'}});
+      await appendTaskEvent(session,{tenant,eventId,taskId,subjectId,action:'created',actor,details:{status:'open'}});
       await enqueueReminder(session,{tenant,taskId,subjectId,taskVersion:Number(row.version),reminderAt});
       return mapTask(row);
-    });
+    };
   }
 
   async function updateTask(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),taskId=uuid(input.taskId,'Task ID'),expected=version(input.expectedVersion),actor=uuid(input.actorIdentityId,'Actor identity ID');
     if(input.title===undefined&&input.details===undefined&&input.status===undefined&&input.ownerIdentityId===undefined&&input.dueAt===undefined&&input.reminderAt===undefined)fail('Task update requires at least one change.');
     return tenantPool.withTransaction(tenant,async session=>{
-      const {rows:[current]}=await session.query(`/*task:lock*/ SELECT * FROM crm_tasks WHERE tenant_id=$1 AND task_id=$2 FOR UPDATE`,[tenant,taskId]);
+      const {rows:[current]}=await session.query(`/*task:lock*/ SELECT *,${writerOwnerRule} FROM crm_tasks WHERE tenant_id=$1 AND task_id=$2 FOR UPDATE`,[tenant,taskId]);
       if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Task was not found.');
       if(Number(current.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Task version conflict. Reload before retrying.');
       await requireActiveMembership(session,tenant,actor);
-      const owner=input.ownerIdentityId===undefined?current.owner_identity_id:uuid(input.ownerIdentityId,'Owner identity ID');if(owner!==current.owner_identity_id)await requireActiveMembership(session,tenant,owner,{actor:false});
+      const owner=input.ownerIdentityId===undefined?current.owner_identity_id:uuid(input.ownerIdentityId,'Owner identity ID');
+      if(owner!==current.owner_identity_id){
+        if(current.requires_writer_owner){
+          const {rows:[member]}=await session.query('/*task:follow-up-owner*/ SELECT public.wimblo_crm_customization_role($1::uuid) AS role',[owner]);
+          if(!['owner','admin','staff'].includes(member?.role))persistenceFail(PERSISTENCE_CODES.CONFLICT,'Choose an active owner, administrator or staff member.');
+        }
+        await requireActiveMembership(session,tenant,owner,{actor:false});
+      }
       const status=input.status===undefined?current.status:oneOf(input.status,TASK_STATUSES,'Task status');
       const completedAt=status==='completed'?(current.completed_at??now()):null;
       const reminderAt=input.reminderAt===undefined?current.reminder_at:input.reminderAt===null?null:instant(input.reminderAt,'Task reminder time');
@@ -748,7 +1009,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       const action=current.status!=='completed'&&status==='completed'?'completed':current.status==='completed'&&status!=='completed'?'reopened':current.status!=='cancelled'&&status==='cancelled'?'cancelled':'updated';
       await appendTaskEvent(session,{tenant,taskId,subjectId:current.subject_id,action,actor,details:{status}});
       await enqueueReminder(session,{tenant,taskId,subjectId:current.subject_id,taskVersion:Number(row.version),reminderAt:status==='completed'||status==='cancelled'?null:reminderAt});
-      return mapTask(row);
+      return mapTask({...row,requires_writer_owner:current.requires_writer_owner});
     });
   }
 
@@ -834,13 +1095,25 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
   async function changeSubjectOwner(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),subjectId=uuid(input.subjectId,'Subject ID'),owner=optionalUuid(input.newOwnerIdentityId,'Owner identity ID'),expected=version(input.expectedVersion),actor=uuid(input.actorIdentityId,'Actor identity ID');
     return tenantPool.withTransaction(tenant,async session=>{
+      // Determine the immutable subject type before taking row locks. Sales
+      // conversion, stage changes and reassignment all take the write gate first.
+      const subject=await getSubjectWithSession(session,tenant,subjectId);
+      const sales=subject.subject_type==='lead'||subject.subject_type==='opportunity';
+      if(sales)await salesWriter(session,input,tenant);
       const current=await getSubjectWithSession(session,tenant,subjectId,{lock:true});
-      if(Number(current.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Subject version conflict. Reload before retrying.');
-      await requireActiveMembership(session,tenant,actor);if(owner)await requireActiveMembership(session,tenant,owner,{actor:false});
+      if(current.subject_type!==subject.subject_type||Number(current.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Subject version conflict. Reload before retrying.');
+      await requireActiveMembership(session,tenant,actor);
+      if(sales)await salesOwner(session,owner);
+      else if(owner)await requireActiveMembership(session,tenant,owner,{actor:false});
       if((current.owner_identity_id??null)===owner)fail('Subject owner must change.');
       const {rows:[updated]}=await session.query(`/*subject:owner-update*/ UPDATE crm_subjects SET owner_identity_id=$3,version=version+1,updated_at=$4::timestamptz WHERE tenant_id=$1 AND subject_id=$2 AND version=$5 RETURNING *`,[tenant,subjectId,owner,now(),expected]);
-      if(current.subject_type==='lead'||current.subject_type==='opportunity'){
-        const table=current.subject_type==='lead'?'leads':'opportunities',idColumn=current.subject_type==='lead'?'lead_id':'opportunity_id',synced=await session.query(`/*${current.subject_type}:owner-sync*/ UPDATE ${table} SET owner_identity_id=$3,updated_at=$4::timestamptz WHERE tenant_id=$1 AND ${idColumn}=$2`,[tenant,subjectId,owner,now()]);
+      if(!updated)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Subject version conflict. Reload before retrying.');
+      if(sales){
+        const isLead=current.subject_type==='lead',table=isLead?'leads':'opportunities',idColumn=isLead?'lead_id':'opportunity_id';
+        const synced=await session.query(
+          `/*${current.subject_type}:owner-sync*/ UPDATE ${table} SET owner_identity_id=$3,updated_at=$4::timestamptz
+           WHERE tenant_id=$1 AND ${idColumn}=$2 AND owner_identity_id IS NOT DISTINCT FROM $5${isLead?" AND status<>'converted'":''}`,
+          [tenant,subjectId,owner,now(),current.owner_identity_id]);
         if(synced.rowCount!==1)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Sales ownership could not be synchronized.');
       }
       await session.query(`/*ownership-event:insert*/ INSERT INTO crm_ownership_events(tenant_id,event_id,subject_id,from_owner_identity_id,to_owner_identity_id,actor_identity_id,occurred_at) VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz)`,[tenant,randomUUID(),subjectId,current.owner_identity_id,owner,actor,now()]);
@@ -880,5 +1153,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
-  return Object.freeze({createPerson,createOrganization,getParty,listParties,updateParty,createContact,listContacts,createRelationship,updateRelationship,listRelationships,ensureDefaultPipeline,createLead,convertLead,changeOpportunityStage,listPipelines,listLeads,listOpportunities,getSubject,getSubjectType,getTaskSubject,listTasks,getTask,getNoteSubject,listNotes,createActivity,createTask,updateTask,processTaskReminder,createNote,getNote,reviseNote,linkAttachment,changeSubjectOwner,listTimeline});
+  return Object.freeze({createPerson,createOrganization,getParty,listParties,updateParty,createContact,listContacts,createRelationship,updateRelationship,listRelationships,
+    updatePipelineSettings:input=>updatePipelineSettings({tenantPool,auditService,clock},input),
+    ensureDefaultPipeline,createPipeline,createLead,changeLeadStatus,convertLead,changeOpportunityStage,listOpportunityHistory,listPipelines,listLeads,listOpportunities,getSubject,getSubjectType,getTaskSubject,listTasks,getTask,getNoteSubject,listNotes,createActivity,createTask,createTaskInTransaction,updateTask,processTaskReminder,createNote,getNote,reviseNote,linkAttachment,changeSubjectOwner,listTimeline});
 }

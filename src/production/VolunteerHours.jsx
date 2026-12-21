@@ -1,0 +1,194 @@
+import React,{useEffect,useRef,useState} from 'react';
+import FundraisingDialog from './FundraisingDialog.jsx';
+import {volunteerTime} from './VolunteerApi.js';
+import {canDecide,canSubmit,createHourApi,hourCommand,hourDuration,hourLabels,servicePeriod,verifyHourSave} from './VolunteerHourApi.js';
+import './VolunteerHours.css';
+
+function Interval({row,locale}){
+ return <span><time dateTime={row.startsAt}>{volunteerTime(row.startsAt,locale)}</time> – <time dateTime={row.endsAt}>{volunteerTime(row.endsAt,locale)}</time></span>;
+}
+
+function ServiceDetails({record,locale}){
+ const last=record.history.at(-1);
+ return <div className="ev-info">
+  <strong>Actual service · {hourDuration(record.minutes)}</strong>
+  <Interval row={record} locale={locale}/>
+  <small>Submitted by <code>{record.submittedByIdentityId}</code></small>
+  {last.action!=='submitted'?<small>{hourLabels[last.action]} by <code>{last.actorIdentityId}</code></small>:null}
+  {last.reason?<div><strong>Reason</strong><p>{last.reason}</p></div>:null}
+ </div>;
+}
+
+export function HourDialog(props){
+ const {client,action,record,signup,shift,locale,identityId,recovery,onClose,onSaved,onRefused}=props;
+ const [fields,setFields]=useState(()=>recovery?.fields||{startsAt:'',endsAt:'',reason:''});
+ const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const flight=useRef(null),feedback=useRef(null);
+ useEffect(()=>()=>flight.current?.controller.abort(),[client,signup.signupId]);
+ useEffect(()=>{if(error)feedback.current?.focus();},[error]);
+ const [title,label]={submit:[record?'Resubmit hours':'Record hours','Submit hours'],approve:['Approve hours','Confirm approval'],
+  reject:['Reject hours','Confirm rejection'],reverse:['Reverse approval','Confirm reversal']}[action];
+ function bind(name){
+  return {name,value:fields[name],required:true,onChange:e=>{
+   const value=e.target.value;setFields(old=>({...old,[name]:value}));setError('');
+  }};
+ }
+ let duration='';
+ if(action==='submit'&&fields.startsAt&&fields.endsAt){
+  try{duration=hourDuration(servicePeriod(shift,fields).minutes);}
+  catch(err){duration=err.message;}
+ }
+ function close(){
+  const request=flight.current?.request||pending;
+  flight.current?.controller.abort();onClose(request);
+ }
+ async function submit(e){
+  e.preventDefault();if(flight.current)return;
+  let request;
+  try{request=pending||{fields,command:hourCommand(props,fields)};}
+  catch(err){setError(err.message);return;}
+  const controller=new AbortController(),{signal}=controller;
+  flight.current={controller,request};setError('');setBusy(true);
+  let result;
+  try{
+   result=await createHourApi(client).save(request.command,signal);
+  }catch(err){
+   if(signal.aborted)return;
+   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   if(err?.status===400){setPending(null);setError('Check the service dates, whole minutes and reason before submitting again.');}
+   else{setPending(request);setError('Save unconfirmed. Retry this exact request to verify the result.');}
+  }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
+  if(result&&!signal.aborted)onSaved(request.command,result);
+ }
+ return <FundraisingDialog title={title} idPrefix="vol-hour" onClose={close}>
+  <form className="ev-form" aria-label={title} onSubmit={submit}>
+   <div className="ev-info">
+    <strong>{signup.displayName}</strong><small>Signup ID <code>{signup.signupId}</code></small>
+    <span>Scheduled shift · {shift.name}</span><Interval row={shift} locale={locale}/>
+   </div>
+   {record?<ServiceDetails {...{record,locale}}/>:null}
+   <fieldset disabled={Boolean(pending||busy)}>
+    {action==='submit'?<>
+     <p>Enter completed service within the scheduled shift, in whole minutes. A different owner or administrator must review the submission.</p>
+     <div className="ev-split">
+      <label>Actual start (UTC)<input type="datetime-local" data-autofocus="" {...bind('startsAt')}/></label>
+      <label>Actual end (UTC)<input type="datetime-local" {...bind('endsAt')}/></label>
+     </div>
+     <span role="status">{duration}</span>
+    </>:<>
+     <small>Reviewing as <code>{identityId}</code></small>
+     <p>{action==='approve'?'Approval adds this service to the approved total.':action==='reject'?
+      'The submitter can correct the record and resubmit.':'This removes the approved time from the total. The original approval stays in the history.'}</p>
+     {action!=='approve'?<label>Reason<input data-autofocus="" minLength={3} maxLength={500} {...bind('reason')}/></label>:null}
+    </>}
+   </fieldset>
+   {busy?<p role="status">Saving service record…</p>:null}
+   {error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{error}</p>:null}
+   <div className="fr-actions">
+    <button type="submit" className={['reverse','reject'].includes(action)?'prod-danger':''} disabled={busy}>{pending?'Retry save':label}</button>
+    <button type="button" className="prod-secondary" onClick={close}>{busy||pending?'Keep for retry':'Cancel'}</button>
+   </div>
+  </form>
+ </FundraisingDialog>;
+}
+
+function HourCard({signup,shift,record,identityId,access,locale,open}){
+ const decide=canDecide(access,identityId,record);
+ const act=action=>open({action,signup,shift,record});
+ const heading='vol-service-'+signup.signupId;
+ return <article className="ev-info vh-entry" aria-labelledby={heading}>
+  <div className="ev-title">
+   <h4 id={heading}>{signup.displayName}</h4>
+   <span className="ev-badge">{record?hourLabels[record.status]:'Not recorded'}</span>
+  </div>
+  <span>Scheduled shift · {shift.name}</span><Interval row={shift} locale={locale}/>
+  <small>Signup ID <code>{signup.signupId}</code></small>
+  {record?<ServiceDetails {...{record,locale}}/>:null}
+  {signup.status==='cancelled'?<p>Signup cancelled. Previous service records remain available.</p>:!signup.eligible?<p>New submissions are unavailable for this volunteer.</p>:null}
+  {record?.submittedByIdentityId===identityId&&record.status==='pending'?
+   <p>A different owner or administrator must review your submission.</p>:null}
+  <div className="ev-actions">
+   {canSubmit(signup,record)?<button type="button" onClick={()=>act('submit')}>{record?'Resubmit hours':'Record hours'}</button>:null}
+   {decide&&record.status==='pending'?<>
+    <button type="button" onClick={()=>act('approve')}>Approve hours</button>
+    <button type="button" className="prod-secondary" onClick={()=>act('reject')}>Reject hours</button>
+   </>:null}
+   {decide&&record.status==='approved'?<button type="button" className="prod-secondary" onClick={()=>act('reverse')}>Reverse approval</button>:null}
+  </div>
+  {record?<details>
+   <summary>Service history</summary>
+   <ol className="ev-list">{record.history.map(item=><li className="ev-info" key={item.version}>
+    <strong>{item.version} · {hourLabels[item.action]} · {hourDuration(item.minutes)}</strong>
+    <Interval row={item} locale={locale}/>
+    <small>Recorded <time dateTime={item.at}>{volunteerTime(item.at,locale)}</time> by <code>{item.actorIdentityId}</code></small>
+    {item.reason?<p>{item.reason}</p>:null}
+   </li>)}</ol>
+  </details>:null}
+ </article>;
+}
+
+function message(status){
+ if(status===401||status===403)return 'Sign out and sign in again, then check your access. Only a different owner or administrator can review a submission.';
+ if(status===409)return 'Check that the service has ended and falls within the shift. Refresh the opportunity to verify the latest signup and review status.';
+ return 'Could not verify service hours. Refresh the opportunity to check the latest signups.';
+}
+
+export function VolunteerHours({client,access,detail,locale,identityId,onLocks,onRecovery}){
+ const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
+ const flight=useRef(null),feedback=useRef(null);
+ const enabled=Boolean(access.write&&identityId&&!client?.synthetic);
+ function clear(next){
+  onRecovery?.(false);onLocks?.(null);setPending(null);setDialog(null);setView(next);
+ }
+ async function load(saved=null){
+  flight.current?.abort();
+  const controller=new AbortController(),{signal}=controller;
+  flight.current=controller;clear({loading:true,saved});
+  try{
+   const data=await createHourApi(client).list(detail,signal);
+   if(signal.aborted)return;
+   const notice=saved?verifyHourSave(data,saved.command,saved.result):'';
+   const records=new Map(data.records.map(row=>[row.signupId,row]));
+   onLocks?.(new Set(data.records.filter(row=>['pending','approved'].includes(row.status)).map(row=>row.signupId)));
+   setView({data,records,notice});
+  }catch(err){
+   if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+message(err?.status)});
+  }finally{if(flight.current===controller)flight.current=null;}
+ }
+ useEffect(()=>{
+  if(enabled)load();
+  return ()=>flight.current?.abort();
+ },[client,detail.opportunity.opportunityId,identityId,enabled]);
+ useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ if(!enabled)return null;
+ function close(request){
+  onRecovery?.(Boolean(request));
+  setPending(request?{...dialog,recovery:request}:null);setDialog(null);
+ }
+ const shifts=new Map(detail.shifts.map(row=>[row.shiftId,row]));
+ const signups=detail.signups.filter(row=>row.status==='confirmed'||view.records?.has(row.signupId));
+ return <section className="ev-panel ev-stack vh-panel" aria-label="Service hours">
+  <div className="ev-line">
+   <h3>Service hours</h3>
+   <button type="button" className="prod-secondary" disabled={Boolean(pending)} onClick={()=>load(view.saved)}>Refresh hours</button>
+  </div>
+  <p>Only recorded service counts here. A scheduled shift alone adds no time. Totals cover this opportunity.</p>
+  {view.loading?<p role="status">Loading service records…</p>:null}
+  {view.notice&&!pending?<p role="status" className="ev-notice" ref={feedback} tabIndex={-1}>{view.notice}</p>:null}
+  {view.error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{view.error}</p>:null}
+  {pending?<div className="fr-note ev-info" ref={feedback} tabIndex={-1} role="alert">
+   Save unconfirmed. Resume this request before leaving the opportunity.
+   <button type="button" onClick={()=>setDialog(pending)}>Resume save</button>
+  </div>:view.data?<>
+   <dl className="ev-stats">
+    <div><dt>Approved time</dt><dd>{hourDuration(view.data.approvedMinutes)}</dd></div>
+    <div><dt>Pending time</dt><dd>{hourDuration(view.data.pendingMinutes)}</dd></div>
+   </dl>
+   {!signups.length?<p>No recorded service for this opportunity.</p>:null}
+   {signups.map(signup=><HourCard key={signup.signupId} {...{signup,identityId,access,locale}} shift={shifts.get(signup.shiftId)}
+    record={view.records.get(signup.signupId)} open={setDialog}/>)}
+  </>:null}
+  {dialog?<HourDialog {...dialog} {...{detail,identityId,access,locale,client}} onClose={close}
+   onSaved={(command,result)=>load({command,result})} onRefused={status=>clear({error:message(status)})}/>:null}
+ </section>;
+}

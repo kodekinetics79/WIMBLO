@@ -112,7 +112,12 @@ test('mapped people imports bind original source, selected columns and atomic Po
  });
 
  await t.test('audit insertion failure rolls back mapped rows, source mappings and committed status',async()=>{
-  const failed={...input(a),csv:csv.replaceAll('SRC-','ROLLBACK-')},preview=await run(a,()=>service.previewPeople(failed));
+  const duplicate={...input(a),csv:csv.replaceAll('SRC-','ROLLBACK-')};
+  await assert.rejects(()=>run(a,()=>service.previewPeople(duplicate)),error=>error.code===PERSISTENCE_CODES.CONFLICT);
+  // The audit rollback must reach the write path, so use identities with no matching existing name.
+  const failed={...input(a),csv:duplicate.csv.replaceAll('Grace','Maya').replaceAll('Ada','Alex')};
+  const preview=await run(a,()=>service.previewPeople(failed));
+  assert.equal(preview.insertedCount,2);
   const before=await snapshot(a.tenantId);
   await owner.withAdminSession(async session=>{
    await session.query("CREATE FUNCTION reject_import_commit_for_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='import.committed' THEN RAISE EXCEPTION 'Injected import audit failure'; END IF; RETURN NEW; END $$");

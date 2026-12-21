@@ -30,14 +30,70 @@ async function fixture(t,{controlHealthy=true,tenantHealthy=true,serviceError,re
  return {app,request};
 }
 
+test('case changes require the exact reviewed version without JSON rounding',async t=>{
+ const resolved=services(),identityId='10000000-0000-4000-8000-000000000001',tenantId='30000000-0000-4000-8000-000000000001';
+ const session={identityId,tenantId,identity:{identityId,status:'active'},membership:{identityId,tenantId,role:'staff',status:'active',version:1}};
+ resolved.sessionService={...resolved.sessionService,authenticate:async()=>session,verifyCsrf:()=>true,isRecent:()=>true};
+ resolved.moduleService.authorize=async()=>({allowed:true,state:'enabled'});
+ const saved=[];
+ resolved.serviceDesk={mutate:async({body})=>{saved.push(body.expectedVersion);return {ok:true};}};
+ const f=await fixture(t,{resolvedServices:resolved});
+ const send=token=>f.request('/api/service/cases/40000000-0000-4000-8000-000000000001/close',{
+  method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'csrf',Cookie:'wimblo_session=valid'},
+  body:JSON.stringify({requestId:'50000000-0000-4000-8000-000000000001',expectedVersion:'VERSION',reason:'Resolved locally'}).replace('"VERSION"',token)
+ });
+ assert.equal((await send('1')).status,200);
+ for(const raw of ['1.00000000000000001','0.999999999999999999','1.0000000000000001e0'])
+  assert.equal((await send(raw)).status,400,raw);
+ assert.deepEqual(saved,[1]);
+});
+
+test('raw payment numbers are checked before they can round to a different amount',async t=>{
+ const resolved=services(),identityId='10000000-0000-4000-8000-000000000001',tenantId='30000000-0000-4000-8000-000000000001';
+ const session={identityId,tenantId,identity:{identityId,status:'active'},membership:{identityId,tenantId,role:'owner',status:'active',version:1}};
+ resolved.sessionService={...resolved.sessionService,authenticate:async()=>session,verifyCsrf:()=>true,isRecent:()=>true};
+ resolved.moduleService.authorize=async()=>({allowed:true,state:'enabled'});
+ const saved=[];
+ resolved.paymentService={mutate:async({body})=>{saved.push(body.amountMinor);return {ok:true};}};
+ const f=await fixture(t,{resolvedServices:resolved});
+ const send=amount=>f.request('/api/payments/intents',{
+  method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'csrf',Cookie:'wimblo_session=valid'},
+  body:JSON.stringify({requestId:'50000000-0000-4000-8000-000000000001',partyId:'40000000-0000-4000-8000-000000000001',
+   partyVersion:1,currency:'KWD',currencyScale:3,amountMinor:'SOURCE'}).replace('"SOURCE"',amount)
+ });
+ assert.equal((await send('9007199254740991')).status,200);
+ for(const raw of ['1.00000000000000001','9007199254740990.9','1.0000000000000001e0'])
+  assert.equal((await send(raw)).status,400,raw);
+ assert.deepEqual(saved,[Number.MAX_SAFE_INTEGER]);
+});
+
+test('raw membership dues tokens cannot round a fraction to an integer before validation',async t=>{
+ const resolved=services(),identityId='10000000-0000-4000-8000-000000000001',tenantId='30000000-0000-4000-8000-000000000001';
+ const session={identityId,tenantId,identity:{identityId,status:'active'},membership:{identityId,tenantId,role:'owner',status:'active',version:1}};
+ resolved.sessionService={...resolved.sessionService,authenticate:async()=>session,verifyCsrf:()=>true,isRecent:()=>true};
+ resolved.moduleService.authorize=async()=>({allowed:true,state:'enabled'});
+ const saved=[];
+ resolved.membershipDuesService={record:async({body})=>{saved.push(body.amountMinor);return {ok:true};}};
+ const f=await fixture(t,{resolvedServices:resolved});
+ const send=amount=>f.request('/api/membership/enrollments/40000000-0000-4000-8000-000000000001/dues/1',{
+  method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'csrf',Cookie:'wimblo_session=valid'},
+  body:JSON.stringify({requestId:'50000000-0000-4000-8000-000000000001',expectedVersion:0,expectedTermVersion:1,
+   action:'assess',currency:'JPY',currencyScale:0,amountMinor:'SOURCE',reason:'Term record'}).replace('"SOURCE"',amount)
+ });
+ assert.equal((await send('9007199254740991')).status,200);
+ for(const raw of ['1.00000000000000001','9007199254740990.9','1.0000000000000001e0'])
+  assert.equal((await send(raw)).status,400,raw);
+ assert.deepEqual(saved,[Number.MAX_SAFE_INTEGER]);
+});
+
 test('production baseline sets Helmet CSP, exact CORS and no framework disclosure',async t=>{
  const f=await fixture(t),response=await f.request('/ready');assert.equal(response.status,200);
  assert.match(response.headers.get('content-security-policy')||'',/default-src 'self'/);assert.equal(response.headers.get('x-content-type-options'),'nosniff');assert.equal(response.headers.get('x-powered-by'),null);
  assert.equal(response.headers.get('cross-origin-embedder-policy'),'require-corp');assert.equal(response.headers.get('cache-control'),'no-store');
  assert.equal(response.headers.get('access-control-allow-origin'),'https://crm.example.test');assert.match(response.headers.get('vary')||'',/Origin/);assert.equal((await response.json()).status,'ready');
  const preflight=await f.request('/api/crm/parties/example',{method:'OPTIONS'});
- assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-methods'),'GET,POST,PATCH');
- assert.equal(preflight.headers.get('access-control-allow-headers'),'Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256');
+ assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-methods'),'GET,POST,PATCH,PUT');
+ assert.equal(preflight.headers.get('access-control-allow-headers'),'Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256,X-Entity-Type');
 });
 
 test('HTTP, foreign origins, unknown routes and legacy CRM routes fail closed',async t=>{

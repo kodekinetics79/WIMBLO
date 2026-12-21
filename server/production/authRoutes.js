@@ -1,3 +1,5 @@
+import {z} from 'zod';
+import {memberChange,memberPage} from './identityService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
 
@@ -15,7 +17,7 @@ export function requireCsrf(sessionService,appOrigin){
 }
 export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession))return forbidden('Recent authentication is required.');next();}catch(error){next(error);}};}
 
-export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,mfaConfirmationRateLimit=(req,res,next)=>next()}){
+export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next()}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
  const identity=requireIdentitySession(sessionService),tenant=requireTenantSession(sessionService),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
  app.post('/api/auth/login',async(req,res)=>{
@@ -36,6 +38,94 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   res.setHeader('Set-Cookie',issued.cookie);res.json({recoveryCodes:reset.recoveryCodes,recoveryAcknowledgementRequired:true,csrfToken:issued.csrfToken});
  });
  app.post('/api/auth/mfa/recovery/ack',identity,csrf,recent,async(req,res)=>{await mfaService.acknowledgeRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});res.setHeader('Set-Cookie',sessionService.clearCookie());res.json({ok:true,reauthenticationRequired:true,sessionCleanupConfirmed:true});});
+ const owner=(req,res,next)=>{
+  if(req.productionSession?.membership?.role!=='owner')return forbidden('Only a workspace owner can manage members.');
+  next();
+ };
+ const ownerContext=req=>({session:req.productionSession,sessionToken:req.productionSessionToken});
+ const pageQuery=memberPage.extend({limit:z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(z.number().max(100)).optional()});
+ const invitations='/api/auth/invitations';
+ const bodyOnly=(req,res,next)=>{
+  if(Object.keys(req.query).length||!req.is('application/json'))persistenceFail(PERSISTENCE_CODES.INVALID,'Use a JSON request without query parameters.');
+  next();
+ };
+ app.get(invitations,tenant,recent,owner,async(req,res)=>{
+  const page=pageQuery.safeParse(req.query);
+  if(!page.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid invitation list request.');
+  res.json(await identityService.listManagedInvitations({...ownerContext(req),page:page.data}));
+ });
+ app.post(invitations,tenant,csrf,recent,owner,invitationIssueLimit,bodyOnly,async(req,res)=>{
+  try{
+   const result=await identityService.issueManagedInvitation({...ownerContext(req),body:req.body});
+   res.status(201).json(result);
+  }catch(error){
+   if(error?.code!==PERSISTENCE_CODES.UNAVAILABLE)throw error;
+   if(error.detail?.delivery==='disabled')return res.status(503).json({code:'INVITATION_DELIVERY_DISABLED',error:'Invitation delivery is unavailable.'});
+   if(error.detail?.delivery==='unconfirmed')return res.status(503).json({code:'INVITATION_DELIVERY_UNCONFIRMED',error:'Delivery could not be confirmed. Check pending invitations.'});
+   throw error;
+  }
+ });
+ app.post(invitations+'/:invitationId/revoke',tenant,csrf,recent,owner,bodyOnly,async(req,res)=>{
+  res.json(await identityService.revokeManagedInvitation({...ownerContext(req),invitationId:req.params.invitationId,body:req.body}));
+ });
+ const recipient=(req,res,next)=>{
+  if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
+  if(!cookieValue(req.headers.cookie,sessionService.cookieName))return next();
+  return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>denial?next(denial):recent(req,res,next)));
+ };
+ const startEnrollment=async(accepted,res)=>{
+  const issued=await sessionService.issue({identity:accepted.identity,membership:accepted.membership,mfaVerifiedAt:null});
+  res.setHeader('Set-Cookie',issued.cookie);
+  res.json({accepted:true,mfaEnrollmentRequired:true,csrfToken:issued.csrfToken});
+ };
+ app.post('/api/auth/first-owner/accept',bodyOnly,async(req,res)=>{
+  if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
+  // Never consume an owner invitation over an existing session, including pending MFA or duplicate cookies.
+  const hasSessionCookie=String(req.headers.cookie||'').split(';').some(part=>part.split('=',1)[0].trim()===sessionService.cookieName);
+  if(hasSessionCookie)return forbidden('Sign out before setting up a workspace.');
+  const accepted=await identityService.acceptFirstOwner({body:req.body});
+  if(accepted?.membership?.role!=='owner')return forbidden('Owner setup could not be verified.');
+  return startEnrollment(accepted,res);
+ });
+ app.post(invitations+'/accept',bodyOnly,recipient,async(req,res)=>{
+  const accepted=await identityService.acceptManagedInvitation({...ownerContext(req),body:req.body});
+  if(req.productionSession)return res.json({accepted:true,mfaEnrollmentRequired:false});
+  return startEnrollment(accepted,res);
+ });
+ const teams='/api/auth/teams';
+ const teamHandler=(method,status=200)=>async(req,res)=>{
+  if(Object.keys(req.query).length)persistenceFail(PERSISTENCE_CODES.INVALID,'Unexpected team parameters.');
+  try{
+   const result=await identityService[method]({...req.params,...ownerContext(req),body:req.body});
+   res.status(status).json(result);
+  }catch(error){
+   if(error?.code!==PERSISTENCE_CODES.CONFLICT)throw error;
+   const code=error.detail?.limit;
+   if(code==='CORE_MEMBER_LIMIT')return res.status(409).json({code,error:'Team management supports up to 500 active members.'});
+   if(code==='CORE_ROLE_LIMIT')return res.status(409).json({code,error:'You can have up to 100 roles, including archived roles.'});
+   if(code==='CORE_TEAM_LIMIT')return res.status(409).json({code,error:'Team management supports up to 100 teams, including archived teams.'});
+   throw error;
+  }
+ };
+ app.get(teams,tenant,recent,owner,teamHandler('listCoreTeams'));
+ app.post(teams,tenant,csrf,recent,owner,bodyOnly,teamHandler('createCoreTeam',201));
+ app.post(teams+'/roles',tenant,csrf,recent,owner,bodyOnly,teamHandler('createCoreRole',201));
+ app.post(teams+'/roles/:roleId',tenant,csrf,recent,owner,bodyOnly,teamHandler('updateCoreRole'));
+ app.post(teams+'/:teamId',tenant,csrf,recent,owner,bodyOnly,teamHandler('updateCoreTeam'));
+ app.post(teams+'/access/:identityId',tenant,csrf,recent,owner,bodyOnly,teamHandler('changeCoreAccess'));
+ app.get('/api/auth/members',tenant,recent,owner,async(req,res)=>{
+  const page=pageQuery.safeParse(req.query);
+  if(!page.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid member list request.');
+  res.json(await identityService.listManageableMembers({...ownerContext(req),...page.data}));
+ });
+ app.patch('/api/auth/members/:identityId',tenant,csrf,recent,owner,async(req,res)=>{
+  const edit=memberChange.safeParse(req.body);
+  if(!edit.success||Object.keys(req.query).length||!z.string().uuid().safeParse(req.params.identityId).success){
+   persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid member change.');
+  }
+  const member=await identityService.changeManagedMember({...ownerContext(req),identityId:req.params.identityId,...edit.data});
+  res.json({member});
+ });
  app.get('/api/auth/tenants',tenant,async(req,res)=>res.json({memberships:await identityService.listActiveMemberships(req.productionSession.identityId)}));
  app.post('/api/auth/tenant',tenant,csrf,async(req,res)=>{const issued=await sessionService.switchTenant(req.productionSessionToken,req.body?.membershipId);res.setHeader('Set-Cookie',issued.cookie);res.json({csrfToken:issued.csrfToken,tenantId:issued.session.tenantId});});
  app.get('/api/auth/me',tenant,(req,res)=>res.json({identity:publicIdentity(req.productionSession.identity),membership:req.productionSession.membership,mfaVerifiedAt:req.productionSession.mfaVerifiedAt,csrfToken:req.productionSession.csrfToken}));

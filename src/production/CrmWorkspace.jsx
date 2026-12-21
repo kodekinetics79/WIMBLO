@@ -1,11 +1,30 @@
 import React,{lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
+import WorkspaceIcon from './WorkspaceIcon.jsx';
+import InvitationAcceptance from './InvitationAcceptance.jsx';
 import RelationshipCreate from './RelationshipCreate.jsx';
 import RelationshipWorkspace from './RelationshipWorkspace.jsx';
 
+const ConstituentImport=lazy(()=>import('./ConstituentImport.jsx'));
+const DirectoryWorkspace=lazy(()=>import('./DirectoryWorkspace.jsx'));
+const WorkspaceInvitations=lazy(()=>import('./WorkspaceInvitations.jsx'));
+const WorkspaceAccess=lazy(()=>import('./WorkspaceAccess.jsx'));
+const WorkspaceTeams=lazy(()=>import('./WorkspaceTeams.jsx'));
+const WorkspaceConnection=lazy(()=>import('./WorkspaceConnection.jsx'));
+const WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.jsx'));
+const AuditWorkspace=lazy(()=>import('./AuditWorkspace.jsx'));
+const SalesTargets=lazy(()=>import('./SalesTargets.jsx'));
+const SalesCatalog=lazy(()=>import('./SalesCatalog.jsx'));
 const PipelineBoard=lazy(()=>import('./PipelineBoard.jsx'));
 const RecordTimeline=lazy(()=>import('./RecordTimeline.jsx'));
 const ReportsWorkspace=lazy(()=>import('./ReportsWorkspace.jsx'));
 const FundraisingWorkspace=lazy(()=>import('./FundraisingWorkspace.jsx'));
+const ServiceWorkspace=lazy(()=>import('./ServiceWorkspace.jsx'));
+const IntelligenceWorkspace=lazy(()=>import('./IntelligenceWorkspace.jsx'));
+const PaymentsWorkspace=lazy(()=>import('./PaymentsWorkspace.jsx'));
+const MembershipWorkspace=lazy(()=>import('./MembershipWorkspace.jsx'));
+const MarketingWorkspace=lazy(()=>import('./MarketingWorkspace.jsx'));
+const VolunteerWorkspace=lazy(()=>import('./VolunteerWorkspace.jsx'));
+const EventsWorkspace=lazy(()=>import('./EventsWorkspace.jsx'));
 const GrantsWorkspace=lazy(()=>import('./GrantsWorkspace.jsx'));
 
 const moduleAllows=(module,action)=>Array.isArray(module?.capabilities)?module.capabilities.includes(action):module?.capabilities?.[action]===true;
@@ -13,6 +32,7 @@ const PARTY_PAGE_SIZE=100,PARTY_DIRECTORY_LIMIT=1000;
 
 export function navigationForModules(modules,role){
  const byCode=new Map((modules||[]).map(item=>[item.code,item])),core=byCode.get('core'),sales=byCode.get('sales'),fundraising=byCode.get('fundraising'),grants=byCode.get('grants'),roleWrites=['owner','admin','staff'].includes(role);
+ const intelligence=byCode.get('intelligence'),payments=byCode.get('payments'),service=byCode.get('service'),membership=byCode.get('membership'),marketing=byCode.get('marketing'),events=byCode.get('events'),volunteer=byCode.get('volunteer');
  const items=[];
  if(moduleAllows(core,'read'))items.push(
   {key:'home',label:'Operating brief',writable:roleWrites&&moduleAllows(core,'write')},
@@ -20,7 +40,10 @@ export function navigationForModules(modules,role){
   {key:'work',label:'Work timeline',writable:roleWrites&&moduleAllows(core,'write')},
   {key:'reports',label:'Reports & data',writable:roleWrites&&moduleAllows(core,'write')}
  );
- if(moduleAllows(sales,'read'))items.splice(2,0,{key:'sales',label:'Sales',readOnly:!roleWrites||!moduleAllows(sales,'write'),writable:roleWrites&&moduleAllows(sales,'write'),state:sales.state});
+ if(moduleAllows(sales,'read')&&sales.state!=='disabled'){
+  const writable=roleWrites&&sales.state==='enabled'&&moduleAllows(sales,'write');
+  items.splice(2,0,{key:'sales',label:'Sales',readOnly:!writable,writable,state:sales.state});
+ }
  if(moduleAllows(core,'read')&&moduleAllows(fundraising,'read')){
   const frWrites=roleWrites&&moduleAllows(fundraising,'write')&&!['suspended','retiring'].includes(fundraising.state);
   items.splice(items.findIndex(item=>item.key==='work'),0,{key:'fundraising',label:'Fundraising',readOnly:!frWrites,writable:frWrites,state:fundraising.state});
@@ -29,21 +52,214 @@ export function navigationForModules(modules,role){
   const grWrites=roleWrites&&moduleAllows(grants,'write')&&moduleAllows(core,'write')&&!['suspended','retiring'].includes(grants.state);
   items.splice(items.findIndex(item=>item.key==='work'),0,{key:'grants',label:'Grants',readOnly:!grWrites,writable:grWrites,state:grants.state});
  }
+ if(roleWrites&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(service,'read')&&service.state!=='disabled'){
+  const writable=service.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(service,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'service',label:'Service',readOnly:!writable,writable,state:service.state});
+ }
+ if(['owner','admin'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(payments,'read')&&payments.state!=='disabled'){
+  const writable=payments.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(payments,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'payments',label:'Payments',readOnly:!writable,writable,state:payments.state});
+ }
+ if(roleWrites&&core?.state==='enabled'&&moduleAllows(core,'read')&&intelligence?.state==='enabled'&&moduleAllows(intelligence,'read')){
+  const writable=['owner','admin'].includes(role)&&moduleAllows(core,'write')&&moduleAllows(intelligence,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'intelligence',label:'Intelligence',readOnly:!writable,writable,state:intelligence.state});
+ }
+ if(roleWrites&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(membership,'read')&&membership.state!=='disabled'){
+  const writable=membership.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(membership,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'membership',label:'Membership',readOnly:!writable,writable,state:membership.state});
+ }
+ if(roleWrites&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(marketing,'read')&&marketing.state!=='disabled'){
+  const writable=['owner','admin'].includes(role)&&marketing.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(marketing,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'marketing',label:'Marketing',readOnly:!writable,writable,state:marketing.state});
+ }
+ if(['owner','admin','staff','viewer'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(events,'read')&&events.state!=='disabled'){
+  const writable=roleWrites&&events.state==='enabled'&&core.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(events,'write');
+  const fundraisingEnabled=writable&&fundraising?.state==='enabled'&&moduleAllows(fundraising,'read')&&moduleAllows(fundraising,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'events',label:'Events',readOnly:!writable,writable,state:events.state,fundraisingEnabled});
+ }
+ if(['owner','admin','staff','viewer'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(volunteer,'read')&&volunteer.state!=='disabled'){
+  const writable=roleWrites&&volunteer.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(volunteer,'write');
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'volunteer',label:'Volunteer',readOnly:!writable,writable,state:volunteer.state});
+ }
  return items;
+}
+
+function organizationLabels(memberships,current,brand){
+ const labels=memberships.map(item=>{
+  const name=item.tenantName?.trim()||(item.membershipId===current&&brand);
+  if(name)return name;
+  if(memberships.length===1)return 'Current workspace';
+  return 'Workspace '+item.tenantId.slice(0,4)+'…'+item.tenantId.slice(-4);
+ });
+ // Ambiguous names must not hide which organization a switch would open.
+ const unique=new Set(),duplicates=new Set();
+ for(const label of labels){
+  const key=label.normalize('NFKC').toLowerCase();
+  if(unique.has(key))duplicates.add(key);
+  unique.add(key);
+ }
+ return labels.map((label,index)=>duplicates.has(label.normalize('NFKC').toLowerCase())?memberships[index].tenantId:label);
+}
+
+const taskGuides={
+ intelligence:['Review my priorities','Open Intelligence','Check that priorities are enabled','Review tasks due today or overdue','Verify the source before acting'],
+ people:['Find a contact','Open people & organizations','Search by name','Check the contact details','Review the relationship history'],
+ sales:['Review a deal','Go to Sales','Choose a pipeline','Open a deal','Check its stage and owner'],
+ fundraising:['Review a gift','Go to Fundraising','Find the donor','Open the gift record','Check the amount and designation'],
+ grants:['Review a grant','Go to Grants','Find the application','Check its status','Review the award and milestones'],
+ payments:['Review a payment intent','Open Payments','Search by contact name','Check the amount and currency','Review test events. No funds move.'],
+ events:['Review attendance','Go to Events','Choose an event','Open the registration list','Check attendance and waitlist status'],
+ volunteer:['Check shift coverage','Go to Volunteer','Choose an opportunity','Find the shift','Compare signups with capacity'],
+ service:['Review a case','Go to Service','Choose a queue','Open a case','Check the owner and deadline'],
+ membership:['Check a membership','Go to Membership','Find the member','Review the current term','Check renewal history'],
+ marketing:['Check email permissions','Go to Marketing','Search by name or email','Open the contact','Review the permission history'],
+ reports:['Find a report','Open reports','Choose a report','Check the filters','Review the results']
+};
+
+function TaskGuide({navigation,navigate}){
+ const [choice,setChoice]=useState('people');
+ const options=navigation.filter(item=>Object.hasOwn(taskGuides,item.key));
+ const selected=options.find(item=>item.key===choice)||options[0];
+ if(!selected)return null;
+ const [,action,...steps]=taskGuides[selected.key];
+ return <section className="brief-guide" aria-label="Quick guide">
+  <h2>Quick guide</h2>
+  <label>Choose a task
+   <select value={selected.key} onChange={event=>setChoice(event.target.value)}>
+    {options.map(item=><option key={item.key} value={item.key}>{taskGuides[item.key][0]}</option>)}
+   </select>
+  </label>
+  <div aria-live="polite" aria-atomic="true">
+   <ol key={selected.key}>{steps.map(step=><li key={step}>{step}</li>)}</ol>
+  </div>
+  <button onClick={()=>navigate(selected.key)}>{action}<WorkspaceIcon name="open"/></button>
+ </section>;
+}
+
+export function GuidedTips({route,dismiss}){
+ const [index,setIndex]=useState(0);
+ const [name,,...tips]=taskGuides[route];
+ const last=index===tips.length-1;
+ return <section className="guided-tips" aria-label="Task guide">
+  <div aria-live="polite" aria-atomic="true">
+   <small>{name} · Tip {index+1} of {tips.length}</small>
+   <strong key={index}>{tips[index]}</strong>
+  </div>
+  <div className="tip-controls">
+   <button type="button" aria-label="Previous tip" aria-disabled={!index} onClick={()=>setIndex(i=>Math.max(0,i-1))}>
+    <WorkspaceIcon name="next"/>
+   </button>
+   <button type="button" className="tip-next" onClick={last?dismiss:()=>setIndex(i=>Math.min(tips.length-1,i+1))}>
+    {last?'Close guide':'Next tip'}{last?null:<WorkspaceIcon name="next"/>}
+   </button>
+   <button type="button" aria-label="Dismiss guide" onClick={dismiss}><WorkspaceIcon name="close"/></button>
+  </div>
+ </section>;
+}
+
+function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
+ const [type,setType]=useState('all');
+ const rows=parties.filter(item=>type==='all'||item.partyType===type).slice(0,5);
+ return <section className="brief-directory" aria-label="Directory preview">
+  <h2>Directory preview</h2>
+  <div role="group" aria-label="Filter preview">
+   {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
+    <button key={key} aria-pressed={type===key} onClick={()=>setType(key)}>{label}</button>)}
+  </div>
+  {status==='error'?<div className="brief-empty"><p>Couldn’t load the directory.</p><button onClick={onRetry}>Try again</button></div>
+   :status!=='ready'?<p role="status">Loading relationships…</p>
+   :<div aria-live="polite" className="brief-preview">
+    {rows.length?rows.map(party=><button key={party.partyId} onClick={()=>open(party)}>
+     <WorkspaceIcon name={party.partyType==='organization'?'organization':'people'} size={18}/>
+     <strong>{party.displayName}</strong><small>{party.partyType}</small><WorkspaceIcon name="next"/>
+    </button>):<div className="brief-empty">
+     <WorkspaceIcon name="people" size={26}/>
+     <strong>{parties.length?'No matches in this preview':'No relationships yet'}</strong>
+     <p>{parties.length?'Try another filter or search by name.':'People and organizations will appear here once added.'}</p>
+    </div>}
+    {more?<small>Preview limited to loaded records. Search by name to find others.</small>:null}
+   </div>}
+  <button className="brief-link" onClick={onBrowse}>Browse directory<WorkspaceIcon name="open"/></button>
+ </section>;
 }
 
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile}){
- const navigation=useMemo(()=>navigationForModules(modules,session.membership.role),[modules,session.membership.role]);
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile}){
+ const navigation=useMemo(()=>{
+  const items=navigationForModules(modules,session.membership.role);
+  const core=modules.find(item=>item.code==='core');
+  if(['owner','admin','staff','viewer'].includes(session.membership.role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
+   items.splice(items.findIndex(item=>item.key==='people')+1,0,{key:'directory',label:'Lists & views',writable:moduleAllows(core,'write')});
+  }
+  if(['owner','admin'].includes(session.membership.role)&&core?.state!=='disabled'&&moduleAllows(core,'read')){
+   items.push({key:'audit',label:'Audit log',writable:false});
+   items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
+  }
+  items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
+  return items;
+ },[modules,session.membership.role]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
+ const [guided,setGuided]=useState(null);
+ function dismissTips(){
+  setGuided(null);
+  document.getElementById('production-main')?.focus({preventScroll:true});
+ }
  const [creation,setCreation]=useState(null);
+ const [importBatch,setImportBatch]=useState(null);
+ const importButton=useRef(null);
  const searchGeneration=useRef(0),searchController=useRef(null),menuRef=useRef(null),navRef=useRef(null);
- const core=modules.find(item=>item.code==='core'),sales=modules.find(item=>item.code==='sales'),viewer=session.membership.role==='viewer';
- const writable=route==='sales'?navigation.find(item=>item.key==='sales')?.writable:navigation.find(item=>item.key===route)?.writable;
- function showRoute(next){setRoute(next);setDrawer(false);setNotice('');setCreating(false);setCreation(null);setTimeout(()=>document.getElementById('production-main')?.focus(),0);}
- function navigate(next){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}if(typeof window!=='undefined'){const url=new URL(window.location.href);next==='home'?url.searchParams.delete('view'):url.searchParams.set('view',next);window.history.pushState({},'',url.pathname+url.search);}showRoute(next);}
+ const core=modules.find(item=>item.code==='core'),sales=navigation.find(item=>item.key==='sales'),viewer=session.membership.role==='viewer';
+ const [applied,setApplied]=useState(null);
+ const membershipId=session.membership.membershipId;
+ // Keep an uncertain payment available when navigating between screens.
+ // A different session, membership or module grant starts with a new slot.
+ const paymentAccess=navigation.find(item=>item.key==='payments');
+ const paymentVersion=modules.find(item=>item.code==='payments')?.version;
+ const gifts=modules.find(item=>item.code==='fundraising');
+ const terms=modules.find(item=>item.code==='membership');
+ const gift=gifts?.state==='enabled'&&moduleAllows(gifts,'read');
+ const dues=terms?.state==='enabled'&&moduleAllows(terms,'read');
+ const paymentSources=useMemo(()=>({gift,dues}),[gift,dues]);
+ const paymentRecovery=useMemo(()=>({current:null}),[
+  client,session.identity.identityId,session.membership.tenantId,membershipId,
+  session.membership.role,session.membership.version,session.membership.status,
+  core?.version,paymentVersion,paymentAccess?.state,paymentAccess?.writable,gift,dues,gifts?.version,terms?.version
+ ]);
+ const applySettings=useMemo(()=>settings=>setApplied({settings,client,membershipId}),[client,membershipId]);
+ const config=applied&&applied.client===client&&applied.membershipId===membershipId&&!(core?.version>applied.settings.version)?applied.settings:core?.config;
+ const brandingName=typeof config?.brandingName==='string'&&config.brandingName.trim();
+ const labels=organizationLabels(memberships,membershipId,brandingName);
+ const organizationName=labels[memberships.findIndex(item=>item.membershipId===membershipId)]||'Current workspace';
+ const writable=navigation.find(item=>item.key===route)?.writable;
+ const canImport=!synthetic&&!client.synthetic&&core?.state==='enabled'&&['owner','admin'].includes(session.membership.role)
+  &&(!session.membership.status||session.membership.status==='active')&&navigation.some(item=>item.key==='people'&&item.writable);
+ const importing=canImport&&importBatch!==null;
+ function closeImport(){
+  setImportBatch(null);
+  setTimeout(()=>importButton.current?.focus(),0);
+ }
+ function openImportReview(batchId){
+  if(!canImport)return;
+  navigate('people',false);
+  setImportBatch(batchId);
+ }
+ function clearSearch(){
+  searchGeneration.current++;
+  searchController.current?.abort();
+  setQuery('');setSearchResults([]);setSearchState('idle');
+ }
+ function showRoute(next,focus=true){clearSearch();setGuided(null);setImportBatch(null);setRoute(next);setDrawer(false);setNotice('');setCreating(false);setCreation(null);if(focus&&typeof document!=='undefined'){
+   // Let the mobile drawer release inert. A user may already have moved
+   // into the search field or another control by the time it does.
+   const origin=document.activeElement;
+   setTimeout(()=>{
+    if(document.activeElement===origin||document.activeElement===document.body)document.getElementById('production-main')?.focus();
+   },0);
+  }
+ }
+ function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}if(typeof window!=='undefined'){const url=new URL(window.location.href);next==='home'?url.searchParams.delete('view'):url.searchParams.set('view',next);window.history.pushState({},'',url.pathname+url.search);}showRoute(next,focus);}
  useEffect(()=>{
   if(typeof window==='undefined'||initialRoute)return;
   function restore(traversal=false){
@@ -54,14 +270,87 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   const onPopState=()=>restore(true);restore();window.addEventListener('popstate',onPopState);
   return()=>window.removeEventListener('popstate',onPopState);
  },[navigation,initialRoute]);
- async function loadParties(){setPartyStatus('loading');setNotice('');try{const result=await client.request(`/crm/parties?limit=${PARTY_PAGE_SIZE}&offset=0`),page=result.parties||[];setParties(page);setServerPartyCount(page.length);setPartyHasMore(page.length===PARTY_PAGE_SIZE);setSelected(page[0]||null);setPartyStatus('ready');}catch(error){setPartyStatus('error');setNotice(error.message);}}
+ const pendingDirectory=useRef(null);
+ function selectParty(party){
+  if(pendingDirectory.current)pendingDirectory.current.choice=party;
+  setSelected(party);
+ }
+ async function loadParties(){
+  const request={choice:null};
+  pendingDirectory.current=request;
+  setPartyStatus('loading');
+  setNotice('');
+  try{
+   const result=await client.request(`/crm/parties?limit=${PARTY_PAGE_SIZE}&offset=0`);
+   if(pendingDirectory.current!==request)return;
+   const page=result.parties||[],choice=request.choice;
+   // Search and creation can finish while this older directory page is in flight.
+   const match=choice&&page.find(item=>item.partyId===choice.partyId);
+   setParties(choice&&!match?[choice,...page]:page);
+   setServerPartyCount(page.length);
+   setPartyHasMore(page.length===PARTY_PAGE_SIZE);
+   setSelected(match||choice||page[0]||null);
+   setPartyStatus('ready');
+  }catch(error){
+   if(pendingDirectory.current!==request)return;
+   setPartyStatus('error');
+   setNotice(error.message);
+  }finally{
+   if(pendingDirectory.current===request)pendingDirectory.current=null;
+  }
+ }
  async function loadMoreParties(){if(partyPaging||!partyHasMore)return;if(serverPartyCount>=PARTY_DIRECTORY_LIMIT){setPartyHasMore(false);setNotice(`The directory display is limited to ${PARTY_DIRECTORY_LIMIT} relationships. Use search to narrow the list.`);return;}setPartyPaging(true);setNotice('');try{const result=await client.request(`/crm/parties?limit=${PARTY_PAGE_SIZE}&offset=${serverPartyCount}`),page=result.parties||[];setParties(current=>{const known=new Set(current.map(item=>item.partyId));return [...current,...page.filter(item=>!known.has(item.partyId))];});setServerPartyCount(current=>current+page.length);setPartyHasMore(page.length===PARTY_PAGE_SIZE);}catch(error){setNotice(error.message);}finally{setPartyPaging(false);}}
  useEffect(()=>{if((route==='people'||route==='home')&&!initialParties&&partyStatus==='idle')loadParties();},[route,initialParties,partyStatus]);
- useEffect(()=>{const needle=query.trim();searchGeneration.current++;const generation=searchGeneration.current;searchController.current?.abort();if(needle.length<2){setSearchResults([]);setSearchState('idle');return;}const controller=new AbortController();searchController.current=controller;setSearchState('loading');const timer=setTimeout(async()=>{try{const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8`,{signal:controller.signal});if(generation===searchGeneration.current){setSearchResults(result.parties||[]);setSearchState('ready');}}catch(error){if(error.name!=='AbortError'&&generation===searchGeneration.current){setSearchState('error');setNotice(error.message);}}},250);return()=>{clearTimeout(timer);controller.abort();};},[client,query]);
+ useEffect(()=>{const needle=query.trim();searchGeneration.current++;const generation=searchGeneration.current;searchController.current?.abort();if(needle.length<2){setSearchResults([]);setSearchState('idle');return;}const controller=new AbortController();searchController.current=controller;setSearchResults([]);setSearchState('loading');const timer=setTimeout(async()=>{try{const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8`,{signal:controller.signal});if(generation===searchGeneration.current){setSearchResults(result.parties||[]);setSearchState('ready');}}catch(error){if(error.name!=='AbortError'&&generation===searchGeneration.current){setSearchState('error');setNotice(error.message);}}},250);return()=>{clearTimeout(timer);controller.abort();};},[client,query]);
  useEffect(()=>{const media=typeof window!=='undefined'?window.matchMedia?.('(max-width: 700px)'):null;if(!media||initialMobile!==undefined)return;const change=()=>{setMobile(media.matches);if(!media.matches)setDrawer(false);};media.addEventListener?.('change',change);return()=>media.removeEventListener?.('change',change);},[initialMobile]);
  useEffect(()=>{if(mobile&&drawer)navRef.current?.focus();},[mobile,drawer]);
  function closeDrawer(){setDrawer(false);setTimeout(()=>menuRef.current?.focus(),0);}
- const roleLabel=viewer?'Viewer · read-only':session.membership.role;
+ const {role,coreProfile,coreTitle}=session.membership;
+ const title=typeof coreTitle==='string'?coreTitle.trim().normalize('NFC'):'';
+ const managerLabel=title&&title.length<=60&&!/[\u0000-\u001f\u007f]/.test(title)?'Manager · '+title:'Manager';
+ const roleLabel=viewer?'Viewer · read-only':role==='staff'?(coreProfile==='manager'?managerLabel:'Member'):role;
  const suspended=sales&&['suspended','retiring'].includes(sales.state);
- return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}<aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined} onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}><button className="prod-wordmark" onClick={()=>navigate('home')}><span>W</span>Wimblo</button><div className="prod-tenant"><strong>{memberships.find(item=>item.membershipId===session.membership.membershipId)?.tenantName||'Current organization'}</strong><small>{synthetic?'Synthetic evaluation':'Customer workspace'}</small></div><nav>{navigation.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''} onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}} onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}} onClick={()=>navigate(item.key)}><span>{item.label}</span>{item.readOnly?<small>Read-only</small>:null}</button>)}</nav><footer><span className="prod-avatar" aria-hidden="true">{session.identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span><div><strong>{session.identity.displayName}</strong><small>{roleLabel}</small></div><button onClick={onSignOut}>Sign out</button></footer></aside><div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer}><header className="prod-topbar"><button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}>Menu</button><label className="prod-search"><span className="sr-only">Search people and organizations</span><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search people and organizations"/>{searchState==='loading'?<small role="status">Searching…</small>:null}{query.trim().length>=2?<div className="prod-search-results">{searchState==='ready'&&!searchResults.length?<p>No matching people or organizations.</p>:searchResults.map(result=><button key={result.partyId} onClick={()=>{setSelected(result);setQuery('');navigate('people');}}><strong>{result.displayName}</strong><small>{result.partyType}</small></button>)}</div>:null}</label><label className="prod-org-switch"><span className="sr-only">Organization</span><select value={session.membership.membershipId} onChange={event=>onSwitchTenant?.(event.target.value)}>{memberships.map(item=><option value={item.membershipId} key={item.membershipId}>{item.tenantName||item.tenantId}</option>)}</select></label>{synthetic?<div className="synthetic-banner"><strong>Synthetic evaluation</strong><button onClick={onReset}>Reset sample data</button></div>:null}</header><main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief"><header><span className="prod-eyebrow">Current organization</span><h1>Today’s operating brief</h1><p>What changed, what needs attention, and what can safely happen next.</p></header><div className="brief-grid"><article><span className="prod-sequence">Next actions</span><h2>{viewer?'Review current relationships':'Continue customer work'}</h2><p>{viewer?'Your access is read-only. Open records and reports without changing saved facts.':'Open a relationship, review its history, then record the next confirmed action.'}</p><button onClick={()=>navigate('people')}>Open people &amp; organizations</button></article><article><span className="prod-sequence">Pipeline pulse</span><h2>{sales?.state==='enabled'?'Sales is active':sales?'Sales is read-only':'Sales is unavailable'}</h2><p>Opportunity movement uses explicit stage review—never drag-and-drop.</p>{navigation.some(item=>item.key==='sales')?<button onClick={()=>navigate('sales')}>Open pipeline</button>:null}</article></div>{parties.length?<section className="recent-parties"><h2>Recent relationships</h2>{parties.slice(0,4).map(party=><button key={party.partyId} onClick={()=>{setSelected(party);navigate('people');}}><strong>{party.displayName}</strong><small>{party.partyType}</small></button>)}</section>:null}</section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>People &amp; organizations</h1></div>{writable?<button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button>:null}</header>{creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[...current,created]);setSelected(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'?<Loading/>:partyStatus==='error'?<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>:!parties.length?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>setSelected(party)}><strong>{party.displayName}</strong><small>{party.partyType}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} focusAfterCreate={creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>setCreation(current=>current?{...current,focus:false}:null)} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/>:null}</div>}</section>:route==='sales'?<PipelineBoard client={client} readOnly={!writable}/>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='reports'?<ReportsWorkspace client={client} modules={modules} role={session.membership.role}/>:route==='fundraising'?<FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic}/>:route==='grants'?<GrantsWorkspace client={client} modules={modules} role={session.membership.role} identityId={session.identity.identityId} synthetic={synthetic}/>:<section className="prod-state"><h1>Capability unavailable</h1></section>}</Suspense></main></div></div>;
+ return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}<aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined} onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}><button className="prod-wordmark" onClick={()=>navigate('home')}><img src="/brand/wimblo-gather-48.webp" width="32" height="32" alt=""/>Wimblo</button>{(brandingName||organizationName!=='Current workspace'||synthetic)?<div className="prod-tenant"><strong className="settings-brand">{brandingName||organizationName}</strong>{synthetic?<small>Synthetic evaluation</small>:null}</div>:null}<nav>{navigation.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''} onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}} onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}} onClick={()=>navigate(item.key)}><span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}</button>)}</nav><footer><span className="prod-avatar" aria-hidden="true">{session.identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span><div style={{minWidth:0,overflowWrap:"anywhere"}}><strong>{session.identity.displayName}</strong><small>{roleLabel==='owner'?'Owner':roleLabel==='admin'?'Administrator':roleLabel}</small></div><button onClick={onSignOut}>Sign out</button></footer></aside><div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer}><header className="prod-topbar"><button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button><div role="search" aria-label="Directory" className="prod-search"
+ onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
+ onKeyDown={event=>{
+  if(event.key!=='Escape')return;
+  event.preventDefault();clearSearch();event.currentTarget.querySelector('input')?.focus();
+ }}>
+ <WorkspaceIcon name="search" size={18}/>
+ <input aria-label="Search people and organizations" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder="Search people and organizations"/>{searchState==='loading'?<small role="status">Searching…</small>:null}{query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">{searchState==='ready'&&!searchResults.length?<p>No matching people or organizations.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{result.partyType}</small></button>)}</div>:null}</div><label className="prod-org-switch"><WorkspaceIcon name="organization"/><span className="sr-only">Organization</span><select value={session.membership.membershipId} onChange={event=>onSwitchTenant?.(event.target.value)}>{memberships.map((item,index)=><option value={item.membershipId} key={item.membershipId}>{labels[index]}</option>)}</select></label>{synthetic?<div className="synthetic-banner"><strong>Synthetic evaluation</strong><button onClick={onReset}>Reset sample data</button></div>:null}</header><main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
+ <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief">
+ <header>
+  <div><h1>Today’s operating brief</h1>
+   <p>{viewer?'You have read-only access. Browse records and reports.':'Look up a contact or choose a task for step-by-step guidance.'}</p>
+  </div>
+  {navigation.some(item=>item.key==='people'&&item.writable)?<div className="brief-actions">
+   {canImport?<button onClick={()=>{navigate('people');setImportBatch('');}}>Import CSV</button>:null}
+   <button className="brief-primary" onClick={()=>{navigate('people');setCreating(true);}}><WorkspaceIcon name="add"/>Add relationship</button>
+  </div>:null}
+ </header>
+ <div className="brief-columns">
+  <DirectoryPreview parties={parties} status={partyStatus} more={partyHasMore} onRetry={loadParties}
+   open={party=>{selectParty(party);navigate('people');}} onBrowse={()=>navigate('people')}/>
+  <TaskGuide navigation={navigation} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
+ </div>
+ {sales?<div className="brief-grid">
+  <article>
+   <WorkspaceIcon name="sales" size={21}/>
+   <div><h2>Sales pipeline</h2>
+    <p>{sales.readOnly?'Sales is read-only. Review opportunities by stage.':'Review opportunities and confirm stage changes.'}</p></div>
+   <button onClick={()=>navigate('sales')}>Open pipeline<WorkspaceIcon name="open"/></button>
+  </article>
+ </div>:null}
+</section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
+  {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}
+  <button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button></div>:null}</header>
+ {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);selectParty(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'?<Loading/>:partyStatus==='error'?<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>:!parties.length?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>setSelected(party)}><strong>{party.displayName}</strong><small>{party.partyType}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
+ {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
+ <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} focusAfterCreate={creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>setCreation(current=>current?{...current,focus:false}:null)} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;setSelected(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
+ <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
+ {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role}/>:null}
+ {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
+ {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}
+ {session.membership.role==='owner'?<WorkspaceConnection key={'connection-'+membershipId} client={client} role={session.membership.role}/>:null}
+</>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:route==='fundraising'?<FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic}/>:route==='service'&&navigation.some(item=>item.key==='service')?<ServiceWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='payments'&&navigation.some(item=>item.key==='payments')?<PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='intelligence'&&navigation.some(item=>item.key==='intelligence')?<IntelligenceWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='membership'&&navigation.some(item=>item.key==='membership')?<MembershipWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='marketing'&&navigation.some(item=>item.key==='marketing')?<MarketingWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='volunteer'&&navigation.some(item=>item.key==='volunteer')?<VolunteerWorkspace key={membershipId} client={client} session={session} locale={config?.locale} readOnly={!writable}/>:route==='events'&&navigation.some(item=>item.key==='events')?<EventsWorkspace key={membershipId} fundraisingEnabled={navigation.find(item=>item.key==='events')?.fundraisingEnabled===true} client={client} session={session} locale={config?.locale} readOnly={!writable}/>:route==='grants'?<GrantsWorkspace client={client} modules={modules} role={session.membership.role} identityId={session.identity.identityId} synthetic={synthetic}/>:<section className="prod-state"><h1>Capability unavailable</h1></section>}</Suspense></main></div></div>;
 }

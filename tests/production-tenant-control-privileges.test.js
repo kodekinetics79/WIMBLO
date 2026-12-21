@@ -6,7 +6,7 @@ const FUNCTIONS=Object.freeze([
  'public.wimblo_current_tenant()',
  'wimblo_platform.tenant_state(uuid)',
  'wimblo_platform.runnable_tenant_ids()',
- 'wimblo_platform.dead_letter_count()',
+ 'wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)',
  'wimblo_platform.active_membership(uuid,uuid)',
  'wimblo_platform.membership_role(uuid,uuid)',
  'wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)',

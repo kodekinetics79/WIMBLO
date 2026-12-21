@@ -1,3 +1,4 @@
+import {corePermissions,createCoreTeamRepository} from './coreTeams.js';
 import {createHash} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {redactAuditDetails} from './sensitiveAuditService.js';
@@ -46,6 +47,7 @@ const mapIdentity=row=>row?{
 }:null;
 
 const mapMembership=row=>row?{
+ ...corePermissions(row),
  membershipId:row.membership_id,
  tenantId:row.tenant_id,
  identityId:row.identity_id,
@@ -157,7 +159,7 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Audit limit must be between 1 and 100.');
   let afterId=null;
   if(cursor!==null){try{const decoded=Buffer.from(cursor,'base64url').toString('utf8');if(Buffer.from(decoded).toString('base64url')!==cursor)throw new Error();const parsed=JSON.parse(decoded);if(parsed.tenantId!==tenant||!Number.isSafeInteger(parsed.afterId)||parsed.afterId<1)throw new Error();afterId=parsed.afterId;}catch{fail('Audit cursor is invalid.');}}
-  return read(async session=>{const {rows}=await session.query(`/*audit:list-safely*/ SELECT audit_id,tenant_id,identity_id,actor_identity_id,action,target_type,target_id,details,at FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND ($2::bigint IS NULL OR audit_id<$2) ORDER BY audit_id DESC LIMIT $3`,[tenant,afterId,limit+1]);const page=rows.slice(0,limit),last=page.at(-1);return {entries:page.map(row=>({...mapAudit(row),details:auditDetails(row.details??{})})),nextCursor:rows.length>limit&&last?Buffer.from(JSON.stringify({tenantId:tenant,afterId:Number(last.audit_id)})).toString('base64url'):null};});
+  return read(async session=>{const {rows}=await session.query(`/*audit:list-safely*/ SELECT audit_id,tenant_id,identity_id,actor_identity_id,action,target_type,target_id,details,at FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action<>'volunteer.reminder_preference' AND ($2::bigint IS NULL OR audit_id<$2) ORDER BY audit_id DESC LIMIT $3`,[tenant,afterId,limit+1]);const page=rows.slice(0,limit),last=page.at(-1);return {entries:page.map(row=>({...mapAudit(row),details:auditDetails(row.details??{})})),nextCursor:rows.length>limit&&last?Buffer.from(JSON.stringify({tenantId:tenant,afterId:Number(last.audit_id)})).toString('base64url'):null};});
  }
 
 
@@ -233,7 +235,7 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
  async function listMemberships(identityId,{status=null}={}){
   if(status!==null)oneOf(status,MEMBERSHIP_STATUSES,'Membership status');
   const {rows}=await read(session=>session.query(
-   `SELECT membership_id,tenant_id,identity_id,role,status,version,created_at,updated_at
+   `SELECT membership_id,tenant_id,identity_id,role,status,version,created_at,updated_at,core_profile,core_export,core_bulk,core_title
     FROM wimblo_platform.memberships WHERE identity_id=$1 AND ($2::text IS NULL OR status=$2) ORDER BY created_at,membership_id`,
    [uuid(identityId,'Identity ID'),status]));
   return rows.map(mapMembership);
@@ -261,6 +263,91 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   return rows.map(row=>({identityId:row.identity_id,displayName:row.display_name,role:row.role}));
  }
 
+ const managedRoles=new Set(['admin','staff','viewer']);
+ const managedStatuses=new Set(['active','suspended']);
+ const mapMember=row=>({identityId:row.identity_id,displayName:row.display_name,role:row.role,status:row.status,version:Number(row.version)});
+ const lockMemberships=(session,tenant)=>session.query("/*membership:lock*/ SELECT pg_advisory_xact_lock(hashtextextended('wimblo:membership:' || $1::text,0))",[tenant]);
+
+ // The control role has no direct access to tenant data. Core authorization is held
+ // by the caller, and tenant_state supplies the current lifecycle status here.
+ async function withOwnerSession(input,write,fn){
+  const tenant=uuid(input.tenantId,'Tenant ID'),actor=uuid(input.actorIdentityId,'Actor identity ID');
+  const actorVersion=version(input.actorMembershipVersion,'Actor membership version'),tokenHash=digest(input.sessionToken);
+  return transaction(async session=>{
+   if(write)await lockMemberships(session,tenant);
+   const {rows:[verified]}=await session.query(
+    `/*membership:verify-owner*/ SELECT s.expires_at,s.mfa_verified_at,s.recent_authenticated_at
+     FROM wimblo_platform.memberships m
+     JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+     JOIN wimblo_platform.opaque_sessions s ON s.identity_id=m.identity_id AND s.tenant_id=m.tenant_id
+     WHERE m.tenant_id=$1 AND m.identity_id=$2 AND m.version=$3 AND m.role='owner' AND m.status='active'
+       AND s.token_hash=$4 AND s.membership_version=m.version AND s.security_version=i.security_version
+       AND s.revoked_at IS NULL AND s.mfa_verified_at IS NOT NULL AND i.status='active'
+       AND EXISTS(SELECT 1 FROM wimblo_platform.tenant_state($1) WHERE status='active')
+     FOR SHARE OF m,i,s`,[tenant,actor,actorVersion,tokenHash]);
+   if(!verified||!(Date.parse(iso(verified.expires_at))>Date.parse(currentTime())))
+    persistenceFail(PERSISTENCE_CODES.ISOLATION,'A current verified owner session is required.');
+   return fn(session,{tenant,actor,expiresAt:verified.expires_at,verified});
+  });
+ }
+
+ async function listManageableMembers({limit=25,cursor=null,...input}={}){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Member limit must be between 1 and 100.');
+  const after=cursor===null?null:uuid(cursor,'Member cursor');
+  return withOwnerSession(input,false,async(session,{tenant})=>{
+   const {rows}=await session.query(
+    `/*membership:manageable*/ SELECT m.identity_id,i.display_name,m.role,m.status,m.version
+     FROM wimblo_platform.memberships m
+     JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+     WHERE m.tenant_id=$1 AND ($2::uuid IS NULL OR m.identity_id>$2) AND i.status='active'
+       AND m.role IN ('admin','staff','viewer') AND m.status IN ('active','suspended')
+     ORDER BY m.identity_id LIMIT $3`,[tenant,after,limit+1]);
+   const members=rows.slice(0,limit).map(mapMember);
+   return {members,nextCursor:rows.length>limit?members.at(-1).identityId:null};
+  });
+ }
+
+ async function changeManagedMember({identityId,role,status,expectedVersion,...input}={}){
+  const target=uuid(identityId,'Member identity ID'),expected=version(expectedVersion);
+  if((role===undefined)===(status===undefined))fail('Change exactly one membership role or status.');
+  const nextRole=role===undefined?null:oneOf(role,managedRoles,'Membership role');
+  const nextStatus=status===undefined?null:oneOf(status,managedStatuses,'Membership status');
+  return withOwnerSession(input,true,async(session,{tenant,actor,expiresAt})=>{
+   if(actor===target)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Self changes are unavailable.');
+   const {rows:[current]}=await session.query(
+    `/*membership:managed-target*/ SELECT m.membership_id,m.tenant_id,m.identity_id,i.display_name,m.role,m.status,m.version
+     FROM wimblo_platform.memberships m
+     JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+     WHERE m.tenant_id=$1 AND m.identity_id=$2 AND i.status='active'
+       AND m.role IN ('admin','staff','viewer') AND m.status IN ('active','suspended')
+     FOR UPDATE OF m FOR SHARE OF i`,[tenant,target]);
+   if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Manageable member was not found.');
+   if(Number(current.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Membership version conflict. Reload before retrying.');
+   if(nextRole===current.role||nextStatus===current.status)fail('Membership has not changed.');
+   const at=currentTime();
+   if(Date.parse(iso(expiresAt))<=Date.parse(at))persistenceFail(PERSISTENCE_CODES.ISOLATION,'The owner session has expired.');
+   const changed=await changeMembershipWith(session,{current,nextRole,nextStatus,expected,actorIdentityId:actor,at,managed:true});
+   return {identityId:changed.identityId,displayName:current.display_name,role:changed.role,status:changed.status,version:changed.version};
+  });
+ }
+
+ async function changeMembershipWith(session,{current,nextRole,nextStatus,expected,actorIdentityId,at,managed=false}){
+  const values=[current.membership_id,nextRole,nextStatus,at,expected];
+  if(managed)values.push(current.tenant_id,current.identity_id);
+  const {rows}=await session.query(
+   `/*membership:update*/ UPDATE wimblo_platform.memberships
+    SET role=COALESCE($2,role),status=COALESCE($3,status),version=version+1,updated_at=$4::timestamptz
+    WHERE membership_id=$1 AND version=$5
+    ${managed?"AND tenant_id=$6 AND identity_id=$7 AND EXISTS(SELECT 1 FROM wimblo_platform.tenant_state($6) WHERE status='active')":''}
+    RETURNING membership_id,tenant_id,identity_id,role,status,version,created_at,updated_at`,values);
+  if(!rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Membership version conflict. Reload before retrying.');
+  const mapped=mapMembership(rows[0]);
+  await session.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=$3::timestamptz WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL',[mapped.tenantId,mapped.identityId,at]);
+  const details=managed?{fromRole:current.role,toRole:mapped.role,fromStatus:current.status,toStatus:mapped.status,fromVersion:expected,toVersion:mapped.version}:{};
+  await appendAuditWith(session,{tenantId:mapped.tenantId,identityId:mapped.identityId,actorIdentityId,action:'membership.changed',targetType:'membership',targetId:mapped.membershipId,at,details});
+  return mapped;
+ }
+
  async function changeMembership({membershipId,role,status,expectedVersion,actorIdentityId=null}){
   const member=uuid(membershipId,'Membership ID'),expected=version(expectedVersion),at=currentTime();
   if(role===undefined&&status===undefined)fail('Membership change requires role or status.');
@@ -268,22 +355,84 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   return transaction(async session=>{
    const {rows:[located]}=await session.query('/*membership:tenant*/ SELECT tenant_id FROM wimblo_platform.memberships WHERE membership_id=$1',[member]);
    if(!located)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Membership version conflict. Reload before retrying.');
-   await session.query("/*membership:lock*/ SELECT pg_advisory_xact_lock(hashtextextended('wimblo:membership:' || $1::text,0))",[located.tenant_id]);
+   await lockMemberships(session,located.tenant_id);
    const {rows:[current]}=await session.query('/*membership:current*/ SELECT membership_id,tenant_id,identity_id,role,status,version FROM wimblo_platform.memberships WHERE membership_id=$1 FOR UPDATE',[member]);
    if(!current||Number(current.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Membership version conflict. Reload before retrying.');
    const proposedRole=nextRole??current.role,proposedStatus=nextStatus??current.status,removesOwner=current.role==='owner'&&current.status==='active'&&(proposedRole!=='owner'||proposedStatus!=='active');
    if(removesOwner){const {rows:[owners]}=await session.query("/*membership:owner-count*/ SELECT count(*)::int AS count FROM wimblo_platform.memberships WHERE tenant_id=$1 AND role='owner' AND status='active'",[current.tenant_id]);if(Number(owners?.count)<=1)persistenceFail(PERSISTENCE_CODES.CONFLICT,'The final active owner cannot be removed or demoted.');}
+   return changeMembershipWith(session,{current,nextRole,nextStatus,expected,actorIdentityId,at});
+  });
+ }
+
+ const recentlyVerified=(row,at)=>{
+  const now=Date.parse(at);
+  return row&&Date.parse(iso(row.expires_at))>now&&[row.mfa_verified_at,row.recent_authenticated_at].every(value=>{
+   const age=now-Date.parse(iso(value));
+   return age>=0&&age<=15*60*1000;
+  });
+ };
+ const withRecentOwnerSession=(input,write,fn)=>withOwnerSession(input,write,(session,context)=>{
+  if(!recentlyVerified(context.verified,currentTime()))
+   persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent owner authentication and MFA are required.');
+  return fn(session,context);
+ });
+
+ const unavailableInvitation=()=>persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation is invalid or unavailable.');
+ const invitationSummary=(row,at)=>{
+  const {invitationId,normalizedEmail,role,status,version,expiresAt,createdAt}=mapInvitation(row);
+  const expired=status==='pending'&&Date.parse(expiresAt)<=Date.parse(at);
+  return {invitationId,normalizedEmail,role,status:expired?'expired':status,version,expiresAt,createdAt};
+ };
+
+ async function listManagedInvitations({limit=25,cursor=null,...input}={}){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Invitation limit must be between 1 and 100.');
+  const after=cursor===null?null:uuid(cursor,'Invitation cursor');
+  return withRecentOwnerSession(input,false,async(session,{tenant})=>{
    const {rows}=await session.query(
-    `/*membership:update*/ UPDATE wimblo_platform.memberships
-     SET role=COALESCE($2,role),status=COALESCE($3,status),version=version+1,updated_at=$4::timestamptz
-     WHERE membership_id=$1 AND version=$5
-     RETURNING membership_id,tenant_id,identity_id,role,status,version,created_at,updated_at`,
-    [member,nextRole,nextStatus,at,expected]);
-   if(!rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Membership version conflict. Reload before retrying.');
-   const mapped=mapMembership(rows[0]);
-   await session.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=$3::timestamptz WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL',[mapped.tenantId,mapped.identityId,at]);
-   await appendAuditWith(session,{tenantId:mapped.tenantId,identityId:mapped.identityId,actorIdentityId,action:'membership.changed',targetType:'membership',targetId:member,at});
-   return mapped;
+    `SELECT invitation_id,normalized_email,role,status,version,expires_at,created_at
+     FROM wimblo_platform.invitations
+     WHERE tenant_id=$1 AND role=ANY($2::text[]) AND ($3::uuid IS NULL OR invitation_id>$3)
+     ORDER BY invitation_id LIMIT $4`,[tenant,[...managedRoles],after,limit+1]);
+   const at=currentTime(),invitations=rows.slice(0,limit).map(row=>invitationSummary(row,at));
+   return {invitations,nextCursor:rows.length>limit?invitations.at(-1).invitationId:null};
+  });
+ }
+
+ async function createManagedInvitation(input){
+  const id=uuid(input.invitationId,'Invitation ID'),normalizedEmail=email(input.email);
+  const role=oneOf(input.role,managedRoles,'Invitation role'),expiresAt=date(input.expiresAt,'Invitation expiry');
+  const tokenHash=digest(input.token);
+  return withRecentOwnerSession(input,true,async(session,{tenant,actor})=>{
+   // The tenant membership lock serializes issue, revocation and acceptance.
+   // Do not reveal whether this address already belongs to an account.
+   const at=currentTime();
+   if(Date.parse(expiresAt)<=Date.parse(at))fail('Invitation must expire in the future.');
+   const {rows}=await session.query(
+    `INSERT INTO wimblo_platform.invitations(invitation_id,tenant_id,token_hash,normalized_email,role,created_by,expires_at,created_at)
+     SELECT $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz
+     WHERE NOT EXISTS(SELECT 1 FROM wimblo_platform.invitations
+                      WHERE tenant_id=$2 AND normalized_email=$4 AND status='pending' AND expires_at>$8::timestamptz)
+     RETURNING invitation_id,normalized_email,role,status,version,expires_at,created_at`,
+    [id,tenant,tokenHash,normalizedEmail,role,actor,expiresAt,at]);
+   if(!rows[0])unavailableInvitation();
+   await appendAuditWith(session,{tenantId:tenant,actorIdentityId:actor,action:'invitation.created',targetType:'invitation',targetId:id,at});
+   return invitationSummary(rows[0],at);
+  });
+ }
+
+ async function revokeManagedInvitation(input){
+  const id=uuid(input.invitationId,'Invitation ID'),expected=version(input.expectedVersion);
+  return withRecentOwnerSession(input,true,async(session,{tenant,actor})=>{
+   const at=currentTime();
+   const {rows}=await session.query(
+    `UPDATE wimblo_platform.invitations SET status='revoked',revoked_at=$3::timestamptz,version=version+1
+     WHERE invitation_id=$1 AND tenant_id=$2 AND status='pending' AND expires_at>$3::timestamptz
+      AND version=$4 AND role=ANY($5::text[])
+     RETURNING invitation_id,normalized_email,role,status,version,expires_at,created_at`,
+    [id,tenant,at,expected,[...managedRoles]]);
+   if(!rows[0])unavailableInvitation();
+   await appendAuditWith(session,{tenantId:tenant,actorIdentityId:actor,action:'invitation.revoked',targetType:'invitation',targetId:id,at});
+   return invitationSummary(rows[0],at);
   });
  }
 
@@ -323,9 +472,88 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   });
  }
 
- async function acceptInvitationMembership({token,expectedVersion,identityId,membershipId,newIdentity=null}){
-  const identity=uuid(identityId,'Identity ID'),member=uuid(membershipId,'Membership ID'),expected=version(expectedVersion),at=currentTime();
+ async function verifyManagedInvitation(session,claims,invitation,identity){
+  if(!managedRoles.has(invitation.role)||invitation.role!==claims.role||
+    invitation.invitationId!==claims.invitationId||invitation.tenantId!==claims.tenantId||
+    invitation.normalizedEmail!==claims.email||invitation.expiresAt!==claims.expiresAt)unavailableInvitation();
+  const {rows}=await session.query(
+   `SELECT 1 FROM wimblo_platform.memberships m
+    JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+    WHERE m.tenant_id=$1 AND m.identity_id=$2 AND m.role='owner' AND m.status='active' AND i.status='active'
+     AND EXISTS(SELECT 1 FROM wimblo_platform.tenant_state($1) WHERE status='active')
+     AND NOT EXISTS(SELECT 1 FROM wimblo_platform.memberships WHERE tenant_id=$1 AND identity_id=$3)
+    FOR SHARE OF m,i`,[invitation.tenantId,invitation.createdBy,identity]);
+  if(!rows.length)unavailableInvitation();
+ }
+
+ async function verifyInvitationRecipient(session,{sessionToken,expectedSecurityVersion},identityRow){
+  if(!sessionToken||Number(identityRow.security_version)!==expectedSecurityVersion)unavailableInvitation();
+  const {rows:[verified]}=await session.query(
+   `SELECT s.expires_at,s.mfa_verified_at,s.recent_authenticated_at
+    FROM wimblo_platform.opaque_sessions s
+    JOIN wimblo_platform.memberships m ON m.tenant_id=s.tenant_id AND m.identity_id=s.identity_id
+    WHERE s.token_hash=$1 AND s.identity_id=$2 AND s.security_version=$3 AND s.revoked_at IS NULL
+     AND m.status='active' AND m.version=s.membership_version
+     AND EXISTS(SELECT 1 FROM wimblo_platform.tenant_state(s.tenant_id) WHERE status='active')
+    FOR SHARE OF s,m`,[digest(sessionToken),identityRow.identity_id,expectedSecurityVersion]);
+  if(!recentlyVerified(verified,currentTime()))unavailableInvitation();
+ }
+
+ async function verifyFirstOwner(session,claims,invitation){
+  if(claims.role!=='owner'||invitation.role!=='owner'||invitation.status!=='pending'||invitation.version!==1||
+     invitation.consumedBy||invitation.consumedAt||invitation.revokedAt||
+     invitation.invitationId!==claims.invitationId||invitation.tenantId!==claims.tenantId||
+     invitation.normalizedEmail!==claims.email||invitation.expiresAt!==claims.expiresAt)unavailableInvitation();
+  // Control audit is append-only. Require one unambiguous provisioning event, and hold the issuer active.
+  const {rows}=await session.query(
+   `/*first-owner:proof*/ SELECT a.actor_identity_id,a.identity_id,a.target_type,a.target_id,a.details
+    FROM wimblo_platform.control_audit a
+    JOIN wimblo_platform.global_identities i ON i.identity_id=$2 AND i.status='active'
+    WHERE a.tenant_id=$1 AND a.action='tenant.provisioned'
+     AND NOT EXISTS(SELECT 1 FROM wimblo_platform.memberships m WHERE m.tenant_id=$1 AND m.role='owner')
+    FOR SHARE OF i`,[invitation.tenantId,invitation.createdBy]);
+  const proof=rows[0],details=proof?.details;
+  if(rows.length!==1||proof.target_type!=='tenant'||proof.target_id!==invitation.tenantId||
+     proof.identity_id!==null||proof.actor_identity_id!==invitation.createdBy||
+     details?.ownerMode!=='invitation'||details.invitationId!==invitation.invitationId||
+     details.ownerIdentityId!==null||details.ownerMembershipId!==null||
+     !Array.isArray(details.modules)||!details.modules.includes('core'))unavailableInvitation();
+ }
+
+ async function verifyOrdinaryOwnerIssuer(session,invitation){
+  // An operator's provisioning token must never enter the ordinary invitation path.
+  const {rows}=await session.query(
+   `/*invitation:owner-issuer*/ SELECT 1 FROM wimblo_platform.memberships m
+    JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+    WHERE m.tenant_id=$1 AND m.identity_id=$2 AND i.status='active' AND m.role='owner' AND m.status='active'
+     AND NOT EXISTS(SELECT 1 FROM wimblo_platform.control_audit a WHERE a.tenant_id=$1
+      AND a.action='tenant.provisioned' AND a.details->>'invitationId'=$3)
+    FOR SHARE OF m,i`,[invitation.tenantId,invitation.createdBy,invitation.invitationId]);
+  if(!rows.length)unavailableInvitation();
+ }
+
+ // Select the acceptance policy here, never from a field supplied by the caller.
+ const acceptFirstOwner=input=>acceptMembership(input,'first-owner');
+ const acceptInvitationMembership=input=>acceptMembership(input);
+ const acceptManagedInvitation=input=>acceptMembership(input,'managed');
+
+ async function acceptMembership(input,policy='ordinary'){
+  const {token,expectedVersion,identityId,membershipId,newIdentity=null,expectedInvitation}=input;
+  const managed=policy==='managed',firstOwner=policy==='first-owner';
+  const identity=uuid(identityId,'Identity ID'),member=uuid(membershipId,'Membership ID'),expected=version(expectedVersion);
   return transaction(async session=>{
+   if(managed||firstOwner){
+    if(!expectedInvitation?.tenantId)unavailableInvitation();
+    const tenant=uuid(expectedInvitation.tenantId,'Tenant ID');
+    await lockMemberships(session,tenant);
+    if(firstOwner){
+     if(!newIdentity||expected!==1)unavailableInvitation();
+     // Lock active tenant and enabled Core in this transaction before looking for existing owners.
+     const {rows:[workspace]}=await session.query('SELECT wimblo_platform.lock_first_owner_workspace($1) AS ready',[tenant]);
+     if(workspace?.ready!==true)unavailableInvitation();
+    }
+   }
+   let at=currentTime();
    const invitationResult=await session.query(
     `SELECT invitation_id,tenant_id,normalized_email,role,status,created_by,consumed_by,expires_at,consumed_at,revoked_at,version,created_at
      FROM wimblo_platform.invitations
@@ -333,25 +561,34 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
     [digest(token),at,expected]);
    if(!invitationResult.rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation is expired, consumed, revoked or changed.');
    let invitation=mapInvitation(invitationResult.rows[0]);
+   if(firstOwner)await verifyFirstOwner(session,expectedInvitation,invitation);
+   else if(managed)await verifyManagedInvitation(session,expectedInvitation,invitation,identity);
+   else if(invitation.role==='owner')await verifyOrdinaryOwnerIssuer(session,invitation);
    let identityRow;
    if(newIdentity){
     if(email(newIdentity.email)!==invitation.normalizedEmail)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation email no longer matches the new identity.');
     const created=await session.query(
      `INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash,status,created_at,updated_at)
       VALUES($1,$2,$3,$4,'active',$5::timestamptz,$5::timestamptz)
+      ON CONFLICT (normalized_email) DO NOTHING
       RETURNING identity_id,normalized_email,display_name,password_hash,status,security_version,created_at,updated_at`,
      [identity,invitation.normalizedEmail,text(newIdentity.displayName,'Display name',200),text(newIdentity.passwordHash,'Password hash',4096),at]);
     identityRow=created.rows[0];
+    if(!identityRow)unavailableInvitation();
    }else{
+    // Two owners can accept invitations into one another's workspaces concurrently.
+    // Match the shared issuer lock here so neither acceptance upgrades the other's lock.
     const existing=await session.query(
      `SELECT identity_id,normalized_email,display_name,password_hash,status,security_version,created_at,updated_at
-      FROM wimblo_platform.global_identities WHERE identity_id=$1 FOR UPDATE`,[identity]);
+      FROM wimblo_platform.global_identities WHERE identity_id=$1 FOR ${managed?'SHARE':'UPDATE'}`,[identity]);
     identityRow=existing.rows[0];
     if(!identityRow||identityRow.status!=='active'||identityRow.normalized_email!==invitation.normalizedEmail)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation identity no longer matches an active account.');
+    if(managed)await verifyInvitationRecipient(session,input,identityRow);
    }
+   if(managed||firstOwner)at=currentTime();
    const consumed=await session.query(
     `UPDATE wimblo_platform.invitations SET status='consumed',consumed_by=$2,consumed_at=$3::timestamptz,version=version+1
-     WHERE invitation_id=$1 AND status='pending' AND version=$4
+     WHERE invitation_id=$1 AND status='pending' AND version=$4 AND expires_at>$3::timestamptz
      RETURNING invitation_id,tenant_id,normalized_email,role,status,created_by,consumed_by,expires_at,consumed_at,revoked_at,version,created_at`,
     [invitation.invitationId,identity,at,expected]);
    if(!consumed.rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation changed during acceptance.');
@@ -364,7 +601,9 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
    if(newIdentity)await appendAuditWith(session,{identityId:identity,actorIdentityId:identity,action:'identity.created',targetType:'identity',targetId:identity,at});
    await appendAuditWith(session,{tenantId:invitation.tenantId,identityId:identity,actorIdentityId:identity,action:'invitation.consumed',targetType:'invitation',targetId:invitation.invitationId,at});
    await appendAuditWith(session,{tenantId:invitation.tenantId,identityId:identity,actorIdentityId:identity,action:'membership.created',targetType:'membership',targetId:member,at});
-   return {identity:mapIdentity(identityRow),membership:mapMembership(membershipResult.rows[0]),invitation};
+   const acceptedIdentity=mapIdentity(identityRow);
+   if(managed||firstOwner)delete acceptedIdentity.passwordHash;
+   return {identity:acceptedIdentity,membership:mapMembership(membershipResult.rows[0]),invitation};
   });
  }
 
@@ -543,9 +782,11 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
  }
 
  return Object.freeze({
+  ...createCoreTeamRepository({withRecentOwnerSession,currentTime,recentlyVerified,appendAuditWith}),
   createIdentity,findIdentityByEmail,getIdentity,changeIdentity,
-  createMembership,getMembership,listMemberships,listTenantMemberships,listAssignmentMembers,changeMembership,
-  createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,revokeInvitation,
+  createMembership,getMembership,listMemberships,listTenantMemberships,listAssignmentMembers,changeMembership,listManageableMembers,changeManagedMember,
+  createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
+  createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,
   getMfaState,putMfaState,replaceRecoveryCodes,acknowledgeRecoveryCodeDelivery,consumeRecoveryCode,countRecoveryCodes,createMfaChallenge,getMfaChallenge,updateMfaChallenge,
   createSession,getSession,revokeSessions,getTenantState,appendAudit,listTenantAudit
  });

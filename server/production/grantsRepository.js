@@ -56,6 +56,7 @@ const mapMilestone=row=>({
 });
 const mapMilestoneItem=row=>({...mapMilestone(row),grantName:row.grant_name,funderPartyId:row.funder_party_id,overdue:row.overdue===true});
 const mapDocument=row=>({
+ ...(row.uploaded===true?{uploaded:true}:{}),
  documentId:row.document_id,grantId:row.grant_id,title:row.title,category:row.category,docStatus:row.doc_status,evidenceDate:row.evidence_date,visibility:row.visibility,source:row.source,
  objectId:row.object_id??null,objectRevision:row.object_revision===null||row.object_revision===undefined?null:Number(row.object_revision),externalLocation:row.external_location??null,
  fileName:row.file_name??null,contentType:row.content_type??null,sizeBytes:safeOrNull(row.size_bytes,'File size'),sha256:row.sha256,integrityBasis:row.integrity_basis,
@@ -139,7 +140,11 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
    const {rows:milestones}=await session.query(
     `/*gr-milestone:for-grant*/ SELECT ${MILESTONE_COLUMNS} FROM grant_milestones WHERE tenant_id=$1 AND grant_id=$2 AND ($3::boolean OR NOT admin_only) ORDER BY due_date,milestone_id`,[tenant,id,admin]);
    const {rows:documents}=await session.query(
-    `/*gr-document:for-grant*/ SELECT ${DOCUMENT_COLUMNS} FROM grant_documents WHERE tenant_id=$1 AND grant_id=$2 AND ($3::boolean OR visibility='staff') ORDER BY created_at DESC,document_id`,[tenant,id,admin]);
+    `/*gr-document:for-grant*/ SELECT ${DOCUMENT_COLUMNS},
+     EXISTS(SELECT 1 FROM grant_evidence_files f WHERE f.tenant_id=$1 AND f.grant_id=$2
+     AND f.document_id=grant_documents.document_id AND f.object_id=grant_documents.object_id
+     AND f.object_revision=grant_documents.object_revision AND f.sha256=grant_documents.sha256) AS uploaded
+     FROM grant_documents WHERE tenant_id=$1 AND grant_id=$2 AND ($3::boolean OR visibility='staff') ORDER BY created_at DESC,document_id`,[tenant,id,admin]);
    const {rows:links}=await session.query(
     `/*gr-link:for-grant*/ SELECT ${LINK_COLUMNS} FROM grant_gift_links WHERE tenant_id=$1 AND grant_id=$2 AND $3::boolean IS NOT NULL ORDER BY linked_at,link_id`,[tenant,id,admin]);
    const {rows:events}=await session.query(
@@ -401,18 +406,43 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   });
  }
 
- // For the reminder worker: no admin filter (the worker decides whom to tell), plus the owner's current role so it can skip lapsed members.
- async function getMilestoneForJob(tenantId,milestoneIdValue){
+ // A preliminary lookup supplies the worker actor. The final lookup takes the same
+ // lifecycle locks as Grants writes and holds all source rows until CRM commits.
+ async function getMilestoneForJob(tenantId,milestoneIdValue,{session,ownerIdentityId,grantId}={}){
   const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(milestoneIdValue,'Milestone ID');
-  return tenantPool.withTenantSession(tenant,async session=>{
-   const {rows:[row]}=await session.query(
-    `/*gr-milestone:job*/ SELECT m.milestone_id,m.grant_id,g.name AS grant_name,g.funder_party_id,m.name,m.kind,m.due_date::text AS due_date,m.status,m.owner_identity_id,m.admin_only,m.version
-     FROM grant_milestones m JOIN grant_applications g ON g.tenant_id=$1 AND g.grant_id=m.grant_id WHERE m.tenant_id=$1 AND m.milestone_id=$2`,[tenant,id]);
+  async function read(db){
+   let ownerRole;
+   if(session){
+    for(const namespace of ['membership','module']){
+     await db.query(`/*gr-reminder:lifecycle*/ SELECT pg_advisory_xact_lock(hashtextextended('wimblo:' || $2::text || ':' || tenant_id::text,0))
+      FROM (SELECT $1::uuid AS tenant_id) scope`,[tenant,namespace]);
+    }
+    const {rows:enabled}=await db.query(`/*gr-reminder:modules*/ SELECT module_key FROM wimblo_platform.tenant_modules
+     WHERE tenant_id=$1 AND module_key IN ('core','grants') AND state='enabled' ORDER BY module_key FOR SHARE`,[tenant]);
+    if(enabled.length!==2)return {moduleSuspended:true};
+    // Locks the active tenant, identity, Core module and membership, including current role.
+    const {rows:[member]}=await db.query(`/*gr-reminder:actor*/ SELECT public.wimblo_crm_customization_role($2::uuid) AS role
+     FROM tenants WHERE tenant_id=$1`,[tenant,ownerIdentityId]);
+    ownerRole=member?.role??null;
+    const {rows:[grant]}=await db.query(`/*gr-reminder:grant*/ SELECT grant_id FROM grant_applications
+     WHERE tenant_id=$1 AND grant_id=$2 FOR SHARE`,[tenant,grantId]);
+    if(!grant)return null;
+   }
+   const {rows:[row]}=await db.query(
+    `/*gr-milestone:job*/ SELECT m.milestone_id,m.grant_id,g.name AS grant_name,g.stage AS grant_stage,g.funder_party_id,m.name,m.kind,
+      m.due_date::text AS due_date,m.reminder_days_before,m.status,m.owner_identity_id,m.admin_only,m.version
+     FROM grant_milestones m JOIN grant_applications g ON g.tenant_id=$1 AND g.grant_id=m.grant_id
+     WHERE m.tenant_id=$1 AND m.milestone_id=$2${session?' FOR SHARE OF m':''}`,[tenant,id]);
    if(!row)return null;
-   const {rows:[member]}=await session.query('/*membership:role*/ SELECT wimblo_platform.membership_role(requested.tenant_id,$2::uuid) AS role FROM (SELECT $1::uuid AS tenant_id) AS requested',[tenant,row.owner_identity_id]);
-   return {milestoneId:row.milestone_id,grantId:row.grant_id,grantName:row.grant_name,funderPartyId:row.funder_party_id,name:row.name,kind:row.kind,dueDate:row.due_date,status:row.status,
-    ownerIdentityId:row.owner_identity_id,ownerRole:member?.role??null,adminOnly:row.admin_only===true,version:Number(row.version)};
-  });
+   if(!session){
+    const {rows:[member]}=await db.query('/*membership:role*/ SELECT wimblo_platform.membership_role(requested.tenant_id,$2::uuid) AS role FROM (SELECT $1::uuid AS tenant_id) AS requested',[tenant,row.owner_identity_id]);
+    ownerRole=member?.role??null;
+   }
+   return {milestoneId:row.milestone_id,grantId:row.grant_id,grantName:row.grant_name,grantStage:row.grant_stage,funderPartyId:row.funder_party_id,
+    name:row.name,kind:row.kind,dueDate:row.due_date,reminderDaysBefore:row.reminder_days_before,status:row.status,
+    ownerIdentityId:row.owner_identity_id,ownerRole,adminOnly:row.admin_only===true,version:Number(row.version)};
+  }
+  return session?read(session):tenantPool.withTenantSession(tenant,read);
  }
 
  // ---- documents ---------------------------------------------------------------------------------
@@ -425,6 +455,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
  async function createDocument(input){
   const {tenant,actor,role,includeAdmin}=actorOf(input),grantId=assertUuid(input.grantId,'Grant ID'),doc=rules.normalizeDocumentInput(input),documentId=assertUuid(input.documentId??randomUUID(),'Document ID');
   rules.assertCanRegisterDocument(doc,role);
+  if(doc.source==='object'&&doc.objectId.startsWith('grantfile_'))fail('Use the original evidence upload.');
   return tenantPool.withTransaction(tenant,async session=>{
    await requireActiveMembership(session,tenant,actor);
    await lockGrant(session,tenant,grantId,'share');
@@ -488,9 +519,10 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   const {tenant,actor}=actorOf(input),grantId=assertUuid(input.grantId,'Grant ID'),gift=input.gift;
   if(!gift||typeof gift!=='object')fail('A gift is required.');
   const giftId=assertUuid(gift.giftId,'Gift ID'),linkId=assertUuid(input.linkId??randomUUID(),'Link ID');
+  const expectedGrant=input.expectedGrantVersion===undefined?null:expectedVersion(input.expectedGrantVersion);
   return tenantPool.withTransaction(tenant,async session=>{
    await requireActiveMembership(session,tenant,actor);
-   const grant=await lockGrant(session,tenant,grantId,'update');
+   const grant=await lockGrant(session,tenant,grantId,'update',expectedGrant);
    const {linkedCents,activeLinks}=await linkTotals(session,tenant,grantId);
    rules.assertGiftLinkable({gift,grant,linkedCents,activeLinks,today:today()});
    const {rows:[row]}=await session.query(
@@ -530,6 +562,19 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   return rows.length>0;
  }
 
+ // A single statement observes award changes and active links together, without
+ // holding a transaction open during cross-module fundraising reads.
+ async function getReconciliationState(tenantId,grantIdValue){
+  const tenant=assertUuid(tenantId,'Tenant ID'),grantId=assertUuid(grantIdValue,'Grant ID');
+  return tenantPool.withTenantSession(tenant,async session=>{
+   const {rows:[row]}=await session.query(`/*gr-link:state*/ SELECT g.version,
+     ARRAY(SELECT l.link_id::text FROM grant_gift_links l
+       WHERE l.tenant_id=g.tenant_id AND l.grant_id=g.grant_id AND l.unlinked_at IS NULL) AS link_ids
+     FROM grant_applications g WHERE g.tenant_id=$1 AND g.grant_id=$2`,[tenant,grantId]);
+   return row?{version:Number(row.version),linkIds:row.link_ids}:null;
+  });
+ }
+
  async function listActiveGiftLinks(tenantId,grantIdValue){
   const tenant=assertUuid(tenantId,'Tenant ID'),grantId=assertUuid(grantIdValue,'Grant ID');
   return tenantPool.withTenantSession(tenant,async session=>{
@@ -539,5 +584,5 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
  }
 
  return Object.freeze({listGrants,getGrantDetail,createGrant,updateGrant,transitionStage,amendAward,createMilestone,updateMilestone,completeMilestone,reopenMilestone,listMilestones,getMilestone,getMilestoneForJob,
-  createDocument,archiveDocument,createGiftLink,unlinkGift,listActiveGiftLinks,giftHasActiveGrantLink});
+  createDocument,archiveDocument,createGiftLink,unlinkGift,listActiveGiftLinks,getReconciliationState,giftHasActiveGrantLink});
 }

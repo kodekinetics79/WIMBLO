@@ -1,0 +1,6 @@
+.gift-import .receipt-check{border-block:1px solid var(--line);margin-block:1rem}
+.gift-import .receipt-check>section{margin:0 0 1rem;max-width:48rem}
+.receipt-check .receipt-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.5rem}
+.receipt-check .receipt-totals span{background:var(--mineral);color:var(--ink);padding:.75rem;border-radius:.4rem;font-weight:600}
+.receipt-check .receipt-totals,.receipt-check ol{font-variant-numeric:tabular-nums}
+.receipt-check li>div{margin:.25rem 0}

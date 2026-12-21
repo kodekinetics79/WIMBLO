@@ -1,0 +1,23 @@
+.lead-desk{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(23rem,100%),1fr));gap:1rem;align-items:start;margin-top:1rem;min-width:0;overflow-wrap:anywhere}
+.lead-desk>div{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1rem;display:grid;gap:.75rem;min-width:0}
+.lead-desk h2{font-size:1.1rem}
+.lead-desk h3,.lead-desk p{margin:0;font-size:.92rem}
+.lead-desk label{display:grid;gap:.35rem;min-width:0;font-weight:600;font-size:.875rem}
+.lead-desk input,.lead-desk select{font:inherit;font-weight:400;color:var(--ink);background:var(--paper);border:1px solid #697e86;border-radius:6px;padding:.5rem;min-height:44px;width:100%;min-width:0}
+.lead-desk button{max-width:100%;min-height:44px;font-size:.9rem}
+.lead-desk button.lead-secondary{background:var(--paper);color:var(--river);border:1px solid var(--river)}
+.lead-desk button:disabled{background:var(--mineral);color:#526167;border:1px solid var(--line)}
+.lead-desk button:not(:disabled):hover{text-decoration:underline}
+.lead-desk :focus-visible{outline:3px solid var(--river);outline-offset:3px}
+.lead-desk [tabindex]{scroll-margin-top:6rem}
+.lead-fields,.lead-list form{display:grid;gap:.75rem;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr));min-width:0}
+.lead-list,.lead-results{display:grid;gap:.5rem;margin:0;padding:0;list-style:none;min-width:0}
+.lead-list li{display:grid;gap:.45rem;padding:.85rem 0;border-top:1px solid var(--line);min-width:0}
+.lead-results button{text-align:left;width:100%}
+.lead-actions,.lead-choice{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.lead-desk .prod-inline-error,.lead-desk .prod-notice{margin:0;display:grid;gap:.5rem}
+.lead-desk .lead-review{display:grid;gap:.5rem;min-width:0}
+.lead-review label{grid-template-columns:auto 1fr;align-items:center;min-height:44px}
+.lead-review input[type="checkbox"]{width:1.25rem;min-height:1.25rem;padding:0}
+.lead-list .lead-status-change{align-items:end;margin:.25rem 0}
+.lead-status-change button[type="button"]{grid-column:1/-1}

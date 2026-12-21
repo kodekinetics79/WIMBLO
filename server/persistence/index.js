@@ -26,7 +26,7 @@ export {createPostgresPool,poolFromEnv,controlPoolFromEnv,classifyError} from '.
 export {
  applicationRoleGrants,controlPlaneRoleGrants,
  assertRowLevelSecurityEffective,assertControlPlaneRole,assertSecurityDefinerOwnersBypassRls,
- TENANT_TABLES,TENANT_FOUNDATION_TABLES,CONTROL_PLANE_TABLES
+ TENANT_TABLES,TENANT_FOUNDATION_TABLES,CONTROL_PLANE_TABLES,TENANT_RUNTIME_FUNCTIONS
 } from './roles.js';
 export {createSqliteRepository,WORKSPACE_TABLES} from './sqliteRepository.js';
 export {createPostgresRepository} from './postgresRepository.js';

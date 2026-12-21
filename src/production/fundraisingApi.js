@@ -54,6 +54,14 @@ export function createFundraisingApi(client){
     return all;
   }
   return Object.freeze({
+    readRecognition:(giftId,options)=>get('/gifts/'+encodeURIComponent(giftId)+'/recognition',null,options),
+    writeRecognition:(giftId,body,options)=>send('POST','/gifts/'+encodeURIComponent(giftId)+'/recognition',body,options),
+    listRecognition:(values,options)=>get('/recognition',values,options),
+    listGiftImports:(values,options)=>get('/gift-imports',values,options),
+    getGiftImport:(batchId,options)=>get('/gift-imports/'+encodeURIComponent(batchId),null,options),
+    checkGiftReceipts:(body,options)=>send('POST','/gift-imports/receipt-check',body,options),
+    previewGiftImport:(body,options)=>send('POST','/gift-imports/preview',body,options),
+    commitGiftImport:(body,options)=>send('POST','/gift-imports/commit',body,options),
     getSettings:async options=>(await get('/settings',null,options)).settings,
     saveSettings:async(body,options)=>(await send('PUT','/settings',body,options)).settings,
 

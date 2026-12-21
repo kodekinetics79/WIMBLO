@@ -1,0 +1,44 @@
+.workspace-connection {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:1rem;
+  max-width:56rem;
+  min-width:0;
+  border-top:1px solid var(--line);
+  margin-block:1.75rem;
+  padding-top:1.75rem;
+  overflow-wrap:anywhere;
+}
+.workspace-connection :is(h2,h3,h4,p,dl,dd,ul) {margin:0}
+.workspace-connection :is(p,li) {line-height:1.5}
+.workspace-connection :is(.connection-panel,.connection-review) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:1rem;
+  padding:clamp(1rem,2vw,1.6rem);
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--paper);
+}
+.workspace-connection .connection-review {border-left:4px solid var(--river)}
+.workspace-connection .connection-actions,.workspace-connection li {display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+.workspace-connection h2 {margin-right:auto}
+.workspace-connection ul {list-style:none;padding:0}
+.workspace-connection li {justify-content:space-between;border-top:1px solid var(--line);padding-block:.85rem}
+.workspace-connection li>div {min-width:0;flex:1 1 20rem}
+.workspace-connection dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6rem 1rem}
+.workspace-connection dd {font-weight:600}
+.workspace-connection label {display:grid;gap:.4rem;font-weight:600;min-width:0}
+.workspace-connection :is(button,input,[tabindex]) {scroll-margin-block:12rem 1.5rem}
+.workspace-connection :is(button,input) {font:inherit;min-width:0;max-width:100%;min-height:44px;background:var(--paper);color:var(--river);border:1px solid var(--river);border-radius:7px;padding:.65rem .85rem}
+.workspace-connection input {width:100%;color:var(--ink);font-family:monospace;font-weight:400}
+.workspace-connection button {font-weight:600;justify-self:start}
+.workspace-connection .connection-review button:last-child {color:var(--paper);background:var(--river)}
+.workspace-connection button:enabled:hover {color:var(--paper);background:var(--ink)}
+.workspace-connection button:disabled {color:var(--ink);border-color:var(--line);background:var(--mineral);cursor:not-allowed}
+.workspace-connection :focus-visible {outline:3px solid var(--river);outline-offset:3px}
+@media(max-width:700px){
+  .workspace-connection dl {grid-template-columns:minmax(0,1fr)}
+  .workspace-connection button {flex:1 1 auto}
+  .workspace-connection :is(button,input,[tabindex]) {scroll-margin-block-start:1rem}
+}
