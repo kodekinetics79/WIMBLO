@@ -298,3 +298,10 @@ a {color:var(--accent);text-underline-offset:3px}
 .relationship-links button,.relationship-saved-work[aria-label="Private documents"] button{white-space:normal;max-width:100%}
 .relationship-saved-work[aria-label="Private documents"]{border-top:1px solid var(--line);padding-top:1.25rem}
 .relationship-saved-work[aria-label="Private documents"] fieldset{border:1px solid var(--line);border-radius:8px;padding:1rem}
+
+/* Production fundraising navigation: all sections remain visible without sideways scrolling. */
+@media (max-width:700px){
+  .fr-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;max-width:100%;overflow:visible;border:1px solid var(--line);border-radius:6px;padding:4px;gap:4px}
+  .fr-workspace .fr-tabs button{min-height:44px;border:1px solid transparent;border-radius:4px;padding:0 8px;white-space:normal;text-align:left}
+  .fr-workspace .fr-tabs button.is-active{background:var(--selected-context);border-color:var(--control-border);color:var(--ink)}
+}
