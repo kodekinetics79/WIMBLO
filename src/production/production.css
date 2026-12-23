@@ -490,3 +490,20 @@
 .constituent-mapping-facts dd{font-size:.95rem}
 .constituent-import-preview>label:not(.constituent-import-confirm){display:grid;gap:.35rem;font-weight:600;font-size:.88rem}
 @media (max-width:700px){.constituent-mapping-facts{grid-template-columns:1fr}}
+
+/* Keep the complete CRM workspace responsive while retaining visible fundraising navigation. */
+@media (max-width:900px){
+ .report-layout{grid-template-columns:minmax(0,1fr)}
+ .report-builder,.report-layout>form:not(.report-builder),.report-layout>.import-card{grid-column:1;grid-row:auto}
+}
+@media (max-width:700px){
+ .fr-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;max-width:100%;overflow:visible;border:1px solid var(--line);border-radius:6px;padding:4px;gap:4px}
+ .fr-workspace .fr-tabs button{min-width:0;min-height:44px;border:1px solid transparent;border-radius:4px;padding:0 8px;white-space:normal;text-align:left;overflow-wrap:anywhere}
+ .fr-workspace .fr-tabs button.is-active{background:var(--selected-context,#ffeadb);border-color:var(--river);color:var(--ink)}
+ .fr-filters,.fr-grid,.fr-facts{grid-template-columns:minmax(0,1fr)}
+ .pipeline-grid{display:grid;grid-template-columns:minmax(0,1fr);overflow:visible;scroll-snap-type:none;padding:0}
+ .pipeline-stage{min-width:0}
+}
+@media (forced-colors:active){
+ .fr-workspace .fr-tabs button.is-active{border-color:Highlight;outline:2px solid Highlight}
+}
