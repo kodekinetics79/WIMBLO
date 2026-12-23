@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "milestones": [
+    {
+      "id": "W00-foundation",
+      "title": "Secure SaaS foundation, canonical CRM and fundraising ledger",
+      "dependsOn": [],
+      "state": "local-verified",
+      "evidence": {
+        "plan": "docs/superpowers/plans/2026-12-17-wimblo-completion.md",
+        "local": "docs/engineering/w00-local-verification-2026-12-23.md"
+      },
+      "acceptance": [
+        "Verify tenant and module boundaries, exact gifts and receipts, immutable audit and data recovery.",
+        "Confirm candidate CI and integration, then authorized staging/browser, provider-backed recovery and acceptance; local evidence is not live readiness."
+      ]
+    },
+    {
+      "id": "W01-donor-import",
+      "title": "Constituent, organization, relationship and contact import",
+      "dependsOn": [
+        "W00-foundation"
+      ],
+      "state": "planned",
+      "evidence": {
+        "plan": "docs/superpowers/plans/2026-12-17-w01-constituent-import.md"
+      },
+      "acceptance": [
+        "Preview, map, normalize and validate source records before authorized apply.",
+        "Resolve duplicates, tenant scope, references and history; reconcile counts and prove safe replay, failure and controlled reversal."
+      ]
+    },
+    {
+      "id": "W02-gift-import",
+      "title": "Gift and pledge history import and reconciliation",
+      "dependsOn": [
+        "W01-donor-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Map donors, campaigns and designations with exact minor-unit, currency and allocation checks.",
+        "Preview and reconcile count and financial totals; refuse duplicate, invalid or ambiguous records and preserve correction history."
+      ]
+    },
+    {
+      "id": "W03-receipts-reports",
+      "title": "Extended receipts, annual giving statements and financial exports",
+      "dependsOn": [
+        "W02-gift-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Reconcile statement/export totals to authoritative posted gifts and valid receipt history.",
+        "Use approved policy, jurisdiction and consent where applicable; never infer deductibility; prove exact PDF/export access and repeatability."
+      ]
+    },
+    {
+      "id": "W04-consent",
+      "title": "Contact preferences, consent, suppression and privacy requests",
+      "dependsOn": [
+        "W01-donor-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Preserve purpose-specific consent and source/provenance; enforce effective preference and suppression at execution.",
+        "Verify role access, privacy request review, retention and audit, including opt-out and conflicting imported data."
+      ]
+    },
+    {
+      "id": "W05-payments",
+      "title": "Hosted online giving, payment events and reconciliation",
+      "dependsOn": [
+        "W02-gift-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Use hosted card entry; verify signed events, retries, duplicate/order conflicts, refunds and settlement reconciliation.",
+        "Prove sandbox checkout, failure and ambiguous-outcome handling; live provider activation is a separate approved gate."
+      ]
+    },
+    {
+      "id": "W06-recurring",
+      "title": "Recurring gifts and recurring payment lifecycle",
+      "dependsOn": [
+        "W05-payments"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove schedule creation, modification, cancellation, retries, payment failure, replay and reconciled postings.",
+        "Never recognize scheduled or attempted donations as settled funds."
+      ]
+    },
+    {
+      "id": "W07-donor-portal",
+      "title": "Secure donor self-service portal",
+      "dependsOn": [
+        "W03-receipts-reports",
+        "W04-consent",
+        "W06-recurring"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove donor identity-to-party ownership and no cross-donor access; review gifts, receipts, preferences and recurring cancellation.",
+        "Test authenticated and anonymous journeys, mobile/accessibility and permission failures."
+      ]
+    },
+    {
+      "id": "W08-grants-programs",
+      "title": "Grants, programs, awards, budgets and impact outcomes",
+      "dependsOn": [
+        "W01-donor-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove funder/application/award lifecycle, restricted financial references, obligations, deadlines and audit.",
+        "Validate outcome definitions, authorized evidence and grant reporting without conflating pledges, awards or cash."
+      ]
+    },
+    {
+      "id": "W09-membership",
+      "title": "Membership plans, terms, renewals and history",
+      "dependsOn": [
+        "W01-donor-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove eligibility, membership states, dated terms, renewals, role permissions and history.",
+        "Keep membership fees distinct from donations; if online billing is used, require W05 payment contracts."
+      ]
+    },
+    {
+      "id": "W10-volunteers",
+      "title": "Volunteer opportunities, shifts, reservations and time records",
+      "dependsOn": [
+        "W01-donor-import",
+        "W04-consent"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove role/eligibility constraints, capacity concurrency, cancellation, check-in, time approval and history.",
+        "Protect volunteer records and contact preferences; verify accessible role-specific journeys."
+      ]
+    },
+    {
+      "id": "W11-events",
+      "title": "Events, registration, capacity, check-in and sponsorship",
+      "dependsOn": [
+        "W01-donor-import",
+        "W04-consent",
+        "W05-payments"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove capacity, registration lifecycle, waitlist/cancellation, check-in and reporting; distinguish fees, sponsorship and gifts.",
+        "Use existing party and payment contracts; integrate volunteer shifts only after the volunteer module is verified."
+      ]
+    },
+    {
+      "id": "W12-communications",
+      "title": "Consent-aware communications, audiences and provider connectors",
+      "dependsOn": [
+        "W04-consent"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove segmentation, suppression, preview, approval, bounded delivery, retries and opt-out propagation.",
+        "Use durable jobs and sandbox providers; verify execution-time consent and provider reconciliation before activation."
+      ]
+    },
+    {
+      "id": "W13-operations",
+      "title": "Service cases, queues, tasks and configurable engagement workflows",
+      "dependsOn": [
+        "W01-donor-import"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove role-based cases, assignments, deadlines, state transitions, private notes and audit.",
+        "Reuse core records and module lifecycle; avoid nonprofit-specific requirements in the universal core."
+      ]
+    },
+    {
+      "id": "W14-cross-module",
+      "title": "Cross-module reporting, localization and configurable policies",
+      "dependsOn": [
+        "W03-receipts-reports",
+        "W07-donor-portal",
+        "W08-grants-programs",
+        "W09-membership",
+        "W10-volunteers",
+        "W11-events",
+        "W12-communications",
+        "W13-operations"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Prove reconciled cross-module analytics, pack entitlements, exports and tenant-specific labels.",
+        "Introduce additional currencies, jurisdictions or advanced automation only with approved requirements and exact accounting/policy tests."
+      ]
+    },
+    {
+      "id": "W15-release",
+      "title": "Integrated nonprofit suite readiness and operated recovery",
+      "dependsOn": [
+        "W14-cross-module"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Exercise end-to-end staging scenarios, security, accessibility, isolation, migration/recovery, monitoring and module dependency lifecycle.",
+        "Validate advertised scope, acceptance, operational approvals, controlled release and production observation; do not claim external certifications."
+      ]
+    }
+  ]
+}

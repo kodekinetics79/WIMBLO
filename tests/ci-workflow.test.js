@@ -12,6 +12,7 @@ const runsScript=name=>indexOfStep(name==='test'?'npm test':`npm run ${name}`)>=
 // Every gate-like npm script must be run by CI, or be exempted here with the reason. A new verify:/check:/test: script that
 // is neither wired nor exempted fails this test, so a gate cannot be added to package.json and then quietly never run.
 const EXEMPT={
+ 'check:delivery-order':'operator-run local admission gate with exact candidate and evidence reconciliation; structural rules are exercised by the full test suite without hosted activity',
  'test:production-foundation':'composite of steps CI runs individually (production tests, verify:postgres-foundation, test:discipline)',
  'check:production-foundation':'readiness report against a configured production runtime and operator evidence; not a build gate',
  'certify:production-foundation:local':'operator-run composite of the steps CI runs individually',

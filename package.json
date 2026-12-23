@@ -29,6 +29,7 @@
     "certify:production-foundation:local": "npm run test:production-foundation && npm run build && npm audit --audit-level=high",
     "certify:crm:local": "node scripts/crm-production-certify.mjs",
     "test:e2e": "node tests/e2e/product.spec.mjs",
+    "check:delivery-order": "node scripts/check-delivery-order.mjs",
     "check:capability-admission": "node --test tests/production-capability-admission.test.js tests/production-capability-mounts.test.js"
   },
   "engines": {

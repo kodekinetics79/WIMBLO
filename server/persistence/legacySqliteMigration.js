@@ -8,8 +8,9 @@
 // -------------
 //   1. Stop writers. This copy is a point-in-time snapshot; it does not follow
 //      changes made while it runs, and it says so rather than pretending to.
-//   2. Migrate the target database explicitly (applyMigrations). This function
-//      refuses an unmigrated target; it never migrates one as a side effect.
+//   2. Migrate the target database explicitly (applyMigrations) and provision
+//      the tenant through the authorized control plane. The copy refuses an
+//      unmigrated database or an unprovisioned tenant; it never creates either.
 //   3. Call migrateSqliteWorkspaceToPostgres() with the workspace path, a pool
 //      and the tenant UUID. The source is opened READ-ONLY, so a failure cannot
 //      damage the workspace the application is still serving.
@@ -74,7 +75,7 @@ function compareDigests(source,target){
  * @param {object} options.pool                           a createPostgresPool() instance for the target
  * @param {string} options.tenantId                       tenant UUID for the copied workspace
  * @param {string[]} [options.acknowledgeUnconvertedTables] tables the caller accepts leaving behind
- * @param {object} [options.tenant]                       tenant name/residency for registration
+ * @param {object} [options.tenant]                       source workspace metadata only
  */
 export async function migrateSqliteWorkspaceToPostgres({sqlitePath,pool,tenantId,acknowledgeUnconvertedTables=[],tenant={},dryRun=false}={}){
  const tenant_id=assertTenantId(tenantId);
@@ -91,8 +92,12 @@ export async function migrateSqliteWorkspaceToPostgres({sqlitePath,pool,tenantId
  try{
   const sourceDigest=source.snapshotDigest();
   if(dryRun)return {dryRun:true,tenantId:tenant_id,inventory,sourceDigest,verified:false,notice:'Dry run: nothing was written to PostgreSQL.'};
-  // createPostgresRepository refuses an unmigrated or mismatched database.
-  target=await createPostgresRepository({pool,tenantId:tenant_id,tenant});
+  // Validate the migrated schema and runtime role without registering a tenant.
+  // The target registration belongs to the control plane, not the legacy source.
+  target=await createPostgresRepository({pool,tenantId:tenant_id,ensureTenant:false});
+  const existing=await pool.withTenantSession(tenant_id,session=>session.query(
+   'SELECT 1 FROM tenants WHERE tenant_id=$1',[tenant_id]));
+  if(!existing.rowCount)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The target tenant has not been provisioned.');
   const dump=source.exportTenant();
   // One transaction for the whole workspace: a failure part-way leaves the
   // target tenant exactly as empty as it started.
