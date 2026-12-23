@@ -158,14 +158,32 @@ export function GuidedTips({route,dismiss}){
  </section>;
 }
 
-function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
+export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
  const [type,setType]=useState('all');
  const rows=parties.filter(item=>type==='all'||item.partyType===type).slice(0,5);
+ const ready=status==='ready';
+ // These counts describe exactly the loaded, access-scoped rows behind this preview.
+ // Paging and retained selections can change that set; never imply tenant-wide totals.
+ const counts=ready?parties.reduce((result,item)=>{
+  result.all++;
+  if(item.partyType==='person'||item.partyType==='organization')result[item.partyType]++;
+  return result;
+ },{all:0,person:0,organization:0}):null;
  return <section className="brief-directory" aria-label="Directory preview">
   <h2>Directory preview</h2>
+  <div className="brief-mix-heading">
+   <h3>Loaded relationship mix</h3>
+   <p id="directory-preview-scope">Loaded records only, not directory totals. Select a count to filter preview rows.</p>
+  </div>
+  {ready&&counts.all>0&&counts.person+counts.organization===counts.all?<div className="brief-mix-bar" aria-hidden="true">
+   <span className="brief-mix-person" style={{flexGrow:counts.person}}/><span className="brief-mix-organization" style={{flexGrow:counts.organization}}/>
+  </div>:null}
   <div role="group" aria-label="Filter preview">
    {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
-    <button key={key} aria-pressed={type===key} onClick={()=>setType(key)}>{label}</button>)}
+    <button key={key} aria-label={label} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
+     <span className="brief-mix-label">{key!=='all'?<span aria-hidden="true" className={`brief-mix-key brief-mix-${key}`}/>:null}{label}</span>
+     {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
+    </button>)}
   </div>
   {status==='error'?<div className="brief-empty"><p>Couldn’t load the directory.</p><button onClick={onRetry}>Try again</button></div>
    :status!=='ready'?<p role="status">Loading relationships…</p>

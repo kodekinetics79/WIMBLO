@@ -272,6 +272,38 @@ test('the guide only suggests permitted work and the preview describes the loade
  assert.doesNotMatch(viewer,/Review a payment intent|Add relationship|Import CSV/);
 });
 
+test('directory dashboard counts all loaded records, not just preview rows or total tenant records',()=>{
+ const loaded=Array.from({length:100},(_,index)=>({partyId:'local-'+index,displayName:'Record '+index,partyType:index<64?'person':'organization',status:'active'}));
+ const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership},memberships:[membership],modules:[modules[0]],initialRoute:'home',initialParties:loaded}));
+ assert.match(html,/Loaded relationship mix/);
+ assert.match(html,/Loaded records only, not directory totals/);
+ for(const [key,count] of Object.entries({all:100,person:64,organization:36})){
+  assert.match(html,new RegExp('id="directory-preview-'+key+'-count"[^>]*>'+count+'<'));
+  assert.match(html,new RegExp('aria-describedby="directory-preview-'+key+'-count directory-preview-scope"'));
+ }
+ assert.match(html,/class="brief-mix-bar" aria-hidden="true"/);
+ assert.match(html,/Preview limited to loaded records/);
+ assert.doesNotMatch(html,/Record 99</);
+});
+
+test('directory dashboard hides counts and chart until the directory is ready',()=>{
+ const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership},memberships:[membership],modules:[modules[0]],initialRoute:'home'}));
+ assert.match(html,/Loading relationships/);
+ assert.doesNotMatch(html,/id="directory-preview-(?:all|person|organization)-count"|class="brief-mix-bar"/);
+});
+
+test('directory dashboard never presents stale counts after a failure and handles an empty loaded view',()=>{
+ const DirectoryPreview=workspaceModule.DirectoryPreview;
+ const party={partyId:'previous',displayName:'Previous record',partyType:'person',status:'active'};
+ const failed=renderToStaticMarkup(React.createElement(DirectoryPreview,{parties:[party],status:'error',more:true}));
+ assert.match(failed,/Couldn’t load the directory/);
+ assert.doesNotMatch(failed,/Previous record|id="directory-preview-(?:all|person|organization)-count"|class="brief-mix-bar"/);
+ const empty=renderToStaticMarkup(React.createElement(DirectoryPreview,{parties:[],status:'ready',more:false}));
+ assert.match(empty,/No relationships yet/);
+ assert.match(empty,/id="directory-preview-all-count"[^>]*>0</);
+ assert.doesNotMatch(empty,/class="brief-mix-bar"/);
+});
+
 test('the operating brief only offers the pipeline when Sales can be read',()=>{
  const home=sales=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
   client:{},session:{identity,membership},memberships:[membership],initialRoute:'home',initialParties:[],

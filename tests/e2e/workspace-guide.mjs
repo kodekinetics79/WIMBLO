@@ -54,6 +54,8 @@ export async function runWorkspaceGuide(options){
   const chooser=guide.getByLabel('Choose a task');
   const preview=page.getByRole('region',{name:'Directory preview'});
   await preview.getByText('No relationships yet',{exact:true}).waitFor();
+  assert.equal(await preview.locator('#directory-preview-all-count').textContent(),'0');
+  assert.equal(await preview.locator('.brief-mix-bar').count(),0);
   await checkPanel(page,brief,{alignStart:true});
   const minTarget=mobile?44:24;
   for(const filter of await preview.locator('button[aria-pressed]').all()){
@@ -114,6 +116,9 @@ export async function runWorkspaceGuide(options){
   await createParty(page,'person','Riley Morgan');
   await navigate(page,mobile,'Operating brief');
   await preview.getByText('Riley Morgan',{exact:true}).waitFor();
+  for(const [key,count] of Object.entries({all:'1',person:'1',organization:'0'}))assert.equal(await preview.locator('#directory-preview-'+key+'-count').textContent(),count);
+  assert.equal(await preview.locator('.brief-mix-bar').count(),1);
+  assert.match(await preview.locator('#directory-preview-scope').textContent(),/Loaded records only, not directory totals/);
   const search=page.getByPlaceholder('Search people and organizations');
   const matches=page.locator('.prod-search-results');
   for(const key of ['Escape','Tab']){
@@ -130,6 +135,9 @@ export async function runWorkspaceGuide(options){
   await button(preview,'Organizations').press('Enter');
   await preview.getByText('No matches in this preview',{exact:true}).waitFor();
   await button(preview,'People').press('Enter');
+  assert.equal(await button(preview,'People').getAttribute('aria-pressed'),'true');
+  assert.equal(await preview.locator('#directory-preview-person-count').textContent(),'1');
+  await preview.getByText('Riley Morgan',{exact:true}).waitFor();
   await chooser.selectOption('reports');
   assert.equal(await guide.locator('li').first().evaluate(el=>getComputedStyle(el).animationName),'none');
   await checkPanel(page,brief,{alignStart:true});
@@ -143,6 +151,11 @@ export async function runWorkspaceGuide(options){
   await page.locator('.party-list button.active').filter({hasText:'Riley Morgan'}).waitFor();
   await checkLateDirectory(page,mobile);
   await navigate(page,mobile,'Operating brief');
+  await page.waitForFunction(()=>document.querySelector('#directory-preview-all-count')?.textContent==='3');
+  assert.equal(await preview.locator('#directory-preview-person-count').textContent(),'1');
+  assert.equal(await preview.locator('#directory-preview-organization-count').textContent(),'2');
+  await checkPanel(page,brief,{alignStart:true});
+  await options.captureDashboard?.(page,mobile?'mobile':'desktop');
   await button(brief,'Import CSV').press('Enter');
   await page.getByRole('heading',{name:/Import|CSV/i}).first().waitFor();
   return {guidedNavigation:true,selectionRetained:true,roleBound:true,guide:true,filters:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
