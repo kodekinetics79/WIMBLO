@@ -87,6 +87,14 @@ async function exercise(page,viewer,account,mobile){
  await panel.getByRole('heading',{name:'Reversal confirmed'}).waitFor();
  await page.reload();
  await page.getByRole('heading',{name:'People & organizations',exact:true}).waitFor();
+ const directory=page.locator('.party-list');
+ await directory.getByRole('button',{name:/^Willow House organization · Import reversed$/}).waitFor();
+ await directory.getByRole('button',{name:/^Oak Hill organization$/}).waitFor();
+ const globalSearch=page.getByRole('textbox',{name:'Search people and organizations'});
+ await globalSearch.fill('Willow House');
+ await page.locator('.prod-search-results').getByRole('button',{name:/^Willow House organization · Import reversed$/}).waitFor();
+ await globalSearch.press('Escape');
+ await noOverflow(page);
  await open();
  const listing=responseFor(page,base+'/history','GET');
  await button(panel,'Browse imports').press('Enter');

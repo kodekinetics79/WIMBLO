@@ -21,9 +21,10 @@
       "dependsOn": [
         "W00-foundation"
       ],
-      "state": "planned",
+      "state": "local-verified",
       "evidence": {
-        "plan": "docs/superpowers/plans/2026-12-17-w01-constituent-import.md"
+        "plan": "docs/superpowers/plans/2026-12-17-w01-constituent-import.md",
+        "local": "docs/engineering/w01-local-verification-2026-12-23.md"
       },
       "acceptance": [
         "Preview, map, normalize and validate source records before authorized apply.",

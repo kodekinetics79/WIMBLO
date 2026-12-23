@@ -8,7 +8,7 @@ import * as taskDates from '../src/production/taskDateTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0));
-function harness(path){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
+function harness(path){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
 const html=tree=>renderToStaticMarkup(tree);
 const party={partyId:'20000000-0000-4000-8000-000000000001',partyType:'person',displayName:'Avery & Co',status:'active',version:3,firstName:'Avery',lastName:'Chen'};
@@ -136,4 +136,41 @@ test('party save retry clears the prior failure on confirmed success',async()=>{
  assert.match(html(h.render(props)),/Temporary write failure/);
  tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship').props.onSubmit({preventDefault(){}});
  const markup=html(h.render(props));assert.match(markup,/Relationship updated/);assert.doesNotMatch(markup,/Temporary write failure/);
+});
+
+const importReversedParty={...party,partyId:'20000000-0000-4000-8000-000000000002',displayName:'Historical person',status:'inactive',importRetiredAt:'2026-12-17T01:02:03Z'};
+const inactiveParty={...party,partyId:'20000000-0000-4000-8000-000000000003',displayName:'Inactive person',status:'inactive'};
+const directoryProps={session:{identity:{identityId:signedInId,displayName:'Avery Staff'},membership:{role:'staff',membershipId:'workspace'}},modules:[{code:'core',state:'enabled',capabilities:{read:true,write:true}}],initialParties:[importReversedParty,inactiveParty,party]};
+function assertImportReversedLabels(markup){
+ assert.match(markup,/Historical person<\/strong><small>person · Import reversed<\/small>/);
+ assert.match(markup,/Inactive person<\/strong><small>person<\/small>/);
+ assert.match(markup,/Avery &amp; Co<\/strong><small>person<\/small>/);
+}
+
+test('import-reversed records stand out in both the directory preview and People directory without relabeling ordinary inactive records',()=>{
+ for(const route of ['home','people']){
+  const h=harness('src/production/CrmWorkspace.jsx');
+  const tree=h.render({...directoryProps,client:{request:async()=>({})},initialRoute:route});
+  assertImportReversedLabels(html(tree));
+ }
+});
+
+test('global search labels import-reversed results without relabeling ordinary inactive results',async()=>{
+ const calls=[],h=harness('src/production/CrmWorkspace.jsx');
+ const props={...directoryProps,initialRoute:'home',client:{request:async(path)=>{
+  calls.push(path);return {parties:[importReversedParty,inactiveParty,party]};
+ }}};
+ const input=find(h.render(props),node=>node.props?.['aria-label']==='Search people and organizations');
+ input.props.onChange({target:{value:'person'}});
+ h.render(props);
+ const searchEffect=h.effects()[2];
+ const cleanup=searchEffect();
+ try{
+  await new Promise(resolve=>setTimeout(resolve,275));
+  await flush();
+  assert.deepEqual(calls,['/crm/parties?search=person&limit=8']);
+  const results=find(h.render(props),node=>node.props?.className==='prod-search-results');
+  assert.ok(results);
+  assertImportReversedLabels(html(results));
+ }finally{cleanup?.();}
 });
