@@ -130,6 +130,41 @@ const taskGuides={
  reports:['Find a report','Open reports','Choose a report','Check the filters','Review the results']
 };
 
+// Launch the same admitted routes as the sidebar, without inventing data or access.
+const workspaceActions={
+ sales:'Review opportunities and confirm stage changes.',
+ fundraising:'Review gifts and designations.',
+ grants:'Review applications and milestones.',
+ marketing:'Review email permissions.',
+ membership:'Review terms and renewals.',
+ events:'Review registrations and attendance.',
+ volunteer:'Check shift coverage.',
+ service:'Review cases and deadlines.',
+ payments:'Review payment intent records.',
+ intelligence:'Review priorities and source details.',
+ reports:'Review records and reports.'
+};
+function WorkspaceLaunchpad({navigation,navigate}){
+ const links=navigation.filter(item=>Object.hasOwn(workspaceActions,item.key));
+ if(!links.length)return null;
+ return <section className="brief-launchpad" aria-label="Workspaces">
+  <h2>Workspaces</h2>
+  <div className="brief-workspace-links">
+   {links.map(item=><button type="button" className="brief-workspace-link" key={item.key}
+    aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
+    onClick={()=>navigate(item.key)}>
+    <span className="brief-workspace-icon"><WorkspaceIcon name={item.key} size={20}/></span>
+    <span className="brief-workspace-copy">
+     <strong>{item.key==='sales'?'Open pipeline':`Open ${item.label} workspace`}</strong>
+     <small aria-hidden="true">{item.key==='sales'?(item.readOnly?'Sales is read-only. Review opportunities by stage.':'Sales pipeline · Review stages and ownership.'):workspaceActions[item.key]}</small>
+     {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`} aria-hidden="true">Read-only</span>:null}
+    </span>
+    <WorkspaceIcon name="next" size={16}/>
+   </button>)}
+  </div>
+ </section>;
+}
+
 function TaskGuide({navigation,navigate}){
  const [choice,setChoice]=useState('people');
  const options=navigation.filter(item=>Object.hasOwn(taskGuides,item.key));
@@ -193,9 +228,9 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
   </div>:null}
   <div role="group" aria-label="Filter preview">
    {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
-    <button key={key} aria-label={label} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
+    <button key={key} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
      <span className="brief-mix-label">{key!=='all'?<span aria-hidden="true" className={`brief-mix-key brief-mix-${key}`}/>:null}{label}</span>
-     {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
+     {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count" aria-hidden="true">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
     </button>)}
   </div>
   {status==='error'?<div className="brief-empty"><p>Couldn’t load the directory.</p><button onClick={onRetry}>Try again</button></div>
@@ -351,8 +386,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  <WorkspaceIcon name="search" size={18}/>
  <input aria-label="Search people and organizations" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder="Search people and organizations"/>{searchState==='loading'?<small role="status">Searching…</small>:null}{query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">{searchState==='ready'&&!searchResults.length?<p>No matching people or organizations.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result)}</small></button>)}</div>:null}</div><label className="prod-org-switch"><WorkspaceIcon name="organization"/><span className="sr-only">Organization</span><select value={session.membership.membershipId} onChange={event=>onSwitchTenant?.(event.target.value)}>{memberships.map((item,index)=><option value={item.membershipId} key={item.membershipId}>{labels[index]}</option>)}</select></label>{synthetic?<div className="synthetic-banner"><strong>Synthetic evaluation</strong><button onClick={onReset}>Reset sample data</button></div>:null}</header><main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
  <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief">
- <header>
-  <div><h1>Today’s operating brief</h1>
+ <header className="brief-hero">
+  <div className="brief-hero-title"><h1>Today’s operating brief</h1>
    <p>{viewer?'Read-only access. Browse records and reports.':'Find a contact or choose a task.'}</p>
   </div>
   {navigation.some(item=>item.key==='people'&&item.writable)?<div className="brief-actions">
@@ -360,19 +395,12 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    <button className="brief-primary" onClick={()=>{navigate('people');setCreating(true);}}><WorkspaceIcon name="add"/>Add relationship</button>
   </div>:null}
  </header>
+ <WorkspaceLaunchpad navigation={navigation} navigate={navigate}/>
  <div className="brief-columns">
   <DirectoryPreview parties={parties} status={partyStatus} more={partyHasMore} onRetry={loadParties}
    open={party=>{selectParty(party);navigate('people');}} onBrowse={()=>navigate('people')}/>
   <TaskGuide navigation={navigation} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
  </div>
- {sales?<div className="brief-grid">
-  <article>
-   <WorkspaceIcon name="sales" size={21}/>
-   <div><h2>Sales pipeline</h2>
-    <p>{sales.readOnly?'Sales is read-only. Review opportunities by stage.':'Review opportunities and confirm stage changes.'}</p></div>
-   <button onClick={()=>navigate('sales')}>Open pipeline<WorkspaceIcon name="open"/></button>
-  </article>
- </div>:null}
 </section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
   {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}
   <button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button></div>:null}</header>

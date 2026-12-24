@@ -62,7 +62,9 @@ async function prepare(page,mobile){
  assert.deepEqual((await read(loading)).cases,[]);
  await enter(page,'New case');
  const form=dialog(page,'New case');
+ await form.waitFor();
  const title=form.getByLabel(/^Subject/);
+ await title.waitFor();
  await title.fill(subject);
  const picker=form.getByRole('combobox',{name:/^Queue/});
  await picker.locator('option[value="'+intake.queueId+'"]').waitFor({state:'attached'});
@@ -135,10 +137,10 @@ async function save(page,action,fixture,actor,prior=null){
   await enter(page,'Resume save');
  }
  const posting=responseFor(page,endpoint,'POST');
- const loading=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.startsWith(cases+'/'));
  await enter(form,first?'Retry save':submit);
  const response=await posting,result=await read(response);
  const {requestId}=result,caseId=prior?.case.caseId??result.caseId;
+ const loading=responseFor(page,path(caseId),'GET');
  const body=response.request().postDataJSON();
  assert.deepEqual(body,{requestId,...fields});
  assert.deepEqual(result,{requestId,caseId,version,action,replayed:Boolean(first)});

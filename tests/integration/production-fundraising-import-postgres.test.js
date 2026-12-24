@@ -351,3 +351,94 @@ test('Historical gift import reconciles one authorized CSV batch over HTTPS and 
   assert.deepEqual(await inspect(),persisted);
  });
 });
+
+test('Campaign attribution survives replay and correction while foreign campaigns are refused',async t=>{
+ const {origin,accounts,tenantPool}=await createProductionHarness(root,cleanup=>t.after(cleanup));
+ const {desktop:a,mobile:b}=accounts,{tenantId}=a;
+ const [owner,other]=await Promise.all([a.owner,b.owner].map(user=>login(t,origin,user)));
+ const modules=createModuleService({tenantPool});
+ for(const account of [a,b])await modules.enable({tenantId:account.tenantId,code:'fundraising',expectedVersion:0,actorIdentityId:account.owner.identityId,reason:'Archive campaign fixture'});
+ for(const actor of [owner,other])await actor(base+'/settings',{baseCurrency:'USD',fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,expectedVersion:0},200,'PUT');
+ const {party:{partyId}}=await owner('/api/crm/people',{firstName:'Archive',lastName:'Donor',displayName:'Archive Donor',status:'active'},201);
+ const {designation:{designationId}}=await owner(base+'/designations',{name:'Archive fund',accountCode:'4000'},201);
+ const rows=async(sql,...params)=>(await tenantPool.withTenantSession(tenantId,db=>db.query(sql,[tenantId,...params]))).rows;
+ const line=(ref,amount)=>[ref,partyId,'2025-07-05',amount,'USD','check',designationId,'','none'].join(',');
+ const history=base+'/gift-imports';
+ const inspect=()=>rows('SELECT gift_id FROM fundraising_gifts WHERE tenant_id=$1');
+  const {campaign:own}=await owner(base+'/campaigns',{name:'Archive appeal',campaignType:'annual'},201);
+  const {campaign:outside}=await other(base+'/campaigns',{name:'Other appeal',campaignType:'annual'},201);
+  const campaignBatch=id=>({source:[header+',campaign_id',line('ARCH-CAMPAIGN',125,{pledge:''})+','+id].join('\n'),expectedCount:1,expectedCents:125});
+  const persisted=await inspect();
+  await owner(preview,campaignBatch(outside.campaignId),409);
+  await owner(preview,campaignBatch(randomUUID()),409);
+  assert.deepEqual(await inspect(),persisted);
+  const input=campaignBatch(own.campaignId),review=await owner(preview,input);
+  assert.equal(review.rows[0].campaignId,own.campaignId);
+  assert.equal(review.rows[0].campaignName,'Archive appeal');
+  const command={...input,reviewToken:review.reviewToken};
+  const posted=await owner(commit,command,201);
+  assert.deepEqual(await owner(commit,command),{...posted,replayed:true});
+  const [giftId]=posted.giftIds;
+  assert.deepEqual(await rows('SELECT campaign_id FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2',giftId),[{campaign_id:own.campaignId}]);
+  const path=history+'/'+posted.batchId,before=await owner(path);
+  assert.deepEqual(before.original.rows,review.rows);
+  assert.equal(before.current.rows[0].changed,false);
+  assert.equal(before.current.rows[0].campaignId,own.campaignId);
+  const {campaign:replacement}=await owner(base+'/campaigns',{name:'Correct archive appeal',campaignType:'annual'},201);
+  await owner(base+'/gifts/'+giftId+'/corrections',{expectedVersion:1,campaignId:replacement.campaignId,reason:'Correct archive attribution'});
+  const after=await owner(path);
+  assert.deepEqual(after.original,before.original);
+  assert.equal(after.current.rows[0].campaignId,replacement.campaignId);
+  assert.equal(after.current.rows[0].changed,true);
+  assert.equal(after.current.postedCents,125);
+ });
+
+test('Split gifts reconcile exact allocation cents once and preserve correction history',async t=>{
+ const {origin,accounts,tenantPool}=await createProductionHarness(root,cleanup=>t.after(cleanup));
+ const {desktop:a,mobile:b}=accounts,{tenantId}=a;
+ const [owner,other]=await Promise.all([a.owner,b.owner].map(user=>login(t,origin,user)));
+ const modules=createModuleService({tenantPool});
+ for(const account of [a,b])await modules.enable({tenantId:account.tenantId,code:'fundraising',expectedVersion:0,actorIdentityId:account.owner.identityId,reason:'Split gift fixture'});
+ for(const actor of [owner,other])await actor(base+'/settings',{baseCurrency:'USD',fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,expectedVersion:0},200,'PUT');
+ const {party:{partyId}}=await owner('/api/crm/people',{firstName:'Split',lastName:'Donor',displayName:'Split Donor',status:'active'},201);
+ const fund=async(actor,name,accountCode)=>(await actor(base+'/designations',{name,accountCode},201)).designation.designationId;
+ const one=await fund(owner,'Archive education','4000'),two=await fund(owner,'Archive services','4001'),foreign=await fund(other,'Other tenant fund','4000');
+ const rows=async(sql,...params)=>(await tenantPool.withTenantSession(tenantId,db=>db.query(sql,[tenantId,...params]))).rows;
+ const counts=()=>rows('SELECT (SELECT count(*)::int FROM fundraising_gifts WHERE tenant_id=$1) gifts,(SELECT count(*)::int FROM fundraising_gift_allocations WHERE tenant_id=$1) allocations,(SELECT count(*)::int FROM fundraising_gift_imports WHERE tenant_id=$1) batches');
+ const make=(split,designation='',pledge='')=>({source:[header+',campaign_id,split_allocations',
+   ['ARCH-SPLIT',partyId,'2025-07-05',125,'USD','check',designation,pledge,'none','',split].join(',')].join('\n'),expectedCount:1,expectedCents:125});
+ const baseline=await counts();
+ for(const bad of [make(one+':100;'+one+':25'),make(one+':100;'+two+':24'),make(one+':100;'+two+':25',one),make(one+':100;'+two+':25','',randomUUID())])await owner(preview,bad,400);
+ await owner(preview,make(one+':100;'+foreign+':25'),409);
+ assert.deepEqual(await counts(),baseline);
+ const input=make(two+':25;'+one+':100'),report=await owner(preview,input),expected=[{designationId:one,name:'Archive education',amountCents:100},{designationId:two,name:'Archive services',amountCents:25}].sort((x,y)=>x.designationId.localeCompare(y.designationId));
+ assert.deepEqual(report.rows[0].allocations,expected);
+ assert.equal(Object.hasOwn(report.rows[0],'designationId'),false);
+ assert.deepEqual([...report.designations].sort((x,y)=>x.designationId.localeCompare(y.designationId)),expected);
+ const command={...input,reviewToken:report.reviewToken};
+ await owner(commit,{...make(two+':26;'+one+':99'),reviewToken:report.reviewToken},409);
+ assert.deepEqual(await counts(),baseline);
+ const posted=await owner(commit,command,201);
+ assert.deepEqual(await owner(commit,command),{...posted,replayed:true});
+ await owner(preview,make(two+':26;'+one+':99'),409);
+ assert.deepEqual(await counts(),[{gifts:1,allocations:2,batches:1}]);
+ const [giftId]=posted.giftIds;
+ const [audit]=await rows(`SELECT
+  (SELECT count(*)::int FROM fundraising_events WHERE tenant_id=$1 AND target_type='gift' AND target_id=$2 AND action='gift.imported') AS events,
+  (SELECT count(*)::int FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_id=$2::text AND action='financial.gift.imported') AS audits,
+  (SELECT count(*)::int FROM fundraising_receipts WHERE tenant_id=$1 AND gift_id=$2) AS receipts`,giftId);
+ assert.deepEqual(audit,{events:1,audits:1,receipts:0});
+ const actual=await rows('SELECT designation_id AS "designationId",amount_cents::int AS "amountCents" FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2 ORDER BY designation_id',giftId);
+ assert.deepEqual(actual,expected.map(({designationId,amountCents})=>({designationId,amountCents})));
+ const path=base+'/gift-imports/'+posted.batchId,before=await owner(path);
+ assert.deepEqual(before.original.rows,report.rows);
+ assert.deepEqual(before.current.rows[0].allocations,expected);
+ assert.equal(before.current.rows[0].changed,false);
+ assert.equal(before.current.postedCents,125);
+ await owner(base+'/gifts/'+giftId+'/corrections',{expectedVersion:1,reason:'Correct allocation breakdown',allocations:[{designationId:one,amountCents:90},{designationId:two,amountCents:35}]});
+ const after=await owner(path);
+ assert.deepEqual(after.original,before.original);
+ assert.equal(after.current.rows[0].changed,true);
+ assert.equal(after.current.postedCents,125);
+ assert.deepEqual(after.current.rows[0].allocations,expected.map(a=>({...a,amountCents:a.designationId===one?90:35})));
+});

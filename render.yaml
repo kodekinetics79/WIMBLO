@@ -29,6 +29,8 @@ envVarGroups:
         sync: false
       - key: BACKUP_ENCRYPTION_KEY
         sync: false
+      - key: DOCUMENT_ENCRYPTION_KEY
+        sync: false
       - key: SESSION_COOKIE_NAME
         value: wimblo_session
       - key: DB_POOL_MAX
@@ -38,23 +40,23 @@ envVarGroups:
       - key: JOB_LEASE_MS
         value: "30000"
       - key: DOCUMENT_STORAGE_PROVIDER
-        value: neon
+        value: s3
       - key: DOCUMENT_STORAGE_BUCKET
         sync: false
       - key: DOCUMENT_STORAGE_NAMESPACE
         value: wimblo-production
       - key: DOCUMENT_STORAGE_PRIVATE_CONFIRMED
         sync: false
+      - key: DATA_RESIDENCY_CONFIRMED
+        value: "true"
       - key: AWS_REGION
         value: us-east-1
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
-      - key: AWS_ENDPOINT_URL_S3
-        sync: false
       - key: BACKUP_STORAGE_PROVIDER
-        value: neon
+        value: s3
       - key: BACKUP_STORAGE_BUCKET
         sync: false
       - key: BACKUP_STORAGE_NAMESPACE
@@ -63,8 +65,6 @@ envVarGroups:
         sync: false
       - key: BACKUP_AWS_REGION
         value: us-east-1
-      - key: BACKUP_AWS_ENDPOINT_URL_S3
-        sync: false
 
 services:
   # Existing paid evaluator service. Applying this definition is the production

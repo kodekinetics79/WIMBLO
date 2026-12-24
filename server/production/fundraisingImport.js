@@ -12,6 +12,8 @@ const conflict=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
 const denied=()=>persistenceFail(PERSISTENCE_CODES.ISOLATION,'Gift imports require an active owner or administrator and writable Fundraising and Core.');
 const receiptHeader='external_ref,party_id,gift_date,amount_cents,currency,receipt_number,issue_date,receipt_status'.split(',');
 const giftHeader='external_ref,party_id,gift_date,amount_cents,currency,payment_method,designation_id,pledge_id,receipt_status'.split(',');
+const giftCampaignHeader=[...giftHeader,'campaign_id'];
+const giftSplitHeader=[...giftCampaignHeader,'split_allocations'];
 const preview=z.object({source:z.string().min(1).max(65536),expectedCount:z.number().int().min(1).max(100),
  expectedCents:z.number().int().min(1).max(100*1_000_000_000_000)}).strict();
 const commit=preview.extend({reviewToken:z.string().regex(/^[0-9a-f]{64}$/)}).strict();
@@ -37,6 +39,10 @@ function parseFile(input,today,header){
  if(/(^|\n)\n|\r(?!\n)/.test(source.replace(/^\uFEFF/,'').replaceAll('\r\n','\n')))fail('Remove empty rows or invalid line endings.');
  let matrix;
  try{({matrix}=readPeopleCsv(source));}catch{fail('Check the CSV encoding, quotes and field lengths.');}
+ if(header===giftHeader){
+  if(matrix[0].length===giftCampaignHeader.length)header=giftCampaignHeader;
+  else if(matrix[0].length===giftSplitHeader.length)header=giftSplitHeader;
+ }
  if(matrix[0].length!==header.length||header.some((key,i)=>matrix[0][i]!==key))fail('Use the exact gift template header and column order.');
  if(matrix.length!==expectedCount+1)fail('The CSV row count differs from the expected number of gifts.');
  const seen=new Set(),numbers=new Set();
@@ -71,12 +77,22 @@ function parseFile(input,today,header){
     numbers.add(receiptNumber);
     return {externalRef,partyId,giftDate,amountCents,currency,receiptNumber,issueDate,receiptStatus};
    }
-   const [paymentMethod,designationId,pledgeId,receipt]=fields.slice(5);
+   const [paymentMethod,designationId,pledgeId,receipt,campaignId='',split='']=fields.slice(5);
    if(receipt!=='none')fail('Only gifts with receipt_status set to none can be imported.');
    if(!['cash','check','credit_card','ach'].includes(paymentMethod))fail('Unsupported payment method.');
-   if([designationId,pledgeId].some(id=>id!==id.toLowerCase()))fail('Use lowercase record IDs.');
+   if([designationId,pledgeId,campaignId].some(id=>id!==id.toLowerCase()))fail('Use lowercase record IDs.');
+   let allocations=[{designationId,amountCents}];
+   if(split){
+    if(designationId||pledgeId)fail('Leave designation_id and pledge_id blank for split allocations.');
+    allocations=split.split(';').map(part=>{
+     const match=/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):([1-9]\d{0,12})$/.exec(part);
+     if(!match)fail('Use lowercase designation IDs and positive whole cents separated by a colon; separate allocations with semicolons.');
+     return {designationId:match[1],amountCents:Number(match[2])};
+    });
+    if(allocations.length<2)fail('Use at least two designations for split allocations.');
+   }
    return normalizeGiftInput({externalRef,partyId,giftDate,amountCents,currency,giftType:'cash',paymentMethod,
-    giftKind:pledgeId?'pledge_payment':'one_time',pledgeId:pledgeId||null,allocations:[{designationId,amountCents}]});
+    giftKind:pledgeId?'pledge_payment':'one_time',pledgeId:pledgeId||null,campaignId:campaignId||null,allocations});
   }catch(err){if(err.code===PERSISTENCE_CODES.INVALID)error(err.message);throw err;}
  });
  if(total!==expectedCents)fail('The CSV total differs from the expected cents.');

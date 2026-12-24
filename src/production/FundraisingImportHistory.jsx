@@ -13,6 +13,31 @@ const date=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinit
 const check=ok=>{if(!ok)throw new Error('Inconsistent gift history.');};
 const unique=values=>new Set(values).size===values.length;
 const add=(totals,key,value)=>totals.set(key,(totals.get(key)??0)+value);
+function accumulate(totals,d){
+ const previous=totals.get(d.designationId);
+ check(!previous||previous.name===d.name);
+ totals.set(d.designationId,{name:d.name,amountCents:(previous?.amountCents??0)+d.amountCents});
+}
+function checkedAllocations(rows,total,min=1){
+ check(Array.isArray(rows)&&rows.length>=min&&rows.length<=100);
+ const ids=rows.map(d=>d.designationId);
+ check(unique(ids)&&rows.every(d=>uuid(d.designationId)&&text(d.name)&&positive(d.amountCents)));
+ check(rows.reduce((sum,d)=>sum+d.amountCents,0)===total);
+ return rows;
+}
+function originalAllocations(row){
+ if(Object.hasOwn(row,'allocations')){
+  check(!Object.hasOwn(row,'designationId')&&!Object.hasOwn(row,'designationName')&&row.pledgeId===null);
+  const rows=checkedAllocations(row.allocations,row.amountCents,2);
+  check(rows.every((d,i)=>i===0||rows[i-1].designationId.localeCompare(d.designationId)<0));
+  return rows;
+ }
+ return checkedAllocations([{designationId:row.designationId,name:row.designationName,amountCents:row.amountCents}],row.amountCents);
+}
+function sameAllocations(a,b){
+ const amounts=new Map(a.map(d=>[d.designationId,d.amountCents]));
+ return a.length===b.length&&b.every(d=>amounts.get(d.designationId)===d.amountCents);
+}
 function batch(b,currency){
  check(uuid(b.batchId)&&typeof b.createdAt==='string'&&b.createdAt.endsWith('Z')&&Number.isFinite(Date.parse(b.createdAt)));
  check(b.currency===currency&&positive(b.count)&&b.count<=100&&positive(b.totalCents));
@@ -26,7 +51,8 @@ function verifyPage(data,currency,filter){
 function allocations(totals,rows){
  check(Array.isArray(rows)&&rows.length===totals.size);
  for(const fund of rows){
-  check(text(fund.name)&&positive(fund.amountCents)&&totals.get(fund.designationId)===fund.amountCents);
+  const expected=totals.get(fund.designationId);
+  check(expected&&text(fund.name)&&positive(fund.amountCents)&&expected.amountCents===fund.amountCents&&expected.name===fund.name);
   totals.delete(fund.designationId);
  }
 }
@@ -44,23 +70,21 @@ function verify(data,selected){
    check(uuid(row.partyId)&&text(row.donorName)&&positive(row.amountCents)&&date(row.giftDate)&&PAYMENT_METHODS.some(m=>m.value===row.paymentMethod));
    if(row.pledgeId!==null){check(uuid(row.pledgeId));linked.add(row.pledgeId);}
   }
-  check(text(a.externalRef)&&uuid(a.designationId)&&text(a.designationName));
-  total+=a.amountCents;add(before,a.designationId,a.amountCents);
+  check(text(a.externalRef));
+  const initial=originalAllocations(a);
+  check(Object.hasOwn(a,'campaignId')||Object.hasOwn(a,'campaignName')?uuid(a.campaignId)&&text(a.campaignName):true);
+  total+=a.amountCents;for(const d of initial)accumulate(before,d);
   if(a.pledgeId)add(payments,a.pledgeId,a.amountCents);
   check(uuid(b.giftId)&&b.giftId===original.giftIds[i]&&typeof b.changed==='boolean'&&(b.externalRef===null||text(b.externalRef)));
   check(GIFT_TYPES.some(t=>t.value===b.giftType)&&GIFT_KINDS.some(k=>k.value===b.giftKind));
   check(b.campaignId===null?b.campaignName===null:uuid(b.campaignId)&&text(b.campaignName));
   check(['posted','voided','refunded'].includes(b.status)&&Array.isArray(b.allocations)&&Array.isArray(b.receipts));
   if(b.status==='posted'){posted+=b.amountCents;postedCount++;}
-  let allocated=0;
-  for(const d of b.allocations){
-   check(uuid(d.designationId)&&text(d.name)&&positive(d.amountCents));allocated+=d.amountCents;
-   if(b.status==='posted')add(after,d.designationId,d.amountCents);
-  }
-  check(allocated===b.amountCents);
+  const actual=checkedAllocations(b.allocations,b.amountCents);
+  for(const d of actual)if(b.status==='posted')accumulate(after,d);
   if(!b.changed){
-   check(b.giftType==='cash'&&b.giftKind===(a.pledgeId?'pledge_payment':'one_time')&&b.campaignId===null);
-   check(b.status==='posted'&&b.allocations.length===1&&b.allocations[0].designationId===a.designationId);
+   check(b.giftType==='cash'&&b.giftKind===(a.pledgeId?'pledge_payment':'one_time')&&b.campaignId===(a.campaignId??null));
+   check(b.status==='posted'&&sameAllocations(initial,actual));
    for(const key of ['partyId','externalRef','amountCents','giftDate','paymentMethod','pledgeId'])check(a[key]===b[key]);
   }
   for(const receipt of b.receipts){
@@ -86,10 +110,11 @@ function Comparison({data}){
    <strong>{initial?'Original':'Current'} · {money(row.amountCents)}</strong>
    <p>{row.externalRef??'No reference'} · {row.giftDate} · {labelOf(PAYMENT_METHODS,row.paymentMethod)} · {initial?'posted':row.status}</p>
    <p>{labelOf(GIFT_TYPES,initial?'cash':row.giftType)} · {labelOf(GIFT_KINDS,initial?(row.pledgeId?'pledge_payment':'one_time'):row.giftKind)}</p>
-   {!initial&&row.campaignId?<p>Campaign {row.campaignName} · <code>{row.campaignId}</code></p>:<p>No campaign</p>}
+   {row.campaignId?<p>Campaign {row.campaignName} · <code>{row.campaignId}</code></p>:<p>No campaign</p>}
    <p>{row.donorName} · <code>{row.partyId}</code></p>
-   {initial?<p>{row.designationName} · <code>{row.designationId}</code></p>:row.allocations.map(d=>
-    <p key={d.designationId}>{d.name} · {money(d.amountCents)} · <code>{d.designationId}</code></p>)}
+   {initial&&!row.allocations?<p>{row.designationName} · <code>{row.designationId}</code></p>:
+    <ul className="history-allocation-list" aria-label={initial?'Original allocations':'Current allocations'}>{row.allocations.map(d=>
+     <li key={d.designationId}><div><strong>{d.name}</strong><code>{d.designationId}</code></div><span>{money(d.amountCents)}</span></li>)}</ul>}
    <p>{row.pledgeId?'Pledge '+row.pledgeId:'No pledge'}</p>
   </div>;
  }

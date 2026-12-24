@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import {join} from 'node:path';
 import {login,logout,openPeople,noOverflow,responseFor} from './core-journey.mjs';
 import {button,navigate,checkPanel,createParty,runWorkspace} from './core-workspace-browser.mjs';
 
 const root='/api/fundraising';
 const preview=root+'/gift-imports/preview',commit=root+'/gift-imports/commit';
 const tab=(page,name)=>page.getByRole('tab',{name,exact:true});
-async function exercise(page,viewer,account,mobile){
+async function exercise(page,viewer,account,mobile,evidenceDir){
+ const capture=async(subject,name)=>{if(evidenceDir)await subject.screenshot({path:join(evidenceDir,(mobile?'mobile':'desktop')+'-'+name+'.png'),animations:'disabled'});};
  async function send(path,trigger,status=200,method='POST'){
   const pending=responseFor(page,path,method);
   await trigger.click();
@@ -27,7 +29,18 @@ async function exercise(page,viewer,account,mobile){
  const {designation}=await send(root+'/designations',button(dialog,'Add designation'),201);
  assert.equal(designation.status,'active');
  await button(page,'Edit designation Education fund').waitFor();
+ await button(page,'Add designation').click();
+ await dialog.getByLabel(/Designation name/).fill('Community fund');
+ const {designation:community}=await send(root+'/designations',button(dialog,'Add designation'),201);
+ await button(page,'Edit designation Community fund').waitFor();
 
+ await tab(page,'Campaigns').click();
+ await button(page,'Add campaign').click();
+ const campaignDialog=page.getByRole('dialog',{name:'Add campaign'});
+ await campaignDialog.getByLabel(/Campaign name/).fill('Historical appeal');
+ await campaignDialog.getByLabel(/^Type/).selectOption('annual');
+ const {campaign}=await send(root+'/campaigns',button(campaignDialog,'Add campaign'),201);
+ const campaignId=campaign.campaignId;
  await tab(page,'Pledges').click();
  await button(page,'Record pledge').click();
  const form=page.getByRole('dialog',{name:'Record pledge'});
@@ -56,8 +69,15 @@ async function exercise(page,viewer,account,mobile){
  const fundField=panel.getByLabel('Designation ID for Education fund',{exact:true});
  await donorField.waitFor();
  await fundField.waitFor();
+ const secondFundField=panel.getByLabel('Designation ID for Community fund',{exact:true});
+ await secondFundField.waitFor();
+ const secondId=await secondFundField.inputValue();
+ assert.equal(secondId,community.designationId);
  const pledgeField=panel.getByLabel('Pledge ID for Spring scholarship',{exact:true});
  await pledgeField.waitFor();
+ const campaignField=panel.getByLabel('Campaign ID for Historical appeal',{exact:true});
+ await campaignField.waitFor();
+ assert.equal(await campaignField.inputValue(),campaignId);
  const pledgeId=await pledgeField.inputValue();
  assert.equal(pledgeId,pledge.pledgeId);
  const partyId=await donorField.inputValue(),designationId=await fundField.inputValue();
@@ -66,9 +86,9 @@ async function exercise(page,viewer,account,mobile){
  await noOverflow(page);
  await button(panel,'Find record IDs').click();
  const source=[
-  'external_ref,party_id,gift_date,amount_cents,currency,payment_method,designation_id,pledge_id,receipt_status',
-  ['ARCHIVE-01',partyId,'2025-03-01',1251,'USD','check',designationId,pledgeId,'none'].join(','),
-  ['ARCHIVE-02',partyId,'2025-03-02',1250,'USD','cash',designationId,pledgeId,'none'].join(',')
+  'external_ref,party_id,gift_date,amount_cents,currency,payment_method,designation_id,pledge_id,receipt_status,campaign_id,split_allocations',
+  ['ARCHIVE-01',partyId,'2025-03-01',1251,'USD','check',designationId,pledgeId,'none',campaignId,''].join(','),
+  ['ARCHIVE-02',partyId,'2025-03-02',1250,'USD','cash','','','none','',designationId+':750;'+secondId+':500'].join(',')
  ].join('\n');
  const total=panel.getByLabel('Expected total in cents');
  const review=button(panel,'Review import');
@@ -79,6 +99,7 @@ async function exercise(page,viewer,account,mobile){
   await total.fill(cents);
  }
  await upload('2500');
+ await capture(page,'import-upload');
  await send(preview,review,400);
  await panel.getByRole('alert').filter({hasText:'The CSV totals 2501 cents. You expected 2500. Reconcile the difference with your original records.'}).waitFor();
  assert.equal(await button(panel,'Post gifts').count(),0);
@@ -89,15 +110,23 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(report.totalCents,2501);
  assert.equal(report.currency,'USD');
  assert.equal(report.receiptCount,0);
- assert.deepEqual(report.designations,[{designationId:designation.designationId,name:'Education fund',amountCents:2501}]);
- const balances=[{pledgeId,name:'Spring scholarship',beforeCents:10000,afterCents:7499}];
+ assert.equal(report.rows[0].campaignId,campaignId);
+ assert.equal(report.rows[0].campaignName,'Historical appeal');
+ assert.equal(Object.hasOwn(report.rows[1],'campaignId'),false);
+ const split=[{designationId,name:'Education fund',amountCents:750},{designationId:secondId,name:'Community fund',amountCents:500}].sort((a,b)=>a.designationId.localeCompare(b.designationId));
+ assert.deepEqual(report.rows[1].allocations,split);
+ assert.deepEqual([...report.designations].sort((a,b)=>a.designationId.localeCompare(b.designationId)),split.map(a=>({...a,amountCents:a.designationId===designationId?2001:500})));
+ const balances=[{pledgeId,name:'Spring scholarship',beforeCents:10000,afterCents:8749}];
  assert.deepEqual(report.pledges,balances);
- const balanceText='Spring scholarship · USD 100.00 to USD 74.99';
+ const balanceText='Spring scholarship · USD 100.00 to USD 87.49';
  const reconciliation=panel.getByRole('region',{name:'Gift reconciliation'});
  await reconciliation.getByText('Riley Morgan',{exact:false}).first().waitFor();
  await reconciliation.getByText('Education fund',{exact:false}).first().waitFor();
+ await reconciliation.getByText('Community fund',{exact:false}).first().waitFor();
  await reconciliation.getByText(balanceText).waitFor();
+ await reconciliation.getByText('Campaign Historical appeal',{exact:false}).first().waitFor();
  await checkPanel(page,reconciliation,{alignStart:true});
+ await capture(reconciliation,'import-review');
  const post=button(panel,'Post gifts');
  assert.equal(await post.isDisabled(),true);
  await panel.getByLabel('I approve posting these gifts').check();
@@ -144,11 +173,13 @@ async function exercise(page,viewer,account,mobile){
  for(const gift of register.gifts){
   assert.equal(gift.partyId,donor.partyId);
   assert.equal(gift.status,'posted');
-  assert.equal(gift.pledgeId,pledgeId);
-  assert.equal(gift.giftKind,'pledge_payment');
+  assert.equal(gift.pledgeId,gift.amountCents===1251?pledgeId:null);
+  assert.equal(gift.giftKind,gift.amountCents===1251?'pledge_payment':'one_time');
+  assert.equal(gift.campaignId,gift.amountCents===1251?campaignId:null);
   assert.equal(gift.activeReceipt,null);
   assert.equal(gift.acknowledgement,null);
-  assert.deepEqual(gift.allocations,[{designationId:designation.designationId,amountCents:gift.amountCents,currency:'USD'}]);
+  const expected=gift.amountCents===1251?[{designationId,amountCents:1251,currency:'USD'}]:split.map(({designationId,amountCents})=>({designationId,amountCents,currency:'USD'}));
+  assert.deepEqual([...gift.allocations].sort((a,b)=>a.designationId.localeCompare(b.designationId)),expected);
  }
  const rows=page.getByRole('table',{name:'Gifts, newest first'}).locator('tbody tr');
  await rows.nth(1).waitFor();
@@ -158,13 +189,13 @@ async function exercise(page,viewer,account,mobile){
  const {pledges}=await send(root+'/pledges',tab(page,'Pledges'),200,'GET');
  assert.equal(pledges.length,1);
  assert.equal(pledges[0].pledgeId,pledgeId);
- assert.equal(pledges[0].receivedCents,2501);
- assert.equal(pledges[0].balanceCents,7499);
+ assert.equal(pledges[0].receivedCents,1251);
+ assert.equal(pledges[0].balanceCents,8749);
  const commitment=page.getByRole('table',{name:'Pledges with applied receipts and remaining commitment'}).locator(':scope > tbody > tr');
  await commitment.waitFor();
  const amounts=commitment.locator(':scope > td.fr-num');
- assert.match(await amounts.nth(1).innerText(),/25[.]01/);
- assert.match(await amounts.nth(2).innerText(),/74[.]99/);
+ assert.match(await amounts.nth(1).innerText(),/12[.]51/);
+ assert.match(await amounts.nth(2).innerText(),/87[.]49/);
  await noOverflow(page);
 
  // The imported gift has no receipt. Comparing an external register must explain
@@ -281,18 +312,23 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(comparison.totalCents,2501);
  assert.equal(comparison.original.receiptCount,0);
  assert.deepEqual(comparison.original.giftIds,posted.giftIds);
+ assert.equal(comparison.original.rows[0].campaignId,campaignId);
+ assert.equal(comparison.current.rows[0].campaignId,campaignId);
+ assert.equal(comparison.current.rows[1].campaignId,null);
+ assert.deepEqual(comparison.original.rows[1].allocations,split);
+ assert.deepEqual(comparison.current.rows[1].allocations,split);
  assert.deepEqual(comparison.original.pledges,balances);
  assert.equal(comparison.current.postedCount,2);
  assert.equal(comparison.current.postedCents,2501);
  assert.deepEqual(comparison.current.rows.map(g=>g.giftId),posted.giftIds);
  assert.deepEqual(comparison.current.rows.map(g=>g.amountCents),[1251,1250]);
- assert.deepEqual(comparison.current.pledges,[{pledgeId,name:'Spring scholarship',outstandingCents:7499}]);
+ assert.deepEqual(comparison.current.pledges,[{pledgeId,name:'Spring scholarship',outstandingCents:8749}]);
  const detail=admin.getByRole('region',{name:'Batch reconciliation',exact:true});
  for(const total of ['original','current']){
   assert.equal(await detail.locator('[data-history-total="'+total+'"]').innerText(),'USD 25.01');
  }
  const currentBalance=detail.locator('[data-history-pledge="'+pledgeId+'"] [data-history-total="outstanding"]');
- assert.equal(await currentBalance.innerText(),'USD 74.99');
+ assert.equal(await currentBalance.innerText(),'USD 87.49');
  for(const gift of comparison.current.rows){
   assert.equal(gift.changed,false);
   assert.deepEqual(gift.receipts,[]);
@@ -300,12 +336,15 @@ async function exercise(page,viewer,account,mobile){
   await item.getByText('Gift unchanged',{exact:true}).waitFor();
   await item.getByText('No linked receipts.',{exact:true}).waitFor();
  }
+ await detail.getByText('Campaign Historical appeal',{exact:false}).first().waitFor();
+ await detail.getByText('Community fund',{exact:false}).first().waitFor();
  await checkPanel(admin,detail,{alignStart:true});
+ await capture(detail,'import-history');
  assert.deepEqual(await read(directPath,button(detail,'Refresh comparison')),comparison);
  await detail.waitFor();
  assert.deepEqual(uploads,[]);
  await noOverflow(admin);
- return {receiptCheck:true,history:true,adminReview:true,mismatch:true,reconciled:true,exactRetry:true,reloaded:true,postedOnce:true,viewerDenied:true,noOverflow:true};
+ return {splitAllocation:true,receiptCheck:true,history:true,adminReview:true,mismatch:true,reconciled:true,exactRetry:true,reloaded:true,postedOnce:true,viewerDenied:true,noOverflow:true};
 }
 
 export async function runFundraisingImport(options){
@@ -314,7 +353,7 @@ export async function runFundraisingImport(options){
  const journeys=[];
  let schemaVersion;
  for(const viewport of ['desktop','mobile']){
-  const result=await runWorkspace(options,exercise,{includeFundraising:true,includeStaff:true,viewports:[viewport]});
+  const result=await runWorkspace(options,(page,viewer,account,mobile)=>exercise(page,viewer,account,mobile,options.evidenceDir),{includeFundraising:true,includeStaff:true,viewports:[viewport]});
   assert.equal(result.cleanup,true);
   if(schemaVersion!==undefined)assert.equal(result.schemaVersion,schemaVersion);
   schemaVersion=result.schemaVersion;

@@ -107,6 +107,15 @@ export async function runWorkspaceGuide(options){
    await button(page,'Menu, open navigation').waitFor();
   }
   await checkManagementNavigation(page,mobile,options);
+  const launchpad=page.getByRole('region',{name:'Workspaces',exact:true});
+  await launchpad.waitFor();
+  const paymentLauncher=button(launchpad,'Open Payments workspace');
+  await paymentLauncher.waitFor();
+  assert.equal(await viewer.getByRole('region',{name:'Workspaces',exact:true}).getByRole('button',{name:'Open Payments workspace',exact:true}).count(),0);
+  await paymentLauncher.press('Enter');
+  await page.getByRole('heading',{name:'Payments',exact:true}).waitFor();
+  assert.equal(await page.getByRole('region',{name:'Task guide',exact:true}).count(),0,'Direct launcher must not force a walkthrough');
+  await navigate(page,mobile,'Operating brief');
   await checkPanel(page,brief,{alignStart:true});
   const minTarget=mobile?44:24;
   for(const filter of await preview.locator('button[aria-pressed]').all()){
@@ -209,7 +218,7 @@ export async function runWorkspaceGuide(options){
   await options.captureDashboard?.(page,mobile?'mobile':'desktop');
   await button(brief,'Import CSV').press('Enter');
   await page.getByRole('heading',{name:/Import|CSV/i}).first().waitFor();
-  return {guidedNavigation:true,managementNavigation:true,selectionRetained:true,roleBound:true,guide:true,filters:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
+  return {launchpadNavigation:true,guidedNavigation:true,managementNavigation:true,selectionRetained:true,roleBound:true,guide:true,filters:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
  },{includeIntelligence:true,includeSales:true,includePayments:true,includeService:true,includeMembership:true,
     includeVolunteer:true,includeMarketing:true,includeEvents:true,includeFundraising:true,includeGrants:true});
 }

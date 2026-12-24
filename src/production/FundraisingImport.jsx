@@ -8,23 +8,48 @@ import {centsToDecimal} from './fundraisingMoney.js';
 import './FundraisingImport.css';
 
 const header='external_ref,party_id,gift_date,amount_cents,currency,payment_method,designation_id,pledge_id,receipt_status';
+const campaignHeader=header+',campaign_id';
+const splitHeader=campaignHeader+',split_allocations';
+const headerWidth=columns=>columns?.length===9&&columns.join(',')===header?9:
+ columns?.length===10&&columns.join(',')===campaignHeader?10:
+ columns?.length===11&&columns.join(',')===splitHeader?11:0;
 const id=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const name=value=>typeof value==='string'&&value.trim().length>0;
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 const check=condition=>{if(!condition)throw new Error('Import mismatch');};
 const add=(map,key,value)=>map.set(key,(map.get(key)??0)+value);
+const byDesignation=(a,b)=>a.designationId.localeCompare(b.designationId);
+const sameSplit=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&
+ a.every((item,i)=>['designationId','name','amountCents'].every(key=>item[key]===b[i][key]));
+const wholeCents=value=>/^[1-9]\d{0,12}$/.test(value)&&Number(value)<=1_000_000_000_000;
+// Split rows are deliberately separate from payments against existing pledges.
+function splitInput(value,designation,pledge,amount){
+ if(value===undefined||value==='')return [];
+ if(designation||pledge)return null;
+ const pieces=value.split(';'),seen=new Set(),result=[];
+ if(pieces.length<2||pieces.length>100)return null;
+ for(const piece of pieces){
+  const fields=piece.split(':'),[designationId,cents]=fields;
+  if(fields.length!==2||!id(designationId)||seen.has(designationId)||!wholeCents(cents))return null;
+  seen.add(designationId);result.push({designationId,amountCents:Number(cents)});
+ }
+ return result.reduce((sum,a)=>sum+a.amountCents,0)===Number(amount)?result.sort(byDesignation):null;
+}
 
 // Run only after server refusal. The server remains authoritative for every review and commit.
 function mismatch({source,expectedCount,expectedCents}){
  let matrix;
  try{({matrix}=readPeopleCsv(source));}catch{return 'Check the CSV header, encoding and quotation marks.';}
  const [columns,...rows]=matrix;
- if(columns.length!==9||columns.join(',')!==header)return 'The CSV header differs from the template. Use the exact names and order.';
+ const width=headerWidth(columns);
+ if(!width)return 'The CSV header differs from the template. Use the exact names and order.';
  if(rows.length!==expectedCount)return 'The CSV contains '+rows.length+' gift rows. You expected '+expectedCount+'. Check both records.';
  let cents=0;
  for(const [index,row] of rows.entries()){
-  if(row.length!==9)return 'Check the number of columns on row '+(index+2)+'.';
-  if(!/^[1-9]\d{0,12}$/.test(row[3])||Number(row[3])>1000000000000)return 'Check the amount in whole cents on row '+(index+2)+'.';
+  if(row.length!==width)return 'Check the number of columns on row '+(index+2)+'.';
+  if(width>=10&&row[9]!==''&&!id(row[9]))return 'Check the campaign ID on row '+(index+2)+'. Use a lowercase ID or leave it blank.';
+  if(!wholeCents(row[3]))return 'Check the amount in whole cents on row '+(index+2)+'.';
+  if(width===11&&!splitInput(row[10],row[6],row[7],row[3]))return 'Check split allocations on row '+(index+2)+'. Use distinct designation IDs and whole cents that equal the gift total; leave designation_id and pledge_id blank.';
   cents+=Number(row[3]);
  }
  if(cents!==expectedCents)return 'The CSV totals '+cents+' cents. You expected '+expectedCents+'. Reconcile the difference with your original records.';
@@ -35,24 +60,43 @@ function verify(result,input,currency,review){
  check(typeof result.committed==='boolean'&&typeof result.reviewToken==='string'&&/^[a-f0-9]{64}$/.test(result.reviewToken));
  check(Array.isArray(result.rows)&&result.rows.length===input.expectedCount&&Array.isArray(result.designations)&&Array.isArray(result.pledges));
  const {matrix:[columns,...lines]}=readPeopleCsv(input.source);
- check(columns.length===9&&columns.join(',')===header&&lines.length===result.count);
+ const width=headerWidth(columns);
+ check(width&&lines.length===result.count);
  const refs=new Set(),funds=new Map(),pledges=new Map();
  let total=0;
  result.rows.forEach((row,i)=>{
-  const [ref,party,date,amount,code,method,designation,pledge,receipt,...extra]=lines[i];
-  check(!extra.length&&receipt==='none'&&code===currency&&ref===row.externalRef&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(ref)&&!refs.has(ref));
-  check(id(row.partyId)&&row.partyId===party&&name(row.donorName)&&id(row.designationId)&&row.designationId===designation&&name(row.designationName));
+  const [ref,party,date,amount,code,method,designation,pledge,receipt,campaign,split]=lines[i];
+  check(lines[i].length===width&&receipt==='none'&&code===currency&&ref===row.externalRef&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(ref)&&!refs.has(ref));
+  check(id(row.partyId)&&row.partyId===party&&name(row.donorName));
   check(row.giftDate===date&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&row.paymentMethod===method&&['cash','check','credit_card','ach'].includes(method));
-  check(/^\d+$/.test(amount)&&positive(row.amountCents)&&row.amountCents===Number(amount));
+  check(wholeCents(amount)&&positive(row.amountCents)&&row.amountCents===Number(amount));
   check(pledge?id(row.pledgeId)&&row.pledgeId===pledge:row.pledgeId===null);
+  check(campaign?id(campaign)&&row.campaignId===campaign&&name(row.campaignName):
+   !Object.hasOwn(row,'campaignId')&&!Object.hasOwn(row,'campaignName'));
+  const expected=splitInput(split,designation,pledge,amount);
+  check(expected!==null);
+  let allocations;
+  if(expected.length){
+   check(!Object.hasOwn(row,'designationId')&&!Object.hasOwn(row,'designationName'));
+   check(Array.isArray(row.allocations)&&row.allocations.length===expected.length&&row.allocations.every((a,j)=>
+    a.designationId===expected[j].designationId&&a.amountCents===expected[j].amountCents&&name(a.name)));
+   allocations=row.allocations;
+  }else{
+   check(!Object.hasOwn(row,'allocations')&&id(row.designationId)&&row.designationId===designation&&name(row.designationName));
+   allocations=[{designationId:row.designationId,name:row.designationName,amountCents:row.amountCents}];
+  }
   refs.add(ref);total+=row.amountCents;
-  add(funds,row.designationId,row.amountCents);
+  for(const fund of allocations){
+   const seen=funds.get(fund.designationId);
+   check(!seen||seen.name===fund.name);
+   funds.set(fund.designationId,{name:fund.name,amountCents:(seen?.amountCents??0)+fund.amountCents});
+  }
   if(pledge)add(pledges,row.pledgeId,row.amountCents);
  });
  check(total===result.totalCents&&funds.size===result.designations.length&&pledges.size===result.pledges.length);
  for(const fund of result.designations){
-  check(funds.has(fund.designationId)&&fund.amountCents===funds.get(fund.designationId));
-  check(result.rows.every(row=>row.designationId!==fund.designationId||row.designationName===fund.name));
+  const expected=funds.get(fund.designationId);
+  check(expected&&fund.amountCents===expected.amountCents&&fund.name===expected.name);
   funds.delete(fund.designationId);
  }
  for(const pledge of result.pledges){
@@ -62,7 +106,8 @@ function verify(result,input,currency,review){
  if(review){
   check(result.committed&&result.reviewToken===review.reviewToken);
   for(const key of ['rows','designations','pledges']){
-   check(result[key].every((row,i)=>Object.entries(review[key][i]).every(([field,value])=>row[field]===value)));
+   check(result[key].length===review[key].length&&result[key].every((row,i)=>Object.entries(review[key][i])
+    .every(([field,value])=>field==='allocations'?sameSplit(row[field],value):row[field]===value)));
   }
  }
  if(result.committed){
@@ -72,21 +117,37 @@ function verify(result,input,currency,review){
  return result;
 }
 
+function ImportSteps({step}){
+ return <ol className="gift-import-steps" aria-label="Import progress">
+  {['Prepare file','Review gifts','Confirm posting'].map((label,i)=><li key={label} aria-current={step===i?'step':undefined} data-complete={i<step||undefined}>
+   <span className="gift-import-step-index" aria-hidden="true">{i+1}</span><span>{label}{i<step?<small>Complete</small>:null}</span>
+  </li>)}
+ </ol>;
+}
 function Summary({result}){
  const money=value=>result.currency+' '+centsToDecimal(value);
  return <>
-  <p><strong>{result.count} {result.count===1?'gift':'gifts'} · {money(result.totalCents)}</strong> · 0 tax receipts</p>
+  <div className="gift-import-metrics" role="group" aria-label="Reconciled totals">
+   <div><span>Gift count</span><strong>{result.count}</strong></div>
+   <div><span>Gift total</span><strong>{money(result.totalCents)}</strong></div>
+   <div><span>Tax receipts</span><strong>{result.receiptCount}</strong></div>
+  </div>
   <h3>Designation totals</h3>
-  <ul>{result.designations.map(d=><li key={d.designationId}>{d.name} · {money(d.amountCents)}</li>)}</ul>
+  <ul className="gift-import-totals">{result.designations.map(d=><li key={d.designationId}><span>{d.name}</span><strong>{money(d.amountCents)}</strong></li>)}</ul>
   {result.pledges.length?<><h3>Outstanding pledge balances</h3>
    <ul>{result.pledges.map(p=><li key={p.pledgeId}>{p.name} · {money(p.beforeCents)} to {money(p.afterCents)} <code>{p.pledgeId}</code></li>)}</ul>
   </>:<p>No linked pledges.</p>}
   <h3>Gift details</h3>
-  <ol>{result.rows.map((row,i)=><li key={row.externalRef}>
+  <ol className="gift-import-gifts">{result.rows.map((row,i)=><li key={row.externalRef}>
    <strong>{row.externalRef} · {money(row.amountCents)}</strong> · {row.giftDate} · {row.paymentMethod.replace('_',' ')}
-   <div>{row.donorName} · {row.designationName}</div>
+   <div>{row.donorName}{row.designationName?' · '+row.designationName:null}</div>
+   {row.allocations?<table className="gift-import-split-table" aria-label={'Split allocations for '+row.externalRef}>
+    <thead><tr><th scope="col">Designation</th><th scope="col">Amount</th></tr></thead>
+    <tbody>{row.allocations.map(a=><tr key={a.designationId}><th scope="row">{a.name}<code>{a.designationId}</code></th><td>{money(a.amountCents)}</td></tr>)}</tbody>
+   </table>:null}
    <div>Donor ID <code>{row.partyId}</code></div>
-   <div>Designation ID <code>{row.designationId}</code></div>
+   {row.designationId?<div>Designation ID <code>{row.designationId}</code></div>:null}
+   {row.campaignId?<div>Campaign {row.campaignName} · <code>{row.campaignId}</code></div>:<div>No campaign</div>}
    {row.pledgeId?<div>Pledge ID <code>{row.pledgeId}</code></div>:null}
    {result.committed?<div>Gift ID <code>{result.giftIds[i]}</code></div>:null}
   </li>)}</ol>
@@ -129,15 +190,18 @@ function FindIds({client,currency,reference,referenceStatus,reloadReference}){
   return {parties:parties.filter(p=>p.status==='active'&&!p.importRetiredAt&&id(p.partyId)&&name(p.displayName))};
  }}),[client]);
  const funds=(reference?.designations??[]).filter(d=>d.status==='active'&&id(d.designationId)&&name(d.name));
+ const campaigns=(reference?.campaigns??[]).filter(c=>id(c.campaignId)&&name(c.name));
  return <section className="fr-allocations" aria-label="Record IDs">
-  <p>Select an ID to copy it into your CSV. Check the donor name and the designation before posting.</p>
+  <p>Select an ID to copy it into your CSV. Check the donor, designation and any campaign before posting.</p>
   <FundraisingDonorPicker client={activeClient} inputId="gift-import-donor" label="Search donors" required={false} value={donor} onChange={setDonor}/>
   {donor?<RecordId label="Donor ID" value={donor.partyId}/>:null}
-  {referenceStatus==='loading'?<p role="status">Loading designations…</p>:referenceStatus==='error'?
-   <p role="alert">Could not load designations. <button type="button" onClick={reloadReference}>Retry designations</button></p>:<>
+  {referenceStatus==='loading'?<p role="status">Loading designations and campaigns…</p>:referenceStatus==='error'?
+   <p role="alert">Could not load designations and campaigns. <button type="button" onClick={reloadReference}>Retry reference records</button></p>:<>
     {donor?<><h3>Optional pledge</h3><PledgeIds key={donor.partyId} partyId={donor.partyId} client={client} currency={currency} funds={funds}/></>:null}
     <h3>Active designations</h3>
     {funds.length?funds.map(d=><RecordId key={d.designationId} label={'Designation ID for '+d.name} value={d.designationId}/>):<p>No active designations. Add one in Designations.</p>}
+    <h3>Campaigns (optional)</h3>
+    {campaigns.length?campaigns.map(c=><RecordId key={c.campaignId} label={'Campaign ID for '+c.name} value={c.campaignId}/>):<p>No campaigns. Leave campaign_id blank or add a campaign in Campaigns.</p>}
    </>}
  </section>;
 }
@@ -164,7 +228,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
   if(e.status===409)return 'The source, records or review changed. Review the original file again and check for previously posted gifts.';
   if(e.status===400&&['The CSV row count differs from the expected number of gifts.','The CSV total differs from the expected cents.',
    'Use the exact gift template header and column order.','Remove empty rows or invalid line endings.'].includes(e.message))return e.message;
-  if(e.status===400||e.status===404)return 'Check the CSV format, expected totals, donor IDs, active designations and outstanding pledges before reviewing again.';
+  if(e.status===400||e.status===404)return 'Check the CSV format, expected totals, donor IDs, active designations, campaign IDs and outstanding pledges before reviewing again.';
   return 'Could not verify this file. Check that it uses UTF-8, then review the same file again.';
  }
  async function preview(event){
@@ -212,49 +276,62 @@ export default function FundraisingImport({client,access,currency,reference,refe
  }
  if(saved)return <section className="gift-import" aria-label="Import confirmation">
   <h2 ref={heading} tabIndex={-1}>{saved.replayed?'Import already posted':'Gifts posted'}</h2>
+  <ImportSteps step={2}/>
   {saved.replayed?<p className="fr-note">Original posting snapshot. Pledge balances and tax receipt status reflect that posting. Check Gifts and Pledges for current records.</p>:null}
   <p>Batch ID <code>{saved.batchId}</code></p>
+  <Summary result={saved}/>
   <FundraisingImportHistory client={client} access={access} currency={currency}/>
   <FundraisingReceiptCheck client={client} access={access} currency={currency}/>
-  <Summary result={saved}/>
   <button type="button" onClick={()=>{setSaved(null);setFile(null);setCount('');setTotal('');}}>Import another file</button>
  </section>;
  return <div className="gift-import">
-  <h2>Import historical gifts</h2>
-  <FundraisingImportHistory client={client} access={access} currency={currency}/>
-  <p>Upload 1 to 100 monetary gifts in {currency}. Enter the totals independently from your source records. Posting records gifts without collecting payments, sending messages or issuing tax receipts.</p>
-  <div className="fr-actions">
+  <header className="gift-import-heading">
+   <div><h2>Import historical gifts</h2><p>Record up to 100 gifts in {currency}. No payments, messages or tax receipts are issued.</p></div>
+   <FundraisingImportHistory client={client} access={access} currency={currency}/>
+  </header>
+  <ImportSteps step={review?1:0}/>
+  <section className="gift-import-panel" aria-labelledby="gift-import-prepare">
+  <h3 id="gift-import-prepare">Prepare your file</h3>
+  <p>Choose a template and enter the control totals from your original records.</p>
+  <div className="fr-actions gift-import-templates">
    <a href={'data:text/csv;charset=utf-8,'+encodeURIComponent(header+'\r\n')} download="gift-import.csv">Download CSV template</a>
+   <a href={'data:text/csv;charset=utf-8,'+encodeURIComponent(campaignHeader+'\r\n')} download="gift-import-with-campaign.csv">Download CSV template with campaign</a>
+   <a href={'data:text/csv;charset=utf-8,'+encodeURIComponent(splitHeader+'\r\n')} download="gift-import-split.csv">Download split allocation template</a>
    <button type="button" className="prod-secondary" aria-expanded={finding} onClick={()=>setFinding(!finding)}>Find record IDs</button>
   </div>
   {finding?<FindIds client={client} currency={currency} reference={reference} referenceStatus={referenceStatus} reloadReference={reloadReference}/>:null}
   <details><summary>CSV format and eligibility</summary>
-   <p>Use UTF-8, up to 64 KiB, with this header in order.</p><code>{header}</code>
-   <p>Use a unique, stable external reference, one active donor ID and one active designation ID per row. Copy lowercase IDs from Find record IDs. Use YYYY-MM-DD dates through today in UTC, positive integer cents and the organization currency.</p>
+   <p>Use UTF-8, up to 64 KiB, with the original header in this exact order.</p><code>{header}</code>
+   <p>Use a unique, stable external reference and one active donor per row. Copy lowercase record IDs from Find record IDs. Use YYYY-MM-DD dates through today in UTC, positive whole cents and the organization currency.</p>
+   <p>The campaign template adds an optional campaign_id. Use the split allocation template if a gift supports two or more active designations. Leave designation_id and pledge_id blank on that row; in split_allocations enter each lowercase designation ID followed by whole cents, separated by a colon, with semicolons between allocations. Their total must equal the gift amount. Leave split_allocations blank for one designation.</p>
+   <p>Split gifts cannot be linked to a pledge in this import.</p>
    <p>Use cash, check, credit_card or ach. Leave pledge_id blank unless applying the gift to an outstanding pledge. Only gifts without prior receipts qualify. Set receipt_status to none.</p>
   </details>
-  <FundraisingReceiptCheck client={client} access={access} currency={currency}/>
-  <p>If a save was interrupted, review the identical file with the same totals to check whether it posted.</p>
-  <form className="fr-form" aria-label="Gift import" onSubmit={preview}>
+  <form className="fr-form gift-import-form" aria-label="Gift import" onSubmit={preview}>
    <div className="fr-field"><label htmlFor="gift-file">Gift CSV file</label>
     <input id="gift-file" name="giftFile" type="file" accept=".csv,text/csv" required disabled={locked} onChange={e=>change(setFile,e.target.files[0])}/></div>
    <div className="fr-field"><label htmlFor="gift-count">Expected gift count</label>
     <input id="gift-count" name="giftCount" inputMode="numeric" required maxLength={3} value={count} disabled={locked} onChange={e=>change(setCount,e.target.value)}/></div>
    <div className="fr-field"><label htmlFor="gift-total">Expected total in cents</label>
     <input id="gift-total" name="giftTotal" inputMode="numeric" required maxLength={16} value={total} disabled={locked} onChange={e=>change(setTotal,e.target.value)}/></div>
-   <button type="submit" disabled={locked}>Review import</button>
+   <div className="gift-import-form-submit"><button type="submit" disabled={locked}>Review import</button>
+    <span>Validate the file before posting.</span></div>
   </form>
+  <p className="gift-import-note">If a save was interrupted, review the identical file with the same totals to check whether it posted.</p>
+  </section>
   {busy?<p role="status">{busy}</p>:null}
   {error?<div ref={feedback} role="alert" tabIndex={-1} className="prod-inline-error fr-inline-error">{error}
    {pending?<button type="button" disabled={Boolean(busy)} onClick={post}>Retry posting</button>:null}
   </div>:null}
-  {review?<section aria-label="Gift reconciliation">
+  {review?<section className="gift-import-panel gift-import-review" aria-label="Gift reconciliation">
    <h2 tabIndex={-1} ref={heading}>Review gifts</h2>
+   <p className="gift-import-note">The file matches your control totals. Review every gift and allocation before approving.</p>
    <Summary result={review.result}/>
    <p>Check every reference, allocation and balance before posting. All gifts will be recorded together.</p>
    <div className="fr-check"><label><input type="checkbox" name="approveImport" checked={approved} disabled={locked}
     onChange={e=>{approval.current=e.target.checked;setApproved(e.target.checked);}}/>I approve posting these gifts</label></div>
    <button type="button" disabled={!approved||locked} onClick={post}>Post gifts</button>
   </section>:null}
+  <div className="gift-import-secondary"><FundraisingReceiptCheck client={client} access={access} currency={currency}/></div>
  </div>;
 }

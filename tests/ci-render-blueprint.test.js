@@ -24,3 +24,13 @@ test('both services remain non-activating',()=>{
  assert.deepEqual(autoDeploy,['false','false']);
  assert.equal([...blueprint.matchAll(/^\s+plan:\s*(\S+)/gm)].map(match=>match[1]).join(','),'0.5c-512mb,0.5c-512mb');
 });
+
+
+test('production storage blueprint requires private native S3 and the document custody settings',()=>{
+ assert.match(blueprint,/key: DOCUMENT_STORAGE_PROVIDER\n\s+value: s3/);
+ assert.match(blueprint,/key: BACKUP_STORAGE_PROVIDER\n\s+value: s3/);
+ assert.match(blueprint,/key: DOCUMENT_ENCRYPTION_KEY\n\s+sync: false/);
+ assert.match(blueprint,/key: DATA_RESIDENCY_CONFIRMED\n\s+value: "true"/);
+ assert.doesNotMatch(blueprint,/value: neon/);
+ assert.doesNotMatch(blueprint,/AWS_ENDPOINT_URL_S3/);
+});

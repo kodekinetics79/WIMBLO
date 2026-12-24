@@ -308,6 +308,7 @@ test('directory dashboard counts all loaded records, not just preview rows or to
  for(const [key,count] of Object.entries({all:100,person:64,organization:36})){
   assert.match(html,new RegExp('id="directory-preview-'+key+'-count"[^>]*>'+count+'<'));
   assert.match(html,new RegExp('aria-describedby="directory-preview-'+key+'-count directory-preview-scope"'));
+  assert.match(html,new RegExp('brief-mix-label[^>]*>[^<]*(?:<[^>]+>)*'+(key==='all'?'All':key==='person'?'People':'Organizations')));
  }
  assert.match(html,/class="brief-mix-bar" aria-hidden="true"/);
  assert.match(html,/Preview limited to loaded records/);
@@ -330,6 +331,24 @@ test('directory dashboard never presents stale counts after a failure and handle
  assert.match(empty,/No relationships yet/);
  assert.match(empty,/id="directory-preview-all-count"[^>]*>0</);
  assert.doesNotMatch(empty,/class="brief-mix-bar"/);
+});
+
+test('workspace launchpad exposes only admitted destinations with differentiated accessible names',()=>{
+ const render=role=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
+  client:{},session:{identity,membership:{...membership,role}},memberships:[membership],
+  initialRoute:'home',initialParties:[],modules:[modules[0],modules[1],{...modules[0],code:'payments'},{...modules[0],code:'marketing'},{...modules[0],code:'service',state:'disabled'}]
+ }));
+ const owner=render('owner'),viewer=render('viewer'),staff=render('staff');
+ for(const html of [owner,staff,viewer])assert.match(html,/aria-label="Workspaces"/);
+ assert.match(owner,/>Open Payments workspace<\/strong>/);
+ assert.match(staff,/>Open Marketing workspace<\/strong>/);
+ assert.doesNotMatch(staff,/>Open Payments workspace<\/strong>/);
+ assert.doesNotMatch(viewer,/>Open Payments workspace<\/strong>|>Open Marketing workspace<\/strong>/);
+ for(const html of [owner,staff,viewer])assert.doesNotMatch(html,/>Open Service workspace<\/strong>/);
+ assert.match(owner,/Open pipeline/);
+ assert.match(owner,/Sales is read-only/);
+ assert.match(owner,/aria-describedby="brief-sales-mode"/);
+ assert.match(owner,/id="brief-sales-mode" aria-hidden="true">Read-only/);assert.match(owner,/aria-describedby="brief-sales-mode"/);
 });
 
 test('the operating brief only offers the pipeline when Sales can be read',()=>{
