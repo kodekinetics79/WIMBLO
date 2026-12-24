@@ -14,7 +14,7 @@
 .mk-line>*{min-width:0;max-width:100%}
 .mk-labels{gap:.35rem;justify-content:flex-start}
 .mk-labels span{font-size:.85rem;font-weight:600;background:var(--mineral);padding:.22rem .55rem;border-radius:.35rem}
-.mk-labels .mk-block{background:var(--apricot);color:var(--ink)}
+.mk-labels .mk-block{background:var(--warning-surface);color:var(--warning)}
 .mk-labels .mk-eligible,.mk-workspace header .mk-labels span{background:var(--river);color:var(--paper)}
 .mk-list{list-style:none;margin:0;padding:0}
 .mk-list>li{padding-block:1.1rem;border-top:1px solid var(--line)}

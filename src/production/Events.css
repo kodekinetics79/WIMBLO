@@ -16,7 +16,7 @@
 .ev-actions,.ev-title{justify-content:flex-start;gap:.6rem}
 .ev-badge{display:inline-block;font-size:.85rem;font-weight:600;line-height:1.4;padding:.22rem .6rem;border-radius:.3rem;background:var(--mineral)}
 .ev-badge.is-open,.ev-badge.is-checked_in{background:var(--river);color:var(--paper)}
-.ev-badge.is-waitlisted{background:var(--apricot)}
+.ev-badge.is-waitlisted{background:var(--warning-surface);color:var(--warning)}
 .ev-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:1px;border-block:1px solid var(--line);margin:1rem 0 .5rem}
 .ev-stats div{padding:.8rem .5rem;background:var(--mineral)}
 .ev-stats dt{font-size:.87rem}

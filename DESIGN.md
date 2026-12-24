@@ -2,34 +2,44 @@
 name: Wimblo
 description: A warm, crisp connected workspace for relationships, giving, and everyday work.
 colors:
-  accent: "#314568"
-  accent-hover: "#243550"
-  selected-context: "#ffeadb"
-  canvas: "#f5f3f0"
-  white: "#fffdfa"
-  table-header: "#f0ede8"
-  ink: "#1c2942"
-  secondary-ink: "#39455b"
-  muted: "#586172"
-  annotation: "#60697a"
-  line: "#dedbd7"
-  field-border: "#828b99"
-  control-border: "#c1c1c2"
-  rail-hover: "#2a3953"
-  chart-neutral: "#8d97a6"
-  apricot: "#ffb07c"
-  apricot-ink: "#7b3f20"
-  surface-hover: "#f7f0e9"
-  chart-side: "#243550"
-  chart-top: "#aebacf"
-  rail-text: "#f4eee8"
-  rail-muted: "#c4cbd7"
-  rail-line: "#48536a"
-  danger: "#922e35"
-  danger-surface: "#fff0ef"
-  danger-border: "#c99194"
-  scroll-thumb: "#858d9b"
-  scroll-track: "#eeeae5"
+  accent: "#0e6170"
+  accent-hover: "#084a57"
+  selected-context: "#e2f1ef"
+  selected-ink: "#174b52"
+  canvas: "#f3f6f5"
+  white: "#ffffff"
+  table-header: "#eef4f2"
+  ink: "#172c30"
+  secondary-ink: "#34494c"
+  muted: "#53676a"
+  annotation: "#53676a"
+  line: "#d5e2de"
+  field-border: "#718a8a"
+  control-border: "#718a8a"
+  rail: "#15383c"
+  rail-active: "#245258"
+  rail-hover: "#20474b"
+  chart-neutral: "#7a8987"
+  highlight: "#e2ae61"
+  highlight-ink: "#172c30"
+  surface-hover: "#eef4f2"
+  chart-secondary: "#5575b5"
+  chart-side: "#084a57"
+  chart-top: "#adcac8"
+  rail-text: "#f4f9f8"
+  rail-muted: "#adcac8"
+  rail-line: "#718a8a"
+  danger: "#b03343"
+  danger-surface: "#fff1f1"
+  danger-border: "#b03343"
+  success: "#206c47"
+  success-surface: "#f2f9f3"
+  warning: "#855006"
+  warning-surface: "#fff5df"
+  info: "#295e9b"
+  info-surface: "#ecf4ff"
+  scroll-thumb: "#718a8a"
+  scroll-track: "#f3f6f5"
 typography:
   headline:
     fontFamily: "'IBM Plex Sans', sans-serif"
@@ -159,7 +169,7 @@ components:
 
 ## Overview
 
-Wimblo’s creative direction is **Gather**: separate pieces become one clear picture. The user approved the sculptural three-piece indigo/apricot logo and requested its warmth, confidence, and crispness across every page. This is an intentional evolution from the prior neutral Kinflect evaluator identity.
+Wimblo’s creative direction is **Gather**: separate pieces become one clear picture. The sculptural three-piece indigo/apricot mark remains the approved Gather asset. The production interface now follows **Harbor & Canopy**, a separate palette requested by the user: deep petroleum navigation, teal actions, quiet mineral surfaces and restrained honey-gold details. The older evaluator and the logo retain their historical materials; this is not a new logo or a claim of measured emotional response.
 
 The operating workspace keeps familiar record workflows, compact typography, exact financial values, and explicit next actions. The logo is the expressive signature; ordinary tables remain quiet. About is a reading surface inside the same identity, with a larger product statement and the real mark.
 
@@ -167,22 +177,23 @@ The evaluator uses synthetic records and local persistence. Brand polish does no
 
 ## Colors
 
-**Ownership: Model B.** `src/wimblo.css` owns the runtime color roles. `src/styles.css` and shared components consume CSS variables. This document mirrors accepted role values. The Impeccable sidecar is a documentation adapter, not a second runtime theme.
+**Production ownership.** `src/production/production.css` owns the Harbor & Canopy root roles consumed by production workspaces; the semantic names below are stable. The legacy evaluator retains its separate prior roles in `src/wimblo.css` and `src/styles.css`. The Impeccable sidecar is a documentation adapter, not a second production theme.
 
 | Document role | Runtime role | Consumers |
 |---|---|---|
-| accent / accent-hover | --accent / --accent-hover | Primary action, links, active work tabs, chart selection |
-| selected-context | --selected-context | Apricot-tinted selected navigation, first metric context, work overview, scenario/month selection |
-| apricot / apricot-ink | --apricot / --apricot-ink | Warm logo/detail, navigation focus, selected icon, readable warm annotation |
-| canvas / white / table-header | --canvas / --white / --table-header | Workspace, record surfaces, table headings and contextual inspectors |
+| accent / accent-hover | --river / --accent-hover | Primary action, links, active work tabs, chart selection |
+| selected-context / selected-ink | --selected-context / --selected-ink | Calm, identifiable selected panels, filters and records |
+| highlight | --highlight | Restrained gold current-navigation marker and emblem fallback; not a general status fill |
+| canvas / white / table-header | --mineral / --paper / --surface-subtle | Workspace, record surfaces, table headings and contextual inspectors |
 | ink / secondary-ink / muted / annotation | Corresponding CSS role | Content and supporting hierarchy |
 | line / field-border / control-border | Corresponding CSS role | One-pixel surfaces, fields, controls |
-| rail-hover / rail-text / rail-muted / rail-line | Corresponding CSS role | Dark navigation, profile, login context |
-| chart-neutral / chart-side / chart-top | Corresponding CSS role | Unselected chart bars and geometrical depth |
-| danger / danger-surface / danger-border | Corresponding CSS role | Destructive actions and recovery |
+| rail / rail-active / rail-hover / rail-text / rail-muted / rail-line | Corresponding CSS role | Deep petroleum navigation, clear active state, profile and login context |
+| accent / chart-secondary | --river / --data-organization | Distinguishable teal and blue series with persistent labels and values |
+| danger / danger-surface / danger-border | --alert / --danger-surface / --alert | Destructive actions and recovery |
+| success / warning / info, paired surfaces | Corresponding CSS role | Explicit semantic status, not decorative KPI colors |
 | scroll-thumb / scroll-track | Corresponding CSS role | Global scroll baseline; dark rail has a deliberate adapter |
 
-Deep indigo anchors the product. Apricot is a contextual highlight, not a replacement for readable action text. Warm neutrals distinguish canvas, headings, and records. Status uses explicit text/icons; color alone never communicates business meaning. Chart values remain labeled and inspectable.
+Deep petroleum anchors the navigation; teal signals action and focus. Quiet mineral surfaces preserve contrast and visual hierarchy. Honey-gold marks the current destination or a specifically meaningful highlight, never generic KPI decoration. Selected states use a subtle teal tint, clear border, and text. Status uses explicit text/icons with distinct success, warning, error and information pairs; color alone never communicates business meaning. Chart values remain labeled and inspectable. This restrained role system is a usability hypothesis supported by contrast and browser checks, not a claim of universal color psychology or user preference.
 
 ## Typography
 
@@ -195,7 +206,7 @@ Numbers use tabular figures. Monetary values stay right aligned, unwrapped, and 
 Hierarchy is carried by size, weight and colour together, so no view asks for everything at once.
 
 - **Size:** page title 24 > section title 16 > body 13 > metadata 12. One hero figure per view; the rest recede.
-- **Colour:** ink for what to read first, secondary ink for supporting values, muted for metadata, accent only for things you can act on. The apricot tint marks the single focus item (the first metric, the current navigation row).
+- **Colour:** ink for what to read first, secondary ink for supporting values, muted for metadata, accent only for things you can act on. A calm teal selected treatment and restrained gold navigation marker make the active context visible without competing with primary actions.
 - **Weight:** 600 for titles, figures and actions; 400/500 for everything else. A status or badge is plain text, never a chip; an icon appears only for inactive states (voided, declined, closed, do not contact).
 - **Guidance:** each screen's one-line guidance is a quiet eyebrow above the title, never a second heading.
 - **Charts:** flat bars, one accent for the selected month, grey for the rest. Bars are keyboard-focusable; the inspector below states the exact saved value.
@@ -212,7 +223,7 @@ About uses a two-column introduction and three definition rows on desktop. On mo
 
 Working panels are flat, with one-pixel borders and no shadows. Three warm surface values establish hierarchy. Hover changes the surface, not elevation. The sticky topbar is opaque.
 
-The navigation rail is a flat solid indigo surface with a one-pixel edge and a flat apricot-tinted selected row. The transparent Gather mark keeps its restrained relief as the only dimensional element in the product chrome. Working panels, navigation, the top bar and buttons are flat. Hover changes surface colour only and never moves labels or changes hit boxes.
+The navigation rail is a flat solid petroleum surface with a deeper-tone selected row and a narrow honey-gold marker. The transparent Gather mark keeps its restrained relief as the only dimensional element in the product chrome. Working panels, navigation, the top bar and buttons are flat. Hover changes surface colour only and never moves labels or changes hit boxes.
 
 The 3D Gather raster supplies physical depth in branding. The giving chart retains its explicit flat/depth toggle and labeled exact-value inspector. No animated or decorative glow is added to records.
 
@@ -224,7 +235,7 @@ Controls use 6px corners; record panels and overview/context strips use 8px. Abo
 
 `Brand.jsx` owns mark and wordmark composition. `public/brand/wimblo-gather-{48,128,320,640}.webp` are responsive runtime rasters with a 32 px PNG favicon; the full-resolution source remains a local provenance master and is not tracked. Asset provenance is in BRAND-ASSETS.md. Explicit image dimensions reserve geometry.
 
-Buttons follow one ladder: primary (filled indigo, one per region), secondary (outlined), danger (outlined red), and text (accent text with a hover surface). Heights are 36px by default, 28px for row-level and small actions, 44px at 700px and below. Row actions inside tables use a quieter outline so they do not compete with the page's primary action. Disabled controls use a neutral surface, never reduced opacity. A keyboard-shortcut chip is not shown inside buttons. `src/design-system.css` loads last and owns this layer.
+Buttons follow one ladder: primary (filled teal, one per region), secondary (outlined), danger (outlined red), and text (accent text with a hover surface). Heights are 36px by default, 28px for row-level and small actions, 44px at 700px and below. Row actions inside tables use a quieter outline so they do not compete with the page's primary action. Disabled controls use a neutral surface, never reduced opacity. A keyboard-shortcut chip is not shown inside buttons. `src/design-system.css` loads last and owns this layer.
 
 `ScreenGuide` and `HelpHint` preserve hover/focus/click guidance. `Fields`, `RecordForm`, and `GiftForm` remain the canonical form owners. Native select/date/time popups remain browser-owned; this theme styles their closed controls. `Workspace` owns navigation, editor state, role-sensitive actions, and live-status feedback; About uses that same navigation handler.
 

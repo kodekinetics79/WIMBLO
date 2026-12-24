@@ -4,7 +4,7 @@ Selected by Zack on September 13, 2026, replacing Kinflect from release 0.4.2. P
 
 ## Product identity
 
-The approved identity is Gather: relationships, activity, and insight fitting together into a clear whole. The mark is a rounded three-piece 3D sculpture with deep indigo and warm apricot, a central opening, and a satin material finish. Preserve the approved asset, wordmark, palette and scoped navigation material. The Wimblo-only correction changes brand ownership and copy, not the visual direction.
+The approved identity is Gather: relationships, activity, and insight fitting together into a clear whole. The mark is a rounded three-piece 3D sculpture with deep indigo and warm apricot, a central opening, and a satin material finish. Preserve the approved asset and wordmark, including the original indigo/apricot materials within the mark. The production UI uses the user-requested Harbor & Canopy palette defined in DESIGN.md; the prior Wimblo-only branding correction and original asset provenance remain historical evidence.
 
 Use Wimblo alone in the shared product wordmark, login welcome, About heading, browser title, export/package identity and product references. Do not append a customer or district name beneath the wordmark. Keep provider attribution subordinate to the product, with Kode Kinetics named in About and the existing provider credit.
 

@@ -14,7 +14,7 @@
 .mb-line>*{min-width:0;max-width:100%}
 .mb-labels{gap:.35rem;justify-content:flex-start}
 .mb-labels span{font-size:.85rem;font-weight:600;background:var(--mineral);padding:.22rem .55rem;border-radius:.35rem}
-.mb-labels .mb-block{background:var(--apricot);color:var(--ink)}
+.mb-labels .mb-block{background:var(--warning-surface);color:var(--warning)}
 .mb-labels .mb-eligible,.mb-workspace header .mb-labels span{background:var(--river);color:var(--paper)}
 .mb-list{list-style:none;margin:0;padding:0}
 .mb-list>li{padding-block:1.1rem;border-top:1px solid var(--line)}

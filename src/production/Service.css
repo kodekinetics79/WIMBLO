@@ -14,7 +14,7 @@
 .svc-line>*{min-width:0;max-width:100%}
 .svc-labels{gap:.35rem;justify-content:flex-start}
 .svc-labels span{font-size:.85rem;font-weight:600;background:var(--mineral);padding:.22rem .55rem;border-radius:.35rem}
-.svc-labels .svc-block{background:var(--apricot);color:var(--ink)}
+.svc-labels .svc-block{background:var(--warning-surface);color:var(--warning)}
 .svc-labels .svc-eligible,.svc-workspace header .svc-labels span{background:var(--river);color:var(--paper)}
 .svc-list{list-style:none;margin:0;padding:0}
 .svc-list>li{padding-block:1.1rem;border-top:1px solid var(--line)}

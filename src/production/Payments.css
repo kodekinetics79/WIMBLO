@@ -66,7 +66,7 @@
 .pay-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr));margin:0;background:var(--mineral);border-radius:.5rem}
 .pay-totals.pay-wide{grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
 .pay-totals>div{padding:.5rem .75rem;min-width:0}
-.pay-totals>div:first-child{background:color-mix(in srgb,var(--apricot) 25%,var(--paper));border-radius:.5rem}
+.pay-totals>div:first-child{background:var(--selected-context);border-radius:.5rem}
 .pay-totals dt{font-size:.75rem;font-weight:500}
 .pay-totals dd{margin:.125rem 0 0;text-align:right;white-space:nowrap;font-size:1.25rem;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}
 .pay-totals.pay-wide dd{font-size:1rem}
