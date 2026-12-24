@@ -1,20 +1,30 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as codes,persistenceFail} from '../persistence/contract.js';
-import {assertUuid} from './fundraisingRules.js';
+import {assertUuid,MAX_ALLOCATIONS} from './fundraisingRules.js';
 
 const invalid=()=>persistenceFail(codes.INVALID,'Invalid import history page.');
 const incomplete=()=>persistenceFail(codes.CONFLICT,'The batch could not be reconciled with the gift ledger.');
 const id=z.string().uuid(),name=z.string().min(1);
 const money=z.number().int().positive();
 const allocation=z.object({designationId:id,name,amountCents:money});
+const validAllocations=(items,amount,min=1)=>Array.isArray(items)&&items.length>=min&&items.length<=MAX_ALLOCATIONS&&
+ new Set(items.map(a=>a.designationId)).size===items.length&&
+ items.every(a=>id.safeParse(a.designationId).success&&typeof a.name==='string'&&a.name.trim()&&Number.isSafeInteger(a.amountCents)&&a.amountCents>0)&&
+ items.reduce((sum,a)=>sum+a.amountCents,0)===amount;
+const originalAllocations=row=>row.allocations??[{designationId:row.designationId,name:row.designationName,amountCents:row.amountCents}];
 // Whitelist the public original data at every level. The stored receipt also
 // contains a review token which is private to the original import protocol.
 const originalSchema=z.object({
  giftIds:z.array(id).min(1).max(100),receiptCount:z.literal(0),
  rows:z.array(z.object({
   externalRef:name,partyId:id,donorName:name,giftDate:z.iso.date(),amountCents:money,paymentMethod:name,
-  designationId:id,designationName:name,pledgeId:id.nullable()
- })),
+  designationId:id.optional(),designationName:name.optional(),allocations:z.array(allocation).optional(),
+  pledgeId:id.nullable(),campaignId:id.optional(),campaignName:name.optional()
+ }).refine(row=>(row.campaignId===undefined)===(row.campaignName===undefined)&&
+  (row.allocations===undefined?row.designationId!==undefined&&row.designationName!==undefined:
+   row.designationId===undefined&&row.designationName===undefined&&row.pledgeId===null&&
+   validAllocations(row.allocations,row.amountCents,2)&&
+   row.allocations.every((a,i,all)=>i===0||all[i-1].designationId<a.designationId)))),
  designations:z.array(allocation),
  pledges:z.array(z.object({pledgeId:id,name,beforeCents:money,afterCents:z.number().int().nonnegative()}))
 });
@@ -74,9 +84,10 @@ SELECT
 function changed(row,source){
  return row.status!=='posted'||row.party_id!==source.partyId||row.amount_cents!==source.amountCents||
   row.gift_date!==source.giftDate||row.payment_method!==source.paymentMethod||row.external_ref!==source.externalRef||
-  row.pledge_id!==source.pledgeId||row.gift_type!=='cash'||row.campaign_id!==null||
+  row.pledge_id!==source.pledgeId||row.gift_type!=='cash'||row.campaign_id!==(source.campaignId??null)||
   row.gift_kind!==(source.pledgeId?'pledge_payment':'one_time')||
-  row.allocations.length!==1||row.allocations[0].designationId!==source.designationId;
+  row.allocations.length!==originalAllocations(source).length||
+  originalAllocations(source).some(a=>!row.allocations.some(b=>a.designationId===b.designationId&&a.amountCents===b.amountCents));
 }
 
 export async function reconcileGiftImport(db,{tenantId,batchId}){
@@ -91,6 +102,18 @@ export async function reconcileGiftImport(db,{tenantId,batchId}){
  if(original.rows.length!==meta.count||original.giftIds.length!==meta.count||new Set(original.giftIds).size!==meta.count||
     original.rows.reduce((sum,row)=>sum+row.amountCents,0)!==meta.totalCents)incomplete();
 
+ const originalFunds=new Map();
+ for(const row of original.rows)for(const a of originalAllocations(row)){
+  const prev=originalFunds.get(a.designationId);
+  if(prev&&prev.name!==a.name)incomplete();
+  originalFunds.set(a.designationId,{name:a.name,amountCents:(prev?.amountCents??0)+a.amountCents});
+ }
+ if(original.designations.length!==originalFunds.size)incomplete();
+ for(const a of original.designations){
+  const fund=originalFunds.get(a.designationId);
+  if(!fund||fund.name!==a.name||fund.amountCents!==a.amountCents)incomplete();
+  originalFunds.delete(a.designationId);
+ }
  const linked=new Set(original.rows.map(item=>item.pledgeId).filter(Boolean));
  const {rows:[facts]}=await db.query(snapshot,[tenantId,original.giftIds,[...linked],meta.currency]);
  if(!facts?.gifts||facts.gifts.length!==meta.count)incomplete();
@@ -108,7 +131,7 @@ export async function reconcileGiftImport(db,{tenantId,batchId}){
  const rows=original.giftIds.map((giftId,index)=>{
   const row=gifts.get(giftId);
   if(!row||row.currency!==meta.currency||!Number.isSafeInteger(row.amount_cents)||row.amount_cents<1||
-     !row.allocations?.length||row.allocations.reduce((sum,a)=>sum+a.amountCents,0)!==row.amount_cents)incomplete();
+     !validAllocations(row.allocations,row.amount_cents))incomplete();
   if(row.pledge_id)linked.add(row.pledge_id);
   if(row.status==='posted'){
    postedCount++;

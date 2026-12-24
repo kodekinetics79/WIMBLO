@@ -37,7 +37,10 @@
       "dependsOn": [
         "W01-donor-import"
       ],
-      "state": "planned",
+      "state": "in-progress",
+      "evidence": {
+        "plan": "docs/engineering/w02-campaign-import-local-2026-12-23.md"
+      },
       "acceptance": [
         "Map donors, campaigns and designations with exact minor-unit, currency and allocation checks.",
         "Preview and reconcile count and financial totals; refuse duplicate, invalid or ambiguous records and preserve correction history."

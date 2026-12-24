@@ -61,3 +61,36 @@ test('reject mixed currencies and enforce the 100 row limit without losing integ
  invalid(batch(101));
  invalid({...batch(2),source:batch(2).source.replace('USD','CAD')});
 });
+
+test('optional exact appended campaign ID is canonical; blank retains the legacy normalized gift',()=>{
+ const campaign='af222222-1234-4111-8222-112233445566', extended=header+',campaign_id';
+ const withCampaign=parse({source:[extended,[...row,campaign].join(',')].join('\n')});
+ assert.deepEqual(withCampaign,[{...parse()[0],campaignId:campaign}]);
+ assert.deepEqual(parse({source:[extended,[...row,''].join(',')].join('\n')}),parse());
+ for(const value of ['Appeal',campaign.toUpperCase(),' '+campaign,campaign+' ',campaign+':extra'])
+  invalid({source:[extended,[...row,value].join(',')].join('\n')});
+ // No guessed mapping, alternate order, duplicate header, or dropped/extra column.
+ for(const badHeader of [header+',campaign',header+',campaign_id,campaign_id',header.replace('receipt_status','campaign_id,receipt_status')])
+  invalid({source:[badHeader,[...row,campaign].join(',')].join('\n')});
+ invalid({source:[extended,row.join(',')].join('\n')});
+ invalid({source:[header,[...row,campaign].join(',')].join('\n')});
+ assert.throws(()=>compare([issued],{source:[receiptHeader+',campaign_id',[...issued,campaign].join(',')].join('\n')}),{code:PERSISTENCE_CODES.INVALID});
+});
+
+test('split template accepts exact conserved allocations, ordered by ID, and permits mixed old rows',()=>{
+ const other='cd111111-1234-4111-8111-112233445566', campaign='af222222-1234-4111-8222-112233445566';
+ const extended=header+',campaign_id,split_allocations';
+ const split=[...row.with(6,''),campaign,designation+':1000;'+other+':305'];
+ const legacy=[...row.with(0,'TX-2'),'',''];
+ const result=parse({source:[extended,split.join(','),legacy.join(',')].join('\n'),expectedCount:2,expectedCents:2610});
+ assert.deepEqual(result[0],{...parse()[0],campaignId:campaign,allocations:[
+  {designationId:other,amountCents:305},{designationId:designation,amountCents:1000}]});
+ assert.deepEqual(result[1],{...parse()[0],externalRef:'TX-2'});
+ for(const bad of [split.with(6,designation),split.with(7,pledge),split.with(10,designation+':1305'),
+  split.with(10,designation+':1000;'+designation+':305'),split.with(10,designation+':1000;'+other+':304'),
+  split.with(10,designation+':1000;'+other+':0305'),split.with(10,designation+':1000;'+other+':305.0'),
+  split.with(10,designation.toUpperCase()+':1000;'+other+':305'),split.with(10,designation+':1000;'+other+':0'),
+  split.with(10,designation+':1000; '+other+':305'),split.with(10,designation+':1000;'+other+':305;')])
+  invalid({source:[extended,bad.join(',')].join('\n')});
+ invalid({source:[header+',split_allocations,campaign_id',split.join(',')].join('\n')});
+});

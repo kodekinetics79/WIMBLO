@@ -105,3 +105,51 @@ test('invalid campaign pairs and unknown types hide the comparison',async()=>{
   await h.open();await h.show();assert.match(h.html(),/role="alert"/);
  }
 });
+
+test('campaign-attributed original and current records are visible even when the current attribution changes',async()=>{
+ const campaignId=randomUUID(),correctedId=randomUUID();
+ const initial={...original,rows:[{...original.rows[0],campaignId,campaignName:'Original winter drive'}]};
+ const posted={...row,status:'posted',changed:false,receipts:[],campaignId,campaignName:'Original winter drive'};
+ const live={...current,postedCount:1,postedCents:1234,designations:[allocation]};
+ for(const changed of [posted,{...posted,changed:true,campaignId:correctedId,campaignName:'Corrected winter drive'}]){
+  const h=setup(n=>n===1?page:{...detail,original:initial,current:{...live,rows:[changed]}});
+  await h.open();await h.show();const html=h.html();
+  for(const text of ['Original winter drive',campaignId,changed.campaignName,changed.campaignId,changed.changed?'Gift changed':'Gift unchanged'])assert.ok(html.includes(text),text);
+ }
+});
+test('incomplete original campaign pairs and falsely unchanged campaign IDs fail closed',async()=>{
+ const campaignId=randomUUID(),valid={campaignId,campaignName:'Original winter drive'};
+ const posted={...row,status:'posted',changed:false,receipts:[],...valid};
+ const live={...current,postedCount:1,postedCents:1234,designations:[allocation]};
+ for(const [initial,actual] of [[{campaignId},posted],[{campaignName:'Winter drive'},posted],[{campaignId:null,campaignName:null},posted],
+  [valid,{...posted,campaignId:randomUUID()}],[valid,{...posted,campaignId:null,campaignName:null}],[{},posted]]){
+  const h=setup(n=>n===1?page:{...detail,original:{...original,rows:[{...original.rows[0],...initial}]},current:{...live,rows:[actual]}});
+  await h.open();await h.show();assert.match(h.html(),/role="alert"/);assert.doesNotMatch(h.html(),/Avery/);
+ }
+});
+
+const otherDesignation=randomUUID();
+const split=[{designationId,name:'Housing',amountCents:700},{designationId:otherDesignation,name:'Food relief',amountCents:534}].sort((a,b)=>a.designationId.localeCompare(b.designationId));
+const splitOriginal={...original,rows:[{...facts,pledgeId:null,allocations:split}],designations:split,pledges:[]};
+const splitCurrentRow={...row,pledgeId:null,giftKind:'one_time',status:'posted',changed:false,receipts:[],allocations:split};
+const splitCurrent={...current,postedCount:1,postedCents:1234,rows:[splitCurrentRow],designations:split,pledges:[]};
+test('split history reconciles every original allocation and shows changed allocation amounts separately',async()=>{
+ const revised=split.map((a,i)=>({...a,amountCents:a.amountCents+(i===0?50:-50)}));
+ const h=setup(n=>n===1?page:{...detail,original:splitOriginal,current:{...splitCurrent,rows:[{...splitCurrentRow,allocations:revised,changed:true}],designations:revised}});
+ await h.open();await h.show();const html=h.html();
+ for(const text of ['Housing','Food relief','USD 7.00','USD 5.34','Gift changed'])assert.ok(html.includes(text),text);
+ const unchanged=setup(n=>n===1?page:{...detail,original:splitOriginal,current:splitCurrent});
+ await unchanged.open();await unchanged.show();assert.match(unchanged.html(),/Gift unchanged/);
+});
+test('split history rejects ambiguous original allocations and false unchanged allocation totals',async()=>{
+ const revised=split.map((a,i)=>({...a,amountCents:a.amountCents+(i===0?50:-50)}));
+ for(const [initial,live] of [
+  [{...splitOriginal,rows:[{...splitOriginal.rows[0],designationId,designationName:'Housing'}]},splitCurrent],
+  [{...splitOriginal,rows:[{...splitOriginal.rows[0],allocations:[split[0],split[0]]}]},splitCurrent],
+  [{...splitOriginal,rows:[{...splitOriginal.rows[0],allocations:split.map(a=>({...a,amountCents:1}))}]},splitCurrent],
+  [splitOriginal,{...splitCurrent,rows:[{...splitCurrentRow,allocations:revised}],designations:revised}]
+ ]){
+  const h=setup(n=>n===1?page:{...detail,original:initial,current:live});await h.open();await h.show();
+  assert.match(h.html(),/role="alert"/);assert.doesNotMatch(h.html(),/Avery/);
+ }
+});

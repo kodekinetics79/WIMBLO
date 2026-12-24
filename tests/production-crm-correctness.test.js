@@ -103,7 +103,7 @@ test('intermediate-width navigation keeps destination labels and Sign out visibl
 test('desktop navigation rail scrolls when its content exceeds the viewport',()=>{
  const css=readFileSync(new URL('src/production/production.css',root),'utf8'),rail=css.match(/\.prod-rail\{([^}]*)\}/)?.[1]||'';
  assert.match(rail,/overflow-y:auto/);
- assert.match(css,/\.prod-rail\s+:focus-visible\{[^}]*outline[^}]*#fff/i);
+ assert.match(css,/\.prod-rail\s+:focus-visible\{[^}]*outline:3px solid var\(--river\)/);
 });
 
 test('production typography uses the application design system without a second display-font dependency',()=>{

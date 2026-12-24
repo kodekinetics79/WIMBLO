@@ -136,13 +136,13 @@ components:
     rounded: "{rounded.control}"
     padding: "10px 12px"
   nav-item:
-    textColor: "{colors.rail-text}"
+    textColor: "{colors.ink}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
     padding: "4px 12px"
   nav-item-active:
     backgroundColor: "{colors.selected-context}"
-    textColor: "{colors.ink}"
+    textColor: "{colors.selected-ink}"
   status:
     textColor: "{colors.muted}"
   panel:
@@ -169,7 +169,7 @@ components:
 
 ## Overview
 
-Wimblo’s creative direction is **Gather**: separate pieces become one clear picture. The sculptural three-piece indigo/apricot mark remains the approved Gather asset. The production interface now follows **Harbor & Canopy**, a separate palette requested by the user: deep petroleum navigation, teal actions, quiet mineral surfaces and restrained honey-gold details. The older evaluator and the logo retain their historical materials; this is not a new logo or a claim of measured emotional response.
+Wimblo’s creative direction is **Gather**: separate pieces become one clear picture. The sculptural three-piece indigo/apricot mark remains the approved Gather asset. The production interface now follows **Harbor & Canopy**, a separate palette requested by the user: a deep petroleum operating-brief focal surface, light navigation, teal actions, quiet mineral surfaces and restrained honey-gold details. The older evaluator and the logo retain their historical materials; this is not a new logo or a claim of measured emotional response.
 
 The operating workspace keeps familiar record workflows, compact typography, exact financial values, and explicit next actions. The logo is the expressive signature; ordinary tables remain quiet. About is a reading surface inside the same identity, with a larger product statement and the real mark.
 
@@ -183,17 +183,17 @@ The evaluator uses synthetic records and local persistence. Brand polish does no
 |---|---|---|
 | accent / accent-hover | --river / --accent-hover | Primary action, links, active work tabs, chart selection |
 | selected-context / selected-ink | --selected-context / --selected-ink | Calm, identifiable selected panels, filters and records |
-| highlight | --highlight | Restrained gold current-navigation marker and emblem fallback; not a general status fill |
+| highlight | --highlight | Restrained meaningful highlight and emblem fallback; not a general status fill |
 | canvas / white / table-header | --mineral / --paper / --surface-subtle | Workspace, record surfaces, table headings and contextual inspectors |
 | ink / secondary-ink / muted / annotation | Corresponding CSS role | Content and supporting hierarchy |
 | line / field-border / control-border | Corresponding CSS role | One-pixel surfaces, fields, controls |
-| rail / rail-active / rail-hover / rail-text / rail-muted / rail-line | Corresponding CSS role | Deep petroleum navigation, clear active state, profile and login context |
+| rail / rail-active / rail-hover / rail-text / rail-muted / rail-line | Corresponding CSS role | Deep petroleum focal surface and its high-contrast supporting text; retained for dark contexts |
 | accent / chart-secondary | --river / --data-organization | Distinguishable teal and blue series with persistent labels and values |
 | danger / danger-surface / danger-border | --alert / --danger-surface / --alert | Destructive actions and recovery |
 | success / warning / info, paired surfaces | Corresponding CSS role | Explicit semantic status, not decorative KPI colors |
-| scroll-thumb / scroll-track | Corresponding CSS role | Global scroll baseline; dark rail has a deliberate adapter |
+| scroll-thumb / scroll-track | Corresponding CSS role | Global scroll baseline; navigation scroll remains bounded |
 
-Deep petroleum anchors the navigation; teal signals action and focus. Quiet mineral surfaces preserve contrast and visual hierarchy. Honey-gold marks the current destination or a specifically meaningful highlight, never generic KPI decoration. Selected states use a subtle teal tint, clear border, and text. Status uses explicit text/icons with distinct success, warning, error and information pairs; color alone never communicates business meaning. Chart values remain labeled and inspectable. This restrained role system is a usability hypothesis supported by contrast and browser checks, not a claim of universal color psychology or user preference.
+Deep petroleum anchors the operating brief; teal signals action, focus and active navigation. Quiet mineral and white surfaces preserve contrast and visual hierarchy. Honey-gold is reserved for a specifically meaningful highlight, never generic KPI decoration. Selected states use a subtle teal tint, clear border, and text. Status uses explicit text/icons with distinct success, warning, error and information pairs; color alone never communicates business meaning. Chart values remain labeled and inspectable. This restrained role system is a usability hypothesis supported by contrast and browser checks, not a claim of universal color psychology or user preference.
 
 ## Typography
 
@@ -206,7 +206,7 @@ Numbers use tabular figures. Monetary values stay right aligned, unwrapped, and 
 Hierarchy is carried by size, weight and colour together, so no view asks for everything at once.
 
 - **Size:** page title 24 > section title 16 > body 13 > metadata 12. One hero figure per view; the rest recede.
-- **Colour:** ink for what to read first, secondary ink for supporting values, muted for metadata, accent only for things you can act on. A calm teal selected treatment and restrained gold navigation marker make the active context visible without competing with primary actions.
+- **Colour:** ink for what to read first, secondary ink for supporting values, muted for metadata, accent only for things you can act on. A calm teal selected treatment and teal navigation marker make the active context visible without competing with primary actions.
 - **Weight:** 600 for titles, figures and actions; 400/500 for everything else. A status or badge is plain text, never a chip; an icon appears only for inactive states (voided, declined, closed, do not contact).
 - **Guidance:** each screen's one-line guidance is a quiet eyebrow above the title, never a second heading.
 - **Charts:** flat bars, one accent for the selected month, grey for the rest. Bars are keyboard-focusable; the inspector below states the exact saved value.
@@ -223,7 +223,7 @@ About uses a two-column introduction and three definition rows on desktop. On mo
 
 Working panels are flat, with one-pixel borders and no shadows. Three warm surface values establish hierarchy. Hover changes the surface, not elevation. The sticky topbar is opaque.
 
-The navigation rail is a flat solid petroleum surface with a deeper-tone selected row and a narrow honey-gold marker. The transparent Gather mark keeps its restrained relief as the only dimensional element in the product chrome. Working panels, navigation, the top bar and buttons are flat. Hover changes surface colour only and never moves labels or changes hit boxes.
+The navigation rail is a quiet light surface with a teal-tinted selected row and a narrow teal marker. A dark petroleum operating-brief header provides the desktop focal point. Role-admitted workspace launchers provide direct access to existing destinations, while the directory preview and task guide remain independently usable. The transparent Gather mark keeps its restrained relief as the only dimensional element in the product chrome. Working panels, navigation, the top bar and buttons are flat. Hover changes surface colour only and never moves labels or changes hit boxes.
 
 The 3D Gather raster supplies physical depth in branding. The giving chart retains its explicit flat/depth toggle and labeled exact-value inspector. No animated or decorative glow is added to records.
 

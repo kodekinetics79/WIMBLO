@@ -86,3 +86,50 @@ test('campaign-only corrections show the current campaign, gift type and gift ki
  assert.equal(current.rows[1].campaignId,null);
  assert.equal(current.rows[1].campaignName,null);
 });
+
+test('history preserves original reviewed campaign and marks only actual campaign ID corrections',async()=>{
+ const campaignId=randomUUID(),campaignName='Original appeal';
+ const record={...batch,summary:{...batch.summary,rows:[{...rows[0],campaignId,campaignName},rows[1]]}};
+ const attributed={...live[0],campaign_id:campaignId,campaign_name:'Renamed appeal'};
+ const unchanged=await reconcile({gifts:[attributed,live[1]]},record);
+ assert.equal(unchanged.original.rows[0].campaignId,campaignId);
+ assert.equal(unchanged.original.rows[0].campaignName,campaignName);
+ assert.equal('campaignId' in unchanged.original.rows[1],false);
+ assert.equal('campaignName' in unchanged.original.rows[1],false);
+ assert.deepEqual(unchanged.current.rows.map(row=>row.changed),[false,false]);
+ assert.equal(unchanged.current.rows[0].campaignName,'Renamed appeal');
+ for(const next of [null,randomUUID()]){
+  const corrected=await reconcile({gifts:[{...attributed,campaign_id:next,campaign_name:next?'Other appeal':null},live[1]]},record);
+  assert.equal(corrected.current.rows[0].campaignId,next);
+  assert.equal(corrected.current.rows[0].changed,true);
+  assert.equal(corrected.original.rows[0].campaignId,campaignId);
+  assert.equal(corrected.current.postedCents,202);
+ }
+ for(const malformed of [{campaignId},{campaignName},{campaignId:null,campaignName},{campaignId,campaignName:''}]){
+  await assert.rejects(reconcile({}, {...batch,summary:{...batch.summary,rows:[{...rows[0],...malformed},rows[1]]}}),{status:409});
+ }
+});
+
+test('original split allocations retain immutable names and compare allocation amounts independent of order',async()=>{
+ const second=randomUUID();
+ const split=[{...allocation,amountCents:60},{designationId:second,name:'Meals',amountCents:41}]
+  .sort((a,b)=>a.designationId.localeCompare(b.designationId));
+ const {designationId:ignored,designationName:ignoredName,...rest}=rows[1];
+ const original={...rest,allocations:split};
+ const record={...batch,summary:{...batch.summary,rows:[rows[0],original],
+   designations:[{...allocation,amountCents:161},{designationId:second,name:'Meals',amountCents:41}]}};
+ const liveSplit={...live[1],allocations:[...split].reverse().map(a=>({...a,name:'Renamed'}))};
+ const result=await reconcile({gifts:[live[0],liveSplit]},record);
+ assert.deepEqual(result.original.rows[1].allocations,split);
+ assert.equal('designationId' in result.original.rows[1],false);
+ assert.deepEqual(result.current.rows.map(r=>r.changed),[false,false]);
+ assert.equal(result.current.postedCents,202);
+ const shifted={...liveSplit,allocations:liveSplit.allocations.map((a,i)=>({...a,amountCents:a.amountCents+(i?1:-1)}))};
+ const corrected=await reconcile({gifts:[live[0],shifted]},record);
+ assert.equal(corrected.current.rows[1].changed,true);
+ assert.deepEqual(corrected.original.rows[1].allocations,split);
+ for(const invalid of [{...original,designationId},{...original,allocations:[split[0],split[0]]},
+  {...original,allocations:[split[0],{...split[1],amountCents:1}]},{...original,pledgeId}])
+  await assert.rejects(reconcile({gifts:[live[0],liveSplit]}, {...record,summary:{...record.summary,rows:[rows[0],invalid]}}),{status:409});
+ await assert.rejects(reconcile({gifts:[live[0],liveSplit]}, {...record,summary:{...record.summary,designations:batch.summary.designations}}),{status:409});
+});

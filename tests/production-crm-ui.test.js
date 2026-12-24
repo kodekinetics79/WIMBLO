@@ -332,6 +332,24 @@ test('directory dashboard never presents stale counts after a failure and handle
  assert.doesNotMatch(empty,/class="brief-mix-bar"/);
 });
 
+test('workspace launchpad exposes only admitted destinations with differentiated accessible names',()=>{
+ const render=role=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
+  client:{},session:{identity,membership:{...membership,role}},memberships:[membership],
+  initialRoute:'home',initialParties:[],modules:[modules[0],modules[1],{...modules[0],code:'payments'},{...modules[0],code:'marketing'},{...modules[0],code:'service',state:'disabled'}]
+ }));
+ const owner=render('owner'),viewer=render('viewer'),staff=render('staff');
+ for(const html of [owner,staff,viewer])assert.match(html,/aria-label="Workspaces"/);
+ assert.match(owner,/aria-label="Open Payments workspace"/);
+ assert.match(staff,/aria-label="Open Marketing workspace"/);
+ assert.doesNotMatch(staff,/aria-label="Open Payments workspace"/);
+ assert.doesNotMatch(viewer,/aria-label="Open Payments workspace"|aria-label="Open Marketing workspace"/);
+ for(const html of [owner,staff,viewer])assert.doesNotMatch(html,/aria-label="Open Service workspace"/);
+ assert.match(owner,/Open pipeline/);
+ assert.match(owner,/Sales is read-only/);
+ assert.match(owner,/aria-describedby="brief-sales-mode"/);
+ assert.match(owner,/id="brief-sales-mode">Read-only/);
+});
+
 test('the operating brief only offers the pipeline when Sales can be read',()=>{
  const home=sales=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
   client:{},session:{identity,membership},memberships:[membership],initialRoute:'home',initialParties:[],

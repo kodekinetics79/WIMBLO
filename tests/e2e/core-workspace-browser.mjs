@@ -14,11 +14,18 @@ async function navigate(page,mobile,label){
  await button(page.getByRole('navigation'),label).press('Enter');
 }
 async function checkPanel(page,panel,{alignStart=false}={}){
- if(alignStart)await panel.evaluate(node=>{
-  // Position the panel below the sticky workspace controls before assessing contrast.
-  node.style.scrollMarginTop='108px';
-  node.scrollIntoView({block:'start',behavior:'instant'});
-  node.style.removeProperty('scroll-margin-top');
+ if(alignStart)await panel.evaluate(async node=>{
+  await document.fonts.ready;
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  // Dashboard starts at the top of the page. Reset scroll after route focus
+  // instead of positioning its very tall region underneath sticky controls.
+  if(node.classList.contains('operating-brief'))window.scrollTo({top:0,behavior:'instant'});
+  else{
+   node.style.scrollMarginTop='108px';
+   node.scrollIntoView({block:'start',behavior:'instant'});
+   node.style.removeProperty('scroll-margin-top');
+  }
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  });
  else await panel.scrollIntoViewIfNeeded();
  await page.evaluate(axeSource);
