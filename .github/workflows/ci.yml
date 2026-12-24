@@ -6,9 +6,84 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  application:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check repository payload
+        run: node scripts/check-repository-payload.mjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run test:discipline
+      - run: npm run build
+      - run: npm run check:bundle-provenance
+      - run: npm run check:capability-admission
+      - run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: wimblo_admin
+          POSTGRES_PASSWORD: wimblo-foundation
+          POSTGRES_DB: wimblo_foundation
+        ports:
+          - 127.0.0.1:57733:5432
+        options: >-
+          --health-cmd "pg_isready -U wimblo_admin -d wimblo_foundation"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Restore isolated MinIO test image cache
+        id: minio-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/wimblo-minio-image
+          key: wimblo-minio-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ci/minio.Dockerfile') }}
+      - name: Build isolated MinIO test image
+        if: steps.minio-cache.outputs.cache-hit != 'true'
+        run: |
+          docker build -t wimblo-ci-minio - < .github/ci/minio.Dockerfile
+          mkdir -p "$RUNNER_TEMP/wimblo-minio-image"
+          docker save wimblo-ci-minio -o "$RUNNER_TEMP/wimblo-minio-image/minio.tar"
+      - run: npm ci
+      - run: npm run build
+      - name: Start MinIO for document journeys and accessibility
+        run: |
+          docker load -i "$RUNNER_TEMP/wimblo-minio-image/minio.tar"
+          docker run -d --name wimblo-verify-minio \
+            -e MINIO_ROOT_USER=wimbloverify \
+            -e MINIO_ROOT_PASSWORD=wimblo-verify-secret \
+            -p 127.0.0.1:57734:9000 \
+            wimblo-ci-minio server /data
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:57734/minio/health/ready >/dev/null; then exit 0; fi
+            echo "Waiting for the local object store ($attempt/30)"
+            sleep 2
+          done
+          docker logs wimblo-verify-minio
+          echo "MinIO did not become ready" >&2
+          exit 1
+      - run: npm run test:e2e
+      - run: npm run audit:a11y
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:17-alpine
@@ -41,14 +116,10 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Check repository payload
-        run: node scripts/check-repository-payload.mjs
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: npm
-      # Upstream's public prebuilt image is unavailable. Cache only the final test
-      # image built from checksum-verified source; never put images in Git.
       - name: Restore isolated MinIO test image cache
         id: minio-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -62,15 +133,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/wimblo-minio-image"
           docker save wimblo-ci-minio -o "$RUNNER_TEMP/wimblo-minio-image/minio.tar"
       - run: npm ci
-      - run: npm audit --omit=dev --audit-level=high
-      - run: npm run test:discipline
-      - run: npm run build
-      # Replaces the in-test `npm run build` that used to live in tests/production-crm-recovery.test.js.
-      - run: npm run check:bundle-provenance
-      - run: npm run check:capability-admission
-      # A service container cannot pass `server /data` to MinIO, so it is started here with the exact
-      # credentials and loopback port scripts/postgres-verify.mjs defaults to.
-      - name: Start MinIO for document journeys and recovery
+      - name: Start MinIO for PostgreSQL and recovery checks
         run: |
           docker load -i "$RUNNER_TEMP/wimblo-minio-image/minio.tar"
           docker run -d --name wimblo-verify-minio \
@@ -86,11 +149,6 @@ jobs:
           docker logs wimblo-verify-minio
           echo "MinIO did not become ready" >&2
           exit 1
-      - run: npm run test:e2e
-      - run: npm test
-      # axe-core over every screen in a real browser (the runner's preinstalled Chrome), plus 320px reflow.
-      # Starts its own throwaway API and Vite servers; see scripts/a11y-audit.mjs.
-      - run: npm run audit:a11y
       - run: npm run verify:postgres-boundaries
       - run: npm run verify:postgres-foundation
       # The 60+ tests under tests/postgres/ are outside every tests/*.test.js glob, so this is the only place they run.
