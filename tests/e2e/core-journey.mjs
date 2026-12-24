@@ -5,7 +5,7 @@ import {totp} from '../../server/mfa.js';
 import {createProductionHarness} from './production-harness.mjs';
 
 const viewports=[{name:'desktop',width:1440,height:900},{name:'mobile',width:390,height:844}];
-const excluded=['sales','fundraising','grants','marketing','volunteer','other capability packs'];
+const excluded=['sales','fundraising','grants','marketing','volunteer','other capability packs in core-only journeys'];
 const responseFor=(page,path,method)=>page.waitForResponse(response=>new URL(response.url()).pathname===path&&response.request().method()===method);
 export {responseFor,noOverflow,login,openPeople,logout};
 async function noOverflow(page){
@@ -88,7 +88,7 @@ async function login(page,origin,account,role){
 async function openPeople(page,mobile){
  if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
  const navigation=page.getByRole('navigation');
- assert.equal(await navigation.getByRole('button',{name:/marketing|volunteer/i}).count(),0,'Excluded modules must not be navigation destinations');
+ assert.equal(await navigation.getByRole('button',{name:/marketing|volunteer/i}).count(),0,'Modules not enabled in the core-only harness must not become navigation destinations');
  await navigation.getByRole('button',{name:'People & organizations',exact:true}).click();
  await page.getByRole('heading',{name:'People & organizations',exact:true}).waitFor();
  await noOverflow(page);

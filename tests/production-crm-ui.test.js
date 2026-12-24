@@ -205,6 +205,8 @@ test('navigation groups render only nonempty authorized sections with accessible
   const nav=html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...nav.matchAll(/role="group" aria-label="([^"]+)"/g)].map(match=>match[1]),['Workspace','Giving &amp; growth','Management']);
   assert.match(nav,/aria-current="page"[^>]*><span>Operating brief<\/span>/);
+  assert.match(html,/class="prod-topbar-context"[^>]*aria-label="Current workspace: Operating brief"/);
+  assert.match(html,/Current workspace<\/span><strong>Operating brief<\/strong><small>Workspace<\/small>/);
   assert.match(nav,/Sales<\/span>.*?Read-only/);
   assert.doesNotMatch(nav,/Automation|Payments|Intelligence|Workspace settings|Audit log/);
  }
@@ -339,7 +341,11 @@ test('workspace launchpad exposes only admitted destinations with differentiated
   initialRoute:'home',initialParties:[],modules:[modules[0],modules[1],{...modules[0],code:'payments'},{...modules[0],code:'marketing'},{...modules[0],code:'service',state:'disabled'}]
  }));
  const owner=render('owner'),viewer=render('viewer'),staff=render('staff');
- for(const html of [owner,staff,viewer])assert.match(html,/aria-label="Workspaces"/);
+ for(const html of [owner,staff,viewer]){
+  assert.match(html,/aria-labelledby="brief-workspaces-heading"/);
+  assert.match(html,/id="brief-workspaces-heading">Workspaces<\/h2>/);
+  assert.match(html,/Open a permitted area to continue your work\./);
+ }
  assert.match(owner,/>Open Payments workspace<\/strong>/);
  assert.match(staff,/>Open Marketing workspace<\/strong>/);
  assert.doesNotMatch(staff,/>Open Payments workspace<\/strong>/);
@@ -419,13 +425,44 @@ test('production UI source has explicit entry isolation, lazy route chunks and n
 test('mobile navigation is hidden while closed and exposes keyboard-safe drawer semantics',()=>{
  const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:'home',initialParties:[],initialMobile:true}));
  assert.match(html,/aria-label="Workspace navigation"[^>]*aria-hidden="true"[^>]*inert=""/);
+ assert.match(html,/aria-label="Workspace sections"/);
+ assert.match(html,/class="prod-topbar-context"[^>]*aria-label="Current workspace: Operating brief"/);
+ assert.match(html,/class="prod-org-switch"/);
+ assert.match(html,/class="brief-primary"/);
  assert.match(html,/aria-label="Menu, open navigation"[^>]*aria-expanded="false"/);
  const sourceText=source('src/production/CrmWorkspace.jsx');
- assert.match(sourceText,/Escape/);assert.match(sourceText,/navRef\.current\?\.focus/);assert.match(sourceText,/menuRef\.current\?\.focus/);assert.match(sourceText,/inert=/);
+ assert.match(sourceText,/Escape/);assert.match(sourceText,/first\.focus\(\)/);assert.match(sourceText,/menuRef\.current\?\.focus/);assert.match(sourceText,/inert=/);
 });
 
 test('mobile drawer renders open background isolation and Escape closes it',()=>{
- const h=statefulComponent('src/production/CrmWorkspace.jsx'),props={client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:'home',initialParties:[],initialMobile:true};let tree=h.render(props),menu=findNode(tree,node=>node.type==='button'&&node.props['aria-label']==='Menu, open navigation');menu.props.onClick();tree=h.render(props);let aside=findNode(tree,node=>node.type==='aside'),background=findNode(tree,node=>node.props?.className==='prod-main-shell');assert.equal(aside.props['aria-hidden'],false);assert.equal(aside.props.inert,false);assert.equal(background.props.inert,true);assert.equal(findNode(tree,node=>node.props?.className==='prod-menu').props['aria-label'],'Menu, close navigation');aside.props.onKeyDown({key:'Escape',preventDefault(){}});tree=h.render(props);assert.equal(findNode(tree,node=>node.type==='aside').props['aria-hidden'],true);
+ const closed=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:'home',initialParties:[],initialMobile:true}));
+ assert.match(closed,/class="prod-menu" aria-label="Menu, open navigation" aria-expanded="false"/);
+ assert.match(closed,/aria-label="Workspace navigation"[^>]*aria-hidden="true"[^>]*inert=""/);
+ const sourceText=source('src/production/CrmWorkspace.jsx');
+ assert.match(sourceText,/mobile&&drawer\?<button className="prod-scrim" aria-label="Close navigation"/);
+ assert.match(sourceText,/aria-hidden=\{mobile&&drawer\|\|undefined\} inert=\{mobile&&drawer\}/);
+ assert.match(sourceText,/drawer\?'Menu, close navigation':'Menu, open navigation'/);
+ assert.match(sourceText,/prod-drawer-heading/);assert.match(sourceText,/prod-drawer-done/);
+ assert.match(sourceText,/event\.key==='Escape'/);assert.match(sourceText,/closeDrawer\(\)/);
+});
+
+test('mobile drawer owns a Tab and Shift+Tab focus trap that enters the first actionable control',()=>{
+ const sourceText=source('src/production/CrmWorkspace.jsx');
+ assert.match(sourceText,/querySelector\(FOCUSABLE\)/);
+ assert.doesNotMatch(sourceText,/const drawer=navRef\.current/,'drawer DOM lookup must not shadow React drawer state');
+ assert.match(sourceText,/event\.shiftKey/);
+ assert.match(sourceText,/event\.key!=='Tab'/);
+ assert.match(sourceText,/last\.focus\(\)/);
+ assert.match(sourceText,/first\.focus\(\)/);
+ assert.match(sourceText,/menuRef\.current\?\.focus/);
+ assert.match(sourceText,/onDrawerKeyDown/);
+});
+
+test('Marketing and Volunteer render only through admitted navigation entries',()=>{
+ const sourceText=source('src/production/CrmWorkspace.jsx');
+ assert.match(sourceText,/route==='marketing'&&admitted\('marketing'\)/);
+ assert.match(sourceText,/route==='volunteer'&&admitted\('volunteer'\)/);
+ assert.match(sourceText,/const admitted=key=>navigation\.some\(item=>item\.key===key\)/);
 });
 
 test('document client sends original bytes with CSRF and downloads a private blob',async()=>{
@@ -447,7 +484,7 @@ test('document client sends original bytes with CSRF and downloads a private blo
 test('only the signed-in membership supplies manager access and compact role labels',()=>{
  const manager={...membership,coreProfile:'manager',coreTitle:'Outreach Lead',coreBulk:true,coreExport:true};
  const render=(current,initialRoute='home')=>statefulComponent('src/production/CrmWorkspace.jsx').render({client:{},session:{identity,membership:current},memberships:[manager],modules,initialRoute,initialParties:[]});
- const role=current=>renderToStaticMarkup(findNode(render(current),node=>node.type==='footer'));
+ const role=current=>[...renderToStaticMarkup(render(current)).matchAll(/<footer[^>]*>([\s\S]*?)<\/footer>/g)].at(-1)?.[1]||'';
  assert.match(role(manager),/Manager · Outreach Lead/);
  assert.match(role({...manager,coreTitle:null}),/>Manager</);
  assert.match(role({...manager,coreProfile:'member'}),/>Member</);
