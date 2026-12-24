@@ -129,8 +129,8 @@ test('enterprise shell uses only the 6px control and 8px panel radii',()=>{
 test('production shell declares a 320px responsive layout and visible reduced-motion policy',()=>{
  const css=readFileSync(new URL('src/production/production.css',root),'utf8');
  assert.match(css,/body\{[^}]*min-width:320px/);
- assert.match(css,/@media\s*\(max-width:420px\)/);
- assert.match(css,/\/\*[^*]*420px[^*]*\*\/|@media\s*\(max-width:420px\)/);
+ assert.match(css,/@media\s*\(max-width:700px\)/);
+ assert.match(css,/\/\*[^*]*420px[^*]*\*\/|@media\s*\(max-width:700px\)/);
  assert.match(css,/@media\s*\(prefers-reduced-motion:no-preference\)/);
  assert.match(css,/@media\s*\(prefers-reduced-motion:reduce\)/);
  assert.match(css,/@media\s*\(forced-colors:active\)/);

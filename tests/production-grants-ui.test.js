@@ -931,7 +931,7 @@ test('the Grants item sits after Fundraising and before the work timeline, and n
 
 test('CrmWorkspace lazy-loads Grants, routes only when the nav offers it, and hands over the signed-in identity',()=>{
   const text=source('src/production/CrmWorkspace.jsx');
-  assert.match(text,/lazy\(\(\)=>import\('\.\/GrantsWorkspace\.jsx'\)\)/);assert.match(text,/route==='grants'\?<GrantsWorkspace\b[^>]*identityId=\{session\.identity\.identityId\}/);
+  assert.match(text,/lazy\(\(\)=>import\('\.\/GrantsWorkspace\.jsx'\)\)/);assert.match(text,/if\(route==='grants'&&admitted\('grants'\)\)return <GrantsWorkspace\b[^>]*identityId=\{session\.identity\.identityId\}/);
   assert.match(text,/navigate\(next,focus=true\)\{if\(!navigation\.some\(item=>item\.key===next\)\)\{[^}]*return;/,'navigation refuses a route the pack does not offer');
 });
 

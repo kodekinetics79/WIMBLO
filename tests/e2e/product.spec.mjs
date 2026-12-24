@@ -99,7 +99,7 @@ function evidence(stdout){
  assert.equal(result.mode,'journey');
  assert.equal(result.scope,'admitted-core');
  assert.equal(result.cleanup,true);
- assert.deepEqual(result.excluded,['sales','fundraising','grants','marketing','volunteer','other capability packs']);
+ assert.deepEqual(result.excluded,['sales','fundraising','grants','marketing','volunteer','other capability packs in core-only journeys']);
  for(const name of ['desktop','mobile']){
   const journey=result.journeys.find(item=>item.viewport===name);
   assert.ok(journey,`Missing ${name} browser journey`);
@@ -118,7 +118,7 @@ test('preflight is explicitly not journey evidence, including the legacy evidenc
 });
 
 test('a launch-only result or refused database cannot be reported as a completed journey',async()=>{
- assert.throws(()=>evidence(marker+JSON.stringify({mode:'journey',scope:'admitted-core',cleanup:true,excluded:['sales','fundraising','grants','marketing','volunteer','other capability packs'],journeys:[]})),/Missing desktop browser journey/);
+ assert.throws(()=>evidence(marker+JSON.stringify({mode:'journey',scope:'admitted-core',cleanup:true,excluded:['sales','fundraising','grants','marketing','volunteer','other capability packs in core-only journeys'],journeys:[]})),/Missing desktop browser journey/);
  await assert.rejects(()=>run(process.execPath,['scripts/product-e2e.mjs'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0',WIMBLO_FOUNDATION_VERIFY_PG_URL:'postgres://local:local@127.0.0.2:57733/local'}}),error=>{
   assert.equal(error.code,1);
   assert.match(error.stderr,/refuses a nonlocal PostgreSQL host/);
