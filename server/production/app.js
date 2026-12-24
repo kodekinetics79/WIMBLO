@@ -93,13 +93,14 @@ export function createProductionApp({config,controlPool,tenantPool,clock=()=>new
   const origin=req.get('Origin');
   if(origin&&origin!==config.appOrigin){emit(req,res,'origin_refused',403,'ORIGIN_REFUSED');return res.status(403).json({error:'Origin is not allowed.',code:'ORIGIN_REFUSED'});}
   if(origin===config.appOrigin){res.setHeader('Access-Control-Allow-Origin',config.appOrigin);res.setHeader('Access-Control-Allow-Credentials','true');res.vary('Origin');}
-  if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH');res.setHeader('Access-Control-Allow-Headers','Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256');return res.status(204).end();}
+  if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH');res.setHeader('Access-Control-Allow-Headers','Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256,X-Entity-Type');return res.status(204).end();}
   next();
  });
  const bulkIpLimit=createRateLimit({clock,limit:60,rejectAtCapacity:true,keyFor:ipKey});
  const bulkIdentityLimit=createRateLimit({clock,limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession?.identityId||req.ip||'unknown'}`});
  app.post(BULK_PATHS,bulkIpLimit);
- app.use('/api/crm/imports',express.text({limit:'1mb',type:'text/csv'}));
+ // Keep the submitted CSV bytes intact for the typed import SHA-256 review.
+ app.use('/api/crm/imports',express.raw({limit:'1mb',type:'text/csv'}));
  app.use(express.json({limit:'64kb',strict:true,type:'application/json'}));
  let readyResult=null,readyUntil=0,readyProbe=null;
  const probeReady=()=>{

@@ -27,6 +27,18 @@ export const REPORT_DATASETS=Object.freeze({
 const MAX_FILTERS=10,MAX_TEXT=500,MAX_COLUMNS=20;
 const OPERATORS=Object.freeze({text:['eq','neq','contains'],integer:['eq','neq','gte','lte'],id:['eq','neq'],date:['eq','neq','gte','lte']});
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const importCountKeys=['rowCount','validCount','invalidCount','insertedCount','updatedCount','unchangedCount'];
+const confirmedPeopleBatch=(batch,expected)=>Boolean(batch&&batch.status==='committed'&&UUID.test(batch.batchId)&&
+  /^[a-f0-9]{64}$/.test(batch.sourceSha256)&&Number.isSafeInteger(batch.version)&&batch.version>=2&&
+  importCountKeys.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount>0&&batch.rowCount<=1000&&
+  batch.validCount===batch.rowCount&&batch.invalidCount===0&&batch.insertedCount+batch.updatedCount+batch.unchangedCount===batch.validCount&&
+  (batch.entityType===undefined||batch.entityType==='people')&&(batch.sourceSystem===undefined||batch.sourceSystem==='wimblo-ui')&&
+  (!expected||(batch.batchId===expected.batchId&&batch.sourceSha256===expected.sourceSha256&&batch.version===expected.version+1&&
+    importCountKeys.every(key=>batch[key]===expected[key])))&&
+  (batch.reversal===undefined||(batch.reversal?.batchId===batch.batchId&&batch.reversal.entityType==='people'&&
+    batch.updatedCount===0&&batch.unchangedCount===0&&batch.reversal.reversedCount===batch.insertedCount&&batch.insertedCount>0&&
+    typeof batch.reversal.reversedAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(batch.reversal.reversedAt)&&
+    Number.isFinite(Date.parse(batch.reversal.reversedAt)))));
 export const operatorsForType=type=>OPERATORS[type]?[...OPERATORS[type]]:[];
 const isoDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(`${value}T00:00:00Z`))&&new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 const isMoney=(spec,name)=>spec.fields[name]?.type==='integer'&&/Cents$/.test(name);
@@ -125,14 +137,15 @@ function previewTable({spec,shown,locale}){
   </>;
 }
 
-export default function ReportsWorkspace({client,modules=[],role='viewer',initialDashboard=null,locale}){
+export default function ReportsWorkspace({client,modules=[],role='viewer',initialDashboard=null,locale,onOpenImport}){
   const defaults=reportAccessForModules(modules,role),options=availableReportDatasets(modules,role),[picked,setPicked]=useState(null),
-    dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,spec=REPORT_DATASETS[dataset],{canImport,canSave,canExport}=reportAccessForDataset(modules,role,dataset);
+    dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,spec=REPORT_DATASETS[dataset],{canImport:roleCanImport,canSave,canExport}=reportAccessForDataset(modules,role,dataset),canImport=roleCanImport&&!client?.synthetic;
   const [builderState,setBuilder]=useState(()=>blankBuilder(dataset)),builder=builderState.dataset===dataset?builderState:blankBuilder(dataset),{columns,filters}=builder;
   const [dashboard,setDashboard]=useState(initialDashboard),[dashboardFor,setDashboardFor]=useState(initialDashboard?dataset:null),[dashboardFailed,setDashboardFailed]=useState(''),
     [error,setError]=useState(''),[preview,setPreview]=useState(null),[buildErrors,setBuildErrors]=useState(null),[reconciliation,setReconciliation]=useState(null),
     [reconciliationReason,setReconciliationReason]=useState(''),[importPreview,setImportPreview]=useState(null),[fileName,setFileName]=useState(''),[reportName,setReportName]=useState(''),
-    [saved,setSaved]=useState(''),review=useRef(null),previewRun=useRef(0);
+    [saved,setSaved]=useState(''),review=useRef(null),previewRun=useRef(0),importRun=useRef(0),importFileInput=useRef(null);
+  const canCommitImport=canImport&&importPreview?.status==='previewed'&&importPreview.invalidCount===0&&importPreview.validCount>0;
   async function load(signal){
     setError('');
     try{
@@ -172,11 +185,18 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
       if(run===previewRun.current)setPreview({key,status:'ready',columns:body.columns,rows:result.rows||[],truncated:Boolean(result.truncated)});
     }catch(e){if(run===previewRun.current&&e?.name!=='AbortError')setPreview({key,status:'error',message:e.message});}
   }
-  async function selectFile(event){const file=event.target.files?.[0];if(!file)return;review.current=createImportReview(file.name,await file.text());setFileName(file.name);setImportPreview(null);setReconciliation(null);setReconciliationReason('');setError('');}
-  async function reviewImportConflict(){if(!review.current)return null;const result=await client.request('/crm/imports/mappings/review',{method:'POST',body:review.current.source,headers:{'Content-Type':'text/csv','X-Source-System':'wimblo-ui'}}),conflict=result.conflicts?.[0]||null;setReconciliation(conflict);return conflict;}
-  async function previewImport(){if(!review.current)return;setError('');setReconciliation(null);try{const result=await client.request('/crm/imports/preview',{method:'POST',body:review.current.source,headers:{'Content-Type':'text/csv','Idempotency-Key':review.current.idempotencyKey,'X-Source-System':'wimblo-ui'}});setImportPreview(result.batch);}catch(e){if(e.status===409){try{const conflict=await reviewImportConflict();setError(conflict?'The import target changed after its last mapping. Review the exact saved target before continuing.':'The import preview is stale, but no reviewable mapping conflict was found.');}catch(reviewError){setError(reviewError.message);}}else setError(e.message);}}
-  async function reconcileImport(){if(!reconciliation||reconciliationReason.trim().length<10)return;setError('');try{await client.request('/crm/imports/mappings/reconcile',{method:'POST',body:{reviewedToken:reconciliation.reviewedToken,reason:reconciliationReason.trim()}});setReconciliation(null);setReconciliationReason('');await previewImport();}catch(e){setError(e.status===409?'This reconciliation review is stale. Review the import conflict again.':e.message);}}
-  async function commitImport(){if(!importPreview||!review.current)return;try{await client.request(`/crm/imports/${importPreview.batchId}/commit`,{method:'POST',body:review.current.source,headers:{'Content-Type':'text/csv','Idempotency-Key':review.current.idempotencyKey,'X-Source-System':'wimblo-ui','If-Match':String(importPreview.version),'X-Source-SHA256':importPreview.sourceSha256}});review.current=null;setFileName('');setImportPreview(null);}catch(e){setError(e.status===409?'The import preview is stale. Preview the exact file again.':e.message);}}
+  async function selectFile(event){
+    if(!canImport)return;const file=event.target.files?.[0],run=++importRun.current;review.current=null;setFileName('');setImportPreview(null);setReconciliation(null);setReconciliationReason('');setError('');
+    if(!file)return;try{if(file.size!==undefined&&(file.size<1||file.size>1024*1024))throw new Error('Choose a nonempty CSV no larger than 1 MiB.');const source=await file.text();if(run!==importRun.current)return;review.current=createImportReview(file.name,source);setFileName(file.name);}catch(e){if(run===importRun.current)setError(e.message);}
+  }
+  async function reviewImportConflict(current){if(!canImport||!current||review.current!==current)return null;const result=await client.request('/crm/imports/mappings/review',{method:'POST',body:current.source,headers:{'Content-Type':'text/csv','X-Source-System':'wimblo-ui'}});if(review.current!==current)return null;const conflict=result.conflicts?.[0]||null;setReconciliation(conflict);return conflict;}
+  function recordCommittedImport(batch,expected){
+    if(!confirmedPeopleBatch(batch,expected)){setError('The commit result could not be confirmed. Keep this file and retry the same import.');return false;}
+    review.current=null;setFileName('');if(importFileInput.current)importFileInput.current.value='';setImportPreview(batch);setError('');return true;
+  }
+  async function previewImport(){const current=review.current;if(!canImport||!current)return;setError('');setImportPreview(null);setReconciliation(null);try{const result=await client.request('/crm/imports/preview',{method:'POST',body:current.source,headers:{'Content-Type':'text/csv','Idempotency-Key':current.idempotencyKey,'X-Source-System':'wimblo-ui'}});if(review.current===current){if(result.batch?.status==='committed')recordCommittedImport(result.batch);else setImportPreview(result.batch);}}catch(e){if(review.current!==current)return;if(e.status===409){try{const conflict=await reviewImportConflict(current);if(review.current===current)setError(conflict?'The import target changed after its last mapping. Review the exact saved target before continuing.':'The import preview is stale, but no reviewable mapping conflict was found.');}catch(reviewError){if(review.current===current)setError(reviewError.message);}}else setError(e.message);}}
+  async function reconcileImport(){const current=review.current;if(!canImport||!current||!reconciliation||reconciliationReason.trim().length<10)return;setError('');try{await client.request('/crm/imports/mappings/reconcile',{method:'POST',body:{reviewedToken:reconciliation.reviewedToken,reason:reconciliationReason.trim()}});if(review.current!==current)return;setReconciliation(null);setReconciliationReason('');await previewImport();}catch(e){if(review.current===current)setError(e.status===409?'This reconciliation review is stale. Review the import conflict again.':e.message);}}
+  async function commitImport(){const current=review.current;if(!canCommitImport||!current)return;setError('');try{const result=await client.request(`/crm/imports/${importPreview.batchId}/commit`,{method:'POST',body:current.source,headers:{'Content-Type':'text/csv','Idempotency-Key':current.idempotencyKey,'X-Source-System':'wimblo-ui','If-Match':String(importPreview.version),'X-Source-SHA256':importPreview.sourceSha256}});if(review.current!==current)return;recordCommittedImport(result?.batch,importPreview);}catch(e){if(review.current===current){if(e.status===409)setImportPreview(null);setError(e.status===409?'The import preview is stale. Select the exact file again and preview it.':e.message);}}}
   async function saveReport(event){
     event.preventDefault();setError('');setSaved('');
     const body=definition();
@@ -224,16 +244,28 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',initia
         <label>Report name<input required name="reportName" maxLength="200" disabled={!canSave} value={reportName} onChange={event=>setReportName(event.target.value)}/></label>
         <button disabled={!canSave}>Save report</button></form>
       <article className="import-card"><h3>Preview people import</h3><p>The exact file stays in this browser only until you commit or leave.</p>
-        <label>CSV file<input type="file" accept="text/csv,.csv" disabled={!canImport} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
+        <label>CSV file<input ref={importFileInput} type="file" accept="text/csv,.csv" disabled={!canImport} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         <div className="prod-actions"><button disabled={!canImport||!review.current} onClick={previewImport}>Preview file</button>
-          <button disabled={!canImport||!importPreview} onClick={commitImport}>Commit import</button></div>
-        {importPreview?<dl><div><dt>New</dt><dd>{importPreview.insertedCount??0}</dd></div><div><dt>Updates</dt><dd>{importPreview.updatedCount??0}</dd></div>
+          <button disabled={!canCommitImport||!review.current} onClick={commitImport}>Commit import</button></div>
+        {canImport&&importPreview?.status==='committed'?<section className="constituent-import-result" aria-label="Confirmed import">
+          <div role="status"><h4>{importPreview.reversal?'Historical import':'Import complete'}</h4>
+            <p>{importPreview.reversal?<>{importPreview.reversal.reversedCount} records retired. Original import history and source mappings are retained; records were not deleted.</>:<>{importPreview.insertedCount} new, {importPreview.updatedCount} updated and {importPreview.unchangedCount} unchanged or linked.</>}</p>
+            {importPreview.reversal?<p>Confirmed at <time dateTime={importPreview.reversal.reversedAt}>{importPreview.reversal.reversedAt}</time></p>:null}</div>
+          <p className="constituent-party-id">Batch ID: <code>{importPreview.batchId}</code></p>
+          {importPreview.insertedCount>0&&importPreview.updatedCount===0&&importPreview.unchangedCount===0?
+            <><p>Review this batch in People &amp; organizations → Import CSV → Reverse a previous import.</p>
+              {onOpenImport?<button type="button" className="prod-secondary" onClick={()=>onOpenImport(importPreview.batchId)}>Open reversal review</button>:null}</>:
+            <p>Only batches containing new records without updates or links are eligible for reversal.</p>}
+        </section>:null}
+        {importPreview?.status==='previewed'?<dl><div><dt>New</dt><dd>{importPreview.insertedCount??0}</dd></div><div><dt>Updates</dt><dd>{importPreview.updatedCount??0}</dd></div>
           <div><dt>Unchanged</dt><dd>{importPreview.unchangedCount??0}</dd></div></dl>:null}
-        {reconciliation?<section aria-label="Review import mapping conflict"><h4>Review current mapped relationship</h4>
+        {importPreview?.invalidCount>0?<p role="alert">Fix the invalid rows and preview the corrected file before committing.</p>:null}
+        {importPreview?.ignoredColumnCount>0?<p role="status">Extra columns will not be imported. Review them before committing.</p>:null}
+        {canImport&&reconciliation?<section aria-label="Review import mapping conflict"><h4>Review current mapped relationship</h4>
           <dl><div><dt>External key</dt><dd>{reconciliation.externalKey}</dd></div><div><dt>Target relationship</dt><dd>{reconciliation.targetSubjectId}</dd></div>
             <div><dt>Mapped version</dt><dd>{reconciliation.mappingTargetVersion}</dd></div><div><dt>Current version</dt><dd>{reconciliation.currentTargetVersion}</dd></div></dl>
           <label>Reconciliation reason<input name="reconciliationReason" minLength="10" maxLength="500" required value={reconciliationReason} onChange={event=>setReconciliationReason(event.target.value)}/></label>
-          <button disabled={reconciliationReason.trim().length<10} onClick={reconcileImport}>Accept reviewed target version</button></section>:null}</article>
+          <button disabled={!canImport||reconciliationReason.trim().length<10} onClick={reconcileImport}>Accept reviewed target version</button></section>:null}</article>
     </div>
   </section>;
 }

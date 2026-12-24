@@ -17,9 +17,10 @@ function harness({mapping=null,overrides={}}={}){
   const marker=/\/\*([^*]+)\*\//.exec(sql)?.[1];
   if(overrides[marker])return overrides[marker](sql,values);
   switch(marker){
+   case 'import-actor:active':return {rows:[{active:true}],rowCount:1};
    case 'import-batch:by-key':return {rows:batch?[batch]:[],rowCount:batch?1:0};
    case 'import-map:snapshot':case 'import-map:commit-snapshot':return {rows:mapping?[mapping]:[],rowCount:mapping?1:0};
-   case 'import-batch:insert':batch={tenant_id:tenantId,batch_id:values[1],idempotency_key:values[2],source_system:values[3],source_sha256:values[4],mapping_sha256:values[5],preview_sha256:values[6],row_count:1,valid_count:1,invalid_count:0,inserted_count:values[11],updated_count:values[12],unchanged_count:values[13],status:'previewed',actor_identity_id:values[14],version:1,expires_at:'2026-11-12T00:00:00.000Z'};return {rows:[batch],rowCount:1};
+   case 'import-batch:insert':batch={tenant_id:tenantId,batch_id:values[1],idempotency_key:values[2],source_system:values[3],entity_type:'people',source_sha256:values[4],mapping_sha256:values[5],preview_sha256:values[6],row_count:1,valid_count:1,invalid_count:0,inserted_count:values[11],updated_count:values[12],unchanged_count:values[13],status:'previewed',actor_identity_id:values[14],version:1,expires_at:'2026-11-12T00:00:00.000Z'};return {rows:[batch],rowCount:1};
    case 'import-batch:lock':return {rows:[batch],rowCount:1};
    case 'import-party:update':return {rows:[{version:2}],rowCount:1};
    case 'import-batch:commit':return {rows:[{...batch,status:'committed',inserted_count:values[2],updated_count:values[3],unchanged_count:values[4],version:2}],rowCount:1};
@@ -30,7 +31,7 @@ function harness({mapping=null,overrides={}}={}){
  const base={tenantId,actorRole:'admin',actorIdentityId:identityId,batchId,idempotencyKey:'import-1',sourceSystem:'legacy',csv};
  return {service,calls,base,tenantId,identityId,batchId,commit:()=>({...base,expectedVersion:1,expectedSourceSha256:parsed.sourceSha256})};
 }
-const existingMapping=()=>({external_key:'A-1',target_subject_id:randomUUID(),source_row_hash:'0'.repeat(64),target_version:1,current_target_version:1});
+const existingMapping=()=>({external_key:'A-1',target_subject_id:randomUUID(),source_row_hash:'0'.repeat(64),target_version:1,current_target_version:1,current_target_status:'active'});
 
 test('import methods require owner or admin; staff and viewer are refused before any query',async()=>{
  const h=harness();
@@ -74,7 +75,9 @@ test('commit appends party.created history for inserted parties in the commit tr
  const events=h.calls.filter(call=>call.sql.includes('/*import-party-event:insert*/'));
  assert.equal(events.length,1);
  assert.match(events[0].sql,/INSERT INTO party_events\(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at\)/);
- assert.match(events[0].sql,/VALUES\(\$1,\$2,'party',\$3,\$4,\$5,\$6::jsonb,\$7::timestamptz\)/);
+ assert.match(events[0].sql,/SELECT \$1,\$2,'party',\$3,\$4,\$5,\$6::jsonb\|\|jsonb_build_object\('targetSha256',encode\(sha256/);
+ assert.match(events[0].sql,/'sourceRowHash',m.source_row_hash::text/);
+ assert.match(events[0].sql,/m\.last_batch_id=\(\$6::jsonb->>'batchId'\)::uuid/);
  const partyInsert=h.calls.find(call=>call.sql.includes('/*import-party:insert*/'));
  const [tenantId,eventId,targetId,action,actor,details,at]=events[0].values;
  assert.equal(tenantId,h.tenantId);assert.match(eventId,/^[0-9a-f-]{36}$/);assert.equal(targetId,partyInsert.values[1]);

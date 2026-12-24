@@ -176,3 +176,15 @@ test('service denies disabled core and viewer writes, but permits enabled staff 
     return true;
   });
 });
+
+test('tenant-scoped party and contact reads expose only the persisted import retirement marker for retired records',async()=>{
+ const partyId=randomUUID(),ordinaryId=randomUUID(),contactId=randomUUID();
+ const retired={...personRow(partyId,2),status:'inactive',import_retired_at:now},ordinary={...personRow(ordinaryId),status:'inactive',import_retired_at:null};
+ const contact={tenant_id:tenantId,contact_id:contactId,party_id:partyId,type:'phone',normalized_value:'5555555555',display_value:'5555555555',status:'retired',is_primary:false,verified_at:null,version:2,created_at:now,updated_at:now,import_retired_at:now};
+ const f=scriptedPool(sql=>sql.includes('/*party:get*/')?{rows:[retired],rowCount:1}:sql.includes('/*party:list*/')?{rows:[retired,ordinary],rowCount:2}:sql.includes('/*contact:list*/')?{rows:[contact],rowCount:1}:null);
+ const repository=createCrmRepository({tenantPool:f.pool,clock});
+ assert.equal((await repository.getParty(tenantId,partyId)).importRetiredAt,now);
+ const listed=await repository.listParties(tenantId);assert.equal(listed[0].importRetiredAt,now);assert.equal(listed[1].importRetiredAt,undefined);
+ assert.equal((await repository.listContacts(tenantId,{partyId}))[0].importRetiredAt,now);
+ assert.match(f.calls.find(call=>call.sql.includes('/*contact:list*/')).sql,/import_retired_at/);
+});

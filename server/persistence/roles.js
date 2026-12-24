@@ -23,7 +23,7 @@ export const TENANT_TABLES=Object.freeze([
  'parties','people','organizations','contact_points','relationships','party_events'
  ,'pipelines','pipeline_stages','leads','opportunities','opportunity_stage_events'
  ,'crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events'
- ,'crm_saved_reports','crm_import_batches','crm_import_source_mappings'
+ ,'crm_saved_reports','crm_import_batches','crm_import_source_mappings','crm_import_reversals'
  ,'fundraising_settings','fundraising_receipt_profiles','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations'
  ,'fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_events'
 ]);
@@ -42,7 +42,7 @@ export const OBJECT_METADATA_TENANT_UPDATABLE_COLUMNS=Object.freeze([
  'ciphertext_sha256','encryption_algorithm','encryption_key_id','provider_version','created_at','state_changed_at','deleted_at'
 ]);
 const PROTECTED_TABLE_GRANTS=Object.freeze(['tenants','object_metadata']);
-const APPEND_ONLY_TENANT_TABLES=Object.freeze(['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles']);
+const APPEND_ONLY_TENANT_TABLES=Object.freeze(['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','crm_import_reversals']);
 const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
  'fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts']);
 // fundraising_gift_allocations keeps full CRUD on purpose: a gift correction replaces its allocation lines.
@@ -66,8 +66,8 @@ export const CONTROL_PLANE_TABLES=Object.freeze([
 ]);
 const CONTROL_PLANE_SEQUENCE='wimblo_platform.control_audit_audit_id_seq';
 const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()']);
-const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
-export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_current_tenant()',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
+const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)','wimblo_platform.can_reverse_import(uuid,uuid)']);
+export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_current_tenant()',...TENANT_SECURITY_DEFINER_FUNCTIONS,'public.wimblo_crm_import_assert_party_reversible(uuid,uuid)']);
 const SECURITY_DEFINER_FUNCTIONS=Object.freeze([...CONTROL_PLANE_FUNCTIONS,...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit']);
 
@@ -214,6 +214,7 @@ export async function assertRowLevelSecurityEffective(session){
  const probes=[
   ...TENANT_READ_ONLY_TABLES.flatMap(target=>['INSERT','UPDATE','DELETE','TRUNCATE'].map(privilege=>({target,privilege}))),
   ...['DELETE','TRUNCATE'].map(privilege=>({target:'object_metadata',privilege})),
+  ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'crm_import_reversals',privilege})),
   ...OBJECT_METADATA_PROTECTED_COLUMNS.map(column_name=>({target:'object_metadata',column_name,privilege:'UPDATE'}))
  ];
  const {rows:privileges}=await session.query(

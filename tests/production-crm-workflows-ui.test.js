@@ -75,3 +75,32 @@ test('core-only reports render relationship data and suspended write keeps expor
 test('sales report definition uses only server-catalogued opportunity fields',()=>{
  const source=readFileSync(new URL('src/production/ReportsWorkspace.jsx',root),'utf8');assert.match(source,/\['name','status','amountCents','currency'\]/);assert.doesNotMatch(source,/stageName/);
 });
+
+test('import-retired party remains visible for audit but is read-only; ordinary inactive is still editable',()=>{
+ const retired={...party,status:'inactive',version:4,importRetiredAt:'2026-12-17T01:02:03Z'};
+ const h=harness('src/production/RelationshipWorkspace.jsx'),client={request:async()=>({})};
+ const rendered=html(h.render(ready({client,party:retired,initialRecord:retired,writable:true})));
+ assert.match(rendered,/Retired by import reversal/);assert.match(rendered,/read-only/i);
+ assert.doesNotMatch(rendered,/Edit relationship|Add contact|Record activity|Create task|Write note|Link attachment|Change owner|Editing expected saved version/);
+ const inactive={...party,status:'inactive'},ordinary=harness('src/production/RelationshipWorkspace.jsx');
+ const ordinaryRendered=html(ordinary.render(ready({client,party:inactive,initialRecord:inactive,writable:true})));
+ assert.match(ordinaryRendered,/Edit relationship/);assert.doesNotMatch(ordinaryRendered,/Retired by import reversal/);
+});
+
+test('saved contacts distinguish retired records from active contact values',()=>{
+ const h=harness('src/production/RelationshipWorkspace.jsx'),rendered=html(h.render(ready({client:{request:async()=>({})},writable:true,initialContacts:[
+  {contactId:'1',displayValue:'active@example.invalid',status:'active'},
+  {contactId:'2',displayValue:'retired@example.invalid',status:'retired',importRetiredAt:'2026-12-17T01:02:03Z'}]})));
+ assert.match(rendered,/<li>active@example.invalid<\/li>/);assert.match(rendered,/retired@example.invalid.*Retired by import reversal/);
+ assert.match(rendered,/Add contact/);
+});
+
+test('directory and operating brief label import-retired records while retaining ordinary inactive behavior',()=>{
+ const retired={...party,partyId:'20000000-0000-4000-8000-000000000002',status:'inactive',displayName:'Historical person',importRetiredAt:'2026-12-17T01:02:03Z'};
+ const props={client:{request:async()=>({})},session:{identity:{displayName:'Avery',identityId:signedInId},membership:{role:'staff',membershipId:'x'}},modules:[{code:'core',state:'enabled',capabilities:{read:true,write:true}}],initialParties:[{...party,status:'inactive'},retired]};
+ for(const route of ['people','home']){
+  const h=harness('src/production/CrmWorkspace.jsx'),rendered=html(h.render({...props,initialRoute:route}));
+  assert.match(rendered,/Historical person<\/strong><small>person · Retired by import reversal<\/small>/);
+  assert.match(rendered,/Avery &amp; Co<\/strong><small>person<\/small>/);
+ }
+});

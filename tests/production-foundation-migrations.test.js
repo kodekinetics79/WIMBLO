@@ -25,14 +25,14 @@ const ORIGINAL_CHECKSUMS=Object.freeze([
 const recorded=list=>list.map(({version,name,checksum})=>({version,name,checksum}));
 
 test('production foundation appends contiguous migrations without rewriting versions 1 through 5',()=>{
-  assert.equal(SCHEMA_VERSION,23);
-  assert.deepEqual(MIGRATIONS.map(entry=>entry.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]);
+  assert.equal(SCHEMA_VERSION,25);
+  assert.deepEqual(MIGRATIONS.map(entry=>entry.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]);
   assert.deepEqual(MIGRATIONS.slice(0,5).map(entry=>entry.checksum),ORIGINAL_CHECKSUMS);
 
   const plan=planMigrations(recorded(MIGRATIONS.slice(0,5)));
   assert.equal(plan.currentVersion,5);
-  assert.equal(plan.targetVersion,23);
-  assert.deepEqual(plan.pending.map(entry=>entry.version),[6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]);
+  assert.equal(plan.targetVersion,25);
+  assert.deepEqual(plan.pending.map(entry=>entry.version),[6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]);
 });
 
 test('a failed production-foundation migration rolls back without recording its ledger row',async()=>{
@@ -53,6 +53,18 @@ test('a failed production-foundation migration rolls back without recording its 
   });
   assert.ok(executed.includes('ROLLBACK'));
   assert.equal(executed.some(sql=>sql.startsWith('INSERT INTO wimblo_schema_migrations')&&sql.includes('VALUES($1,$2,$3)')),false);
+});
+
+test('migration 24 preflights BYPASSRLS before a global import-mapping backfill',async()=>{
+  const executed=[];
+  const session={async query(text){
+    executed.push(text);
+    if(text.startsWith('SELECT version'))return {rows:recorded(MIGRATIONS.slice(0,23))};
+    if(text.includes('FROM pg_roles'))return {rows:[{name:'wimblo_owner',rolsuper:false,rolbypassrls:false}]};
+    return {rows:[]};
+  }};
+  await assert.rejects(()=>applyMigrations(session),error=>error.code===PERSISTENCE_CODES.MIGRATION&&/BYPASSRLS/.test(error.message));
+  assert.equal(executed.some(sql=>sql==='BEGIN'),false,'migration must stop before changing the schema');
 });
 
 test('foundation migrations create control identity, module, job and lifecycle boundaries with forced tenant isolation',()=>{

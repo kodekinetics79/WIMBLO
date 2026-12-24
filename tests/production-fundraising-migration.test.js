@@ -70,18 +70,20 @@ function indexesOf(list){
 }
 const isPrefix=(shorter,longer)=>shorter.length<=longer.length&&shorter.every((column,position)=>column===longer[position]);
 
-test('the fundraising migration is appended as version 22, history is checksum-pinned except migration 20, and SCHEMA_VERSION follows',()=>{
- assert.equal(SCHEMA_VERSION,23);
- assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:23},(_,index)=>index+1));
- assert.equal(MIGRATIONS[VERSION-1].name,NAME);
+test('the fundraising migration remains at version 22, history is checksum-pinned except migration 20, and migrations 23, 24 and 25 follow',()=>{
+ assert.equal(SCHEMA_VERSION,25);
+ assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:25},(_,index)=>index+1));
+ assert.equal(MIGRATIONS[21].name,NAME);
+ assert.equal(MIGRATIONS[23].name,'constituent-import-mappings');
+ assert.equal(migration().checksum,'888d6839f6bc5f23596386298fbcd726236a679da03e44b1b7926eb69c9a48bf');
  assert.equal(MIGRATIONS.filter(entry=>entry.name===NAME).length,1);
  assert.equal(migration().version,VERSION);
  // Migration 20 comes from another change set that may still be edited, so it is deliberately left out of the pin.
  const history=MIGRATIONS.filter(entry=>entry.version<=21&&entry.version!==20).map(entry=>entry.checksum);
  assert.equal(history.length,20);
  assert.equal(createHash('sha256').update(history.join('\n')).digest('hex'),'fdcc83485339042c7e7ea015f6bcd726fee4246e31fb047ca29f05539153b952');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[VERSION,23],'a v21 database upgrades through the exact appended migrations');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,19))).pending.map(entry=>entry.version),[20,21,VERSION,23]);
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[VERSION,23,24,25],'a v21 database upgrades in order through 25');
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,19))).pending.map(entry=>entry.version),[20,21,VERSION,23,24,25]);
 });
 
 test('exactly ten fundraising tables are created, in dependency order, with the contracted column names',()=>{
@@ -255,7 +257,7 @@ const constraintIndexesOf=()=>NAMES.flatMap(name=>describe(name).keys.filter(key
 test('no new index duplicates, prefix-shadows or is shadowed by another index or a key, and names are unique and short',()=>{
  const created=indexesOf(migration().statements);
  assert.deepEqual(overlaps(created,constraintIndexesOf()),[]);
- const earlier=new Set(MIGRATIONS.slice(0,VERSION-1).flatMap(entry=>entry.statements).map(squash).map(sql=>sql.match(/^CREATE (?:UNIQUE )?INDEX (\w+) /)?.[1]).filter(Boolean));
+ const earlier=new Set(MIGRATIONS.filter(entry=>entry.version<VERSION).flatMap(entry=>entry.statements).map(squash).map(sql=>sql.match(/^CREATE (?:UNIQUE )?INDEX (\w+) /)?.[1]).filter(Boolean));
  const names=created.map(index=>index.name);
  assert.equal(new Set(names).size,names.length,'duplicate index name');
  for(const name of names){assert.equal(earlier.has(name),false,`${name} reuses an earlier index name`);assert.ok(name.length<=63,`${name} exceeds the identifier limit`);}
@@ -394,7 +396,7 @@ test('applying it runs after a bounded lock wait in one transaction, requires a 
   if(sql.startsWith('SELECT version'))return {rows:recorded(MIGRATIONS.slice(0,21))};
   return {rows:[],rowCount:0};
  }};
- const result=await applyMigrations(session,{list:MIGRATIONS.slice(0,VERSION)});
+ const result=await applyMigrations(session,{list:MIGRATIONS.slice(0,22)});
  assert.deepEqual(result.applied.map(entry=>entry.version),[VERSION]);
  const begin=log.indexOf('BEGIN');
  assert.equal(log[begin+1],"SET LOCAL lock_timeout = '3s'");

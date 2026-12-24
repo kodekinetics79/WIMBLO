@@ -59,19 +59,19 @@ function inventory(list){
 }
 const isPrefix=(shorter,longer)=>shorter.length<=longer.length&&shorter.every((column,position)=>column===longer[position]);
 
-test('migration 21 is appended after 1-20, history 1-19 is checksum-pinned, and SCHEMA_VERSION follows (migrations 22 and 23 come later)',()=>{
- assert.equal(SCHEMA_VERSION,23);
- assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:23},(_,index)=>index+1));
+test('migration 21 is appended after 1-20, history 1-19 is checksum-pinned, and SCHEMA_VERSION follows (migrations 22, 23, 24 and 25 come later)',()=>{
+ assert.equal(SCHEMA_VERSION,25);
+ assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:25},(_,index)=>index+1));
  assert.equal(MIGRATIONS[20].name,HOT_PATH_NAME,'the hot-path index migration is migration 21');
  assert.equal(MIGRATIONS.filter(entry=>entry.name===HOT_PATH_NAME).length,1);
  // If anyone edits migrations 1-19 this digest changes, and planMigrations would also refuse a live database.
  const digest=createHash('sha256').update(MIGRATIONS.slice(0,19).map(entry=>entry.checksum).join('\n')).digest('hex');
  assert.equal(digest,'1900f5d505564b935bbb298a596d5e739e54d3746f9f56f1d3b4b4273356c919');
  const fromTwenty=planMigrations(recorded(MIGRATIONS.slice(0,20)));
- assert.deepEqual(fromTwenty.pending.map(entry=>entry.version),[21,22,23],'a v20 database upgrades by applying the index migration and then migrations 22 and 23');
+ assert.deepEqual(fromTwenty.pending.map(entry=>entry.version),[21,22,23,24,25],'a v20 database upgrades by applying the index migration and then 22 through 25');
  const fromNineteen=planMigrations(recorded(MIGRATIONS.slice(0,19)));
- assert.deepEqual(fromNineteen.pending.map(entry=>entry.version),[20,21,22,23]);
- assert.equal(fromNineteen.targetVersion,23);
+ assert.deepEqual(fromNineteen.pending.map(entry=>entry.version),[20,21,22,23,24,25]);
+ assert.equal(fromNineteen.targetVersion,25);
 });
 
 test('the migration is index-only and expand-safe: plain CREATE INDEX, no destructive or locking-in-place DDL',()=>{

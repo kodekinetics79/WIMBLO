@@ -23,7 +23,7 @@
     "evaluate": "node scripts/evaluate.mjs",
     "verify:postgres": "node scripts/postgres-verify.mjs",
     "verify:postgres-foundation": "node scripts/postgres-foundation-verify.mjs",
-    "verify:postgres-boundaries": "node --test tests/integration/production-database-boundaries-postgres.test.js tests/integration/production-foundation-e2e.test.js tests/integration/production-fundraising-schema-postgres.test.js tests/integration/production-fundraising-api-postgres.test.js tests/integration/production-fundraising-receipts-postgres.test.js tests/integration/production-fundraising-reporting-postgres.test.js tests/integration/production-index-plans-postgres.test.js",
+    "verify:postgres-boundaries": "node --test tests/integration/production-database-boundaries-postgres.test.js tests/integration/production-foundation-e2e.test.js tests/integration/production-fundraising-schema-postgres.test.js tests/integration/production-fundraising-api-postgres.test.js tests/integration/production-fundraising-receipts-postgres.test.js tests/integration/production-fundraising-reporting-postgres.test.js tests/integration/production-index-plans-postgres.test.js tests/integration/production-constituent-import-postgres.test.js tests/integration/production-import-reversal-postgres.test.js tests/integration/production-import-reversal-http-postgres.test.js",
     "check:production-foundation": "node scripts/production-foundation-check.mjs",
     "certify:production-foundation:local": "npm run test:production-foundation && npm run build && npm audit --audit-level=high",
     "certify:crm:local": "node scripts/crm-production-certify.mjs",

@@ -120,10 +120,10 @@ test('the schema carries the access paths search and reporting depend on, and ex
 test('the application role receives only the grants it needs, and its name is validated',()=>{
  const grants=applicationRoleGrants('wimblo_app');
  // tenants and object_metadata are narrowed (REVOKE + SELECT; REVOKE + SELECT,INSERT + column UPDATE): see production-db-roles.test.js.
- assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+5+4);
+ assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+5+6);
  assert.ok(grants.includes('GRANT USAGE ON SCHEMA wimblo_platform TO wimblo_app'));
  for(const table of TENANT_TABLES.filter(name=>!['tenants','object_metadata'].includes(name))){
-  const expected=['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles'].includes(table)
+  const expected=['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','crm_import_reversals'].includes(table)
    ?`GRANT SELECT, INSERT ON ${table} TO wimblo_app`
    :['crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings','fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts'].includes(table)
     ?`GRANT SELECT, INSERT, UPDATE ON ${table} TO wimblo_app`
@@ -134,6 +134,8 @@ test('the application role receives only the grants it needs, and its name is va
  assert.ok(grants.includes('GRANT EXECUTE ON FUNCTION wimblo_platform.active_membership(uuid,uuid) TO wimblo_app'));
  assert.ok(grants.includes('GRANT EXECUTE ON FUNCTION wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz) TO wimblo_app'));
  assert.ok(grants.includes('GRANT EXECUTE ON FUNCTION public.wimblo_current_tenant() TO wimblo_app'));
+ assert.ok(grants.includes('GRANT EXECUTE ON FUNCTION public.wimblo_crm_import_assert_party_reversible(uuid,uuid) TO wimblo_app'));
+ assert.ok(grants.includes('GRANT EXECUTE ON FUNCTION wimblo_platform.can_reverse_import(uuid,uuid) TO wimblo_app'));
  assert.ok(grants.includes(`GRANT SELECT ON ${MIGRATION_LEDGER_TABLE} TO wimblo_app`));
  assert.equal(grants.some(g=>/GRANT ALL|SUPERUSER|BYPASSRLS/.test(g)),false);
  for(const bad of ['Robert; DROP TABLE records','wimblo app','','1role'])assert.throws(()=>applicationRoleGrants(bad),/lower-case identifier/);

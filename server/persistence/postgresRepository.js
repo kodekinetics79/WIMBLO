@@ -44,6 +44,7 @@ const TENANT_JSONB_COLUMNS=Object.freeze({
  opportunity_stage_events:['details'],
  crm_task_events:['details'],
  crm_saved_reports:['definition'],
+ crm_import_reversals:['receipt'],
  fundraising_receipts:['snapshot'],
  fundraising_events:['details']
 });

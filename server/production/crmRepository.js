@@ -54,7 +54,7 @@ const probability=value=>{
   return value;
 };
 
-const normalizeContact=(type,value)=>{
+export const normalizeContact=(type,value)=>{
   const raw=text(value,'Contact value',500);
   if(type==='email')return raw.toLowerCase();
   if(type==='phone')return raw.replace(/[^\d+]/g,'').toLowerCase();
@@ -85,6 +85,7 @@ const mapParty=(row,subtype)=>{
     partyType:row.party_type,
     displayName:row.display_name,
     status:row.status,
+    ...(row.import_retired_at?{importRetiredAt:row.import_retired_at}:{}),
     version:Number(row.version),
     createdAt:row.created_at,
     updatedAt:row.updated_at
@@ -102,6 +103,7 @@ const mapContact=row=>row?{
   normalizedValue:row.normalized_value,
   displayValue:row.display_value,
   status:row.status,
+  ...(row.import_retired_at?{importRetiredAt:row.import_retired_at}:{}),
   isPrimary:row.is_primary===true,
   verifiedAt:row.verified_at??null,
   version:Number(row.version),
@@ -372,7 +374,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,clock=timesta
   async function listContacts(tenantId,{partyId=null,limit=50,offset=0}={}){
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset),party=partyId===null?null:uuid(partyId,'Party ID');
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*contact:list*/ SELECT tenant_id,contact_id,party_id,type,normalized_value,display_value,status,is_primary,verified_at,version,created_at,updated_at
+      `/*contact:list*/ SELECT tenant_id,contact_id,party_id,type,normalized_value,display_value,status,is_primary,verified_at,version,created_at,updated_at,import_retired_at
        FROM contact_points WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2)
        ORDER BY is_primary DESC,type,contact_id LIMIT $3 OFFSET $4`,
       [tenant,party,take,skip]

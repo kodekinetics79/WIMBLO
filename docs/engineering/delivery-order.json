@@ -16,7 +16,8 @@
       "id": "W01-donor-import",
       "title": "Constituent, organization, relationship and contact import",
       "dependsOn": ["W00-foundation"],
-      "state": "planned",
+      "state": "in-progress",
+      "evidence": {"plan": "docs/superpowers/plans/2026-12-17-w01-constituent-import.md"},
       "acceptance": ["Preview, map, normalize and validate source records before authorized apply.", "Resolve duplicates, tenant scope, references and history; reconcile counts and prove safe replay, failure and controlled reversal."]
     },
     {

@@ -2,6 +2,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parsePostgresConnectionUrl} from '../persistence/databaseUrl.js';
 import {
+ TENANT_RUNTIME_FUNCTIONS,
  applyMigrations,
  applicationRoleGrants,
  assertSecurityDefinerOwnersBypassRls,
@@ -54,13 +55,13 @@ export async function assertRuntimeRoleHardening(session,{tenant,control}){
    CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname=ANY($2) AND c.relkind='S' AND has_sequence_privilege(role_name,c.oid,'UPDATE')`,[roles,RUNTIME_SCHEMAS]);
  const allowedFunctions={
-  [roles[0]]:['public.wimblo_current_tenant()','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)'],
+  [roles[0]]:TENANT_RUNTIME_FUNCTIONS,
   [roles[1]]:['wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()']
  };
  const {rows:functions}=await session.query(`SELECT requested.role_name,n.nspname||'.'||p.proname||'('||replace(oidvectortypes(p.proargtypes),', ', ',')||')' AS signature
    FROM unnest($1::text[]) requested(role_name)
    CROSS JOIN pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-   WHERE (n.nspname='wimblo_platform' OR p.oid=to_regprocedure('public.wimblo_current_tenant()'))
+   WHERE (n.nspname='wimblo_platform' OR p.oid=to_regprocedure('public.wimblo_current_tenant()') OR p.oid=to_regprocedure('public.wimblo_crm_import_assert_party_reversible(uuid,uuid)'))
     AND has_function_privilege(requested.role_name,p.oid,'EXECUTE')`,[roles]);
  const unsafeFunctions=functions.filter(row=>!allowedFunctions[row.role_name]?.includes(row.signature));
  const executable=new Map(roles.map(role=>[role,new Set(functions.filter(row=>row.role_name===role).map(row=>row.signature))]));

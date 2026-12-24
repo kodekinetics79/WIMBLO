@@ -7,15 +7,15 @@ const migration19=()=>MIGRATIONS.find(entry=>entry.version===19);
 const squash=sql=>sql.replace(/\s+/g,' ').trim();
 const statements19=()=>migration19().statements.map(squash);
 
-test('migrations 19 through 23 are forward migrations after 18 and history 1-18 is untouched',()=>{
- assert.equal(SCHEMA_VERSION,23);
- assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:23},(_,index)=>index+1));
+test('migrations 19 through 25 are contiguous after 18 and history 1-18 is untouched',()=>{
+ assert.equal(SCHEMA_VERSION,25);
+ assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:25},(_,index)=>index+1));
  // Checksummed history: if anyone edits migrations 1-18 this digest changes (and planMigrations would refuse a live database).
  const digest=createHash('sha256').update(MIGRATIONS.slice(0,18).map(entry=>entry.checksum).join('\n')).digest('hex');
  assert.equal(digest,'310ac930da1fd0113d3eb6585b37aa3a9f9fbee8e5469787497ee4b1dd00c5e7');
  assert.equal(createHash('sha256').update(MIGRATIONS.slice(0,22).map(entry=>entry.checksum).join('\n')).digest('hex'),'3029926a21b0caf12be7279a86b6ce515c9f55916838dcd349465b24bc02e509','storage correction must not rewrite already-applied migration 20 or any prior version');
  const upgrade=planMigrations(MIGRATIONS.slice(0,18).map(({version,name,checksum})=>({version,name,checksum})));
- assert.deepEqual(upgrade.pending.map(entry=>entry.version),[19,20,21,22,23],'a v18 database upgrades by applying exactly migrations 19 through 23');
+ assert.deepEqual(upgrade.pending.map(entry=>entry.version),[19,20,21,22,23,24,25],'a v18 database upgrades by applying exactly migrations 19 through 25');
 });
 
 test('party_events.actor_identity_id gains the sibling membership FK as NOT VALID and keeps NULL actors legal',()=>{

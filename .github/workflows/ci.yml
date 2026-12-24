@@ -56,6 +56,24 @@ jobs:
       # Replaces the in-test `npm run build` that used to live in tests/production-crm-recovery.test.js.
       - run: npm run check:bundle-provenance
       - run: npm test
+      - name: Verify constituent import and reversal in a real browser
+        run: |
+          browser_dir="$RUNNER_TEMP/wimblo-browser"
+          npm install --prefix "$browser_dir" --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          export PLAYWRIGHT_BROWSERS_PATH="$browser_dir/browsers"
+          node "$browser_dir/node_modules/playwright-core/cli.js" install --with-deps chromium
+          WIMBLO_BROWSER_PLAYWRIGHT="$browser_dir/node_modules/playwright-core/index.mjs" \
+          WIMBLO_BROWSER_PG_URL=postgres://wimblo_admin:wimblo-foundation@127.0.0.1:57733/wimblo_foundation \
+          WIMBLO_BROWSER_EVIDENCE_DIR="$RUNNER_TEMP/wimblo-browser-evidence" \
+            xvfb-run -a node --test tests/browser/production-constituent-import-browser.test.js
+      - name: Retain synthetic browser review screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wimblo-w01-browser-review
+          path: ${{ runner.temp }}/wimblo-browser-evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 3
       - run: npm run verify:postgres-boundaries
       - run: npm run verify:postgres-foundation
       # The 60+ tests under tests/postgres/ are outside every tests/*.test.js glob, so this is the only place they run.

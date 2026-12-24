@@ -16,7 +16,7 @@ function scriptedPool(responder){
 }
 
 test('migration 18 safely expands populated task history for reminder_due events',()=>{
- assert.equal(SCHEMA_VERSION,23);
+ assert.equal(SCHEMA_VERSION,25);
  const migration=MIGRATIONS.find(entry=>entry.version===18);assert.ok(migration);
  const sql=migration.statements.join('\n');
  assert.match(sql,/ADD CONSTRAINT crm_task_events_action_expand_check CHECK \(action IN \('created','updated','completed','reopened','cancelled','reminder_due'\)\) NOT VALID/);

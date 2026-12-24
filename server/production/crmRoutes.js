@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {MIMEType,TextDecoder} from 'node:util';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 
 const uuid=z.string().uuid();
@@ -66,6 +67,10 @@ const taskUpdateSchema=z.object({
 const noteSchema=z.object({noteId:uuid.optional(),title:z.string().trim().min(1).max(300),body:z.string().trim().min(1).max(10000)});
 const noteRevisionSchema=z.object({expectedVersion:z.number().int().min(1),body:z.string().trim().min(1).max(10000)});
 const importReconciliationSchema=z.object({reviewedToken:z.string().min(1).max(3000),reason:z.string().trim().min(10).max(500)}).strict();
+const reversalReviewSchema=z.object({}).strict();
+const reversalApplySchema=z.object({reviewedToken:z.string().min(1).max(3000),reason:z.string().trim().min(10).max(300)}).strict();
+const reversalKeySchema=z.string().trim().min(1).max(200).refine(value=>!value.includes(','));
+
 const attachmentSchema=z.object({linkId:uuid.optional(),objectId:z.string().trim().min(1).max(500),objectRevision:z.number().int().min(1),fileName:z.string().trim().min(1).max(255)});
 const ownerSchema=z.object({newOwnerIdentityId:uuid.nullable(),expectedVersion:z.number().int().min(1)});
 const reportRequestSchema=z.object({definition:z.unknown()}).strict();
@@ -179,12 +184,56 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
    app.post('/api/crm/exports',...exporter,async(req,res)=>{const result=await crmReportingService.exportReport({...parse(reportRequestSchema,req.body),...context(req)});res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition',`attachment; filename="${result.filename.replace(/[^A-Za-z0-9._-]/g,'_')}"`);res.setHeader('X-Content-Type-Options','nosniff');res.send(result.csv);});
   }
   if(crmImportService){
-   const importSource=req=>{const sourceSystem=req.get('X-Source-System');if(!sourceSystem||typeof req.body!=='string')persistenceFail(PERSISTENCE_CODES.INVALID,'Import source or CSV body is invalid.');return {sourceSystem,csv:req.body};};
+   const importSource=req=>{
+    const sourceSystem=req.get('X-Source-System');
+    if(!sourceSystem||!req.is('text/csv'))persistenceFail(PERSISTENCE_CODES.INVALID,'Import source or CSV body is invalid.');
+    let csv;
+    try{
+     const charset=new MIMEType(req.get('Content-Type')).params.get('charset');
+     if(charset&&!['utf-8','utf8'].includes(charset.toLowerCase()))throw new Error('Unsupported charset.');
+     // The raw production parser enforces 1 MiB. Fatal UTF-8 decoding rejects invalid
+     // bytes; ignoreBOM preserves a leading BOM as part of the submitted source hash.
+     csv=Buffer.isBuffer(req.body)?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(req.body):req.body;
+    }catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import CSV encoding is invalid.');}
+    if(typeof csv!=='string')persistenceFail(PERSISTENCE_CODES.INVALID,'Import CSV body is invalid.');
+    return {sourceSystem,csv};
+   };
    const importIdentity=req=>{const idempotencyKey=req.get('Idempotency-Key');if(!idempotencyKey)persistenceFail(PERSISTENCE_CODES.INVALID,'Import identity is invalid.');return {idempotencyKey,...importSource(req)};};
-   app.post('/api/crm/imports/preview',...importer,async(req,res)=>res.status(201).json({batch:await crmImportService.previewPeople({...importIdentity(req),...context(req)})}));
-   app.post('/api/crm/imports/mappings/review',...importer,async(req,res)=>res.json(await crmImportService.reviewPeopleMappingConflicts({...importSource(req),...context(req)})));
-   app.post('/api/crm/imports/mappings/reconcile',...importer,async(req,res)=>res.json({mapping:await crmImportService.reconcilePeopleMapping({...parse(importReconciliationSchema,req.body),...context(req)})}));
-   app.post('/api/crm/imports/:batchId/commit',...importer,async(req,res)=>{const expectedVersion=Number(req.get('If-Match')),expectedSourceSha256=req.get('X-Source-SHA256');if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)persistenceFail(PERSISTENCE_CODES.INVALID,'Import version is invalid.');res.json({batch:await crmImportService.commitPeople({...importIdentity(req),batchId:req.params.batchId,expectedVersion,expectedSourceSha256,...context(req)})});});
+   const importEntityType=req=>{
+    const entityType=req.get('X-Entity-Type')??'people';
+    if(!['people','organizations','contacts','relationships'].includes(entityType))persistenceFail(PERSISTENCE_CODES.INVALID,'Import entity type is invalid.');
+    return entityType;
+   };
+   const runImport=async(method,legacy,req,input,{mappingReview=false}={})=>{
+    const entityType=importEntityType(req);
+    if(mappingReview&&!['people','organizations'].includes(entityType))persistenceFail(PERSISTENCE_CODES.INVALID,'Mapping review supports people and organizations only.');
+    if(typeof crmImportService[method]==='function')return crmImportService[method]({...input,...context(req),entityType});
+    if(entityType!=='people')persistenceFail(PERSISTENCE_CODES.INVALID,'Import entity type is unavailable.');
+    return crmImportService[legacy]({...input,...context(req)});
+   };
+   app.post('/api/crm/imports/preview',...importer,async(req,res)=>res.status(201).json({batch:await runImport('previewEntity','previewPeople',req,importIdentity(req))}));
+   app.post('/api/crm/imports/mappings/review',...importer,async(req,res)=>res.json(await runImport('reviewEntityMappingConflicts','reviewPeopleMappingConflicts',req,importSource(req),{mappingReview:true})));
+   app.post('/api/crm/imports/mappings/reconcile',...importer,async(req,res)=>res.json({mapping:await runImport('reconcileEntityMapping','reconcilePeopleMapping',req,parse(importReconciliationSchema,req.body),{mappingReview:true})}));
+   if(typeof crmImportService.reviewReversal==='function'&&typeof crmImportService.reverseImport==='function'){
+    const reversalBatch=req=>{
+     if(!req.is('application/json'))persistenceFail(PERSISTENCE_CODES.INVALID,'Import reversal requires a JSON body.');
+     return parse(uuid,req.params.batchId).toLowerCase();
+    };
+    app.post('/api/crm/imports/:batchId/reversal/review',...importer,async(req,res)=>{
+     const batchId=reversalBatch(req);parse(reversalReviewSchema,req.body);
+     res.json({review:await crmImportService.reviewReversal({batchId,...context(req)})});
+    });
+    app.post('/api/crm/imports/:batchId/reversal/apply',...importer,async(req,res)=>{
+     const batchId=reversalBatch(req),input=parse(reversalApplySchema,req.body),idempotencyKey=parse(reversalKeySchema,req.get('Idempotency-Key'));
+     res.json({reversal:await crmImportService.reverseImport({...input,batchId,idempotencyKey,...context(req)})});
+    });
+   }
+   app.post('/api/crm/imports/:batchId/commit',...importer,async(req,res)=>{
+    const versionHeader=req.get('If-Match'),expectedVersion=Number(versionHeader),expectedSourceSha256=req.get('X-Source-SHA256');
+    if(!/^[1-9][0-9]*$/.test(versionHeader??'')||!Number.isSafeInteger(expectedVersion))persistenceFail(PERSISTENCE_CODES.INVALID,'Import version is invalid.');
+    if(!/^[a-f0-9]{64}$/.test(expectedSourceSha256??''))persistenceFail(PERSISTENCE_CODES.INVALID,'Import source digest is invalid.');
+    res.json({batch:await runImport('commitEntity','commitPeople',req,{...importIdentity(req),batchId:req.params.batchId,expectedVersion,expectedSourceSha256})});
+   });
   }
   return crmService;
 }

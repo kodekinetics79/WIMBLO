@@ -118,3 +118,12 @@ test('the default sink writes one JSON line to stderr',async t=>{
  }finally{process.stderr.write=original;}
  const lines=written.filter(chunk=>chunk.includes('"event"'));assert.equal(lines.length,1);assert.equal(JSON.parse(lines[0]).event,'login_failed');assert.ok(lines[0].endsWith('\n'));
 });
+
+test('typed CRM import preflight allows the entity header only for the trusted app origin',async t=>{
+ const f=await start(t),headers={Origin:ORIGIN,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'Content-Type,X-Entity-Type,Idempotency-Key,X-Source-System,X-Source-SHA256,If-Match,X-CSRF-Token'};
+ const response=await f.request('/api/crm/imports/preview',{method:'OPTIONS',headers});
+ assert.equal(response.status,204);
+ assert.equal(response.headers.get('access-control-allow-origin'),ORIGIN);
+ assert.ok(response.headers.get('access-control-allow-headers').toLowerCase().split(',').includes('x-entity-type'));
+ assert.equal((await f.request('/api/crm/imports/preview',{method:'OPTIONS',headers:{...headers,Origin:'https://untrusted.example.test'}})).status,403);
+});

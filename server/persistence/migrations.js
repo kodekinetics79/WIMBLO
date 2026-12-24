@@ -1518,6 +1518,259 @@ export const MIGRATIONS=Object.freeze([
    $fn$`,
   `REVOKE ALL ON FUNCTION public.wimblo_object_deletion_fence() FROM PUBLIC`,
   `CREATE TRIGGER object_deletion_confirmation_fence BEFORE UPDATE ON object_metadata FOR EACH ROW EXECUTE FUNCTION public.wimblo_object_deletion_fence()`
+ ]),
+ migration(24,'constituent-import-mappings',[
+  // Extend the existing importer. Old writer SQL and existing people mappings retain their record UUID.
+  `ALTER TABLE crm_import_batches ADD CONSTRAINT crm_import_batches_type_expand_check CHECK (entity_type IN ('people','organizations','contacts','relationships')) NOT VALID`,
+  `ALTER TABLE crm_import_batches VALIDATE CONSTRAINT crm_import_batches_type_expand_check`,
+  `ALTER TABLE crm_import_batches DROP CONSTRAINT crm_import_batches_entity_type_check`,
+  `ALTER TABLE crm_import_batches RENAME CONSTRAINT crm_import_batches_type_expand_check TO crm_import_batches_entity_type_check`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mappings_type_expand_check CHECK (entity_type IN ('people','organizations','contacts','relationships')) NOT VALID`,
+  `ALTER TABLE crm_import_source_mappings VALIDATE CONSTRAINT crm_import_mappings_type_expand_check`,
+  `ALTER TABLE crm_import_source_mappings DROP CONSTRAINT crm_import_source_mappings_entity_type_check`,
+  `ALTER TABLE crm_import_source_mappings RENAME CONSTRAINT crm_import_mappings_type_expand_check TO crm_import_source_mappings_entity_type_check`,
+  // Every mapping's last batch must be in the same tenant, source and entity type.
+  `ALTER TABLE crm_import_batches ADD CONSTRAINT crm_import_batches_source_kind_key UNIQUE (tenant_id,batch_id,source_system,entity_type)`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mappings_batch_scope_fk FOREIGN KEY (tenant_id,last_batch_id,source_system,entity_type) REFERENCES crm_import_batches(tenant_id,batch_id,source_system,entity_type) ON DELETE RESTRICT`,
+  `ALTER TABLE crm_import_source_mappings DROP CONSTRAINT crm_import_source_mappings_tenant_id_last_batch_id_fkey`,
+  // Real nullable FK columns, not generated columns: ordinary logical exports/restores include the complete row.
+  // The trigger derives them from the existing public identity and cannot retarget a mapped source key.
+  `ALTER TABLE crm_import_source_mappings ADD COLUMN party_subject_id uuid, ADD COLUMN person_target_id uuid, ADD COLUMN organization_target_id uuid, ADD COLUMN contact_target_id uuid, ADD COLUMN relationship_target_id uuid`,
+  `CREATE FUNCTION wimblo_crm_import_mapping_target() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    BEGIN
+     IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.source_system,NEW.entity_type,NEW.external_key,NEW.target_subject_id)
+         IS DISTINCT FROM (OLD.tenant_id,OLD.source_system,OLD.entity_type,OLD.external_key,OLD.target_subject_id) THEN
+      RAISE EXCEPTION 'An import mapping cannot move to another source key or target' USING ERRCODE='23514', CONSTRAINT='crm_import_mapping_target_immutable';
+     END IF;
+     NEW.party_subject_id := CASE WHEN NEW.entity_type IN ('people','organizations') THEN NEW.target_subject_id ELSE NULL END;
+     NEW.person_target_id := CASE WHEN NEW.entity_type='people' THEN NEW.target_subject_id ELSE NULL END;
+     NEW.organization_target_id := CASE WHEN NEW.entity_type='organizations' THEN NEW.target_subject_id ELSE NULL END;
+     NEW.contact_target_id := CASE WHEN NEW.entity_type='contacts' THEN NEW.target_subject_id ELSE NULL END;
+     NEW.relationship_target_id := CASE WHEN NEW.entity_type='relationships' THEN NEW.target_subject_id ELSE NULL END;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER crm_import_mapping_target BEFORE INSERT OR UPDATE ON crm_import_source_mappings FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_mapping_target()`,
+  // Backfill from the old constrained people identity without changing historical source hashes or versions.
+  `UPDATE crm_import_source_mappings SET party_subject_id=target_subject_id, person_target_id=target_subject_id`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mapping_typed_targets CHECK (
+    party_subject_id IS NOT DISTINCT FROM CASE WHEN entity_type IN ('people','organizations') THEN target_subject_id ELSE NULL END
+    AND person_target_id IS NOT DISTINCT FROM CASE WHEN entity_type='people' THEN target_subject_id ELSE NULL END
+    AND organization_target_id IS NOT DISTINCT FROM CASE WHEN entity_type='organizations' THEN target_subject_id ELSE NULL END
+    AND contact_target_id IS NOT DISTINCT FROM CASE WHEN entity_type='contacts' THEN target_subject_id ELSE NULL END
+    AND relationship_target_id IS NOT DISTINCT FROM CASE WHEN entity_type='relationships' THEN target_subject_id ELSE NULL END
+   )`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mapping_subject_fk FOREIGN KEY (tenant_id,party_subject_id) REFERENCES crm_subjects(tenant_id,subject_id) ON DELETE RESTRICT`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mapping_person_fk FOREIGN KEY (tenant_id,person_target_id) REFERENCES people(tenant_id,party_id) ON DELETE RESTRICT`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mapping_organization_fk FOREIGN KEY (tenant_id,organization_target_id) REFERENCES organizations(tenant_id,party_id) ON DELETE RESTRICT`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mapping_contact_fk FOREIGN KEY (tenant_id,contact_target_id) REFERENCES contact_points(tenant_id,contact_id) ON DELETE RESTRICT`,
+  `ALTER TABLE crm_import_source_mappings ADD CONSTRAINT crm_import_mapping_relationship_fk FOREIGN KEY (tenant_id,relationship_target_id) REFERENCES relationships(tenant_id,relationship_id) ON DELETE RESTRICT`,
+  // Drop the old people-only FKs only after their conditional replacements are validated.
+  `ALTER TABLE crm_import_source_mappings DROP CONSTRAINT crm_import_source_mappings_tenant_id_target_subject_id_fkey, DROP CONSTRAINT crm_import_source_mappings_tenant_id_target_subject_id_fkey1`
+ ]),
+ migration(25,'constituent-import-reversal',[
+  // A distinct marker retains ordinary historical inactive/merged CRM semantics and permits exact restores.
+  // It is not an independent business status; once set, the original row is a permanent tombstone.
+  ...[['parties','inactive'],['contact_points','retired'],['relationships','ended']].map(([table,status])=>
+   `ALTER TABLE ${table} ADD COLUMN import_retired_at timestamptz, ADD CONSTRAINT ${table}_import_retirement_status CHECK (import_retired_at IS NULL OR status='${status}')`),
+  `CREATE TABLE crm_import_reversals(
+    tenant_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    idempotency_key text NOT NULL CHECK (char_length(btrim(idempotency_key)) BETWEEN 1 AND 200 AND char_length(idempotency_key)<=200),
+    actor_identity_id uuid NOT NULL,
+    reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 300 AND char_length(reason)<=300),
+    reversed_count integer NOT NULL CHECK (reversed_count BETWEEN 1 AND 1000),
+    receipt jsonb NOT NULL CHECK ((
+     jsonb_typeof(receipt)='object' AND octet_length(receipt::text)<=4096
+     AND receipt-ARRAY['batchId','entityType','reversedCount','reversedAt','requestSha256']='{}'::jsonb
+     AND jsonb_typeof(receipt->'batchId')='string' AND receipt->>'batchId'=batch_id::text
+     AND jsonb_typeof(receipt->'entityType')='string' AND receipt->>'entityType' IN ('people','organizations','contacts','relationships')
+     AND jsonb_typeof(receipt->'reversedCount')='number' AND receipt->'reversedCount'=to_jsonb(reversed_count)
+     AND jsonb_typeof(receipt->'reversedAt')='string' AND receipt->>'reversedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$'
+     AND jsonb_typeof(receipt->'requestSha256')='string' AND receipt->>'requestSha256' ~ '^[a-f0-9]{64}$'
+    ) IS TRUE),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((receipt->>'reversedAt')::timestamptz=created_at),
+    PRIMARY KEY (tenant_id,batch_id),
+    UNIQUE (tenant_id,idempotency_key),
+    FOREIGN KEY (tenant_id,batch_id) REFERENCES crm_import_batches(tenant_id,batch_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE FUNCTION wimblo_crm_import_reversal_receipt() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE proven boolean;
+    BEGIN
+     IF TG_OP<>'INSERT' THEN
+      RAISE EXCEPTION 'Import reversal receipt is append-only' USING ERRCODE='23514';
+     END IF;
+     IF NOT EXISTS(SELECT 1 FROM crm_import_batches b WHERE b.tenant_id=NEW.tenant_id AND b.batch_id=NEW.batch_id AND
+         b.status='committed' AND b.entity_type=NEW.receipt->>'entityType' AND b.inserted_count=NEW.reversed_count AND
+         b.row_count=NEW.reversed_count AND b.updated_count=0 AND b.unchanged_count=0 AND b.invalid_count=0) THEN
+      RAISE EXCEPTION 'Import reversal receipt requires a committed creation-only batch' USING ERRCODE='23514';
+     END IF;
+     -- A receipt cannot claim retirement solely from committed batch metadata. Its original
+     -- typed mappings, actual timestamped tombstones, and both audit events must agree.
+     -- The logical restore order inserts those rows before receipts, preserving the same proof.
+     WITH mapped AS (
+      SELECT m.*, b.actor_identity_id AS original_actor,
+       CASE m.entity_type WHEN 'contacts' THEN 'contact' WHEN 'relationships' THEN 'relationship' ELSE 'party' END AS event_type,
+       COALESCE(p.import_retired_at,c.import_retired_at,r.import_retired_at) AS retired_at,
+       COALESCE(p.version,c.version,r.version) AS retired_version
+      FROM crm_import_source_mappings m JOIN crm_import_batches b ON b.tenant_id=m.tenant_id AND b.batch_id=m.last_batch_id
+      LEFT JOIN parties p ON p.tenant_id=m.tenant_id AND p.party_id=m.party_subject_id
+      LEFT JOIN contact_points c ON c.tenant_id=m.tenant_id AND c.contact_id=m.contact_target_id
+      LEFT JOIN relationships r ON r.tenant_id=m.tenant_id AND r.relationship_id=m.relationship_target_id
+      WHERE m.tenant_id=NEW.tenant_id AND m.last_batch_id=NEW.batch_id
+     )
+     SELECT count(*)=NEW.reversed_count AND count(DISTINCT m.target_subject_id)=NEW.reversed_count AND count(*) FILTER (
+      WHERE m.target_version=1 AND m.retired_version=2 AND m.retired_at=NEW.created_at
+       AND EXISTS (SELECT 1 FROM party_events e WHERE e.tenant_id=m.tenant_id AND e.target_type=m.event_type AND e.target_id=m.target_subject_id
+        AND e.action=m.event_type||'.created' AND e.actor_identity_id=m.original_actor
+        AND e.details ? 'batchId' AND e.details->>'batchId'=NEW.batch_id::text AND e.details->>'sourceSystem'=m.source_system AND e.details->>'externalKey'=m.external_key)
+       AND EXISTS (SELECT 1 FROM party_events e WHERE e.tenant_id=m.tenant_id AND e.target_type=m.event_type AND e.target_id=m.target_subject_id
+        AND e.action='import.reversed' AND e.actor_identity_id=NEW.actor_identity_id AND e.at=NEW.created_at
+        AND e.details ? 'batchId' AND e.details->>'batchId'=NEW.batch_id::text AND e.details->>'sourceSystem'=m.source_system AND e.details->>'externalKey'=m.external_key)
+     )=NEW.reversed_count INTO proven FROM mapped m;
+     IF NOT proven THEN
+      RAISE EXCEPTION 'Import reversal receipt requires matching retired records and audit events' USING ERRCODE='23514';
+     END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER crm_import_reversal_receipt_guard BEFORE INSERT OR UPDATE OR DELETE ON crm_import_reversals FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_reversal_receipt()`,
+  `ALTER TABLE crm_import_reversals ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE crm_import_reversals FORCE ROW LEVEL SECURITY`,
+  `CREATE POLICY crm_import_reversals_tenant_isolation ON crm_import_reversals USING (tenant_id = wimblo_current_tenant()) WITH CHECK (tenant_id = wimblo_current_tenant())`,
+  `CREATE INDEX party_events_import_batch ON party_events(tenant_id,(details->>'batchId')) WHERE details ? 'batchId'`,
+  `CREATE INDEX leads_import_retirement_party ON leads(tenant_id,party_id)`,
+  `CREATE INDEX opportunities_import_retirement_party ON opportunities(tenant_id,party_id)`,
+  // The read-committed transaction locks the parent exclusively before checking dependent rows.
+  // Concurrent native dependency writes take shared parent locks, so either the dependency is visible
+  // to this check or the subsequent writer sees the retirement tombstone. Refuse snapshot isolation,
+  // which might miss a newly committed dependency even after acquiring the parent row lock.
+  `CREATE FUNCTION wimblo_crm_import_assert_party_reversible(requested_tenant uuid,requested_party uuid) RETURNS void
+   LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE parent_status text; retired_at timestamptz;
+    BEGIN
+     IF current_setting('transaction_isolation')<>'read committed' THEN
+      RAISE EXCEPTION 'Import retirement requires read committed isolation' USING ERRCODE='23514';
+     END IF;
+     SELECT status,import_retired_at INTO parent_status,retired_at FROM parties
+      WHERE tenant_id=requested_tenant AND party_id=requested_party FOR UPDATE;
+     IF NOT FOUND OR parent_status<>'active' OR retired_at IS NOT NULL THEN
+      RAISE EXCEPTION 'Import retirement requires an active party' USING ERRCODE='23514';
+     END IF;
+     IF EXISTS (SELECT 1 FROM relationships WHERE tenant_id=requested_tenant AND (from_party_id=requested_party OR to_party_id=requested_party))
+      OR EXISTS (SELECT 1 FROM crm_subjects s WHERE s.tenant_id=requested_tenant AND s.party_id=requested_party AND s.owner_identity_id IS NOT NULL)
+      ${['contact_points','leads','opportunities','fundraising_pledges','fundraising_gifts','fundraising_receipts'].map(table=>
+        `OR EXISTS (SELECT 1 FROM ${table} WHERE tenant_id=requested_tenant AND party_id=requested_party)`).join('\n      ')}
+      ${['crm_activities','crm_tasks','crm_notes','crm_attachment_links','crm_ownership_events'].map(table=>
+        `OR EXISTS (SELECT 1 FROM ${table} d JOIN crm_subjects s USING (tenant_id,subject_id) WHERE d.tenant_id=requested_tenant AND s.party_id=requested_party)`).join('\n      ')}
+     THEN
+      RAISE EXCEPTION 'Import retirement refused: party has dependent records or ownership history' USING ERRCODE='23514';
+     END IF;
+    END
+   $fn$`,
+  `REVOKE ALL ON FUNCTION wimblo_crm_import_assert_party_reversible(uuid,uuid) FROM PUBLIC`,
+  `CREATE FUNCTION wimblo_crm_import_retirement_immutable() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    BEGIN
+     IF OLD.import_retired_at IS NOT NULL THEN
+      IF TG_OP='DELETE' THEN
+       RAISE EXCEPTION 'Import retirement tombstone is immutable' USING ERRCODE='23514';
+      END IF;
+      IF NEW IS DISTINCT FROM OLD THEN
+       RAISE EXCEPTION 'Import retirement tombstone is immutable' USING ERRCODE='23514';
+      END IF;
+      RETURN NEW;
+     END IF;
+     IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+     IF NEW.import_retired_at IS NOT NULL THEN
+      IF OLD.status<>'active' OR NEW.version<>OLD.version+1 OR
+       (to_jsonb(NEW)-ARRAY['status','import_retired_at','version','updated_at']) IS DISTINCT FROM
+       (to_jsonb(OLD)-ARRAY['status','import_retired_at','version','updated_at']) THEN
+       RAISE EXCEPTION 'Import retirement requires unchanged active record and next version' USING ERRCODE='23514';
+      END IF;
+      IF TG_TABLE_NAME='parties' THEN
+       PERFORM wimblo_crm_import_assert_party_reversible(OLD.tenant_id,OLD.party_id);
+      ELSIF TG_TABLE_NAME='contact_points' THEN
+       IF OLD.is_primary OR OLD.verified_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Import retirement refused: contact is primary or verified' USING ERRCODE='23514';
+       END IF;
+      END IF;
+     END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  ...['parties','contact_points','relationships'].map(table=>
+   `CREATE TRIGGER ${table}_import_retirement_immutable BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_retirement_immutable()`),
+  // The subtype is part of the same original record. Historical INSERTs during logical restore remain legal,
+  // but runtime updates cannot rewrite a retired person's or organization's details.
+  `CREATE FUNCTION wimblo_crm_import_retired_subtype_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE retired_at timestamptz;
+    BEGIN
+     SELECT p.import_retired_at INTO retired_at FROM parties p WHERE p.tenant_id=OLD.tenant_id AND p.party_id=OLD.party_id FOR SHARE;
+     IF retired_at IS NOT NULL THEN
+      RAISE EXCEPTION 'Import retirement subtype is immutable' USING ERRCODE='23514';
+     END IF;
+     IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+     IF (NEW.tenant_id,NEW.party_id) IS DISTINCT FROM (OLD.tenant_id,OLD.party_id) THEN
+      SELECT p.import_retired_at INTO retired_at FROM parties p WHERE p.tenant_id=NEW.tenant_id AND p.party_id=NEW.party_id FOR SHARE;
+      IF retired_at IS NOT NULL THEN
+       RAISE EXCEPTION 'Import retirement subtype is immutable' USING ERRCODE='23514';
+      END IF;
+     END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  ...['people','organizations'].map(table=>
+   `CREATE TRIGGER ${table}_import_retired_subtype_guard BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_retired_subtype_guard()`),
+  // Foreign keys normally take KEY SHARE, which is compatible with non-key status updates. Explicit
+  // FOR SHARE on referenced parties serializes these dependency writes against import retirement.
+  `CREATE FUNCTION wimblo_crm_import_guard_party_reference() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE party_ids uuid[]; referenced_party uuid; retired_at timestamptz;
+    BEGIN
+     IF TG_TABLE_NAME='relationships' THEN
+      IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.from_party_id,NEW.to_party_id) IS NOT DISTINCT FROM (OLD.tenant_id,OLD.from_party_id,OLD.to_party_id) THEN RETURN NEW; END IF;
+      party_ids:=ARRAY[NEW.from_party_id,NEW.to_party_id];
+     ELSIF TG_TABLE_NAME='crm_subjects' THEN
+      IF NEW.party_id IS NULL OR NEW.owner_identity_id IS NULL THEN RETURN NEW; END IF;
+      IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.party_id,NEW.owner_identity_id) IS NOT DISTINCT FROM (OLD.tenant_id,OLD.party_id,OLD.owner_identity_id) THEN RETURN NEW; END IF;
+      party_ids:=ARRAY[NEW.party_id];
+     ELSIF TG_ARGV[0]='subject' THEN
+      IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.subject_id) IS NOT DISTINCT FROM (OLD.tenant_id,OLD.subject_id) THEN RETURN NEW; END IF;
+      SELECT s.party_id INTO referenced_party FROM crm_subjects s WHERE s.tenant_id=NEW.tenant_id AND s.subject_id=NEW.subject_id;
+      party_ids:=ARRAY[referenced_party];
+     ELSE
+      IF TG_OP='UPDATE' AND (NEW.tenant_id,NEW.party_id) IS NOT DISTINCT FROM (OLD.tenant_id,OLD.party_id) THEN RETURN NEW; END IF;
+      party_ids:=ARRAY[NEW.party_id];
+     END IF;
+     FOR retired_at IN SELECT p.import_retired_at FROM parties p WHERE p.tenant_id=NEW.tenant_id AND p.party_id=ANY(party_ids) ORDER BY p.party_id FOR SHARE
+     LOOP
+      IF retired_at IS NOT NULL THEN
+       RAISE EXCEPTION 'Cannot attach new dependent records to an import-retired party' USING ERRCODE='23514';
+      END IF;
+     END LOOP;
+     RETURN NEW;
+    END
+   $fn$`,
+  ...['contact_points','leads','opportunities','fundraising_pledges','fundraising_gifts','fundraising_receipts'].map(table=>
+   `CREATE TRIGGER ${table}_import_retired_party_guard BEFORE INSERT OR UPDATE OF tenant_id,party_id ON ${table} FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_guard_party_reference()`),
+  `CREATE TRIGGER relationships_import_retired_party_guard BEFORE INSERT OR UPDATE OF tenant_id,from_party_id,to_party_id ON relationships FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_guard_party_reference()`,
+  `CREATE TRIGGER crm_subjects_import_retired_owner_guard BEFORE INSERT OR UPDATE OF tenant_id,party_id,owner_identity_id ON crm_subjects FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_guard_party_reference()`,
+  ...['crm_activities','crm_tasks','crm_notes','crm_attachment_links','crm_ownership_events'].map(table=>
+   `CREATE TRIGGER ${table}_import_retired_party_guard BEFORE INSERT OR UPDATE OF tenant_id,subject_id ON ${table} FOR EACH ROW EXECUTE FUNCTION wimblo_crm_import_guard_party_reference('subject')`),
+  // A reviewed actor's active identity and owner/admin authority must remain current until transaction commit.
+  // Runtime roles never gain direct access to the membership table.
+  `CREATE FUNCTION wimblo_platform.can_reverse_import(requested_tenant uuid,requested_identity uuid) RETURNS boolean
+   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, wimblo_platform AS $fn$
+    BEGIN
+     IF requested_tenant IS DISTINCT FROM public.wimblo_current_tenant() THEN RETURN false; END IF;
+     PERFORM 1 FROM wimblo_platform.memberships m JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+      WHERE m.tenant_id=requested_tenant AND m.identity_id=requested_identity
+       AND i.status='active' AND m.status='active' AND m.role IN ('owner','admin') FOR SHARE OF m,i;
+     RETURN FOUND;
+    END
+   $fn$`,
+  `REVOKE ALL ON FUNCTION wimblo_platform.can_reverse_import(uuid,uuid) FROM PUBLIC`
  ])
 ]);
 
@@ -1560,7 +1813,7 @@ export function planMigrations(applied=[],list=MIGRATIONS){
 }
 
 export const MIGRATION_LOCK_TIMEOUT_SQL="SET LOCAL lock_timeout = '3s'";
-const GLOBAL_FORCED_RLS_BACKFILLS=new Set([9,15]);
+const GLOBAL_FORCED_RLS_BACKFILLS=new Set([9,15,24]);
 const migrationRequiresRlsBypass=entry=>GLOBAL_FORCED_RLS_BACKFILLS.has(entry.version)||entry.statements.some(statement=>/FORCE ROW LEVEL SECURITY|SECURITY DEFINER/.test(statement));
 
 export async function assertMigrationOwnerCanBypassRls(session){

@@ -66,6 +66,8 @@ test('runtime hardening requires only the exact tenant and control function capa
    {role_name:roles.tenant,signature:'public.wimblo_current_tenant()'},
    {role_name:roles.tenant,signature:'wimblo_platform.active_membership(uuid,uuid)'},
    {role_name:roles.tenant,signature:'wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)'},
+   {role_name:roles.tenant,signature:'wimblo_platform.can_reverse_import(uuid,uuid)'},
+   {role_name:roles.tenant,signature:'public.wimblo_crm_import_assert_party_reversible(uuid,uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.tenant_state(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.runnable_tenant_ids()'},
    {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'}
@@ -78,4 +80,7 @@ test('runtime hardening requires only the exact tenant and control function capa
  index=0;
  const missingSession={query:async()=>({rows:index===4?baseRows[index++].filter(row=>row.signature!=='public.wimblo_current_tenant()'):baseRows[index++]})};
  await assert.rejects(()=>assertRuntimeRoleHardening(missingSession,roles),/wimblo_current_tenant.*required EXECUTE missing/);
+ index=0;
+ const extraSession={query:async()=>({rows:index===4?[...baseRows[index++],{role_name:roles.control,signature:'wimblo_platform.can_reverse_import(uuid,uuid)'}]:baseRows[index++]})};
+ await assert.rejects(()=>assertRuntimeRoleHardening(extraSession,roles),/can_reverse_import.*unexpected EXECUTE/);
 });
