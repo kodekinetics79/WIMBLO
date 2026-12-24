@@ -236,7 +236,7 @@
 .fr-flag{color:var(--alert);font-weight:600;white-space:nowrap}
 .fr-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.9rem 1.5rem;margin:0}
 .fr-facts div{border-top:1px solid var(--line);padding-top:.5rem}
-.fr-facts dt{font-size:.78rem;color:color-mix(in srgb,var(--ink) 65%,var(--paper))}
+.fr-facts dt{font-size:.78rem;color:var(--muted)}
 .fr-facts dd{margin:.2rem 0 0;overflow-wrap:anywhere}
 .fr-history{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}
 .fr-history li{border-left:3px solid var(--line);padding-left:.8rem}

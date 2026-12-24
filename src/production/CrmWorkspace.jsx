@@ -151,14 +151,13 @@ function WorkspaceLaunchpad({navigation,navigate}){
   <h2>Workspaces</h2>
   <div className="brief-workspace-links">
    {links.map(item=><button type="button" className="brief-workspace-link" key={item.key}
-    aria-label={item.key==='sales'?'Open pipeline':`Open ${item.label} workspace`}
     aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
     onClick={()=>navigate(item.key)}>
     <span className="brief-workspace-icon"><WorkspaceIcon name={item.key} size={20}/></span>
     <span className="brief-workspace-copy">
-     <strong>{item.key==='sales'?'Open pipeline':item.label}</strong>
-     <small>{item.key==='sales'?(item.readOnly?'Sales is read-only. Review opportunities by stage.':'Sales pipeline · Review stages and ownership.'):workspaceActions[item.key]}</small>
-     {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`}>Read-only</span>:null}
+     <strong>{item.key==='sales'?'Open pipeline':`Open ${item.label} workspace`}</strong>
+     <small aria-hidden="true">{item.key==='sales'?(item.readOnly?'Sales is read-only. Review opportunities by stage.':'Sales pipeline · Review stages and ownership.'):workspaceActions[item.key]}</small>
+     {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`} aria-hidden="true">Read-only</span>:null}
     </span>
     <WorkspaceIcon name="next" size={16}/>
    </button>)}
@@ -229,9 +228,9 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
   </div>:null}
   <div role="group" aria-label="Filter preview">
    {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
-    <button key={key} aria-label={label} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
+    <button key={key} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
      <span className="brief-mix-label">{key!=='all'?<span aria-hidden="true" className={`brief-mix-key brief-mix-${key}`}/>:null}{label}</span>
-     {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
+     {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count" aria-hidden="true">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
     </button>)}
   </div>
   {status==='error'?<div className="brief-empty"><p>Couldn’t load the directory.</p><button onClick={onRetry}>Try again</button></div>
