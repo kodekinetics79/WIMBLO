@@ -22,7 +22,7 @@ function statefulComponent(path,dependencies={}){let index=0,state=[],effects=[]
  return state[i].value;
 },lazy(){return()=>null;}};const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:id.endsWith('.css')?{}:dependencies[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
 const findNode=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const found=findNode(child,predicate);if(found)return found;}return null;};
-const workspaceModule=component('src/production/CrmWorkspace.jsx'),CrmWorkspace=workspaceModule.default,{navigationForModules}=workspaceModule;
+const workspaceModule=component('src/production/CrmWorkspace.jsx'),CrmWorkspace=workspaceModule.default,{navigationForModules,groupNavigation}=workspaceModule;
 const PipelineBoard=component('src/production/PipelineBoard.jsx').default;
 const RecordTimeline=component('src/production/RecordTimeline.jsx').default;
 const reportsModule=component('src/production/ReportsWorkspace.jsx'),ReportsWorkspace=reportsModule.default,{createImportReview}=reportsModule;
@@ -182,6 +182,34 @@ test('capability navigation keeps suspended sales read-only and removes disabled
  assert.ok(viewer.every(item=>item.writable===false));
 });
 
+test('navigation groups preserve admitted links and flags, keep stable sections, and retain unknown routes',()=>{
+ const entries=['sales','home','grants','people','directory','work','membership','events','volunteer','marketing','service','payments','intelligence','reports','audit','settings','accept-invitation','fundraising','future'].map(key=>({key,readOnly:key==='sales'}));
+ const groups=groupNavigation(entries);
+ assert.deepEqual(groups.map(group=>[group.label,group.items.map(item=>item.key)]),[
+  ['Workspace',['home','people','directory','work']],
+  ['Giving & growth',['sales','grants','marketing','fundraising']],
+  ['Community',['membership','events','volunteer']],
+  ['Operations',['service','payments','intelligence']],
+  ['Management',['reports','audit','settings','accept-invitation']],
+  ['Other',['future']]
+ ]);
+ assert.equal(groups[1].items[0],entries[0]);
+ assert.deepEqual(groupNavigation([entries[1]]).map(group=>group.label),['Workspace']);
+ assert.deepEqual(groupNavigation([]),[]);
+});
+
+test('navigation groups render only nonempty authorized sections with accessible labels and active indication',()=>{
+ for(const role of ['staff','viewer']){
+  const member={...membership,role};
+  const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership:member},memberships:[member],modules,initialRoute:'home',initialParties:[]}));
+  const nav=html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...nav.matchAll(/role="group" aria-label="([^"]+)"/g)].map(match=>match[1]),['Workspace','Giving &amp; growth','Management']);
+  assert.match(nav,/aria-current="page"[^>]*><span>Operating brief<\/span>/);
+  assert.match(nav,/Sales<\/span>.*?Read-only/);
+  assert.doesNotMatch(nav,/Automation|Payments|Intelligence|Workspace settings|Audit log/);
+ }
+});
+
 test('payment source choices follow current source grants and discard recovery on revocation',()=>{
  const h=statefulComponent('src/production/CrmWorkspace.jsx');
  const member={...membership,role:'owner',version:1};
@@ -275,8 +303,8 @@ test('the guide only suggests permitted work and the preview describes the loade
 test('directory dashboard counts all loaded records, not just preview rows or total tenant records',()=>{
  const loaded=Array.from({length:100},(_,index)=>({partyId:'local-'+index,displayName:'Record '+index,partyType:index<64?'person':'organization',status:'active'}));
  const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership},memberships:[membership],modules:[modules[0]],initialRoute:'home',initialParties:loaded}));
- assert.match(html,/Loaded relationship mix/);
- assert.match(html,/Loaded records only, not directory totals/);
+ assert.match(html,/Relationships in view/);
+ assert.match(html,/Counts reflect loaded records, not directory totals\. Select a group to filter\./);
  for(const [key,count] of Object.entries({all:100,person:64,organization:36})){
   assert.match(html,new RegExp('id="directory-preview-'+key+'-count"[^>]*>'+count+'<'));
   assert.match(html,new RegExp('aria-describedby="directory-preview-'+key+'-count directory-preview-scope"'));

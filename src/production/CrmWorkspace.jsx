@@ -85,6 +85,19 @@ export function navigationForModules(modules,role){
  return items;
 }
 
+// Group the already-admitted navigation, never grant or synthesize routes here.
+const navigationSections=[
+ ['Workspace',['home','people','directory','work']],
+ ['Giving & growth',['sales','fundraising','grants','marketing']],
+ ['Community',['membership','events','volunteer']],
+ ['Operations',['service','payments','intelligence']],
+ ['Management',['reports','audit','settings','accept-invitation']]
+];
+export function groupNavigation(items){
+ const known=new Set(navigationSections.flatMap(([,keys])=>keys));
+ return [...navigationSections.map(([label,keys])=>({label,items:items.filter(item=>keys.includes(item.key))})),{label:'Other',items:items.filter(item=>!known.has(item.key))}].filter(group=>group.items.length);
+}
+
 function organizationLabels(memberships,current,brand){
  const labels=memberships.map(item=>{
   const name=item.tenantName?.trim()||(item.membershipId===current&&brand);
@@ -172,8 +185,8 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
  return <section className="brief-directory" aria-label="Directory preview">
   <h2>Directory preview</h2>
   <div className="brief-mix-heading">
-   <h3>Loaded relationship mix</h3>
-   <p id="directory-preview-scope">Loaded records only, not directory totals. Select a count to filter preview rows.</p>
+   <h3>Relationships in view</h3>
+   <p id="directory-preview-scope">Counts reflect loaded records, not directory totals. Select a group to filter.</p>
   </div>
   {ready&&counts.all>0&&counts.person+counts.organization===counts.all?<div className="brief-mix-bar" aria-hidden="true">
    <span className="brief-mix-person" style={{flexGrow:counts.person}}/><span className="brief-mix-organization" style={{flexGrow:counts.organization}}/>
@@ -329,7 +342,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const managerLabel=title&&title.length<=60&&!/[\u0000-\u001f\u007f]/.test(title)?'Manager · '+title:'Manager';
  const roleLabel=viewer?'Viewer · read-only':role==='staff'?(coreProfile==='manager'?managerLabel:'Member'):role;
  const suspended=sales&&['suspended','retiring'].includes(sales.state);
- return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}<aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined} onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}><button className="prod-wordmark" onClick={()=>navigate('home')}><img src="/brand/wimblo-gather-48.webp" width="32" height="32" alt=""/>Wimblo</button>{(brandingName||organizationName!=='Current workspace'||synthetic)?<div className="prod-tenant"><strong className="settings-brand">{brandingName||organizationName}</strong>{synthetic?<small>Synthetic evaluation</small>:null}</div>:null}<nav>{navigation.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''} onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}} onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}} onClick={()=>navigate(item.key)}><span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}</button>)}</nav><footer><span className="prod-avatar" aria-hidden="true">{session.identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span><div style={{minWidth:0,overflowWrap:"anywhere"}}><strong>{session.identity.displayName}</strong><small>{roleLabel==='owner'?'Owner':roleLabel==='admin'?'Administrator':roleLabel}</small></div><button onClick={onSignOut}>Sign out</button></footer></aside><div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer}><header className="prod-topbar"><button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button><div role="search" aria-label="Directory" className="prod-search"
+ return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}<aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined} onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}><button className="prod-wordmark" onClick={()=>navigate('home')}><img src="/brand/wimblo-gather-48.webp" width="32" height="32" alt=""/>Wimblo</button>{(brandingName||organizationName!=='Current workspace'||synthetic)?<div className="prod-tenant"><strong className="settings-brand">{brandingName||organizationName}</strong>{synthetic?<small>Synthetic evaluation</small>:null}</div>:null}<nav>{groupNavigation(navigation).map(group=><div key={group.label} className="prod-nav-group" role="group" aria-label={group.label}><span className="prod-nav-label" aria-hidden="true">{group.label}</span>{group.items.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''} onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}} onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}} onClick={()=>navigate(item.key)}><span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}</button>)}</div>)}</nav><footer><span className="prod-avatar" aria-hidden="true">{session.identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span><div style={{minWidth:0,overflowWrap:"anywhere"}}><strong>{session.identity.displayName}</strong><small>{roleLabel==='owner'?'Owner':roleLabel==='admin'?'Administrator':roleLabel}</small></div><button onClick={onSignOut}>Sign out</button></footer></aside><div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer}><header className="prod-topbar"><button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button><div role="search" aria-label="Directory" className="prod-search"
  onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
  onKeyDown={event=>{
   if(event.key!=='Escape')return;
@@ -340,7 +353,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief">
  <header>
   <div><h1>Today’s operating brief</h1>
-   <p>{viewer?'You have read-only access. Browse records and reports.':'Look up a contact or choose a task for step-by-step guidance.'}</p>
+   <p>{viewer?'Read-only access. Browse records and reports.':'Find a contact or choose a task.'}</p>
   </div>
   {navigation.some(item=>item.key==='people'&&item.writable)?<div className="brief-actions">
    {canImport?<button onClick={()=>{navigate('people');setImportBatch('');}}>Import CSV</button>:null}

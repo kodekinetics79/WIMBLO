@@ -10,7 +10,9 @@
 .prod-wordmark i{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--highlight);color:var(--ink);font-style:normal;font-size:1.35rem}
 .prod-tenant{border:1px solid var(--rail-line);margin:0 0 16px;padding:11px 12px;display:grid;gap:4px;font-size:.875rem;line-height:1.4;border-radius:6px;background:var(--rail-hover);overflow-wrap:anywhere}
 .prod-tenant small,.prod-rail footer small{font-size:.75rem;color:var(--rail-muted)}
-.prod-rail nav{display:flex;flex-direction:column;gap:3px;min-height:132px;overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain;padding-bottom:12px;scroll-padding:8px}
+.prod-rail nav{display:flex;flex-direction:column;gap:6px;min-height:132px;overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain;padding-bottom:12px;scroll-padding:8px}
+.prod-nav-group{display:flex;flex:none;flex-direction:column;gap:2px;min-width:0}
+.prod-nav-label{padding:3px 10px 1px;color:var(--rail-muted);font-size:.6875rem;font-weight:600;line-height:1.3;letter-spacing:.02em}
 .prod-rail nav button{position:relative;flex:none;background:transparent;color:var(--rail-text);border:1px solid transparent;border-radius:6px;padding:7px 10px;text-align:left;display:flex;gap:10px;align-items:center;min-height:38px;font-size:.85rem;line-height:1.35;font-weight:500;transition:background-color 120ms ease,color 120ms ease}
 .prod-rail nav button svg{order:-1;color:var(--rail-muted);flex:none;width:18px;height:18px}
 .prod-rail nav button small{margin-left:auto;color:var(--highlight);font-size:.7rem;text-align:right;flex:none}

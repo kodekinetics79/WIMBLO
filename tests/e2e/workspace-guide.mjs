@@ -47,6 +47,45 @@ async function checkLateDirectory(page,mobile){
  await page.getByRole('heading',{name:'Zeta local',exact:true}).waitFor();
 }
 
+async function waitForOpenRail(page){
+ await page.waitForFunction(()=>{
+  const drawer=document.querySelector('.prod-rail.is-open');
+  if(!drawer||drawer.inert)return false;
+  const bounds=drawer.getBoundingClientRect();
+  return Math.abs(bounds.left)<0.5&&bounds.width>0&&bounds.right<=innerWidth+0.5&&
+   drawer.getAnimations().every(animation=>animation.playState!=='running');
+ });
+}
+
+async function checkManagementNavigation(page,mobile,options){
+ if(mobile){
+  await button(page,'Menu, open navigation').press('Enter');
+  await waitForOpenRail(page);
+  await options.captureNavigation?.(page,'mobile-drawer');
+ }
+ const rail=page.locator('.prod-rail nav');
+ const settings=button(rail.getByRole('group',{name:'Management',exact:true}),'Workspace settings');
+ await rail.evaluate(node=>{node.scrollTop=0;});
+ await settings.scrollIntoViewIfNeeded();
+ assert.ok(await rail.evaluate(node=>node.scrollTop>0),'Owner can scroll down to Management');
+ assert.ok(await settings.evaluate(node=>{
+  const bounds=node.getBoundingClientRect(),scrollport=node.closest('nav').getBoundingClientRect();
+  return bounds.top>=Math.max(scrollport.top,0)-0.5&&bounds.bottom<=Math.min(scrollport.bottom,innerHeight)+0.5&&bounds.left>=0&&bounds.right<=innerWidth+0.5;
+ }),'Workspace settings is visible in the rail scrollport');
+ await options.captureNavigation?.(page,mobile?'mobile-management':'desktop-management');
+ await settings.click();
+ await page.getByRole('heading',{name:'Workspace settings',exact:true}).waitFor();
+ if(mobile){
+  await button(page,'Menu, open navigation').press('Enter');
+  await waitForOpenRail(page);
+ }
+ assert.equal(await settings.getAttribute('aria-current'),'page');
+ const home=button(rail.getByRole('group',{name:'Workspace',exact:true}),'Operating brief');
+ await home.scrollIntoViewIfNeeded();
+ await home.press('Enter');
+ await page.locator('.operating-brief').waitFor();
+}
+
 export async function runWorkspaceGuide(options){
  return runWorkspace(options,async(page,viewer,account,mobile)=>{
   const brief=page.locator('.operating-brief');
@@ -56,6 +95,18 @@ export async function runWorkspaceGuide(options){
   await preview.getByText('No relationships yet',{exact:true}).waitFor();
   assert.equal(await preview.locator('#directory-preview-all-count').textContent(),'0');
   assert.equal(await preview.locator('.brief-mix-bar').count(),0);
+  // Grouping changes presentation only: owner labels remain readable and viewer grants remain bounded.
+  if(mobile)await button(page,'Menu, open navigation').press('Enter');
+  const rail=page.locator('.prod-rail nav');
+  assert.deepEqual(await rail.getByRole('group').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Workspace','Giving & growth','Community','Operations','Management']);
+  assert.equal(await button(rail.getByRole('group',{name:'Workspace',exact:true}),'Operating brief').getAttribute('aria-current'),'page');
+  assert.equal(await rail.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'Navigation groups must not widen the scrolling rail');
+  assert.equal(await viewer.locator('.prod-nav-group[aria-label="Operations"]').count(),0);
+  if(mobile){
+   await page.keyboard.press('Escape');
+   await button(page,'Menu, open navigation').waitFor();
+  }
+  await checkManagementNavigation(page,mobile,options);
   await checkPanel(page,brief,{alignStart:true});
   const minTarget=mobile?44:24;
   for(const filter of await preview.locator('button[aria-pressed]').all()){
@@ -118,7 +169,7 @@ export async function runWorkspaceGuide(options){
   await preview.getByText('Riley Morgan',{exact:true}).waitFor();
   for(const [key,count] of Object.entries({all:'1',person:'1',organization:'0'}))assert.equal(await preview.locator('#directory-preview-'+key+'-count').textContent(),count);
   assert.equal(await preview.locator('.brief-mix-bar').count(),1);
-  assert.match(await preview.locator('#directory-preview-scope').textContent(),/Loaded records only, not directory totals/);
+  assert.match(await preview.locator('#directory-preview-scope').textContent(),/Counts reflect loaded records, not directory totals/);
   const search=page.getByPlaceholder('Search people and organizations');
   const matches=page.locator('.prod-search-results');
   for(const key of ['Escape','Tab']){
@@ -158,7 +209,7 @@ export async function runWorkspaceGuide(options){
   await options.captureDashboard?.(page,mobile?'mobile':'desktop');
   await button(brief,'Import CSV').press('Enter');
   await page.getByRole('heading',{name:/Import|CSV/i}).first().waitFor();
-  return {guidedNavigation:true,selectionRetained:true,roleBound:true,guide:true,filters:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
+  return {guidedNavigation:true,managementNavigation:true,selectionRetained:true,roleBound:true,guide:true,filters:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
  },{includeIntelligence:true,includeSales:true,includePayments:true,includeService:true,includeMembership:true,
     includeVolunteer:true,includeMarketing:true,includeEvents:true,includeFundraising:true,includeGrants:true});
 }
