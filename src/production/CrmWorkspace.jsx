@@ -100,29 +100,65 @@ export function groupNavigation(items){
  return [...navigationSections.map(([label,keys])=>({label,items:items.filter(item=>keys.includes(item.key))})),{label:'Other',items:items.filter(item=>!known.has(item.key))}].filter(group=>group.items.length);
 }
 
-function NavigationRail({brandingName,organizationName,synthetic,groups,route,navigate,onSignOut,identity,roleLabel,mobile,drawer,navRef,closeDrawer,onDrawerKeyDown}){
+// Measures the active item so one indicator can slide between rows with transform only.
+function useActiveIndicator(navRef,route,layoutKey){
+ const [box,setBox]=useState(null);
+ useEffect(()=>{
+  const nav=navRef.current;
+  if(!nav)return undefined;
+  const measure=()=>{
+   const active=nav.querySelector('button[aria-current="page"]');
+   if(!active||!active.offsetHeight){setBox(null);return;}
+   setBox(previous=>previous&&previous.y===active.offsetTop&&previous.h===active.offsetHeight?previous:{y:active.offsetTop,h:active.offsetHeight});
+  };
+  measure();
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(measure):null;
+  observer?.observe(nav);
+  return()=>observer?.disconnect();
+ },[navRef,route,layoutKey]);
+ return box;
+}
+
+function NavigationRail({brandingName,organizationName,synthetic,groups,route,navigate,onSignOut,identity,roleLabel,mobile,drawer,navRef,closeDrawer,onDrawerKeyDown,collapsed=false,onToggleRail}){
+ const [tip,setTip]=useState(null);
+ const listRef=useRef(null);
+ const indicator=useActiveIndicator(listRef,route,`${collapsed}|${mobile}|${drawer}|${groups.length}`);
+ const showTip=(event,text)=>{
+  if(!collapsed||mobile)return;
+  const box=event.currentTarget.getBoundingClientRect();
+  setTip({text,top:box.top+box.height/2,left:box.right+8});
+ };
+ const hideTip=()=>setTip(null);
+ useEffect(()=>{if(!collapsed)setTip(null);},[collapsed]);
  return <aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined}
-  onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}>
+  onKeyDown={event=>{if(event.key==='Escape'&&tip){hideTip();return;}if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}>
   {mobile?<div className="prod-drawer-heading"><strong>Workspace navigation</strong><button type="button" aria-label="Close navigation" onClick={closeDrawer}><span>Close</span><WorkspaceIcon name="close" size={18}/></button></div>:null}
   <button className="prod-wordmark" onClick={()=>navigate('home')}><img src="/brand/wimblo-gather-48.webp" width="32" height="32" alt=""/>Wimblo</button>
   {brandingName||organizationName!=='Current workspace'||synthetic?<div className="prod-tenant"><strong className="settings-brand">{brandingName||organizationName}</strong>{synthetic?<small>Synthetic evaluation</small>:null}</div>:null}
-  <nav aria-label="Workspace sections">
+  <nav aria-label="Workspace sections" id="prod-rail-nav" ref={listRef} onScroll={hideTip}>
+   {indicator?<span className="prod-nav-indicator" aria-hidden="true" style={{'--indicator-y':`${indicator.y}px`,'--indicator-h':`${indicator.h}px`}}/>:null}
    {groups.map(group=><div key={group.label} className="prod-nav-group" role="group" aria-label={group.label}>
     <span className="prod-nav-label" aria-hidden="true">{group.label}</span>
     {group.items.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''}
-     onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}}
-     onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}}
+     onMouseEnter={event=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');showTip(event,item.readOnly?`${item.label} · Read-only`:item.label);}}
+     onMouseLeave={hideTip}
+     onBlur={hideTip}
+     onFocus={event=>{if(item.key==='sales')import('./PipelineBoard.jsx');showTip(event,item.readOnly?`${item.label} · Read-only`:item.label);}}
      onClick={()=>navigate(item.key)}>
      <span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}
     </button>)}
    </div>)}
   </nav>
+  {!mobile&&onToggleRail?<button type="button" className="prod-rail-toggle" aria-expanded={!collapsed} aria-controls="prod-rail-nav" title={collapsed?'Expand navigation':'Collapse navigation'} onClick={()=>{hideTip();onToggleRail();}}>
+   <WorkspaceIcon name={collapsed?'expand':'collapse'}/><span>Sidebar</span>
+  </button>:null}
   {mobile&&drawer?<><span className="prod-focus-sentinel" tabIndex={0} onFocus={onDrawerKeyDown}/><button type="button" className="prod-drawer-done" onClick={closeDrawer}>Done</button><span className="prod-focus-sentinel" tabIndex={0} onFocus={onDrawerKeyDown}/></>:null}
   <footer>
    <span className="prod-avatar" aria-hidden="true">{identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span>
    <div className="prod-identity"><strong>{identity.displayName}</strong><small>{roleLabel==='owner'?'Owner':roleLabel==='admin'?'Administrator':roleLabel}</small></div>
    <button onClick={onSignOut}>Sign out</button>
   </footer>
+  {tip?<div className="prod-rail-tip" aria-hidden="true" style={{top:tip.top,left:tip.left}}>{tip.text}</div>:null}
  </aside>;
 }
 
@@ -316,7 +352,7 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
 
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile}){
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
  const navigation=useMemo(()=>{
   const items=navigationForModules(modules,session.membership.role);
   const core=modules.find(item=>item.code==='core');
@@ -334,6 +370,12 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
+ const [railCollapsed,setRailCollapsed]=useState(Boolean(initialRailCollapsed)),[railMoving,setRailMoving]=useState(false),railTimer=useRef(null);
+ function toggleRail(){
+  const next=!railCollapsed;
+  setRailCollapsed(next);
+  setRailMoving(true);clearTimeout(railTimer.current);railTimer.current=setTimeout(()=>setRailMoving(false),220);
+ }
  function dismissTips(){
   setGuided(null);
   document.getElementById('production-main')?.focus({preventScroll:true});
@@ -447,6 +489,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  useEffect(()=>{const needle=query.trim();searchGeneration.current++;const generation=searchGeneration.current;searchController.current?.abort();if(needle.length<2){setSearchResults([]);setSearchState('idle');return;}const controller=new AbortController();searchController.current=controller;setSearchResults([]);setSearchState('loading');const timer=setTimeout(async()=>{try{const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8`,{signal:controller.signal});if(generation===searchGeneration.current){setSearchResults(result.parties||[]);setSearchState('ready');}}catch(error){if(error.name!=='AbortError'&&generation===searchGeneration.current){setSearchState('error');setNotice(error.message);}}},250);return()=>{clearTimeout(timer);controller.abort();};},[client,query]);
  useEffect(()=>{const media=typeof window!=='undefined'?window.matchMedia?.('(max-width: 700px)'):null;if(!media||initialMobile!==undefined)return;const change=()=>{setMobile(media.matches);if(!media.matches)setDrawer(false);};media.addEventListener?.('change',change);return()=>media.removeEventListener?.('change',change);},[initialMobile]);
  useEffect(()=>{if(!mobile||!drawer)return;const rail=navRef.current;const first=rail?.querySelector(FOCUSABLE);if(first)first.focus();else rail?.focus();},[mobile,drawer]);
+ useEffect(()=>()=>clearTimeout(railTimer.current),[]);
  function closeDrawer(){setDrawer(false);setTimeout(()=>menuRef.current?.focus(),0);}
  function trapDrawerFocus(event){
   if(!mobile||!drawer||event.key!=='Tab')return;
@@ -462,9 +505,10 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const roleLabel=viewer?'Viewer · read-only':role==='staff'?(coreProfile==='manager'?managerLabel:'Member'):role;
  const suspended=sales&&['suspended','retiring'].includes(sales.state);
  const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
- return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
+ const compactRail=railCollapsed&&!mobile;
+ return <div className={['production-shell',compactRail&&'prod-nav-collapsed',railMoving&&'prod-rail-animating'].filter(Boolean).join(' ')}><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
  <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
-  onSignOut={()=>guarded(()=>onSignOut?.())} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus}/>
+  onSignOut={()=>guarded(()=>onSignOut?.())} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus} collapsed={compactRail} onToggleRail={toggleRail}/>
  <div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer} onKeyDown={trapDrawerFocus}>
   <WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
    searchState={searchState} searchResults={searchResults} clearSearch={clearSearch} selectParty={selectParty} navigate={navigate}
