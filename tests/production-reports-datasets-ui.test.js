@@ -148,6 +148,53 @@ test('payment and campaign reports never say paid or sent, and name test records
   }
 });
 
+const fixed={payment_records:'recordType',settlements:'recordType',marketing_campaigns:'emailDelivery'};
+
+test('the column that says a payment or send was only a test is always selected and sent',()=>{
+  for(const [dataset,column] of Object.entries(fixed)){
+    assert.deepEqual(SERVER_DATASETS[dataset].fixedColumns,[column],dataset);
+    assert.deepEqual(REPORT_DATASETS[dataset].fixedColumns,[column],dataset);
+    assert.equal(REPORT_DATASETS[dataset].defaultColumns[0],column,dataset);
+    assert.deepEqual(buildReportDefinition({dataset,columns:['status']}).definition.columns,[column,'status'],dataset);
+    assert.deepEqual(buildReportDefinition({dataset,columns:['status',column]}).definition.columns,['status',column],dataset);
+    const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:[core(),payments(),marketing()],initialDashboard:{total:1}});
+    let tree=h.render(p);choose(tree,dataset);tree=h.render(p);
+    const box=()=>named(tree,`column-${column}`).props;
+    assert.equal(box().checked,true,dataset);assert.equal(box().disabled,true,dataset);
+    box().onChange({target:{checked:false}});tree=h.render(p);
+    assert.equal(box().checked,true,dataset);
+    assert.match(textOf(tree),/always included/i,dataset);
+  }
+});
+
+test('payment amounts say they are the original amount and settlements offer numeric amounts',()=>{
+  const labels=dataset=>Object.fromEntries(Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.label]));
+  for(const name of ['originalAmountText','originalAmountMinor'])assert.match(labels('payment_records')[name],/^Original amount/);
+  assert.equal(labels('settlements').grossMinor,'Gross (smallest currency unit)');
+  assert.equal(labels('settlements').netMinor,'Net (smallest currency unit)');
+  assert.equal(labels('marketing_campaigns').changedAt,'Latest change');
+  assert.equal(labels('marketing_campaigns').emailDelivery,'Email sending');
+});
+
+test('a status filter offers the wording the report shows',()=>{
+  const expected={payment_records:['prepared','cancelled','Test only, no money moved'],
+    settlements:['Unmatched','Matched','Posted'].map(word=>`${word}, test only, no money moved`),marketing_campaigns:['draft','approved']};
+  for(const [dataset,choices] of Object.entries(expected)){
+    const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:[core(),payments(),marketing()],initialDashboard:{total:1}});
+    let tree=h.render(p);choose(tree,dataset);tree=h.render(p);
+    buttonLabelled(tree,'Add filter').props.onClick();tree=h.render(p);
+    named(tree,'filterField-0').props.onChange({target:{value:'status'}});tree=h.render(p);
+    const value=()=>named(tree,'filterValue-0');
+    assert.equal(value().type,'select',dataset);
+    assert.deepEqual(findAll(value(),node=>node.type==='option').map(node=>node.props.value),['',...choices],dataset);
+    named(tree,'filterOperator-0').props.onChange({target:{value:'contains'}});tree=h.render(p);
+    assert.equal(value().type,'input',dataset);
+    const built=operator=>buildReportDefinition({dataset,columns:['status'],filters:[{field:'status',operator,value:'sent'}]});
+    assert.equal(built('eq').ok,false,dataset);assert.match(built('eq').errors.filters[0],/choose/i);
+    assert.equal(built('contains').ok,true,dataset);
+  }
+});
+
 test('operators per field type follow the server rules',()=>{
   assert.deepEqual(operatorsForType('text'),['eq','neq','contains']);
   assert.deepEqual(operatorsForType('integer'),['eq','neq','gte','lte']);

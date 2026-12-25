@@ -119,7 +119,9 @@ export function validateReportDefinition(input,datasets=REPORT_DATASETS){
  });
  let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!knownKey(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
  let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');const from=Date.parse(`${range.from}T00:00:00Z`),to=Date.parse(`${range.to}T00:00:00Z`);if(to<from||(to-from)/86400000>366)fail('Report date range exceeds 366 days.');dateRange={from:range.from,to:range.to};}
- return {dataset:input.dataset,columns:[...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
+ // A dataset's fixed columns go into every result and file, whether or not the caller asked for them.
+ const fixed=(spec.fixedColumns??[]).filter(field=>!input.columns.includes(field));
+ return {dataset:input.dataset,columns:[...fixed,...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
 }
 
 // Report and dashboard day boundaries are UTC days, independent of the DB session TimeZone.

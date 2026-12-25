@@ -27,12 +27,16 @@ async function login(t,origin,{email,password,secret}){
 }
 
 const DATASETS={
- payment_records:['status','partyId','amountText','amountMinor','currency','currencyScale','createdAt'],
- settlements:['status','grossText','feeText','refundText','lossText','netText','currency','createdAt','postedAt'],
- marketing_campaigns:['name','status','recipientCount','approvedAt','testRunAt']
+ payment_records:['recordType','status','partyId','originalAmountText','originalAmountMinor','currency','currencyScale','createdAt'],
+ settlements:['recordType','status','grossText','feeText','refundText','lossText','netText','grossMinor','netMinor','currency','currencyScale','createdAt','postedAt'],
+ marketing_campaigns:['emailDelivery','name','status','recipientCount','approvedAt','testRunAt','changedAt']
 };
+// The column of each dataset that the server adds whatever the caller asks for.
+const FIXED={payment_records:'recordType',settlements:'recordType',marketing_campaigns:'emailDelivery'};
 const PAYMENT=['payment_records','settlements'];
-const MARK='ZQMARK';
+// MARK goes into typed text that must never leave. NAME goes into campaign names, which leave in the name column only.
+const MARK='ZQMARK',NAME='ZQNAME';
+const settlementWords=status=>({unmatched:'Unmatched',matched:'Matched',posted:'Posted'})[status]+', test only, no money moved';
 const definition=(dataset,extra={})=>({dataset,columns:DATASETS[dataset],...extra});
 const run=(api,dataset,extra,expected)=>api('/api/crm/reports/execute',{definition:definition(dataset,extra)},expected);
 const count=async(api,dataset,from,to,expected=200)=>(await api(`/api/crm/dashboard?dataset=${dataset}&from=${from}&to=${to}`,undefined,expected)).dashboard?.total;
@@ -56,6 +60,10 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  const [owner,staff,viewer,other]=await Promise.all([a.owner,a.staff,a.viewer,b.owner].map(user=>login(t,origin,user)));
  const rows=async(sql,...params)=>(await tenantPool.withTenantSession(tenantId,db=>db.query(sql,[tenantId,...params]))).rows;
  const command=(expectedVersion=0)=>({requestId:randomUUID(),expectedVersion});
+ const adminUrl=localDatabaseUrl();adminUrl.pathname='/'+database;
+ const admin=createPostgresPool({connectionString:adminUrl.toString(),max:1,statementTimeoutMs:120_000});
+ t.after(()=>admin.end());
+ const privileged=(sql,...params)=>admin.withAdminSession(db=>db.query(sql,params));
 
  // People whose every typed field carries the marker.
  const person=async name=>{
@@ -73,8 +81,8 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  const intents='/api/payments/intents',settlements='/api/payments/settlements';
  const prepare=(partyId,amountMinor,currency,currencyScale)=>owner(intents,{requestId:randomUUID(),partyId,partyVersion:1,amountMinor,currency,currencyScale});
  const act=(intentId,action,expectedVersion,extra={})=>owner(`${intents}/${intentId}/${action}`,{...command(expectedVersion),...extra});
- const settle=(currency,currencyScale,grossMinor,feeMinor=0,refundMinor=0,api=owner)=>api(settlements,
-  {requestId:randomUUID(),currency,currencyScale,grossMinor,feeMinor,refundMinor,lossMinor:0,netMinor:grossMinor-feeMinor-refundMinor});
+ const settle=(currency,currencyScale,grossMinor,feeMinor=0,refundMinor=0,api=owner,lossMinor=0)=>api(settlements,
+  {requestId:randomUUID(),currency,currencyScale,grossMinor,feeMinor,refundMinor,lossMinor,netMinor:grossMinor-feeMinor-refundMinor-lossMinor});
  const move=(settlementId,action,expectedVersion,extra={})=>owner(`${settlements}/${settlementId}/${action}`,{...command(expectedVersion),...extra});
  const kwd=await prepare(ada,12345,'KWD',3);
  await act(kwd.intentId,'simulate',1);
@@ -91,10 +99,10 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  await move(posted.settlementId,'post',4,{intentVersion:3});
  const matched=await settle('JPY',0,777,7);
  await move(matched.settlementId,'match',1,{intentId:jpy.intentId,intentVersion:2});
- await settle('USD',2,Number.MAX_SAFE_INTEGER,5);
+ await settle('USD',2,Number.MAX_SAFE_INTEGER,5,0,owner,250);
 
  // Marketing: a draft, an approved campaign, a test run one, and one test run and then edited again.
- const {audienceId}=await owner('/api/marketing/audiences',{...command(),name:'Everyone',partyType:'all',tag:null,list:null});
+ const {audienceId}=await owner('/api/marketing/audiences',{...command(),name:`${MARK} everyone`,partyType:'all',tag:null,list:null});
  const {templateId}=await owner('/api/marketing/templates',{...command(),name:`${MARK} template`,subject:`${MARK} subject`,body:`${MARK} body`});
  await owner(`/api/marketing/templates/${templateId}/approve`,command(1));
  const definitions={audienceId,audienceVersion:1,templateId,templateVersion:2};
@@ -106,26 +114,27 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
   return owner(`${campaigns}/${campaignId}/approve`,{...command(1),sourceDigest,eligibleCount});
  };
  const testRun=({campaignId,version,sourceDigest})=>owner(`${campaigns}/${campaignId}/test-run`,{...command(version),sourceDigest});
- await draft('=Draft appeal');
- await approve('Approved appeal');
- const tested=await approve('Tested appeal');
+ await draft(`=${NAME} Draft appeal`);
+ await approve(`${NAME} Approved appeal`);
+ const tested=await approve(`${NAME} Tested appeal`);
  await testRun(tested);
- const revised=await approve('Revised appeal');
+ const revised=await approve(`${NAME} Revised appeal`);
  await testRun(revised);
- await owner(`${campaigns}/${revised.campaignId}`,{...command(2),name:'Revised appeal, edited',...definitions});
+ await owner(`${campaigns}/${revised.campaignId}`,{...command(2),name:`${NAME} Revised appeal, edited`,...definitions});
 
  // What the module screens say.
- const moduleIntents=(await owner(intents)).intents.map(row=>({status:words(row.status),partyId:row.partyId,
-  amountText:money(row.currency,row.amountMinor,row.currencyScale),amountMinor:row.amountMinor,currency:row.currency,currencyScale:row.currencyScale,createdAt:row.createdAt}));
- const moduleSettlements=(await owner(settlements)).settlements.map(row=>({status:row.status,
+ const moduleIntents=(await owner(intents)).intents.map(row=>({recordType:'Test only',status:words(row.status),partyId:row.partyId,
+  originalAmountText:money(row.currency,row.amountMinor,row.currencyScale),originalAmountMinor:row.amountMinor,currency:row.currency,currencyScale:row.currencyScale,createdAt:row.createdAt}));
+ const moduleSettlements=(await owner(settlements)).settlements.map(row=>({recordType:'Test only',status:settlementWords(row.status),
   ...Object.fromEntries(['gross','fee','refund','loss','net'].map(part=>[part+'Text',money(row.currency,row[part+'Minor'],row.currencyScale)])),
-  currency:row.currency,createdAt:row.createdAt,postedAt:row.status==='posted'?row.updatedAt:null}));
+  grossMinor:row.grossMinor,netMinor:row.netMinor,currency:row.currency,currencyScale:row.currencyScale,createdAt:row.createdAt,postedAt:row.status==='posted'?row.updatedAt:null}));
  const moduleCampaigns=[];
  for(const row of (await owner(campaigns)).campaigns){
   const approved=row.status==='approved';
   const seen=approved?(await owner(`${campaigns}/${row.campaignId}/test-run?version=${row.version}`)).run:null;
   const [saved]=await rows('SELECT at FROM marketing_campaigns WHERE tenant_id=$1 AND campaign_id=$2 AND version=$3',row.campaignId,row.version);
-  moduleCampaigns.push({name:row.name,status:row.status,recipientCount:row.recipientCount,approvedAt:approved?saved.at.toISOString():null,testRunAt:seen?.at??null});
+  moduleCampaigns.push({emailDelivery:seen?'Test run, no email sent':'No email sent',name:row.name,status:row.status,recipientCount:row.recipientCount,
+   approvedAt:approved?saved.at.toISOString():null,testRunAt:seen?.at??null,changedAt:saved.at.toISOString()});
  }
  const expected={payment_records:moduleIntents,settlements:moduleSettlements,marketing_campaigns:moduleCampaigns};
 
@@ -133,23 +142,33 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  const service=createCrmReportingService({tenantPool,moduleService:modules,auditService:{run:async({tenantId,write})=>({result:await tenantPool.withTransaction(tenantId,write)})}});
  const caller=(account,id,signedInAgo=0,actorRole='owner')=>({tenantId:id,actorIdentityId:account.identityId,actorRole,
   auditSession:{tenantId:id,identityId:account.identityId,membership:{role:actorRole},recentAuthenticatedAt:new Date(Date.now()-signedInAgo).toISOString()}});
+ // The owner's preview without the route: HTTPS allows one identity only 20 report runs and exports in five minutes.
+ const shown=async(dataset,extra)=>wire((await service.executeReport({...caller(a.owner,tenantId),definition:definition(dataset,extra)})).rows);
 
  await t.test('preview and dashboard equal the module screens, with exact money',async()=>{
   assert.deepEqual(moduleIntents.map(row=>row.status).sort(),['Test only, no money moved','Test only, no money moved','cancelled','prepared']);
-  assert.deepEqual(moduleSettlements.map(row=>row.status).sort(),['matched','posted','unmatched']);
+  assert.deepEqual(moduleSettlements.map(row=>row.status).sort(),['matched','posted','unmatched'].map(settlementWords).sort());
   assert.deepEqual(moduleCampaigns.map(row=>`${row.name}:${row.status}:${row.recipientCount}:${Boolean(row.testRunAt)}`).sort(),
-   ['=Draft appeal:draft:null:false','Approved appeal:approved:2:false','Revised appeal, edited:draft:null:false','Tested appeal:approved:2:true']);
+   [`=${NAME} Draft appeal:draft:null:false`,`${NAME} Approved appeal:approved:2:false`,`${NAME} Revised appeal, edited:draft:null:false`,`${NAME} Tested appeal:approved:2:true`]);
   for(const dataset of Object.keys(DATASETS)){
    same((await run(owner,dataset)).rows,expected[dataset],dataset);
    assert.equal(await count(owner,dataset,days(-1),days(1)),expected[dataset].length,dataset);
    assert.equal(await count(owner,dataset,days(-10),days(-2)),0,dataset);
   }
-  const amounts=moduleIntents.map(row=>row.amountText);
+  const amounts=moduleIntents.map(row=>row.originalAmountText);
   for(const text of ['KWD 12.345','JPY 777','USD 90071992547409.91','KWD 0.005'])assert.ok(amounts.includes(text),text);
-  const usd=(await run(owner,'payment_records',{filters:[{field:'amountMinor',operator:'eq',value:Number.MAX_SAFE_INTEGER}]})).rows;
-  assert.deepEqual(usd.map(row=>row.amountText),['USD 90071992547409.91']);
-  const corrected=(await run(owner,'settlements',{filters:[{field:'status',operator:'eq',value:'posted'}]})).rows;
+  const usd=(await run(owner,'payment_records',{filters:[{field:'originalAmountMinor',operator:'eq',value:Number.MAX_SAFE_INTEGER}]})).rows;
+  assert.deepEqual(usd.map(row=>row.originalAmountText),['USD 90071992547409.91']);
+  const corrected=(await run(owner,'settlements',{filters:[{field:'status',operator:'eq',value:'Posted, test only, no money moved'}]})).rows;
   assert.deepEqual(corrected.map(row=>[row.grossText,row.feeText,row.refundText,row.netText]),[['KWD 12.345','KWD 0.045','KWD 1.500','KWD 10.800']]);
+  // Every status filters by the words the report prints.
+  for(const dataset of Object.keys(DATASETS))for(const status of new Set(expected[dataset].map(row=>row.status)))
+   same(await shown(dataset,{filters:[{field:'status',operator:'eq',value:status}]}),expected[dataset].filter(row=>row.status===status),`${dataset} ${status}`);
+  // A loss is taken off the net, and minor units sort and filter.
+  const lost=await shown('settlements',{filters:[{field:'netMinor',operator:'gte',value:1_000_000}]});
+  assert.deepEqual(lost.map(row=>[row.lossText,row.netText,row.netMinor]),[['USD 2.50','USD 90071992547407.36',Number.MAX_SAFE_INTEGER-255]]);
+  const ordered=await shown('settlements',{sort:{field:'grossMinor',direction:'asc'}});
+  assert.deepEqual(ordered.map(row=>row.grossMinor),[777,12345,Number.MAX_SAFE_INTEGER]);
   assert.deepEqual((await run(owner,'payment_records',{filters:[{field:'currencyScale',operator:'gte',value:40000}]})).rows,[]);
  });
 
@@ -163,15 +182,41 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    const onScreen=JSON.stringify((await service.executeReport({...caller(a.owner,tenantId),definition:definition(dataset)})).rows);
    for(const pattern of forbidden){assert.doesNotMatch(file,pattern,dataset);assert.doesNotMatch(onScreen,pattern,dataset);}
    if(dataset==='payment_records'){
-    assert.match(file,/"Test only, no money moved",[0-9a-f-]{36},KWD 12\.345,12345,KWD,3,/);
+    assert.match(file,/Test only,"Test only, no money moved",[0-9a-f-]{36},KWD 12\.345,12345,KWD,3,/);
     assert.match(file,/USD 90071992547409\.91,9007199254740991,USD,2,/);
    }
-   if(dataset==='settlements')assert.match(file,/posted,KWD 12\.345,KWD 0\.045,KWD 1\.500,KWD 0\.000,KWD 10\.800,KWD,/);
+   if(dataset==='settlements')assert.match(file,/Test only,"Posted, test only, no money moved",KWD 12\.345,KWD 0\.045,KWD 1\.500,KWD 0\.000,KWD 10\.800,12345,10800,KWD,3,/);
    if(dataset==='marketing_campaigns'){
-    assert.match(file,/'=Draft appeal,draft,,,\r\n/);
-    assert.doesNotMatch(file,/sent/i);
-   }
+    assert.match(file,/No email sent,'=ZQNAME Draft appeal,draft,,,,\d{4}-/);
+    assert.match(file,/"Test run, no email sent",ZQNAME Tested appeal,approved,2,/);
+    assert.doesNotMatch(file.replace(/no email sent/gi,''),/sent/i);
+    // The typed campaign name leaves in its own column and nowhere else.
+    assert.doesNotMatch(await exported(owner,dataset,{columns:DATASETS[dataset].filter(column=>column!=='name')}),new RegExp(NAME));
+   }else assert.doesNotMatch(file,new RegExp(NAME),dataset);
   }
+ });
+
+ await t.test('the server keeps the fixed column whatever columns the caller asks for',async()=>{
+  for(const [dataset,column,value] of [['payment_records','status',/^Test only$/],['settlements','netText',/^Test only$/],['marketing_campaigns','testRunAt',/no email sent$/i]]){
+   const asked={columns:[column]},fixed=FIXED[dataset];
+   assert.equal((await exported(owner,dataset,asked)).split('\r\n')[0],`${fixed},${column}`);
+   for(const row of await shown(dataset,asked))assert.match(row[fixed],value,dataset);
+  }
+ });
+
+ await t.test('a sign-in that is no longer recent is refused over HTTPS',async()=>{
+  const owned=[tenantId,a.owner.identityId],where='WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL';
+  const {rows:[original]}=await privileged(`SELECT recent_authenticated_at::text AS stamp FROM wimblo_platform.opaque_sessions ${where}`,...owned);
+  const set=at=>privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3::timestamptz ${where}`,...owned,at);
+  await set(new Date(Date.now()-3_600_000).toISOString());
+  try{
+   for(const dataset of Object.keys(DATASETS)){
+    await run(owner,dataset,{},403);
+    await count(owner,dataset,days(-1),days(1),403);
+    await exported(owner,dataset,{},403);
+   }
+  }finally{await set(original.stamp);}
+  assert.equal((await run(owner,'payment_records')).rows.length,4);
  });
 
  await t.test('each role gets what the design gives it, a stale sign-in gets nothing, and nothing can be saved',async()=>{
@@ -207,7 +252,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
   }
   await settle('USD',2,100,0,0,other);
   assert.deepEqual((await run(other,'settlements')).rows.map(row=>row.netText),['USD 1.00']);
-  for(const dataset of Object.keys(DATASETS))same((await run(owner,dataset)).rows,expected[dataset],dataset);
+  for(const dataset of Object.keys(DATASETS))same(await shown(dataset),expected[dataset],dataset);
  });
 
  await t.test('a paused module keeps its records readable and a disabled one is refused',async()=>{
@@ -220,6 +265,14 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    same(wire((await service.executeReport(input(dataset))).rows),expected[dataset],dataset);
    assert.equal((await service.exportReport(input(dataset))).rowCount,expected[dataset].length,dataset);
   }
+  // By decision the reports stay readable while Core is paused too.
+  await change('suspend','core',1);
+  for(const dataset of Object.keys(DATASETS)){
+   same(wire((await service.executeReport(input(dataset))).rows),expected[dataset],dataset);
+   assert.equal((await service.exportReport(input(dataset))).rowCount,expected[dataset].length,dataset);
+   assert.equal((await service.dashboard({...input(dataset),dataset,from:days(-1),to:days(1)})).total,expected[dataset].length,dataset);
+  }
+  await change('enable','core',2);
   for(const code of ['payments','marketing']){
    await change('beginRetirement',code,2,{dependencyReview:true,exportReview:true});
    await change('disable',code,3);
@@ -233,9 +286,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  });
 
  await t.test('50,000 rows per source over two years finish inside the statement timeout',async()=>{
-  const theirs=b.tenantId,url=localDatabaseUrl();url.pathname='/'+database;
-  const admin=createPostgresPool({connectionString:url.toString(),max:1,statementTimeoutMs:120_000});
-  t.after(()=>admin.end());
+  const theirs=b.tenantId;
   // Seeded directly as the database owner, with triggers and foreign keys off; table checks still apply.
   // Every record has two revisions, so the report has to find the latest.
   await admin.withAdminSession(async db=>{
@@ -255,6 +306,8 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
     `${id('m','n')},${id('c','n')},2,2,repeat('a',64),${id('actor',1)},${id('mq','n')},${at}`,'n%2=0');
    for(const table of ['payment_intents','payment_settlements','marketing_campaigns','marketing_test_runs'])await db.query('ANALYZE '+table);
   });
+  const forStaff=await service.executeReport({...caller(b.owner,theirs,0,'staff'),definition:definition('marketing_campaigns')});
+  assert.equal(forStaff.rows.length,100);assert.equal(forStaff.truncated,true);
   const timed=async(label,work)=>{const start=performance.now(),result=await work();t.diagnostic(`${label}: ${Math.round(performance.now()-start)} ms`);return result;};
   const from=days(-365),to=days(0);
   for(const dataset of Object.keys(DATASETS)){

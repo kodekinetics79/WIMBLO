@@ -13,7 +13,7 @@ const allows=(module,action)=>Array.isArray(module?.capabilities)?module.capabil
 
 // What the report builder may offer. This mirrors DATASETS in server/production/crmReportingService.js (a test pins the names, types and packs).
 // Every field is [label, type]; an 'integer' ending in Cents is money. The server stays the authority: it re-validates everything.
-const fields=list=>Object.freeze(Object.fromEntries(list.map(([name,label,type])=>[name,Object.freeze({label,type})])));
+const fields=list=>Object.freeze(Object.fromEntries(list.map(([name,label,type,choices])=>[name,Object.freeze({label,type,...(choices?{choices}:{})})])));
 export const REPORT_DATASETS=Object.freeze({
   parties:Object.freeze({label:'People and organizations',pack:'core',pulse:'Relationship pulse',dateBasis:'Created date (UTC)',defaultColumns:['displayName','status'],
     fields:fields([['displayName','Name','text'],['status','Status','text'],['createdAt','Created','date']])}),
@@ -56,17 +56,22 @@ export const REPORT_DATASETS=Object.freeze({
     defaultColumns:['opportunityName','shiftName','status','minutes','startsAt'],
     fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Shift starts','date'],['decidedAt','Decided','date']])}),
   // Payments, settlements and campaigns: a recent sign-in is needed, the words never claim money moved or email left.
+  // Each has one column, fixed on screen and by the server, that says the record was only a test or that no email went.
   payment_records:Object.freeze({label:'Payment records',pack:'payments',pulse:'Payment record pulse',noun:'payment records',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Record created date (UTC)',
-    defaultColumns:['status','amountText','createdAt'],
-    fields:fields([['status','Status','text'],['partyId','Person ID','id'],['amountText','Amount with currency (text)','text'],['amountMinor','Amount (smallest currency unit)','integer'],['currency','Currency','text'],
+    fixedColumns:['recordType'],defaultColumns:['recordType','status','originalAmountText','createdAt'],
+    fields:fields([['recordType','Record type','text'],['status','Status','text',['prepared','cancelled','Test only, no money moved']],['partyId','Person ID','id'],
+      ['originalAmountText','Original amount with currency (text)','text'],['originalAmountMinor','Original amount (smallest currency unit)','integer'],['currency','Currency','text'],
       ['currencyScale','Currency decimal places','integer'],['createdAt','Created','date']])}),
   settlements:Object.freeze({label:'Settlements entered by staff',pack:'payments',pulse:'Settlement pulse',noun:'settlements entered by staff',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Settlement entry date (UTC)',
-    defaultColumns:['status','grossText','netText','createdAt'],
-    fields:fields([['status','Status','text'],['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net (text)','text'],
-      ['currency','Currency','text'],['createdAt','Entered','date'],['postedAt','Posted','date']])}),
+    fixedColumns:['recordType'],defaultColumns:['recordType','status','grossText','netText','createdAt'],
+    fields:fields([['recordType','Record type','text'],['status','Status','text',['Unmatched','Matched','Posted'].map(word=>`${word}, test only, no money moved`)],
+      ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net (text)','text'],
+      ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
+      ['createdAt','Entered','date'],['postedAt','Posted','date']])}),
   marketing_campaigns:Object.freeze({label:'Marketing campaigns',pack:'marketing',pulse:'Campaign pulse',noun:'marketing campaigns',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Latest change date (UTC)',
-    defaultColumns:['name','status','recipientCount','testRunAt'],
-    fields:fields([['name','Name','text'],['status','Status','text'],['recipientCount','Recipients','integer'],['approvedAt','Approved','date'],['testRunAt','Test run, no email sent','date']])})
+    fixedColumns:['emailDelivery'],defaultColumns:['emailDelivery','name','status','recipientCount','testRunAt'],
+    fields:fields([['emailDelivery','Email sending','text'],['name','Name','text'],['status','Status','text',['draft','approved']],['recipientCount','Recipients','integer'],['approvedAt','Approved','date'],
+      ['testRunAt','Test run, no email sent','date'],['changedAt','Latest change','date']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity}){
@@ -178,6 +183,7 @@ export function buildReportDefinition({dataset,columns,filters=[],dateRange,sort
     if(!operatorsForType(field.type).includes(filter.operator))return fail('That operator does not apply to this type of column.');
     const text=String(filter.value??'');
     if(!text.trim())return fail('Enter a value.');
+    if(field.choices&&filter.operator!=='contains'&&!field.choices.includes(text))return fail('Choose one of the listed values.');
     if(field.type==='text')return text.length>MAX_TEXT?fail(`Use ${MAX_TEXT} characters or fewer.`):{field:filter.field,operator:filter.operator,value:text};
     const value=text.trim();
     if(field.type==='integer')return /^-?\d+$/.test(value)&&Number.isSafeInteger(Number(value))?{field:filter.field,operator:filter.operator,value:Number(value)}:fail('Enter a whole number.');
@@ -185,7 +191,7 @@ export function buildReportDefinition({dataset,columns,filters=[],dateRange,sort
     return isoDate(value)?{field:filter.field,operator:filter.operator,value}:fail('Enter a real date.');
   });
   const ok=!errors.columns&&!errors.form&&!errors.dateRange&&!errors.sort&&!Object.keys(errors.filters).length;
-  return ok?{ok,errors,definition:{dataset,columns:[...columns],...(typed.length?{filters:typed}:{}),
+  return ok?{ok,errors,definition:{dataset,columns:[...(spec.fixedColumns??[]).filter(name=>!columns.includes(name)),...columns],...(typed.length?{filters:typed}:{}),
     ...(dateRange?{dateRange:{from:dateRange.from,to:dateRange.to}}:{}),...(sort?{sort:{field:sort.field,direction:sort.direction}}:{})}}:{ok,errors};
 }
 
@@ -201,7 +207,9 @@ const operatorLabel=(type,operator)=>operator==='gte'?(type==='date'?'on or afte
 
 // Plain functions (not components) so the form's fields stay in the one tree the tests and the tab order see.
 function filterRow({spec,filter,index,currency,failure,onChange,onRemove}){
-  const type=spec.fields[filter.field].type,id=`report-filter-${index}`;
+  const type=spec.fields[filter.field].type,id=`report-filter-${index}`,choices=filter.operator==='contains'?undefined:spec.fields[filter.field].choices;
+  const control={id:`${id}-value`,name:`filterValue-${index}`,value:filter.value,'aria-invalid':failure?'true':undefined,'aria-describedby':failure?`${id}-error`:undefined,
+    onChange:event=>onChange({value:event.target.value})};
   return <div className="report-filter-row" key={index}>
     <div className="report-field"><label htmlFor={`${id}-field`}>Column {index+1}</label>
       <select id={`${id}-field`} name={`filterField-${index}`} value={filter.field} onChange={event=>onChange({field:event.target.value})}>
@@ -210,8 +218,8 @@ function filterRow({spec,filter,index,currency,failure,onChange,onRemove}){
       <select id={`${id}-operator`} name={`filterOperator-${index}`} value={filter.operator} onChange={event=>onChange({operator:event.target.value})}>
         {operatorsForType(type).map(operator=><option key={operator} value={operator}>{operatorLabel(type,operator)}</option>)}</select></div>
     <div className="report-field"><label htmlFor={`${id}-value`}>Value {index+1}</label>
-      <input id={`${id}-value`} name={`filterValue-${index}`} type={type==='date'?'date':'text'} inputMode={type==='integer'?'numeric':undefined} maxLength={MAX_TEXT}
-        placeholder={filter.field==='currency'?currency:undefined} value={filter.value} aria-invalid={failure?'true':undefined} aria-describedby={failure?`${id}-error`:undefined} onChange={event=>onChange({value:event.target.value})}/>
+      {choices?<select {...control}><option value="">Choose a value</option>{choices.map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>
+        :<input {...control} type={type==='date'?'date':'text'} inputMode={type==='integer'?'numeric':undefined} maxLength={MAX_TEXT} placeholder={filter.field==='currency'?currency:undefined}/>}
       {failure?<small id={`${id}-error`} className="fr-error" role="alert">{failure}</small>:null}</div>
     <button type="button" className="prod-secondary" onClick={onRemove}>Remove filter {index+1}</button>
   </div>;
@@ -335,7 +343,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   }
   function toggleColumn(name){
     const has=columns.includes(name);
-    if(has&&columns.length===1)return;
+    if(spec.fixedColumns?.includes(name)||(has&&columns.length===1))return;
     update({columns:has?columns.filter(item=>item!==name):[...columns,name]});
   }
   const addFilter=()=>{if(filters.length<MAX_FILTERS)update({filters:[...filters,{field:Object.keys(spec.fields)[0],operator:'eq',value:''}]});};
@@ -485,7 +493,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
         {showPipelineScope?<p id="report-pipeline-scope" className="report-hint">This report covers all pipelines you can access, regardless of your Sales board selection. Use the text column to show amounts with their currency. Cents columns and filters apply only to two-decimal currencies. Amounts with unknown units stay blank.</p>:null}
         <fieldset className="report-columns" aria-describedby={buildErrors?.columns?'report-columns-error':undefined}><legend>Columns</legend>
           {Object.entries(spec.fields).map(([name,field])=><label key={name} className="report-check">
-            <input type="checkbox" name={`column-${name}`} checked={columns.includes(name)} onChange={()=>toggleColumn(name)}/> {isMoney(spec,name)?filterFieldLabel(spec,name):field.label}</label>)}
+            <input type="checkbox" name={`column-${name}`} checked={columns.includes(name)||Boolean(spec.fixedColumns?.includes(name))} disabled={spec.fixedColumns?.includes(name)} onChange={()=>toggleColumn(name)}/> {isMoney(spec,name)?filterFieldLabel(spec,name):field.label}{spec.fixedColumns?.includes(name)?' (always included)':null}</label>)}
           {buildErrors?.columns?<small id="report-columns-error" className="fr-error" role="alert">{buildErrors.columns}</small>:null}</fieldset>
         <fieldset><legend>Date range (optional)</legend>
           <p id="report-date-hint" className="report-hint">{spec.dateBasis}. Both dates are included. Choose dates up to 366 days apart.</p>
