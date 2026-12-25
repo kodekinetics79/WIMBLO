@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {noOverflow,responseFor} from './core-journey.mjs';
 import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {fullDetail,listResponse,pageGet} from './volunteer-reads.mjs';
 
 const root='/api/volunteer/opportunities',name='Garden service day',volunteer='Riley Morgan';
 const reason='Please exclude the fifteen minute break';
@@ -8,6 +9,13 @@ const dialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
 const hours=page=>page.getByRole('region',{name:'Service hours',exact:true});
 const record=page=>hours(page).getByRole('article',{name:volunteer,exact:true});
 const enter=(scope,label)=>button(scope,label).press('Enter');
+const fullOf=(page,path)=>fullDetail(pageGet(page),path);
+// One page holds every record here, so its totals are exact.
+async function records(pending){
+ const {items,nextCursor,...totals}=await read(pending);
+ assert.equal(nextCursor,null);
+ return {...totals,records:items.map(item=>item.record).filter(Boolean)};
+}
 
 async function read(pending,status=200){
  const response=await pending;
@@ -55,7 +63,8 @@ async function schedule(page,mobile){
  await enter(page,'Close opportunity');
  const loading=responseFor(page,path,'GET');
  await post(page,dialog(page,'Close opportunity'),'Confirm closure',path+'/close',200);
- const detail=await read(loading);
+ await read(loading);
+ const detail=await fullOf(page,path);
  assert.equal(detail.opportunity.status,'closed');
  assert.equal(detail.signups[0].signupId,signupId);
  assert.equal(detail.signups[0].partyId,person.partyId);
@@ -75,10 +84,10 @@ async function totals(page,data,approved,pending){
 }
 
 async function load(page,fixture,reopen=false){
- const pending=responseFor(page,fixture.base,'GET');
+ const pending=listResponse(page,fixture.base);
  if(reopen)await enter(page,'Open '+name);
  else await enter(hours(page),'Refresh hours');
- return read(pending);
+ return records(pending);
 }
 
 async function change(page,fixture,form,action,label,expectedVersion,status,loseReply=false){
@@ -110,7 +119,7 @@ async function change(page,fixture,form,action,label,expectedVersion,status,lose
   await button(form,'Retry save').waitFor();
   assert.equal(await button(form,label).count(),0);
  }
- const pending=responseFor(page,endpoint,'POST'),refresh=responseFor(page,base,'GET');
+ const pending=responseFor(page,endpoint,'POST'),refresh=listResponse(page,base);
  await enter(form,loseReply?'Retry save':label);
  const response=await pending;
  const body=response.request().postDataJSON();
@@ -123,7 +132,7 @@ async function change(page,fixture,form,action,label,expectedVersion,status,lose
   assert.deepEqual(body,first.body);
   assert.deepEqual(result,{...first.result,replayed:true});
  }
- const data=await read(refresh);
+ const data=await records(refresh);
  assert.equal(data.records.length,1);
  const [saved]=data.records;
  assert.equal(saved.status,status);
@@ -157,7 +166,8 @@ async function viewerChecks(viewer,mobile,fixture){
  await navigate(viewer,mobile,'Volunteer Read-only');
  const reading=responseFor(viewer,fixture.path,'GET');
  await enter(viewer,'Open '+name);
- const detail=await read(reading);
+ await read(reading);
+ const detail=await fullOf(viewer,fixture.path);
  assert.equal(detail.opportunity.status,'closed');
  assert.ok(!JSON.stringify(detail).includes(reason));
  await viewer.getByRole('heading',{name,exact:true}).waitFor();
@@ -179,6 +189,7 @@ async function reverseAndCancel(owner,fixture,approved,reviewer){
  const endpoint=path+'/shifts/'+shiftId+'/signups/'+signupId+'/cancel';
  const cancellationReason='Assignment recorded against the wrong volunteer';
  const signup=owner.getByRole('list',{name:'Shift signups',exact:true}).getByRole('listitem').filter({hasText:signupId});
+ await enter(owner.getByRole('article',{name:'Welcome desk',exact:true}),'Show signups');
  await signup.getByText('Cancellation is blocked while service hours are pending or approved.',{exact:true}).waitFor();
  assert.equal(await button(signup,'Cancel signup').count(),0);
  const blocked=await owner.evaluate(async({endpoint,signupVersion,reason})=>{
@@ -211,7 +222,8 @@ async function reverseAndCancel(owner,fixture,approved,reviewer){
  const cancellation=await post(owner,form,'Confirm cancellation',endpoint,200);
  assert.equal(cancellation.signupId,signupId);
  assert.equal(cancellation.promotedSignupId,null);
- const detail=await read(refresh);
+ await read(refresh);
+ const detail=await fullOf(owner,path);
  assert.equal(detail.opportunity.confirmedCount,0);
  assert.equal(detail.signups[0].status,'cancelled');
  await signup.getByText('Cancelled',{exact:true}).waitFor();
@@ -219,6 +231,7 @@ async function reverseAndCancel(owner,fixture,approved,reviewer){
  const final=await load(owner,fixture,true);
  assert.deepEqual(final,reversed);
  await totals(owner,final,0,0);
+ await enter(owner.getByRole('article',{name:'Welcome desk',exact:true}),'Show signups');
  await signup.getByText('Cancelled',{exact:true}).waitFor();
  await record(owner).getByText('Reversed',{exact:true}).first().waitFor();
  await record(owner).getByText('Signup cancelled. Previous service records remain available.',{exact:true}).waitFor();

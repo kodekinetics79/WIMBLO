@@ -7,6 +7,7 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {fullDetail} from '../e2e/volunteer-reads.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
@@ -68,7 +69,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
  await t.test('authenticated volunteer access, strict creation and CSRF',async()=>{
   const guest=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,maxRedirects:0});
   try{assert.equal((await guest.get(base)).status(),401);}finally{await guest.dispose();}
-  assert.deepEqual(await viewer(base),{opportunities:[]});
+  assert.deepEqual(await viewer(base),{items:[],nextCursor:null});
   await helper(base,undefined,403);
   await viewer(base,input,403);
   await helper(base,input,403);
@@ -97,11 +98,11 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   await owner(base,input,409);
   await staff(base,{...input,name:'Different'},409);
   await staff(south+'/shifts',morning,409);
-  const detail=await viewer(path);
+  const detail=await fullDetail(viewer,path);
   assert.deepEqual(detail.opportunity,{opportunityId,name:input.name,location:input.location,description:input.description,status:'open',
    version:1,shiftCount:1,confirmedCount:0,waitlistedCount:0});
   assert.deepEqual(detail.shifts,[{shiftId,name:morning.name,startsAt:morning.startsAt,endsAt:morning.endsAt,capacity:1,confirmedCount:0,waitlistedCount:0}]);
-  assert.deepEqual((await owner(base)).opportunities.map(item=>item.opportunityId),[second.opportunityId,opportunityId]);
+  assert.deepEqual((await owner(base)).items.map(item=>item.opportunityId),[second.opportunityId,opportunityId]);
   for(const draft of [shift('Empty',9,9),shift('Reversed',10,9),shift('Small',9,11,0),shift('Large',9,11,10001)]){
    await owner(path+'/shifts',draft,400);
   }
@@ -114,7 +115,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   await owner(url,signup(deceased),409);
   await viewer(url,signup(ada),403);
   await helper(path,undefined,403);
-  assert.deepEqual(await viewer(path),detail);
+  assert.deepEqual(await fullDetail(viewer,path),detail);
  });
 
  await t.test('simultaneous overlapping requests across opportunities can reserve only one slot',async()=>{
@@ -141,7 +142,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
    await owner(overlapUrl,signup(commands[i].partyId),409);
    await owner(cancelUrl(overlapUrl,item.signupId),cancellation(),404);
   }
-  const detail=await viewer(path);
+  const detail=await fullDetail(viewer,path);
   assert.deepEqual(totals(detail),[1,1,1]);
   assert.equal(detail.shifts[0].confirmedCount,1);
   assert.equal(detail.shifts[0].waitlistedCount,1);
@@ -171,7 +172,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
  });
 
  await t.test('deferred SQL guard refuses a logged cancellation that leaves an eligible volunteer waiting',async()=>{
-  const prior=await logs(),detail=await viewer(path);
+  const prior=await logs(),detail=await fullDetail(viewer,path);
   const signups=()=>rows('SELECT * FROM volunteer_signups WHERE tenant_id=$1 AND shift_id=$2 ORDER BY queue_number',shiftId);
   const saved=await signups();
   assert.equal(find(detail,waiting.signupId).eligible,true);
@@ -203,7 +204,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   }),error=>reachedDeferredCheck&&error.detail?.pgCode==='23514'&&/Promote eligible waiting volunteers/.test(error.message));
   assert.deepEqual(await signups(),saved);
   assert.deepEqual(await logs(),prior);
-  assert.deepEqual(await viewer(path),detail);
+  assert.deepEqual(await fullDetail(viewer,path),detail);
  });
 
  const leave=cancellation(),release=cancelUrl(url,confirmed.signupId);
@@ -211,7 +212,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   await owner(release,cancellation(2),409);
   await viewer(release,leave,403);
   await owner(release,{...leave,reason:' '},400);
-  const current=await viewer(path),prior=await logs();
+  const current=await fullDetail(viewer,path),prior=await logs();
   const local=localDatabaseUrl();local.pathname='/'+database;
   const db=createPostgresPool({connectionString:local.toString(),max:1,acquireAttempts:1});
   try{
@@ -222,7 +223,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
    });
    const result=await staff(release,leave,null);
    assert.ok([500,503].includes(result.status),JSON.stringify(result));
-   assert.deepEqual(await viewer(path),current);
+   assert.deepEqual(await fullDetail(viewer,path),current);
    assert.deepEqual(await logs(),prior);
   }finally{
    try{await db.withAdminSession(async session=>{
@@ -239,7 +240,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   await staff(release,{...leave,reason:'Another private change'},409);
   await owner(release,cancellation(2),409);
   await owner(cancelUrl(url,waiting.signupId),cancellation(),409);
-  const current=await viewer(path),old=find(current,confirmed.signupId),next=find(current,waiting.signupId);
+  const current=await fullDetail(viewer,path),old=find(current,confirmed.signupId),next=find(current,waiting.signupId);
   assert.deepEqual(totals(current),[1,1,0]);
   assert.deepEqual([old.version,old.status,next.version,next.status],[2,'cancelled',2,'confirmed']);
   assert.equal(new Date(old.createdAt).toISOString(),old.createdAt);
@@ -250,7 +251,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   const rebook=await owner(url,signup(old.partyId),201);
   assert.notEqual(rebook.signupId,confirmed.signupId);
   assert.equal(rebook.status,'waitlisted');
-  const detail=await staff(path);
+  const detail=await fullDetail(staff,path);
   assert.equal(find(detail,confirmed.signupId).status,'cancelled');
   assert.equal(find(detail,rebook.signupId).status,'waitlisted');
   assert.deepEqual(totals(detail),[1,1,1]);
@@ -266,16 +267,16 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   await owner(crm,{status:'inactive',expectedVersion:1},200,'PATCH');
   const vacancy=await owner(cancelUrl(seats,first.signupId),cancellation());
   assert.equal(vacancy.promotedSignupId,null);
-  const empty=(await viewer(south)).shifts.find(s=>s.shiftId===later.shiftId);
+  const empty=(await fullDetail(viewer,south)).shifts.find(s=>s.shiftId===later.shiftId);
   assert.deepEqual([empty.confirmedCount,empty.waitlistedCount],[0,1]);
   await owner(crm,{status:'active',expectedVersion:2},200,'PATCH');
   const request=signup(fay),arrival=await staff(seats,request,201);
   assert.equal(arrival.status,'waitlisted');
-  const detail=await viewer(south);
+  const detail=await fullDetail(viewer,south);
   assert.equal(find(detail,queued.signupId).status,'confirmed');
   assert.equal(find(detail,queued.signupId).version,2);
   assert.deepEqual(await staff(seats,request),{...arrival,replayed:true});
-  assert.deepEqual(await viewer(south),detail);
+  assert.deepEqual(await fullDetail(viewer,south),detail);
   const queue=await rows('SELECT signup_id,status FROM volunteer_signups WHERE tenant_id=$1 AND shift_id=$2 ORDER BY queue_number',later.shiftId);
   assert.deepEqual(queue.map(row=>row.signup_id),[first.signupId,queued.signupId,arrival.signupId]);
   assert.deepEqual(queue.map(row=>row.status),['cancelled','confirmed','waitlisted']);
@@ -297,7 +298,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
    waiting.push({partyId,signupId:entry.signupId});
   }
   const eligible=async expected=>{
-   const detail=await viewer(south);
+   const detail=await fullDetail(viewer,south);
    assert.deepEqual(waiting.map(w=>find(detail,w.signupId).eligible),waiting.map(()=>expected));
   };
   const update=(id,status,expectedVersion)=>owner('/api/crm/parties/'+id,{status,expectedVersion},200,'PATCH');
@@ -308,7 +309,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
    const result=await staff(cancelUrl(seats,signupId),cancellation());
    assert.equal(result.promotedSignupId,null);
   }
-  const vacancies=(await owner(south)).shifts.find(r=>r.shiftId===slot.shiftId);
+  const vacancies=(await fullDetail(owner,south)).shifts.find(r=>r.shiftId===slot.shiftId);
   assert.deepEqual([vacancies.confirmedCount,vacancies.waitlistedCount],[1,4]);
   for(const {partyId} of [...waiting].reverse())await update(partyId,'active',2);
   await eligible(true);
@@ -316,7 +317,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   const prior=await logs(),result=await staff(release,command);
   assert.deepEqual(result,{requestId:command.requestId,opportunityId:second.opportunityId,shiftId:slot.shiftId,
    signupId:last,promotedSignupId:waiting[0].signupId,replayed:false});
-  const detail=await viewer(south),filled=detail.shifts.find(r=>r.shiftId===slot.shiftId);
+  const detail=await fullDetail(viewer,south),filled=detail.shifts.find(r=>r.shiftId===slot.shiftId);
   assert.deepEqual([filled.confirmedCount,filled.waitlistedCount],[3,1]);
   assert.deepEqual(waiting.map(r=>find(detail,r.signupId).status),['confirmed','confirmed','confirmed','waitlisted']);
   assert.deepEqual(waiting.map(r=>find(detail,r.signupId).version),[2,2,2,1]);
@@ -334,7 +335,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   assert.deepEqual(changes.filter(r=>r.action==='promoted').map(r=>r.signup_id).sort(),waiting.slice(0,3).map(w=>w.signupId).sort());
   assert.deepEqual(await staff(release,command),{...result,replayed:true});
   assert.deepEqual(await logs(),saved);
-  assert.deepEqual(await viewer(south),detail);
+  assert.deepEqual(await fullDetail(viewer,south),detail);
  });
 
  // The other tenant owner switches to a separate administrator membership for close-out.
@@ -349,7 +350,7 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   const done=await admin(closePath,body);
   assert.deepEqual(done,{requestId:body.requestId,opportunityId,replayed:false});
   assert.deepEqual(await admin(closePath,body),{...done,replayed:true});
-  const detail=await viewer(path);
+  const detail=await fullDetail(viewer,path);
   assert.equal(detail.opportunity.status,'closed');
   assert.equal(detail.opportunity.version,2);
   assert.deepEqual(totals(detail),[1,1,1]);
@@ -360,14 +361,14 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
   assert.deepEqual(await staff(path+'/shifts',morning),{...slot,replayed:true});
   assert.deepEqual(await staff(release,leave),{...promoted,replayed:true});
   assert.deepEqual(await staff(url,commands[0]),{...pair[0],replayed:true});
-  assert.deepEqual(await owner(path),detail);
+  assert.deepEqual(await fullDetail(owner,path),detail);
   const last=await staff(cancelUrl(url,waiting.signupId),cancellation(2));
   assert.equal(last.promotedSignupId,null);
-  const retained=await viewer(path);
+  const retained=await fullDetail(viewer,path);
   assert.deepEqual(totals(retained),[1,0,1]);
   assert.equal(find(retained,waiting.signupId).status,'cancelled');
   assert.equal(retained.history.filter(r=>r.action==='promoted').length,1);
-  assert.deepEqual((await viewer(base)).opportunities.find(r=>r.opportunityId===opportunityId),retained.opportunity);
+  assert.deepEqual((await viewer(base)).items.find(r=>r.opportunityId===opportunityId),retained.opportunity);
  });
 
  await t.test('each successful command is audited once with no private reason, contacts or automatic jobs',async()=>{
@@ -391,13 +392,13 @@ test('Volunteer scheduling, overlap, waitlist and retained history over authenti
  await t.test('suspension retains reads and denies fresh writes and replays',async()=>{
   const modules=createModuleService({tenantPool});
   const current=(await modules.list(tenantId)).find(m=>m.code==='volunteer');
-  const prior=await logs(),detail=await viewer(path),listing=await viewer(base);
+  const prior=await logs(),detail=await fullDetail(viewer,path),listing=await viewer(base);
   await modules.suspend({tenantId,code:'volunteer',expectedVersion:current.version,reason:'Synthetic suspension'});
   const suspended={status:403,body:{error:'Capability is unavailable for this action.',code:'MODULE_UNAVAILABLE',module:'volunteer',state:'suspended'}};
   await owner(base,opportunity('New'),suspended);
   await staff(base,input,suspended);
   await admin(south+'/close',close(),suspended);
-  assert.deepEqual(await staff(path),detail);
+  assert.deepEqual(await fullDetail(staff,path),detail);
   assert.deepEqual(await owner(base),listing);
   assert.deepEqual(await logs(),prior);
  });
