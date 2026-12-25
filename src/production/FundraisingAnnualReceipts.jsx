@@ -3,7 +3,8 @@ import AnnualReceiptPrintView from './AnnualReceiptPrintView.jsx';
 import {AnnualReceiptIssueDialog,AnnualReceiptPrepareDialog,AnnualReceiptReplaceDialog,AnnualReceiptVoidDialog} from './FundraisingAnnualReceiptDialogs.jsx';
 import {selectField,textField} from './FundraisingFields.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
-import {emptyState,inlineError,resourceGate,statusBadge,useFocusFirstError,useResource} from './FundraisingStates.jsx';
+import {emptyState,inlineError,resourceGate,statusBadge,useFocusFirstError,useFocusOnArrival,useResource} from './FundraisingStates.jsx';
+import FundraisingPdfDownload from './FundraisingPdfDownload.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
 import {todayIso} from './fundraisingForms.js';
 import {RECEIPT_STATUSES} from './fundraisingLabels.js';
@@ -123,12 +124,18 @@ export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,
   const resource=useResource(signal=>api.getAnnualReceipt(annualReceiptId,{signal}),[client,annualReceiptId],seed);
   const gate=resourceGate(withAnnualError(resource),{loading:'Opening annual receipt…'}),receipt=resource.data;
   const close=()=>setDialog(null),reload=()=>{setDialog(null);resource.reload();};
-  const done=updated=>{setDialog(null);if(updated?.annualReceiptId&&updated.annualReceiptId!==annualReceiptId)onOpen(updated.annualReceiptId);else resource.reload();};
+  const [backRef,expectReceipt]=useFocusOnArrival(receipt?`${receipt.annualReceiptId}:${receipt.status}`:null);
+  const done=updated=>{
+    setDialog(null);
+    if(updated?.annualReceiptId)expectReceipt(`${updated.annualReceiptId}:${updated.status}`);
+    if(updated?.annualReceiptId&&updated.annualReceiptId!==annualReceiptId)onOpen(updated.annualReceiptId);else resource.reload();
+  };
   return <section className="fr-receipts fr-annual" aria-label="Annual receipt">
-    <div className="fr-actions fr-no-print"><button type="button" className="prod-secondary" onClick={onBack}>Back to annual receipts</button>
+    <div className="fr-actions fr-no-print"><button ref={backRef} type="button" className="prod-secondary" onClick={onBack}>Back to annual receipts</button>
       {writable&&receipt?.status==='prepared'?<button type="button" onClick={()=>setDialog('issue')}>Issue annual receipt</button>:null}
       {writable&&(receipt?.status==='prepared'||receipt?.status==='issued')?<button type="button" className="prod-danger" onClick={()=>setDialog('void')}>Void annual receipt</button>:null}
       {writable&&receipt?.status==='voided'?<button type="button" onClick={()=>setDialog('replace')}>Prepare replacement annual receipt</button>:null}</div>
+    {receipt?.status==='issued'?<FundraisingPdfDownload client={client} access={access} collection="annual-receipts" documentId={annualReceiptId} fileName={`annual-receipt-${receipt.receiptNumber}.pdf`}/>:null}
     {gate||<>
       {receipt.priorReceiptId?<p className="fr-note fr-no-print">This receipt replaces an earlier voided annual receipt.</p>:null}
       <AnnualReceiptPrintView receipt={receipt} locale={locale}/>

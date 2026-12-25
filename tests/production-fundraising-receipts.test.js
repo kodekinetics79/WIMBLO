@@ -12,12 +12,14 @@ const tagOf=sql=>/\/\*([\w:-]+)\*\//.exec(sql)?.[1];
 const rows=list=>({rows:list,rowCount:list.length});
 
 const profileRow=(over={})=>({profile_version:1,organization_name:'Hope Foundation',address:'1 Main St, Springfield',tax_identifier:'12-3456789',signature_label:'Treasurer',custom_footer:'Thank you.',approved_by_identity_id:ACTOR,approved_at:'2026-12-01T00:00:00.000Z',...over});
+const policyRow=(over={})=>({policy_version:1,jurisdiction_code:'US-CA',receipt_wording:'Synthetic receipt wording for tests only.',statement_wording:'Synthetic statement wording for tests only.',
+  statement_title:'Giving statement',include_receipted_gifts:true,effective_from:'2026-01-01',approval_reference:'SYNTHETIC-TEST',approved_by_identity_id:ACTOR,approved_at:'2026-01-01T00:00:00.000Z',...over});
 const giftRow=(over={})=>({gift_id:GIFT,party_id:PARTY,gift_date:'2026-12-01',amount_cents:'10000',currency:'USD',gift_type:'cash',payment_method:'check',status:'posted',external_ref:'CHK-1001',version:1,...over});
 const allocRows=()=>[{designation_id:D2,amount_cents:'4000'},{designation_id:D1,amount_cents:'6000'}];
 const partyRow=(over={})=>({party_id:PARTY,display_name:'Ada Lovelace',party_type:'person',status:'active',...over});
 
 function fakeDb(overrides={}){
-  const state={profiles:[profileRow()],gifts:new Map([[GIFT,giftRow()]]),allocations:new Map([[GIFT,allocRows()]]),parties:new Map([[PARTY,partyRow()]]),receipts:new Map(),counter:null,events:[],hooks:{},...overrides};
+  const state={profiles:[profileRow()],policies:[policyRow()],gifts:new Map([[GIFT,giftRow()]]),allocations:new Map([[GIFT,allocRows()]]),parties:new Map([[PARTY,partyRow()]]),receipts:new Map(),counter:null,events:[],hooks:{},...overrides};
   const calls=[];
   const snapshotState=()=>structuredClone({profiles:state.profiles,receipts:state.receipts,counter:state.counter,events:state.events});
   const restore=saved=>{state.profiles=saved.profiles;state.receipts=saved.receipts;state.counter=saved.counter;state.events=saved.events;};
@@ -26,6 +28,8 @@ function fakeDb(overrides={}){
     const t=tagOf(sql);
     switch(t){
       case 'membership:active':return rows([{active:true}]);
+      case 'gate:tenant':return rows([{}]);
+      case 'policy:in-force':return rows(state.policies.slice(-1));
       case 'profile:latest':{const p=[...state.profiles].sort((a,b)=>b.profile_version-a.profile_version)[0];return rows(p?[p]:[]);}
       case 'profile:insert':{
         if(state.profiles.some(p=>p.profile_version===v[1]))throw Object.assign(new Error('duplicate key'),{code:'23505'});
@@ -108,7 +112,7 @@ const code=expected=>error=>{assert.equal(error.code,expected,`expected ${expect
 test('prepare builds a deterministic snapshot in one transaction with the contract SQL order',async()=>{
   const {db,service}=setup();
   const receipt=await prepare(service);
-  assert.deepEqual(db.tags(),['membership:active','profile:latest','gift:lock','receipt:annual-for-gift','allocation:list','party:get','receipt:insert','event:insert']);
+  assert.deepEqual(db.tags(),['membership:active','gate:tenant','profile:latest','policy:in-force','gift:lock','receipt:annual-for-gift','allocation:list','party:get','receipt:insert','event:insert']);
   assert.equal(db.calls[0].sql,'BEGIN');assert.equal(db.calls.at(-1).sql,'COMMIT');
   assert.match(db.calls.find(c=>c.tag==='gift:lock').sql,/FOR SHARE/);
   assert.equal(receipt.status,'prepared');assert.equal(receipt.receiptNumber,null);assert.equal(receipt.issueDate,null);assert.equal(receipt.channel,null);
@@ -172,7 +176,7 @@ test('full lifecycle: prepare, issue with a gapless number, void, reissue, issue
   const prepared=await prepare(service);
   const mark=db.mark();
   const issued=await service.issueReceipt(issueInput(prepared));
-  assert.deepEqual(db.since(mark).filter(c=>c.tag).map(c=>c.tag),['membership:active','receipt:get','gift:lock','receipt:lock','profile:latest','allocation:list','party:get','receipt:active-for-gift','receipt:annual-for-gift','counter:ensure','counter:next','receipt:issue','event:insert']);
+  assert.deepEqual(db.since(mark).filter(c=>c.tag).map(c=>c.tag),['membership:active','gate:tenant','receipt:get','gift:lock','receipt:lock','profile:latest','policy:in-force','allocation:list','party:get','receipt:active-for-gift','receipt:annual-for-gift','counter:ensure','counter:next','receipt:issue','event:insert']);
   assert.match(db.since(mark).find(c=>c.tag==='gift:lock').sql,/FOR UPDATE/);
   assert.match(db.since(mark).find(c=>c.tag==='receipt:lock').sql,/FOR UPDATE/);
   assert.equal(issued.status,'issued');assert.equal(issued.receiptNumber,'R-00000001');assert.equal(issued.issueDate,'2026-12-10');assert.equal(issued.channel,'print');assert.equal(issued.version,2);
@@ -190,7 +194,7 @@ test('full lifecycle: prepare, issue with a gapless number, void, reissue, issue
 
   const mark2=db.mark();
   const replacement=await service.reissueReceipt({...base(),receiptId:prepared.receiptId,reason:'Corrected name',profileVersion:1,...cashExtras});
-  assert.deepEqual(db.since(mark2).filter(c=>c.tag).map(c=>c.tag),['membership:active','receipt:get','gift:lock','receipt:lock','receipt:annual-for-gift','receipt:issued-replacement','profile:latest','allocation:list','party:get','receipt:insert','event:insert']);
+  assert.deepEqual(db.since(mark2).filter(c=>c.tag).map(c=>c.tag),['membership:active','gate:tenant','receipt:get','gift:lock','receipt:lock','receipt:annual-for-gift','receipt:issued-replacement','profile:latest','policy:in-force','allocation:list','party:get','receipt:insert','event:insert']);
   assert.equal(replacement.status,'prepared');assert.equal(replacement.priorReceiptId,prepared.receiptId);
   const reissueInsert=db.since(mark2).find(c=>c.tag==='receipt:insert');
   assert.equal(reissueInsert.values[9],prepared.receiptId);assert.equal(reissueInsert.values[10],'Corrected name');
@@ -483,7 +487,7 @@ test('every statement carries an explicit tenant predicate and tenant-first bind
   await service.listReceipts({...base('viewer'),partyId:PARTY,status:'issued',giftId:GIFT});
   await service.getReceipt({...base('viewer'),receiptId:replacement.receiptId});
   await service.getReceiptProfile(base('viewer'));
-  const business=db.calls.filter(c=>c.tag&&c.tag!=='membership:active');
+  const business=db.calls.filter(c=>c.tag&&!['membership:active','gate:tenant'].includes(c.tag));
   assert.ok(business.length>25);
   for(const call of business){
     assert.equal(call.values[0],T,`${call.tag}: tenant must be the first bind`);

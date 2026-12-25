@@ -37,7 +37,9 @@ const GIFT_FILTER=`g.tenant_id=$1 AND g.status='posted' AND g.currency=$2 AND ($
 const GIFT_MEASURES=`COUNT(*)::text AS gift_count, COUNT(DISTINCT g.party_id)::text AS donor_count, COALESCE(SUM(g.amount_cents) FILTER (WHERE g.gift_type<>'in_kind'),0)::text AS cash_cents, COALESCE(SUM(g.amount_cents) FILTER (WHERE g.gift_type='in_kind'),0)::text AS noncash_cents`;
 // Designation rows add each allocation's amount, so one gift split across designations counts once per designation it touches.
 const ALLOCATION_MEASURES=`COUNT(DISTINCT g.gift_id)::text AS gift_count, COUNT(DISTINCT g.party_id)::text AS donor_count, COALESCE(SUM(a.amount_cents) FILTER (WHERE g.gift_type<>'in_kind'),0)::text AS cash_cents, COALESCE(SUM(a.amount_cents) FILTER (WHERE g.gift_type='in_kind'),0)::text AS noncash_cents`;
-const FISCAL_START=`COALESCE((SELECT fa.fiscal_start_year FROM fundraising_fiscal_assignments fa WHERE fa.tenant_id=g.tenant_id AND fa.gift_id=g.gift_id ORDER BY fa.assignment_version DESC LIMIT 1),(EXTRACT(YEAR FROM g.gift_date)::int - CASE WHEN $6::int=1 OR EXTRACT(MONTH FROM g.gift_date)::int>=$6::int THEN 0 ELSE 1 END))`;
+// The fiscal year a gift counts in: its latest reviewed assignment, otherwise derived from the gift date and the start month parameter.
+export const fiscalStartSql=month=>`COALESCE((SELECT fa.fiscal_start_year FROM fundraising_fiscal_assignments fa WHERE fa.tenant_id=g.tenant_id AND fa.gift_id=g.gift_id ORDER BY fa.assignment_version DESC LIMIT 1),(EXTRACT(YEAR FROM g.gift_date)::int - CASE WHEN ${month}::int=1 OR EXTRACT(MONTH FROM g.gift_date)::int>=${month}::int THEN 0 ELSE 1 END))`;
+const FISCAL_START=fiscalStartSql('$6');
 
 // Each template is complete, constant SQL; the caller binds [tenant,currency,includeFees,from,to] then the template extras (fiscal start month, row limit).
 const TEMPLATES=Object.freeze({

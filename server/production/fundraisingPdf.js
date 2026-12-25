@@ -1,0 +1,154 @@
+import PDFDocument from 'pdfkit';
+import {fileURLToPath} from 'node:url';
+import {refuse} from './fundraisingRules.js';
+
+// The PDF of an issued receipt or statement, drawn from its frozen snapshot and its issue facts only, so the same input
+// gives the same bytes. pdfkit has no bidirectional text handling: a field is either left to right, or wholly
+// right to left and drawn as one unwrapped run. Anything else is refused, never drawn wrongly.
+export const RENDERER_VERSION='pdfkit-0.21.0/1';
+const font=name=>fileURLToPath(new URL(`./fonts/${name}`,import.meta.url));
+const LATIN=font('NotoSans-Regular.ttf'),ARABIC=font('NotoSansArabic-Regular.ttf');
+const MARGIN=54,SIZE=10,SMALL=8,HEAD=15;
+
+const unsupported=()=>refuse('A name or wording cannot be drawn correctly in a PDF. Use Print instead. (PDF_TEXT_UNSUPPORTED)');
+// No digits, Latin letters or brackets inside right-to-left text: their order and mirroring would need bidi handling.
+const RIGHT_TO_LEFT=/^[\p{Script=Arabic}\p{Script=Inherited} .,:'\-،؛؟]+$/u;
+const LEFT_TO_RIGHT=/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}\p{Script=Inherited}]*$/u;
+
+const money=(cents,currency)=>{
+  const digits=String(Math.abs(cents)).padStart(3,'0');
+  return `${currency} ${cents<0?'-':''}${digits.slice(0,-2).replace(/\B(?=(\d{3})+$)/g,',')}.${digits.slice(-2)}`;
+};
+const label=value=>{const words=String(value).replaceAll('_',' ');return words.charAt(0).toUpperCase()+words.slice(1);};
+
+function writer(doc){
+  const width=doc.page.width-2*MARGIN,bottom=()=>doc.page.height-MARGIN;
+  let y=MARGIN;
+  // One line of source text: picks the font, checks it can be drawn, and returns its height and how to draw it.
+  const measure=(raw,size,boxWidth)=>{
+    const value=raw.replaceAll('\t',' ');
+    const rtl=/\p{Script=Arabic}/u.test(value);
+    if(/[\p{Cc}\p{Cf}]/u.test(value)||!(rtl?RIGHT_TO_LEFT:LEFT_TO_RIGHT).test(value)||(rtl&&/\p{Nd}/u.test(value)))unsupported();
+    doc.font(rtl?ARABIC:LATIN).fontSize(size);
+    for(const char of value)if(!doc._font.font.hasGlyphForCodePoint(char.codePointAt(0)))unsupported();
+    if(rtl){
+      if(doc.widthOfString(value,{features:[]})>boxWidth)unsupported();
+      return {height:doc.currentLineHeight(true),draw:(x,at)=>doc.font(ARABIC).fontSize(size).text(value,x,at,{lineBreak:false,features:[]})};
+    }
+    const text=value||' ';
+    return {height:doc.heightOfString(text,{width:boxWidth}),draw:(x,at)=>doc.font(LATIN).fontSize(size).text(text,x,at,{width:boxWidth})};
+  };
+  const lines=(value,size,boxWidth)=>String(value).split(/\r\n|\r|\n/).map(line=>measure(line,size,boxWidth));
+  const room=height=>{if(y+height>bottom()){doc.addPage();y=MARGIN;}};
+  return {
+    text(value,{size=SIZE,gap=3}={}){
+      for(const line of lines(value,size,width)){room(line.height);line.draw(MARGIN,y);y+=line.height;}
+      y+=gap;
+    },
+    fact(name,value){this.text(name,{size:SMALL,gap:0});this.text(value,{gap:5});},
+    // cells: [{share,values:[...]}]; every value is its own field, so a name never shares a line with an amount.
+    row(cells,{size=SIZE}={}){
+      let x=MARGIN;
+      const laid=cells.map(cell=>{
+        const boxWidth=width*cell.share-6,at=x;x+=width*cell.share;
+        return {at,items:cell.values.flatMap(value=>lines(value,size,boxWidth))};
+      });
+      const height=Math.max(...laid.map(cell=>cell.items.reduce((sum,item)=>sum+item.height,0)));
+      room(height);
+      for(const cell of laid){let at=y;for(const item of cell.items){item.draw(cell.at,at);at+=item.height;}}
+      y+=height+3;
+    },
+    space(height=8){y+=height;},
+    signature(name){
+      room(60);y+=34;
+      doc.moveTo(MARGIN,y).lineTo(MARGIN+220,y).lineWidth(0.5).stroke();y+=3;
+      this.text(name);
+    }
+  };
+}
+
+function head(page,{profile},title){
+  page.text(profile.organizationName,{size:HEAD});
+  page.text(profile.address);
+  page.text(`Tax identifier: ${profile.taxIdentifier}`);
+  page.space();
+  page.text(title,{size:12});
+  page.space();
+}
+function close(page,{profile,policy},digest,{signature=false}={}){
+  page.space();
+  if(policy)page.text(policy.wording);else page.text('Issued before policy records.');
+  if(profile.customFooter)page.text(profile.customFooter);
+  if(signature)page.signature(profile.signatureLabel);
+  page.space();
+  page.text(`Profile version ${profile.profileVersion}. Snapshot SHA-256: ${digest}`,{size:SMALL});
+}
+
+const LAYOUTS={
+  receipt(page,{snapshot,receiptNumber,issuedOn,snapshotSha256}){
+    const {recipient,gift,benefits,currency}=snapshot;
+    head(page,snapshot,`Receipt ${receiptNumber} · issued ${issuedOn.slice(0,10)}`);
+    page.fact('Received from',recipient.displayName);
+    page.fact('Gift date',gift.giftDate);
+    page.fact('Gift type',label(gift.giftType));
+    page.fact('Payment method',label(gift.paymentMethod));
+    if(gift.externalRef)page.fact('Reference',gift.externalRef);
+    page.fact('Amount received',money(gift.amountCents,currency));
+    page.fact('Amount shown on this receipt',money(snapshot.monetaryCents,currency));
+    if(snapshot.noncashDescription){page.fact('Donated property',snapshot.noncashDescription);page.text('No value is assigned by the organization.');}
+    if(benefits){
+      page.fact('Goods or services provided',benefits.description);
+      if(typeof benefits.valueCents==='number')page.fact('Value of goods or services',money(benefits.valueCents,currency));
+    }
+    page.text(`Tax treatment: ${snapshot.taxDeductibility}.`);
+    close(page,snapshot,snapshotSha256,{signature:true});
+  },
+  annual_receipt(page,{snapshot,receiptNumber,issuedOn,snapshotSha256}){
+    const {recipient,currency}=snapshot,columns=(date,amount)=>[{share:0.5,values:[date]},{share:0.5,values:[amount]}];
+    head(page,snapshot,`Receipt ${receiptNumber} · issued ${issuedOn.slice(0,10)}`);
+    page.fact('Annual employee receipt for',recipient.displayName);
+    page.fact('Calendar year',String(snapshot.calendarYear));
+    page.fact('Gifts received',String(snapshot.giftCount));
+    page.space();
+    page.row(columns('Gift date','Amount'),{size:SMALL});
+    for(const gift of snapshot.gifts)page.row(columns(gift.giftDate,money(gift.amountCents,currency)));
+    page.row(columns('Total received',money(snapshot.totalCents,currency)));
+    close(page,snapshot,snapshotSha256,{signature:true});
+  },
+  statement(page,{snapshot,issuedOn,snapshotSha256}){
+    const {recipient,period,currency,excluded}=snapshot;
+    const columns=(...values)=>[0.17,0.25,0.4,0.18].map((share,index)=>({share,values:values[index]}));
+    head(page,snapshot,snapshot.title);
+    page.fact('For',recipient.displayName);
+    page.fact(snapshot.basis==='fiscal'?'Fiscal year':'Calendar year',`${period.label} (${period.start} to ${period.end})`);
+    page.fact('Issued',issuedOn.slice(0,10));
+    page.fact('Gifts listed',String(snapshot.giftCount));
+    page.fact('Money given',money(snapshot.cashCents,currency));
+    page.space();
+    page.row(columns(['Gift date'],['Amount'],['Designation'],['Receipt number']),{size:SMALL});
+    for(const line of snapshot.lines){
+      page.row(columns([line.giftDate],[line.amountCents===null?'In kind, no value':money(line.amountCents,currency)],
+        line.allocations.flatMap(a=>a.amountCents===null||line.allocations.length===1?[a.name]:[a.name,money(a.amountCents,currency)]),
+        [line.receiptNumber||'—']));
+    }
+    page.space();
+    if(excluded.feePayments)page.text(`Fee payments are not listed: ${excluded.feePayments}.`);
+    if(excluded.receiptedGifts)page.text(`Gifts already receipted and not listed: ${excluded.receiptedGifts}.`);
+    page.text(snapshot.semantics);
+    close(page,snapshot,snapshotSha256);
+  }
+};
+
+// document: {kind, snapshot, snapshotSha256, issuedOn (ISO instant, UTC), receiptNumber?}
+export function renderDocumentPdf(document){
+  return new Promise((resolve,reject)=>{
+    const issued=new Date(document.issuedOn);
+    const doc=new PDFDocument({size:'LETTER',margin:MARGIN,font:LATIN,pdfVersion:'1.7',info:{Producer:'Wimblo CRM',Creator:'Wimblo CRM',CreationDate:issued,ModDate:issued}});
+    const chunks=[];
+    doc.on('data',chunk=>chunks.push(chunk));
+    doc.on('end',()=>resolve(Buffer.concat(chunks)));
+    doc.on('error',reject);
+    try{LAYOUTS[document.kind](writer(doc),document);doc.end();}
+    catch(error){reject(error);}
+  });
+}

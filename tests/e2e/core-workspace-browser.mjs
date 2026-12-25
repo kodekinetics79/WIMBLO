@@ -13,7 +13,11 @@ async function navigate(page,mobile,label){
  if(mobile)await button(page,'Menu, open navigation').click();
  await button(page.getByRole('navigation'),label).press('Enter');
 }
-async function checkPanel(page,panel,{alignStart=false}={}){
+// Axe cannot measure a text node that is only a symbol. Status badges carry one, hidden from assistive technology and
+// drawn in the same colour as the label beside it, so that one incomplete result is dispositioned here and no other.
+const isStatusGlyph=(row,node)=>row.id==='color-contrast'&&/^\.is-[a-z-]+ > span\[aria-hidden="true"\]$/.test(String(node.target))&&/only non-text characters/.test(node.failureSummary);
+
+async function checkPanel(page,panel,{alignStart=false,allowStatusGlyphs=false,allowScrolledCells=false}={}){
  if(alignStart)await panel.evaluate(async node=>{
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -31,9 +35,18 @@ async function checkPanel(page,panel,{alignStart=false}={}){
  await page.evaluate(axeSource);
  const failures=await panel.evaluate(async element=>{
   const result=await window.axe.run(element,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa']}});
-  return [...result.violations,...result.incomplete].map(row=>[row.id,row.nodes.map(node=>[node.target,node.failureSummary])]);
+  // A wide data table scrolls sideways inside its wrapper at 320 px (allowed by WCAG 1.4.10), and axe cannot measure
+  // the clipped cells. Mark only nodes whose wrapper really does scroll, so anything else obscured still fails.
+  for(const row of result.incomplete)for(const node of row.nodes){
+   const wrap=document.querySelector(node.target[0])?.closest('.fr-table-wrap');
+   node.scrolled=Boolean(wrap)&&wrap.scrollWidth>wrap.clientWidth&&/partially obscured/.test(node.failureSummary);
+  }
+  return {violations:result.violations,incomplete:result.incomplete};
  });
- assert.deepEqual(failures,[]);
+ const listed=[...failures.violations.map(row=>[row.id,row.nodes]),
+  ...failures.incomplete.map(row=>[row.id,row.nodes.filter(node=>!(allowStatusGlyphs&&isStatusGlyph(row,node))&&!(allowScrolledCells&&row.id==='color-contrast'&&node.scrolled))])]
+  .filter(([,nodes])=>nodes.length).map(([id,nodes])=>[id,nodes.map(node=>[node.target,node.failureSummary])]);
+ assert.deepEqual(listed,[]);
  await noOverflow(page);
 }
 

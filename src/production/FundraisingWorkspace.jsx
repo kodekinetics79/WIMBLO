@@ -7,13 +7,15 @@ import GiftDetail from './GiftDetail.jsx';
 import FundraisingGifts from './FundraisingGifts.jsx';
 import FundraisingOverview from './FundraisingOverview.jsx';
 import FundraisingPledges from './FundraisingPledges.jsx';
+import FundraisingReconciliation from './FundraisingReconciliation.jsx';
 import FundraisingReceipts from './FundraisingReceipts.jsx';
 import FundraisingSettings from './FundraisingSettings.jsx';
+import FundraisingStatements from './FundraisingStatements.jsx';
 import {errorState,inlineError,loadingState,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
 
-const TABS=[['overview','Overview'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],
+const TABS=[['overview','Overview'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],['statements','Statements'],
  ['recognition','Recognition'],['import','Import gifts'],['settings','Settings']];
 const NO_REFERENCE={campaigns:[],designations:[]};
 
@@ -61,7 +63,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
         className={active===key?'is-active':''} onClick={()=>setTab(key)} onKeyDown={event=>move(key,event)}>{label}</button>)}
     </div>
     <div role="tabpanel" id={`fr-panel-${active}`} aria-labelledby={`fr-tab-${active}`} tabIndex={0} className="fr-panel">
-      {active==='overview'?<FundraisingOverview {...shared}/>
+      {active==='overview'?<><FundraisingOverview {...shared}/>{access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic?<FundraisingReconciliation client={client} locale={locale} today={today}/>:null}</>
         :active==='gifts'?<FundraisingGifts {...shared} settings={settings.data} onReloadAll={()=>{settings.reload();reference.reload();}}/>
         :active==='pledges'?<FundraisingPledges {...shared} onReload={reference.reload}/>
         :active==='campaigns'?<FundraisingCampaigns {...shared} onChanged={reference.reload}/>
@@ -70,7 +72,9 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
           renderGift={(giftId,onClose)=><GiftDetail {...shared} key={giftId} giftId={giftId} seed={null} fromRecognition onClose={onClose}/>}/>
         :active==='import'?<FundraisingImport {...shared} key={shared.currency} referenceStatus={reference.status} reloadReference={reference.reload}/>
         :active==='receipts'?<FundraisingReceipts {...shared}/>
-        :<FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>}
+        :active==='statements'?<FundraisingStatements {...shared} synthetic={synthetic} seed={seed?.statements?{statements:seed.statements}:null}/>
+        :<FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} canApprovePolicy={access.canWrite&&access.role==='owner'}
+          seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>}
     </div>
   </section>;
 }

@@ -149,6 +149,8 @@ test('void and refund with an issued individual receipt conflict without side ef
  const {call,gift,rows}=await fixture(t);
  await call(base+'/receipt-profile',{organizationName:'Local Test Foundation',address:'1 Example Street',taxIdentifier:'00-0000000',
   signatureLabel:'Fixture treasurer',customFooter:'Test only',approved:true,expectedProfileVersion:0},201);
+ await call(base+'/receipt-policy',{jurisdictionCode:'US-CA',receiptWording:'Synthetic receipt wording for tests only.',statementWording:'Synthetic statement wording for tests only.',
+   statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2025-01-01',approvalReference:'SYNTHETIC-TEST-1',approved:true,expectedVersion:0},201);
  const state=giftId=>rows(`SELECT g.status,g.version,
   (SELECT count(*)::int FROM fundraising_events e WHERE e.tenant_id=$1 AND e.target_id=g.gift_id) AS events,
   (SELECT count(*)::int FROM fundraising_gift_adjustments a WHERE a.tenant_id=$1 AND a.gift_id=g.gift_id) AS adjustments

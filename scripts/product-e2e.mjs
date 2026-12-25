@@ -104,6 +104,9 @@ try{
  }else if(process.argv.includes('--grants-evidence')){
   const {runGrantsEvidence}=await import('../tests/e2e/grants-evidence.mjs');
   console.log('GRANTS_EVIDENCE_RESULT '+JSON.stringify(await runGrantsEvidence({root,chrome})));
+ }else if(process.argv.includes('--fundraising-receipts')){
+  const {runFundraisingReceipts}=await import('../tests/e2e/fundraising-receipts.mjs');
+  console.log('FUNDRAISING_RECEIPTS_RESULT '+JSON.stringify(await runFundraisingReceipts({root,chrome})));
  }else if(process.argv.includes('--fundraising-recognition')){
   const {runFundraisingRecognition}=await import('../tests/e2e/fundraising-recognition.mjs');
   console.log('FUNDRAISING_RECOGNITION_RESULT '+JSON.stringify(await runFundraisingRecognition({root,chrome})));

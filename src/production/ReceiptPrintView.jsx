@@ -4,6 +4,10 @@ import {formatMoney} from './fundraisingMoney.js';
 
 // Read-only rendering of a receipt's immutable snapshot. Nothing here is editable and nothing is recomputed from live gift
 // data: what is printed is exactly what was prepared and hashed. Print styles hide the surrounding chrome (see production.css).
+// The policy wording frozen with the receipt, or an honest note for receipts from before policies were recorded.
+export const PolicyWording=({policy,status})=>policy?<p className="fr-pre">{policy.wording}</p>
+  :<p className="fr-help">{status==='prepared'?'Prepared without an approved receipt policy. Prepare it again.':'Issued before policy records.'}</p>;
+
 export default function ReceiptPrintView({receipt,locale}){
   const snapshot=receipt.snapshot;
   if(!snapshot)return <section className="prod-state prod-error" role="alert"><h2>Receipt unavailable</h2><p>This receipt has no stored snapshot to print.</p></section>;
@@ -32,6 +36,7 @@ export default function ReceiptPrintView({receipt,locale}){
     {snapshot.noncashDescription?<p><strong>Donated property:</strong> {snapshot.noncashDescription} <em>No value is assigned by the organization.</em></p>:null}
     {benefits?<p><strong>Goods or services provided:</strong> {benefits.description}{typeof benefits.valueCents==='number'?` Value: ${money(benefits.valueCents)}.`:''}</p>:null}
     <p>Tax treatment: {snapshot.taxDeductibility}.</p>
+    <PolicyWording policy={snapshot.policy} status={receipt.status}/>
     {profile.customFooter?<p className="fr-pre">{profile.customFooter}</p>:null}
     <div className="fr-signature"><span aria-hidden="true"/><p>{profile.signatureLabel}</p></div>
     <p className="fr-digest">Profile version {receipt.profileVersion}. Snapshot SHA-256: <code>{receipt.snapshotSha256}</code></p>

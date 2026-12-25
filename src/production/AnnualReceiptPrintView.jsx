@@ -1,4 +1,5 @@
 import React from 'react';
+import {PolicyWording} from './ReceiptPrintView.jsx';
 import {formatMoney} from './fundraisingMoney.js';
 
 // Read-only rendering of an annual employee receipt's immutable snapshot (see ReceiptPrintView for the single-gift layout).
@@ -31,6 +32,7 @@ export default function AnnualReceiptPrintView({receipt,locale}){
       <tbody>{gifts.map(item=><tr key={item.giftId}><td>{item.giftDate}</td><td className="fr-num">{money(item.amountCents)}</td></tr>)}</tbody>
       <tfoot><tr><th scope="row">Total</th><td className="fr-num">{money(total)}</td></tr></tfoot>
     </table></div>
+    <PolicyWording policy={snapshot.policy} status={receipt.status}/>
     {profile.customFooter?<p className="fr-pre">{profile.customFooter}</p>:null}
     <div className="fr-signature"><span aria-hidden="true"/><p>{profile.signatureLabel}</p></div>
     <p className="fr-digest">{`Profile version ${receipt.profileVersion}. Snapshot SHA-256: `}<code>{receipt.snapshotSha256}</code></p>
