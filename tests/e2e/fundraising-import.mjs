@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {login,logout,openPeople,noOverflow,responseFor} from './core-journey.mjs';
 import {button,navigate,checkPanel,createParty,runWorkspace} from './core-workspace-browser.mjs';
 
@@ -12,8 +13,9 @@ async function exercise(page,viewer,account,mobile,evidenceDir){
   const pending=responseFor(page,path,method);
   await trigger.click();
   const res=await pending;
+  const payload=await res.json();
   assert.equal(res.status(),status,path);
-  return res.json();
+  return payload;
  }
  await openPeople(page,mobile);
  const donor=await createParty(page,'person','Riley Morgan');
@@ -58,6 +60,42 @@ async function exercise(page,viewer,account,mobile,evidenceDir){
  assert.equal(pledge.amountCents,10000);
  assert.equal(pledge.currency,'USD');
  await button(page,'Edit pledge Spring scholarship').waitFor();
+
+ const historicalSource=[
+  'pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,designation_id,campaign_id',
+  ['SOURCE-PLEDGE-1',donor.partyId,'Archived major gift',250000,'USD','2024-01-31',5,'quarterly',designation.designationId,campaignId].join(',')
+ ].join('\n');
+ const historicalDigest=createHash('sha256').update(historicalSource).digest('hex');
+ await tab(page,'Pledges').click();
+ await button(page,'Import historical pledge').click();
+ const historicalForm=page.getByRole('dialog',{name:'Import historical pledge'});
+ await historicalForm.getByLabel('Donor record ID',{exact:true}).fill(donor.partyId);
+ await historicalForm.getByLabel('Original pledge name',{exact:true}).fill('Archived major gift');
+ await historicalForm.getByLabel('Original pledged amount',{exact:true}).fill('250000');
+ await historicalForm.getByLabel('First installment due',{exact:true}).fill('2024-01-31');
+ await historicalForm.getByLabel('Installments',{exact:true}).fill('5');
+ await historicalForm.getByLabel('Frequency',{exact:true}).selectOption('quarterly');
+ await historicalForm.getByLabel('Designation',{exact:true}).selectOption({label:'Education fund'});
+ await historicalForm.getByLabel('Campaign',{exact:true}).selectOption({label:'Historical appeal'});
+ await historicalForm.getByLabel('Original source reference',{exact:true}).fill('SOURCE-PLEDGE-1');
+ await historicalForm.getByLabel('Source SHA-256',{exact:true}).fill(historicalDigest);
+ const historicalReply=await send(root+'/pledge-imports',button(historicalForm,'Import commitment'),201);
+ const archivedPledge=historicalReply.pledge;
+ assert.equal(archivedPledge.externalRef,'SOURCE-PLEDGE-1');
+ assert.equal(archivedPledge.importSourceSha256,historicalDigest);
+ assert.equal(archivedPledge.amountCents,250000);
+ assert.equal(archivedPledge.receivedCents,0);
+ await page.getByRole('table',{name:'Pledges with applied receipts and remaining commitment'}).getByText('Archived major gift',{exact:false}).first().waitFor();
+ const replayImport=await page.evaluate(async body=>{
+  const me=await (await fetch('/api/auth/me')).json();
+  const response=await fetch('/api/fundraising/pledge-imports',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrfToken},body:JSON.stringify(body)});
+  return {status:response.status,body:await response.json()};
+ },{partyId:donor.partyId,name:'Archived major gift',amountCents:250000,startDate:'2024-01-31',
+  installments:5,frequency:'quarterly',status:'active',designationId:designation.designationId,campaignId,
+  externalRef:'SOURCE-PLEDGE-1',importSourceSha256:historicalDigest});
+ assert.equal(replayImport.status,200);
+ assert.equal(replayImport.body.pledge.pledgeId,archivedPledge.pledgeId);
+ assert.equal(replayImport.body.pledge.replayed,true);
 
  const panel=page.getByRole('tabpanel',{name:'Import gifts',exact:true});
  // Build the file with IDs available to the operator. The creation receipts only verify what is displayed.
@@ -187,15 +225,27 @@ async function exercise(page,viewer,account,mobile,evidenceDir){
  await noOverflow(page);
 
  const {pledges}=await send(root+'/pledges',tab(page,'Pledges'),200,'GET');
- assert.equal(pledges.length,1);
- assert.equal(pledges[0].pledgeId,pledgeId);
- assert.equal(pledges[0].receivedCents,1251);
- assert.equal(pledges[0].balanceCents,8749);
- const commitment=page.getByRole('table',{name:'Pledges with applied receipts and remaining commitment'}).locator(':scope > tbody > tr');
- await commitment.waitFor();
+ assert.equal(pledges.length,2);
+ const activePledge=pledges.find(item=>item.pledgeId===pledgeId);
+ const archived=pledges.find(item=>item.pledgeId===archivedPledge.pledgeId);
+ assert.ok(activePledge&&archived);
+ assert.equal(archived.externalRef,'SOURCE-PLEDGE-1');
+ assert.equal(archived.receivedCents,0);
+ assert.equal(archived.balanceCents,250000);
+ // Pledges are newest first; the archived 2024 commitment sorts after the 2025 pledge.
+ assert.equal(activePledge.receivedCents,1251);
+ assert.equal(activePledge.balanceCents,8749);
+ const commitmentTable=page.getByRole('table',{name:'Pledges with applied receipts and remaining commitment'});
+ const commitment=commitmentTable.locator(':scope > tbody > tr');
+ await commitmentTable.waitFor();
+ assert.equal(await commitment.count(),2);
  const amounts=commitment.locator(':scope > td.fr-num');
- assert.match(await amounts.nth(1).innerText(),/12[.]51/);
- assert.match(await amounts.nth(2).innerText(),/87[.]49/);
+ const activeRow=commitment.filter({hasText:'Spring scholarship'});
+ const activeAmounts=activeRow.locator(':scope > td.fr-num');
+ assert.match(await activeAmounts.nth(1).innerText(),/12[.]51/);
+ assert.match(await activeAmounts.nth(2).innerText(),/87[.]49/);
+ const archivedRow=commitment.filter({hasText:'Archived major gift'});
+ assert.match(await archivedRow.locator(':scope > td.fr-num').nth(0).innerText(),/2,500[.]00/);
  await noOverflow(page);
 
  // The imported gift has no receipt. Comparing an external register must explain
@@ -344,7 +394,8 @@ async function exercise(page,viewer,account,mobile,evidenceDir){
  await detail.waitFor();
  assert.deepEqual(uploads,[]);
  await noOverflow(admin);
- return {splitAllocation:true,receiptCheck:true,history:true,adminReview:true,mismatch:true,reconciled:true,exactRetry:true,reloaded:true,postedOnce:true,viewerDenied:true,noOverflow:true};
+ return {historicalPledge:true,provenance:true,replayConflict:true,splitAllocation:true,receiptCheck:true,history:true,
+  adminReview:true,mismatch:true,reconciled:true,exactRetry:true,reloaded:true,postedOnce:true,viewerDenied:true,noOverflow:true};
 }
 
 export async function runFundraisingImport(options){

@@ -40,6 +40,7 @@ export function createFundraisingService({repository,moduleService,summary=null}
     listPledges:read(input=>repository.listPledges(input.tenantId,input)),
     getPledge:read(input=>repository.getPledge(input.tenantId,input.pledgeId,input)),
     createPledge:write(input=>repository.createPledge(input)),
+    createHistoricalPledge:write(input=>repository.createHistoricalPledge(input),ADMIN_ROLES),
     updatePledge:write(input=>repository.updatePledge(input)),
     getDonorSummary:read(input=>repository.getDonorSummary(input.tenantId,input.partyId,input)),
     givingSummary:read(input=>{

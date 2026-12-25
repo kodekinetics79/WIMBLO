@@ -101,7 +101,7 @@ test('migration 41 keeps legacy scope unknown and freezes scope with ready work 
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,41)})).applied.map(m=>m.version),[41]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,42)})).applied.map(m=>m.version),[42]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,43)})).applied.map(m=>m.version),[43]);
-  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74]);
+  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75]);
   for(const sql of applicationRoleGrants(fixture.tenantRole))await s.query(sql);
  });
  const pool=fixture.makeTenantPool();
@@ -749,7 +749,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       const inventory=await session.query('SELECT public.wimblo_crm_merge_inventory_ok() AS valid');
       assert.equal(inventory.rows[0].valid,true);
     });
-    assert.equal(SCHEMA_VERSION,74);
+    assert.equal(SCHEMA_VERSION,75);
     const lifecycle=await fixture.owner.withAdminSession(session=>session.query('SELECT status,lifecycle_version FROM tenants WHERE tenant_id=$1',[closedTenant]));
     assert.deepEqual(lifecycle.rows[0],{status:'closed',lifecycle_version:2});
     const backfill=await fixture.owner.withAdminSession(session=>session.query('SELECT subject_type,party_id::text FROM crm_subjects WHERE tenant_id=$1 AND subject_id=$2',[activeTenant,partyId]));

@@ -53,6 +53,8 @@ test('Fundraising admission names reviewed imports and their database record',()
  assert.ok(impl.ui.includes('src/production/FundraisingImportHistory.jsx'));
  assert.ok(impl.routes.includes('/api/fundraising/gift-imports/receipt-check'));
  assert.ok(impl.ui.includes('src/production/FundraisingReceiptCheck.jsx'));
+ assert.ok(impl.migrations.includes('75'));
+ assert.ok(impl.routes.includes('/api/fundraising/pledge-imports'));
 });
 
 test('Sales admission identifies team quota and assignment contracts',()=>{

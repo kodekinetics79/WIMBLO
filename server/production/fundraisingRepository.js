@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {PERSISTENCE_CODES,persistenceFail,sha256} from '../persistence/contract.js';
+import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import * as rules from './fundraisingRules.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 
@@ -17,6 +17,8 @@ const GIFT_COLUMNS=`gift_id,party_id,gift_date::text AS gift_date,amount_cents::
   recorded_by_identity_id,version,created_at,updated_at`;
 const PLEDGE_COLUMNS=`pledge_id,party_id,name,amount_cents::text AS amount_cents,currency,start_date::text AS start_date,installments,frequency,designation_id,campaign_id,
   status,notes,created_by_identity_id,version`;
+const PLEDGE_PROVENANCE_COLUMNS=`import_source_sha256,import_external_ref,import_idempotency_key,pledge_request_sha256`;
+const PLEDGE_VIEW_COLUMNS=`${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS}`;
 const CAMPAIGN_COLUMNS=`campaign_id,name,campaign_type,goal_cents::text AS goal_cents,currency,start_date::text AS start_date,end_date::text AS end_date,status,description,version`;
 const DESIGNATION_COLUMNS='designation_id,name,department,parent_designation_id,account_code,description,status,version';
 const SETTINGS_COLUMNS='base_currency,fiscal_year_start_month,acknowledgement_task_enabled,version,created_at,updated_at';
@@ -34,6 +36,11 @@ const idempotencyKey=value=>{
   return key;
 };
 
+const historicalPledgeRequestHash=pledge=>sha256(canonicalJson({request:'fundraising.pledge.import',version:1,pledge:{
+  partyId:pledge.partyId,name:pledge.name,amountCents:pledge.amountCents,currency:pledge.currency,startDate:pledge.startDate,
+  installments:pledge.installments,frequency:pledge.frequency,designationId:pledge.designationId,campaignId:pledge.campaignId,
+  status:pledge.status,notes:pledge.notes,externalRef:pledge.externalRef,importSourceSha256:pledge.importSourceSha256}}));
+
 const mapSettings=row=>row?{configured:true,baseCurrency:row.base_currency,fiscalYearStartMonth:Number(row.fiscal_year_start_month),
   acknowledgementTaskEnabled:row.acknowledgement_task_enabled===true,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at}
   :{configured:false,baseCurrency:null,fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,version:0,createdAt:null,updatedAt:null};
@@ -43,7 +50,8 @@ const mapDesignation=row=>({designationId:row.designation_id,name:row.name,depar
   accountCode:row.account_code??null,description:row.description??null,status:row.status,version:Number(row.version)});
 const mapPledgeStored=row=>({pledgeId:row.pledge_id,partyId:row.party_id,name:row.name,amountCents:safe(row.amount_cents,'Pledge amount'),currency:row.currency,
   startDate:row.start_date,installments:Number(row.installments),frequency:row.frequency,designationId:row.designation_id??null,campaignId:row.campaign_id??null,
-  status:row.status,notes:row.notes??null,createdByIdentityId:row.created_by_identity_id??null,version:Number(row.version)});
+  status:row.status,notes:row.notes??null,createdByIdentityId:row.created_by_identity_id??null,version:Number(row.version),
+  ...(row.import_source_sha256?{importSourceSha256:row.import_source_sha256,externalRef:row.import_external_ref,importIdempotencyKey:row.import_idempotency_key,requestSha256:row.pledge_request_sha256}: {})});
 const mapGift=(row,allocations=[],activeReceipt=null)=>({
   giftId:row.gift_id,partyId:row.party_id,giftDate:row.gift_date,amountCents:safe(row.amount_cents,'Gift amount'),currency:row.currency,giftType:row.gift_type,
   paymentMethod:row.payment_method,giftKind:row.gift_kind,status:row.status,statusReason:row.status_reason??null,refundDate:row.refund_date??null,
@@ -538,7 +546,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   async function getPledge(tenantId,pledgeId,{asOf=null}={}){
     const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(pledgeId,'Pledge ID'),at=asOfOf(asOf);
     return tenantPool.withTenantSession(tenant,async session=>{
-      const {rows:[row]}=await session.query(`/*fr-pledge:get*/ SELECT ${PLEDGE_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=$2`,[tenant,id]);
+      const {rows:[row]}=await session.query(`/*fr-pledge:get*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=$2`,[tenant,id]);
       if(!row)notFound('Pledge was not found.');
       return (await pledgeViews(session,tenant,[row],at))[0];
     });
@@ -547,7 +555,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     const tenant=assertUuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=offsetOf(offset),party=optionalUuid(partyId,'Donor'),state=enumOrNull(status,rules.PLEDGE_STATUSES,'Pledge status'),at=asOfOf(asOf);
     return tenantPool.withTenantSession(tenant,async session=>{
       const {rows}=await session.query(
-        `/*fr-pledge:list*/ SELECT ${PLEDGE_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2) AND ($3::text IS NULL OR status=$3)
+        `/*fr-pledge:list*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2) AND ($3::text IS NULL OR status=$3)
          ORDER BY start_date DESC,pledge_id LIMIT $4 OFFSET $5`,[tenant,party,state,take,skip]);
       return pledgeViews(session,tenant,rows,at);
     });
@@ -567,6 +575,36 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       return (await pledgeViews(session,tenant,[row],at))[0];
     });
   }
+  async function createHistoricalPledge(input){
+    const {tenant,actor,auditSession}=ids(input),pledgeId=assertUuid(input.pledgeId??randomUUID(),'Pledge ID');
+    const pledge=rules.normalizeHistoricalPledgeInput(input),at=asOfOf(input.asOf);
+    const requestHash=historicalPledgeRequestHash(pledge);
+    return tenantPool.withTransaction(tenant,async session=>{
+      await requireActiveMembership(session,tenant,actor,auditSession);
+      const settings=await requireSettings(session,tenant);
+      if(pledge.currency!==null&&pledge.currency!==settings.baseCurrency)fail('Pledge currency must match the tenant currency.');
+      await requireParty(session,tenant,pledge.partyId);await requireDesignation(session,tenant,pledge.designationId);await requireCampaign(session,tenant,pledge.campaignId);
+      const lookup=`/*fr-pledge-import:idempotent*/ SELECT ${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS} FROM fundraising_pledges
+        WHERE tenant_id=$1 AND (import_idempotency_key=$2 OR import_source_sha256=$3) ORDER BY pledge_id LIMIT 1`;
+      const {rows:[existing]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.importSourceSha256]);
+      if(existing){
+        const stored=mapPledgeStored(existing);
+        if(stored.requestSha256!==requestHash||stored.importSourceSha256!==pledge.importSourceSha256)conflict('This historical pledge reference or source was already imported with different terms.');
+        return {...stored,replayed:true,schedule:[]};
+      }
+      const {rows:[row]}=await session.query(
+        `/*fr-pledge:insert*/ INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,designation_id,campaign_id,status,notes,created_by_identity_id,
+          import_source_sha256,import_external_ref,import_idempotency_key,pledge_request_sha256)
+         VALUES($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING ${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS}`,
+        [tenant,pledgeId,pledge.partyId,pledge.name,pledge.amountCents,settings.baseCurrency,pledge.startDate,pledge.installments,pledge.frequency,
+         pledge.designationId,pledge.campaignId,pledge.status,pledge.notes,actor,pledge.importSourceSha256,pledge.externalRef,pledge.importIdempotencyKey,requestHash]);
+      await appendEvent(session,{tenant,targetType:'pledge',targetId:pledgeId,action:'pledge.imported',actor,
+        details:{partyId:pledge.partyId,amountCents:pledge.amountCents,installments:pledge.installments,frequency:pledge.frequency,
+          externalRef:pledge.externalRef,sourceSha256:pledge.importSourceSha256}});
+      return {...(await pledgeViews(session,tenant,[row],at))[0],replayed:false};
+    });
+  }
+
   async function updatePledge(input){
     const {tenant,actor,auditSession}=ids(input),pledgeId=assertUuid(input.pledgeId,'Pledge ID'),expected=rules.expectedVersion(input.expectedVersion),at=asOfOf(input.asOf);
     refuseKeys(input,['partyId','currency']);
@@ -639,7 +677,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
          WHERE gift.tenant_id=$1 AND gift.party_id=$2 AND gift.status='posted' AND gift.gift_type NOT IN ('fee_payment','in_kind') AND gift.gift_date<=$3::date`,
         [tenant,party,at,Number(current.start.slice(0,4)),Number(previous.start.slice(0,4)),previous.end,startMonth]);
       const {rows:open}=await session.query(
-        `/*fr-pledge:open*/ SELECT ${PLEDGE_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND party_id=$2 AND status IN ('active','paused')`,[tenant,party]);
+        `/*fr-pledge:open*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND party_id=$2 AND status IN ('active','paused')`,[tenant,party]);
       const pledges=await pledgeViews(session,tenant,open,at);
       return {
         partyId:party,currency:settings?.baseCurrency??null,lifetimeCents:safe(row.lifetime_cents,'Lifetime total'),giftCount:Number(row.gift_count),
@@ -652,6 +690,6 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
 
   return Object.freeze({
     getSettings,updateSettings,listCampaigns,createCampaign,updateCampaign,listDesignations,createDesignation,updateDesignation,
-    listGifts,getGift,createGift,correctGift,voidGift,refundGift,acknowledgeGift,assignGiftFiscalYear,listPledges,getPledge,createPledge,updatePledge,getDonorSummary,getGiftForJob
+    listGifts,getGift,createGift,correctGift,voidGift,refundGift,acknowledgeGift,assignGiftFiscalYear,listPledges,getPledge,createPledge,createHistoricalPledge,updatePledge,getDonorSummary,getGiftForJob
   });
 }

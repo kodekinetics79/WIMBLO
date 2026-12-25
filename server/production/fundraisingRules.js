@@ -267,6 +267,19 @@ export function normalizePledgeInput(input){
   };
 }
 
+// Historical imports bind an original source reference and digest. These are
+// evidence, not editable business properties, so they live outside the
+// ordinary create/update pledge contract.
+export function normalizeHistoricalPledgeInput(input){
+  const pledge=normalizePledgeInput({...input,status:'active'});
+  const externalRef=text(input?.externalRef,'Historical pledge reference',200);
+  if(!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(externalRef))fail('Historical pledge reference has unsupported characters.');
+  const source=typeof input?.importSourceSha256==='string'?input.importSourceSha256.trim().toLowerCase():'';
+  if(!/^[a-f0-9]{64}$/.test(source))fail('Historical pledge source digest must be a SHA-256 value.');
+  if(pledge.status!=='active')fail('Imported historical pledge commitments must be active.');
+  return {...pledge,externalRef,importSourceSha256:source,importIdempotencyKey:'pledge-import:'+externalRef};
+}
+
 // Update patches replace only the keys they carry. Keys outside `allowed` (for example party or currency) are refused.
 export function mergePatch(existing,patch,allowed){
   const merged={...existing};let changed=false;

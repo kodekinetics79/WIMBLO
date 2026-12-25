@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {canonicalJson,sha256} from '../server/persistence/contract.js';
 import {PERSISTENCE_CODES} from '../server/persistence/index.js';
 import {createFundraisingRepository} from '../server/production/fundraisingRepository.js';
 import {createFundraisingService} from '../server/production/fundraisingService.js';
-import {giftRequestHash,normalizeGiftInput,pledgeSchedule} from '../server/production/fundraisingRules.js';
+import {giftRequestHash,normalizeGiftInput,normalizeHistoricalPledgeInput,pledgeSchedule} from '../server/production/fundraisingRules.js';
 import {runWithAuditSession} from '../server/production/auditContext.js';
 
 const NOW='2026-06-15T12:00:00.000Z',clock=()=>new Date(NOW);
@@ -418,6 +419,44 @@ test('campaigns and designations: create defaults to the tenant currency, update
   await assert.rejects(createFundraisingRepository({tenantPool:move({}).pool,clock}).updateDesignation({...base,designationId:d1,expectedVersion:1,parentDesignationId:d1}),INVALID,'own parent');
   const made=scripted({'fr-designation:insert':[row],'fr-event:insert':{rows:[],rowCount:1}});
   assert.equal((await createFundraisingRepository({tenantPool:made.pool,clock}).createDesignation({...base,name:'General',accountCode:'4000'})).accountCode,'4000');assertScoped(made.calls);
+});
+
+
+test('historical pledge commitments preserve original terms, provenance and exact source identity',async()=>{
+  const externalRef='LEGACY-PLEDGE-1',sourceSha256='b'.repeat(64),idempotencyKey='pledge-import:'+externalRef;
+  let expectedHash;
+  const handlers={
+    'fr-settings:get':[settingsRow()],
+    'fr-party:exists':[{ok:1}],
+    'fr-designation:exists':[{ok:1}],
+    'fr-campaign:exists':[{campaign_id:campaignId,status:'completed'}],
+    'fr-pledge-import:idempotent':[],
+    'fr-pledge:insert':values=>[pledgeRow({pledge_id:values[1],party_id:values[2],name:values[3],amount_cents:values[4],start_date:values[6],installments:values[7],frequency:values[8],designation_id:values[9],campaign_id:values[10],status:'active',created_by_identity_id:values[13],version:1,import_source_sha256:sourceSha256,import_external_ref:externalRef,import_idempotency_key:idempotencyKey})],
+    'fr-event:insert':{rows:[],rowCount:1},
+    'fr-pledge:gifts':[]
+  };
+  const f=scripted(handlers);
+  const created=await createFundraisingRepository({tenantPool:f.pool,clock}).createHistoricalPledge({...base,asOf:'2026-03-15',
+    partyId,name:'Archived capital pledge',amountCents:100000,startDate:'2025-01-31',installments:4,frequency:'quarterly',
+    designationId:d1,campaignId,importSourceSha256:sourceSha256,externalRef});
+  assert.equal(created.importSourceSha256,sourceSha256);
+  assert.equal(created.externalRef,externalRef);
+  assert.equal(created.amountCents,100000);
+  assert.equal(created.schedule.length,4);
+  const insert=f.calls.find(call=>call.sql.includes('/*fr-pledge:insert*/'));
+  assert.deepEqual(insert.values.slice(-4,-1),[sourceSha256,externalRef,idempotencyKey]);
+  assert.match(insert.values.at(-1),/^[a-f0-9]{64}$/);
+  expectedHash=insert.values.at(-1);
+  assertScoped(f.calls);
+
+  const replay=scripted({...handlers,'fr-pledge-import:idempotent':[{pledge_id:pledgeId,pledge_request_sha256:expectedHash,import_source_sha256:sourceSha256,import_external_ref:externalRef,import_idempotency_key:idempotencyKey,party_id:partyId,name:'Archived capital pledge',amount_cents:'100000',currency:'USD',start_date:'2025-01-31',installments:4,frequency:'quarterly',designation_id:d1,campaign_id:campaignId,status:'active',notes:null,created_by_identity_id:actorIdentityId,version:1}]});
+  const same=await createFundraisingRepository({tenantPool:replay.pool,clock}).createHistoricalPledge({...base,partyId,name:'Archived capital pledge',amountCents:100000,startDate:'2025-01-31',installments:4,frequency:'quarterly',designationId:d1,campaignId,importSourceSha256:sourceSha256,externalRef});
+  assert.equal(same.replayed,true);
+  assert.ok(!replay.names().includes('fr-pledge:insert'));
+
+  const conflictHandlers={...handlers,'fr-pledge-import:idempotent':[{pledge_id:pledgeId,pledge_request_sha256:'d'.repeat(64),import_source_sha256:sourceSha256,import_external_ref:externalRef,import_idempotency_key:idempotencyKey,party_id:partyId,name:'Other terms',amount_cents:'100000',currency:'USD',start_date:'2025-01-31',installments:4,frequency:'quarterly',designation_id:d1,campaign_id:campaignId,status:'active',notes:null,created_by_identity_id:actorIdentityId,version:1}]};
+  await assert.rejects(createFundraisingRepository({tenantPool:scripted(conflictHandlers).pool,clock}).createHistoricalPledge({...base,partyId,name:'Archived capital pledge',amountCents:100000,startDate:'2025-01-31',installments:4,frequency:'quarterly',designationId:d1,campaignId,importSourceSha256:sourceSha256,externalRef}),CONFLICT);
+  await assert.rejects(createFundraisingRepository({tenantPool:scripted(handlers).pool,clock}).createHistoricalPledge({...base,partyId,name:'Archived capital pledge',amountCents:100000,startDate:'2025-01-31',installments:4,frequency:'quarterly',designationId:d1,campaignId,importSourceSha256:'bad',externalRef}),INVALID);
 });
 
 test('pledges: create validates references and currency, update cannot drop below received, reads derive the schedule',async()=>{
