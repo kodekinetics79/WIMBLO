@@ -60,6 +60,8 @@ export function PersonSection({block,state:sectionState,client,partyId,locale,re
   return()=>controller.abort();
  },[client,partyId,sectionState,request,revision]);
  const data=result.partyId===partyId?result.data:null,rows=data?block.rows(data):[];
+ // Rows reloaded by a save are not the answer to an earlier Show more.
+ useEffect(()=>{shown.current=null;},[revision]);
  // After Show more, focus moves to the first new row and the change is announced once.
  useEffect(()=>{
   if(shown.current===null||result.status!=='ready')return;

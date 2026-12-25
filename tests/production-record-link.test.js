@@ -44,13 +44,13 @@ const modules=[{code:'core',state:'enabled',capabilities:{read:true,write:true}}
 const session={identity:{identityId:'identity',displayName:'Staff User'},membership:{membershipId:'membership',tenantId:'tenant',role:'staff'}};
 const relationship=()=>null,relationshipModule={__esModule:true,default:relationship};
 
-async function open(path,respond){
+async function open(path,respond,role='staff'){
  const page=browser(path),calls=[],priorWindow=globalThis.window,priorDocument=globalThis.document;
  globalThis.window=page.window;
  globalThis.document={activeElement:null,body:{},getElementById:()=>({focus(){}})};
  const client={request:async url=>{calls.push(url);return respond(url);}};
  const render=workspace({'./RelationshipWorkspace.jsx':relationshipModule});
- const props={client,session,memberships:[],modules};
+ const props={client,session:{...session,membership:{...session.membership,role}},memberships:[],modules};
  let tree;
  const settle=async()=>{for(let pass=0;pass<4;pass++){tree=render(props);await flush();}tree=render(props);return tree;};
  await settle();
@@ -189,6 +189,20 @@ test('a failed list never hides the linked person, and retrying keeps them selec
   assert.equal(app.page.current(),`/?view=people&id=${FAR}`);
   assert.ok(!app.html().includes('Records unavailable'));
   assert.ok(app.button('Ana Diaz'),'the retried list is shown');
+ }finally{app.close();}
+});
+
+test('applying an import reloads the list without replacing the person being worked on',async()=>{
+ let hold=false,release;
+ const app=await open('/?view=people',url=>hold&&url.startsWith('/crm/parties?')?new Promise(resolve=>{release=()=>resolve(directory(url));}):directory(url),'owner');
+ try{
+  app.button('Ben Ode').props.onClick();await app.settle();
+  app.button('Import').props.onClick();await app.settle();
+  const panel=()=>find(app.tree,node=>node.props?.onApplied);
+  hold=true;panel().props.onApplied();panel().props.onClose();await app.settle();
+  assert.equal(app.shown(),B,'stays on screen while the list reloads');
+  release();await app.settle();
+  assert.equal(app.shown(),B,'and is not swapped for the first row');
  }finally{app.close();}
 });
 

@@ -168,6 +168,17 @@ test('a failed Show more keeps its button, so focus has somewhere to stay, and a
  assert.equal(button(tree,'Show more'),null);
 });
 
+test('a save after a failed Show more reloads the rows without moving focus',async()=>{
+ let fail=true;
+ const s=section(limit=>{if(limit===25&&fail)throw Object.assign(new Error('boom'),{status:503});return rows(limit===5?5:8);});
+ let tree=await settle(s.render,s.props);
+ const focused=[];find(tree,node=>node.type==='ul').props.ref.current={children:Array.from({length:8},(_,i)=>({focus:()=>focused.push(i)}))};
+ button(tree,'Show more').props.onClick();await settle(s.render,s.props);
+ fail=false;tree=await settle(s.render,{...s.props,revision:1});
+ assert.equal(all(tree,node=>node.type==='li').length,8);
+ assert.deepEqual(focused,[]);
+});
+
 test('rows that arrive after the user has moved elsewhere are announced without taking focus back',async()=>{
  const prior=globalThis.document,body={},elsewhere={};
  globalThis.document={body,activeElement:body};

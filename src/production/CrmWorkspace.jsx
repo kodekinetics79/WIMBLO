@@ -448,8 +448,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   setLinked(null);selectParty(party);
  }
  async function loadParties(){
-  // A retry keeps the person already on screen; a first load has nobody to keep.
-  const request={choice:partyStatus==='error'?selected:null};
+  // A retry or an import keeps the person already on screen; a first load has nobody to keep.
+  const request={choice:selected};
   pendingDirectory.current=request;
   setPartyStatus('loading');
   setNotice('');
