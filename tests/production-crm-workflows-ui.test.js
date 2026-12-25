@@ -130,6 +130,13 @@ test('failed timeline read is unavailable, never successful empty history',async
  assert.match(markup,/History unavailable/);assert.doesNotMatch(markup,/No history yet/);
 });
 
+test('relationship timeline rows of one kind have their own keys, which stay when a row is added above',async()=>{
+ const entry=n=>({kind:'activity',id:`activity-${n}`,version:1,occurredAt:`2026-12-0${n}T10:00:00.000Z`,summary:`Call ${n}`});
+ const keys=async items=>{const h=harness('src/production/RecordTimeline.jsx'),props={subjectId:party.partyId,client:{request:async()=>({items})}};h.render(props);h.effects()[0]();await flush();const found=[];const walk=node=>{if(Array.isArray(node))node.forEach(walk);else if(node?.props){if(node.type==='li')found.push(node.key);walk(node.props.children);}};walk(h.render(props));return found;};
+ const before=await keys([entry(2),entry(1)]),after=await keys([entry(3),entry(2),entry(1)]);
+ assert.equal(new Set(before).size,2);assert.equal(new Set(after).size,3);assert.deepEqual(after.slice(1),before);
+});
+
 test('party save retry clears the prior failure on confirmed success',async()=>{
  let attempts=0;const h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({writable:true,client:{request:async()=>{if(++attempts===1)throw Error('Temporary write failure');return {party:{...party,version:4}};}}});
  let tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship').props.onSubmit({preventDefault(){}});
