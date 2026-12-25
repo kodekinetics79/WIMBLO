@@ -8,6 +8,15 @@
         "value": "newsreader",
         "createdAt": "2026-11-12T00:40:01.189Z",
         "reason": "Task 5 design plan intentionally reserves installed Newsreader for workspace and record identity headings"
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "src/production/production.css"
+        ],
+        "createdAt": "2026-12-23T04:44:07.306Z",
+        "reason": "assistant: .fr-tabs button sets border-radius:0 and a transparent 3px bottom border used as the tab underline indicator, so no rounded corner clashes; committed 2026-12-11, not user confirmed"
       }
     ]
   }

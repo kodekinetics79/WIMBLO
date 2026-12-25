@@ -2041,6 +2041,694 @@ export const MIGRATIONS=Object.freeze([
   `CREATE TRIGGER opportunity_stage_event_no_truncate BEFORE TRUNCATE ON opportunity_stage_events FOR EACH STATEMENT EXECUTE FUNCTION wimblo_opportunity_stage_event_append_only()`,
   ...['crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events'].map(table=>`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_crm_work_append_only()`)
  ])
+// Version 30 was reserved before the Volunteer and Marketing workstreams.
+// Keep the ledger contiguous; Events is unavailable and will get a later forward migration.
+,migration(30,'reserved-events-slot-no-capability',[
+ `SELECT 1`
+])
+,migration(31,'volunteer-pack-v1',[
+  // A profile is attached to an existing person party. It never creates a login identity, membership, or household relationship.
+  `CREATE TABLE volunteer_profiles(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    profile_id uuid NOT NULL,
+    party_id uuid NOT NULL,
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('applicant','active','inactive','ineligible')),
+    availability jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(availability)='object' AND octet_length(availability::text)<=16384),
+    background_check_status text CHECK (background_check_status IN ('not_required','pending','clear','expired','failed')),
+    background_check_on date,
+    background_check_expires_on date,
+    emergency_contact_name text CHECK (char_length(emergency_contact_name) BETWEEN 1 AND 200),
+    emergency_contact_phone text CHECK (char_length(emergency_contact_phone) BETWEEN 1 AND 40),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, profile_id),
+    UNIQUE (tenant_id, party_id),
+    FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CHECK (background_check_on IS NULL OR background_check_expires_on IS NULL OR background_check_expires_on >= background_check_on),
+    CHECK ((emergency_contact_name IS NULL) = (emergency_contact_phone IS NULL))
+   )`,
+  `CREATE TABLE volunteer_profile_skills(
+    tenant_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    skill text NOT NULL CHECK (char_length(skill) BETWEEN 1 AND 80),
+    proficiency text CHECK (proficiency IN ('interested','trained','experienced','lead')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, profile_id, skill),
+    FOREIGN KEY (tenant_id, profile_id) REFERENCES volunteer_profiles(tenant_id, profile_id) ON DELETE CASCADE
+   )`,
+  `CREATE TABLE volunteer_opportunities(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    opportunity_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    description text NOT NULL CHECK (char_length(description) BETWEEN 1 AND 8000),
+    location text CHECK (char_length(location) BETWEEN 1 AND 300),
+    public_slug text CHECK (public_slug ~ '^[a-z0-9][a-z0-9-]{1,148}$'),
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','open','closed','archived')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, opportunity_id),
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    UNIQUE (tenant_id, public_slug)
+   )`,
+  `CREATE TABLE volunteer_shifts(
+    tenant_id uuid NOT NULL,
+    shift_id uuid NOT NULL,
+    opportunity_id uuid NOT NULL,
+    timezone text NOT NULL CHECK (timezone='America/New_York'),
+    starts_at timestamptz NOT NULL,
+    ends_at timestamptz NOT NULL,
+    capacity integer NOT NULL CHECK (capacity BETWEEN 1 AND 10000),
+    status text NOT NULL DEFAULT 'open' CHECK (status IN ('draft','open','closed','cancelled')),
+    reminder_lead_minutes integer[] NOT NULL DEFAULT ARRAY[1440,120]::integer[],
+    reminders_enabled boolean NOT NULL DEFAULT false,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, shift_id),
+    FOREIGN KEY (tenant_id, opportunity_id) REFERENCES volunteer_opportunities(tenant_id, opportunity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CHECK (ends_at > starts_at),
+    CHECK (reminder_lead_minutes <@ ARRAY[60,120,1440,2880,10080]::integer[]),
+    UNIQUE (tenant_id, shift_id, opportunity_id)
+   )`,
+  `CREATE INDEX volunteer_shifts_open_window ON volunteer_shifts(tenant_id, starts_at, ends_at) WHERE status='open'`,
+  `CREATE TABLE volunteer_reservations(
+    tenant_id uuid NOT NULL,
+    reservation_id uuid NOT NULL,
+    shift_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    status text NOT NULL CHECK (status IN ('reserved','waitlisted','cancelled','completed','no_show')),
+    source text NOT NULL CHECK (source IN ('staff','self_service')),
+    idempotency_key text NOT NULL CHECK (char_length(idempotency_key) BETWEEN 8 AND 200),
+    waitlist_position bigint,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_type text NOT NULL CHECK (created_by_type IN ('staff','volunteer')),
+    created_by_identity_id uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, reservation_id),
+    UNIQUE (tenant_id, idempotency_key),
+    UNIQUE (tenant_id, reservation_id, shift_id),
+    UNIQUE (tenant_id, reservation_id, shift_id, profile_id),
+    FOREIGN KEY (tenant_id, shift_id) REFERENCES volunteer_shifts(tenant_id, shift_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, profile_id) REFERENCES volunteer_profiles(tenant_id, profile_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CHECK ((status='waitlisted') = (waitlist_position IS NOT NULL)),
+    CHECK ((created_by_type='staff') = (created_by_identity_id IS NOT NULL))
+   )`,
+  `CREATE UNIQUE INDEX volunteer_reservations_one_active_status ON volunteer_reservations(tenant_id,shift_id,profile_id) WHERE status IN ('reserved','waitlisted','completed','no_show')`,
+  `CREATE UNIQUE INDEX volunteer_reservation_waitlist_order ON volunteer_reservations(tenant_id,shift_id,waitlist_position) WHERE status='waitlisted'`,
+  `CREATE INDEX volunteer_reservations_profile ON volunteer_reservations(tenant_id,profile_id,created_at DESC)`,
+  `CREATE TABLE volunteer_reservation_events(
+    tenant_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    reservation_id uuid NOT NULL,
+    shift_id uuid NOT NULL,
+    event_type text NOT NULL CHECK (event_type IN ('signup','waitlisted','cancelled','promoted','completed','no_show')),
+    from_status text,
+    to_status text NOT NULL,
+    reason text,
+    actor_type text NOT NULL CHECK (actor_type IN ('staff','volunteer','system')),
+    actor_identity_id uuid,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text)<=32768),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,event_id),
+    FOREIGN KEY (tenant_id,reservation_id,shift_id) REFERENCES volunteer_reservations(tenant_id,reservation_id,shift_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK ((actor_type='staff') = (actor_identity_id IS NOT NULL))
+   )`,
+  `CREATE INDEX volunteer_reservation_events_history ON volunteer_reservation_events(tenant_id,reservation_id,at DESC,event_id DESC)`,
+  `CREATE TABLE volunteer_access_links(
+    tenant_id uuid NOT NULL,
+    access_link_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    token_hash char(64) NOT NULL UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}$'),
+    scope text NOT NULL DEFAULT 'self_service' CHECK (scope='self_service'),
+    expires_at timestamptz NOT NULL,
+    max_uses integer NOT NULL CHECK (max_uses BETWEEN 1 AND 1000),
+    use_count integer NOT NULL DEFAULT 0 CHECK (use_count >= 0),
+    revoked_at timestamptz,
+    revoked_by_identity_id uuid,
+    revoke_reason text,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    issued_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,access_link_id),
+    FOREIGN KEY (tenant_id,profile_id) REFERENCES volunteer_profiles(tenant_id,profile_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,issued_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,revoked_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK (use_count <= max_uses),
+    CHECK ((revoked_at IS NULL) = (revoked_by_identity_id IS NULL)),
+    CHECK ((revoked_at IS NULL) = (revoke_reason IS NULL))
+   )`,
+  `CREATE INDEX volunteer_access_links_profile_active ON volunteer_access_links(tenant_id,profile_id,expires_at) WHERE revoked_at IS NULL`,
+  `CREATE TABLE volunteer_attendance_claims(
+    tenant_id uuid NOT NULL,
+    claim_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    shift_id uuid NOT NULL,
+    reservation_id uuid NOT NULL,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz NOT NULL,
+    note text CHECK (char_length(note) BETWEEN 1 AND 2000),
+    status text NOT NULL DEFAULT 'claimed' CHECK (status IN ('claimed','approved','rejected','suppressed')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,claim_id),
+    UNIQUE (tenant_id,reservation_id),
+    FOREIGN KEY (tenant_id,reservation_id,shift_id,profile_id) REFERENCES volunteer_reservations(tenant_id,reservation_id,shift_id,profile_id) ON DELETE RESTRICT,
+    CHECK (ended_at > started_at),
+    CHECK (ended_at - started_at <= interval '24 hours')
+   )`,
+  `CREATE TABLE volunteer_claim_decisions(
+    tenant_id uuid NOT NULL,
+    decision_id uuid NOT NULL,
+    claim_id uuid NOT NULL,
+    status text NOT NULL CHECK (status IN ('approved','rejected','suppressed')),
+    reason text,
+    decided_by_identity_id uuid NOT NULL,
+    decided_at timestamptz NOT NULL DEFAULT now(),
+    approved_started_at timestamptz,
+    approved_ended_at timestamptz,
+    approved_minutes integer,
+    PRIMARY KEY (tenant_id,decision_id),
+    FOREIGN KEY (tenant_id,claim_id) REFERENCES volunteer_attendance_claims(tenant_id,claim_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,decided_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK ((status='approved') = (approved_minutes IS NOT NULL)),
+    CHECK (approved_minutes IS NULL OR approved_minutes BETWEEN 1 AND 1440),
+    CHECK ((approved_started_at IS NULL) = (approved_ended_at IS NULL)),
+    CHECK (approved_started_at IS NULL OR approved_ended_at > approved_started_at),
+    CHECK (status='approved' OR reason IS NOT NULL)
+   )`,
+  `CREATE UNIQUE INDEX volunteer_claim_one_decision ON volunteer_claim_decisions(tenant_id,claim_id)`,
+  `CREATE TABLE volunteer_time_entries(
+    tenant_id uuid NOT NULL,
+    time_entry_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    shift_id uuid,
+    claim_id uuid,
+    starts_at timestamptz NOT NULL,
+    ends_at timestamptz NOT NULL,
+    minutes integer NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
+    source text NOT NULL CHECK (source IN ('claim_decision','manual')),
+    reason text,
+    supersedes_time_entry_id uuid,
+    recorded_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,time_entry_id),
+    UNIQUE (tenant_id,claim_id),
+    FOREIGN KEY (tenant_id,profile_id) REFERENCES volunteer_profiles(tenant_id,profile_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,shift_id) REFERENCES volunteer_shifts(tenant_id,shift_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,claim_id) REFERENCES volunteer_attendance_claims(tenant_id,claim_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,supersedes_time_entry_id) REFERENCES volunteer_time_entries(tenant_id,time_entry_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,recorded_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK (ends_at > starts_at),
+    CHECK (minutes = floor(extract(epoch FROM (ends_at-starts_at))/60)::integer),
+    CHECK (source='claim_decision' OR reason IS NOT NULL),
+    CHECK ((source='claim_decision') = (claim_id IS NOT NULL))
+   )`,
+  `CREATE INDEX volunteer_time_entries_profile_date ON volunteer_time_entries(tenant_id,profile_id,starts_at DESC)`,
+  `CREATE TABLE volunteer_consent_events(
+    tenant_id uuid NOT NULL,
+    consent_event_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    channel text NOT NULL CHECK (channel='email'),
+    purpose text NOT NULL CHECK (purpose='shift_reminder'),
+    granted boolean NOT NULL,
+    actor_type text NOT NULL CHECK (actor_type IN ('volunteer','staff')),
+    actor_identity_id uuid NOT NULL,
+    basis text NOT NULL CHECK (char_length(basis) BETWEEN 1 AND 500),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,consent_event_id),
+    FOREIGN KEY (tenant_id,profile_id) REFERENCES volunteer_profiles(tenant_id,profile_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK (actor_type='staff' OR granted=true)
+   )`,
+  `CREATE INDEX volunteer_consent_latest ON volunteer_consent_events(tenant_id,profile_id,channel,purpose,at DESC,consent_event_id DESC)`,
+  `CREATE TABLE volunteer_reminders(
+    tenant_id uuid NOT NULL,
+    reminder_id uuid NOT NULL,
+    shift_id uuid NOT NULL,
+    profile_id uuid NOT NULL,
+    reservation_id uuid NOT NULL,
+    lead_minutes integer NOT NULL CHECK (lead_minutes IN (60,120,1440,2880,10080)),
+    due_at timestamptz NOT NULL,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','queued','sent','suppressed','failed','cancelled')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,reminder_id),
+    UNIQUE (tenant_id,reservation_id,lead_minutes),
+    FOREIGN KEY (tenant_id,reservation_id,shift_id,profile_id) REFERENCES volunteer_reservations(tenant_id,reservation_id,shift_id,profile_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX volunteer_reminders_due ON volunteer_reminders(tenant_id,due_at,reminder_id) WHERE status='pending'`,
+  `CREATE TABLE volunteer_reminder_outcomes(
+    tenant_id uuid NOT NULL,
+    outcome_id uuid NOT NULL,
+    reminder_id uuid NOT NULL,
+    outcome text NOT NULL CHECK (outcome IN ('queued','suppressed','retryable_failure','terminal_failure','delivered')),
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 1000),
+    job_id uuid,
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,outcome_id),
+    FOREIGN KEY (tenant_id,reminder_id) REFERENCES volunteer_reminders(tenant_id,reminder_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE volunteer_events(
+    tenant_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    target_type text NOT NULL CHECK (target_type IN ('profile','opportunity','shift','reservation','access_link','claim','time_entry','consent','reminder')),
+    target_id uuid NOT NULL,
+    action text NOT NULL CHECK (char_length(action) BETWEEN 1 AND 120),
+    actor_type text NOT NULL CHECK (actor_type IN ('staff','volunteer','system')),
+    actor_identity_id uuid NOT NULL,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text)<=65536),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,event_id),
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX volunteer_events_history ON volunteer_events(tenant_id,target_type,target_id,at DESC,event_id DESC)`,
+
+  // Composite keys exist for every cross-table reference. The key columns are already unique through the primary key;
+  // these declarations make the tenant-composite foreign-key intent explicit and keep references from drifting.
+  `ALTER TABLE volunteer_profiles ADD CONSTRAINT volunteer_profiles_tenant_key UNIQUE(tenant_id,profile_id)`,
+  `ALTER TABLE volunteer_profile_skills ADD CONSTRAINT volunteer_profile_skills_tenant_key UNIQUE(tenant_id,profile_id,skill)`,
+  `ALTER TABLE volunteer_opportunities ADD CONSTRAINT volunteer_opportunities_tenant_key UNIQUE(tenant_id,opportunity_id)`,
+  `ALTER TABLE volunteer_shifts ADD CONSTRAINT volunteer_shifts_tenant_key UNIQUE(tenant_id,shift_id)`,
+  `ALTER TABLE volunteer_reservations ADD CONSTRAINT volunteer_reservations_tenant_key UNIQUE(tenant_id,reservation_id)`,
+  `ALTER TABLE volunteer_reservation_events ADD CONSTRAINT volunteer_reservation_events_tenant_key UNIQUE(tenant_id,event_id)`,
+  `ALTER TABLE volunteer_access_links ADD CONSTRAINT volunteer_access_links_tenant_key UNIQUE(tenant_id,access_link_id)`,
+  `ALTER TABLE volunteer_attendance_claims ADD CONSTRAINT volunteer_attendance_claims_tenant_key UNIQUE(tenant_id,claim_id)`,
+  `ALTER TABLE volunteer_claim_decisions ADD CONSTRAINT volunteer_claim_decisions_tenant_key UNIQUE(tenant_id,decision_id)`,
+  `ALTER TABLE volunteer_time_entries ADD CONSTRAINT volunteer_time_entries_tenant_key UNIQUE(tenant_id,time_entry_id)`,
+  `ALTER TABLE volunteer_consent_events ADD CONSTRAINT volunteer_consent_events_tenant_key UNIQUE(tenant_id,consent_event_id)`,
+  `ALTER TABLE volunteer_reminders ADD CONSTRAINT volunteer_reminders_tenant_key UNIQUE(tenant_id,reminder_id)`,
+  `ALTER TABLE volunteer_reminder_outcomes ADD CONSTRAINT volunteer_reminder_outcomes_tenant_key UNIQUE(tenant_id,outcome_id)`,
+  `ALTER TABLE volunteer_events ADD CONSTRAINT volunteer_events_tenant_key UNIQUE(tenant_id,event_id)`,
+
+  // Profile locks serialize a volunteer across shifts; shift locks serialize capacity.
+  `CREATE FUNCTION volunteer_shift_half_open_range() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+   DECLARE start_at timestamptz := NEW.starts_at;end_at timestamptz := NEW.ends_at;
+   BEGIN
+    IF end_at <= start_at THEN RAISE EXCEPTION 'Volunteer shift must end after it starts' USING ERRCODE='23514'; END IF;
+    IF (start_at AT TIME ZONE NEW.timezone)::date <> (end_at AT TIME ZONE NEW.timezone)::date THEN
+     RAISE EXCEPTION 'Volunteer shifts cannot cross midnight' USING ERRCODE='23514';
+    END IF;
+    IF end_at-start_at > interval '12 hours' THEN RAISE EXCEPTION 'Volunteer shifts cannot exceed 12 hours' USING ERRCODE='23514'; END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+  `CREATE TRIGGER volunteer_shift_range BEFORE INSERT OR UPDATE OF starts_at,ends_at,timezone ON volunteer_shifts FOR EACH ROW EXECUTE FUNCTION volunteer_shift_half_open_range()`,
+
+  `CREATE SEQUENCE volunteer_waitlist_position AS bigint`,
+  `CREATE FUNCTION volunteer_reservation_capacity() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+   DECLARE cap integer;taken integer;overlap_count integer;shift_start timestamptz;shift_end timestamptz;
+   BEGIN
+    PERFORM 1 FROM volunteer_profiles WHERE tenant_id=NEW.tenant_id AND profile_id=NEW.profile_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Volunteer profile not found' USING ERRCODE='23503'; END IF;
+    SELECT capacity,starts_at,ends_at INTO cap,shift_start,shift_end FROM volunteer_shifts WHERE tenant_id=NEW.tenant_id AND shift_id=NEW.shift_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Volunteer shift not found' USING ERRCODE='23503'; END IF;
+    IF NEW.status='reserved' THEN
+     SELECT count(*) INTO overlap_count
+      FROM volunteer_reservations r JOIN volunteer_shifts s ON s.tenant_id=r.tenant_id AND s.shift_id=r.shift_id
+      WHERE r.tenant_id=NEW.tenant_id AND r.profile_id=NEW.profile_id AND r.status='reserved' AND r.reservation_id<>NEW.reservation_id
+       AND (s.starts_at,s.ends_at) OVERLAPS (shift_start,shift_end);
+     IF overlap_count>0 THEN RAISE EXCEPTION 'This volunteer already has an overlapping reservation' USING ERRCODE='23514'; END IF;
+     SELECT capacity INTO cap FROM volunteer_shifts WHERE tenant_id=NEW.tenant_id AND shift_id=NEW.shift_id;
+     SELECT count(*) INTO taken FROM volunteer_reservations WHERE tenant_id=NEW.tenant_id AND shift_id=NEW.shift_id AND status='reserved' AND reservation_id<>NEW.reservation_id;
+     IF taken>=cap THEN NEW.status:='waitlisted';NEW.waitlist_position:=nextval('volunteer_waitlist_position');ELSE NEW.waitlist_position:=NULL;END IF;
+    ELSIF NEW.status='waitlisted' THEN
+     NEW.waitlist_position:=COALESCE(NEW.waitlist_position,nextval('volunteer_waitlist_position'));
+    ELSE NEW.waitlist_position:=NULL;
+    END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+  `CREATE TRIGGER volunteer_reservation_capacity BEFORE INSERT OR UPDATE OF status ON volunteer_reservations FOR EACH ROW EXECUTE FUNCTION volunteer_reservation_capacity()`,
+
+  // A claim can only be signed off once. The decision does not write hours; an explicit approved-time fact is created separately.
+  `CREATE FUNCTION volunteer_claim_decision_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+   DECLARE claim_status text;claim_reservation uuid;claim_shift uuid;claim_profile uuid;
+   BEGIN
+    SELECT c.status,c.reservation_id,c.shift_id,c.profile_id INTO claim_status,claim_reservation,claim_shift,claim_profile
+     FROM volunteer_attendance_claims c WHERE c.tenant_id=NEW.tenant_id AND c.claim_id=NEW.claim_id FOR UPDATE;
+    IF claim_status IS NULL THEN RAISE EXCEPTION 'Attendance claim not found' USING ERRCODE='23503'; END IF;
+    IF claim_status NOT IN ('claimed') THEN
+     RAISE EXCEPTION 'A claim can receive only one decision' USING ERRCODE='23514';
+    END IF;
+    IF NEW.status='approved' AND (NEW.approved_started_at IS NULL OR NEW.approved_ended_at IS NULL) THEN
+     RAISE EXCEPTION 'A claim decision approval needs explicit approved start and end times' USING ERRCODE='23514';
+    END IF;
+    UPDATE volunteer_attendance_claims SET status=NEW.status,version=version+1,updated_at=coalesce(NEW.decided_at,now())
+     WHERE tenant_id=NEW.tenant_id AND claim_id=NEW.claim_id AND status<>'approved';
+    RETURN NEW;
+   END
+  $fn$`,
+  `CREATE TRIGGER volunteer_claim_decision_update_claim BEFORE INSERT ON volunteer_claim_decisions FOR EACH ROW EXECUTE FUNCTION volunteer_claim_decision_guard()`,
+
+  `CREATE FUNCTION volunteer_time_entry_from_decision() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+   DECLARE claim_row volunteer_attendance_claims%ROWTYPE;decision volunteer_claim_decisions%ROWTYPE;
+   BEGIN
+    IF NEW.source='claim_decision' THEN
+     SELECT * INTO claim_row FROM volunteer_attendance_claims WHERE tenant_id=NEW.tenant_id AND claim_id=NEW.claim_id FOR UPDATE;
+     SELECT * INTO decision FROM volunteer_claim_decisions WHERE tenant_id=NEW.tenant_id AND claim_id=NEW.claim_id AND status='approved' FOR SHARE;
+     IF claim_row.claim_id IS NULL OR decision.decision_id IS NULL THEN RAISE EXCEPTION 'Approved claim decision not found' USING ERRCODE='23514'; END IF;
+     IF claim_row.status<>'approved' THEN RAISE EXCEPTION 'Only an approved claim can create approved hours' USING ERRCODE='23514'; END IF;
+     IF NEW.minutes<>decision.approved_minutes OR NEW.starts_at<>decision.approved_started_at OR NEW.ends_at<>decision.approved_ended_at THEN
+      RAISE EXCEPTION 'Approved hours must match the claim decision exactly' USING ERRCODE='23514';
+     END IF;
+     IF claim_row.profile_id<>NEW.profile_id OR claim_row.shift_id<>NEW.shift_id THEN RAISE EXCEPTION 'Approved hours must match the claim owner and shift' USING ERRCODE='23514'; END IF;
+    END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+  `CREATE TRIGGER volunteer_claim_decision_no_hours BEFORE INSERT OR UPDATE ON volunteer_time_entries FOR EACH ROW EXECUTE FUNCTION volunteer_time_entry_from_decision()`,
+
+  // Any change of the consent or reminder state must be an explicit event. The event append-only trigger below keeps the history itself immutable.
+  `CREATE FUNCTION volunteer_consent_latest_grant(uuid,uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    SELECT COALESCE((SELECT c.granted FROM volunteer_consent_events c WHERE c.tenant_id=$1 AND c.profile_id=$2 AND c.channel='email' AND c.purpose='shift_reminder' ORDER BY c.at DESC,c.consent_event_id DESC LIMIT 1),false)
+  $fn$`,
+
+  `CREATE FUNCTION volunteer_append_only() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    BEGIN RAISE EXCEPTION 'Volunteer history is append-only' USING ERRCODE='55000'; END
+   $fn$`,
+  ...['volunteer_reservation_events','volunteer_claim_decisions','volunteer_time_entries','volunteer_consent_events','volunteer_reminder_outcomes','volunteer_events'].flatMap(table=>[
+   `CREATE TRIGGER ${table}_append_only BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION volunteer_append_only()`,
+   `CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION volunteer_append_only()`
+  ]),
+
+  ...[
+   'volunteer_profiles','volunteer_profile_skills','volunteer_opportunities','volunteer_shifts','volunteer_reservations',
+   'volunteer_reservation_events','volunteer_access_links','volunteer_attendance_claims','volunteer_claim_decisions',
+   'volunteer_time_entries','volunteer_consent_events','volunteer_reminders','volunteer_reminder_outcomes','volunteer_events'
+  ].flatMap(table=>[
+   `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+   `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+   `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id = wimblo_current_tenant()) WITH CHECK (tenant_id = wimblo_current_tenant())`
+  ])
+ ])
+
+,migration(32,'marketing-communications-pack',[
+  // Marketing stores its own approved audience/template/consent facts. Provider subscription state is evidence and can never grant consent.
+  `CREATE TABLE marketing_audiences(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    audience_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    criteria jsonb NOT NULL CHECK (jsonb_typeof(criteria)='object' AND octet_length(criteria::text)<=16384),
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,audience_id),
+    FOREIGN KEY (tenant_id,created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE marketing_audience_revisions(
+    tenant_id uuid NOT NULL,
+    audience_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision >= 1),
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    criteria jsonb NOT NULL CHECK (jsonb_typeof(criteria)='object' AND octet_length(criteria::text)<=16384),
+    definition_digest char(64) NOT NULL CHECK (definition_digest ~ '^[a-f0-9]{64}$'),
+    reason text CHECK (char_length(reason) BETWEEN 3 AND 500),
+    actor_identity_id uuid NOT NULL,
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,audience_id,revision),
+    FOREIGN KEY (tenant_id,audience_id) REFERENCES marketing_audiences(tenant_id,audience_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX marketing_audience_revisions_recent ON marketing_audience_revisions(tenant_id,audience_id,revision DESC)`,
+  `CREATE TABLE communication_templates(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    template_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    channel text NOT NULL CHECK (channel IN ('Email','SMS','Mail')),
+    purpose text NOT NULL CHECK (purpose IN ('Marketing','Transactional')),
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    current_revision integer NOT NULL DEFAULT 1 CHECK (current_revision >= 1),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,template_id),
+    FOREIGN KEY (tenant_id,created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE communication_template_revisions(
+    tenant_id uuid NOT NULL,
+    template_id uuid NOT NULL,
+    revision integer NOT NULL CHECK (revision >= 1),
+    channel text NOT NULL CHECK (channel IN ('Email','SMS','Mail')),
+    purpose text NOT NULL CHECK (purpose IN ('Marketing','Transactional')),
+    subject text CHECK (subject IS NULL OR char_length(subject) BETWEEN 1 AND 250),
+    body_text text NOT NULL CHECK (char_length(body_text) BETWEEN 1 AND 20000),
+    merge_fields text[] NOT NULL CHECK (array_length(merge_fields,1) IS NULL OR array_length(merge_fields,1)<=20),
+    revision_digest char(64) NOT NULL CHECK (revision_digest ~ '^[a-f0-9]{64}$'),
+    actor_identity_id uuid NOT NULL,
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,template_id,revision),
+    FOREIGN KEY (tenant_id,template_id) REFERENCES communication_templates(tenant_id,template_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX communication_template_revisions_recent ON communication_template_revisions(tenant_id,template_id,revision DESC)`,
+  `CREATE TABLE communication_consent_events(
+    tenant_id uuid NOT NULL,
+    consent_event_id uuid NOT NULL,
+    party_id uuid NOT NULL,
+    channel text NOT NULL CHECK (channel IN ('Email','SMS','Mail')),
+    purpose text NOT NULL CHECK (purpose IN ('Marketing','Transactional')),
+    address text NOT NULL CHECK (char_length(address) BETWEEN 1 AND 320),
+    status text NOT NULL CHECK (status IN ('granted','withdrawn')),
+    source text NOT NULL CHECK (char_length(source) BETWEEN 1 AND 120),
+    basis text NOT NULL CHECK (char_length(basis) BETWEEN 1 AND 500),
+    actor_identity_id uuid NOT NULL,
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,consent_event_id),
+    FOREIGN KEY (tenant_id,party_id) REFERENCES parties(tenant_id,party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX communication_consent_latest ON communication_consent_events(tenant_id,party_id,channel,purpose,lower(address),at DESC,consent_event_id DESC)`,
+  `CREATE TABLE communication_suppressions(
+    tenant_id uuid NOT NULL,
+    suppression_id uuid NOT NULL,
+    party_id uuid,
+    channel text NOT NULL CHECK (channel IN ('Email','SMS','Mail','All')),
+    purpose text NOT NULL CHECK (purpose IN ('Marketing','Transactional','All')),
+    address text CHECK (address IS NULL OR char_length(address) BETWEEN 1 AND 320),
+    reason text NOT NULL CHECK (reason IN ('Unsubscribed','Complaint','Bounced','Administrative')),
+    source text NOT NULL CHECK (char_length(source) BETWEEN 1 AND 120),
+    actor_identity_id uuid NOT NULL,
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,suppression_id),
+    FOREIGN KEY (tenant_id,party_id) REFERENCES parties(tenant_id,party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK (party_id IS NOT NULL OR address IS NOT NULL)
+   )`,
+  `CREATE INDEX communication_suppressions_lookup ON communication_suppressions(tenant_id,party_id,channel,purpose,lower(address),at DESC)`,
+  `CREATE TABLE marketing_campaigns(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    campaign_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    audience_id uuid NOT NULL,
+    audience_revision integer NOT NULL CHECK (audience_revision >= 1),
+    template_id uuid NOT NULL,
+    template_revision integer NOT NULL CHECK (template_revision >= 1),
+    channel text NOT NULL CHECK (channel IN ('Email','SMS','Mail')),
+    purpose text NOT NULL CHECK (purpose IN ('Marketing','Transactional')),
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','prepared','executing','test_handoff_recorded','provider_disabled','completed','failed','cancelled')),
+    recipient_count integer NOT NULL DEFAULT 0 CHECK (recipient_count >= 0),
+    source_digest char(64),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,campaign_id),
+    UNIQUE (tenant_id,campaign_id,audience_id,audience_revision),
+    UNIQUE (tenant_id,campaign_id,template_id,template_revision),
+    FOREIGN KEY (tenant_id,audience_id) REFERENCES marketing_audiences(tenant_id,audience_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,audience_id,audience_revision) REFERENCES marketing_audience_revisions(tenant_id,audience_id,revision) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,template_id) REFERENCES communication_templates(tenant_id,template_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,template_id,template_revision) REFERENCES communication_template_revisions(tenant_id,template_id,revision) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK ((status IN ('prepared','executing','test_handoff_recorded','provider_disabled','completed')) = (source_digest IS NOT NULL))
+   )`,
+  `CREATE INDEX marketing_campaigns_recent ON marketing_campaigns(tenant_id,updated_at DESC,campaign_id DESC)`,
+  `CREATE TABLE marketing_campaign_recipients(
+    tenant_id uuid NOT NULL,
+    recipient_id uuid NOT NULL,
+    campaign_id uuid NOT NULL,
+    party_id uuid NOT NULL,
+    party_version integer NOT NULL CHECK (party_version >= 1),
+    contact_id uuid NOT NULL,
+    contact_version integer NOT NULL CHECK (contact_version >= 1),
+    address text NOT NULL CHECK (char_length(address) BETWEEN 1 AND 320),
+    consent_event_id uuid NOT NULL,
+    text_digest char(64) NOT NULL CHECK (text_digest ~ '^[a-f0-9]{64}$'),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,recipient_id),
+    UNIQUE (tenant_id,campaign_id,party_id),
+    FOREIGN KEY (tenant_id,campaign_id) REFERENCES marketing_campaigns(tenant_id,campaign_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,party_id) REFERENCES parties(tenant_id,party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,contact_id) REFERENCES contact_points(tenant_id,contact_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,consent_event_id) REFERENCES communication_consent_events(tenant_id,consent_event_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX marketing_campaign_recipients_campaign ON marketing_campaign_recipients(tenant_id,campaign_id,party_id)`,
+  `CREATE UNIQUE INDEX marketing_campaign_recipients_address ON marketing_campaign_recipients(tenant_id,campaign_id,lower(address))`,
+  `CREATE TABLE marketing_executions(
+    tenant_id uuid NOT NULL,
+    execution_id uuid NOT NULL,
+    campaign_id uuid NOT NULL,
+    idempotency_key text NOT NULL CHECK (char_length(idempotency_key) BETWEEN 1 AND 200),
+    request_digest char(64) NOT NULL CHECK (request_digest ~ '^[a-f0-9]{64}$'),
+    status text NOT NULL CHECK (status IN ('executing','test_handoff_recorded','provider_disabled','completed','failed','reconciliation_required')),
+    provider_mode text NOT NULL CHECK (provider_mode IN ('Disabled','TEST_ONLY','Configured')),
+    provider_reference text CHECK (provider_reference IS NULL OR char_length(provider_reference) BETWEEN 1 AND 200),
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 500),
+    external_effect text NOT NULL DEFAULT 'NONE' CHECK (external_effect='NONE'),
+    delivery_claimed boolean NOT NULL DEFAULT false CHECK (delivery_claimed=false),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    actor_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,execution_id),
+    UNIQUE (tenant_id,idempotency_key),
+    FOREIGN KEY (tenant_id,campaign_id) REFERENCES marketing_campaigns(tenant_id,campaign_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX marketing_executions_campaign ON marketing_executions(tenant_id,campaign_id,created_at DESC,execution_id DESC)`,
+  `CREATE TABLE marketing_provider_events(
+    tenant_id uuid NOT NULL,
+    provider_event_row_id uuid NOT NULL,
+    provider text NOT NULL CHECK (char_length(provider) BETWEEN 1 AND 60),
+    provider_event_id text NOT NULL CHECK (char_length(provider_event_id) BETWEEN 1 AND 200),
+    event_type text NOT NULL CHECK (event_type IN ('delivered','bounced','complained','unsubscribed','opened','clicked')),
+    campaign_id uuid,
+    recipient_id uuid,
+    party_id uuid,
+    address text CHECK (address IS NULL OR char_length(address) BETWEEN 1 AND 320),
+    occurred_at timestamptz NOT NULL,
+    body_digest char(64) NOT NULL CHECK (body_digest ~ '^[a-f0-9]{64}$'),
+    verified boolean NOT NULL CHECK (verified=true),
+    received_by_identity_id uuid NOT NULL,
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,provider_event_row_id),
+    UNIQUE (tenant_id,provider,provider_event_id),
+    FOREIGN KEY (tenant_id,campaign_id) REFERENCES marketing_campaigns(tenant_id,campaign_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,recipient_id) REFERENCES marketing_campaign_recipients(tenant_id,recipient_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,party_id) REFERENCES parties(tenant_id,party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,received_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX marketing_provider_events_campaign ON marketing_provider_events(tenant_id,campaign_id,occurred_at DESC,provider_event_row_id DESC)`,
+  `CREATE TABLE marketing_deliveries(
+    tenant_id uuid NOT NULL,
+    delivery_id uuid NOT NULL,
+    execution_id uuid NOT NULL,
+    recipient_id uuid NOT NULL,
+    status text NOT NULL CHECK (status IN ('not_delivered','handoff_recorded','delivered','bounced','complained','unsubscribed','opened','clicked')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,delivery_id),
+    UNIQUE (tenant_id,execution_id,recipient_id),
+    FOREIGN KEY (tenant_id,execution_id) REFERENCES marketing_executions(tenant_id,execution_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,recipient_id) REFERENCES marketing_campaign_recipients(tenant_id,recipient_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX marketing_deliveries_execution ON marketing_deliveries(tenant_id,execution_id,recipient_id)`,
+  `CREATE TABLE marketing_delivery_events(
+    tenant_id uuid NOT NULL,
+    delivery_event_id uuid NOT NULL,
+    delivery_id uuid NOT NULL,
+    event_type text NOT NULL CHECK (event_type IN ('not_delivered','handoff_recorded','delivered','bounced','complained','unsubscribed','opened','clicked')),
+    provider_event_row_id uuid,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text)<=65536),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,delivery_event_id),
+    FOREIGN KEY (tenant_id,delivery_id) REFERENCES marketing_deliveries(tenant_id,delivery_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,provider_event_row_id) REFERENCES marketing_provider_events(tenant_id,provider_event_row_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE marketing_attributions(
+    tenant_id uuid NOT NULL,
+    attribution_id uuid NOT NULL,
+    campaign_id uuid NOT NULL,
+    recipient_id uuid NOT NULL,
+    gift_id uuid NOT NULL,
+    gift_amount_cents bigint NOT NULL CHECK (gift_amount_cents BETWEEN 1 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    status text NOT NULL DEFAULT 'linked' CHECK (status IN ('linked','unlinked')),
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 500),
+    linked_by_identity_id uuid NOT NULL,
+    linked_at timestamptz NOT NULL DEFAULT now(),
+    unlinked_by_identity_id uuid,
+    unlinked_at timestamptz,
+    unlink_reason text CHECK (unlink_reason IS NULL OR char_length(unlink_reason) BETWEEN 3 AND 500),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id,attribution_id),
+    FOREIGN KEY (tenant_id,campaign_id) REFERENCES marketing_campaigns(tenant_id,campaign_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,recipient_id) REFERENCES marketing_campaign_recipients(tenant_id,recipient_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,linked_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id,unlinked_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT,
+    CHECK ((status='linked' AND unlinked_at IS NULL AND unlinked_by_identity_id IS NULL AND unlink_reason IS NULL)
+        OR (status='unlinked' AND unlinked_at IS NOT NULL AND unlinked_by_identity_id IS NOT NULL AND unlink_reason IS NOT NULL))
+   )`,
+  `CREATE UNIQUE INDEX marketing_attributions_active_gift ON marketing_attributions(tenant_id,gift_id) WHERE unlinked_at IS NULL`,
+  `CREATE INDEX marketing_attributions_campaign ON marketing_attributions(tenant_id,campaign_id,linked_at DESC,attribution_id DESC)`,
+  `CREATE TABLE marketing_events(
+    tenant_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    target_type text NOT NULL CHECK (target_type IN ('audience','template','consent','suppression','campaign','recipient','execution','provider_event','delivery','attribution')),
+    target_id uuid NOT NULL,
+    action text NOT NULL CHECK (char_length(action) BETWEEN 1 AND 120),
+    actor_identity_id uuid NOT NULL,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text)<=65536),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id,event_id),
+    FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX marketing_events_history ON marketing_events(tenant_id,target_type,target_id,at DESC,event_id DESC)`,
+  `CREATE FUNCTION marketing_append_only() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    BEGIN RAISE EXCEPTION 'Marketing history is append-only' USING ERRCODE='55000'; END
+   $fn$`,
+  ...['marketing_audience_revisions','communication_template_revisions','communication_consent_events','communication_suppressions','marketing_campaign_recipients','marketing_provider_events','marketing_delivery_events','marketing_events'].flatMap(table=>[
+    `CREATE TRIGGER ${table}_append_only BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION marketing_append_only()`,
+    `CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION marketing_append_only()`
+  ]),
+  `CREATE FUNCTION marketing_recipient_consent_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    DECLARE latest_status text;latest_id uuid;
+    BEGIN
+     SELECT c.status,c.consent_event_id INTO latest_status,latest_id FROM communication_consent_events c
+      WHERE c.tenant_id=NEW.tenant_id AND c.party_id=NEW.party_id AND c.channel=(SELECT channel FROM marketing_campaigns WHERE tenant_id=NEW.tenant_id AND campaign_id=NEW.campaign_id)
+        AND c.purpose=(SELECT purpose FROM marketing_campaigns WHERE tenant_id=NEW.tenant_id AND campaign_id=NEW.campaign_id) AND lower(c.address)=lower(NEW.address)
+      ORDER BY c.at DESC,c.consent_event_id DESC LIMIT 1;
+     IF latest_status IS DISTINCT FROM 'granted' OR latest_id IS DISTINCT FROM NEW.consent_event_id THEN
+      RAISE EXCEPTION 'A recipient snapshot needs current granted consent for the exact address, channel and purpose' USING ERRCODE='23514',CONSTRAINT='marketing_recipient_consent';
+     END IF;
+     IF EXISTS (
+      SELECT 1 FROM communication_suppressions s WHERE s.tenant_id=NEW.tenant_id
+       AND (s.channel='All' OR s.channel=(SELECT channel FROM marketing_campaigns WHERE tenant_id=NEW.tenant_id AND campaign_id=NEW.campaign_id))
+       AND (s.purpose='All' OR s.purpose=(SELECT purpose FROM marketing_campaigns WHERE tenant_id=NEW.tenant_id AND campaign_id=NEW.campaign_id))
+       AND ((s.party_id IS NOT NULL AND s.party_id=NEW.party_id) OR (s.address IS NOT NULL AND lower(s.address)=lower(NEW.address)))
+     ) THEN RAISE EXCEPTION 'A suppressed recipient cannot enter a reviewed snapshot' USING ERRCODE='23514',CONSTRAINT='marketing_recipient_suppressed'; END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER marketing_recipient_consent_guard BEFORE INSERT ON marketing_campaign_recipients FOR EACH ROW EXECUTE FUNCTION marketing_recipient_consent_guard()`,
+  ...[
+   'marketing_audiences','marketing_audience_revisions','communication_templates','communication_template_revisions',
+   'communication_consent_events','communication_suppressions','marketing_campaigns','marketing_campaign_recipients',
+   'marketing_executions','marketing_provider_events','marketing_deliveries','marketing_delivery_events',
+   'marketing_attributions','marketing_events'
+  ].flatMap(table=>[
+   `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+   `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+   `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id=wimblo_current_tenant()) WITH CHECK (tenant_id=wimblo_current_tenant())`
+  ])
+ ])
 
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;

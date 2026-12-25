@@ -1,0 +1,55 @@
+import express from 'express';
+import {z} from 'zod';
+import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+
+const READ_ROLES=['owner','admin','staff','viewer'],WRITE_ROLES=['owner','admin','staff'],ADMIN_ROLES=['owner','admin'];
+const uuid=z.string().uuid(),version=z.number().int().min(1),text=max=>z.string().trim().min(1).max(max);
+const channel=z.enum(['Email','SMS','Mail']),purpose=z.enum(['Marketing','Transactional']);
+const criteria=z.object({partyType:z.enum(['person','organization']).optional(),partyStatus:z.enum(['active','inactive','merged']).optional(),search:z.string().trim().min(1).max(100).optional()}).strict();
+const audienceSchema=z.object({audienceId:uuid.optional(),name:text(200),criteria}).strict();
+const audienceUpdateSchema=z.object({expectedVersion:version,name:text(200),criteria,reason:text(500).optional()}).strict();
+const templateSchema=z.object({templateId:uuid.optional(),name:text(200),channel,purpose,subject:text(250).optional(),bodyText:text(20000)}).strict();
+const templateRevisionSchema=z.object({expectedVersion:version,name:text(200).optional(),channel,purpose,subject:text(250).optional(),bodyText:text(20000),reason:text(500)}).strict();
+const consentSchema=z.object({consentEventId:uuid.optional(),partyId:uuid,channel,purpose,address:text(320),status:z.enum(['granted','withdrawn']),source:text(120),basis:text(500)}).strict();
+const suppressionSchema=z.object({suppressionId:uuid.optional(),partyId:uuid.nullable().optional(),channel:z.enum(['Email','SMS','Mail','All']),purpose:z.enum(['Marketing','Transactional','All']),address:text(320).nullable().optional(),reason:z.enum(['Unsubscribed','Complaint','Bounced','Administrative']),source:text(120).optional()}).strict();
+const campaignSchema=z.object({campaignId:uuid.optional(),name:text(200),audienceId:uuid,audienceVersion:version,templateId:uuid,templateRevision:version,channel,purpose}).strict();
+const prepareSchema=z.object({expectedVersion:version}).strict();
+const executeSchema=z.object({expectedVersion:version,reason:text(500),confirmed:z.literal(true)}).strict();
+const attributionSchema=z.object({campaignId:uuid,recipientId:uuid,giftId:uuid,reason:text(500)}).strict();
+const providerEventSchema=z.object({provider:text(60),providerEventId:text(200),eventType:z.enum(['delivered','bounced','complained','unsubscribed','opened','clicked']),campaignId:uuid.optional(),recipientId:uuid.optional(),occurredAt:z.string().datetime(),bodyDigest:z.string().regex(/^[a-f0-9]{64}$/),verified:z.literal(true)}).strict();
+const listSchema=z.object({limit:z.coerce.number().int().min(1).max(100).optional(),offset:z.coerce.number().int().min(0).optional()}).strict();
+const pageQuery=req=>{const result=listSchema.safeParse(req.query);if(!result.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Marketing pagination is invalid.');return result.data;};
+const parse=(schema,value,label='Request body')=>{const result=schema.safeParse(value);if(!result.success)persistenceFail(PERSISTENCE_CODES.INVALID,`${label} is invalid.`);return result.data;};
+const idempotency=req=>{const key=String(req.get('Idempotency-Key')??'').trim();if(!key||key.length>200)persistenceFail(PERSISTENCE_CODES.INVALID,'An Idempotency-Key header of 1 to 200 characters is required.');return key;};
+const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId,auditSession:req.productionSession});
+const requireFns=(deps,names,label)=>{for(const name of names)if(typeof deps[name]!=='function')throw new TypeError(`${label} require ${name}.`);};
+
+export function installMarketingRoutes(app,{marketingService,requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule}={}){
+ if(!app||typeof app.use!=='function')throw new TypeError('Marketing routes require an Express app.');
+ if(!marketingService||typeof marketingService!=='object')throw new TypeError('Marketing routes require marketingService.');
+ requireFns({requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule},['requireTenantSession','requireCsrf','requireRecentAuthentication','requireModule'],'Marketing routes');
+ const roleGate=(roles,label)=>(req,res,next)=>{if(!roles.includes(req.productionSession?.membership?.role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,`An authorized Marketing ${label} role is required.`);next();};
+ const read=[requireTenantSession,requireModule('marketing','read'),roleGate(READ_ROLES,'read')];
+ const write=roles=>[requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule('marketing','write'),roleGate(roles,'write')];
+ const staff=write(WRITE_ROLES),admin=write(ADMIN_ROLES),router=express.Router(),service=marketingService;
+ router.get('/',...read,async(req,res)=>res.json({...await service.overview(context(req)),provider:await service.providerStatus(context(req))}));
+ router.get('/audiences',...read,async(req,res)=>res.json({audiences:await service.listAudiences({...pageQuery(req),...context(req)})}));
+ router.post('/audiences',...staff,async(req,res)=>res.status(201).json({audience:await service.createAudience({...parse(audienceSchema,req.body),...context(req)})}));
+ router.patch('/audiences/:id',...staff,async(req,res)=>res.json({audience:await service.updateAudience({...parse(audienceUpdateSchema,req.body),audienceId:parse(uuid,req.params.id,'Audience ID'),...context(req)})}));
+ router.get('/audiences/:id/preview',...read,async(req,res)=>res.json(await service.previewAudience({audienceId:parse(uuid,req.params.id,'Audience ID'),audienceVersion:req.query.version===undefined?undefined:parse(version,Number(req.query.version),'Audience version'),...context(req)})));
+ router.get('/templates',...read,async(req,res)=>res.json({templates:await service.listTemplates({...pageQuery(req),...context(req)})}));
+ router.post('/templates',...staff,async(req,res)=>res.status(201).json({template:await service.createTemplate({...parse(templateSchema,req.body),...context(req)})}));
+ router.post('/templates/:id/revisions',...staff,async(req,res)=>res.status(201).json({template:await service.reviseTemplate({...parse(templateRevisionSchema,req.body),templateId:parse(uuid,req.params.id,'Template ID'),...context(req)})}));
+ router.get('/consent',...read,async(req,res)=>res.json(await service.listConsent({partyId:parse(uuid,req.query.partyId,'Party ID'),channel:parse(channel,req.query.channel,'Channel'),purpose:parse(purpose,req.query.purpose,'Purpose'),address:parse(text(320),req.query.address,'Address'),...context(req)})));
+ router.post('/consent',...staff,async(req,res)=>res.status(201).json({consent:await service.recordConsent({...parse(consentSchema,req.body),...context(req)})}));
+ router.post('/suppressions',...admin,async(req,res)=>res.status(201).json({suppression:await service.recordSuppression({...parse(suppressionSchema,req.body),...context(req)})}));
+ router.get('/campaigns',...read,async(req,res)=>res.json({campaigns:await service.listCampaigns({...pageQuery(req),...context(req)})}));
+ router.post('/campaigns',...staff,async(req,res)=>res.status(201).json({campaign:await service.createCampaign({...parse(campaignSchema,req.body),...context(req)})}));
+ router.post('/campaigns/:id/prepare',...staff,async(req,res)=>res.json(await service.prepareCampaign({...parse(prepareSchema,req.body),campaignId:parse(uuid,req.params.id,'Campaign ID'),...context(req)})));
+ router.get('/campaigns/:id',...read,async(req,res)=>res.json(await service.getCampaign({campaignId:parse(uuid,req.params.id,'Campaign ID'),...context(req)})));
+ router.post('/campaigns/:id/execute',...admin,async(req,res)=>res.json(await service.executeCampaign({...parse(executeSchema,req.body),campaignId:parse(uuid,req.params.id,'Campaign ID'),idempotencyKey:idempotency(req),...context(req)})));
+ router.get('/provider',...read,async(req,res)=>res.json({provider:await service.providerStatus(context(req))}));
+ router.post('/provider/events',...admin,async(req,res)=>res.status(201).json(await service.recordProviderEvent({...parse(providerEventSchema,req.body),...context(req)})));
+ router.post('/attributions',...staff,async(req,res)=>res.status(201).json(await service.linkAttribution({...parse(attributionSchema,req.body),...context(req)})));
+ app.use('/api/marketing',router);return router;
+}

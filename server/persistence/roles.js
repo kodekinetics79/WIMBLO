@@ -28,6 +28,13 @@ export const TENANT_TABLES=Object.freeze([
  ,'fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_events'
  ,'grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events'
  ,'fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments'
+ ,'volunteer_profiles','volunteer_profile_skills','volunteer_opportunities','volunteer_shifts','volunteer_reservations'
+ ,'volunteer_reservation_events','volunteer_access_links','volunteer_attendance_claims','volunteer_claim_decisions'
+ ,'volunteer_time_entries','volunteer_consent_events','volunteer_reminders','volunteer_reminder_outcomes','volunteer_events'
+ ,'marketing_audiences','marketing_audience_revisions','communication_templates','communication_template_revisions'
+ ,'communication_consent_events','communication_suppressions','marketing_campaigns','marketing_campaign_recipients'
+ ,'marketing_executions','marketing_provider_events','marketing_deliveries','marketing_delivery_events'
+ ,'marketing_attributions','marketing_events'
 ]);
 // The tenant role may read these but never write them. `tenants` carries the lifecycle (status, retention,
 // scheduled deletion) and residency of the tenant itself; a role that serves tenant traffic must not be able to
@@ -44,10 +51,12 @@ export const OBJECT_METADATA_TENANT_UPDATABLE_COLUMNS=Object.freeze([
  'ciphertext_sha256','encryption_algorithm','encryption_key_id','provider_version','created_at','state_changed_at','deleted_at'
 ]);
 const PROTECTED_TABLE_GRANTS=Object.freeze(['tenants','wimblo_platform.sensitive_audit','object_metadata']);
-const APPEND_ONLY_TENANT_TABLES=Object.freeze(['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_gift_adjustments']);
+const APPEND_ONLY_TENANT_TABLES=Object.freeze(['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_gift_adjustments','volunteer_reservation_events','volunteer_claim_decisions','volunteer_time_entries','volunteer_consent_events','volunteer_reminder_outcomes','volunteer_events','marketing_audience_revisions','communication_template_revisions','communication_consent_events','communication_suppressions','marketing_campaign_recipients','marketing_provider_events','marketing_delivery_events','marketing_events']);
 const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
  'fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts',
- 'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments']);
+ 'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments',
+ 'volunteer_profiles','volunteer_profile_skills','volunteer_opportunities','volunteer_shifts','volunteer_reservations','volunteer_access_links','volunteer_attendance_claims','volunteer_reminders',
+ 'marketing_audiences','communication_templates','marketing_campaigns','marketing_executions','marketing_deliveries','marketing_attributions']);
 // fundraising_gift_allocations keeps full CRUD on purpose: a gift correction replaces its allocation lines.
 // fundraising_events and fundraising_receipt_profiles are append-only (SELECT, INSERT) and also guarded by triggers.
 // Annual employee receipts: fundraising_annual_receipt_gifts is append-only (also trigger-guarded); fundraising_annual_receipts is mutable but never deleted (void instead).
@@ -101,6 +110,7 @@ export function applicationRoleGrants(role){
   `REVOKE ALL PRIVILEGES ON ${SENSITIVE_AUDIT_TABLES[0]} FROM ${name}`,
   `GRANT SELECT ON ${SENSITIVE_AUDIT_TABLES[0]} TO ${name}`,
   ...TENANT_RUNTIME_FUNCTIONS.map(signature=>`GRANT EXECUTE ON FUNCTION ${signature} TO ${name}`),
+  `GRANT USAGE, SELECT ON SEQUENCE volunteer_waitlist_position TO ${name}`,
   `GRANT SELECT ON ${MIGRATION_LEDGER_TABLE} TO ${name}`
  ];
 }
@@ -137,6 +147,7 @@ export function controlPlaneRoleGrants(role){
   `GRANT EXECUTE ON FUNCTION wimblo_platform.tenant_state(uuid) TO ${name}`,
   `GRANT EXECUTE ON FUNCTION wimblo_platform.runnable_tenant_ids() TO ${name}`,
   `GRANT EXECUTE ON FUNCTION wimblo_platform.dead_letter_count() TO ${name}`,
+  `GRANT USAGE, SELECT ON SEQUENCE volunteer_waitlist_position TO ${name}`,
   `GRANT SELECT ON ${MIGRATION_LEDGER_TABLE} TO ${name}`
  ];
 }
