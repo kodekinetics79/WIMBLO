@@ -11,6 +11,7 @@ const WorkspaceAccess=lazy(()=>import('./WorkspaceAccess.jsx'));
 const WorkspaceTeams=lazy(()=>import('./WorkspaceTeams.jsx'));
 const WorkspaceConnection=lazy(()=>import('./WorkspaceConnection.jsx'));
 const WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.jsx'));
+const WorkspaceModules=lazy(()=>import('./WorkspaceModules.jsx'));
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 const AuditWorkspace=lazy(()=>import('./AuditWorkspace.jsx'));
 const SalesTargets=lazy(()=>import('./SalesTargets.jsx'));
@@ -352,7 +353,7 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
 
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
  const navigation=useMemo(()=>{
   const items=navigationForModules(modules,session.membership.role);
   const core=modules.find(item=>item.code==='core');
@@ -538,6 +539,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
  <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} focusAfterCreate={creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>setCreation(current=>current?{...current,focus:false}:null)} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;setSelected(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
+ {!synthetic?<WorkspaceModules key={'modules-'+membershipId} client={client} onChanged={onModulesChanged}/>:null}
  {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role}/>:null}
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}

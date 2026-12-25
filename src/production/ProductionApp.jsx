@@ -77,5 +77,5 @@ export default function ProductionApp({client=productionApi,mode='production'}={
   return <HelperWorkspace key={session.membership.membershipId} {...options} onSecurity={onSecurity}
    onVolunteer={()=>setHelperView('volunteer')} onMembership={()=>setHelperView('membership')}/>;
  }
- return <WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onInvitationAccepted={refreshMemberships} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>;
+ return <WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onModulesChanged={setModules} onInvitationAccepted={refreshMemberships} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>;
 }
