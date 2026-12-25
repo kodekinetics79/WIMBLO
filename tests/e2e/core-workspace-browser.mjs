@@ -11,7 +11,7 @@ const axeSource=readFileSync(createRequire(import.meta.url).resolve('axe-core/ax
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
 async function navigate(page,mobile,label){
  if(mobile)await button(page,'Menu, open navigation').click();
- await button(page.getByRole('navigation'),label).press('Enter');
+ await button(page.getByRole('navigation',{name:'Workspace sections'}),label).press('Enter');
 }
 // Axe cannot measure a text node that is only a symbol. Status badges carry one, hidden from assistive technology and
 // drawn in the same colour as the label beside it, so that one incomplete result is dispositioned here and no other.
