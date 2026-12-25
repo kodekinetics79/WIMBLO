@@ -16,13 +16,12 @@ test('tracked files keep a measured size ceiling until a reviewed exception is a
  assert.deepEqual(oversized,[],'tracked files of 512 KiB or more need a reviewed exception rather than silently inflating clones');
 });
 
-test('runtime branding uses responsive assets and keeps a small PNG favicon',()=>{
+test('runtime branding is a flat vector mark and keeps a small PNG favicon',()=>{
  const brand=read('src/components/Brand.jsx'),login=read('src/App.jsx'),about=read('src/features/About.jsx'),html=read('index.html');
- for(const text of [brand,login])assert.match(text,/wimblo-gather-128\.webp/);
- for(const text of [brand,login,about]){assert.match(text,/wimblo-gather-(320|640)\.webp/);assert.doesNotMatch(text,/wimblo-gather\.png/);}
- assert.match(brand,/sizes="44px"/);assert.match(login,/sizes=/);assert.match(about,/sizes=/);
+ for(const text of [brand,login,about])assert.doesNotMatch(text,/wimblo-gather\.png/);
+ assert.match(brand,/<svg[^>]*viewBox/,'the workspace brand mark is inline vector, not a rendered raster');
  assert.match(html,/wimblo-gather-32\.png/);
- for(const path of ['public/brand/wimblo-gather-128.webp','public/brand/wimblo-gather-320.webp','public/brand/wimblo-gather-640.webp','public/brand/wimblo-gather-32.png'])assert.ok(existsSync(new URL(`../${path}`,import.meta.url)),path);
+ for(const path of ['public/brand/wimblo-gather-48.webp','public/brand/wimblo-gather-32.png'])assert.ok(existsSync(new URL(`../${path}`,import.meta.url)),path);
  assert.equal(files.includes('public/brand/wimblo-gather.png'),false,'the full-resolution runtime PNG must not be tracked after replacement');
  assert.equal(files.includes('design/dashboard-concept.png'),false,'the inspiration-only concept raster must not be tracked');
 });
