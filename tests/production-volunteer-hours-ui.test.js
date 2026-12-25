@@ -19,7 +19,7 @@ const fields={name:'Map supplies',description:'Prepare trail maps.',location:'Vi
 const shiftFields={name:'Morning',startsAt:'2020-01-02T10:00',endsAt:'2020-01-02T12:00',capacity:'1'};
 const opportunity={opportunityId,...fields,version:1,status:'open',shiftCount:1,confirmedCount:1,waitlistedCount:1};
 const shift={shiftId,name:shiftFields.name,capacity:1,startsAt:'2020-01-02T10:00:00.000Z',endsAt:'2020-01-02T12:00:00.000Z',confirmedCount:1,waitlistedCount:1};
-const signup={signupId,partyId,shiftId,eligible:true,displayName:'Lee King',version:1,status:'confirmed',createdAt:shift.startsAt};
+const signup={signupId,partyId,shiftId,eligible:true,hoursLocked:false,displayName:'Lee King',version:1,status:'confirmed',createdAt:shift.startsAt};
 const waiter={...signup,signupId:randomUUID(),partyId:randomUUID(),status:'waitlisted'};
 const history=[{activityId:randomUUID(),actorIdentityId,action:'created',signupId:null,shiftId:null,at:shift.startsAt}];
 const detail={opportunity,shifts:[shift],signups:[signup,waiter],history};
@@ -37,7 +37,9 @@ const pending=record('pending',[submitted]);
 const approved=record('approved',[submitted,revision(2,'approved',identityId)]);
 const reversed=record('reversed',[...approved.history,revision(3,'reversed',identityId)]);
 const rejected=record('rejected',[submitted,revision(2,'rejected',identityId)]);
-const data=rec=>({records:rec?[rec]:[],pendingMinutes:rec?.status==='pending'?75:0,approvedMinutes:rec?.status==='approved'?75:0});
+const data=(rec,person=signup)=>({items:rec||person.status==='confirmed'?[{signup:person,shift,record:rec??null}]:[],nextCursor:null,
+ pendingMinutes:rec?.status==='pending'?75:0,approvedMinutes:rec?.status==='approved'?75:0});
+const saved=rec=>({records:[rec]});
 const command=(action,record,fields={},extra={})=>hourCommand({...context,action,record,...extra},fields);
 const base='/volunteer/opportunities/'+opportunityId+'/hours';
 const tick=()=>new Promise(done=>setImmediate(done));
@@ -103,18 +105,23 @@ test('hours summaries are checked against revision history, duration, eligibilit
  const read=reply=>createHourApi({request:async()=>reply}).list(detail);
  const again=record('pending',[...rejected.history,revision(3,'submitted',actorIdentityId)]);
  for(const rec of [null,pending,approved,reversed,rejected,again])await read(data(rec));
- for(const malformed of [{...data(approved),approvedMinutes:74},{...data(pending),records:[pending,pending]},data({...pending,signupId:waiter.signupId}),
+ const item=data(pending).items[0];
+ for(const malformed of [{...data(approved),approvedMinutes:74},{...data(pending),items:[item,item]},data({...pending,signupId:waiter.signupId}),
   data({...pending,shiftId:randomUUID()}),data({...pending,version:3}),data({...pending,minutes:70}),data({...pending,submittedByIdentityId:identityId}),
   data({...approved,history:[submitted,revision(2,'approved',actorIdentityId)]}),data({...rejected,history:[submitted,revision(2,'rejected',identityId,{reason:null})]}),
-  data({...approved,history:[submitted,revision(2,'approved',identityId,{startsAt:shift.startsAt})]})])await assert.rejects(read(malformed));
+  data({...approved,history:[submitted,revision(2,'approved',identityId,{startsAt:shift.startsAt})]}),{...data(null),items:[{signup:waiter,shift,record:null}]},
+  {...data(pending),nextCursor:undefined},{records:[pending],pendingMinutes:75,approvedMinutes:0}])await assert.rejects(read(malformed));
+ // Totals cover every page, so a single page may only account for part of them.
+ await read({...data(approved),approvedMinutes:600,nextCursor:'more'});
+ await assert.rejects(read({...data(approved),approvedMinutes:74,nextCursor:'more'}));
 });
 test('receipts must match action, request, signup and next revision; replay shows current state',async()=>{
  const c=command('approve',pending);
  for(const patch of [{status:'rejected'},{version:3},{signupId:randomUUID()},{requestId:randomUUID()},{replayed:null}]){
   await assert.rejects(createHourApi({request:async()=>receipt(c.body,patch)}).save(c));
  }
- assert.match(verifyHourSave(data(reversed),c,receipt(c.body,{replayed:true})),/Reversed/);
- assert.throws(()=>verifyHourSave(data(rejected),c,receipt(c.body)));
+ assert.match(verifyHourSave(saved(reversed),c,receipt(c.body,{replayed:true})),/Reversed/);
+ assert.throws(()=>verifyHourSave(saved(rejected),c,receipt(c.body)));
 });
 test('read-only users cannot see service histories; self review and staff decisions are hidden',async()=>{
  assert.equal(render('VolunteerHours',{...context,access:{write:false}}),'');
@@ -129,19 +136,24 @@ test('read-only users cannot see service histories; self review and staff decisi
 });
 test('prior decisions, service history and reasons survive inactivation or cancellation',async()=>{
  for(const row of [{...signup,eligible:false},{...signup,status:'cancelled'}]){
-  const h=setup('VolunteerHours',()=>data(reversed),{detail:{...closed,signups:[row]}});
+  const h=setup('VolunteerHours',()=>data(reversed,row));
   await h.mount();const html=h.html();assert.match(html,/Check attendance log/);assert.match(html,/Service history/);
   assert.match(html,/Reversed/);assert.ok(html.includes(signupId));assert.doesNotMatch(html,/Resubmit hours|Record hours/);
  }
 });
 test('pending and approved service block signup cancellation until a verified release',async()=>{
- const screen=setup('OpportunityDetail',()=>{},context,'VolunteerWorkspace');
- const lock=find(screen.tree(),n=>n.type.name==='VolunteerHours').props.onLocks;
- for(const rec of [pending,approved,reversed,rejected]){
-  const h=setup('VolunteerHours',()=>data(rec),{onLocks:lock});
-  await h.mount();const count=screen.html().match(/>Cancel signup</g)?.length||0;
-  assert.equal(count,[pending,approved].includes(rec)?1:2);
- }
+ // The server marks the signup; the roster reloads after every saved hour change.
+ const roster=hoursLocked=>renderToStaticMarkup(React.createElement(component(React,'VolunteerSchedule').SignupList,
+  {shift,rows:[{...signup,hoursLocked},waiter],write:true,act:()=>{}}));
+ assert.equal(roster(true).match(/>Cancel signup</g)?.length,1);assert.match(roster(true),/pending or approved/);
+ assert.equal(roster(false).match(/>Cancel signup</g)?.length,2);
+ let changed=0;
+ const h=setup('VolunteerHours',(path,opts,n)=>data(n===1?pending:approved),{onChanged:()=>changed++});
+ await h.mount();
+ find(h.tree(),n=>n.type.name==='HourCard').props.open({action:'approve',signup,shift,record:pending});
+ const c=command('approve',pending);
+ await find(h.tree(),n=>n.type.name==='HourDialog').props.onSaved(c,receipt(c.body));
+ assert.equal(changed,1);assert.ok(h.calls.some(call=>call.path===base+'?signupId='+signupId));
 });
 test('lost approval replies preserve identical commands and reject a stale retry',async()=>{
  for(const stale of [true,false]){
@@ -195,7 +207,8 @@ test('closing a pending rejection retains the reason and order of revisions and 
 });
 
 test('keep for retry guards all scheduling paths until the exact approval is recovered',async()=>{
- const screen=setup('OpportunityDetail',()=>{},{...context,detail,refresh:()=>assert.fail('discarded request')},'VolunteerWorkspace');
+ const screen=setup('OpportunityDetail',()=>{},{...context,detail:{opportunity},refresh:()=>assert.fail('discarded request')},'VolunteerWorkspace');
+ const writable=()=>find(screen.tree(),n=>n.type.name==='ShiftList').props.write;
  const hoursProps=find(screen.tree(),n=>n.type.name==='VolunteerHours').props;
  const {client,...options}=hoursProps;
  const panel=setup('VolunteerHours',(path,options,n)=>n===1?data(pending):data(approved),options);
@@ -210,12 +223,13 @@ test('keep for retry guards all scheduling paths until the exact approval is rec
  const disabled=(node,label)=>find(node,n=>n.type==='button'&&n.props.children===label)?.props.disabled;
  for(const action of ['Refresh opportunity','Back to opportunities'])assert.equal(disabled(screen.tree(),action),true);
  assert.equal(disabled(panel.tree(),'Refresh hours'),true);
- assert.doesNotMatch(screen.html(),/Add shift|Sign up volunteer|Cancel signup|Close opportunity/);
+ const offered=label=>Boolean(find(screen.tree(),n=>n.type==='button'&&n.props.children===label));
+ assert.ok(!offered('Add shift')&&!offered('Close opportunity'));assert.equal(writable(),false);
  panel.click('Resume save');
  const resumed=form((path,{body})=>receipt(body,{replayed:true}));
  assert.match(resumed.html(),/Retry save/);await resumed.submit();await tick();
  assert.equal(resumed.calls[0].body,interrupted.calls[0].body);assert.match(panel.html(),/Current status · Approved/);
- assert.ok(!disabled(screen.tree(),'Refresh opportunity'));assert.match(screen.html(),/Add shift/);
+ assert.ok(!disabled(screen.tree(),'Refresh opportunity'));assert.ok(offered('Add shift'));assert.equal(writable(),true);
 });
 test('approved records do not tell the submitter a review is still required',async()=>{
  const h=setup('VolunteerHours',()=>data(approved),{identityId:actorIdentityId});

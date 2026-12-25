@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {noOverflow,responseFor} from './core-journey.mjs';
 import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {fullDetail,pageGet} from './volunteer-reads.mjs';
 
 const root='/api/volunteer/opportunities';
 const name='Community garden day',shiftName='Welcome desk';
@@ -8,6 +9,8 @@ const dialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
 const shift=page=>page.getByRole('article',{name:shiftName,exact:true});
 const row=(page,item)=>shift(page).getByRole('listitem').filter({hasText:item.signupId}).filter({hasText:item.partyId});
 const enter=(scope,label)=>button(scope,label).press('Enter');
+const fullOf=(page,path)=>fullDetail(pageGet(page),path);
+const showSignups=page=>enter(shift(page),'Show signups');
 
 async function read(pending,status=200){
  const response=await pending;
@@ -24,7 +27,7 @@ async function send(page,scope,label,path,method='GET',status=200){
 async function create(page,mobile){
  const list=responseFor(page,root,'GET');
  await navigate(page,mobile,'Volunteer');
- assert.deepEqual((await read(list)).opportunities,[]);
+ assert.deepEqual((await read(list)).items,[]);
  await page.getByText('No opportunities yet',{exact:true}).waitFor();
  await enter(page,'New opportunity');
  const form=dialog(page,'New opportunity');
@@ -42,7 +45,8 @@ async function create(page,mobile){
  await add.getByLabel(/^Capacity/).fill('1');
  const loading=responseFor(page,path,'GET');
  const {shiftId}=await send(page,add,'Save shift',path+'/shifts','POST',201);
- const detail=await read(loading);
+ await read(loading);
+ const detail=await fullOf(page,path);
  assert.equal(detail.shifts.length,1);
  const [saved]=detail.shifts;
  assert.equal(saved.shiftId,shiftId);
@@ -80,8 +84,8 @@ async function race(page,people,{path,shiftId,signups}){
  let arrivals=0;
  try{
   await other.goto(page.url());
-  const empty=await send(other,other,'Open '+name,path);
-  assert.deepEqual(empty.signups,[]);
+  await send(other,other,'Open '+name,path);
+  assert.deepEqual((await fullOf(other,path)).signups,[]);
   const tabs=[page,other];
   const forms=[await choose(page,people[0]),await choose(other,people[1])];
   const results=await Promise.all(tabs.map(async(tab,i)=>{
@@ -106,7 +110,8 @@ async function race(page,people,{path,shiftId,signups}){
   assert.equal(arrivals,2);
   assert.deepEqual(results.map(result=>result.status).sort(),['confirmed','waitlisted']);
   assert.deepEqual(errors,[]);
-  const detail=await send(page,page,'Refresh opportunity',path);
+  await send(page,page,'Refresh opportunity',path);
+  const detail=await fullOf(page,path);
   assert.equal(detail.signups.length,2);
   for(const [i,saved] of results.entries()){
    const signup=detail.signups.find(item=>item.signupId===saved.signupId);
@@ -131,8 +136,9 @@ function assertCounts(detail,confirmed,waiting){
 async function denied(viewer,mobile,{path,signups},full,confirmed){
  await navigate(viewer,mobile,'Volunteer Read-only');
  assert.equal(await button(viewer,'New opportunity').count(),0);
- const detail=await send(viewer,viewer,'Open '+name,path);
- assertCounts(detail,1,1);
+ await send(viewer,viewer,'Open '+name,path);
+ assertCounts(await fullOf(viewer,path),1,1);
+ await showSignups(viewer);
  await row(viewer,confirmed).filter({hasText:'Confirmed'}).waitFor();
  for(const label of ['Sign up volunteer','Cancel signup','Close opportunity','Add shift'])assert.equal(await button(viewer,label).count(),0);
  const statuses=await viewer.evaluate(async({path,signups,confirmed,version})=>{
@@ -174,7 +180,8 @@ async function cancel(page,{path,signups},confirmed,waiting){
  const response=await pending;
  assert.deepEqual(response.request().postDataJSON(),first.body);
  assert.deepEqual(await read(response),{...first.result,replayed:true});
- const detail=await read(reading);
+ await read(reading);
+ const detail=await fullOf(page,path);
  assertCounts(detail,1,0);
  const saved=item=>detail.signups.find(signup=>signup.signupId===item.signupId);
  assert.equal(saved(confirmed).status,'cancelled');
@@ -199,14 +206,16 @@ async function exercise(page,viewer,account,mobile){
  await enter(page,'Close opportunity');
  const closing=responseFor(page,fixture.path,'GET');
  await send(page,dialog(page,'Close opportunity'),'Confirm closure',fixture.path+'/close','POST',200);
- const closed=await read(closing);
+ await read(closing);
+ const closed=await fullOf(page,fixture.path);
  assert.equal(closed.opportunity.status,'closed');
  assert.equal(closed.opportunity.version,full.opportunity.version+1);
  assertCounts(closed,1,0);
  assert.deepEqual(closed.history.map(item=>item.action).sort(),['cancelled','closed','confirmed','created','promoted','shift_added','waitlisted']);
  await page.reload();
- const reloaded=await send(page,page,'Open '+name,fixture.path);
- assert.deepEqual(reloaded,closed);
+ await send(page,page,'Open '+name,fixture.path);
+ assert.deepEqual(await fullOf(page,fixture.path),closed);
+ await showSignups(page);
  await row(page,confirmed).filter({hasText:'Cancelled'}).waitFor();
  await row(page,waiting).filter({hasText:'Confirmed'}).waitFor();
  await button(row(page,waiting),'Cancel signup').waitFor();

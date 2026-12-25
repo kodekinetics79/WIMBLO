@@ -7,6 +7,7 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {fullDetail} from '../e2e/volunteer-reads.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
@@ -197,7 +198,7 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
  const find=(detail,id)=>detail.signups.find(item=>item.signupId===id);
  await t.test('racing exact retries reserve once and staff see the derived person, while the helper cannot target another signup',async()=>{
   expectedPair(bookings,booking(early,attempt,id,'confirmed'));
-  const staffView=await staff(path);
+  const staffView=await fullDetail(staff,path);
   assert.equal(find(staffView,id).partyId,ada);
   assert.equal(find(staffView,queued.signupId).status,'waitlisted');
   assert.equal(find(staffView,next.signupId).status,'waitlisted');
@@ -217,11 +218,11 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
   await refused(()=>rawCancel(id,2));
   await refused(()=>rawCancel(queued.signupId,1));
   await refused(()=>rawCancel(id,1,secondId));
-  assert.deepEqual(await staff(path),staffView);
+  assert.deepEqual(await fullDetail(staff,path),staffView);
  });
 
  await t.test('a failed cancellation audit leaves booking, queue, activities, grants and receipts intact',async()=>{
-  const before=await snapshot(),roster=await staff(path);
+  const before=await snapshot(),roster=await fullDetail(staff,path);
   try{
    await privileged(`CREATE FUNCTION fail_self_audit() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN IF NEW.action='volunteer.self_cancelled' THEN RAISE EXCEPTION 'Synthetic audit outage'; END IF; RETURN NEW; END $$`);
@@ -229,7 +230,7 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
    const result=await helper(release,removal,null);
    assert.ok([500,503].includes(result.status),JSON.stringify(result));
    assert.deepEqual(await snapshot(),before);
-   assert.deepEqual(await staff(path),roster);
+   assert.deepEqual(await fullDetail(staff,path),roster);
   }finally{
    await privileged('DROP TRIGGER IF EXISTS fail_self_audit ON wimblo_platform.sensitive_audit');
    await privileged('DROP FUNCTION IF EXISTS fail_self_audit()');
@@ -240,7 +241,7 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
   const pair=await Promise.all([helper(release,removal),helper(release,removal)]);
   expectedPair(pair,booking(early,removal,id,'cancelled'));
   await helper(release,{...removal,reason:'Changed mind'},409);
-  const roster=await staff(path);
+  const roster=await fullDetail(staff,path);
   assert.equal(find(roster,id).status,'cancelled');
   assert.equal(find(roster,queued.signupId).status,'confirmed');
   assert.equal(find(roster,next.signupId).status,'waitlisted');
@@ -251,7 +252,7 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
   assert.deepEqual((await helper(view())).shifts[0].signup,{signupId:result.signupId,status:'waitlisted',version:1});
   await helper(signup(overlap),reserve(),409);
   await helper(cancel(early,result.signupId),leave());
-  assert.equal((await staff(path)).history.filter(h=>h.action==='promoted').length,1);
+  assert.equal((await fullDetail(staff,path)).history.filter(h=>h.action==='promoted').length,1);
  });
 
  const lateAttempt=reserve(),lastPlace=signup(late);
@@ -260,7 +261,7 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
   assert.deepEqual([personal.status,ordinary.status].sort(),['confirmed','waitlisted']);
   const detail=(await helper(view())).shifts.find(s=>s.shiftId===late.shiftId);
   assert.deepEqual(detail,{...late,reminderDue:false,leadMinutes:null,available:0,signup:{signupId:personal.signupId,status:personal.status,version:1}});
-  assert.equal(find(await staff(path),personal.signupId).partyId,ada);
+  assert.equal(find(await fullDetail(staff,path),personal.signupId).partyId,ada);
   await helper(cancel(late,ordinary.signupId),leave(),404);
   assert.deepEqual(await helper(lastPlace,lateAttempt),{...personal,replayed:true});
  });
@@ -304,7 +305,7 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
   await owner(manage,assignment(5,false));
   await admin(manage,assignment(6),409);
   assert.equal((await assigned()).version,6);
-  assert.equal(find(await staff(path),personal.signupId).status,personal.status);
+  assert.equal(find(await fullDetail(staff,path),personal.signupId).status,personal.status);
  });
 
  const nextAccess=otherPath+'/access',nextView=self+'/'+second+'?assignmentVersion=1';

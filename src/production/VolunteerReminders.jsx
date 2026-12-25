@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
+import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {createReminderApi,preferenceCommand,ruleCommand,verifyReminder} from './VolunteerReminderApi.js';
 
 function interval(minutes){
@@ -74,58 +75,66 @@ function explanation(status){
  return 'Could not verify the shift reminders. Refresh the opportunity for the latest schedule.';
 }
 
-export function VolunteerReminders({access,client,opportunity,shifts,onRecovery}){
- const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
+export function VolunteerReminders({access,client,opportunity,onRecovery}){
+ const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [now,setNow]=useState(()=>Date.now());
  const flight=useRef(null),feedback=useRef(null);
- const enabled=access.write&&!client?.synthetic&&shifts.length>0;
+ const enabled=access.write&&!client?.synthetic&&opportunity.shiftCount>0;
+ const pages=usePages((cursor,signal)=>createReminderApi(client).list(opportunity,{cursor},signal),row=>row.shiftId);
  function clear(next){
   setDialog(null);setPending(null);onRecovery?.(false);setView(next);
  }
+ // A saved change is checked against its own rule before the list is shown.
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();pages.stop();
   const controller=new AbortController(),{signal}=controller;
-  flight.current=controller;clear({loading:true,saved});
+  flight.current=controller;clear({saved,checking:Boolean(saved)});
   try{
-   const rules=await createReminderApi(client).list(opportunity,shifts,signal);
-   if(signal.aborted)return;
-   const notice=saved?verifyReminder(rules,saved.command,saved.result):'';
-   setView({rules:new Map(rules.map(rule=>[rule.shiftId,rule])),notice});
+   if(saved){
+    const {items}=await createReminderApi(client).list(opportunity,{shiftId:saved.command.shiftId},signal);
+    if(signal.aborted)return;
+    const notice=verifyReminder(items,saved.command,saved.result);
+    setView({saved,notice,pinned:items[0]});
+   }
+   await pages.reload();
   }catch(err){
    if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status)});
   }
  }
  useEffect(()=>{
   if(enabled)load();
-  return ()=>flight.current?.abort();
+  return ()=>{flight.current?.abort();pages.stop();};
  },[client,opportunity.opportunityId,enabled]);
  useEffect(()=>{
   if(!enabled||opportunity.status!=='open'||typeof window==='undefined')return;
-  const starts=shifts.map(s=>Date.parse(s.startsAt)).filter(value=>value>now);
+  const starts=pages.items.map(s=>Date.parse(s.startsAt)).filter(value=>value>now);
   if(!starts.length)return;
   const timer=setTimeout(()=>setNow(Date.now()),Math.min(2147483647,Math.max(1,Math.min(...starts)-Date.now())));
   return ()=>clearTimeout(timer);
- },[enabled,shifts,now,opportunity.status]);
+ },[enabled,pages.items,now,opportunity.status]);
  useEffect(()=>{feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(request){
   onRecovery?.(Boolean(request));setPending(request?{...dialog,recovery:request}:null);setDialog(null);
  }
+ const {pinned}=view;
+ const rows=pinned&&pages.loaded&&!pages.items.some(row=>row.shiftId===pinned.shiftId)?[pinned,...pages.items]:pages.items;
+ const shown=!view.error&&!view.checking;
  return <section className="ev-panel ev-stack" aria-label="Shift reminders">
   <div className="ev-line">
    <h3>Shift reminders</h3>
    <button type="button" className="prod-secondary" disabled={Boolean(pending)} onClick={()=>load(view.saved)}>Refresh reminders</button>
   </div>
   <p>Set advance notice for each upcoming shift. Volunteers choose whether to see reminders in the app. This does not send messages.</p>
-  {view.loading?<p role="status">Loading reminders…</p>:null}
+  {view.checking?<p role="status">Checking the saved rule…</p>:null}
   {view.error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{view.error}</p>:null}
   {view.notice&&!pending?<p role="status" className="ev-notice" ref={feedback} tabIndex={-1}>{view.notice}</p>:null}
   {pending?<div role="alert" ref={feedback} tabIndex={-1} className="fr-note ev-info">
    Save unconfirmed. Resume this request before leaving the opportunity.
    <button type="button" onClick={()=>setDialog(pending)}>Resume save</button>
-  </div>:view.rules?<ul className="ev-list">
-   {shifts.map(shift=>{
-    const rule=view.rules.get(shift.shiftId),editable=opportunity.status==='open'&&Date.parse(shift.startsAt)>now;
+  </div>:shown?<><ul className="ev-list">
+   {rows.map(rule=>{
+    const shift=rule,editable=opportunity.status==='open'&&Date.parse(shift.startsAt)>now;
     const key='v-rule-'+shift.shiftId;
     return <li className="ev-line" key={key}>
      <div className="ev-info" id={key}>
@@ -141,7 +150,9 @@ export function VolunteerReminders({access,client,opportunity,shifts,onRecovery}
      </div>:null}
     </li>;
    })}
-  </ul>:null}
+  </ul>
+  <LoadMore pages={pages} noun="reminders" one="reminder" explain={explanation}/>
+  </>:null}
   {dialog?<ReminderDialog {...dialog} {...{client,access,opportunity}} onClose={close} onSaved={(command,result)=>load({command,result})}
    onRefused={status=>clear({error:explanation(status)})}/>:null}
  </section>;

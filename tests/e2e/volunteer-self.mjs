@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {noOverflow,responseFor} from './core-journey.mjs';
 import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {fullDetail,pageGet} from './volunteer-reads.mjs';
 
 const root='/api/volunteer/opportunities',self='/api/volunteer-self/opportunities';
 const name='Garden workshop',location='Main entrance',shiftName='Welcome desk';
@@ -137,7 +138,8 @@ async function signUp(helper,fixture,assignmentVersion){
 async function queue(staff,mobile,fixture,signupId){
  const {path,other,person,shiftId}=fixture;
  await navigate(staff,mobile,'Volunteer');
- const detail=await send(staff,staff,'Open '+name,path);
+ await send(staff,staff,'Open '+name,path);
+ const detail=await fullDetail(pageGet(staff),path);
  assert.equal(detail.signups.length,1);
  assert.equal(detail.signups[0].signupId,signupId);
  assert.equal(detail.signups[0].partyId,person.partyId);
@@ -208,7 +210,8 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,worker,helpe
  const retry=await cancel(helper,fixture,signupId,waitingId,assignmentVersion);
 
  // Only the staff schedule identifies the promoted volunteer.
- const refreshed=await send(staff,staff,'Refresh opportunity',path);
+ await send(staff,staff,'Refresh opportunity',path);
+ const refreshed=await fullDetail(pageGet(staff),path);
  assert.equal(refreshed.signups.length,2);
  const current=id=>refreshed.signups.find(row=>row.signupId===id);
  assert.equal(current(signupId).status,'cancelled');

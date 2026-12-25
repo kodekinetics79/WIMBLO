@@ -8,12 +8,17 @@ function noQuery(req,res,next){
 
 export function installVolunteerRoutes(app,{service,requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule}){
  const router=express.Router();
- const read=[requireTenantSession,requireModule('volunteer','read'),noQuery];
+ const paged=[requireTenantSession,requireModule('volunteer','read')];
+ const read=[...paged,noQuery];
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule('volunteer','write'),noQuery];
- router.get('/',...read,async(req,res)=>res.json(await service.list({auth:req.productionSession})));
+ const context=req=>({auth:req.productionSession,...req.params,query:req.query});
+ router.get('/',...paged,async(req,res)=>res.json(await service.list(context(req))));
  router.get('/:opportunityId',...read,async(req,res)=>res.json(await service.get({
   auth:req.productionSession,opportunityId:req.params.opportunityId
  })));
+ router.get('/:opportunityId/shifts',...paged,async(req,res)=>res.json(await service.shifts(context(req))));
+ router.get('/:opportunityId/shifts/:shiftId/signups',...paged,async(req,res)=>res.json(await service.signups(context(req))));
+ router.get('/:opportunityId/history',...paged,async(req,res)=>res.json(await service.activity(context(req))));
  const change=action=>async(req,res)=>{
   const {opportunityId,shiftId,signupId}=req.params;
   const result=await service.mutate({auth:req.productionSession,action,opportunityId,shiftId,signupId,body:req.body});

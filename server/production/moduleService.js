@@ -86,11 +86,11 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/volunteer/opportunities/:opportunityId/hours','/api/volunteer/opportunities/:opportunityId/hours/:signupId/submit',
    '/api/volunteer/opportunities/:opportunityId/hours/:signupId/approve','/api/volunteer/opportunities/:opportunityId/hours/:signupId/reject',
    '/api/volunteer/opportunities/:opportunityId/hours/:signupId/reverse',
-   '/api/volunteer/opportunities','/api/volunteer/opportunities/:opportunityId',
+   '/api/volunteer/opportunities','/api/volunteer/opportunities/:opportunityId','/api/volunteer/opportunities/:opportunityId/history',
    '/api/volunteer/opportunities/:opportunityId/shifts','/api/volunteer/opportunities/:opportunityId/shifts/:shiftId/signups',
    '/api/volunteer/opportunities/:opportunityId/shifts/:shiftId/signups/:signupId/cancel','/api/volunteer/opportunities/:opportunityId/close'],
   tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
-  ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
   migrations:['69','70','71','72'],routes:[
    '/api/payments/settlements/:settlementId/source','/api/payments/settlements/:settlementId/candidates',

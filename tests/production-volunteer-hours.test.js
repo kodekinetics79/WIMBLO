@@ -12,6 +12,7 @@ const submit=(expectedVersion=0,auth=staff)=>({auth,action:'submit',opportunityI
 const review=(action,expectedVersion,auth=owner)=>({auth,action,opportunityId,signupId,
  body:{requestId:randomUUID(),shiftId,signupVersion:2,expectedVersion,...(action==='approve'?{}:{reason:'Private record correction'})}});
 
+const records=page=>page.items.map(item=>item.record).filter(Boolean);
 function setup(){
  const state={entry:{version:2,status:'confirmed',eligible:true,starts_at:'2026-11-29T11:00:00.000Z',ends_at:'2026-11-29T14:00:00.000Z'},
   events:[],receipts:new Map(),audits:[],roles:new Map([staff,admin,owner].map(a=>[a.identityId,a.membership.role]))};
@@ -38,10 +39,24 @@ function setup(){
     const submitted=state.events.findLast(r=>r.action==='submitted');
     return one(submitted&&{...state.events.at(-1),submitted_by:submitted.actor_identity_id});
    }
-   case 'list':
-    assert.deepEqual(args,[tenantId,opportunityId]);
+   case 'list':{
+    assert.deepEqual(args.slice(1,3),[opportunityId,null]);
+    assert.match(sql,/ORDER BY v\.shift_id,v\.queue_number LIMIT/);
+    const ids=[...new Set([signupId,...state.events.map(e=>e.signup_id)])];
+    return {rows:ids.filter(id=>state.entry.status==='confirmed'||state.events.some(e=>e.signup_id===id)).map((id,index)=>({
+     shift_id:shiftId,signup_id:id,party_id:randomUUID(),status:state.entry.status,version:state.entry.version,
+     queue_number:String(index+1),display_name:'Local member',shift_name:'Morning',starts_at:state.entry.starts_at,
+     ends_at:state.entry.ends_at,eligible:state.entry.eligible}))};
+   }
+   case 'events':
     assert.match(sql,/ORDER BY .*version/);
-    return {rows:state.events.slice()};
+    return {rows:state.events.filter(e=>args[3].includes(e.signup_id))};
+   case 'totals':{
+    assert.match(sql,/DISTINCT ON \(shift_id,signup_id\)/);assert.match(sql,/version DESC/);
+    const latest=[...new Map(state.events.map(e=>[e.signup_id,e])).values()];
+    const sum=action=>String(latest.reduce((total,e)=>total+(e.action===action?e.minutes:0),0));
+    return one({approved:sum('approved'),pending:sum('submitted')});
+   }
    case 'request':return one(state.receipts.get(args[1]));
    case 'record':{
     const [,op,shift_id,signup_id,version,action,starts_at,ends_at,minutes,actor_identity_id,reason,request_id,at]=args;
@@ -80,7 +95,7 @@ test('closed shift records exact elapsed minutes, decisions preserve them and a 
  const {state,list,mutate}=setup(),input=submit(),approval=review('approve',1);
  const created=await mutate(input);
  assert.deepEqual(created,{requestId:input.body.requestId,signupId,status:'pending',version:1,replayed:false});
- assert.deepEqual((await list({auth:staff,opportunityId})).records[0],{
+ assert.deepEqual(records(await list({auth:staff,opportunityId}))[0],{
   shiftId,signupId,version:1,status:'pending',startsAt,endsAt,minutes:92,submittedByIdentityId:staff.identityId,
   history:[{version:1,action:'submitted',startsAt,endsAt,minutes:92,actorIdentityId:staff.identityId,reason:null,at:now}]
  });
@@ -102,7 +117,7 @@ test('closed shift records exact elapsed minutes, decisions preserve them and a 
 test('current totals count the latest revision once and preserve decisions and correction reasons after cancellation',async()=>{
  const {state,list,mutate}=setup();
  const totals=async(a,p)=>{const result=await list({auth:owner,opportunityId});
-  assert.deepEqual([result.approvedMinutes,result.pendingMinutes],[a,p]);return result.records;};
+  assert.deepEqual([result.approvedMinutes,result.pendingMinutes],[a,p]);return records(result);};
  assert.deepEqual(await totals(0,0),[]);
  await mutate(submit());await totals(0,92);
  await mutate(review('reject',1));await totals(0,0);

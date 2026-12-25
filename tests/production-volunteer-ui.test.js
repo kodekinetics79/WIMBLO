@@ -19,9 +19,10 @@ const fields={name:'Map supplies',description:'Prepare trail maps.',location:'Vi
 const shiftFields={name:'Morning',startsAt:'2027-01-02T10:00',endsAt:'2027-01-02T12:00',capacity:'1'};
 const opportunity={opportunityId,...fields,version:1,status:'open',shiftCount:1,confirmedCount:1,waitlistedCount:1};
 const shift={shiftId,name:shiftFields.name,capacity:1,startsAt:'2027-01-02T10:00:00.000Z',endsAt:'2027-01-02T12:00:00.000Z',confirmedCount:1,waitlistedCount:1};
-const signup={signupId,partyId,shiftId,eligible:true,displayName:'Lee King',version:1,status:'confirmed',createdAt:shift.startsAt};
+const signup={signupId,partyId,shiftId,eligible:true,hoursLocked:false,displayName:'Lee King',version:1,status:'confirmed',createdAt:shift.startsAt};
 const waiter={...signup,signupId:randomUUID(),partyId:randomUUID(),status:'waitlisted'};
 const history=[{activityId:randomUUID(),actorIdentityId,action:'created',signupId:null,shiftId:null,at:shift.startsAt}];
+const paged=items=>({items,nextCursor:null});
 const detail={opportunity,shifts:[shift],signups:[signup,waiter],history};
 const closed={...detail,opportunity:{...opportunity,status:'closed',version:2}};
 const access={read:true,write:true,admin:true};
@@ -33,6 +34,16 @@ const tick=()=>new Promise(done=>setImmediate(done));
 const fail=status=>{throw Object.assign(new Error('private diagnostic'),{status});};
 const receipt=(body,extras={})=>({requestId:body.requestId,opportunityId,replayed:false,...extras});
 const render=(name,props)=>renderToStaticMarkup(React.createElement(component()[name],props));
+// The screen loads each list from an effect, so static renders draw the rows directly.
+function schedule({detail,access,locale}){
+ const parts=component(React,'VolunteerSchedule'),write=access.write,act=()=>{};
+ return render('OpportunityDetail',{detail:{opportunity:detail.opportunity},access,locale})+
+  renderToStaticMarkup(React.createElement(React.Fragment,null,
+   ...detail.shifts.map(item=>React.createElement(parts.ShiftCard,{key:item.shiftId,shift:item,write,act,locale,
+     open:detail.opportunity.status==='open',expanded:true,toggle:act},
+    React.createElement(parts.SignupList,{shift:item,rows:detail.signups.filter(row=>row.shiftId===item.shiftId),write,act}))),
+   React.createElement(parts.HistoryEntries,{items:detail.history,locale})));
+}
 function find(node,predicate){
  if(!React.isValidElement(node))return;
  if(predicate(node))return node;
@@ -61,7 +72,7 @@ test('owners and admins may close, staff manage shifts, viewers read only and he
  for(const [role,write,admin] of [['staff',true,false],['owner',true,true],['admin',true,true],['viewer',false,false]]){
   const permission=volunteerAccess({membership:{role,status:'active'}},false);
   assert.deepEqual(permission,{read:true,write,admin});
-  const html=render('OpportunityDetail',{detail,access:permission});
+  const html=schedule({detail,access:permission});
   assert.equal(html.includes('Add shift'),write);assert.equal(html.includes('Close opportunity'),admin);
   assert.equal(html.includes('Sign up volunteer'),write);assert.equal(html.includes('Cancel signup'),write);
  }
@@ -70,8 +81,8 @@ test('owners and admins may close, staff manage shifts, viewers read only and he
  assert.equal(volunteerAccess({membership:{role:'owner',status:'active'}},true).write,false);
 });
 test('a closed opportunity keeps cancellations and history, with no new shifts or new reservations',()=>{
- const html=render('OpportunityDetail',{detail:closed,access});
- assert.match(html,/Cancelled|Cancel signup/);assert.match(html,/Opportunity history/);
+ const html=schedule({detail:closed,access});
+ assert.match(html,/Cancelled|Cancel signup/);assert.match(html,/Opportunity history/);assert.match(html,/Created/i);
  assert.doesNotMatch(html,/Add shift|Sign up volunteer|Close opportunity/);
  for(const action of ['signup','close','shift'])assert.throws(()=>command(action,{person,...shiftFields},{detail:closed}));
  const cancel=command('cancel',{reason:'Unable to attend'},{detail:closed});
@@ -97,19 +108,42 @@ test('signup requires an explicit person and a known shift, closure requires per
  assert.equal(command('close').body.expectedVersion,1);
  assert.throws(()=>command('close',{},{access:{write:true,admin:false}}));
 });
-test('foreign records, inconsistent totals, duplicate signups and invalid history fail closed',async()=>{
- const read=value=>createVolunteerApi({request:async()=>value}).detail(opportunityId);
- assert.deepEqual(await read(detail),detail);
- for(const patch of [{opportunity:{...opportunity,opportunityId:randomUUID()}},{shifts:[{...shift,capacity:0}]},
-  {signups:[signup,{...waiter,partyId}]},{signups:[signup,{...waiter,shiftId:randomUUID()}]},{signups:[signup]},
-  {history:[{...history[0],action:'unknown'}]},{history:[{...history[0],signupId:randomUUID()}]}]){
-  await assert.rejects(read({...detail,...patch}));
+test('foreign records, broken rows, duplicate signups and invalid history fail closed',async()=>{
+ const api=reply=>createVolunteerApi({request:async()=>reply});
+ assert.deepEqual(await api({opportunity}).opportunity(opportunityId),opportunity);
+ assert.deepEqual(await api(paged([opportunity])).list(),paged([opportunity]));
+ assert.deepEqual(await api(paged([shift])).shifts(opportunityId,{}),paged([shift]));
+ assert.deepEqual(await api(paged([signup,waiter])).signups(opportunityId,shiftId,{}),paged([signup,waiter]));
+ assert.deepEqual(await api(paged(history)).history(opportunityId,{}),paged(history));
+ await assert.rejects(api({opportunity:{...opportunity,opportunityId:randomUUID()}}).opportunity(opportunityId));
+ await assert.rejects(api(paged([opportunity,opportunity])).list());
+ await assert.rejects(api({opportunities:[opportunity]}).list());
+ await assert.rejects(api({items:[opportunity]}).list());
+ await assert.rejects(api(paged([{...shift,capacity:0}])).shifts(opportunityId,{}));
+ for(const rows of [[signup,{...waiter,partyId}],[signup,{...waiter,shiftId:randomUUID()}],[{...signup,hoursLocked:undefined}]]){
+  await assert.rejects(api(paged(rows)).signups(opportunityId,shiftId,{}));
  }
+ for(const row of [{...history[0],action:'unknown'},{...history[0],signupId:randomUUID()}]){
+  await assert.rejects(api(paged([row])).history(opportunityId,{}));
+ }
+});
+test('a saved change is checked against its own shift and signups, on whichever page they are',async()=>{
+ const paths=[];
+ const api=createVolunteerApi({request:async path=>{
+  paths.push(path);
+  return paged(path.includes('/signups')?[path.endsWith(signupId)?signup:waiter]:[shift]);
+ }});
+ const proof=await api.evidence(opportunity,{shiftId,signupId,promotedSignupId:waiter.signupId});
+ assert.deepEqual(proof,{opportunity,shifts:[shift],signups:[signup,waiter]});
+ assert.deepEqual(paths,[base+'/'+opportunityId+'/shifts?shiftId='+shiftId,
+  base+'/'+opportunityId+'/shifts/'+shiftId+'/signups?q='+signupId,
+  base+'/'+opportunityId+'/shifts/'+shiftId+'/signups?q='+waiter.signupId]);
+ paths.length=0;await api.evidence(opportunity,{});assert.deepEqual(paths,[]);
 });
 test('same-name people, multiple shifts and rebooked cancellations remain distinguishable',()=>{
  const second={...shift,name:'Evening',shiftId:randomUUID(),startsAt:shift.endsAt,endsAt:'2027-01-02T14:00:00.000Z',confirmedCount:0,waitlistedCount:0};
  const cancelled={...signup,signupId:randomUUID(),status:'cancelled'};
- const html=render('OpportunityDetail',{access,detail:{...detail,opportunity:{...opportunity,shiftCount:2},shifts:[shift,second],signups:[cancelled,signup,waiter]}});
+ const html=schedule({access,detail:{...detail,opportunity:{...opportunity,shiftCount:2},shifts:[shift,second],signups:[cancelled,signup,waiter]}});
  for(const key of [signupId,partyId,waiter.partyId,waiter.signupId,cancelled.signupId,second.name])assert.ok(html.includes(key));
  assert.equal(html.match(/>Cancel signup</g)?.length,2);assert.match(html,/Cancelled/);
 });
@@ -156,16 +190,16 @@ test('conflicting reservations explain overlaps and access refusal gives sign-in
 });
 test('late opportunity detail cannot replace refreshed data or a tenant switch',async()=>{
  let finish;const delay=new Promise(done=>{finish=done;});
- const h=setup('VolunteerSession',(path,opts,n)=>n===1?{opportunities:[opportunity]}:delay);
- const leave=await h.mount();const pending=h.click('Open '+fields.name);leave();finish(detail);await pending;
- assert.ok(h.calls[1].signal.aborted);assert.doesNotMatch(h.html(),/Lee King/);
+ const h=setup('VolunteerSession',(path,opts,n)=>n===1?paged([opportunity]):delay);
+ const leave=await h.mount();const pending=h.click('Open '+fields.name);leave();finish({opportunity});await pending;
+ assert.ok(h.calls[1].signal.aborted);assert.doesNotMatch(h.html(),/Visitor center|Opportunity history/);
 });
 test('a verified write followed by a failed read only retries the read',async()=>{
- const h=setup('VolunteerSession',(path,opts,n)=>n===1?{opportunities:[]}:n===2?fail(503):detail);
+ const h=setup('VolunteerSession',(path,opts,n)=>n===1?paged([]):n===2?fail(503):{opportunity});
  await h.mount();assert.match(h.html(),/No opportunities yet/);h.click('New opportunity');
  const c=command('create',fields);
  await find(h.tree(),n=>n.type.name==='VolunteerDialog').props.onSaved(c,receipt(c.body));
- assert.match(h.html(),/accepted/);await h.click('Reload');assert.ok(h.html().includes(signupId));
+ assert.match(h.html(),/accepted/);await h.click('Reload');assert.ok(h.html().includes(opportunityId));
  assert.ok(h.calls.every(c=>!c.method));
 });
 
@@ -201,20 +235,20 @@ test('the opportunity description supports line breaks but not embedded tab char
 test('unavailable volunteers keep places, waitlist records, cancellation and history without disclosing personal reasons',async()=>{
  const signups=detail.signups.map(item=>({...item,eligible:false}));
  const retained={...detail,signups};
- const read=value=>createVolunteerApi({request:async()=>value}).detail(opportunityId);
- assert.deepEqual(await read(retained),retained);
- await assert.rejects(read({...retained,signups:[{...signup,eligible:null},waiter]}));
- const html=render('OpportunityDetail',{detail:retained,access});
+ const read=rows=>createVolunteerApi({request:async()=>paged(rows)}).signups(opportunityId,shiftId,{});
+ assert.deepEqual(await read(signups),paged(signups));
+ await assert.rejects(read([{...signup,eligible:null},waiter]));
+ const html=schedule({detail:retained,access});
  assert.equal(html.match(/>Unavailable</g)?.length,2);
  assert.equal(html.match(/>Cancel signup</g)?.length,2);
  assert.match(html,/Confirmed/);assert.match(html,/Waitlisted/);assert.match(html,/Opportunity history/);
  assert.doesNotMatch(html,/inactive|deceased|retired/i);
  assert.equal(command('cancel',{reason:'Volunteer request'},{detail:retained,signup:signups[0]}).body.expectedVersion,1);
- assert.doesNotMatch(render('OpportunityDetail',{detail,access}),/>Unavailable</);
+ assert.doesNotMatch(schedule({detail,access}),/>Unavailable</);
 });
 test('display keeps non-minute UTC shift boundaries in the schedule and the confirmation',()=>{
  const precise={...shift,startsAt:'2027-01-02T10:00:12.345Z',endsAt:'2027-01-02T12:00:53.000Z'};
- const html=render('OpportunityDetail',{detail:{...detail,shifts:[precise]},access,locale:'en-US'}).replace(/<[^>]*>/g,'');
+ const html=schedule({detail:{...detail,shifts:[precise]},access,locale:'en-US'}).replace(/<[^>]*>/g,'');
  const dialog=setup('VolunteerDialog',()=>{},{...props,action:'cancel',shift:precise},'VolunteerDialog').html().replace(/<[^>]*>/g,'');
  for(const view of [html,dialog]){
   assert.match(view,/10:00:12\.345/);assert.match(view,/12:00:53/);assert.match(view,/UTC/);

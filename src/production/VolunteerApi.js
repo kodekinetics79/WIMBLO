@@ -31,38 +31,32 @@ function summary(row){
  check(id(row.opportunityId)&&text(row.name)&&text(row.description)&&text(row.location)&&positive(row.version));
  check(['open','closed'].includes(row.status)&&count(row.shiftCount)&&count(row.confirmedCount)&&count(row.waitlistedCount));
 }
-function verify(detail,opportunityId){
- const {opportunity,shifts,signups,history}=detail;
- summary(opportunity);
- records(shifts,'shiftId');records(signups,'signupId');records(history,'activityId');
- check(opportunity.opportunityId===opportunityId&&shifts.length===opportunity.shiftCount);
- const totals=new Map(),byId=new Map();
- let confirmed=0,waiting=0;
- for(const shift of shifts){
-  check(text(shift.name)&&instant(shift.startsAt)&&instant(shift.endsAt)&&Date.parse(shift.startsAt)<Date.parse(shift.endsAt));
-  check(positive(shift.capacity)&&shift.capacity<=10000&&count(shift.confirmedCount)&&shift.confirmedCount<=shift.capacity&&count(shift.waitlistedCount));
-  totals.set(shift.shiftId,{confirmed:0,waitlisted:0,people:new Set()});
-  confirmed+=shift.confirmedCount;waiting+=shift.waitlistedCount;
- }
- check(confirmed===opportunity.confirmedCount&&waiting===opportunity.waitlistedCount);
- for(const signup of signups){
-  const {shiftId,partyId,status,signupId}=signup;
-  check(typeof signup.eligible==='boolean'&&id(partyId)&&text(signup.displayName)&&instant(signup.createdAt)&&positive(signup.version)&&totals.has(shiftId));
-  check(['confirmed','waitlisted','cancelled'].includes(status));byId.set(signupId,signup);
-  if(status==='cancelled')continue;
-  const row=totals.get(shiftId);
-  check(!row.people.has(partyId));row.people.add(partyId);row[status]++;
- }
- for(const shift of shifts){
-  const row=totals.get(shift.shiftId);
-  check(shift.confirmedCount===row.confirmed&&shift.waitlistedCount===row.waitlisted);
- }
- for(const {action,actorIdentityId,at,shiftId,signupId} of history){
-  check(text(action)&&Object.hasOwn(actionLabels,action)&&id(actorIdentityId)&&instant(at));
-  if(['created','closed'].includes(action))check(shiftId===null&&signupId===null);
-  else check(totals.has(shiftId)&&(action==='shift_added'?signupId===null:byId.get(signupId)?.shiftId===shiftId));
- }
- return detail;
+function shiftRow(shift){
+ check(text(shift.name)&&instant(shift.startsAt)&&instant(shift.endsAt)&&Date.parse(shift.startsAt)<Date.parse(shift.endsAt));
+ check(positive(shift.capacity)&&shift.capacity<=10000&&count(shift.confirmedCount)&&shift.confirmedCount<=shift.capacity&&count(shift.waitlistedCount));
+}
+function signupRow(shiftId,people){
+ return row=>{
+  check(typeof row.eligible==='boolean'&&typeof row.hoursLocked==='boolean'&&id(row.partyId)&&text(row.displayName)&&
+   instant(row.createdAt)&&positive(row.version)&&row.shiftId===shiftId);
+  check(['confirmed','waitlisted','cancelled'].includes(row.status));
+  if(row.status==='cancelled')return;
+  check(!people.has(row.partyId));people.add(row.partyId);
+ };
+}
+function historyRow({action,actorIdentityId,at,shiftId,signupId,shiftName,displayName}){
+ check(text(action)&&Object.hasOwn(actionLabels,action)&&id(actorIdentityId)&&instant(at));
+ if(['created','closed'].includes(action))check(shiftId===null&&signupId===null);
+ else check(id(shiftId)&&text(shiftName)&&(action==='shift_added'?signupId===null:id(signupId)&&text(displayName)));
+}
+export function readPage({items,nextCursor},key,verifyRow){
+ records(items,key);items.forEach(verifyRow);
+ check(nextCursor===null||text(nextCursor));
+ return {items,nextCursor};
+}
+export function pageQuery(params={}){
+ const query=new URLSearchParams(Object.entries(params).filter(([,value])=>value)).toString();
+ return query?'?'+query:'';
 }
 
 function label(input,name,max,min=1,lines=false){
@@ -108,13 +102,34 @@ export function volunteerCommand({action,access,detail,shift,signup},fields){
 }
 
 export function createVolunteerApi(client){
- return {
-  async list(signal){
-   const {opportunities}=await client.request(base,{signal});
-   records(opportunities,'opportunityId');opportunities.forEach(summary);return opportunities;
+ const at=key=>{check(id(key));return base+'/'+key;};
+ const get=(path,params,signal)=>client.request(path+pageQuery(params),{signal});
+ const api={
+  async list(cursor,signal){
+   return readPage(await get(base,{cursor},signal),'opportunityId',summary);
   },
-  async detail(key,signal){
-   check(id(key));return verify(await client.request(base+'/'+key,{signal}),key);
+  async opportunity(key,signal){
+   const {opportunity}=await get(at(key),{},signal);
+   summary(opportunity);check(opportunity.opportunityId===key);return opportunity;
+  },
+  async shifts(key,params,signal){
+   return readPage(await get(at(key)+'/shifts',params,signal),'shiftId',shiftRow);
+  },
+  async signups(key,shiftId,params,signal){
+   check(id(shiftId));
+   return readPage(await get(at(key)+'/shifts/'+shiftId+'/signups',params,signal),'signupId',signupRow(shiftId,new Set()));
+  },
+  async history(key,params,signal){
+   return readPage(await get(at(key)+'/history',params,signal),'activityId',historyRow);
+  },
+  // The current rows named by a save receipt, whichever page they are on.
+  async evidence(opportunity,{shiftId,signupId,promotedSignupId},signal){
+   const key=opportunity.opportunityId,signups=[];
+   const shifts=shiftId?(await api.shifts(key,{shiftId},signal)).items:[];
+   for(const q of [signupId,promotedSignupId]){
+    if(q)signups.push(...(await api.signups(key,shiftId,{q},signal)).items);
+   }
+   return {opportunity,shifts,signups};
   },
   async save({path,body,action,opportunityId,shiftId,signupId},signal){
    const result=await client.request(path,{method:'POST',body,signal});
@@ -125,6 +140,7 @@ export function createVolunteerApi(client){
    return result;
   }
  };
+ return api;
 }
 
 export function verifyVolunteerSave({opportunity,shifts,signups},{action,body},result){
