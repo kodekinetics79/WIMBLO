@@ -759,7 +759,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
     for(const sql of controlPlaneRoleGrants(fixture.controlRole))await fixture.owner.withAdminSession(session=>session.query(sql));
     const tenantPool=fixture.makeTenantPool(),controlPool=fixture.makeControlPool();
     const certified=await certifyProductionPools({tenantPool,controlPool});
-    assert.equal(certified.schemaVersion,74);
+    assert.equal(certified.schemaVersion,75);
     for(const table of ['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events',
      'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues',
      'service_requests','service_queues','service_cases','service_case_tasks',
