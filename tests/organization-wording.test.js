@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {ORGANIZATION_TYPES,TERMS,PRESETS,resolveTerms,sameWording,lower,isTerm} from '../shared/organizationWording.js';
 
 test('every organization type has a singular and plural preset for every term',()=>{
@@ -38,4 +39,8 @@ test('a term needs a visible letter or number and no hidden characters, counted 
  for(const [name,value] of Object.entries(good))assert.ok(isTerm(value),name);
  for(const [name,value] of Object.entries(bad))assert.ok(!isTerm(value),name);
  for(const value of [null,undefined,5])assert.ok(!isTerm(value));
+});
+
+test('the shared wording file uses no regex lookbehind, which Safari before 16.4 cannot load',()=>{
+ assert.doesNotMatch(readFileSync(new URL('../shared/organizationWording.js',import.meta.url),'utf8'),/\(\?<[=!]/);
 });

@@ -95,7 +95,9 @@ export function createCrmSettingsService({tenantPool,auditService}={}){
    if(before.version!==expectedVersion)conflict();
    const changedKeys=Object.keys(preferences).filter(key=>!unchanged(key,preferences[key],before[key]));
    if(!changedKeys.length)return before;
-   const stored=preferences.wording?{...preferences,wording:{...unknownTerms,...preferences.wording}}:preferences;
+   // An unchanged type or wording is not rewritten: the stored value may be one this server could only read as the preset.
+   const stored=Object.fromEntries(Object.entries(preferences).filter(([key])=>!Object.hasOwn(vocabulary,key)||changedKeys.includes(key)));
+   if(stored.wording)stored.wording={...unknownTerms,...stored.wording};
    const {rows:[saved]}=await db.query(`/*settings:update*/ UPDATE wimblo_platform.tenant_modules
     SET config=config || $3::jsonb,version=version+1,updated_at=now()
     WHERE tenant_id=$1 AND module_key='core' AND state='enabled' AND version=$2

@@ -150,13 +150,17 @@ test('an unusable stored type or term is read as the preset, one by one, instead
  for(const wording of ['words',7,[],null])assert.deepEqual((await service({...base,organizationType:'association',wording}).read()).wording,{});
 });
 
-test('saving repairs unusable stored values and keeps term keys this server does not know',async()=>{
+test('an unrelated save leaves unusable stored values alone, and changing the setting replaces them',async()=>{
  const s=service({...base,...stored});
- const saved=await s.update({...base,brandingName:'South office',organizationType:'charity',wording:{gift},expectedVersion:3});
- assert.deepEqual(saved.wording,{gift});assert.equal(saved.organizationType,'charity');
- assert.equal(s.state.config.organizationType,'charity');
- assert.deepEqual(s.state.config.wording,{household:stored.wording.household,gift});
- assert.deepEqual((await s.read()).wording,{gift});
+ const saved=await s.update({...base,brandingName:'South office',organizationType:'charity',wording:{gift:stored.wording.gift},expectedVersion:3});
+ assert.deepEqual(saved.wording,{gift:stored.wording.gift});assert.equal(saved.organizationType,'charity');
+ assert.equal(s.state.config.brandingName,'South office');
+ assert.equal(s.state.config.organizationType,stored.organizationType);
+ assert.deepEqual(s.state.config.wording,stored.wording);
+ const changed={singular:'Present',plural:'Presents'};
+ await s.update({...base,brandingName:'South office',organizationType:'association',wording:{gift:changed},expectedVersion:4});
+ assert.equal(s.state.config.organizationType,'association');
+ assert.deepEqual(s.state.config.wording,{household:stored.wording.household,gift:changed});
 });
 
 test('the four older stored fields stay strict',async()=>{

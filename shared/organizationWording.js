@@ -5,11 +5,11 @@ export const DEFAULT_ORGANIZATION_TYPE='charity';
 export const MAX_TERM_LENGTH=40;
 // Control, format, surrogate and line or paragraph separator characters are never part of a word, except that some
 // languages need the zero width non-joiner and joiner (U+200C, U+200D) between two letters or marks.
-const HIDDEN=/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u,JOINER=/(?<=[\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])/gu;
+const HIDDEN=/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u,JOINER=/([\p{L}\p{M}])[\u200c\u200d](?=[\p{L}\p{M}])/gu;
 // Blank "letters" such as U+3164 are default ignorable, so they do not count as visible.
 const VISIBLE=/(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u;
 // The one rule for a trimmed word, shared by the form and the server. Length is counted in code points.
-export const isTerm=value=>typeof value==='string'&&[...value].length<=MAX_TERM_LENGTH&&VISIBLE.test(value)&&!HIDDEN.test(value.replace(JOINER,''));
+export const isTerm=value=>typeof value==='string'&&[...value].length<=MAX_TERM_LENGTH&&VISIBLE.test(value)&&!HIDDEN.test(value.replace(JOINER,'$1'));
 export const TERMS=Object.freeze({person:'Person',organization:'Organization',constituent:'Constituent',donor:'Donor or supporter',
   gift:'Gift',member:'Member',volunteer:'Volunteer',case:'Case',opportunity:'Opportunity'});
 
