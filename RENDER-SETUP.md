@@ -6,6 +6,7 @@ This describes `render.yaml`: one web service and one background worker on Node 
 
 - The web service is named `Wimblo_CRM`, the name of the existing evaluator service. Applying the Blueprint replaces what that service runs. Record how to roll back first.
 - Both services are paid plans and both have auto-deploy off. You start each deploy yourself.
+- Before switching, check the existing live service's start command and auto-deploy setting. `npm start` still runs the old app and `npm run start:saas:web` runs this one. With auto-deploy on, a merge can change the live service before you intend it to.
 
 ## What the owner must supply
 

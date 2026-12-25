@@ -19,7 +19,8 @@ test('every setting the Blueprint asks the owner to type in is explained',()=>{
 });
 
 test('the document describes the production setup only and does not call the app ready',()=>{
- assert.doesNotMatch(doc,/SQLite|ALLOW_DEMO|\/api\/health|PERSISTENT_DATA_DIR|`npm start`/i);
+ assert.doesNotMatch(doc,/SQLite|ALLOW_DEMO|\/api\/health|PERSISTENT_DATA_DIR/i);
+ assert.match(doc,/check[^\n]*live service[^\n]*start command[^\n]*auto-deploy/i);
  assert.doesNotMatch(doc,/\b(is|are) (now )?(production.)?ready\b/i);
  for(const gap of [/file scanner/i,/scheduled backup/i,/email/i])assert.match(doc,gap);
 });

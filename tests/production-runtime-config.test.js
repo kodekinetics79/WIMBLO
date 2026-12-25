@@ -81,6 +81,7 @@ test('Render mode starts on a custom https domain while Render itself attests th
   {RENDER_EXTERNAL_HOSTNAME:'crm.example.org.evil.test'},
   {RENDER_EXTERNAL_HOSTNAME:'evil.onrender.com.evil.test'},
   {RENDER_EXTERNAL_HOSTNAME:'.onrender.com'},
+  {APP_ORIGIN:'https://onrender.com'},
   // Another Render service's address, an address literal or a local name is not a custom domain.
   {APP_ORIGIN:'https://someone-else.onrender.com'},
   {APP_ORIGIN:'https://203.0.113.10'},

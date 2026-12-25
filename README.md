@@ -22,7 +22,7 @@ npm run server:legacy # API only for source development (use `npm run dev:legacy
 # Multi-tenant SaaS (PostgreSQL; needs the environment described in the runbook, no defaults)
 npm run migrate:saas:production     # explicit migrations
 npm run bootstrap:saas:production   # first organization/administrator
-npm start                            # same as start:saas:web, PROCESS_ROLE=web
+npm run start:saas:web              # PROCESS_ROLE=web (`npm start` is still the legacy evaluator server)
 npm run start:saas:worker           # PROCESS_ROLE=worker (durable jobs)
 
 # Verification
@@ -169,7 +169,7 @@ The Express server serves `dist/` in production mode. This mode requires an exac
 | `PLATFORM_DATA_DIR` | Durable platform registry and isolated tenant directory |
 | `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_NAME`, `PLATFORM_ADMIN_PASSWORD` | Separate initial platform administrator; strong password, remove bootstrap password after enrollment |
 
-After a build, configure these variables privately for the intended HTTPS setup and run `npm run start:legacy`. Fresh nondemo production startup fails if administrator provisioning values are missing. Production rejects demonstration startup and existing demonstration accounts. Use a separate fresh DB_PATH and PLATFORM_DATA_DIR on the verified durable mount. Never substitute DEMO_MODE for a security policy.
+After `npm run build:legacy`, configure these variables privately for the intended HTTPS setup and run `npm run start:legacy`. Fresh nondemo production startup fails if administrator provisioning values are missing. Production rejects demonstration startup and existing demonstration accounts. Use a separate fresh DB_PATH and PLATFORM_DATA_DIR on the verified durable mount. Never substitute DEMO_MODE for a security policy.
 
 See [production handover](PRODUCTION-HANDOVER.md) for the current deployment blockers and verified control scope. These configuration controls do not establish readiness for public hosting. Durable hosting, live database/disk encryption, hosted recovery/key custody, institutional review and operational support remain separate work. [Platform and intelligence status](PLATFORM-AND-INTELLIGENCE-STATUS.md) lists separate platform/provider variables; neither tenant labels nor AI configuration implement billing or approved real-data transfer.
 

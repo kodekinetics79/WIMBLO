@@ -62,7 +62,7 @@ function trustedProxyCidrs(value){
 
 const RENDER_HOSTNAME=/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com$/;
 // A public DNS name of the owner's own: not an address literal, a local name or another Render service's address.
-const customDomain=hostname=>/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(hostname)&&!/\.(?:localhost|local|internal|onrender\.com)$/.test(hostname);
+const customDomain=hostname=>/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(hostname)&&!/\.(?:localhost|local|internal)$|(?:^|\.)onrender\.com$/.test(hostname);
 
 function trustedNetwork(env,appOrigin){
  if(env.PROCESS_ROLE!=='web')return Object.freeze({trustedProxyCidrs:Object.freeze([])});

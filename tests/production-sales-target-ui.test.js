@@ -172,3 +172,20 @@ test('sales targets start in the workspace default currency and follow it until 
  h.change('targetCurrency','cad');settings.defaultCurrency='EUR';
  assert.equal(h.field('targetCurrency').props.value,'CAD');
 });
+
+test('targets wait for the workspace settings and offer a retry instead of asking for a currency code',async()=>{
+ let retried=0;
+ const settings={defaultCurrency:undefined,settingsFailed:false,reloadSettings:()=>retried++},h=harness({settings,respond:path=>report(path)});
+ await h.click('Team targets');
+ assert.doesNotMatch(h.html(),/supported currency code|role="alert"/);
+ assert.match(h.html(),/role="status">Reading workspace settings/);
+ settings.settingsFailed=true;
+ assert.match(h.html(),/Could not read the workspace settings/);
+ await h.click('Retry settings');
+ assert.equal(retried,1);
+ assert.equal(h.calls.length,0);
+ settings.settingsFailed=false;settings.defaultCurrency='GBP';h.html();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.calls.length,1);
+ assert.match(h.calls[0].path,/currency=GBP/);
+});

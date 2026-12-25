@@ -51,13 +51,18 @@ test('every script names the app mode it wants and the old server only by a lega
  assert.match(scripts['dev:evaluation'],/^VITE_WIMBLO_APP_MODE=synthetic-evaluation vite /);
  assert.equal(scripts['build:legacy'],'VITE_WIMBLO_APP_MODE=legacy vite build');
  assert.match(scripts['dev:legacy'],/^VITE_WIMBLO_APP_MODE=legacy vite /);
- assert.equal(scripts.start,'npm run start:saas:web');
+ // `npm start` is left alone: a live service may still start with it.
+ assert.equal(scripts.start,'NODE_ENV=production node server/index.js');
  assert.match(scripts['start:saas:web'],/server\/production\/web\.js$/);
  assert.equal(scripts['start:legacy'],'NODE_ENV=production node server/index.js');
  assert.equal(scripts['server:legacy'],'node server/index.js');
  assert.equal(scripts.server,undefined);
  assert.doesNotMatch(read('scripts/a11y-audit.mjs'),/\bvite\(\);/);
  assert.match(read('scripts/a11y-audit.mjs'),/vite\(\{VITE_WIMBLO_APP_MODE:'legacy'\}\)/);
+});
+
+test('the old server asks for the old app build',()=>{
+ assert.match(read('server/index.js'),/Run npm run build:legacy before/);
 });
 
 test('the shipped page carries no internal design notes',()=>{
