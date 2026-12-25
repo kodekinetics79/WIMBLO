@@ -167,6 +167,12 @@ try{
  }else if(process.argv.includes('--core-documents')){
   const {runCoreDocuments}=await import('../tests/e2e/core-document-workflows.mjs');
   console.log(`CORE_DOCUMENTS_RESULT ${JSON.stringify(await runCoreDocuments({root,chrome}))}`);
+ }else if(process.argv.includes('--record-links')){
+  const {runRecordLinks}=await import('../tests/e2e/record-links.mjs');
+  console.log(`RECORD_LINKS_RESULT ${JSON.stringify(await runRecordLinks({root,chrome}))}`);
+ }else if(process.argv.includes('--person-page')){
+  const {runPersonPage}=await import('../tests/e2e/person-page.mjs');
+  console.log(`PERSON_PAGE_RESULT ${JSON.stringify(await runPersonPage({root,chrome}))}`);
  }else if(process.argv.includes('--core-links')){
   const {runCoreLinks}=await import('../tests/e2e/core-links-workflows.mjs');
   console.log(`CORE_LINKS_RESULT ${JSON.stringify(await runCoreLinks({root,chrome}))}`);

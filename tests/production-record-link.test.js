@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {transformSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import * as recordLink from '../src/production/recordLink.js';
+
+const {readLink,linkPath}=recordLink;
+const A='20000000-0000-4000-8000-00000000000a',B='20000000-0000-4000-8000-00000000000b',FAR='20000000-0000-4000-8000-00000000000f';
+const party=(partyId,displayName)=>({partyId,displayName,partyType:'person',status:'active',version:1});
+const MESSAGE='This record is not available to you, or it no longer exists.';
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
+
+// Hooks with dependency-aware effects, enough to follow a link through several renders.
+function workspace(dependencies){
+ let index=0,state=[],queued=[];
+ const changed=(old,deps)=>!old||!deps||old.deps.some((item,i)=>!Object.is(item,deps[i]));
+ const mock={...React,
+  useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
+  useRef(initial){const i=index++;return state[i]??=({current:initial});},
+  useMemo(fn,deps){const i=index++;if(changed(state[i],deps))state[i]={deps,value:fn()};return state[i].value;},
+  useEffect(fn,deps){const i=index++;if(changed(state[i],deps)){const old=state[i];state[i]={deps:deps||[],cleanup:null};queued.push(()=>{old?.cleanup?.();state[i].cleanup=fn()||null;});}},
+  lazy(){return()=>null;}};
+ const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/CrmWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
+ const require=id=>id==='react'?mock:id==='./recordLink.js'?recordLink:dependencies[id]||{__esModule:true,default:()=>null};
+ new Function('require','module','exports',code)(require,module,module.exports);
+ return props=>{index=0;queued=[];const tree=module.exports.default(props);for(const run of queued)run();return tree;};
+}
+
+function browser(path){
+ const entries=[path],listeners={};let at=0;
+ const location=()=>new URL(entries[at],'https://crm.example.test');
+ const window={
+  get location(){return location();},
+  history:{pushState(_,__,next){entries.splice(at+1,entries.length,next);at++;},replaceState(_,__,next){entries[at]=next;},get length(){return entries.length;}},
+  addEventListener:(type,fn)=>{listeners[type]=fn;},removeEventListener:(type,fn)=>{if(listeners[type]===fn)delete listeners[type];}
+ };
+ return {window,current:()=>entries[at],entries,back(){at--;listeners.popstate?.();},forward(){at++;listeners.popstate?.();}};
+}
+
+const modules=[{code:'core',state:'enabled',capabilities:{read:true,write:true}}];
+const session={identity:{identityId:'identity',displayName:'Staff User'},membership:{membershipId:'membership',tenantId:'tenant',role:'staff'}};
+const relationship=()=>null,relationshipModule={__esModule:true,default:relationship};
+
+async function open(path,respond){
+ const page=browser(path),calls=[],priorWindow=globalThis.window,priorDocument=globalThis.document;
+ globalThis.window=page.window;
+ globalThis.document={activeElement:null,body:{},getElementById:()=>({focus(){}})};
+ const client={request:async url=>{calls.push(url);return respond(url);}};
+ const render=workspace({'./RelationshipWorkspace.jsx':relationshipModule});
+ const props={client,session,memberships:[],modules};
+ let tree;
+ const settle=async()=>{for(let pass=0;pass<4;pass++){tree=render(props);await flush();}tree=render(props);return tree;};
+ await settle();
+ return {page,calls,settle,get tree(){return tree;},html:()=>renderToStaticMarkup(tree),
+  shown:()=>find(tree,node=>node.type===relationship)?.props.party.partyId,
+  button:name=>find(tree,node=>node.type==='button'&&renderToStaticMarkup(node).replace(/<[^>]+>/g,'').startsWith(name)),
+  close(){globalThis.window=priorWindow;globalThis.document=priorDocument;}};
+}
+const directory=url=>{
+ if(url.startsWith('/crm/parties?'))return{parties:[party(A,'Ana Diaz'),party(B,'Ben Ode')]};
+ if(url===`/crm/parties/${FAR}`)return{party:party(FAR,'Far Away')};
+ if(url===`/crm/parties/${B}`)return{party:party(B,'Ben Ode')};
+ if(url===`/crm/parties/${A}`)return{party:party(A,'Ana Diaz')};
+ throw Object.assign(new Error('Party was not found.'),{status:404});
+};
+
+test('a link is one known view and one UUID; anything else is invalid',()=>{
+ assert.deepEqual(readLink(`/?view=people&id=${A.toUpperCase()}`),{view:'people',id:A,invalid:false});
+ assert.deepEqual(readLink('/?tab=x'),{view:'home',id:null,invalid:false});
+ for(const bad of ['/?view=people&id=42','/?view=people&id=',`/?view=people&id=${A}&id=${B}`,`/?view=people&id=https://elsewhere.test/${A}`])
+  assert.deepEqual(readLink(bad),{view:'people',id:null,invalid:true});
+ assert.equal(linkPath(`https://crm.example.test/?tab=x&view=work&id=${B}`,'people',A),`/?tab=x&view=people&id=${A}`);
+ assert.equal(linkPath(`https://crm.example.test/?view=people&id=${B}`,'home'),'/');
+ assert.equal(linkPath('https://crm.example.test/','people','not-an-id'),'/?view=people');
+});
+
+test('opening a person link loads that record by its own endpoint and keeps it over the first list row',async()=>{
+ const app=await open(`/?view=people&id=${FAR}`,directory);
+ try{
+  assert.ok(app.calls.includes(`/crm/parties/${FAR}`));
+  assert.equal(app.shown(),FAR);
+  assert.equal(app.page.current(),`/?view=people&id=${FAR}`);
+  assert.equal(app.page.entries.length,1);
+ }finally{app.close();}
+});
+
+test('choosing a person writes the link, and Back and Forward restore it',async()=>{
+ const app=await open('/?view=people',directory);
+ try{
+  assert.equal(app.page.current(),`/?view=people&id=${A}`,'the automatic first selection replaces the entry');
+  assert.equal(app.page.entries.length,1);
+  app.button('Ben Ode').props.onClick();await app.settle();
+  assert.equal(app.page.current(),`/?view=people&id=${B}`);
+  assert.equal(app.page.entries.length,2);
+  app.page.back();await app.settle();
+  assert.equal(app.shown(),A);
+  app.page.forward();await app.settle();
+  assert.equal(app.shown(),B);
+  assert.equal(app.page.entries.length,2,'traversal adds no entries');
+ }finally{app.close();}
+});
+
+test('an invalid id is removed from the address',async()=>{
+ const app=await open('/?view=people&id=nonsense',directory);
+ try{
+  assert.equal(app.shown(),A);
+  assert.equal(app.page.current(),`/?view=people&id=${A}`);
+  assert.equal(app.calls.some(url=>url.includes('nonsense')),false);
+ }finally{app.close();}
+});
+
+test('missing, other-tenant, not-permitted and unknown-view records show the identical message',async()=>{
+ const screens=[];
+ for(const [path,status] of [[`/?view=people&id=${A}`,404],[`/?view=people&id=${A}`,403],[`/?view=service&id=${A}`,null],[`/?view=nowhere&id=${A}`,null]]){
+  const app=await open(path,url=>{if(url===`/crm/parties/${A}`)throw Object.assign(new Error('Party was not found.'),{status});return{parties:[party(B,'Ben Ode')]};});
+  try{
+   const html=app.html(),main=html.slice(html.indexOf('<main'));
+   assert.ok(main.includes(MESSAGE),path);
+   assert.doesNotMatch(main,/Party was not found|Ben Ode|Service/);
+   assert.equal(app.page.current(),path);
+   if(status===null)assert.equal(app.calls.some(url=>url.includes(A)),false,'no record lookup without access to the view');
+   const refused=find(app.tree,node=>node.type?.name==='RecordUnavailable');
+   screens.push(renderToStaticMarkup(refused));
+   assert.match(screens.at(-1),/Go to Home/);
+   refused.props.onHome();await app.settle();
+   assert.equal(app.page.current(),'/');
+   assert.ok(!app.html().includes(MESSAGE));
+  }finally{app.close();}
+ }
+ assert.equal(new Set(screens).size,1);
+});
+
+test('a failed record request offers a retry instead of saying the record is gone',async()=>{
+ let fail=true;
+ const app=await open(`/?view=people&id=${B}`,url=>{if(url===`/crm/parties/${B}`&&fail)throw Object.assign(new Error('boom'),{status:503});return directory(url);});
+ try{
+  assert.ok(app.html().includes('Could not load this record.'));
+  assert.ok(!app.html().includes(MESSAGE));
+  fail=false;app.button('Try again').props.onClick();await app.settle();
+  assert.equal(app.shown(),B);
+ }finally{app.close();}
+});
+
+test('a link to a record in an area that cannot open one says so and drops the id',async()=>{
+ const events={code:'events',state:'enabled',capabilities:{read:true,write:true}};
+ modules.push(events);
+ const app=await open(`/?view=events&id=${A}`,directory);
+ try{
+  assert.equal(app.page.current(),'/?view=events');
+  assert.match(app.html(),/A link cannot open a single record in this area yet/);
+ }finally{app.close();modules.pop();}
+});
+
+test('a link to a merged person opens the surviving record, replaces the id and says so',async()=>{
+ const OLD='20000000-0000-4000-8000-00000000000c';
+ const view=await open(`/?view=people&id=${OLD}`,url=>{
+  if(url===`/crm/parties/${OLD}`)return{party:{...party(OLD,'Ana D'),status:'merged'}};
+  if(url===`/crm/parties/${OLD}/sections`)return{party:{partyId:FAR,requestedPartyId:OLD,merged:true},sections:[]};
+  return directory(url);
+ });
+ try{
+  assert.equal(view.shown(),FAR);
+  assert.equal(view.page.current(),`/?view=people&id=${FAR}`);
+  assert.equal(view.page.entries.length,1);
+  assert.match(view.html(),/You opened Ana D \(merged\)\. Showing the current record\./);
+ }finally{view.close();}
+});
