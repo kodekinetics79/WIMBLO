@@ -11,11 +11,8 @@ test('tracked payload contains no generated, local or agent-only state',()=>{
  assert.deepEqual(files.filter(path=>forbidden.test(path)),[]);
 });
 
-// Reviewed exceptions, pinned to an exact path and byte size. The PDF font must cover names in many scripts.
-const allowedLarge={'server/production/fonts/NotoSans-Regular.ttf':621572};
-
 test('tracked files keep a measured size ceiling until a reviewed exception is added',()=>{
- const oversized=files.map(path=>({path,size:statSync(new URL(`../${path}`,import.meta.url)).size})).filter(item=>item.size>=512*1024&&allowedLarge[item.path]!==item.size);
+ const oversized=files.map(path=>({path,size:statSync(new URL(`../${path}`,import.meta.url)).size})).filter(item=>item.size>=512*1024);
  assert.deepEqual(oversized,[],'tracked files of 512 KiB or more need a reviewed exception rather than silently inflating clones');
 });
 

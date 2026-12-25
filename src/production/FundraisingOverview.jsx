@@ -24,7 +24,7 @@ export default function FundraisingOverview({client,currency,seed=null,locale}){
       {checkField({prefix:'fr-sum',name:'includeFees',label:'Include fee payments',checked:filters.includeFees,onChange:set})}
     </form>
     {gate||(!summary?.rows?.length?emptyState('No posted gifts in this range','Change the dates or grouping, or record a gift.')
-      :<div className="fr-table-wrap" tabIndex={0} role="region" aria-label="Giving summary"><table className="fr-table">
+      :<div className="fr-table-wrap" tabIndex={0} role="region" aria-label="Giving summary table"><table className="fr-table">
         <caption>Giving by {group.toLowerCase()}</caption>
         <thead><tr><th scope="col">{group}</th><th scope="col">Gifts</th><th scope="col">Donors</th><th scope="col">Cash</th><th scope="col">In-kind</th><th scope="col">Total</th></tr></thead>
         <tbody>{summary.rows.map(row=><tr key={row.key}><th scope="row">{row.label||row.key}</th><td className="fr-num">{row.giftCount}</td><td className="fr-num">{row.donorCount}</td>

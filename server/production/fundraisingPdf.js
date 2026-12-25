@@ -1,13 +1,15 @@
 import PDFDocument from 'pdfkit';
-import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
 import {refuse} from './fundraisingRules.js';
 
 // The PDF of an issued receipt or statement, drawn from its frozen snapshot and its issue facts only, so the same input
 // gives the same bytes. pdfkit has no bidirectional text handling: a field is either left to right, or wholly
 // right to left and drawn as one unwrapped run. Anything else is refused, never drawn wrongly.
 export const RENDERER_VERSION='pdfkit-0.21.0/1';
-const font=name=>fileURLToPath(new URL(`./fonts/${name}`,import.meta.url));
-const LATIN=font('NotoSans-Regular.ttf'),ARABIC=font('NotoSansArabic-Regular.ttf');
+const fontFile=name=>readFileSync(new URL(`./fonts/${name}`,import.meta.url));
+// The Latin font is stored compressed to stay under the repository's 512 KiB file limit.
+const LATIN='latin',ARABIC='arabic',FONTS={[LATIN]:gunzipSync(fontFile('NotoSans-Regular.ttf.gz')),[ARABIC]:fontFile('NotoSansArabic-Regular.ttf')};
 const MARGIN=54,SIZE=10,SMALL=8,TITLE=12,HEAD=15;
 
 const unsupported=()=>refuse('A name or wording cannot be drawn correctly in a PDF. Use Print instead. (PDF_TEXT_UNSUPPORTED)');
@@ -41,6 +43,12 @@ function wrap(doc,text,boxWidth){
   return out;
 }
 
+function newDocument(options={}){
+  const doc=new PDFDocument({size:'LETTER',margin:MARGIN,font:null,...options});
+  for(const [name,file] of Object.entries(FONTS))doc.registerFont(name,file);
+  return doc.font(LATIN);
+}
+
 // One line of source text: picks the font, checks it can be drawn, and returns it as the lines that will be printed.
 function measure(doc,raw,size,boxWidth){
   const value=raw.replaceAll('\t',' ');
@@ -58,7 +66,7 @@ function measure(doc,raw,size,boxWidth){
 
 // Whether every line of a text can be drawn at its printed size.
 function canDrawInPdf(wording,size){
-  const doc=new PDFDocument({size:'LETTER',margin:MARGIN,font:LATIN});
+  const doc=newDocument();
   try{
     for(const line of String(wording).split(/\r\n|\r|\n/))measure(doc,line,size,doc.page.width-2*MARGIN);
     return true;
@@ -198,7 +206,7 @@ const LAYOUTS={
 export function renderDocumentPdf(document){
   return new Promise((resolve,reject)=>{
     const issued=new Date(document.issuedOn);
-    const doc=new PDFDocument({size:'LETTER',margin:MARGIN,font:LATIN,pdfVersion:'1.7',info:{Producer:'Wimblo CRM',Creator:'Wimblo CRM',CreationDate:issued,ModDate:issued}});
+    const doc=newDocument({pdfVersion:'1.7',info:{Producer:'Wimblo CRM',Creator:'Wimblo CRM',CreationDate:issued,ModDate:issued}});
     const chunks=[];
     doc.on('data',chunk=>chunks.push(chunk));
     doc.on('end',()=>resolve(Buffer.concat(chunks)));
