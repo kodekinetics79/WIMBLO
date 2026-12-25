@@ -221,6 +221,7 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,worker,helpe
  assert.equal(promotions.length,1);
  assert.equal(promotions[0].actorIdentityId,identityId);
  assert.equal(promotions[0].signupId,waitingId);
+ await enter(shift(staff),'Show signups');
  await shift(staff).getByRole('listitem').filter({hasText:waitingId}).filter({hasText:'Confirmed'}).waitFor();
 
  // An idle open personal schedule must also lose its data when the grant is revoked.

@@ -254,3 +254,14 @@ test('display keeps non-minute UTC shift boundaries in the schedule and the conf
   assert.match(view,/10:00:12\.345/);assert.match(view,/12:00:53/);assert.match(view,/UTC/);
  }
 });
+test('a plain refresh after a verified save does not repeat its notice',async()=>{
+ const h=setup('VolunteerSession',(path,opts,n)=>n===1?paged([]):{opportunity});
+ await h.mount();h.click('New opportunity');
+ const c=command('create',fields);
+ await find(h.tree(),n=>n.type.name==='VolunteerDialog').props.onSaved(c,receipt(c.body));
+ const notice=()=>find(h.tree(),n=>n.props.className==='ev-notice');
+ assert.ok(notice());
+ find(h.tree(),n=>n.type.name==='OpportunityDetail').props.refresh();await tick();
+ assert.ok(find(h.tree(),n=>n.type.name==='OpportunityDetail'));
+ assert.equal(notice(),undefined);
+});

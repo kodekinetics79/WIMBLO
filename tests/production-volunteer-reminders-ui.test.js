@@ -48,7 +48,7 @@ function setup(name,reply,props={},page,source){
   assert.ok(el,label);assert.ok(!el.props.disabled);return el.props.onClick();
  };
  const mount=async()=>{tree();effects[0]();await new Promise(done=>setImmediate(done));};
- return {calls,tree,click,mount,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
+ return {calls,tree,click,mount,effects,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
 }
 
 const tick=()=>new Promise(done=>setImmediate(done));
@@ -216,4 +216,33 @@ test('a confirmed rule change followed by server failure retries the read withou
  assert.match(h.html(),/Change accepted/);assert.doesNotMatch(h.html(),/Set reminder/);
  await h.click('Refresh reminders');assert.match(h.html(),/4320 minutes before start/);
  assert.ok(h.calls.every(c=>!c.method));
+});
+test('a plain refresh after a verified rule change does not repeat its notice',async()=>{
+ const h=setup('VolunteerReminders',n=>rules(n===1?rule:enabled));
+ await h.mount();h.click('Set reminder');
+ const props=find(h.tree(),n=>n.type.name==='ReminderDialog').props;
+ const cmd=ruleCommand(props,'4320');
+ await props.onSaved(cmd,{...enabled,requestId:cmd.body.requestId,replayed:false});
+ const notice=()=>find(h.tree(),n=>n.props.className==='ev-notice');
+ assert.ok(notice());
+ await h.click('Refresh reminders');await tick();
+ assert.equal(notice(),undefined);
+});
+test('the start-time timer also covers the just-saved rule that is not on the loaded page',async()=>{
+ const later={...rules(rule).items[0],shiftId:randomUUID(),startsAt:'2099-12-31T10:00:00.000Z'};
+ const soon={...rules(enabled).items[0],startsAt:tomorrow};
+ const page=items=>({items,nextCursor:null});
+ const h=setup('VolunteerReminders',n=>n===1?page([later]):n===2?page([soon]):page([later]));
+ await h.mount();
+ find(h.tree(),n=>n.type==='button'&&n.props.children==='Set reminder').props.onClick();
+ const props=find(h.tree(),n=>n.type.name==='ReminderDialog').props;
+ const cmd=ruleCommand({...props,shift:soon,rule:{...rule}},'4320');
+ await props.onSaved(cmd,{...enabled,requestId:cmd.body.requestId,replayed:false});
+ assert.ok(h.html().includes(tomorrow));
+ const delays=[],timeout=globalThis.setTimeout;
+ globalThis.window={};globalThis.setTimeout=(fn,ms)=>{delays.push(ms);return 0;};
+ try{h.tree();h.effects[1]();}
+ finally{globalThis.setTimeout=timeout;delete globalThis.window;}
+ assert.equal(delays.length,1);
+ assert.ok(delays[0]<=24*60*60000,String(delays[0]));
 });

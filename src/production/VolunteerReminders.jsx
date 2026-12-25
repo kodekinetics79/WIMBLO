@@ -94,7 +94,7 @@ export function VolunteerReminders({access,client,opportunity,onRecovery}){
     const {items}=await createReminderApi(client).list(opportunity,{shiftId:saved.command.shiftId},signal);
     if(signal.aborted)return;
     const notice=verifyReminder(items,saved.command,saved.result);
-    setView({saved,notice,pinned:items[0]});
+    setView({notice,pinned:items[0]});
    }
    await pages.reload();
   }catch(err){
@@ -105,20 +105,20 @@ export function VolunteerReminders({access,client,opportunity,onRecovery}){
   if(enabled)load();
   return ()=>{flight.current?.abort();pages.stop();};
  },[client,opportunity.opportunityId,enabled]);
+ const {pinned}=view;
+ const rows=pinned&&pages.loaded&&!pages.items.some(row=>row.shiftId===pinned.shiftId)?[pinned,...pages.items]:pages.items;
  useEffect(()=>{
   if(!enabled||opportunity.status!=='open'||typeof window==='undefined')return;
-  const starts=pages.items.map(s=>Date.parse(s.startsAt)).filter(value=>value>now);
+  const starts=rows.map(s=>Date.parse(s.startsAt)).filter(value=>value>now);
   if(!starts.length)return;
   const timer=setTimeout(()=>setNow(Date.now()),Math.min(2147483647,Math.max(1,Math.min(...starts)-Date.now())));
   return ()=>clearTimeout(timer);
- },[enabled,pages.items,now,opportunity.status]);
+ },[enabled,pages.items,view.pinned,pages.loaded,now,opportunity.status]);
  useEffect(()=>{feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(request){
   onRecovery?.(Boolean(request));setPending(request?{...dialog,recovery:request}:null);setDialog(null);
  }
- const {pinned}=view;
- const rows=pinned&&pages.loaded&&!pages.items.some(row=>row.shiftId===pinned.shiftId)?[pinned,...pages.items]:pages.items;
  const shown=!view.error&&!view.checking;
  return <section className="ev-panel ev-stack" aria-label="Shift reminders">
   <div className="ev-line">

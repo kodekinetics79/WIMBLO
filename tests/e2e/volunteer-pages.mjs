@@ -21,9 +21,21 @@ async function seed(page){
 
 const focused=page=>page.evaluate(()=>document.activeElement?.textContent);
 
-async function exercise(page,viewer,account,mobile){
- await seed(page);
+// The first page fails once: the retry button keeps focus through the single page that follows.
+async function firstPageRetry(page,mobile){
+ await page.route(url=>url.pathname===root,route=>route.abort('failed'),{times:1});
  await navigate(page,mobile,'Volunteer');
+ const retry=button(page,'Retry loading opportunities');
+ await retry.focus();
+ await page.keyboard.press('Enter');
+ await page.getByText('No opportunities yet',{exact:true}).waitFor();
+ assert.equal(await focused(page),'All opportunities shown');
+}
+
+async function exercise(page,viewer,account,mobile){
+ await firstPageRetry(page,mobile);
+ await seed(page);
+ await button(page,'Refresh opportunities').press('Enter');
  const list=page.getByRole('list',{name:'Volunteer opportunities',exact:true}),rows=list.getByRole('listitem');
  const more=button(page,'Load more opportunities');
  await more.waitFor();
@@ -47,7 +59,7 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(new Set(await rows.allInnerTexts()).size,total);
  assert.equal(await focused(page),'All opportunities shown');
  await checkPanel(page,button(page,'All opportunities shown').locator('xpath=../..'));
- return {paged:true,failedLoadKeptRows:true,retried:true,announced:true,focusKept:true,keyboard:true,noOverflow:true};
+ return {firstPageRetried:true,paged:true,failedLoadKeptRows:true,retried:true,announced:true,focusKept:true,keyboard:true,noOverflow:true};
 }
 
 export function runVolunteerPages(options){

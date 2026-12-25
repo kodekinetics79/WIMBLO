@@ -236,3 +236,14 @@ test('approved records do not tell the submitter a review is still required',asy
  await h.mount();const html=h.html();
  assert.match(html,/Approved by/);assert.doesNotMatch(html,/must review your submission|Reverse approval/);
 });
+test('a plain refresh after a verified save does not repeat its notice',async()=>{
+ const h=setup('VolunteerHours',(path,opts,n)=>data(n===1?pending:approved));
+ await h.mount();
+ find(h.tree(),n=>n.type.name==='HourCard').props.open({action:'approve',signup,shift,record:pending});
+ const c=command('approve',pending);
+ await find(h.tree(),n=>n.type.name==='HourDialog').props.onSaved(c,receipt(c.body));
+ const notice=()=>find(h.tree(),n=>n.props.className==='ev-notice');
+ assert.ok(notice());
+ await h.click('Refresh hours');await tick();
+ assert.equal(notice(),undefined);
+});

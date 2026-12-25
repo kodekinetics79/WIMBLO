@@ -5,8 +5,13 @@ import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persiste
 
 const invalid=message=>persistenceFail(C.INVALID,message);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Date.parse rolls 31 February over and accepts year 0000; PostgreSQL does not.
+function realInstant(value){
+ const at=Date.parse(value);
+ return Number.isFinite(at)&&!value.startsWith('0000')&&new Date(at).toISOString().slice(0,19)===value.slice(0,19);
+}
 const keys={
- time:value=>/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(value)&&Number.isFinite(Date.parse(value)),
+ time:value=>/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(value)&&realInstant(value),
  id:value=>uuid.test(value),
  number:value=>/^[1-9]\d{0,17}$/.test(value)
 };

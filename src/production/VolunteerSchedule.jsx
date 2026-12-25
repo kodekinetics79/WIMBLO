@@ -31,13 +31,22 @@ export function SignupList({shift,rows,write,act,label='Shift signups'}){
 }
 
 // Search and status filtering run on the server, over the whole roster.
-function Roster({client,opportunityId,shift,write,act}){
+export function Roster({client,opportunityId,shift,write,act,revision}){
  const [draft,setDraft]=useState({q:'',status:''}),[applied,setApplied]=useState({q:'',status:''});
- const pages=usePages((cursor,signal)=>createVolunteerApi(client).signups(opportunityId,shift.shiftId,{cursor,...applied},signal),
-  row=>row.signupId);
- useEffect(()=>{pages.reload();return pages.stop;},[client,shift.shiftId,applied]);
+ // The search whose rows are on screen, so a count is never read against a newer one.
+ const answered=useRef(null);
+ const pages=usePages(async(cursor,signal)=>{
+  const page=await createVolunteerApi(client).signups(opportunityId,shift.shiftId,{cursor,...applied},signal);
+  if(!signal.aborted)answered.current=applied;
+  return page;
+ },row=>row.signupId);
+ // Saved hours change `revision`: the rows are read again and the search stays.
+ useEffect(()=>{pages.reload();return pages.stop;},[client,shift.shiftId,applied,revision]);
  const filtering=Boolean(applied.q||applied.status),searchable=useRef(false);
  if(filtering||pages.nextCursor||pages.items.length>8)searchable.current=true;
+ const count=pages.items.length;
+ const summary=answered.current!==applied?'':!filtering?(count?'':'No signups for this shift.'):!count?'No matching signups.':
+  count+' matching '+(count===1?'signup':'signups')+(pages.nextCursor?' shown. Load more for the rest.':'.');
  return <>
   {searchable.current?<form className="ev-split" role="search" aria-label={'Find a volunteer in '+shift.name}
    onSubmit={e=>{e.preventDefault();setApplied({q:draft.q.trim(),status:draft.status});}}>
@@ -49,9 +58,8 @@ function Roster({client,opportunityId,shift,write,act}){
    </select></label>
    <div className="ev-actions"><button type="submit" className="prod-secondary">Search signups</button></div>
   </form>:null}
-  {pages.loaded&&!pages.items.length?<p role="status">{filtering?'No matching signups.':'No signups for this shift.'}</p>:null}
   <SignupList {...{shift,write,act}} rows={pages.items}/>
-  <LoadMore pages={pages} noun="signups" one="signup"/>
+  <LoadMore pages={pages} noun="signups" one="signup" summary={summary}/>
  </>;
 }
 
@@ -91,7 +99,7 @@ export function ShiftList({client,opportunity,pinned,revision,write,act,locale})
   {pages.loaded&&!rows.length?<p className="ev-panel">No shifts scheduled.</p>:rows.map(shift=>
    <ShiftCard key={shift.shiftId} {...{shift,write,act,locale}} open={opportunity.status==='open'}
     expanded={expanded.has(shift.shiftId)} toggle={()=>toggle(shift.shiftId)}>
-    {expanded.has(shift.shiftId)?<Roster key={revision} {...{client,opportunityId,shift,write,act}}/>:null}
+    {expanded.has(shift.shiftId)?<Roster {...{client,opportunityId,shift,write,act,revision}}/>:null}
    </ShiftCard>)}
   <LoadMore pages={pages} noun="shifts" one="shift"/>
  </>;

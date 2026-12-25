@@ -197,3 +197,91 @@ test('a failed page offers retry and explains lost access',()=>{
  assert.match(show({loaded:false,error:{status:403}}).html,/Sign out and sign in again/);
  assert.equal(press({loaded:false,error:{status:503}}),1);
 });
+
+test('a time cursor must name a real instant that PostgreSQL accepts',()=>{
+ const id=randomUUID(),decode=at=>decodeCursor(encodeCursor('s',[at,id]),'s',['time','id']);
+ assert.deepEqual(decode('2028-02-29T23:59:59.123456Z'),['2028-02-29T23:59:59.123456Z',id]);
+ for(const at of ['2026-02-31T00:00:00.000000Z','2026-02-29T00:00:00.000000Z','2026-04-31T00:00:00.000000Z',
+  '0000-01-01T00:00:00.000000Z','2026-01-01T24:00:00.000000Z','2026-13-01T00:00:00.000000Z']){
+  assert.throws(()=>decode(at),invalid,at);
+ }
+});
+
+test('the button stays while a failed first page is retried and after a single page arrives',()=>{
+ const {show}=screen();
+ assert.match(show({loaded:false,error:{status:503}}).html,/<button[^>]*>Retry loading shifts</);
+ assert.match(show({loaded:false,loading:true}).html,/<button[^>]*aria-disabled="true">Loading…</);
+ assert.match(show({}).html,/<button[^>]*aria-disabled="true">All shifts shown</);
+});
+
+function mounted(name,props,reply){
+ const entry=fileURLToPath(new URL('../src/production/VolunteerSchedule.jsx',import.meta.url));
+ const built=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',external:['react']});
+ const state=[],effects=[],calls=[],module={exports:{}};
+ let i=0;
+ const react={...React,
+  useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+  useRef(v){return state[i++]??={current:v};},useEffect(fn,deps){effects.push({fn,deps});}};
+ new Function('require','module','exports',built.outputFiles[0].text)(()=>react,module,module.exports);
+ const client={request:async path=>{calls.push(path);return reply(path);}};
+ const tree=()=>{i=0;effects.length=0;return module.exports[name]({client,...props});};
+ const load=async()=>{tree();effects[0].fn();await new Promise(done=>setImmediate(done));};
+ return {calls,tree,load,effects,html:()=>renderToStaticMarkup(tree())};
+}
+function element(node,predicate){
+ if(!React.isValidElement(node))return;
+ if(predicate(node))return node;
+ for(const child of React.Children.toArray(node.props.children)){const hit=element(child,predicate);if(hit)return hit;}
+}
+const roomShift={shiftId,name:'Morning',capacity:200,startsAt:'2027-01-02T10:00:00.000Z',endsAt:'2027-01-02T12:00:00.000Z',confirmedCount:2,waitlistedCount:0};
+const volunteer=name=>({signupId:randomUUID(),partyId:randomUUID(),shiftId,eligible:true,hoursLocked:false,displayName:name,
+ version:1,status:'confirmed',createdAt:roomShift.startsAt});
+const people=[volunteer('Ada'),volunteer('Ben')];
+const search=async(h,q)=>{
+ element(h.tree(),n=>n.type==='input'&&n.props.type==='search').props.onChange({target:{value:q}});
+ element(h.tree(),n=>n.props.role==='search').props.onSubmit({preventDefault(){}});
+ assert.doesNotMatch(h.html(),/matching signup/,'no count before this search is answered');
+ await h.load();
+};
+const many=Array.from({length:9},(_,i)=>volunteer('Person '+i));
+const rosterReply=path=>{
+ const q=new URL(path,'http://local').searchParams.get('q');
+ const items=q==='Ada'?[people[0]]:q==='nobody'?[]:q==='Person'?many.slice(0,2):many;
+ return {items,nextCursor:q==='Person'?'bmV4dA':null};
+};
+const rosterProps={opportunityId,shift:roomShift,write:true,act(){},revision:0};
+
+test('the permanent status line says how many signups match a search, including none',async()=>{
+ const h=mounted('Roster',rosterProps,rosterReply);
+ await h.load();
+ assert.match(h.html(),/<p role="status"><\/p>/);
+ for(const [q,text] of [['Ada','1 matching signup.'],['nobody','No matching signups.'],
+  ['Person','2 matching signups shown. Load more for the rest.']]){
+  await search(h,q);
+  assert.match(h.html(),new RegExp('<p role="status">'+text.replaceAll('.','\\.')+'</p>'),q);
+  assert.equal(h.html().match(/matching signup/g).length,1,q);
+ }
+});
+
+test('saved hours reload an open roster and keep its search',async()=>{
+ const roster=async revision=>{
+  const list=mounted('ShiftList',{opportunity:{opportunityId,status:'open'},pinned:roomShift,revision,write:true,act(){}},
+   ()=>({items:[roomShift],nextCursor:null}));
+  await list.load();
+  return element(list.tree(),n=>n.type.name==='Roster');
+ };
+ const before=await roster(0),after=await roster(1);
+ assert.equal(after.key,before.key,'a new revision must not remount the roster');
+ assert.equal(after.props.revision,1);
+
+ const props={...rosterProps},h=mounted('Roster',props,rosterReply);
+ await h.load();await search(h,'Ada');
+ h.tree();const deps=h.effects[0].deps;
+ props.revision=1;h.tree();
+ assert.notDeepEqual(h.effects[0].deps,deps,'the load effect must run again');
+ const calls=h.calls.length;
+ await h.load();
+ assert.equal(h.calls.length,calls+1);
+ assert.match(h.calls.at(-1),/q=Ada/);
+ assert.match(h.html(),/value="Ada"/);
+});

@@ -113,6 +113,7 @@ async function race(page,people,{path,shiftId,signups}){
   await send(page,page,'Refresh opportunity',path);
   const detail=await fullOf(page,path);
   assert.equal(detail.signups.length,2);
+  await showSignups(page);
   for(const [i,saved] of results.entries()){
    const signup=detail.signups.find(item=>item.signupId===saved.signupId);
    assert.equal(signup.partyId,people[i].partyId);

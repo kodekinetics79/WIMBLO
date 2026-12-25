@@ -19,15 +19,15 @@ const explainLoad=noun=>status=>status===401||status===403?
 
 // The button stays in the page after the last page, so keyboard focus is never
 // dropped, and the status line is always present so that changes are announced.
-export function LoadMore({pages,noun,one,explain=explainLoad(noun)}){
+export function LoadMore({pages,noun,one,explain=explainLoad(noun),summary=''}){
  const {nextCursor,loading,error,loaded,added,more}=pages;
  const used=useRef(false);
- if(added!==null)used.current=true;
  if(!loaded&&!loading)used.current=false;
+ if(added!==null||error)used.current=true;
  const shown=Boolean(error||(loaded&&nextCursor)||used.current);
  const idle=!loading&&(error||nextCursor);
  const status=!loaded&&!error?'Loading '+noun+'…':loading?'Loading more '+noun+'…':
-  added!==null&&!error?added+' more '+(added===1?one:noun)+' added.':'';
+  error?'':added!==null?added+' more '+(added===1?one:noun)+' added.':summary;
  return <div className="ev-info">
   <p role="status">{status}</p>
   {error?<p role="alert" className="prod-inline-error">{explain(error.status)}</p>:null}

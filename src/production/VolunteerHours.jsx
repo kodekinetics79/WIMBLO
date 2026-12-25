@@ -157,7 +157,7 @@ export function VolunteerHours({client,access,detail,locale,identityId,onChanged
     const {items}=await createHourApi(client).list(detail,{signupId:saved.result.signupId},signal);
     if(signal.aborted)return;
     const notice=verifyHourSave({records:items.map(item=>item.record).filter(Boolean)},saved.command,saved.result);
-    setView({saved,notice,pinned:items[0]});
+    setView({notice,pinned:items[0]});
    }
    await pages.reload();
   }catch(err){

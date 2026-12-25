@@ -70,7 +70,8 @@ export function VolunteerSession({client,locale,access,identityId}){
     notice=verifyVolunteerSave(proof,saved.command,saved.result);
     pinned=proof.shifts[0]??null;
    }
-   if(!signal.aborted)setView({detail:{opportunity},key,notice,pinned,saved});
+   // A verified save is reported once: only an error view keeps it, to check again.
+   if(!signal.aborted)setView({detail:{opportunity},key,notice,pinned});
   }catch(err){
    if(signal.aborted)return;
    const reason=[401,403].includes(err?.status)?'Sign out and sign in again, then check your access to Volunteer.':
