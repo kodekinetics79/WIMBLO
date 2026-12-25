@@ -44,7 +44,7 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
  const stamp=`${process.pid}_${randomBytes(8).toString('hex')}`;
  const database=`wimblo_browser_${stamp}`,tenantRole=`wimblo_browser_t_${stamp}`,controlRole=`wimblo_browser_c_${stamp}`;
  const rolePassword=randomBytes(24).toString('hex'),mfaKey=randomBytes(32).toString('hex');
- const admin=createPostgresPool({connectionString:base.toString(),acquireAttempts:1,connectionTimeoutMs:3000,max:1});
+ const admin=createPostgresPool({connectionString:base.toString(),statementTimeoutMs:120000,acquireAttempts:1,connectionTimeoutMs:3000,max:1});
  const pools=[],createdRoles=[],documentCleanups=[];
  let directory,server,databaseCreated=false,cleanupPromise;
  const cleanup=()=>cleanupPromise??=(async()=>{
