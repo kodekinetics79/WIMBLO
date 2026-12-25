@@ -657,6 +657,31 @@ test('recording a pledge sends integer cents and only the fields that were fille
   assert.deepEqual(client.calls[0].body,{partyId:donor.partyId,name:'Capital pledge',amountCents:120000,startDate:'2026-01-01',installments:12,frequency:'monthly'});
 });
 
+test('historical pledge import is admin-only and posts exact original terms with immutable source provenance',async()=>{
+  const created={...pledge,name:'Archived capital pledge',startDate:'2025-01-31',installments:4,frequency:'quarterly',campaignId:campaign.campaignId,
+    designationId:ID(21),externalRef:'LEGACY-1',importSourceSha256:'b'.repeat(64)};
+  const client=stubClient({'POST /fundraising/pledge-imports':{pledge:created}});
+  const h=hookHarness('src/production/FundraisingPledges.jsx');
+  const props={...giftsProps(client),access:fundraisingAccess(packs.enabled,'owner'),seed:seedAll};
+  let tree=h.render(props);
+  assert.ok(buttonLabelled(tree,'Import historical pledge'));
+  await buttonLabelled(tree,'Import historical pledge').props.onClick();tree=h.render(props);
+  const dialog=find(tree,node=>node.type?.name==='FundraisingDialog');
+  assert.equal(dialog.props.title,'Import historical pledge');
+  const form=find(dialog,node=>node.type==='form'&&node.props['aria-label']==='Historical pledge import');
+  assert.ok(form);
+  const change=(name,value)=>find(form,node=>node.props?.name===name).props.onChange({target:{name,value}});
+  change('partyId',donor.partyId);change('name','Archived capital pledge');change('amount','120000');change('startDate','2025-01-31');
+  change('installments','4');change('frequency','quarterly');change('designationId',ID(21));change('campaignId',campaign.campaignId);
+  change('externalRef','LEGACY-1');change('importSourceSha256','B'.repeat(64));
+  tree=h.render(props);
+  await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Historical pledge import').props.onSubmit({preventDefault(){}});
+  assert.deepEqual(client.calls[0],{path:'/fundraising/pledge-imports',method:'POST',body:{partyId:donor.partyId,name:'Archived capital pledge',amountCents:120000,startDate:'2025-01-31',
+    installments:4,frequency:'quarterly',status:'active',designationId:ID(21),campaignId:campaign.campaignId,externalRef:'LEGACY-1',importSourceSha256:'b'.repeat(64)},headers:undefined,signal:undefined});
+  const staff=hookHarness('src/production/FundraisingPledges.jsx').render({...giftsProps(stubClient({}))});
+  assert.equal(buttonLabelled(staff,'Import historical pledge'),null);
+});
+
 test('editing a pledge sends the saved version and only what changed',async()=>{
   const client=stubClient({[`PATCH /fundraising/pledges/${pledge.pledgeId}`]:{pledge}}),h=hookHarness('src/production/FundraisingPledges.jsx'),props={...giftsProps(client),seed:seedAll};
   let tree=h.render(props);find(tree,node=>node.props?.['aria-label']==='Edit pledge Capital pledge').props.onClick();tree=h.render(props);

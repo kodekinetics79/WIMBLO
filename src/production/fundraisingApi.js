@@ -94,6 +94,7 @@ export function createFundraisingApi(client){
     listPledges:async(values,options)=>(await get('/pledges',values,options)).pledges||[],
     getPledge:async(id,values,options)=>(await get(`/pledges/${id}`,values,options)).pledge,
     createPledge:async(body,options)=>(await send('POST','/pledges',body,options)).pledge,
+    createHistoricalPledge:async(body,options)=>(await send('POST','/pledge-imports',body,options)).pledge,
     updatePledge:async(id,body,options)=>(await send('PATCH',`/pledges/${id}`,body,options)).pledge,
 
     donorSummary:async(partyId,values,options)=>(await get(`/parties/${partyId}/summary`,values,options)).summary,

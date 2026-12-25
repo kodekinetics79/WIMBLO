@@ -56,6 +56,11 @@ const pledgeSchema=z.object({
   installments:z.number().int().min(1).max(120),frequency:z.enum(PLEDGE_FREQUENCIES),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),
   status:z.enum(PLEDGE_STATUSES).optional(),notes:note(4000)
 }).strict();
+const historicalPledgeSchema=z.object({
+  partyId:uuid,name:z.string().trim().min(1).max(250),amountCents:cents,currency:z.string().trim().length(3).optional(),startDate:date,
+  installments:z.number().int().min(1).max(120),frequency:z.enum(PLEDGE_FREQUENCIES),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),
+  status:z.literal('active').optional(),notes:note(4000),externalRef:z.string().trim().min(1).max(200),importSourceSha256:z.string().regex(/^[a-fA-F0-9]{64}$/)
+}).strict();
 const pledgeUpdateSchema=z.object({
   expectedVersion:version,name:z.string().trim().min(1).max(250).optional(),amountCents:cents.optional(),startDate:date.optional(),installments:z.number().int().min(1).max(120).optional(),
   frequency:z.enum(PLEDGE_FREQUENCIES).optional(),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),status:z.enum(PLEDGE_STATUSES).optional(),notes:note(4000)
@@ -136,6 +141,10 @@ export function installFundraisingRoutes(app,{fundraisingService,requireTenantSe
   router.post('/gifts/:id/fiscal-assignment',...admin,async(req,res)=>res.json(await service.assignGiftFiscalYear({...parse(fiscalAssignmentSchema,req.body),giftId:parse(uuid,req.params.id,'Gift ID'),...context(req)})));
 
   router.get('/pledges',...read,async(req,res)=>res.json({pledges:await service.listPledges({...definedOnly(parse(pledgesQuery,req.query,'Query')),...context(req)})}));
+  router.post('/pledge-imports',...admin,async(req,res)=>{
+   const result=await service.createHistoricalPledge({...parse(historicalPledgeSchema,req.body),...context(req)});
+   res.status(result.replayed?200:201).json({pledge:result});
+  });
   router.post('/pledges',...write,async(req,res)=>res.status(201).json({pledge:await service.createPledge({...parse(pledgeSchema,req.body),...context(req)})}));
   router.get('/pledges/:id',...read,async(req,res)=>res.json({pledge:await service.getPledge({...definedOnly(parse(asOfQuery,req.query,'Query')),pledgeId:parse(uuid,req.params.id,'Pledge ID'),...context(req)})}));
   router.patch('/pledges/:id',...write,async(req,res)=>res.json({pledge:await service.updatePledge({...parse(pledgeUpdateSchema,req.body),pledgeId:parse(uuid,req.params.id,'Pledge ID'),...context(req)})}));

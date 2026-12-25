@@ -30,7 +30,7 @@ test('forward split migration 74 leaves the original import guard checksum and s
  const old=MIGRATIONS.slice(0,73).map(({version,name,checksum})=>({version,name,checksum}));
  assert.equal(old[46].checksum,'d4cf93162ab6a00c5101bd11aca2e2a010d10396097e31f12f08af5a069d727d');
  assert.equal(old.at(-1).checksum,'e85615fa8384f0a21dcb39c6f3047430b2a52f4daccfd494e4f642ccd491f138');
- const {pending}=planMigrations(old);
+ const {pending}=planMigrations(old,MIGRATIONS.slice(0,74));
  assert.deepEqual(pending.map(x=>[x.version,x.name]),[[74,'fundraising-gift-import-split-allocations']]);
  const sql=pending[0].statements.join('\n');
  for(const fragment of ['CREATE OR REPLACE FUNCTION public.wimblo_gift_import_guard','SECURITY INVOKER SET search_path=pg_catalog',

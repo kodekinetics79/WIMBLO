@@ -124,5 +124,52 @@ export const fundraisingImportMigrations=migration=>[
   `DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
     EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=74 AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
    END $ddl$`
+ ]),
+ migration(75,'fundraising-historical-pledge-imports',[
+  `DO $ddl$ BEGIN
+    IF public.wimblo_crm_merge_inventory_ok() IS DISTINCT FROM true THEN
+     RAISE EXCEPTION 'Resolve schema drift before installing historical pledge imports' USING ERRCODE='23514';
+    END IF;
+   END $ddl$`,
+  `ALTER TABLE public.fundraising_pledges
+    ADD COLUMN import_source_sha256 text,
+    ADD COLUMN import_external_ref text,
+    ADD COLUMN import_idempotency_key text,
+    ADD COLUMN pledge_request_sha256 text,
+    ADD CONSTRAINT fundraising_pledge_import_shape CHECK(
+      (import_source_sha256 IS NULL AND import_external_ref IS NULL AND import_idempotency_key IS NULL AND pledge_request_sha256 IS NULL)
+      OR (import_source_sha256 ~ '^[a-f0-9]{64}$' AND pledge_request_sha256 ~ '^[a-f0-9]{64}$'
+        AND char_length(import_external_ref) BETWEEN 1 AND 200 AND char_length(import_idempotency_key) BETWEEN 1 AND 200
+        AND import_idempotency_key='pledge-import:'||import_external_ref))`,
+  `CREATE UNIQUE INDEX fundraising_pledge_import_source_uidx ON public.fundraising_pledges(tenant_id,import_source_sha256)
+    WHERE import_source_sha256 IS NOT NULL`,
+  `CREATE UNIQUE INDEX fundraising_pledge_import_reference_uidx ON public.fundraising_pledges(tenant_id,import_external_ref)
+    WHERE import_external_ref IS NOT NULL`,
+  `CREATE UNIQUE INDEX fundraising_pledge_import_key_uidx ON public.fundraising_pledges(tenant_id,import_idempotency_key)
+    WHERE import_idempotency_key IS NOT NULL`,
+  `CREATE FUNCTION public.wimblo_historical_pledge_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+   DECLARE
+    restoring boolean:=current_user=pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid=TG_RELID));
+   BEGIN
+    IF TG_OP='INSERT' AND NEW.import_source_sha256 IS NOT NULL THEN
+     IF NOT restoring AND (
+       NEW.tenant_id IS DISTINCT FROM public.wimblo_current_tenant() OR
+       coalesce(public.wimblo_crm_customization_role(NEW.created_by_identity_id),'') NOT IN ('owner','admin') OR
+       NOT EXISTS(SELECT 1 FROM wimblo_platform.tenant_modules WHERE tenant_id=NEW.tenant_id AND module_key='fundraising' AND state='enabled' FOR SHARE)
+     ) THEN RAISE EXCEPTION 'Historical pledge import requires an active administrator' USING ERRCODE='42501'; END IF;
+     IF NEW.status<>'active' OR NOT EXISTS(SELECT 1 FROM public.parties p WHERE p.tenant_id=NEW.tenant_id AND p.party_id=NEW.party_id AND p.status='active')
+       OR (NEW.designation_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.fundraising_designations d WHERE d.tenant_id=NEW.tenant_id AND d.designation_id=NEW.designation_id AND d.status='active'))
+       OR (NEW.campaign_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.fundraising_campaigns c WHERE c.tenant_id=NEW.tenant_id AND c.campaign_id=NEW.campaign_id))
+     THEN RAISE EXCEPTION 'Historical pledge references are unavailable' USING ERRCODE='23514'; END IF;
+    ELSIF TG_OP='UPDATE' AND (OLD.import_source_sha256 IS DISTINCT FROM NEW.import_source_sha256 OR OLD.import_external_ref IS DISTINCT FROM NEW.import_external_ref
+      OR OLD.import_idempotency_key IS DISTINCT FROM NEW.import_idempotency_key OR OLD.pledge_request_sha256 IS DISTINCT FROM NEW.pledge_request_sha256) THEN
+     RAISE EXCEPTION 'Historical pledge provenance is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+   END $fn$`,
+  `CREATE TRIGGER historical_pledge_validate BEFORE INSERT OR UPDATE ON public.fundraising_pledges FOR EACH ROW EXECUTE FUNCTION public.wimblo_historical_pledge_guard()`,
+  `DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
+    EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=75 AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
+   END $ddl$`
  ])
 ];

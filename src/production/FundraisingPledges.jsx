@@ -1,5 +1,6 @@
 import React,{useMemo,useState} from 'react';
 import FundraisingActionDialog from './FundraisingActionDialog.jsx';
+import FundraisingDialog from './FundraisingDialog.jsx';
 import {selectField} from './FundraisingFields.jsx';
 import {emptyState,inlineError,resourceGate,statusBadge,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
@@ -29,10 +30,29 @@ export const pledgeFields=(reference,pledge=null)=>[
 export default function FundraisingPledges({client,access,currency,reference,donors,locale,seed=null,onReload}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const [status,setStatus]=useState(''),[dialog,setDialog]=useState(null),[more,setMore]=useState({busy:false,error:null});
+  const [historical,setHistorical]=useState(null),[historicalError,setHistoricalError]=useState(''),[historicalBusy,setHistoricalBusy]=useState(false);
   const resource=useResource(signal=>api.listPledges({status,limit:PAGE},{signal}),[client,status],seed?.pledges);
   const names=useDonorNames(donors,(resource.data||[]).map(item=>item.partyId)),money=cents=>formatMoney(cents,currency,locale);
   const gate=resourceGate(resource,{loading:'Opening pledges…'}),pledges=resource.data||[];
   const close=()=>setDialog(null),saved=()=>{setDialog(null);resource.reload();};
+  async function importHistorical(event){
+    event.preventDefault();
+    if(historicalBusy)return;
+    const externalRef=historical?.externalRef?.trim(),notes=historical?.notes?.trim()||'';
+    if(!historical?.donor||!historical?.name?.trim()||!historical?.amount||!historical?.startDate||!historical?.importSourceSha256?.trim()||!externalRef){
+      setHistoricalError('Choose a donor and enter the original pledge terms, source reference and SHA-256 digest.');return;
+    }
+    setHistoricalBusy(true);setHistoricalError('');
+    try{
+      const result=await api.createHistoricalPledge({partyId:historical.donor.partyId,name:historical.name.trim(),amountCents:Number(historical.amount),startDate:historical.startDate,
+        installments:Number(historical.installments),frequency:historical.frequency,status:'active',...(historical.designationId?{designationId:historical.designationId}:{}),
+        ...(historical.campaignId?{campaignId:historical.campaignId}:{}),...(notes?{notes}:{}),externalRef,importSourceSha256:historical.importSourceSha256.trim().toLowerCase()});
+      setHistorical(null);resource.reload();onReload?.(result);
+    }catch(error){setHistoricalError(describeFundraisingError(error).message);}
+    finally{setHistoricalBusy(false);}
+  }
+  function openingHistorical(){setHistorical({donor:null,name:'',amount:'',startDate:'',installments:'12',frequency:'monthly',designationId:'',campaignId:'',notes:'',externalRef:'',importSourceSha256:''});setHistoricalError('');}
+  function historicalChange(event){const {name,value}=event.target;setHistorical(old=>({...old,[name]:value}));}
   async function loadMore(){
     setMore({busy:true,error:null});
     try{const page=await api.listPledges({status,limit:PAGE,offset:pledges.length});resource.setData([...pledges,...page]);setMore({busy:false,error:null});}
@@ -57,7 +77,11 @@ export default function FundraisingPledges({client,access,currency,reference,don
       saved();
     }}/>:null;
   return <section className="fr-pledges" aria-labelledby="fr-pledges-title">
-    <header className="fr-panel-head"><h2 id="fr-pledges-title">Pledges</h2>{access.canWrite?<button type="button" onClick={()=>setDialog({name:'create'})}>Record pledge</button>:null}</header>
+    <header className="fr-panel-head">
+    <h2 id="fr-pledges-title">Pledges</h2>
+    <div className="fr-actions">{access.canAdmin?<button type="button" className="prod-secondary" onClick={openingHistorical}>Import historical pledge</button>:null}{access.canWrite?<button type="button"
+    onClick={()=>setDialog({name:'create'})}>Record pledge</button>:null}</div>
+    </header>
     <form className="fr-filters" aria-label="Pledge filters" onSubmit={event=>event.preventDefault()}>
       {selectField({prefix:'fr-pledges',name:'status',label:'Status',value:status,onChange:event=>setStatus(event.target.value),placeholder:'Any status',options:PLEDGE_STATUSES})}
     </form>
@@ -87,5 +111,49 @@ export default function FundraisingPledges({client,access,currency,reference,don
     {inlineError(more.error)}
     {pledges.length&&pledges.length%PAGE===0?<button type="button" className="prod-secondary" disabled={more.busy} onClick={loadMore}>{more.busy?'Loading…':'Load more pledges'}</button>:null}
     {dialog?.name==='create'?create:null}{dialog?.name==='edit'?edit:null}
+    {historical?<FundraisingDialog title="Import historical pledge" description="Record the original commitment separately from cash receipts. Its source identity and terms cannot be rewritten." idPrefix="fr-pledge-import"
+    onClose={()=>!historicalBusy&&setHistorical(null)}>
+      <form className="fr-form" aria-label="Historical pledge import" onSubmit={importHistorical}>
+       <label>Donor search<input type="search" aria-label="Donor search" value={historical.donor?.displayName||''} maxLength={200} disabled={historicalBusy}
+       onChange={event=>setHistorical(old=>({...old,donor:event.target.value.trim()?{displayName:event.target.value,partyId:old.donor?.partyId}:null}))} placeholder="Enter the donor name or known record ID" />
+       </label>
+       <label>Donor record ID<input name="partyId" aria-label="Donor record ID" value={historical.donor?.partyId||''} maxLength={36} disabled={historicalBusy}
+       onChange={event=>setHistorical(old=>({...old,donor:{displayName:old.donor?.displayName||'',partyId:event.target.value.trim()}}))} placeholder="Lowercase UUID" required />
+       </label>
+       <label>Original pledge name<input name="name" aria-label="Original pledge name" value={historical.name} maxLength={250} disabled={historicalBusy} onChange={historicalChange} required /></label>
+       <label>Original pledged amount
+       <input name="amount" aria-label="Original pledged amount" type="number" min="1" max="1000000000000" step="1" value={historical.amount}
+       disabled={historicalBusy} onChange={historicalChange} required /><small>Whole cents</small>
+       </label>
+       <label>First installment due<input name="startDate" aria-label="First installment due" type="date" value={historical.startDate} disabled={historicalBusy} onChange={historicalChange} required /></label>
+       <label>Installments<input name="installments" aria-label="Installments" type="number" min="1" max="120" value={historical.installments} disabled={historicalBusy} onChange={historicalChange} required /></label>
+       <label>Frequency<select name="frequency" aria-label="Frequency" value={historical.frequency} disabled={historicalBusy} onChange={historicalChange}>
+       <option value="monthly">Monthly</option>
+       <option value="quarterly">Quarterly</option>
+       <option value="annual">Annual</option>
+       </select>
+       </label>
+       <label>Designation<select name="designationId" aria-label="Designation" value={historical.designationId} disabled={historicalBusy} onChange={historicalChange}>
+       <option value="">None</option>{(reference?.designations||[]).filter(item=>item.status==='active').map(item=>
+       <option key={item.designationId} value={item.designationId}>{item.name}</option>)}</select>
+       </label>
+       <label>Campaign<select name="campaignId" aria-label="Campaign" value={historical.campaignId} disabled={historicalBusy} onChange={historicalChange}>
+       <option value="">None</option>{(reference?.campaigns||[]).map(item=>
+       <option key={item.campaignId} value={item.campaignId}>{item.name}</option>)}</select>
+       </label>
+       <label>Original source reference
+       <input name="externalRef" aria-label="Original source reference" value={historical.externalRef} maxLength={200} disabled={historicalBusy}
+       onChange={historicalChange} placeholder="Stable reference from the source system" required />
+       <small>Lowercase or mixed-case stable identifier; this is retained for exact replay.</small>
+       </label>
+       <label>Source SHA-256
+       <input name="importSourceSha256" aria-label="Source SHA-256" value={historical.importSourceSha256} maxLength={64}
+       pattern="[a-fA-F0-9]{64}" disabled={historicalBusy} onChange={historicalChange} placeholder="64 hexadecimal characters" required />
+       </label>
+       <label>Notes<textarea name="notes" aria-label="Notes" value={historical.notes} maxLength={4000} disabled={historicalBusy} onChange={historicalChange} /></label>
+       {historicalError?<p role="alert" className="prod-inline-error">{historicalError}</p>:null}
+       <button type="submit" disabled={historicalBusy}>{historicalBusy?'Importing…':'Import commitment'}</button>
+      </form>
+    </FundraisingDialog>:null}
   </section>;
 }
