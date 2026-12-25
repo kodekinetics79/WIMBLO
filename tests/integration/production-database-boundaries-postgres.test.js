@@ -731,7 +731,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       assert.equal((await session.query("SELECT to_regclass('public.intelligence_policy_events') AS policy")).rows[0].policy,null);
       await session.query('DROP TABLE unexpected_intelligence_link');
       assert.deepEqual((await applyMigrations(session,{list:MIGRATIONS.slice(0,73)})).applied.map(entry=>entry.version),[73]);
-      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74]);
+      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75]);
       assert.equal((await session.query('SELECT count(*)::int AS n FROM intelligence_policy_events')).rows[0].n,0);
       assert.deepEqual(await existingPayment(),v69);
       const oldCase=await session.query('SELECT version,action,status,due_at,escalated FROM service_cases WHERE tenant_id=$1 AND case_id=$2',[activeTenant,legacyCase.caseId]);
