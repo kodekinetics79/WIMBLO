@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {createHash} from 'node:crypto';
 import {createProductionApp} from '../server/production/app.js';
 
 const ORIGIN='https://crm.example.test',SECRET='hunter2-never-logged',EMAIL='victim@example.test';
@@ -129,4 +130,68 @@ test('typed CRM import preflight allows the entity header only for the trusted a
  assert.equal(response.headers.get('access-control-allow-origin'),ORIGIN);
  assert.ok(response.headers.get('access-control-allow-headers').toLowerCase().split(',').includes('x-entity-type'));
  assert.equal((await f.request('/api/crm/imports/preview',{method:'OPTIONS',headers:{...headers,Origin:'https://untrusted.example.test'}})).status,403);
+});
+
+test('a rate-limit refusal is logged once per window with a keyed account pseudonym and never the email',async t=>{
+ const f=await start(t);
+ for(let index=0;index<13;index++)await login(f,{email:index%2?` ${EMAIL.toUpperCase()} `:EMAIL,ip:`198.51.100.${index+1}`});
+ const refusals=f.lines.map(asJson).filter(line=>line.event==='rate_limited');
+ assert.equal(refusals.length,1);
+ assert.equal(refusals[0].status,429);
+ assert.equal(refusals[0].code,'RATE_LIMITED');
+ assert.equal(refusals[0].route,'/api/auth/login');
+ assert.match(refusals[0].account,/^[A-Za-z0-9_-]{43}$/);
+ assert.notEqual(refusals[0].account,createHash('sha256').update(EMAIL).digest('base64url'),'the pseudonym must be keyed');
+ assert.equal(JSON.stringify(f.lines).toLowerCase().includes(EMAIL),false);
+});
+
+const accountServices=()=>services({
+ identityService:{authenticatePassword:async()=>{throw new Error('unused');}},
+ mfaService:{stepUp:async()=>{throw Object.assign(new Error('refused'),{status:400});}},
+ sessionService:{cookieName:'wimblo_session',authenticate:async token=>token?.startsWith('as-')?session(token.slice(3)):null,verifyCsrf:(s,token)=>token==='csrf',isRecent:()=>true,revokeOthers:async()=>({revoked:0})}
+});
+const accountPost=(f,path,{identity,ip,body})=>f.request('/api/auth/account/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Forwarded-For':ip,Origin:cidrConfig().appOrigin,...(identity?{Cookie:`wimblo_session=as-${identity}`,'X-CSRF-Token':'csrf'}:{})},body:JSON.stringify(body)});
+const proofs={password:{currentPassword:'Synthetic-current-password',newPassword:'Synthetic-replacement-password',code:'123456'},'recovery-codes':{currentPassword:'Synthetic-current-password',code:'123456'}};
+
+for(const [path,body] of Object.entries(proofs)){
+ test(`account ${path} is limited per source address before any identity is known`,async t=>{
+  const f=await start(t,{svc:accountServices()}),statuses=[];
+  for(let index=0;index<11;index++)statuses.push((await accountPost(f,path,{ip:'198.51.100.7',body})).status);
+  assert.deepEqual(statuses,[...Array(10).fill(401),429]);
+ });
+ test(`account ${path} is limited per identity regardless of source address`,async t=>{
+  const f=await start(t,{svc:accountServices()}),statuses=[];
+  for(let index=0;index<11;index++)statuses.push((await accountPost(f,path,{identity:'one',ip:`198.51.100.${index+1}`,body})).status);
+  assert.deepEqual(statuses,[...Array(10).fill(400),429]);
+  assert.equal((await accountPost(f,path,{identity:'two',ip:'198.51.100.200',body})).status,400);
+ });
+}
+
+test('signing out other sessions is limited per identity, far above ordinary use',async t=>{
+ const f=await start(t,{svc:accountServices()}),statuses=[];
+ for(let index=0;index<31;index++)statuses.push((await accountPost(f,'sessions/revoke-others',{identity:'one',ip:`198.51.100.${index+1}`,body:{}})).status);
+ assert.deepEqual(statuses,[...Array(30).fill(200),429]);
+ assert.equal((await accountPost(f,'sessions/revoke-others',{identity:'two',ip:'198.51.100.200',body:{}})).status,200);
+});
+
+test('refused step-ups are logged each time and an identity lockout once per window, by pseudonym only',async t=>{
+ let time=Date.parse('2026-12-25T10:00:00Z'),locked=false;
+ const email='owner-one@example.test',until=()=>time+15*60*1000;
+ const svc=accountServices();
+ svc.sessionService.authenticate=async token=>token?.startsWith('as-')?{...session(token.slice(3)),identity:{normalizedEmail:email}}:null;
+ svc.mfaService.stepUp=async()=>{throw Object.assign(new Error('refused'),locked?{status:429,lockout:'step_up',lockedUntil:until()}:{status:400,stepUpFailed:true});};
+ svc.mfaService.verifyChallenge=async()=>{throw Object.assign(new Error('locked'),{status:429,lockout:'sign_in',lockedUntil:until(),account:email});};
+ const f=await start(t,{svc,clock:()=>time});
+ const send=path=>accountPost(f,path,{identity:'one',ip:'198.51.100.7',body:proofs['recovery-codes']});
+ await send('recovery-codes');await send('recovery-codes');
+ locked=true;await send('recovery-codes');await send('recovery-codes');
+ await f.request('/api/auth/mfa/verify',{method:'POST',headers:{'Content-Type':'application/json',Origin:cidrConfig().appOrigin},body:'{"challengeToken":"x","code":"000000"}'});
+ const of=name=>f.lines.map(asJson).filter(line=>line.event===name);
+ assert.equal(of('step_up_failed').length,2);
+ assert.deepEqual(of('identity_locked').map(line=>line.scope),['step_up','sign_in']);
+ const accounts=[...of('step_up_failed'),...of('identity_locked')].map(line=>line.account);
+ assert.ok(accounts[0]);assert.equal(new Set(accounts).size,1);
+ assert.equal(JSON.stringify(f.lines).includes(email),false);assert.equal(JSON.stringify(f.lines).includes('198.51.100.7'),false);
+ time+=15*60*1000;await send('recovery-codes');
+ assert.equal(of('identity_locked').length,3);
 });

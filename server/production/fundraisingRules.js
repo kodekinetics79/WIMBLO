@@ -25,6 +25,8 @@ const CURRENCY=/^[A-Z]{3}$/;
 const DECIMAL_MONEY=/^\d+(\.\d{1,2})?$/;
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const conflict=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
+// A business refusal whose message is written for the user; app.js shows it. Never pass driver text or another record's data.
+export const refuse=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message,{refusal:message});
 const oneOf=(value,allowed,label)=>{if(!allowed.includes(value))fail(`${label} is invalid.`);return value;};
 const has=(object,key)=>Object.prototype.hasOwnProperty.call(object,key)&&object[key]!==undefined;
 const pad=value=>String(value).padStart(2,'0');
@@ -140,7 +142,7 @@ export function giftRequestHash(normalized){
 }
 
 export function assertGiftTransition(from,to){
-  if(!(GIFT_TRANSITIONS[from]??[]).includes(to))conflict(`A ${from} gift cannot become ${to}.`);
+  if(!(GIFT_TRANSITIONS[from]??[]).includes(to))refuse(`A ${from} gift cannot become ${to}.`);
 }
 export function requireReason(value){
   if(typeof value!=='string')fail('A reason between 1 and 2000 characters is required.');
@@ -155,9 +157,9 @@ export function assertRefundDate(refundDate,giftDate,today){
   return refundDate;
 }
 export function assertAcknowledgeable(gift,acknowledgedOn,today){
-  if(gift.status!=='posted')conflict('Only posted gifts can be acknowledged.');
-  if(gift.giftType==='fee_payment')conflict('Fee payments are not acknowledged.');
-  if(gift.acknowledgedOn)conflict('This gift has already been acknowledged.');
+  if(gift.status!=='posted')refuse('Only posted gifts can be acknowledged.');
+  if(gift.giftType==='fee_payment')refuse('Fee payments are not acknowledged.');
+  if(gift.acknowledgedOn)refuse('This gift has already been acknowledged.');
   assertIsoDate(acknowledgedOn,'Acknowledgement date');
   if(acknowledgedOn<gift.giftDate)fail('Acknowledgement date cannot be before the gift date.');
   if(acknowledgedOn>today)fail('Acknowledgement date cannot be in the future.');
@@ -183,11 +185,11 @@ export function planCorrection(current,patch,options={}){
   const changedFields=CORRECTABLE_GIFT_FIELDS.filter(key=>!same(before[key],afterSnapshot[key]));
   if(!changedFields.length)fail('The correction does not change the gift.');
   const financialFields=changedFields.filter(key=>FINANCIAL_GIFT_FIELDS.includes(key));
-  let reason=null;
-  if(has(patch,'reason')&&patch.reason!==null)reason=requireReason(patch.reason);
-  else if(financialFields.length)fail('Financial gift corrections require a reason of 1 to 2000 characters.');
+  // Every correction is recorded as an adjustment, whose reason column is NOT NULL.
+  if((patch.reason??null)===null)fail('Every gift correction requires a reason of 1 to 2000 characters.');
+  const reason=requireReason(patch.reason);
   if(current.acknowledgedOn){
-    if(changedFields.includes('partyId')||changedFields.includes('giftType'))conflict('After acknowledgement the donor and gift type cannot change.');
+    if(changedFields.includes('partyId')||changedFields.includes('giftType'))refuse('After acknowledgement the donor and gift type cannot change.');
     if(after.giftDate>current.acknowledgedOn)fail('Gift date cannot be after the acknowledgement date.');
   }
   return {after:{...after},before,afterSnapshot,changedFields,financialFields,reason};

@@ -8,6 +8,9 @@ const fail=(code,message)=>persistenceFail(code,message);
 const allowed=role=>role==='owner'||role==='admin';
 const uuid=z.string().uuid();
 const timestamp=z.string().datetime().refine(value=>!value.startsWith('0000-')&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value.slice(0,10));
+// Failures that belong to one report: data errors and program limits. Never connection loss. A statement timeout
+// (57014) is not one: lock waits, a slow database and admin cancels raise it too, so it only rests the schedule.
+const REPORT_FAULT=/^(22|54)/,MAX_REPORT_FAILURES=5,TRACKED_FAILURES=1000,TIMEOUT_REST_MS=15*60_000;
 const recurrence=z.object({frequency:z.enum(['daily','weekly','monthly']),count:z.number().int().min(2).max(12)}).strict();
 export const scheduleRequest=z.object({reportId:uuid,reportVersion:z.number().int().positive(),dueAt:timestamp,recurrence:recurrence.optional()}).strict();
 
@@ -33,7 +36,7 @@ const summary=row=>({scheduleId:row.schedule_id,reportId:row.report_id,reportVer
  completedAt:iso(row.completed_at),version:Number(row.version),
  ...(row.series_id?{seriesId:row.series_id,seriesIndex:Number(row.series_index),seriesCount:Number(row.series_count),frequency:row.frequency}:{})});
 
-export function createCrmReportScheduleService({tenantPool,moduleService,clock=()=>new Date()}={}){
+export function createCrmReportScheduleService({tenantPool,moduleService,clock=()=>new Date(),log=entry=>process.stderr.write(JSON.stringify(entry)+'\n')}={}){
  if(!tenantPool?.withTransaction||!moduleService?.authorize)throw new TypeError('Schedule transactions and module authorization are required.');
  const now=()=>new Date(clock()).toISOString();
 
@@ -202,12 +205,32 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
    tenantPool:{withTenantSession:(_,fn)=>fn(session)},
    moduleService:{authorize:input=>input.code==='sales'&&scope==='party'?{allowed:false}:moduleService.authorize(input,session)}
   });
-  const result=await reports.executeReport({tenantId,actorRole,definition});
-  const json=JSON.stringify(result);
-  const {rows:[size]}=await session.query('/*schedule:size*/ SELECT octet_length($1::jsonb::text)<=10485760 AS fits',[json]);
-  if(!size?.fits)fail(C.INVALID,'Prepared report is too large.');
-  return {json,scope};
+  try{
+   const result=await reports.executeReport({tenantId,actorRole,definition});
+   const json=JSON.stringify(result);
+   const {rows:[size]}=await session.query('/*schedule:size*/ SELECT octet_length($1::jsonb::text)<=10485760 AS fits',[json]);
+   if(!size?.fits)fail(C.INVALID,'Prepared report is too large.');
+   return {json,scope};
+  }catch(error){
+   if(REPORT_FAULT.test(error.detail?.pgCode??''))error.reportFault=true;
+   throw error;
+  }
  }
+ // runDue progress: each call tries a schedule at most once, never-failed rows first (by due time), then failed rows
+ // oldest failure first, so one broken report cannot block the tenant, even at limit 1. A report fault (REPORT_FAULT,
+ // raised while preparing) rolls back, the call continues and then rethrows it; the fifth one marks the schedule
+ // 'failed'. After a statement timeout the call also continues, and the schedule is left out of due selection for 15 minutes.
+ // Other operational errors are thrown at once. Neither is counted, so neither ever fails a schedule. Data errors
+ // already classed as invalid input, and revoked or unsupported requests, are terminal. Counts and rests live only
+ // in this process (newest 1000 rows each): a restarted or second worker starts again from zero.
+ const failures=new Map(),resting=new Map();
+ const remember=(map,key,value)=>{map.delete(key);map.set(key,value);if(map.size>TRACKED_FAILURES)map.delete(map.keys().next().value);};
+ const retired=(tenantId,scheduleId,error)=>log({level:'error',event:'report_schedule_retired',tenantId,scheduleId,code:error.code,...(error.detail?.pgCode?{pgCode:error.detail.pgCode}:{})});
+ const retire=(tenantId,id)=>tenantPool.withTransaction(tenantId,async session=>{
+  const {rows:[row]}=await session.query(`/*schedule:retire*/ SELECT schedule_id FROM crm_report_schedules
+   WHERE tenant_id=$1 AND schedule_id=$2 AND status='pending' FOR UPDATE SKIP LOCKED`,[tenantId,id]);
+  return row?finish(session,tenantId,row.schedule_id,'failed'):null;
+ });
  async function runDue({tenantId,limit=10}){
   if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail(C.INVALID,'Invalid schedule batch size.');
   const counts={ready:0,failed:0};
@@ -215,25 +238,53 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
   const pending=await tenantPool.withTenantSession(tenantId,session=>session.query(
    "/*schedule:pending*/ SELECT 1 FROM crm_report_schedules WHERE tenant_id=$1 AND status='pending' AND due_at<=$2 LIMIT 1",[tenantId,now()]));
   if(!pending.rows.length)return counts;
+  const attempted=[],prefix=tenantId+'/';
+  for(const [key,until] of resting){
+   if(until<=Date.parse(now()))resting.delete(key);
+   else if(key.startsWith(prefix))attempted.push(key.slice(prefix.length));
+  }
+  let fault;
   for(let i=0;i<limit;i++){
-   // The same transaction helper takes the gate before either the worker or cancellation locks a row.
-   const outcome=await tenantPool.withTransaction(tenantId,async session=>{
-    const {rows:[row]}=await session.query(`/*schedule:due*/ SELECT schedule_id,owner_identity_id,report_id,report_version
-     FROM crm_report_schedules WHERE tenant_id=$1 AND status='pending' AND due_at<=$2
-     ORDER BY due_at,schedule_id LIMIT 1 FOR UPDATE SKIP LOCKED`,[tenantId,now()]);
-    if(!row)return null;
-    let result;
-    try{result=await prepare(session,tenantId,row);}
-    catch(error){
-     // Invalid or revoked requests are terminal. Operational errors roll back and remain pending.
-     if(![C.INVALID,C.CONFLICT,C.NOT_FOUND,C.ISOLATION].includes(error.code))throw error;
-     return finish(session,tenantId,row.schedule_id,'failed');
-    }
-    return finish(session,tenantId,row.schedule_id,'ready',result.json,result.scope);
-   });
+   const behind=[...failures.keys()].filter(key=>key.startsWith(prefix)).map(key=>key.slice(prefix.length));
+   let id,outcome,terminal;
+   try{
+    // The same transaction helper takes the gate before either the worker or cancellation locks a row.
+    outcome=await tenantPool.withTransaction(tenantId,async session=>{
+     const {rows:[row]}=await session.query(`/*schedule:due*/ SELECT schedule_id,owner_identity_id,report_id,report_version
+      FROM crm_report_schedules WHERE tenant_id=$1 AND status='pending' AND due_at<=$2 AND schedule_id<>ALL($3::uuid[])
+      ORDER BY COALESCE(array_position($4::uuid[],schedule_id),0),due_at,schedule_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      [tenantId,now(),attempted,behind]);
+     if(!row)return null;
+     id=row.schedule_id;
+     let result;
+     try{result=await prepare(session,tenantId,row);}
+     catch(error){
+      // Invalid or revoked requests are terminal. A database error has aborted this transaction, so it must leave
+      // it first; like other operational errors it rolls back and the schedule remains pending.
+      if(error.detail?.pgCode||![C.INVALID,C.CONFLICT,C.NOT_FOUND,C.ISOLATION].includes(error.code))throw error;
+      terminal=error;
+      return finish(session,tenantId,id,'failed');
+     }
+     return finish(session,tenantId,id,'ready',result.json,result.scope);
+    });
+   }catch(error){
+    if(!id)throw error;
+    attempted.push(id);
+    const key=prefix+id,count=(failures.get(key)??0)+(error.reportFault?1:0);
+    remember(failures,key,count);
+    if(error.detail?.pgCode==='57014'){remember(resting,key,Date.parse(now())+TIMEOUT_REST_MS);fault??=error;continue;}
+    if(!error.reportFault)throw error;
+    if(count<MAX_REPORT_FAILURES){fault??=error;continue;}
+    if(await retire(tenantId,id)){failures.delete(key);counts.failed++;retired(tenantId,id,error);}
+    continue;
+   }
    if(!outcome)break;
+   attempted.push(id);
+   failures.delete(prefix+id);
+   if(terminal)retired(tenantId,id,terminal);
    counts[outcome.status]++;
   }
+  if(fault)throw fault;
   return counts;
  }
  return Object.freeze({createSchedule,listSchedules,cancelSchedule,cancelSeries,readResult,runDue});

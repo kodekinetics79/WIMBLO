@@ -3,7 +3,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {specField} from './FundraisingFields.jsx';
 import {inlineError,useFocusFirstError} from './FundraisingStates.jsx';
 import {describeFundraisingError} from './fundraisingApi.js';
-import {initialValuesOf,validateFields} from './fundraisingForms.js';
+import {initialValuesOf,shownFields,validateFields} from './fundraisingForms.js';
 
 // One dialog for every "give details and confirm" action: void, refund, acknowledge, correct-by-reason, receipt steps,
 // pledge and campaign edits. `onSubmit(values)` gets cleaned values (money as integer cents, numbers as numbers) and may throw.
@@ -26,7 +26,7 @@ export default function FundraisingActionDialog({title,description,fields,submit
     <form ref={formRef} className="fr-form" aria-label={title} noValidate onSubmit={submit}>
       {inlineError(failure,{onReload})}
       {intro}
-      {fields.map(spec=>specField(spec,{prefix:idPrefix,value:values[spec.name],error:errors[spec.name],onValue,client}))}
+      {shownFields(fields,values).map(spec=>specField(spec,{prefix:idPrefix,value:values[spec.name],error:errors[spec.name],onValue,client}))}
       <div className="fr-actions"><button type="submit" disabled={busy}>{busy?'Saving…':submitLabel}</button><button type="button" className="prod-secondary" onClick={()=>onClose?.()}>Cancel</button></div>
     </form>
   </FundraisingDialog>;

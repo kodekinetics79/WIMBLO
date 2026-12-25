@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import * as rules from './fundraisingRules.js';
+import {refuse} from './fundraisingRules.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 
 // Fundraising core persistence. Every statement names tenant_id explicitly and binds it as $1: row-level security is
@@ -104,7 +105,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   }
   async function requireSettings(session,tenant,mode='read'){
     const settings=await readSettings(session,tenant,mode);
-    if(!settings)conflict('Fundraising settings must be saved before records can be created.');
+    if(!settings)refuse('Fundraising settings must be saved before records can be created.');
     return settings;
   }
   async function requireParty(session,tenant,partyId){
@@ -165,7 +166,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     const {rows:[sum]}=await session.query(
       `/*fr-pledge:received*/ SELECT COALESCE(SUM(amount_cents),0)::text AS received_cents FROM fundraising_gifts
        WHERE tenant_id=$1 AND pledge_id=$2 AND status='posted' AND ($3::uuid IS NULL OR gift_id<>$3)`,[tenant,pledgeId,excludeGiftId]);
-    if(safe(sum.received_cents,'Received total')+amountCents>safe(pledge.amount_cents,'Pledge amount'))conflict('This gift would take the pledge past its pledged amount.');
+    if(safe(sum.received_cents,'Received total')+amountCents>safe(pledge.amount_cents,'Pledge amount'))refuse('This gift would take the pledge past its pledged amount.');
   }
   async function findByKey(session,tenant,key,hash){
     const {rows:[row]}=await session.query(
@@ -236,17 +237,16 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     return tenantPool.withTransaction(tenant,async session=>{
       if(audit)await audit.assertActor(session,tenant,actor,auditSession);else await requireActiveMembership(session,tenant,actor,auditSession);
       const row=await lockGift(session,tenant,giftId,expected);
-      if(row.status!=='posted')conflict('Only posted gifts can be corrected.');
-      const {rows:issued}=await session.query(`/*fr-receipt:issued*/ SELECT 1 AS ok FROM fundraising_receipts WHERE tenant_id=$1 AND gift_id=$2 AND status='issued' LIMIT 1`,[tenant,giftId]);
-      if(issued.length)conflict('This gift has an issued receipt. Void the receipt before correcting the gift.');
-      await refuseIfInIssuedAnnualReceipt(session,tenant,giftId);
+      if(row.status!=='posted')refuse('Only posted gifts can be corrected.');
+      await refuseIfReceipted(session,tenant,giftId);
       const allocations=await loadAllocations(session,tenant,[giftId]),current=currentOf(row,allocations),plan=rules.planCorrection(current,patch);
       const {after,changedFields}=plan,changed=name=>changedFields.includes(name);
       if(changed('partyId'))await requireParty(session,tenant,after.partyId);
       if(changed('campaignId'))await requireCampaign(session,tenant,after.campaignId);
       const before=new Set(current.allocations.map(item=>item.designationId));
       if(changed('allocations'))await requireUsableDesignations(session,tenant,after.allocations.map(item=>item.designationId).filter(id=>!before.has(id)));
-      if(after.pledgeId&&(changed('pledgeId')||changed('amountCents')||changed('partyId')))
+      // Only a change that adds to the pledge is capacity checked, so a gift on an over-filled pledge can still be reduced.
+      if(after.pledgeId&&(changed('pledgeId')||changed('partyId')||after.amountCents>current.amountCents))
         await checkPledgeCapacity(session,tenant,{pledgeId:after.pledgeId,partyId:after.partyId,currency:after.currency,amountCents:after.amountCents,excludeGiftId:giftId});
       const {rows:[updated]}=await session.query(
         `/*fr-gift:update*/ UPDATE fundraising_gifts SET party_id=$3,gift_date=$4::date,amount_cents=$5,gift_type=$6,payment_method=$7,gift_kind=$8,campaign_id=$9,pledge_id=$10,
@@ -268,12 +268,14 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   }
 
   // Void, refund and acknowledgement share one guarded UPDATE shape: lock, check, write with the version guard, then record the event.
-  // A gift inside an issued annual receipt is frozen: correcting, voiding or refunding it would silently change what the donor was told.
-  async function refuseIfInIssuedAnnualReceipt(session,tenant,giftId){
+  // A receipted gift is frozen: correcting, voiding or refunding it would silently change what the donor was told.
+  async function refuseIfReceipted(session,tenant,giftId){
+    const {rows:issued}=await session.query(`/*fr-receipt:issued*/ SELECT 1 AS ok FROM fundraising_receipts WHERE tenant_id=$1 AND gift_id=$2 AND status='issued' LIMIT 1`,[tenant,giftId]);
+    if(issued.length)refuse('This gift has an issued receipt. Void the receipt before correcting, voiding or refunding it.');
     const {rows:annual}=await session.query(
       `/*fr-annual-receipt:issued*/ SELECT 1 AS ok FROM fundraising_annual_receipts WHERE tenant_id=$1 AND status='issued' AND annual_receipt_id IN (SELECT annual_receipt_id FROM fundraising_annual_receipt_gifts WHERE tenant_id=$1 AND gift_id=$2) LIMIT 1`,
       [tenant,giftId]);
-    if(annual.length)conflict('This gift is part of an issued annual receipt. Void the annual receipt first.');
+    if(annual.length)refuse('This gift is part of an issued annual receipt. Void the annual receipt first.');
   }
   async function changeStatus(input,{action,transition,extra=()=>({})}){
     const {tenant,actor,auditSession}=ids(input),giftId=assertUuid(input.giftId,'Gift ID'),expected=rules.expectedVersion(input.expectedVersion);
@@ -282,7 +284,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       if(audit)await audit.assertActor(session,tenant,actor,auditSession);else await requireActiveMembership(session,tenant,actor,auditSession);
       const row=await lockGift(session,tenant,giftId,expected);
       rules.assertGiftTransition(row.status,transition);
-      await refuseIfInIssuedAnnualReceipt(session,tenant,giftId);
+      await refuseIfReceipted(session,tenant,giftId);
       if(transition==='refunded')rules.assertRefundDate(details.refundDate,row.gift_date,today());
       const stamp=now(),{rows:[updated]}=await session.query(
         `/*fr-gift:status*/ UPDATE fundraising_gifts SET status=$3,status_reason=$4,status_changed_at=$5::timestamptz,refund_date=$6::date,version=version+1,updated_at=$5::timestamptz
@@ -418,7 +420,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
             `/*fr-settings:usage*/ SELECT (EXISTS(SELECT 1 FROM fundraising_gifts WHERE tenant_id=$1) OR EXISTS(SELECT 1 FROM fundraising_campaigns WHERE tenant_id=$1)
                OR EXISTS(SELECT 1 FROM fundraising_pledges WHERE tenant_id=$1)
                OR EXISTS(SELECT 1 FROM event_sponsorships WHERE tenant_id=$1)) AS used`,[tenant]);
-          if(usage?.used)conflict('The tenant currency cannot change once fundraising records exist.');
+          if(usage?.used)refuse('The tenant currency cannot change once fundraising records exist.');
         }
         const {rows:[row]}=await session.query(
           `/*fr-settings:update*/ UPDATE fundraising_settings SET base_currency=$2,fiscal_year_start_month=$3,acknowledgement_task_enabled=$4,version=version+1,updated_at=$5::timestamptz
@@ -585,13 +587,13 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       if(pledge.currency!==null&&pledge.currency!==settings.baseCurrency)fail('Pledge currency must match the tenant currency.');
       await requireParty(session,tenant,pledge.partyId);await requireDesignation(session,tenant,pledge.designationId);await requireCampaign(session,tenant,pledge.campaignId);
       const lookup=`/*fr-pledge-import:idempotent*/ SELECT ${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS} FROM fundraising_pledges
-        WHERE tenant_id=$1 AND (import_idempotency_key=$2 OR import_source_sha256=$3) ORDER BY pledge_id LIMIT 1`;
-      const exact=existing=>{
+        WHERE tenant_id=$1 AND (import_idempotency_key=$2 OR import_external_ref=$3) ORDER BY pledge_id LIMIT 1`;
+      const exact=async existing=>{
         const stored=mapPledgeStored(existing);
-        if(stored.requestSha256!==requestHash||stored.importSourceSha256!==pledge.importSourceSha256)conflict('This historical pledge reference or source was already imported with different terms.');
-        return {...stored,replayed:true,schedule:[]};
+        if(stored.requestSha256!==requestHash||stored.importSourceSha256!==pledge.importSourceSha256)refuse('This historical pledge reference was already imported with different terms or from a different source file.');
+        return {...(await pledgeViews(session,tenant,[existing],at))[0],replayed:true};
       };
-      const {rows:[existing]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.importSourceSha256]);
+      const {rows:[existing]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.externalRef]);
       if(existing)return exact(existing);
       const {rows:[row]}=await session.query(
         `/*fr-pledge:insert*/ INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,designation_id,campaign_id,status,notes,created_by_identity_id,
@@ -601,8 +603,8 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
         [tenant,pledgeId,pledge.partyId,pledge.name,pledge.amountCents,settings.baseCurrency,pledge.startDate,pledge.installments,pledge.frequency,
          pledge.designationId,pledge.campaignId,pledge.status,pledge.notes,actor,pledge.importSourceSha256,pledge.externalRef,pledge.importIdempotencyKey,requestHash]);
       if(!row){
-        const {rows:[winner]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.importSourceSha256]);
-        if(!winner)conflict('The historical pledge import conflicted without an exact committed source. Reload before retrying.');
+        const {rows:[winner]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.externalRef]);
+        if(!winner)conflict('The historical pledge import conflicted without an exact committed reference. Reload before retrying.');
         return exact(winner);
       }
       await appendEvent(session,{tenant,targetType:'pledge',targetId:pledgeId,action:'pledge.imported',actor,
@@ -622,17 +624,23 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       if(!existing)notFound('Pledge was not found.');
       if(Number(existing.version)!==expected)conflict('Pledge version conflict. Reload before retrying.');
       const before=mapPledgeStored(existing),next=rules.normalizePledgeInput(rules.mergePatch(before,patch,Object.keys(patch)));
+      const changedFields=Object.keys(patch).filter(key=>before[key]!==next[key]);
+      // mergePatch compares the raw patch; only a difference after normalising is a change.
+      if(!changedFields.length)fail('The update does not change anything.');
+      // A change to the commitment itself needs a recorded reason; renaming or re-filing it does not.
+      const reason=(input.reason??null)===null&&!changedFields.some(key=>['amountCents','startDate','installments','frequency','status'].includes(key))?null:rules.requireReason(input.reason);
       if(patch.designationId!==undefined)await requireDesignation(session,tenant,next.designationId);
       if(patch.campaignId!==undefined)await requireCampaign(session,tenant,next.campaignId);
       const {rows:[sum]}=await session.query(
         `/*fr-pledge:received*/ SELECT COALESCE(SUM(amount_cents),0)::text AS received_cents FROM fundraising_gifts WHERE tenant_id=$1 AND pledge_id=$2 AND status='posted'`,[tenant,pledgeId]);
-      if(next.amountCents<safe(sum.received_cents,'Received total'))conflict('The pledge amount cannot drop below what has already been received.');
+      if(next.amountCents<safe(sum.received_cents,'Received total'))refuse('The pledge amount cannot drop below what has already been received.');
       const {rows:[row]}=await session.query(
         `/*fr-pledge:update*/ UPDATE fundraising_pledges SET name=$3,amount_cents=$4,start_date=$5::date,installments=$6,frequency=$7,designation_id=$8,campaign_id=$9,status=$10,notes=$11,version=version+1,updated_at=$13::timestamptz
          WHERE tenant_id=$1 AND pledge_id=$2 AND version=$12 RETURNING ${PLEDGE_COLUMNS}`,
         [tenant,pledgeId,next.name,next.amountCents,next.startDate,next.installments,next.frequency,next.designationId,next.campaignId,next.status,next.notes,expected,now()]);
       if(!row)conflict('Pledge version conflict. Reload before retrying.');
-      await appendEvent(session,{tenant,targetType:'pledge',targetId:pledgeId,action:'pledge.updated',actor,details:{changedFields:Object.keys(patch),fromVersion:expected,toVersion:Number(row.version)}});
+      await appendEvent(session,{tenant,targetType:'pledge',targetId:pledgeId,action:'pledge.updated',actor,
+        details:{changedFields,before:Object.fromEntries(changedFields.map(key=>[key,before[key]])),after:Object.fromEntries(changedFields.map(key=>[key,next[key]])),reason,fromVersion:expected,toVersion:Number(row.version)}});
       return (await pledgeViews(session,tenant,[row],at))[0];
     });
   }
@@ -650,7 +658,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       const row=await lockGift(session,tenant,giftId,expected);
       const {rows:[previous]}=await session.query(`/*fr-fiscal:previous*/ SELECT assignment_id,gift_id,assignment_version,fiscal_start_year,fiscal_start_month,previous_assignment_id,reason,assigned_by_identity_id,assigned_at
         FROM fundraising_fiscal_assignments WHERE tenant_id=$1 AND gift_id=$2 ORDER BY assignment_version DESC LIMIT 1`,[tenant,giftId]);
-      if(previous&&Number(previous.fiscal_start_year)===fiscalStartYear&&Number(previous.fiscal_start_month)===fiscalStartMonth)conflict('The gift already has this fiscal assignment.');
+      if(previous&&Number(previous.fiscal_start_year)===fiscalStartYear&&Number(previous.fiscal_start_month)===fiscalStartMonth)refuse('The gift already has this fiscal assignment.');
       const assignmentId=randomUUID(),version=(previous?Number(previous.assignment_version):0)+1,stamp=now();
       const {rows:[created]}=await session.query(`/*fr-fiscal:insert*/ INSERT INTO fundraising_fiscal_assignments(tenant_id,assignment_id,gift_id,assignment_version,fiscal_start_year,fiscal_start_month,previous_assignment_id,reason,assigned_by_identity_id,assigned_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz) RETURNING assignment_id,gift_id,assignment_version,fiscal_start_year,fiscal_start_month,previous_assignment_id,reason,assigned_by_identity_id,assigned_at`,
@@ -676,13 +684,13 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       const {rows:[row]}=await session.query(
         `/*fr-summary:donor*/ SELECT COALESCE(SUM(gift.amount_cents),0)::text AS lifetime_cents,COUNT(*)::int AS gift_count,MIN(gift.gift_date)::text AS first_gift_date,MAX(gift.gift_date)::text AS last_gift_date,
            COALESCE(MAX(gift.amount_cents),0)::text AS largest_gift_cents,
-           COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$7::int THEN 1 ELSE 0 END)=$4::int),0)::text AS current_cents,
-           COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$7::int THEN 1 ELSE 0 END)=$5::int AND gift.gift_date<=$6::date),0)::text AS previous_cents
+           COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$4::int),0)::text AS current_cents,
+           COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$5::int),0)::text AS previous_cents
          FROM fundraising_gifts gift
          LEFT JOIN (SELECT DISTINCT ON (gift_id) gift_id,fiscal_start_year FROM fundraising_fiscal_assignments WHERE tenant_id=$1 ORDER BY gift_id,assignment_version DESC) fa
            ON fa.gift_id=gift.gift_id
          WHERE gift.tenant_id=$1 AND gift.party_id=$2 AND gift.status='posted' AND gift.gift_type NOT IN ('fee_payment','in_kind') AND gift.gift_date<=$3::date`,
-        [tenant,party,at,Number(current.start.slice(0,4)),Number(previous.start.slice(0,4)),previous.end,startMonth]);
+        [tenant,party,at,Number(current.start.slice(0,4)),Number(previous.start.slice(0,4)),startMonth]);
       const {rows:open}=await session.query(
         `/*fr-pledge:open*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND party_id=$2 AND status IN ('active','paused')`,[tenant,party]);
       const pledges=await pledgeViews(session,tenant,open,at);

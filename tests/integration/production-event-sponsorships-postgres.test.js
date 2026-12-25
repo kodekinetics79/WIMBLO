@@ -21,7 +21,7 @@ async function login(t,origin,{email,password,secret}){
   const response=await client.fetch(url,{method,data,headers:{'X-CSRF-Token':csrfToken,...extraHeaders}});
   const status=response.status(),body=await response.json();
   if(expected!==null)assert.equal(status,expected,method+' '+url+' '+JSON.stringify(body));
-  if(status>=400&&status<500)assert.deepEqual(body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+  if(status>=400&&status<500)assert.deepEqual(body,body.code==='CONFLICT_REFUSED'&&status===409?{error:String(body.error),code:'CONFLICT_REFUSED'}:{error:'Request was refused.',code:'REQUEST_REFUSED'});
   if(url==='/api/auth/tenant'&&status===200)csrfToken=body.csrfToken;
   return expected===null?{status,body}:body;
  };
@@ -104,7 +104,8 @@ test('Internal event sponsorships reconcile existing gifts once across tenant-sc
   const before=await owner(settingsPath);
   assert.equal(before.settings.baseCurrency,'USD');
   assert.deepEqual(await rows('SELECT gift_id FROM fundraising_gifts WHERE tenant_id=$1'),[]);
-  await owner(settingsPath,{baseCurrency:'CAD',fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,expectedVersion:before.settings.version},409,'PUT');
+  assert.deepEqual(await owner(settingsPath,{baseCurrency:'CAD',fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,expectedVersion:before.settings.version},409,'PUT'),
+   {error:'The tenant currency cannot change once fundraising records exist.',code:'CONFLICT_REFUSED'});
   assert.deepEqual(await owner(settingsPath),before);
  });
  const path=base+'/'+sponsorshipId,links=path+'/links',release=path+'/unlink',benefits=path+'/benefits';

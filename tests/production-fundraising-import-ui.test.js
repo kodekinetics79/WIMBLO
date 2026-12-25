@@ -217,3 +217,23 @@ test('split verification rejects forged sums, names, duplicate IDs, ambiguous so
  setSource(altered,splitSource);await altered.review();altered.approve();await altered.button('Post gifts').props.onClick();
  assert.ok(altered.button('Retry posting'));assert.doesNotMatch(altered.html(),/Gifts posted/);
 });
+
+test('review warns about likely duplicate gifts without blocking approval',async()=>{
+ const existingGiftId=randomUUID();
+ const h=setup(()=>({...preview,duplicates:{total:101,matches:303,items:[{row:2,externalRef:'REF-1',existingGiftId},{row:2,externalRef:'REF-1',existingGiftId:null}]}}));
+ await h.review();
+ const html=h.html();
+ assert.match(html,/role="note" aria-label="Possible duplicate gifts"/);
+ assert.ok(html.includes('Row 2 (REF-1): same donor, date and amount as posted gift '+existingGiftId));
+ assert.match(html,/Row 2 \(REF-1\): same donor, date and amount as another row in this file/);
+ assert.match(html,/101 rows may duplicate another gift/);assert.match(html,/first 2 of 303 matches shown/);
+ h.approve();assert.equal(h.button('Post gifts').props.disabled,false);
+ const clean=setup(()=>({...preview,duplicates:{total:0,matches:0,items:[]}}));await clean.review();
+ assert.doesNotMatch(clean.html(),/duplicate gifts/);assert.ok(clean.button('Post gifts'));
+});
+test('a marked business refusal shows its reason instead of the generic stale-review text',async()=>{
+ const reason='The gifts exceed the remaining pledge balance.';
+ const h=setup(()=>{throw Object.assign(new Error(reason),{status:409,code:'CONFLICT_REFUSED'});});
+ await h.review();
+ assert.match(h.html(),/The gifts exceed the remaining pledge balance\./);assert.doesNotMatch(h.html(),/records or review changed/);
+});

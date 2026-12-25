@@ -45,7 +45,7 @@ function fakeDb(overrides={}){
         return rows([...by.values()]);
       }
       case 'fr-annual:conflicts-individual':{
-        const ids=new Set(eligible(v).map(g=>g.gift_id)),hit=state.individual.filter(r=>ids.has(r.gift_id)&&['prepared','issued'].includes(r.status));
+        const ids=new Set(eligible(v).map(g=>g.gift_id)),wanted=sql.match(/i\.status[^)]*?('[^)]*')/)[1],hit=state.individual.filter(r=>ids.has(r.gift_id)&&wanted.includes(`'${r.status}'`));
         const by=new Map();for(const r of hit)by.set(r.status,(by.get(r.status)??0)+1);
         return rows([...by].map(([status,gift_count])=>({status,gift_count})));
       }
@@ -179,6 +179,8 @@ test('preview blockers: nothing eligible, too many, merged identity, an issued r
 
   const individual=setup({db:fakeDb()});
   individual.db.state.individual.push({receipt_id:randomUUID(),gift_id:gid(1),status:'prepared'});
+  assert.deepEqual((await individual.service.previewAnnualReceipt({...base(),partyId:PARTY,calendarYear:2026})).blockers,[],'a prepared individual receipt cannot be voided, so it must not block');
+  individual.db.state.individual[0].status='issued';
   assert.deepEqual((await individual.service.previewAnnualReceipt({...base(),partyId:PARTY,calendarYear:2026})).blockers.map(b=>b.code),['GIFTS_IN_INDIVIDUAL_RECEIPT']);
   await assert.rejects(()=>service_missing(),code(NOT_FOUND));
   function service_missing(){return setup({db:fakeDb({parties:new Map()})}).service.previewAnnualReceipt({...base(),partyId:PARTY,calendarYear:2026});}
@@ -298,7 +300,7 @@ test('snapshot is deterministic regardless of input order and its hash is pinned
   assert.throws(()=>buildAnnualReceiptSnapshot({profile,party,calendarYear:2026,currency:'USD',gifts:[{...g1,amountCents:1e12},{...g2,amountCents:1}],preparedAt:NOW}),error=>error.code===INVALID,'the total may not pass 1e12');
 });
 
-test('a gift may not be in two active annual receipts, nor in one when it has a prepared or issued individual receipt',async()=>{
+test('a gift may not be in two active annual receipts, nor in one when it has an issued individual receipt',async()=>{
   const {db,service}=setup();
   const first=await prepare(service);
   await assert.rejects(()=>prepare(service),code(CONFLICT));
@@ -307,15 +309,15 @@ test('a gift may not be in two active annual receipts, nor in one when it has a 
   const again=await prepare(service);
   assert.equal(again.status,'prepared');
 
-  for(const status of ['prepared','issued']){
-    const other=setup();
-    other.db.state.individual.push({receipt_id:randomUUID(),gift_id:gid(2),status});
-    await assert.rejects(()=>prepare(other.service),code(CONFLICT),status);
-    assert.equal(other.db.state.annual.size,0);
+  const other=setup();
+  other.db.state.individual.push({receipt_id:randomUUID(),gift_id:gid(2),status:'issued'});
+  await assert.rejects(()=>prepare(other.service),error=>error.code===CONFLICT&&/issued individual receipt/.test(error.message)&&!/prepared/.test(error.message));
+  assert.equal(other.db.state.annual.size,0);
+  for(const status of ['prepared','voided']){
+    const open=setup();
+    open.db.state.individual.push({receipt_id:randomUUID(),gift_id:gid(2),status});
+    assert.equal((await prepare(open.service)).status,'prepared',status);
   }
-  const voidedIndividual=setup();
-  voidedIndividual.db.state.individual.push({receipt_id:randomUUID(),gift_id:gid(2),status:'voided'});
-  assert.equal((await prepare(voidedIndividual.service)).status,'prepared');
 });
 
 test('full lifecycle: prepare, issue with a number from the shared counter, void, reissue, issue the replacement; list and get',async()=>{

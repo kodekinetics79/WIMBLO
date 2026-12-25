@@ -348,3 +348,19 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   assert.deepEqual((await restored.repository.exportTenant()).tenantData,restoredDump.tenantData);
  });
 });
+
+test('a duplicate name beyond the first thousand parties is still found',async t=>{
+ const f=await fixture(t),w=await f.world();
+ const source=await w.person('Ada  Lovelace');
+ // 1,100 unrelated people sort before the duplicate, which gets the highest possible identity.
+ await f.tenantPool.withTransaction(w.tenantId,async db=>{
+  await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[w.identityId]);
+  await db.query(`INSERT INTO parties(tenant_id,party_id,party_type,display_name,status)
+   SELECT $1,('00000000-0000-4000-8000-'||lpad(to_hex(n),12,'0'))::uuid,'person','Person '||n,'active' FROM generate_series(1,1100) n`,[w.tenantId]);
+  await db.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name,status) VALUES($1,'ffffffff-ffff-4fff-bfff-ffffffffffff','person','ada lovelace','active')",[w.tenantId]);
+  await db.query("INSERT INTO people(tenant_id,party_id,first_name,last_name) SELECT tenant_id,party_id,'Ada','Lovelace' FROM parties WHERE tenant_id=$1 AND party_id<>$2",[w.tenantId,source.partyId]);
+ });
+ const found=await w.run(()=>f.service.duplicates({...w.input(),partyId:source.partyId}));
+ assert.deepEqual(found.candidates.map(item=>item.partyId),['ffffffff-ffff-4fff-bfff-ffffffffffff']);
+ assert.equal(found.truncated,false);assert.equal(found.nextOffset,null);
+});

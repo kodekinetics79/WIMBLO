@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createJobRepository} from '../server/production/jobRepository.js';
-import {runWorker,createTenantIdCache} from '../server/production/worker.js';
+import {runWorker,createTenantIdCache,createProductionJobHandlers} from '../server/production/worker.js';
 
 const clone=value=>structuredClone(value);
 const row=job=>({
@@ -34,7 +34,7 @@ function memoryPool(){
    assert.match(sql,/FOR UPDATE SKIP LOCKED/i,'claims must not serialize workers behind locked rows');
    const [tenantId,queue,workerId,now,leaseExpiresAt,limit,kinds]=values,instant=+new Date(now);
    const eligible=[...jobs.values()].filter(job=>job.tenantId===tenantId&&job.queue===queue&&(!kinds||kinds.includes(job.kind))&&job.attempts<job.maxAttempts&&((['ready','retry_wait'].includes(job.state)&&job.availableAt<=instant)||(job.state==='leased'&&job.leaseExpiresAt<=instant))).sort((a,b)=>b.priority-a.priority||a.availableAt-b.availableAt||a.createdAt-b.createdAt).slice(0,limit);
-   for(const job of eligible){job.state='leased';job.leaseOwner=workerId;job.leaseExpiresAt=+new Date(leaseExpiresAt);job.attempts++;job.version++;job.updatedAt=instant;attempts.push({tenantId,jobId:job.jobId,attempt:job.attempts,workerId,startedAt:instant});}
+   for(const job of eligible){job.state='leased';job.leaseOwner=workerId;job.leaseExpiresAt=+new Date(leaseExpiresAt);job.attempts++;job.version++;job.updatedAt=instant;const at=attempts.findIndex(item=>item.tenantId===tenantId&&item.jobId===job.jobId&&item.attempt===job.attempts);if(at>=0){assert.equal(attempts[at].errorCode,'MODULE_SUSPENDED','only a deferred attempt slot may be reused');attempts.splice(at,1);}attempts.push({tenantId,jobId:job.jobId,attempt:job.attempts,workerId,startedAt:instant});}
    return {rows:eligible.map(row),rowCount:eligible.length};
   }
   if(sql.includes('/*job:heartbeat*/')){
@@ -51,6 +51,12 @@ function memoryPool(){
    const [tenantId,jobId,workerId,expectedVersion,now,availableAt,errorCode,errorDetail]=values,job=jobs.get(key(tenantId,jobId)),instant=+new Date(now);
    if(!job||job.state!=='leased'||job.leaseOwner!==workerId||job.version!==expectedVersion||job.leaseExpiresAt<=instant)return {rows:[],rowCount:0};
    job.state='retry_wait';job.leaseOwner=null;job.leaseExpiresAt=null;job.availableAt=+new Date(availableAt);job.updatedAt=instant;job.version++;const attempt=attempts.findLast(item=>item.tenantId===tenantId&&item.jobId===jobId&&item.attempt===job.attempts);Object.assign(attempt,{finishedAt:instant,outcome:'retry',errorCode,errorDetail});return {rows:[row(job)],rowCount:1};
+  }
+  if(sql.includes('/*job:defer*/')){
+   const [tenantId,jobId,workerId,expectedVersion,now,availableAt]=values,job=jobs.get(key(tenantId,jobId)),instant=+new Date(now);
+   if(!job||job.state!=='leased'||job.leaseOwner!==workerId||job.version!==expectedVersion||job.leaseExpiresAt<=instant)return {rows:[],rowCount:0};
+   const attempt=attempts.findLast(item=>item.tenantId===tenantId&&item.jobId===jobId&&item.attempt===job.attempts);Object.assign(attempt,{finishedAt:instant,outcome:'retry',errorCode:'MODULE_SUSPENDED'});
+   job.state='retry_wait';job.leaseOwner=null;job.leaseExpiresAt=null;job.availableAt=+new Date(availableAt);job.attempts--;job.updatedAt=instant;job.version++;return {rows:[row(job)],rowCount:1};
   }
   if(sql.includes('/*job:dead-letter*/')){
    const [tenantId,jobId,workerId,expectedVersion,now,reasonCode,reasonDetail]=values,job=jobs.get(key(tenantId,jobId)),instant=+new Date(now);
@@ -192,11 +198,40 @@ test('a failed tenant-list refresh serves the last good list instead of stopping
  await assert.rejects(()=>createTenantIdCache(async()=>{throw new Error('down at startup');},{log(){}})(),/down at startup/);
 });
 
-test('a job suppressed because its module is suspended is failed with a visible code, not completed',async()=>{
- const tenantId=randomUUID(),controller=new AbortController(),job={tenantId,jobId:randomUUID(),kind:'work',idempotencyKey:'sus',payload:{},version:2,attempts:1,maxAttempts:5,state:'leased',leaseOwner:'worker'};let claims=0,retried=null;
- const repository={async claim(){return claims++===0?[job]:[];},async complete(){throw new Error('must not complete a job that was not performed');},async retry(input){retried=input;controller.abort();return {...job,state:'retry_wait'};}};
+test('a job suppressed because its module is suspended is deferred with a visible code, not completed or retried',async()=>{
+ const tenantId=randomUUID(),controller=new AbortController(),job={tenantId,jobId:randomUUID(),kind:'work',idempotencyKey:'sus',payload:{},version:2,attempts:1,maxAttempts:5,state:'leased',leaseOwner:'worker'};let claims=0,deferred=null;
+ const repository={async claim(){return claims++===0?[job]:[];},async complete(){throw new Error('must not complete a job that was not performed');},async retry(){throw new Error('suspension must not consume the attempt budget');},async defer(input){deferred=input;controller.abort();return {...job,state:'retry_wait'};}};
  await runWorker({repository,handlers:{work:async()=>({outcome:'suppressed',reason:'module_suspended'})},signal:controller.signal,concurrency:1,tenantIds:[tenantId]});
- assert.equal(retried.errorCode,'MODULE_SUSPENDED');
+ assert.equal(deferred.jobId,job.jobId);assert.equal(deferred.version,2);
+});
+
+test('a module suspended for longer than the whole retry budget loses no work',async()=>{
+ const db=memoryPool(),time=clockFixture(),repository=createJobRepository({tenantPool:db.pool,clock:time.clock,leaseMs:60_000}),tenantId=randomUUID();
+ const queued=await repository.enqueue({tenantId,kind:'work',idempotencyKey:'long-suspension',payload:{},maxAttempts:2});
+ let suspended=true,performed=0,polls=0;
+ const run=async()=>{
+  const controller=new AbortController();
+  await runWorker({repository:{...repository,async claim(input){const claimed=await repository.claim(input);if(!claimed.length)controller.abort();return claimed;},async defer(input){const result=await repository.defer(input);controller.abort();return result;},async complete(input){const result=await repository.complete(input);controller.abort();return result;}},
+   handlers:{work:async()=>suspended?{outcome:'suppressed',reason:'module_suspended'}:void performed++},signal:controller.signal,concurrency:1,tenantIds:[tenantId],sleepFn:async()=>{},log(){}});
+  polls++;
+ };
+ const retained=()=>db.jobs.get(`${tenantId}:${queued.jobId}`);
+ for(let i=0;i<8;i++){await run();assert.equal(retained().state,'retry_wait');assert.equal(retained().attempts,0);time.advance(300_000);}
+ assert.deepEqual(await repository.claim({tenantId,workerId:'x',queue:'other'}),[]);
+ assert.equal(db.attempts.length,1);assert.equal(db.deadLetters.length,0);
+ suspended=false;await run();
+ assert.equal(performed,1);assert.equal(retained().state,'completed');assert.equal(retained().attempts,1);
+});
+
+test('a deferral is lease fenced and waits before it can be claimed again',async()=>{
+ const db=memoryPool(),time=clockFixture(),repository=createJobRepository({tenantPool:db.pool,clock:time.clock,leaseMs:60_000}),tenantId=randomUUID();
+ await repository.enqueue({tenantId,kind:'work',idempotencyKey:'fence',payload:{}});
+ const [job]=await repository.claim({tenantId,workerId:'one'});
+ await assert.rejects(()=>repository.defer({...job,workerId:'two'}),{status:409});
+ await assert.rejects(()=>repository.defer({...job,workerId:'one',version:job.version+1}),{status:409});
+ await repository.defer({...job,workerId:'one'});
+ time.advance(299_999);assert.deepEqual(await repository.claim({tenantId,workerId:'one'}),[]);
+ time.advance(1);assert.equal((await repository.claim({tenantId,workerId:'one'}))[0].attempts,1);
 });
 
 test('shutdown after a final-attempt claim releases it without dead-lettering unstarted work',async()=>{
@@ -210,4 +245,44 @@ test('shutdown after a final-attempt claim releases it without dead-lettering un
 
 test('a worker with no registered handlers refuses startup before claiming',async()=>{
  let claims=0;await assert.rejects(()=>runWorker({repository:{claim:async()=>{claims++;return [];},complete:async()=>{},retry:async()=>{}},handlers:{},signal:AbortSignal.abort(),concurrency:1,tenantIds:[]}),/registered job handler/i);assert.equal(claims,0);
+});
+
+// Every handler kind the worker registers, against a module in the given state.
+const moduleKinds=['crm.task_reminder','grants.milestone_reminder','fundraising.acknowledgement_task'];
+// A real turn of the event loop, and a bounded poll count, so a wrong settlement path fails instead of hanging.
+const yieldOnce=()=>new Promise(resolve=>setImmediate(resolve));
+const bounded=(job,controller)=>{let claims=0;return async()=>{if(++claims>20)controller.abort();return claims===1?[job]:[];};};
+async function runAgainstModuleState(kind,state){
+ const tenantId=randomUUID(),controller=new AbortController(),events=[],logs=[];
+ const job={tenantId,jobId:randomUUID(),kind,idempotencyKey:'state',payload:{taskId:'t',note:'Private payload'},version:2,attempts:1,maxAttempts:5,state:'leased',leaseOwner:'worker'};
+ const unused=()=>{throw new Error('a blocked module must not reach the repositories');};
+ const handlers=createProductionJobHandlers({crmRepository:{processTaskReminder:unused,getTask:unused,createTask:unused},grantsRepository:{getMilestoneForJob:unused},fundraisingRepository:{getGiftForJob:unused},
+  moduleService:{authorize:async()=>({allowed:false,state})}});
+ const settle=name=>async input=>{events.push([name,input.errorCode]);controller.abort();};
+ await runWorker({repository:{claim:bounded(job,controller),complete:settle('complete'),retry:settle('retry'),defer:settle('defer')},handlers,signal:controller.signal,concurrency:1,tenantIds:[tenantId],sleepFn:yieldOnce,log:entry=>logs.push(entry)});
+ return {job,tenantId,events,logs};
+}
+test('only a suspended or retiring module defers a job; a disabled one ends visibly as a failed attempt',async()=>{
+ for(const kind of moduleKinds){
+  for(const state of ['suspended','retiring']){
+   const {job,tenantId,events,logs}=await runAgainstModuleState(kind,state);
+   assert.deepEqual(events,[['defer',undefined]],`${kind} ${state}`);
+   assert.deepEqual(logs,[{level:'info',event:'worker_job_deferred',tenantId,jobId:job.jobId,code:'MODULE_SUSPENDED'}]);
+  }
+  assert.deepEqual((await runAgainstModuleState(kind,'disabled')).events,[['retry','MODULE_DISABLED']],kind);
+ }
+});
+
+test('a database error while deferring returns the attempt instead of spending the last one',async()=>{
+ for(const releaseFails of [false,true]){
+  const tenantId=randomUUID(),controller=new AbortController(),events=[],logs=[];
+  const job={tenantId,jobId:randomUUID(),kind:'work',idempotencyKey:'defer-down',payload:{},version:2,attempts:5,maxAttempts:5,state:'leased',leaseOwner:'worker'};
+  const down=()=>Object.assign(new Error('could not write: Private payload'),{code:'PERSISTENCE_UNAVAILABLE'});
+  const repository={claim:bounded(job,controller),complete:async()=>events.push('complete'),retry:async()=>events.push('retry'),
+   defer:async()=>{events.push('defer');throw down();},release:async()=>{events.push('release');controller.abort();if(releaseFails)throw down();}};
+  await runWorker({repository,handlers:{work:async()=>({outcome:'suppressed',reason:'module_suspended'})},signal:controller.signal,concurrency:1,tenantIds:[tenantId],sleepFn:yieldOnce,log:entry=>logs.push(entry)});
+  assert.deepEqual(events,['defer','release']);
+  assert.deepEqual(logs.map(entry=>entry.event),releaseFails?['worker_job_defer_failed','worker_job_settle_failed']:['worker_job_defer_failed']);
+  assert.doesNotMatch(JSON.stringify(logs),/Private/);
+ }
 });

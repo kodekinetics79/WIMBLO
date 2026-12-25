@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {createProductionApp} from '../server/production/app.js';
 import {startWebRuntime} from '../server/production/web.js';
 import {startWorkerRuntime} from '../server/production/worker.js';
+import {classifyError} from '../server/persistence/pool.js';
 
 const secret='database-password-must-never-leak';
 const config=()=>({
@@ -222,4 +223,10 @@ test('worker loop rejection closes initialized pools and later close is idempote
  const runtime=await startWorkerRuntime({config:{processRole:'worker'},repository:{},handlers:{},tenantIds:[],pools,verify:async()=>{},run:async()=>{throw new Error('worker loop failed');}});
  await assert.rejects(()=>runtime.running,/worker loop failed/);await new Promise(resolve=>setImmediate(resolve));assert.equal(ended,2);
  await runtime.close();assert.equal(ended,2);
+});
+
+test('a violated database constraint is never named in an HTTP response',async t=>{
+ const f=await fixture(t,{serviceError:classifyError({code:'23505',constraint:'private_constraint_name',message:secret})});
+ const refused=await f.request('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"email":"a@example.test","password":"invalid"}'});
+ assert.equal(refused.status,409);assert.deepEqual(await refused.json(),{error:'Request was refused.',code:'REQUEST_REFUSED'});
 });

@@ -21,7 +21,8 @@ function fixture(){
    return {rows:[{merge:structuredClone(saved)}]};
   }
   if(sql.includes('merge:party'))return {rows:[{snapshot:args[1]===sourcePartyId?facts.source_snapshot:facts.target_snapshot}]};
-  if(sql.includes('merge:candidates'))return {rows:[{snapshot:facts.target_snapshot}]};
+  if(sql.includes('merge:candidates'))return {rows:[{party_id:targetPartyId,display_name:facts.target_snapshot.party.display_name,snapshot:facts.target_snapshot}]};
+  if(sql.includes('merge:matches'))return {rows:[{snapshot:facts.target_snapshot}]};
   if(sql.includes('merge:lineage'))return {rows:saved?[saved]:[]};
   throw Error(`Unexpected SQL ${sql}`);
  }};
@@ -104,5 +105,34 @@ test('only confirmed transaction rollback is retried, once; ambiguous failures a
   const f=fixture();let attempts=0;const error=Object.assign(new Error('outcome unknown'),{code});
   f.pool.withTransaction=async()=>{attempts++;throw error;};
   await assert.rejects(()=>f.service.preview(f.pair),value=>value===error);assert.equal(attempts,1);
+ }
+});
+
+test('duplicate search scans names only and reads full records for the matches alone',async()=>{
+ const f=fixture(),query=f.session.query;
+ f.session.query=async(sql,args)=>{
+  const result=await query(sql,args);
+  if(sql.includes('merge:candidates'))result.rows.push({party_id:randomUUID(),display_name:'Somebody Else',snapshot:{party:{display_name:'Somebody Else'}}});
+  return result;
+ };
+ await f.service.duplicates({...f.base,partyId:f.pair.sourcePartyId});
+ const scan=f.calls.find(call=>call.sql.includes('merge:candidates')),read=f.calls.filter(call=>call.sql.includes('merge:matches'));
+ assert.match(scan.sql,/SELECT p\.party_id,p\.display_name FROM parties p WHERE/);
+ assert.equal(read.length,1);assert.deepEqual(read[0].args[1],[f.pair.targetPartyId]);
+});
+
+test('duplicate search stops at its time budget and reports that results are incomplete',async()=>{
+ // A full page ends the scan normally and can be continued; only the budget makes results incomplete.
+ for(const [limit,batches,cut,nextOffset] of [[25,2,true,null],[1,1,false,1]]){
+  const f=fixture(),query=f.session.query;let scans=0,time=0;
+  f.session.query=async(sql,args)=>{
+   if(!sql.includes('merge:candidates'))return query(sql,args);
+   time+=1500;
+   if(++scans>5)return {rows:[]};
+   return {rows:Array.from({length:args[4]},(_,index)=>({party_id:`00000000-0000-4000-8000-${String(scans*100000+index).padStart(12,'0')}`,display_name:index<2?'zoë 山田':'Somebody Else'}))};
+  };
+  const service=createCrmMergeService({tenantPool:f.pool,moduleService:{authorize:async()=>({allowed:true})},auditService:{assertActor:async()=>{}},elapsed:()=>time});
+  const result=await service.duplicates({...f.base,partyId:f.pair.sourcePartyId,limit});
+  assert.equal(scans,batches);assert.equal(result.truncated,cut);assert.equal(result.nextOffset,nextOffset);
  }
 });

@@ -204,7 +204,7 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
     [id,status===null?null:oneOf(status,IDENTITY_STATUSES,'Identity status'),displayName===null?null:text(displayName,'Display name',200),passwordHash===null?null:text(passwordHash,'Password hash',4096),at,expected]);
    if(!rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Identity security version conflict. Reload before retrying.');
    await session.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=$2::timestamptz WHERE identity_id=$1 AND revoked_at IS NULL',[id,at]);
-   await appendAuditWith(session,{identityId:id,actorIdentityId,action:'identity.changed',targetType:'identity',targetId:id,at});
+   await appendAuditWith(session,{identityId:id,actorIdentityId,action:passwordHash===null?'identity.changed':'identity.password.changed',targetType:'identity',targetId:id,at});
    const mapped=mapIdentity(rows[0]);
    return {identity:mapped,securityVersion:mapped.securityVersion};
   });
@@ -776,6 +776,16 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   });
  }
 
+ // Every session of the identity, in any workspace, except the one presented.
+ async function revokeOtherSessions({identityId,keepToken,actorIdentityId=null}){
+  const identity=uuid(identityId,'Identity ID'),keep=digest(text(keepToken,'Current session token',4096)),at=currentTime();
+  return transaction(async session=>{
+   const result=await session.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=$3::timestamptz WHERE identity_id=$1 AND token_hash<>$2 AND revoked_at IS NULL',[identity,keep,at]);
+   await appendAuditWith(session,{identityId:identity,actorIdentityId,action:'session.revoked_others',targetType:'identity',targetId:identity,at,details:{count:result.rowCount}});
+   return {identityId:identity,revoked:Number(result.rowCount)};
+  });
+ }
+
  async function getTenantState(tenantId){
   const {rows}=await read(session=>session.query('SELECT tenant_id,status,lifecycle_version FROM wimblo_platform.tenant_state($1)',[uuid(tenantId,'Tenant ID')]));
   return rows[0]?{tenantId:rows[0].tenant_id,status:rows[0].status,lifecycleVersion:Number(rows[0].lifecycle_version)}:null;
@@ -788,6 +798,6 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
   createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,
   getMfaState,putMfaState,replaceRecoveryCodes,acknowledgeRecoveryCodeDelivery,consumeRecoveryCode,countRecoveryCodes,createMfaChallenge,getMfaChallenge,updateMfaChallenge,
-  createSession,getSession,revokeSessions,getTenantState,appendAudit,listTenantAudit
+  createSession,getSession,revokeSessions,revokeOtherSessions,getTenantState,appendAudit,listTenantAudit
  });
 }

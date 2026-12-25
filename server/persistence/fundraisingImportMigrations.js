@@ -201,5 +201,67 @@ export const fundraisingImportMigrations=migration=>[
   `DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
     EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=76 AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
    END $ddl$`
+ ]),
+ migration(77,'fundraising-ledger-guard-repair',[
+  `DO $ddl$ BEGIN
+    IF public.wimblo_crm_merge_inventory_ok() IS DISTINCT FROM true THEN
+     RAISE EXCEPTION 'Resolve schema drift before repairing the fundraising ledger guards' USING ERRCODE='23514';
+    END IF;
+   END $ddl$`,
+  // A bounced cheque on a cancelled or over-filled pledge must still be voidable, refundable and correctable downwards.
+  `CREATE OR REPLACE FUNCTION wimblo_pledge_linked_gift_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE
+     v_pledge record;
+     v_received bigint;
+     v_adds boolean:=true;
+    BEGIN
+     IF NEW.pledge_id IS NULL OR NEW.status<>'posted' THEN RETURN NEW; END IF;
+     IF TG_OP='UPDATE' THEN
+      v_adds:=NEW.pledge_id IS DISTINCT FROM OLD.pledge_id OR NEW.party_id<>OLD.party_id OR NEW.currency<>OLD.currency
+       OR NEW.amount_cents>OLD.amount_cents OR OLD.status<>'posted';
+     END IF;
+     SELECT party_id,currency,amount_cents,status INTO v_pledge FROM public.fundraising_pledges WHERE tenant_id=NEW.tenant_id AND pledge_id=NEW.pledge_id;
+     IF NOT FOUND THEN RAISE EXCEPTION 'Pledge was not found' USING ERRCODE='23503'; END IF;
+     IF v_adds AND v_pledge.status='cancelled' THEN
+      RAISE EXCEPTION 'A cancelled pledge cannot receive a gift' USING ERRCODE='23514',CONSTRAINT='fundraising_gift_pledge_capacity';
+     END IF;
+     IF NEW.party_id<>v_pledge.party_id OR NEW.currency<>v_pledge.currency THEN
+      RAISE EXCEPTION 'A pledge gift must match donor and currency' USING ERRCODE='23514',CONSTRAINT='fundraising_gift_pledge_capacity';
+     END IF;
+     SELECT COALESCE(sum(amount_cents),0) INTO v_received FROM public.fundraising_gifts
+      WHERE tenant_id=NEW.tenant_id AND pledge_id=NEW.pledge_id AND status='posted' AND gift_id<>NEW.gift_id;
+     IF v_adds AND v_received+NEW.amount_cents>v_pledge.amount_cents THEN
+      RAISE EXCEPTION 'A pledge cannot receive more than its committed amount' USING ERRCODE='23514',CONSTRAINT='fundraising_gift_pledge_capacity';
+     END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  // Check the changed gift only; a gift that no longer exists has nothing to balance.
+  `CREATE OR REPLACE FUNCTION wimblo_fundraising_allocations_balance() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE
+     v_tenant uuid;
+     v_gift uuid;
+     v_old_tenant uuid;
+     v_old_gift uuid;
+    BEGIN
+     IF TG_OP<>'DELETE' THEN v_tenant:=NEW.tenant_id; v_gift:=NEW.gift_id; END IF;
+     IF TG_OP<>'INSERT' THEN v_old_tenant:=OLD.tenant_id; v_old_gift:=OLD.gift_id; END IF;
+     IF EXISTS (
+      SELECT 1 FROM public.fundraising_gifts g
+      LEFT JOIN public.fundraising_gift_allocations a ON a.tenant_id=g.tenant_id AND a.gift_id=g.gift_id
+      WHERE (g.tenant_id=v_tenant AND g.gift_id=v_gift) OR (g.tenant_id=v_old_tenant AND g.gift_id=v_old_gift)
+      GROUP BY g.tenant_id,g.gift_id,g.amount_cents
+      HAVING count(a.gift_id)<1 OR count(a.gift_id)>100 OR COALESCE(sum(a.amount_cents),0)<>g.amount_cents
+     ) THEN
+      RAISE EXCEPTION 'Gift allocations must be 1 to 100 lines that add up to the gift amount' USING ERRCODE = '23514', CONSTRAINT = 'fundraising_gift_allocations_balance';
+     END IF;
+     RETURN NULL;
+    END
+   $fn$`,
+  // One legacy export file holds many pledges. Reference and idempotency key stay unique.
+  `DROP INDEX public.fundraising_pledge_import_source_uidx`,
+  `DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
+    EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=77 AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
+   END $ddl$`
  ])
 ];

@@ -7,7 +7,7 @@ import {installFundraisingRoutes,fundraisingGuards} from '../server/production/f
 import {createFundraisingRepository} from '../server/production/fundraisingRepository.js';
 import {createFundraisingService} from '../server/production/fundraisingService.js';
 import {requireModule} from '../server/production/moduleService.js';
-import {PersistenceError,PERSISTENCE_CODES} from '../server/persistence/index.js';
+import {PersistenceError,PERSISTENCE_CODES,persistenceFail} from '../server/persistence/index.js';
 
 const tenantId=randomUUID(),identityId=randomUUID();
 const id1=randomUUID(),id2=randomUUID(),partyId=randomUUID(),giftId=randomUUID(),campaignId=randomUUID(),designationId=randomUUID(),pledgeId=randomUUID();
@@ -305,4 +305,23 @@ test('the production app mounts fundraising routes behind the tenant session, bo
   assert.equal((await appRequest(injected,'/api/fundraising/receipts',{headers:cookie})).status,200);assert.deepEqual(installed,[['guards']]);
   const viewerWrite=await appRequest(injected,'/api/fundraising/gifts',{method:'POST',headers:{...cookie,'Content-Type':'application/json','Idempotency-Key':'k','X-CSRF-Token':'t'},body:JSON.stringify(giftBody)});
   assert.equal(viewerWrite.status,403);
+});
+
+test('the production app shows a conflict message only when the module marked it as written for the user',async t=>{
+  const {createProductionApp}=await import('../server/production/app.js');
+  const {refuse}=await import('../server/production/fundraisingRules.js');
+  const failures={marked:()=>refuse('This gift is part of an issued annual receipt. Void the annual receipt first.'),
+    unmarked:()=>persistenceFail(PERSISTENCE_CODES.CONFLICT,'duplicate key value violates unique constraint "fundraising_gifts_pkey"')};
+  let next='marked';
+  const pool={healthy:async()=>true},owner={membership:{role:'owner'},identityId:randomUUID(),tenantId:randomUUID()};
+  const app=createProductionApp({services:{identityService:{},sessionService:{cookieName:'session',authenticate:async()=>owner,isRecent:()=>true,verifyCsrf:()=>true},
+    moduleService:{authorize:async()=>({allowed:true})},fundraisingService:{voidGift:async()=>failures[next]()}},
+    controlPool:pool,tenantPool:pool,log:()=>{},config:{processRole:'web',appOrigin:'https://workspace.example.test',network:{trustedProxyCidrs:['127.0.0.1/32']}}});
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+  const voidGift=()=>fetch(`http://127.0.0.1:${server.address().port}/api/fundraising/gifts/${giftId}/void`,{method:'POST',
+    headers:{Origin:'https://workspace.example.test','X-Forwarded-Proto':'https','Content-Type':'application/json',Cookie:'session=owner','X-CSRF-Token':'csrf'},body:JSON.stringify({expectedVersion:1,reason:'duplicate'})});
+  let response=await voidGift();
+  assert.deepEqual([response.status,await response.json()],[409,{error:'This gift is part of an issued annual receipt. Void the annual receipt first.',code:'CONFLICT_REFUSED'}]);
+  next='unmarked';response=await voidGift();
+  assert.deepEqual([response.status,await response.json()],[409,{error:'Request was refused.',code:'REQUEST_REFUSED'}]);
 });

@@ -23,11 +23,11 @@ const mapJob=row=>row?{
  ...(row.created===undefined?{}:{created:Boolean(row.created)})
 }:null;
 
-export function createJobRepository({tenantPool,clock=()=>new Date(),leaseMs=30_000,retryBaseMs=1_000,retryMaxMs=300_000}={}){
+export function createJobRepository({tenantPool,clock=()=>new Date(),leaseMs=30_000,retryBaseMs=1_000,retryMaxMs=300_000,suspendedDelayMs=300_000}={}){
  if(!tenantPool||typeof tenantPool.withTransaction!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A tenant PostgreSQL pool is required.');
- positive(leaseMs,'Job lease duration',86_400_000);positive(retryBaseMs,'Retry base delay',86_400_000);positive(retryMaxMs,'Retry maximum delay',86_400_000);
+ positive(leaseMs,'Job lease duration',86_400_000);positive(retryBaseMs,'Retry base delay',86_400_000);positive(retryMaxMs,'Retry maximum delay',86_400_000);positive(suspendedDelayMs,'Suspended job delay',86_400_000);
  if(retryBaseMs>retryMaxMs)persistenceFail(PERSISTENCE_CODES.INVALID,'Retry base delay cannot exceed the retry maximum.');
- const metrics={claims:0,attempts:0,retries:0,deadLetters:0,completed:0,heartbeats:0,queueLagMs:0};
+ const metrics={claims:0,attempts:0,retries:0,deferrals:0,deadLetters:0,completed:0,heartbeats:0,queueLagMs:0};
  const now=()=>instant(clock(),'Clock value');
  const conflict=action=>persistenceFail(PERSISTENCE_CODES.CONFLICT,`Job ${action} was refused because the lease is stale, expired or owned by another worker.`);
 
@@ -91,8 +91,12 @@ export function createJobRepository({tenantPool,clock=()=>new Date(),leaseMs=30_
       UPDATE wimblo_platform.durable_jobs j SET state='leased',lease_owner=$3,lease_expires_at=$5,attempts=j.attempts+1,version=j.version+1,updated_at=$4
       FROM candidates c WHERE j.tenant_id=c.tenant_id AND j.job_id=c.job_id RETURNING j.*
     ), logged AS (
-      INSERT INTO wimblo_platform.durable_job_attempts(tenant_id,job_id,attempt,worker_id,started_at)
-      SELECT tenant_id,job_id,attempts,$3,$4 FROM claimed RETURNING tenant_id,job_id
+      INSERT INTO wimblo_platform.durable_job_attempts AS a(tenant_id,job_id,attempt,worker_id,started_at)
+      SELECT tenant_id,job_id,attempts,$3,$4 FROM claimed
+      -- Only a deferred slot is reused: defer() gave its attempt number back.
+      ON CONFLICT (tenant_id,job_id,attempt) DO UPDATE SET worker_id=EXCLUDED.worker_id,started_at=EXCLUDED.started_at,finished_at=NULL,outcome=NULL,error_code=NULL,error_detail=NULL
+      WHERE a.error_code='MODULE_SUSPENDED'
+      RETURNING tenant_id,job_id
     ) SELECT claimed.* FROM claimed JOIN logged USING(tenant_id,job_id)`,[tenant,queueValue,worker,claimedAt,expiresAt,count,allowedKinds]);
    return {jobs:rows.map(mapJob),swept:exhausted.rowCount};
   });
@@ -153,6 +157,21 @@ export function createJobRepository({tenantPool,clock=()=>new Date(),leaseMs=30_
   if(!result.rowCount)conflict('retry');metrics.retries++;return mapJob(result.rows[0]);
  }
 
+ // A suspended module is not a failed attempt. The job waits and its attempt number is returned, so suspension of any
+ // length never dead-letters it. The history row keeps the latest deferral until the next claim reuses the slot.
+ async function defer({tenantId,jobId:id,workerId,version,expectedVersion=version}){
+  const tenant=assertTenantId(tenantId),identity=jobId(id),worker=workerName(workerId),fence=positive(expectedVersion,'Job version',2_147_483_647),at=now(),availableAt=new Date(at.getTime()+suspendedDelayMs);
+  const result=await tenantPool.withTransaction(tenant,session=>session.query(`/*job:defer*/
+   WITH owned AS (
+    UPDATE wimblo_platform.durable_jobs SET state='retry_wait',lease_owner=NULL,lease_expires_at=NULL,available_at=$6,attempts=attempts-1,updated_at=$5,version=version+1
+    WHERE tenant_id=$1 AND job_id=$2 AND state='leased' AND lease_owner=$3 AND version=$4 AND lease_expires_at>$5 RETURNING *
+   ), finished AS (
+    UPDATE wimblo_platform.durable_job_attempts a SET finished_at=$5,outcome='retry',error_code='MODULE_SUSPENDED',error_detail='Capability is suspended; the job was deferred.' FROM owned o
+    WHERE a.tenant_id=o.tenant_id AND a.job_id=o.job_id AND a.attempt=o.attempts+1 AND a.worker_id=$3 AND a.finished_at IS NULL RETURNING a.tenant_id,a.job_id
+   ) SELECT owned.* FROM owned JOIN finished USING(tenant_id,job_id)`,[tenant,identity,worker,fence,at,availableAt]));
+  if(!result.rowCount)conflict('deferral');metrics.deferrals++;return mapJob(result.rows[0]);
+ }
+
  async function release({tenantId,jobId:id,workerId,version,expectedVersion=version}){
   const tenant=assertTenantId(tenantId),identity=jobId(id),worker=workerName(workerId),fence=positive(expectedVersion,'Job version',2_147_483_647),at=now();
   const result=await tenantPool.withTransaction(tenant,session=>session.query(`/*job:release-unstarted*/
@@ -171,5 +190,5 @@ export function createJobRepository({tenantPool,clock=()=>new Date(),leaseMs=30_
   if(!result.rowCount)conflict('unstarted release');return mapJob(result.rows[0]);
  }
 
- return Object.freeze({enqueue,enqueueInTransaction,claim,heartbeat,complete,retry,release,deadLetter,getMetrics:()=>Object.freeze({...metrics})});
+ return Object.freeze({enqueue,enqueueInTransaction,claim,heartbeat,complete,retry,defer,release,deadLetter,getMetrics:()=>Object.freeze({...metrics})});
 }

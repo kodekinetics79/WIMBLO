@@ -9,11 +9,13 @@ export const memberChange=z.object({
  expectedVersion:z.number().int().positive(),role:z.enum(['admin','staff','viewer']).optional(),status:z.enum(['active','suspended']).optional()
 }).strict().refine(input=>(input.role===undefined)!==(input.status===undefined));
 
+export const passwordRule=z.string().max(256).refine(value=>value.isWellFormed()&&value.trim().length>0&&[...value].length>=14);
+
 const ownerAcceptance=z.strictObject({
  token:z.string().trim().min(1).max(4096),
  email:z.string().trim().toLowerCase().max(320).email(),
  displayName:z.string().trim().min(1).max(120).refine(value=>value.isWellFormed()&&!/[\u0000-\u001f\u007f]/.test(value)),
- password:z.string().max(256).refine(value=>value.isWellFormed()&&value.trim().length>0&&[...value].length>=14)
+ password:passwordRule
 });
 // Provisioning predates typed workspace invitations. Its signature alone does not confer owner authority.
 const ownerClaims=z.strictObject({
@@ -161,6 +163,11 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   return cleanIdentity(identity);
  }
 
+ // The caller has just proved the current password for this exact identity row; a later change to that row refuses the write.
+ async function changeOwnPassword({account,password}){
+  return cleanIdentity(await repository.changeIdentity({identityId:account.identityId,passwordHash:await passwordHash(password),expectedSecurityVersion:account.securityVersion,actorIdentityId:account.identityId}));
+ }
+
  async function listActiveMemberships(identityId){
   const identity=await repository.getIdentity(identityId);
   if(identity.status!=='active')return [];
@@ -246,5 +253,5 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   updateCoreTeam:teamOperation('updateCoreTeam'),changeCoreAccess:teamOperation('changeCoreAccess')
  };
  const managedInvitations=createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,now});
- return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
+ return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,changeOwnPassword,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
 }

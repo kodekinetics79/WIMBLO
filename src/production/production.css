@@ -210,9 +210,9 @@
 .fr-header h1{margin:.1rem 0;font-weight:500;letter-spacing:-.02em}
 .fr-panel-head h2,.fr-detail h2,.fr-settings h2{margin:.2rem 0}
 .fr-workspace button,.fr-dialog button{border:1px solid var(--river);border-radius:6px;background:var(--river);color:var(--paper);padding:.65rem 1rem;min-height:44px}
-.fr-workspace button:disabled,.fr-dialog button:disabled{background:color-mix(in srgb,var(--ink) 18%,var(--paper));border-color:var(--line);color:color-mix(in srgb,var(--ink) 70%,var(--paper));cursor:not-allowed}
+.fr-workspace button:disabled,.fr-dialog button:disabled,.fr-workspace button[aria-disabled=true]{background:color-mix(in srgb,var(--ink) 18%,var(--paper));border-color:var(--line);color:color-mix(in srgb,var(--ink) 70%,var(--paper));cursor:not-allowed}
 .fr-workspace .prod-secondary,.fr-dialog .prod-secondary{background:var(--paper);color:var(--river)}
-.fr-workspace .prod-secondary:disabled,.fr-dialog .prod-secondary:disabled{background:var(--paper)}
+.fr-workspace .prod-secondary:disabled,.fr-workspace .prod-secondary[aria-disabled=true],.fr-dialog .prod-secondary:disabled{background:var(--paper)}
 .fr-workspace .prod-danger,.fr-dialog .prod-danger{background:var(--alert);border-color:var(--alert)}
 .fr-workspace :focus-visible,.fr-dialog :focus-visible{outline:3px solid var(--river);outline-offset:2px}
 .fr-tabs{display:flex;gap:.25rem;overflow-x:auto;border-bottom:1px solid var(--line)}

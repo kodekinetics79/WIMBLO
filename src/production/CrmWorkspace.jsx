@@ -11,6 +11,7 @@ const WorkspaceAccess=lazy(()=>import('./WorkspaceAccess.jsx'));
 const WorkspaceTeams=lazy(()=>import('./WorkspaceTeams.jsx'));
 const WorkspaceConnection=lazy(()=>import('./WorkspaceConnection.jsx'));
 const WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.jsx'));
+const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 const AuditWorkspace=lazy(()=>import('./AuditWorkspace.jsx'));
 const SalesTargets=lazy(()=>import('./SalesTargets.jsx'));
 const SalesCatalog=lazy(()=>import('./SalesCatalog.jsx'));
@@ -92,7 +93,7 @@ const navigationSections=[
  ['Giving & growth',['sales','fundraising','grants','marketing']],
  ['Community',['membership','events','volunteer']],
  ['Operations',['service','payments','intelligence']],
- ['Management',['reports','audit','settings','accept-invitation']]
+ ['Management',['reports','audit','settings','security','accept-invitation']]
 ];
 export function groupNavigation(items){
  const known=new Set(navigationSections.flatMap(([,keys])=>keys));
@@ -315,7 +316,7 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
 
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile}){
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile}){
  const navigation=useMemo(()=>{
   const items=navigationForModules(modules,session.membership.role);
   const core=modules.find(item=>item.code==='core');
@@ -326,9 +327,10 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    items.push({key:'audit',label:'Audit log',writable:false});
    items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
   }
+  if(!synthetic)items.push({key:'security',label:'Account security',writable:false});
   items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
   return items;
- },[modules,session.membership.role]);
+ },[modules,session.membership.role,synthetic]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
@@ -389,13 +391,24 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    },0);
   }
  }
- function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}if(typeof window!=='undefined'){const url=new URL(window.location.href);next==='home'?url.searchParams.delete('view'):url.searchParams.set('view',next);window.history.pushState({},'',url.pathname+url.search);}showRoute(next,focus);}
+ // Set by Account security while unsaved recovery codes are on screen.
+ const leaveGuard=useRef(null);
+ function guarded(move){
+  if(!leaveGuard.current)return move();
+  if(!navRef.current?.classList.contains('is-open'))return leaveGuard.current(move);
+  // The page behind an open mobile drawer is inert, so close it and let focus reach the menu button before asking.
+  closeDrawer();setTimeout(()=>leaveGuard.current?.(move),0);
+ }
+ function pushRoute(next){if(typeof window!=='undefined'){const url=new URL(window.location.href);next==='home'?url.searchParams.delete('view'):url.searchParams.set('view',next);window.history.pushState({},'',url.pathname+url.search);}}
+ function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}const move=()=>{pushRoute(next);showRoute(next,focus);};next==='security'?move():guarded(move);}
  useEffect(()=>{
   if(typeof window==='undefined'||initialRoute)return;
   function restore(traversal=false){
    const url=new URL(window.location.href),requested=url.searchParams.get('view')||'home',next=navigation.some(item=>item.key===requested)?requested:'home';
    if(next!==requested){url.searchParams.delete('view');window.history.replaceState({},'',url.pathname+url.search);}
-   if(traversal)showRoute(next);else setRoute(next);
+   if(!traversal)setRoute(next);
+   else if(leaveGuard.current&&next!=='security'){pushRoute('security');guarded(()=>{pushRoute(next);showRoute(next);});}
+   else showRoute(next);
   }
   const onPopState=()=>restore(true);restore();window.addEventListener('popstate',onPopState);
   return()=>window.removeEventListener('popstate',onPopState);
@@ -451,11 +464,11 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
  return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
  <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
-  onSignOut={onSignOut} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus}/>
+  onSignOut={()=>guarded(()=>onSignOut?.())} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus}/>
  <div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer} onKeyDown={trapDrawerFocus}>
   <WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
    searchState={searchState} searchResults={searchResults} clearSearch={clearSearch} selectParty={selectParty} navigate={navigate}
-   labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={onSwitchTenant} synthetic={synthetic} onReset={onReset}
+   labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={id=>guarded(()=>onSwitchTenant?.(id))} synthetic={synthetic} onReset={onReset}
    routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>
   <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
  <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief">
@@ -485,5 +498,5 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}
  {session.membership.role==='owner'?<WorkspaceConnection key={'connection-'+membershipId} client={client} role={session.membership.role}/>:null}
-</>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources})}</Suspense></main></div></div>;
+</>:route==='security'&&navigation.some(item=>item.key==='security')?<AccountSecurity key={session.membership.membershipId} client={client} onRecoverySaved={onRecoverySaved} leaveGuard={leaveGuard}/>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources})}</Suspense></main></div></div>;
 }
