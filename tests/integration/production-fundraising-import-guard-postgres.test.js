@@ -106,3 +106,52 @@ test('migration 74 refuses forged split facts at direct SQL insertion and retain
  assert.equal(history.current.postedCents,125);
  assert.equal(history.current.rows[0].allocations.find(a=>a.designationId===one).amountCents,90);
 });
+
+
+test('migration 76 binds historical-pledge inserts to the trusted actor, freezes the creator and leaves owner restore available',async t=>{
+ const {origin,accounts,tenantPool,database}=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeFundraising:true});
+ const {desktop:a,mobile:b}=accounts,{tenantId}=a,{identityId}=a.owner;
+ const login=async(account)=>{
+  const client=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,extraHTTPHeaders:{Origin:origin},maxRedirects:0});
+  t.after(()=>client.dispose());
+  const {challengeToken}=await (await client.post('/api/auth/login',{data:{email:account.email,password:account.password}})).json();
+  const verified=await client.post('/api/auth/mfa/verify',{data:{challengeToken,code:totp(account.secret)}});
+  assert.equal(verified.status(),200);
+  const {csrfToken}=await verified.json();
+  return async(path,data,method='POST')=>{
+   const response=await client.fetch(path,{method,data,headers:{'X-CSRF-Token':csrfToken}});
+   assert.ok(response.ok(),`${method} ${path}: ${response.status()}`);
+   return response.json();
+  };
+ };
+ const call=await login(a.owner),foreign=await login(b.owner);
+ await call(base+'/settings',{baseCurrency:'USD',fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,expectedVersion:0},'PUT');
+ const {party:{partyId}}=await call('/api/crm/people',{firstName:'Actor',lastName:'Guard',displayName:'Actor Guard',status:'active'});
+ const source=sha256(randomUUID()),externalRef='TRUSTED-'+randomUUID();
+ const pledgeId=randomUUID();
+ const insert=(db,actor,id=pledgeId,ref=externalRef,digest=source)=>{return db.query(
+  `/*historical-pledge:insert*/ INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,status,created_by_identity_id,
+    import_source_sha256,import_external_ref,import_idempotency_key,pledge_request_sha256)
+   VALUES($1,$2,$3,'Trusted historical actor',10000,'USD','2024-01-31',4,'quarterly','active',$4,$5,$6,$7,$8)`,
+  [tenantId,id,partyId,actor,digest,ref,'pledge-import:'+ref,sha256('request-'+ref)]);};
+ const attempt=(actor=identityId,bind=true)=>tenantPool.withTransaction(tenantId,async db=>{
+  if(bind)await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);
+  return insert(db,actor);
+ });
+ const reject=async(promise,code='42501')=>assert.rejects(promise,error=>error.detail?.pgCode===code);
+ await reject(attempt(a.viewer.identityId));
+ await reject(attempt(identityId,false));
+ await reject(attempt(b.owner.identityId));
+ await tenantPool.withTransaction(tenantId,async db=>db.query("UPDATE wimblo_platform.tenant_modules SET state='suspended' WHERE tenant_id=$1 AND module_key='fundraising'",[tenantId]));
+ await reject(attempt());
+ await tenantPool.withTransaction(tenantId,async db=>db.query("UPDATE wimblo_platform.tenant_modules SET state='enabled' WHERE tenant_id=$1 AND module_key='fundraising'",[tenantId]));
+ await attempt();
+ await assert.rejects(tenantPool.withTransaction(tenantId,db=>db.query(
+  'UPDATE fundraising_pledges SET created_by_identity_id=$3 WHERE tenant_id=$1 AND pledge_id=$2',[tenantId,pledgeId,a.viewer.identityId]
+ )),error=>error.detail?.pgCode==='23514');
+ const url=localDatabaseUrl();url.pathname='/'+database;
+ const restore=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
+ try{await restore.withTransaction(tenantId,db=>insert(db,identityId,randomUUID(),'RESTORE-'+randomUUID(),sha256(randomUUID())));}finally{await restore.end();}
+ const {rows}=await tenantPool.withTenantSession(tenantId,db=>db.query('SELECT created_by_identity_id FROM fundraising_pledges WHERE tenant_id=$1 ORDER BY created_at',[tenantId]));
+ assert.ok(rows.length>=2);assert.ok(rows.every(row=>row.created_by_identity_id===identityId));
+});

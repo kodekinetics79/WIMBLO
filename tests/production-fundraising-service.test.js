@@ -12,6 +12,10 @@ const NOW='2026-06-15T12:00:00.000Z',clock=()=>new Date(NOW);
 const tenantId=randomUUID(),actorIdentityId=randomUUID(),otherActor=randomUUID();
 const partyId=randomUUID(),d1=randomUUID(),d2=randomUUID(),campaignId=randomUUID(),pledgeId=randomUUID(),giftId=randomUUID();
 const code=expected=>error=>{assert.equal(error.code,expected,error.message);return true;};
+const historicalRequestHash=pledge=>sha256(canonicalJson({request:'fundraising.pledge.import',version:1,pledge:{
+ partyId:pledge.partyId,name:pledge.name,amountCents:pledge.amountCents,currency:pledge.currency,startDate:pledge.startDate,
+ installments:pledge.installments,frequency:pledge.frequency,designationId:pledge.designationId,campaignId:pledge.campaignId,
+ status:pledge.status,notes:pledge.notes,externalRef:pledge.externalRef,importSourceSha256:pledge.importSourceSha256}}));
 const INVALID=code(PERSISTENCE_CODES.INVALID),CONFLICT=code(PERSISTENCE_CODES.CONFLICT),NOT_FOUND=code(PERSISTENCE_CODES.NOT_FOUND),ISOLATION=code(PERSISTENCE_CODES.ISOLATION);
 
 // A scripted pool: every statement carries a /*marker*/, and the test supplies the rows for the markers it expects.
@@ -457,6 +461,25 @@ test('historical pledge commitments preserve original terms, provenance and exac
   const conflictHandlers={...handlers,'fr-pledge-import:idempotent':[{pledge_id:pledgeId,pledge_request_sha256:'d'.repeat(64),import_source_sha256:sourceSha256,import_external_ref:externalRef,import_idempotency_key:idempotencyKey,party_id:partyId,name:'Other terms',amount_cents:'100000',currency:'USD',start_date:'2025-01-31',installments:4,frequency:'quarterly',designation_id:d1,campaign_id:campaignId,status:'active',notes:null,created_by_identity_id:actorIdentityId,version:1}]};
   await assert.rejects(createFundraisingRepository({tenantPool:scripted(conflictHandlers).pool,clock}).createHistoricalPledge({...base,partyId,name:'Archived capital pledge',amountCents:100000,startDate:'2025-01-31',installments:4,frequency:'quarterly',designationId:d1,campaignId,importSourceSha256:sourceSha256,externalRef}),CONFLICT);
   await assert.rejects(createFundraisingRepository({tenantPool:scripted(handlers).pool,clock}).createHistoricalPledge({...base,partyId,name:'Archived capital pledge',amountCents:100000,startDate:'2025-01-31',installments:4,frequency:'quarterly',designationId:d1,campaignId,importSourceSha256:'bad',externalRef}),INVALID);
+});
+
+test('a simultaneous historical pledge winner is re-read and returned as an exact replay',async()=>{
+ const externalRef='LEGACY-CONCURRENT',sourceSha256='c'.repeat(64),request={...base,partyId,name:'Concurrent archive',amountCents:100000,
+  startDate:'2025-01-31',installments:4,frequency:'quarterly',designationId:d1,campaignId,importSourceSha256:sourceSha256,externalRef};
+ const hash=historicalRequestHash({...request,notes:null,status:'active'});
+ let reads=0,inserts=0;
+ const winner=pledgeRow({pledge_id:'11111111-1111-4111-8111-111111111111',party_id:partyId,name:'Concurrent archive',amount_cents:'100000',start_date:'2025-01-31',installments:4,
+  frequency:'quarterly',designation_id:d1,campaign_id:campaignId,status:'active',created_by_identity_id:actorIdentityId,version:1,import_source_sha256:sourceSha256,
+  import_external_ref:externalRef,import_idempotency_key:'pledge-import:'+externalRef,pledge_request_sha256:hash});
+ const handlers={
+  'fr-settings:get':[settingsRow()],'fr-party:exists':[{ok:1}],'fr-designation:exists':[{ok:1}],
+  'fr-campaign:exists':[{campaign_id:campaignId,status:'completed'}],
+  'fr-pledge-import:idempotent':()=>(++reads===1?[]:[winner]),
+  'fr-pledge:insert':()=>{inserts++;return [];},'fr-event:insert':{rows:[],rowCount:1},'fr-pledge:gifts':[]
+ };
+ const f=scripted(handlers),result=await createFundraisingRepository({tenantPool:f.pool,clock}).createHistoricalPledge(request);
+ assert.equal(reads,2);assert.equal(inserts,1);assert.equal(result.pledgeId,winner.pledge_id);assert.equal(result.replayed,true);
+ assert.ok(!f.names().includes('fr-event:insert'));
 });
 
 test('pledges: create validates references and currency, update cannot drop below received, reads derive the schedule',async()=>{

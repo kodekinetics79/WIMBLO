@@ -171,5 +171,35 @@ export const fundraisingImportMigrations=migration=>[
   `DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
     EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=75 AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
    END $ddl$`
+ ]),
+ migration(76,'fundraising-historical-pledge-trusted-actor',[
+  // Migration 75 checked tenant and administrator role but did not bind the
+  // claimed creator to the transaction actor. Keep it checksum-pinned and repair
+  // the guard forward using the same trusted-context contract as migration 74.
+  `CREATE OR REPLACE FUNCTION public.wimblo_historical_pledge_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+   DECLARE
+    restoring boolean:=current_user=pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid=TG_RELID));
+   BEGIN
+    IF TG_OP='INSERT' AND NEW.import_source_sha256 IS NOT NULL THEN
+     IF NOT restoring AND (
+       NEW.tenant_id IS DISTINCT FROM public.wimblo_current_tenant() OR
+       NEW.created_by_identity_id IS DISTINCT FROM nullif(current_setting('wimblo.actor_identity_id',true),'')::uuid OR
+       coalesce(public.wimblo_crm_customization_role(NEW.created_by_identity_id),'') NOT IN ('owner','admin') OR
+       NOT EXISTS(SELECT 1 FROM wimblo_platform.tenant_modules WHERE tenant_id=NEW.tenant_id AND module_key='fundraising' AND state='enabled' FOR SHARE)
+     ) THEN RAISE EXCEPTION 'Historical pledge import requires an active administrator' USING ERRCODE='42501'; END IF;
+     IF NEW.status<>'active' OR NOT EXISTS(SELECT 1 FROM public.parties p WHERE p.tenant_id=NEW.tenant_id AND p.party_id=NEW.party_id AND p.status='active')
+       OR (NEW.designation_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.fundraising_designations d WHERE d.tenant_id=NEW.tenant_id AND d.designation_id=NEW.designation_id AND d.status='active'))
+       OR (NEW.campaign_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.fundraising_campaigns c WHERE c.tenant_id=NEW.tenant_id AND c.campaign_id=NEW.campaign_id))
+     THEN RAISE EXCEPTION 'Historical pledge references are unavailable' USING ERRCODE='23514'; END IF;
+    ELSIF TG_OP='UPDATE' AND (OLD.created_by_identity_id IS DISTINCT FROM NEW.created_by_identity_id
+      OR OLD.import_source_sha256 IS DISTINCT FROM NEW.import_source_sha256 OR OLD.import_external_ref IS DISTINCT FROM NEW.import_external_ref
+      OR OLD.import_idempotency_key IS DISTINCT FROM NEW.import_idempotency_key OR OLD.pledge_request_sha256 IS DISTINCT FROM NEW.pledge_request_sha256) THEN
+     RAISE EXCEPTION 'Historical pledge provenance and creator are immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+   END $fn$`,
+  `DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
+    EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=76 AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
+   END $ddl$`
  ])
 ];
