@@ -242,6 +242,17 @@ test('a defined dataset keeps its own frozen roles and fields',()=>{
  for(const part of [vault.readRoles,vault.exportRoles,vault.fields,vault.fields.status])assert.ok(Object.isFrozen(part));
 });
 
+test('a wrong fixed column stops start-up, and a defined one cannot be removed later',()=>{
+ for(const fixedColumns of ['status',['missing'],['toString'],['status','status']])
+  assert.throws(()=>defineReportDatasets({vault:{...complete,fixedColumns}}),/vault.*fixedColumns/,JSON.stringify(fixedColumns));
+ assert.throws(()=>defineReportDatasets({vault:{...complete,fixedColumn:['status']}}),/vault.*fixedColumn/);
+ for(const spec of [{adminOnlyColumn:''},{adminOnlyColum:'internal'}])assert.throws(()=>defineReportDatasets({vault:{...complete,...spec}}),/vault.*adminOnlyColum/);
+ const fixedColumns=['status'],{vault}=defineReportDatasets({vault:{...complete,fixedColumns}});
+ fixedColumns.pop();
+ assert.deepEqual(vault.fixedColumns,['status']);
+ assert.ok(Object.isFrozen(vault.fixedColumns));
+});
+
 test('two datasets with one key stop start-up',()=>{
  assert.deepEqual(Object.keys(defineReportDatasets({vault:complete},{other:complete})),['vault','other']);
  assert.throws(()=>defineReportDatasets({vault:complete},{vault:complete}),/vault.*twice/);

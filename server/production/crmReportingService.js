@@ -49,7 +49,10 @@ const DECLARATIONS={table:name,id:name,date:name,fields:validFields,
  readRoles:value=>roleList(value,ROLES)&&value.length>0,exportRoles:(value,spec)=>roleList(value,spec.readRoles),recentAuth:flag,savable:flag,
  // A stored schedule result is a lasting copy that is prepared with nobody signed in.
  schedulable:(value,spec)=>flag(value)&&!(value&&spec.recentAuth),
- requiresEnabled:value=>value===undefined||flag(value),
+ requiresEnabled:value=>value===undefined||flag(value),datePlain:value=>value===undefined||flag(value),
+ adminOnlyColumn:value=>value===undefined||name(value),
+ // Columns, such as a test-only marker, that every result and file carries.
+ fixedColumns:(value,spec)=>value===undefined||(Array.isArray(value)&&new Set(value).size===value.length&&value.every(field=>Object.hasOwn(spec.fields,field))),
  module:value=>value===null||CAPABILITY_CATALOG.some(pack=>pack.code===value),source:value=>name(value)||typeof value==='function'};
 // Takes one group of specs per dataset file, so a key declared twice stops start-up instead of replacing the first.
 export function defineReportDatasets(...groups){
@@ -58,11 +61,13 @@ export function defineReportDatasets(...groups){
   const invalid=declaration=>new TypeError(`Report dataset ${key} has a missing or invalid ${declaration} declaration.`);
   if(Object.hasOwn(datasets,key))throw new TypeError(`Report dataset ${key} is declared twice.`);
   for(const [declaration,valid] of Object.entries(DECLARATIONS))if(!valid(spec[declaration],spec))throw invalid(declaration);
+  // A misspelled declaration would otherwise be dropped without a word.
+  for(const declaration of Object.keys(spec))if(!Object.hasOwn(DECLARATIONS,declaration))throw new TypeError(`Report dataset ${key} has an unknown ${declaration} declaration.`);
   const source=typeof spec.source==='function'?spec.source(spec):spec.source;
   if(!name(source))throw invalid('source');
   // Copies, so nothing that still holds the declared objects can widen a dataset later.
   const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false}])=>[field,Object.freeze({column,type,plainDate})]));
-  datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fields:Object.freeze(fields)});
+  datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fixedColumns:Object.freeze([...spec.fixedColumns??[]]),fields:Object.freeze(fields)});
  }
  return Object.freeze(datasets);
 }
@@ -120,7 +125,7 @@ export function validateReportDefinition(input,datasets=REPORT_DATASETS){
  let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!knownKey(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
  let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');const from=Date.parse(`${range.from}T00:00:00Z`),to=Date.parse(`${range.to}T00:00:00Z`);if(to<from||(to-from)/86400000>366)fail('Report date range exceeds 366 days.');dateRange={from:range.from,to:range.to};}
  // A dataset's fixed columns go into every result and file, whether or not the caller asked for them.
- const fixed=(spec.fixedColumns??[]).filter(field=>!input.columns.includes(field));
+ const fixed=spec.fixedColumns.filter(field=>!input.columns.includes(field));
  return {dataset:input.dataset,columns:[...fixed,...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
 }
 
