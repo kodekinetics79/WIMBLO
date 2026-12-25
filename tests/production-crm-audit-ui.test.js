@@ -22,8 +22,8 @@ test('only owners and admins with Core read can open the audit route on desktop 
   for(const mobile of [false,true]){
     for(const role of ['owner','admin']){
       const html=route(role,[core],mobile);
-      assert.match(html,/<nav>.*aria-current="page"[^>]*><span>Audit log<\/span>/);
-      assert.equal(html.match(/<nav>/g).length,1);
+      assert.match(html,/<nav aria-label="Workspace sections">.*aria-current="page"[^>]*><span>Audit log<\/span>/);
+      assert.equal(html.match(/<nav\b/g).length,1);
       assert.doesNotMatch(html,/Today’s operating brief/);
     }
     for(const [role,modules] of [['viewer',[core]],['staff',[core]],['support',[core]],['owner',[]],['admin',[{...core,state:'disabled'}]],['admin',[{...core,capabilities:[]}]]]){

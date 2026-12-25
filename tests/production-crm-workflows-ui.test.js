@@ -9,7 +9,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 function harness(path){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
-const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
+const find=(node,predicate)=>{if(Array.isArray(node)){for(const child of node){const match=find(child,predicate);if(match)return match;}return null;}if(!node||typeof node!=='object')return null;if(predicate(node))return node;if(typeof node.type==='function'){try{return find(node.type(node.props),predicate);}catch{return null;}}for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
 const html=tree=>renderToStaticMarkup(tree);
 const party={partyId:'20000000-0000-4000-8000-000000000001',partyType:'person',displayName:'Avery & Co',status:'active',version:3,firstName:'Avery',lastName:'Chen'};
 const signedInId='10000000-0000-4000-8000-000000000001',secondId='10000000-0000-4000-8000-000000000002',members=[{identityId:signedInId,displayName:'Avery Staff',role:'staff'},{identityId:secondId,displayName:'Morgan Owner',role:'owner'}],subject={subjectId:party.partyId,subjectType:'party',ownerIdentityId:signedInId,version:4};
@@ -160,8 +160,9 @@ test('global search labels import-reversed results without relabeling ordinary i
  const props={...directoryProps,initialRoute:'home',client:{request:async(path)=>{
   calls.push(path);return {parties:[importReversedParty,inactiveParty,party]};
  }}};
- const input=find(h.render(props),node=>node.props?.['aria-label']==='Search people and organizations');
- input.props.onChange({target:{value:'person'}});
+ const initial=h.render(props);
+ const input=find(initial,node=>node.props?.['aria-label']==='Search people and organizations');
+ assert.ok(input);input.props.onChange({target:{value:'person'}});
  h.render(props);
  const searchEffect=h.effects()[2];
  const cleanup=searchEffect();

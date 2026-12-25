@@ -106,6 +106,45 @@ test('desktop navigation rail scrolls when its content exceeds the viewport',()=
  assert.match(css,/\.prod-rail\s+:focus-visible\{[^}]*outline:3px solid var\(--river\)/);
 });
 
+test('enterprise shell uses compact grouped navigation and a restrained command header',()=>{
+ const css=readFileSync(new URL('src/production/production.css',root),'utf8');
+ const shell=css.match(/\.production-shell\{([^}]*)\}/)?.[1]||'',rail=css.match(/\.prod-rail\{([^}]*)\}/)?.[1]||'',topbar=css.match(/\.prod-topbar\{([^}]*)\}/)?.[1]||'',context=css.match(/\.prod-topbar-context\{([^}]*)\}/)?.[1]||'',group=css.match(/\.prod-nav-label\{([^}]*)\}/)?.[1]||'';
+ assert.match(shell,/grid-template-columns:232px minmax\(0,1fr\)/);
+ assert.match(rail,/border-radius:6px|overflow-y:auto/);
+ assert.match(topbar,/background:var\(--rail\)/);
+ assert.match(context,/display:grid/);
+ assert.doesNotMatch(group,/text-transform:uppercase/);
+ assert.match(css,/\.prod-menu\{[^{}]*[^}]*\}/);
+ assert.match(css,/\.brief-actions \.brief-primary\{[^}]*background:var\(--river\)[^}]*color:var\(--paper\)/);
+ assert.doesNotMatch(css,/background:(?:linear|radial)-gradient/i);
+});
+
+test('enterprise shell uses only the 6px control and 8px panel radii',()=>{
+ const css=readFileSync(new URL('src/production/production.css',root),'utf8');
+ const shell=css.slice(0,css.indexOf('/* fundraising pack */'));
+ const radii=new Set([...shell.matchAll(/(?:\.prod-(?:rail|tenant|identity|avatar|topbar|search|menu)|\.brief-(?:hero|workspace-link|workspace-icon|columns|section|guide)|\.guided-tips)[^{]*\{[^}]*border-radius:([^;}]+)/g)].map(([,value])=>value.trim()).filter(value=>!value.startsWith('var\(')&&!/^(?:0|50%|999px)$/.test(value)));
+ assert.deepEqual([...radii].sort(),['6px','8px']);
+});
+
+test('production shell declares a 320px responsive layout and visible reduced-motion policy',()=>{
+ const css=readFileSync(new URL('src/production/production.css',root),'utf8');
+ assert.match(css,/body\{[^}]*min-width:320px/);
+ assert.match(css,/@media\s*\(max-width:700px\)/);
+ assert.match(css,/\/\*[^*]*420px[^*]*\*\/|@media\s*\(max-width:700px\)/);
+ assert.match(css,/@media\s*\(prefers-reduced-motion:no-preference\)/);
+ assert.match(css,/@media\s*\(prefers-reduced-motion:reduce\)/);
+ assert.match(css,/@media\s*\(forced-colors:active\)/);
+});
+
+test('320px Gifts and Pledges registers become labelled cards while nested schedules remain contained',()=>{
+ const css=readFileSync(new URL('src/production/production.css',root),'utf8'),mobile=css.slice(css.indexOf(' .fr-gifts,.fr-pledges'),css.indexOf('.fr-nested{margin-top'));
+ for(const label of ['Date','Donor','Amount','Pledged','Applied receipts','Remaining commitment','Schedule','Action'])assert.match(mobile,new RegExp(`content:'${label}'`));
+ assert.match(mobile,/\.fr-gifts \.fr-table:not\(\.fr-nested\)>tbody>tr>td:nth-child\(1\)::before\{content:'Date'\}/);
+ assert.match(mobile,/\.fr-pledges \.fr-table:not\(\.fr-nested\)>tbody>tr>td:nth-child\(5\)::before\{content:'Remaining commitment'\}/);
+ assert.match(mobile,/\.fr-pledges \.fr-table\.fr-nested\{min-width:28rem\}/);
+ assert.match(mobile,/\.fr-pledges \.fr-table-wrap\{min-width:0;max-width:100%\}/);
+});
+
 test('production typography uses the application design system without a second display-font dependency',()=>{
  const css=readFileSync(new URL('src/production/production.css',root),'utf8'),entry=readFileSync(new URL('src/main.jsx',root),'utf8'),manifest=readFileSync(new URL('package.json',root),'utf8');
  assert.doesNotMatch(css,/Newsreader/i);assert.doesNotMatch(entry,/newsreader/i);assert.doesNotMatch(manifest,/newsreader/i);

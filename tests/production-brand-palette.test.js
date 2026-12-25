@@ -29,6 +29,9 @@ test('production and documented Harbor & Canopy palette share intentional color 
  assert.match(css,/\.prod-rail nav button\.active\{[^}]*background:var\(--selected-context\)[^}]*box-shadow:inset 3px 0 var\(--river\)/);
  assert.match(css,/\.brief-mix-person\{background:var\(--river\)\}/);
  assert.match(css,/\.brief-mix-organization\{background:var\(--data-organization\)\}/);
+ assert.match(css,/\.brief-actions \.brief-primary\{background:var\(--river\)[^}]*color:var\(--paper\)/);
+ assert.match(css,/\.prod-topbar\{[^}]*background:var\(--rail\)/);
+ assert.doesNotMatch(css,/background:(?:linear|radial)-gradient/i);
  assert.notEqual(token('river'),token('data-organization'));
  assert.match(css,/\.prod-notice\{background:var\(--info-surface\);color:var\(--info\)/);
  assert.match(css,/\.prod-readonly-banner\{background:var\(--warning-surface\);color:var\(--warning\)/);

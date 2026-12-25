@@ -30,6 +30,7 @@ const GrantsWorkspace=lazy(()=>import('./GrantsWorkspace.jsx'));
 const moduleAllows=(module,action)=>Array.isArray(module?.capabilities)?module.capabilities.includes(action):module?.capabilities?.[action]===true;
 const PARTY_PAGE_SIZE=100,PARTY_DIRECTORY_LIMIT=1000;
 const partyKindLabel=party=>party.partyType+(party.importRetiredAt?' · Import reversed':'');
+const FOCUSABLE='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 
 export function navigationForModules(modules,role){
  const byCode=new Map((modules||[]).map(item=>[item.code,item])),core=byCode.get('core'),sales=byCode.get('sales'),fundraising=byCode.get('fundraising'),grants=byCode.get('grants'),roleWrites=['owner','admin','staff'].includes(role);
@@ -98,6 +99,68 @@ export function groupNavigation(items){
  return [...navigationSections.map(([label,keys])=>({label,items:items.filter(item=>keys.includes(item.key))})),{label:'Other',items:items.filter(item=>!known.has(item.key))}].filter(group=>group.items.length);
 }
 
+function NavigationRail({brandingName,organizationName,synthetic,groups,route,navigate,onSignOut,identity,roleLabel,mobile,drawer,navRef,closeDrawer,onDrawerKeyDown}){
+ return <aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined}
+  onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}>
+  {mobile?<div className="prod-drawer-heading"><strong>Workspace navigation</strong><button type="button" aria-label="Close navigation" onClick={closeDrawer}><span>Close</span><WorkspaceIcon name="close" size={18}/></button></div>:null}
+  <button className="prod-wordmark" onClick={()=>navigate('home')}><img src="/brand/wimblo-gather-48.webp" width="32" height="32" alt=""/>Wimblo</button>
+  {brandingName||organizationName!=='Current workspace'||synthetic?<div className="prod-tenant"><strong className="settings-brand">{brandingName||organizationName}</strong>{synthetic?<small>Synthetic evaluation</small>:null}</div>:null}
+  <nav aria-label="Workspace sections">
+   {groups.map(group=><div key={group.label} className="prod-nav-group" role="group" aria-label={group.label}>
+    <span className="prod-nav-label" aria-hidden="true">{group.label}</span>
+    {group.items.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''}
+     onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}}
+     onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}}
+     onClick={()=>navigate(item.key)}>
+     <span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}
+    </button>)}
+   </div>)}
+  </nav>
+  {mobile&&drawer?<><span className="prod-focus-sentinel" tabIndex={0} onFocus={onDrawerKeyDown}/><button type="button" className="prod-drawer-done" onClick={closeDrawer}>Done</button><span className="prod-focus-sentinel" tabIndex={0} onFocus={onDrawerKeyDown}/></>:null}
+  <footer>
+   <span className="prod-avatar" aria-hidden="true">{identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span>
+   <div className="prod-identity"><strong>{identity.displayName}</strong><small>{roleLabel==='owner'?'Owner':roleLabel==='admin'?'Administrator':roleLabel}</small></div>
+   <button onClick={onSignOut}>Sign out</button>
+  </footer>
+ </aside>;
+}
+
+function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,searchState,searchResults,clearSearch,selectParty,navigate,labels,memberships,membershipId,onSwitchTenant,synthetic,onReset,routeLabel,groupLabel}){
+ return <header className="prod-topbar">
+  <button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button>
+  <div className="prod-topbar-context" aria-label={`Current workspace: ${routeLabel}`}>
+   <span>Current workspace</span><strong>{routeLabel}</strong>{groupLabel?<small>{groupLabel}</small>:null}
+  </div>
+  <div role="search" aria-label="Directory" className="prod-search"
+   onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
+   onKeyDown={event=>{if(event.key!=='Escape')return;event.preventDefault();clearSearch();event.currentTarget.querySelector('input')?.focus();}}>
+   <WorkspaceIcon name="search" size={18}/>
+   <input aria-label="Search people and organizations" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder="Search people and organizations"/>
+   {searchState==='loading'?<small role="status">Searching…</small>:null}
+   {query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">
+    {!searchResults.length?<p>No matching people or organizations.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result)}</small></button>)}
+   </div>:null}
+  </div>
+  <label className="prod-org-switch"><WorkspaceIcon name="organization"/><span className="sr-only">Organization</span><select value={membershipId} onChange={event=>onSwitchTenant?.(event.target.value)}>{memberships.map((item,index)=><option value={item.membershipId} key={item.membershipId}>{labels[index]}</option>)}</select></label>
+  {synthetic?<div className="synthetic-banner"><strong>Synthetic evaluation</strong><button onClick={onReset}>Reset sample data</button></div>:null}
+ </header>;
+}
+
+function renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources}){
+ const access={role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)};
+ const admitted=key=>navigation.some(item=>item.key===key);
+ if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic}/>;
+ if(route==='service'&&admitted('service'))return <ServiceWorkspace key={membershipId} client={client} access={access}/>;
+ if(route==='payments'&&admitted('payments'))return <PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/>;
+ if(route==='intelligence'&&admitted('intelligence'))return <IntelligenceWorkspace key={membershipId} client={client} access={access}/>;
+ if(route==='membership'&&admitted('membership'))return <MembershipWorkspace key={membershipId} client={client} access={access}/>;
+ if(route==='marketing'&&admitted('marketing'))return <MarketingWorkspace key={membershipId} client={client} access={access}/>;
+ if(route==='volunteer'&&admitted('volunteer'))return <VolunteerWorkspace key={membershipId} client={client} session={session} locale={config?.locale} readOnly={!writable}/>;
+ if(route==='events'&&admitted('events'))return <EventsWorkspace key={membershipId} fundraisingEnabled={navigation.find(item=>item.key==='events')?.fundraisingEnabled===true} client={client} session={session} locale={config?.locale} readOnly={!writable}/>;
+ if(route==='grants'&&admitted('grants'))return <GrantsWorkspace client={client} modules={modules} role={session.membership.role} identityId={session.identity.identityId} synthetic={synthetic}/>;
+ return <section className="prod-state"><h1>Capability unavailable</h1></section>;
+}
+
 function organizationLabels(memberships,current,brand){
  const labels=memberships.map(item=>{
   const name=item.tenantName?.trim()||(item.membershipId===current&&brand);
@@ -147,8 +210,8 @@ const workspaceActions={
 function WorkspaceLaunchpad({navigation,navigate}){
  const links=navigation.filter(item=>Object.hasOwn(workspaceActions,item.key));
  if(!links.length)return null;
- return <section className="brief-launchpad" aria-label="Workspaces">
-  <h2>Workspaces</h2>
+ return <section className="brief-launchpad" aria-labelledby="brief-workspaces-heading">
+  <div className="brief-section-heading"><h2 id="brief-workspaces-heading">Workspaces</h2><p>Open a permitted area to continue your work.</p></div>
   <div className="brief-workspace-links">
    {links.map(item=><button type="button" className="brief-workspace-link" key={item.key}
     aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
@@ -370,21 +433,31 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  useEffect(()=>{if((route==='people'||route==='home')&&!initialParties&&partyStatus==='idle')loadParties();},[route,initialParties,partyStatus]);
  useEffect(()=>{const needle=query.trim();searchGeneration.current++;const generation=searchGeneration.current;searchController.current?.abort();if(needle.length<2){setSearchResults([]);setSearchState('idle');return;}const controller=new AbortController();searchController.current=controller;setSearchResults([]);setSearchState('loading');const timer=setTimeout(async()=>{try{const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8`,{signal:controller.signal});if(generation===searchGeneration.current){setSearchResults(result.parties||[]);setSearchState('ready');}}catch(error){if(error.name!=='AbortError'&&generation===searchGeneration.current){setSearchState('error');setNotice(error.message);}}},250);return()=>{clearTimeout(timer);controller.abort();};},[client,query]);
  useEffect(()=>{const media=typeof window!=='undefined'?window.matchMedia?.('(max-width: 700px)'):null;if(!media||initialMobile!==undefined)return;const change=()=>{setMobile(media.matches);if(!media.matches)setDrawer(false);};media.addEventListener?.('change',change);return()=>media.removeEventListener?.('change',change);},[initialMobile]);
- useEffect(()=>{if(mobile&&drawer)navRef.current?.focus();},[mobile,drawer]);
+ useEffect(()=>{if(!mobile||!drawer)return;const rail=navRef.current;const first=rail?.querySelector(FOCUSABLE);if(first)first.focus();else rail?.focus();},[mobile,drawer]);
  function closeDrawer(){setDrawer(false);setTimeout(()=>menuRef.current?.focus(),0);}
+ function trapDrawerFocus(event){
+  if(!mobile||!drawer||event.key!=='Tab')return;
+  const rail=navRef.current,focusable=[...(rail?.querySelectorAll(FOCUSABLE)||[])].filter(element=>!element.closest('[inert]')&&element.getClientRects().length);
+  if(!focusable.length)return;
+  const first=focusable[0],last=focusable.at(-1),active=document.activeElement;
+  if(event.shiftKey&&(active===first||active?.classList.contains('prod-focus-sentinel'))){event.preventDefault();last.focus();}
+  else if(!event.shiftKey&&(active===last||active?.classList.contains('prod-focus-sentinel'))){event.preventDefault();first.focus();}
+ }
  const {role,coreProfile,coreTitle}=session.membership;
  const title=typeof coreTitle==='string'?coreTitle.trim().normalize('NFC'):'';
  const managerLabel=title&&title.length<=60&&!/[\u0000-\u001f\u007f]/.test(title)?'Manager · '+title:'Manager';
  const roleLabel=viewer?'Viewer · read-only':role==='staff'?(coreProfile==='manager'?managerLabel:'Member'):role;
  const suspended=sales&&['suspended','retiring'].includes(sales.state);
- return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}<aside aria-label="Workspace navigation" aria-hidden={mobile&&!drawer} inert={mobile&&!drawer} className={drawer?'prod-rail is-open':'prod-rail'} ref={navRef} tabIndex={mobile?-1:undefined} onKeyDown={event=>{if(mobile&&event.key==='Escape'){event.preventDefault();closeDrawer();}}}><button className="prod-wordmark" onClick={()=>navigate('home')}><img src="/brand/wimblo-gather-48.webp" width="32" height="32" alt=""/>Wimblo</button>{(brandingName||organizationName!=='Current workspace'||synthetic)?<div className="prod-tenant"><strong className="settings-brand">{brandingName||organizationName}</strong>{synthetic?<small>Synthetic evaluation</small>:null}</div>:null}<nav>{groupNavigation(navigation).map(group=><div key={group.label} className="prod-nav-group" role="group" aria-label={group.label}><span className="prod-nav-label" aria-hidden="true">{group.label}</span>{group.items.map(item=><button key={item.key} aria-current={route===item.key?'page':undefined} className={route===item.key?'active':''} onMouseEnter={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');if(item.key==='reports')import('./ReportsWorkspace.jsx');}} onFocus={()=>{if(item.key==='sales')import('./PipelineBoard.jsx');}} onClick={()=>navigate(item.key)}><span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}</button>)}</div>)}</nav><footer><span className="prod-avatar" aria-hidden="true">{session.identity.displayName?.split(' ').map(value=>value[0]).slice(0,2).join('')}</span><div style={{minWidth:0,overflowWrap:"anywhere"}}><strong>{session.identity.displayName}</strong><small>{roleLabel==='owner'?'Owner':roleLabel==='admin'?'Administrator':roleLabel}</small></div><button onClick={onSignOut}>Sign out</button></footer></aside><div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer}><header className="prod-topbar"><button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button><div role="search" aria-label="Directory" className="prod-search"
- onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
- onKeyDown={event=>{
-  if(event.key!=='Escape')return;
-  event.preventDefault();clearSearch();event.currentTarget.querySelector('input')?.focus();
- }}>
- <WorkspaceIcon name="search" size={18}/>
- <input aria-label="Search people and organizations" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder="Search people and organizations"/>{searchState==='loading'?<small role="status">Searching…</small>:null}{query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">{searchState==='ready'&&!searchResults.length?<p>No matching people or organizations.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result)}</small></button>)}</div>:null}</div><label className="prod-org-switch"><WorkspaceIcon name="organization"/><span className="sr-only">Organization</span><select value={session.membership.membershipId} onChange={event=>onSwitchTenant?.(event.target.value)}>{memberships.map((item,index)=><option value={item.membershipId} key={item.membershipId}>{labels[index]}</option>)}</select></label>{synthetic?<div className="synthetic-banner"><strong>Synthetic evaluation</strong><button onClick={onReset}>Reset sample data</button></div>:null}</header><main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
+ const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
+ return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
+ <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
+  onSignOut={onSignOut} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus}/>
+ <div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer} onKeyDown={trapDrawerFocus}>
+  <WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
+   searchState={searchState} searchResults={searchResults} clearSearch={clearSearch} selectParty={selectParty} navigate={navigate}
+   labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={onSwitchTenant} synthetic={synthetic} onReset={onReset}
+   routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>
+  <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
  <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief">
  <header className="brief-hero">
   <div className="brief-hero-title"><h1>Today’s operating brief</h1>
@@ -412,5 +485,5 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}
  {session.membership.role==='owner'?<WorkspaceConnection key={'connection-'+membershipId} client={client} role={session.membership.role}/>:null}
-</>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:route==='fundraising'?<FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic}/>:route==='service'&&navigation.some(item=>item.key==='service')?<ServiceWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='payments'&&navigation.some(item=>item.key==='payments')?<PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='intelligence'&&navigation.some(item=>item.key==='intelligence')?<IntelligenceWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='membership'&&navigation.some(item=>item.key==='membership')?<MembershipWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='marketing'&&navigation.some(item=>item.key==='marketing')?<MarketingWorkspace key={membershipId} client={client} access={{role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable)}}/>:route==='volunteer'&&navigation.some(item=>item.key==='volunteer')?<VolunteerWorkspace key={membershipId} client={client} session={session} locale={config?.locale} readOnly={!writable}/>:route==='events'&&navigation.some(item=>item.key==='events')?<EventsWorkspace key={membershipId} fundraisingEnabled={navigation.find(item=>item.key==='events')?.fundraisingEnabled===true} client={client} session={session} locale={config?.locale} readOnly={!writable}/>:route==='grants'?<GrantsWorkspace client={client} modules={modules} role={session.membership.role} identityId={session.identity.identityId} synthetic={synthetic}/>:<section className="prod-state"><h1>Capability unavailable</h1></section>}</Suspense></main></div></div>;
+</>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources})}</Suspense></main></div></div>;
 }
