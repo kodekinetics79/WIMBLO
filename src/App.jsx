@@ -68,7 +68,6 @@ function Login({onLogin,notice,demoAccess=false,demoLogin=null,clientEvaluation=
   <section className="login-story">
    <div className="brand"><Brand/></div>
    <div className="login-message">
-    <picture className="login-gather"><source type="image/webp" srcSet="/brand/wimblo-gather-128.webp 128w, /brand/wimblo-gather-320.webp 320w" sizes="(max-width: 700px) 104px, 120px"/><img src="/brand/wimblo-gather-320.webp" width="120" height="120" alt=""/></picture>
     <h1>People, giving and programs in one record</h1>
     <p>Sign in to continue to your organization’s workspace.</p>
     {demoAccess&&<p className="login-proof"><ShieldCheck size={18} aria-hidden="true"/><span>Evaluator workspace<small>Synthetic records only. No messages are sent and no payments are processed.</small></span></p>}

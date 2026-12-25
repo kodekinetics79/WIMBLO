@@ -1,13 +1,14 @@
 import React from 'react';
 import {ArrowRight,ExternalLink,ClipboardCheck,BookOpen} from 'lucide-react';
 import {RELEASE} from '../evaluationScenarios';
+import {BrandMark} from '../components/Brand';
 
 export default function About({onNavigate,acceptanceEnabled=false,demoAccess=false}) {
   return <article className="about-page">
     <div className="page-header"><div><h1>About Wimblo</h1><p>The people, work, and insight behind your workspace.</p></div><span className="release-label">{demoAccess?'Evaluator':'Release'} {RELEASE}</span></div>
     <section className="about-introduction" aria-labelledby="about-purpose">
       <div><h2 id="about-purpose">Bring the whole picture together</h2><p>Relationships are more useful when their context comes with them. Wimblo connects people, giving, programs, and everyday work so your team can see what happened—and choose what comes next.</p><button type="button" className="btn btn-primary" onClick={()=>onNavigate('operations')}>Open your work queue<ArrowRight size={16}/></button></div>
-      <figure><picture><source type="image/webp" srcSet="/brand/wimblo-gather-320.webp 320w, /brand/wimblo-gather-640.webp 640w" sizes="(max-width: 700px) calc(100vw - 48px), 260px"/><img src="/brand/wimblo-gather-320.webp" width="260" height="260" alt="Wimblo’s Gather symbol: three joined pieces around one clear opening"/></picture><figcaption>Separate pieces. One clear picture.</figcaption></figure>
+      <figure><BrandMark className="about-mark"/><figcaption>Separate pieces. One clear picture.</figcaption></figure>
     </section>
     <section className="about-connections" aria-labelledby="about-work"><h2 id="about-work">A workspace that keeps the context</h2><dl>
       <div><dt>People & relationships</dt><dd>Open a constituent to find connected gifts, commitments, activity, volunteering, and event history.</dd></div>

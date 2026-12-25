@@ -2,14 +2,14 @@
 :root {
   --navy:#1c2942; --navy-deep:#152037;
   --accent:#314568; --accent-hover:#243550; --focus:#314568;
-  --apricot:#ffb07c; --apricot-ink:#7b3f20; --selected-context:#ffeadb;
-  --canvas:#f5f3f0; --white:#fffdfa; --table-header:#f0ede8; --surface-hover:#f7f0e9;
+  --apricot:#ffb07c; --apricot-ink:#7b3f20; --selected-context:#ebeef3;
+  --canvas:#f7f7f5; --white:#ffffff; --table-header:#f2f2ef; --surface-hover:#f4f4f1; --rail:#f2f1ee;
   --ink:#1c2942; --secondary-ink:#39455b; --muted:#586172; --annotation:#60697a;
-  --line:#dedbd7; --field-border:#828b99; --control-border:#c1c1c2;
-  --rail-hover:#2a3953; --rail-text:#f4eee8; --rail-muted:#c4cbd7; --rail-line:#48536a;
+  --line:#e3e2de; --field-border:#828b99; --control-border:#c1c1c2;
+  --rail-hover:#e8e7e3; --rail-text:#1c2942; --rail-muted:#586172; --rail-line:#dcdbd6;
   --chart-neutral:#8d97a6; --chart-side:#243550; --chart-top:#aebacf;
   --danger:#922e35; --danger-surface:#fff0ef; --danger-border:#c99194;
-  --scroll-thumb:#858d9b; --scroll-track:#eeeae5;
+  --scroll-thumb:#858d9b; --scroll-track:#efeeeb;
   --teal:var(--accent); --gold:var(--chart-neutral); --sky:var(--line);
   font-family:'IBM Plex Sans',sans-serif; font-size:13px; letter-spacing:0;
   font-synthesis:none;line-height:1.5;font-variant-numeric:tabular-nums;
