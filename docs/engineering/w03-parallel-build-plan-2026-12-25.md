@@ -4,7 +4,9 @@ Date: 2026-12-25. Base: `main` at `c90eb9f`.
 
 ## Why more than one lane is open
 
-The owner asked on 2026-12-25 for every module to be completed, with several built in parallel. `delivery-order.md` allows authorized parallel slices when responsibilities are separate and writes do not conflict. W03 is the only active milestone. The other lanes are small slices that do not start a later milestone and do not change its state in the ledger.
+On 2026-12-25 the owner asked to "start building each module complete" with "parallel" development of several modules. `delivery-order.md` defaults to one active milestone and allows parallel slices only inside it. The lanes below are therefore an exception, made on the owner's instruction and recorded in `delivery-order.md`.
+
+W03 is the only active milestone. The other lanes belong to later milestones that stay `planned` in the ledger: report access (R1) is part of W14, campaign results (A1) part of W12, paged volunteer lists part of W10. Finishing one of these slices does not start, complete or unblock its milestone, and does not replace that milestone's own acceptance.
 
 ## Rules for every lane
 
@@ -28,7 +30,7 @@ The owner asked on 2026-12-25 for every module to be completed, with several bui
 ## What follows
 
 1. After R1: reports for events and volunteers (R2), membership and service (R3), payments and marketing (R4), side by side. Then the four cross-module reports (R5).
-2. After W03, structure changes run in this order: person merge (C1), consent (W04), payment status and refunds (W05-A), **manual payment recording**, sales offers and invoices (B1-A, B1-B), then the rest of the roadmap order.
+2. After W03, structure changes run in this order: the order in `product-roadmap-2026-12-25.md`, starting with person merge (C1) and consent (W04). One addition: **manual payment recording** comes directly after payment status and refunds (W05-A). Sales offers and invoices (B1) stay after W05 and W11.
 3. Slices with no structure change run beside those as soon as what they depend on is merged.
 
 ## Decisions on the two new designs
