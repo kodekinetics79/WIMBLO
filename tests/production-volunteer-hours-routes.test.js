@@ -34,7 +34,7 @@ test('hour history and claim commands are private, only administrators may revie
   auth.membership.role=role;
   const admin=['owner','admin'].includes(role),canSubmit=admin||role==='staff';
   assert.equal(await send(path),canSubmit?200:403);
-  if(canSubmit)assert.deepEqual(calls.at(-1),{auth,opportunityId});
+  if(canSubmit)assert.deepEqual(calls.at(-1),{auth,opportunityId,query:{}});
   for(const action of ['submit','approve','reject','reverse']){
    const body=action==='submit'?claim:action==='approve'?review:{...review,reason:' Incorrect service date '};
    const allowed=admin||action==='submit'&&canSubmit;
@@ -60,6 +60,7 @@ test('invalid service intervals or forged review and total fields cannot reach h
  for(const patch of [{reason:'Manual'},{expectedVersion:0},{signupVersion:'1'},{minutes:999},{reviewerId:randomUUID()}])
   assert.equal(await send(target+'/approve',{...review,...patch}),400);
  assert.equal(await send(path+'?person=other'),400);
+ assert.equal(await send(path+'?limit=101'),400);
  assert.equal(await send(target.replace(signupId,'other')+'/approve',review),400);
  assert.equal(calls.length,0);
 });
