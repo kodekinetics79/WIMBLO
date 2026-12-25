@@ -1,12 +1,30 @@
 import {randomUUID} from 'node:crypto';
+import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES as codes,persistenceFail,sha256} from '../persistence/contract.js';
 import {giftRequestHash} from './fundraisingRules.js';
 
-const conflict=message=>persistenceFail(codes.CONFLICT,message);
+const conflict=refuse;
 const duplicate=()=>conflict('An external reference has already been recorded.');
 const mismatch=()=>conflict('The imported gifts could not be reconciled. No gifts were posted.');
 const key=gift=>'gift-import:'+sha256(gift.externalRef);
 const unique=ids=>[...new Set(ids)];
+
+// Advisory only, so it stays outside the reviewed facts: the same donor, date and money as a posted gift or
+// another row of this file. Exact external references are refused earlier, not warned about.
+export async function findLikelyDuplicates(db,{tenantId,gifts}){
+ const {rows}=await db.query(`/*gift-import:likely-duplicates*/ WITH file AS (
+   SELECT *,count(*) OVER (PARTITION BY party_id,gift_date,amount_cents) AS copies
+   FROM unnest($2::uuid[],$3::date[],$4::bigint[],$5::text[]) WITH ORDINALITY AS t(party_id,gift_date,amount_cents,external_ref,position))
+  SELECT position::int+1 AS row,external_ref,gift_id,count(*) OVER()::int AS matches,max(row_number) OVER()::int AS total FROM (SELECT *,dense_rank() OVER (ORDER BY position) AS row_number FROM (
+   SELECT f.position,f.external_ref,g.gift_id FROM file f JOIN fundraising_gifts g ON g.tenant_id=$1
+    AND g.party_id=f.party_id AND g.gift_date=f.gift_date AND g.amount_cents=f.amount_cents AND g.currency=$6
+    AND g.status='posted' AND g.external_ref IS DISTINCT FROM f.external_ref
+   UNION ALL SELECT position,external_ref,NULL FROM file WHERE copies>1
+  ) found) ranked ORDER BY position,gift_id LIMIT 100`,
+  [tenantId,gifts.map(g=>g.partyId),gifts.map(g=>g.giftDate),gifts.map(g=>g.amountCents),gifts.map(g=>g.externalRef),gifts[0].currency]);
+ // total counts file rows with at least one match; one row can match several posted gifts.
+ return {total:rows[0]?.total??0,matches:rows[0]?.matches??0,items:rows.map(r=>({row:r.row,externalRef:r.external_ref,existingGiftId:r.gift_id}))};
+}
 
 // Both preview and commit inspect the complete normalized batch in the caller's
 // tenant transaction. Keep the reference locks until the batch record is stored.

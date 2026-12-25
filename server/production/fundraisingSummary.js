@@ -53,7 +53,7 @@ const basisText=(currency,includeFees)=>`Posted gifts as of now in ${currency}; 
 const EMPTY_TOTALS=Object.freeze({giftCount:0,donorCount:0,cashCents:0,noncashCents:0,totalCents:0});
 
 export function createFundraisingSummary({tenantPool,moduleService,clock=()=>new Date()}={}){
- if(!tenantPool||typeof tenantPool.withTenantSession!=='function'||!moduleService||typeof moduleService.authorize!=='function')fail('Fundraising summary dependencies are required.');
+ if(!tenantPool||typeof tenantPool.withTransaction!=='function'||!moduleService||typeof moduleService.authorize!=='function')fail('Fundraising summary dependencies are required.');
  void clock; // Summaries are an as-of-now view computed by the database; the clock is accepted for parity with the other services.
  async function authorize({tenantId,actorRole}){
   if(!READ_ROLES.has(actorRole))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized reporting role is required.');
@@ -74,7 +74,8 @@ export function createFundraisingSummary({tenantPool,moduleService,clock=()=>new
   const request=validate(input);
   await authorize(input);
   const {tenantId}=input,template=TEMPLATES[request.groupBy];
-  const {settings,groups,totals}=await tenantPool.withTenantSession(tenantId,async session=>{
+  // One snapshot, so a gift posted mid-report cannot make the groups disagree with the totals.
+  const {settings,groups,totals}=await tenantPool.withTransaction(tenantId,async session=>{
    const {rows:[settings]}=await session.query(SETTINGS_SQL,[tenantId]);
    if(!settings)return {settings:null};
    const startMonth=Number(settings.fiscal_year_start_month);
@@ -83,7 +84,7 @@ export function createFundraisingSummary({tenantPool,moduleService,clock=()=>new
    const {rows:groups}=await session.query(template.sql,[...base,...template.extra.map(()=>startMonth),MAX_GROUPS+1]);
    const {rows:[totals]}=await session.query(TOTALS_SQL,base);
    return {settings:{currency:settings.base_currency,startMonth},groups,totals};
-  });
+  },{readOnlySnapshot:true});
   const out={groupBy:request.groupBy,from:request.from,to:request.to};
   if(!settings)return {...out,currency:null,rows:[],totals:{...EMPTY_TOTALS},basis:'No fundraising settings exist for this tenant yet.'};
   if(groups.length>MAX_GROUPS)fail('Summary has too many groups; narrow the date range or choose a coarser grouping.');

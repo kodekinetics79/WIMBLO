@@ -279,7 +279,7 @@ test('a correction locks the gift, refuses an issued receipt, records before and
 
 test('a gift inside an issued annual receipt cannot be corrected, voided or refunded until the annual receipt is voided',async()=>{
   const corrected=correct({'fr-annual-receipt:issued':[{ok:1}]},{giftDate:'2026-06-02',reason:'x'});
-  await assert.rejects(corrected.run(),error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,/annual receipt/i);return true;});
+  await assert.rejects(corrected.run(),error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,/annual receipt/i);assert.equal(error.detail.refusal,error.message);return true;});
   const names=corrected.f.names();
   assert.ok(names.indexOf('fr-receipt:issued')<names.indexOf('fr-annual-receipt:issued'),'checked right after the individual receipt check');
   assert.ok(!names.includes('fr-gift:update')&&!names.includes('fr-event:insert'));
@@ -287,12 +287,29 @@ test('a gift inside an issued annual receipt cannot be corrected, voided or refu
   assert.match(check.sql,/fundraising_annual_receipts[\s\S]*status='issued'[\s\S]*fundraising_annual_receipt_gifts/);assert.doesNotMatch(check.sql,/\bJOIN\b/);assert.deepEqual(check.values,[tenantId,giftId]);
   for(const [method,patch] of [['voidGift',{reason:'dup'}],['refundGift',{reason:'donor request',refundDate:'2026-06-10'}]]){
     const refused=stateChange(method,patch,{'fr-annual-receipt:issued':[{ok:1}]});
-    await assert.rejects(refused.run(),error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,/annual receipt/i);return true;});
+    await assert.rejects(refused.run(),error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,/annual receipt/i);assert.equal(error.detail.refusal,error.message);return true;});
     const order=refused.f.names();
     assert.ok(order.indexOf('fr-gift:lock')<order.indexOf('fr-annual-receipt:issued'));
     assert.ok(!order.includes('fr-gift:status')&&!order.includes('fr-event:insert'),`${method} stops before changing the gift`);
   }
   const clear=stateChange('voidGift',{reason:'dup'});await clear.run();assert.ok(clear.f.names().includes('fr-annual-receipt:issued')&&clear.f.names().includes('fr-gift:status'));assertScoped(clear.f.calls);
+});
+
+test('a gift with an issued individual receipt cannot be voided or refunded and the refusal says to void the receipt first',async()=>{
+  for(const [method,patch] of [['voidGift',{reason:'dup'}],['refundGift',{reason:'donor request',refundDate:'2026-06-10'}]]){
+    const refused=stateChange(method,patch,{'fr-receipt:issued':[{ok:1}]});
+    await assert.rejects(refused.run(),error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,/issued receipt\. Void the receipt before/i);assert.equal(error.detail.refusal,error.message);return true;});
+    const order=refused.f.names();
+    assert.ok(order.indexOf('fr-gift:lock')<order.indexOf('fr-receipt:issued'));
+    assert.ok(!['fr-gift:status','fr-event:insert','fr-adjustment:insert'].some(name=>order.includes(name)),`${method} stops before changing anything`);
+  }
+});
+
+test('reducing a gift on an already over-filled pledge is allowed; adding to it is refused',async()=>{
+  const handlers={'fr-gift:lock':[lockedGift({pledge_id:pledgeId,amount_cents:'10000'})],'fr-gift:allocations':[{gift_id:giftId,designation_id:d1,amount_cents:'10000',currency:'USD'}],'fr-pledge:lock':[pledgeRow({amount_cents:'8000'})],'fr-pledge:received':[{received_cents:'85000'}]};
+  const smaller=correct({...handlers,'fr-gift:update':[giftRow({version:2,amount_cents:'9000',pledge_id:pledgeId})]},{amountCents:9000,allocations:[{designationId:d1,amountCents:9000}],reason:'bank short'});
+  await smaller.run();assert.ok(smaller.f.names().includes('fr-gift:update'));
+  await assert.rejects(correct(handlers,{amountCents:10001,allocations:[{designationId:d1,amountCents:10001}],reason:'larger'}).run(),CONFLICT);
 });
 
 test('correcting amount or pledge re-checks pledge capacity under a lock that excludes the gift itself',async()=>{
@@ -304,7 +321,7 @@ test('correcting amount or pledge re-checks pledge capacity under a lock that ex
   await assert.rejects(over.run(),CONFLICT);assert.ok(!over.f.names().includes('fr-gift:update'));
 });
 
-const stateChange=(method,patch,handlers={})=>{const f=scripted({'fr-gift:lock':[lockedGift()],'fr-gift:status':[giftRow({version:2,status:'voided',status_reason:'dup'})],'fr-event:insert':{rows:[],rowCount:1},'fr-gift:allocations':allocationRows,'fr-gift:active-receipts':[],'fr-annual-receipt:issued':[],...handlers});return {f,run:()=>createFundraisingRepository({tenantPool:f.pool,clock})[method]({...base,giftId,expectedVersion:1,...patch})};};
+const stateChange=(method,patch,handlers={})=>{const f=scripted({'fr-gift:lock':[lockedGift()],'fr-gift:status':[giftRow({version:2,status:'voided',status_reason:'dup'})],'fr-event:insert':{rows:[],rowCount:1},'fr-gift:allocations':allocationRows,'fr-gift:active-receipts':[],'fr-receipt:issued':[],'fr-annual-receipt:issued':[],...handlers});return {f,run:()=>createFundraisingRepository({tenantPool:f.pool,clock})[method]({...base,giftId,expectedVersion:1,...patch})};};
 
 test('void and refund move a posted gift to a terminal state with a reason, a version guard and an event',async()=>{
   const voided=stateChange('voidGift',{reason:' duplicate entry '});
@@ -492,12 +509,29 @@ test('pledges: create validates references and currency, update cannot drop belo
   await assert.rejects(createFundraisingRepository({tenantPool:scripted(handlers).pool,clock}).createPledge({...base,partyId,name:'p',amountCents:1,startDate:'2026-01-31',installments:121,frequency:'monthly'}),INVALID);
 
   const upd=extra=>scripted({'fr-pledge:lock':[pledgeRow()],'fr-pledge:received':[{received_cents:'40000'}],'fr-pledge:update':[pledgeRow({amount_cents:'50000',version:3})],'fr-event:insert':{rows:[],rowCount:1},'fr-pledge:gifts':[],...extra});
-  const ok=upd({});assert.equal((await createFundraisingRepository({tenantPool:ok.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,amountCents:50000,asOf:'2026-06-15'})).amountCents,50000);assertScoped(ok.calls);
+  const ok=upd({});assert.equal((await createFundraisingRepository({tenantPool:ok.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,amountCents:50000,reason:'Donor revised the pledge',asOf:'2026-06-15'})).amountCents,50000);assertScoped(ok.calls);
   assert.match(ok.calls.find(call=>call.sql.includes('/*fr-pledge:lock*/')).sql,/FOR UPDATE/);
-  const low=upd({});await assert.rejects(createFundraisingRepository({tenantPool:low.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,amountCents:39999}),CONFLICT);assert.ok(!low.names().includes('fr-pledge:update'));
-  await assert.rejects(createFundraisingRepository({tenantPool:upd({}).pool,clock}).updatePledge({...base,pledgeId,expectedVersion:1,amountCents:50000}),CONFLICT);
+  const low=upd({});await assert.rejects(createFundraisingRepository({tenantPool:low.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,amountCents:39999,reason:'Donor revised the pledge'}),CONFLICT);assert.ok(!low.names().includes('fr-pledge:update'));
+  await assert.rejects(createFundraisingRepository({tenantPool:upd({}).pool,clock}).updatePledge({...base,pledgeId,expectedVersion:1,amountCents:50000,reason:'Donor revised the pledge'}),CONFLICT);
   await assert.rejects(createFundraisingRepository({tenantPool:upd({}).pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,partyId:randomUUID()}),INVALID,'donor is immutable');
-  await assert.rejects(createFundraisingRepository({tenantPool:upd({'fr-pledge:lock':[]}).pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,amountCents:50000}),NOT_FOUND);
+  await assert.rejects(createFundraisingRepository({tenantPool:upd({'fr-pledge:lock':[]}).pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,amountCents:50000,reason:'Donor revised the pledge'}),NOT_FOUND);
+
+  const run=async patch=>{
+    const f=upd({});await createFundraisingRepository({tenantPool:f.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,...patch});
+    return JSON.parse(f.calls.find(call=>call.sql.includes('/*fr-event:insert*/')).values.find(value=>typeof value==='string'&&value.startsWith('{')));
+  };
+  assert.deepEqual(await run({name:'Annual pledge',amountCents:50000,status:'cancelled',reason:'  Donor withdrew  '}),
+    {changedFields:['amountCents','status'],before:{amountCents:100000,status:'active'},after:{amountCents:50000,status:'cancelled'},reason:'Donor withdrew',fromVersion:2,toVersion:3});
+  assert.deepEqual(await run({name:'Renamed'}),{changedFields:['name'],before:{name:'Annual pledge'},after:{name:'Renamed'},reason:null,fromVersion:2,toVersion:3});
+  for(const change of [{amountCents:50000},{startDate:'2026-02-28'},{installments:5},{frequency:'quarterly'},{status:'paused'}]){
+    const refused=upd({});
+    await assert.rejects(createFundraisingRepository({tenantPool:refused.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,...change}),{code:PERSISTENCE_CODES.INVALID,message:/reason/i},JSON.stringify(change));
+    assert.ok(!refused.names().includes('fr-pledge:update'));
+  }
+  await assert.rejects(run({name:'Annual pledge'}),INVALID,'a patch that changes nothing is still refused');
+  const same=upd({});
+  await assert.rejects(createFundraisingRepository({tenantPool:same.pool,clock}).updatePledge({...base,pledgeId,expectedVersion:2,name:'  Annual pledge ',notes:''}),INVALID,'values equal after normalising are no change');
+  assert.ok(!same.names().some(name=>name==='fr-pledge:update'||name==='fr-event:insert'),'no version bump and no event');
 
   const linked=[{gift_id:'g1',party_id:partyId,pledge_id:pledgeId,status:'posted',gift_type:'cash',gift_date:'2026-02-01',amount_cents:'30000'},{gift_id:'g2',party_id:partyId,pledge_id:pledgeId,status:'voided',gift_type:'cash',gift_date:'2026-02-02',amount_cents:'30000'}];
   const read=scripted({'fr-pledge:get':[pledgeRow()],'fr-pledge:gifts':linked}),shown=await createFundraisingRepository({tenantPool:read.pool,clock}).getPledge(tenantId,pledgeId,{asOf:'2026-03-15'});
@@ -583,4 +617,8 @@ test('a pledge gift is capacity checked before insertion and a second pledge lin
  const over=scripted(giftCreateHandlers({'fr-pledge:lock':[pledgeRow()],'fr-pledge:received':[{received_cents:'95001'}]}).handlers);
  await assert.rejects(createFundraisingRepository({tenantPool:over.pool,clock}).createGift({...base,idempotencyKey:'pledge-over',...input({pledgeId,amountCents:5000,allocations:[{designationId:d1,amountCents:5000}]})}),CONFLICT);
  assert.ok(!over.names().includes('fr-gift:insert'));
+});
+
+test('a stale version is not marked as a business refusal, so the workspace asks for a reload',async()=>{
+  await assert.rejects(stateChange('voidGift',{reason:'x',expectedVersion:9}).run(),error=>error.code===PERSISTENCE_CODES.CONFLICT&&error.detail.refusal===undefined);
 });

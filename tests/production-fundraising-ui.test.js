@@ -522,10 +522,18 @@ test('gift detail shows allocations and history with reasons, and offers staff a
   assert.doesNotMatch(renderDetail({access:fundraisingAccess(packs.suspended,'owner')}),WRITE_CONTROLS);
 });
 
-test('a gift with an issued receipt cannot be corrected and says why; voided gifts offer no actions',()=>{
-  const withReceipt=renderDetail({seed:{detail:{gift:{...gift,activeReceipt:{receiptId:receipt.receiptId,receiptNumber:'R-00000001'}},events:[],receipts:[receipt]}}});
-  assert.match(withReceipt,/A receipt has been issued for this gift\. Void the receipt before correcting it\./);
-  assert.match(withReceipt,/<button[^>]*disabled=""[^>]*>Correct gift</);
+test('a gift with an issued receipt cannot be corrected, voided or refunded and says why; voided gifts offer no actions',()=>{
+  const seed={detail:{gift:{...gift,activeReceipt:{receiptId:receipt.receiptId,receiptNumber:'R-00000001'}},events:[],receipts:[receipt]}};
+  const owner=renderDetail({access:fundraisingAccess(packs.enabled,'owner'),seed});
+  assert.match(owner,/<p[^>]*id="fr-receipt-block"[^>]*>A receipt has been issued for this gift\. Void the receipt before correcting, voiding or refunding it\./);
+  // aria-disabled, not disabled: the button keeps keyboard focus, so the reason is announced with it.
+  for(const label of ['Correct gift','Void gift','Refund gift']){
+    const tag=owner.match(new RegExp('<button[^>]*>'+label+'<'))?.[0]??'';
+    assert.match(tag,/aria-disabled="true"/,label);assert.match(tag,/aria-describedby="fr-receipt-block"/,label);assert.doesNotMatch(tag,/ disabled=/,label);
+  }
+  const tree=hookHarness('src/production/GiftDetail.jsx').render(detailProps({access:fundraisingAccess(packs.enabled,'owner'),seed}));
+  for(const label of ['Correct gift','Void gift','Refund gift'])assert.doesNotThrow(()=>buttonLabelled(tree,label).props.onClick?.(),label);
+  assert.doesNotMatch(renderDetail({access:fundraisingAccess(packs.enabled,'owner')}),/disabled=""[^>]*>(Void|Refund) gift<|aria-describedby="fr-receipt-block"/);
   assert.doesNotMatch(renderDetail({seed:{detail:{gift:{...gift,status:'voided',statusReason:'Duplicate'},events:[],receipts:[]}},access:fundraisingAccess(packs.enabled,'owner')}),/Void gift|Refund gift|Correct gift|Acknowledge gift/);
 });
 
@@ -687,8 +695,33 @@ test('editing a pledge sends the saved version and only what changed',async()=>{
   let tree=h.render(props);find(tree,node=>node.props?.['aria-label']==='Edit pledge Capital pledge').props.onClick();tree=h.render(props);
   const dialog=find(tree,node=>node.type?.name==='FundraisingActionDialog'),values={name:'Capital pledge',amount:120000,startDate:'2026-01-01',installments:12,frequency:'monthly',designationId:'',campaignId:'',status:'paused',notes:''};
   await assert.rejects(()=>dialog.props.onSubmit({...values,status:'active'}),/Change at least one field/);
-  await dialog.props.onSubmit(values);
-  assert.deepEqual(client.calls[0].body,{expectedVersion:1,status:'paused'});
+  await dialog.props.onSubmit({...values,reason:'Donor asked to pause'});
+  assert.deepEqual(client.calls[0].body,{expectedVersion:1,status:'paused',reason:'Donor asked to pause'});
+});
+
+test('a change to pledge terms or status shows a labelled, required Reason field with an associated error',async()=>{
+  const client=stubClient({}),h=hookHarness('src/production/FundraisingPledges.jsx'),props={...giftsProps(client),seed:seedAll};
+  let tree=h.render(props);find(tree,node=>node.props?.['aria-label']==='Edit pledge Capital pledge').props.onClick();tree=h.render(props);
+  const {fields}=find(tree,node=>node.type?.name==='FundraisingActionDialog').props;
+  const dialog=hookHarness('src/production/FundraisingActionDialog.jsx'),dialogProps={title:'Edit pledge',idPrefix:'fr-pledge-edit',fields,submitLabel:'Save pledge',onSubmit:async()=>{throw new Error('must not save');},onClose(){}};
+  const reasonLabel=view=>find(view,node=>node.type==='label'&&node.props.htmlFor==='fr-pledge-edit-reason');
+  const control=name=>find(view,node=>node.props?.name===name&&node.props.onChange);
+  let view=dialog.render(dialogProps);
+  assert.equal(reasonLabel(view),null);
+  control('name').props.onChange({target:{name:'name',value:'Renamed'}});view=dialog.render(dialogProps);
+  assert.equal(reasonLabel(view),null,'renaming needs no reason');
+  for(const [name,value] of [['amount','1300.00'],['startDate','2026-02-01'],['installments','6'],['frequency','quarterly'],['status','cancelled']]){
+    const original=control(name).props.value;
+    control(name).props.onChange({target:{name,value}});view=dialog.render(dialogProps);
+    assert.ok(reasonLabel(view),name);
+    control(name).props.onChange({target:{name,value:original}});view=dialog.render(dialogProps);
+    assert.equal(reasonLabel(view),null,name+' restored');
+  }
+  control('status').props.onChange({target:{name:'status',value:'cancelled'}});view=dialog.render(dialogProps);
+  await find(view,node=>node.type==='form').props.onSubmit({preventDefault(){}});view=dialog.render(dialogProps);
+  const box=control('reason');
+  assert.equal(box.props['aria-invalid'],'true');assert.equal(box.props['aria-required'],'true');assert.equal(box.props['aria-describedby'],'fr-pledge-edit-reason-error');
+  assert.equal(textOf(find(view,node=>node.props?.id==='fr-pledge-edit-reason-error')),'Say why the pledge terms are changing.');
 });
 
 test('campaigns and designations render from shared reference data with a real tree and role-gated editing',()=>{
@@ -995,4 +1028,21 @@ test('the donor filter is optional: the picker drops its required marker and the
   const {default:Picker}=bundle('src/production/FundraisingDonorPicker.jsx');
   const optional=html(Picker,{client:stubClient({}),value:null,onChange(){},required:false,label:'Donor',inputId:'fr-gifts-donor'}),required=html(Picker,{client:stubClient({}),value:null,onChange(){},inputId:'x'});
   assert.doesNotMatch(optional,/\(required\)|aria-required/);assert.match(required,/\(required\)/);assert.match(required,/aria-required="true"/);
+});
+
+test('a marked business refusal shows the server reason with no Reload prompt',async()=>{
+  const reason='This gift is part of an issued annual receipt. Void the annual receipt first.',h=hookHarness('src/production/FundraisingActionDialog.jsx');
+  const props={title:'Void gift',fields:[],submitLabel:'Void gift',onClose(){},onReload(){},onSubmit:async()=>{throw refusal(409,reason,'CONFLICT_REFUSED');}};
+  let tree=h.render(props);
+  await find(tree,node=>node.type==='form').props.onSubmit({preventDefault(){}});tree=h.render(props);
+  assert.equal(textOf(find(tree,node=>node.props?.role==='alert')),reason);
+  assert.equal(buttonLabelled(tree,'Reload'),null);
+});
+
+test('retyping the same pledge total does not ask for a reason; a different total does',async()=>{
+  const {pledgeFields}=bundle('src/production/FundraisingPledges.jsx');
+  const stored={amountCents:100000,startDate:'2026-01-31',installments:4,frequency:'monthly',status:'active',name:'Annual'};
+  const reason=pledgeFields(null,stored).find(spec=>spec.name==='reason'),values={startDate:'2026-01-31',installments:'4',frequency:'monthly',status:'active'};
+  for(const amount of ['1000',' 1000 ','1000.0','1000.00'])assert.equal(reason.when({...values,amount}),false,amount);
+  assert.equal(reason.when({...values,amount:'1000.01'}),true);assert.equal(reason.when({...values,amount:'1000',status:'paused'}),true);
 });
