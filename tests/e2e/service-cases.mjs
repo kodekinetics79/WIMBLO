@@ -25,8 +25,22 @@ async function read(pending){
  return response.json();
 }
 
+async function openQueues(page){
+ const service=region(page,'Service'),tab=button(service,'Queues'),panel=region(page,'Queues');
+ await tab.and(service.locator('button:enabled')).first().press('Enter');
+ await Promise.race([
+  panel.getByRole('heading',{name:'Queues',exact:true}).waitFor(),
+  service.getByRole('alert').waitFor()
+ ]);
+ const error=service.getByRole('alert');
+ if(await error.isVisible())throw new Error('Queues failed to load: '+await error.innerText());
+ return panel;
+}
+
 async function createQueue(page,name,description){
- await enter(page,'New queue');
+ const queuesPanel=region(page,'Queues');
+ await button(queuesPanel,'New queue').and(queuesPanel.locator('button:enabled')).waitFor();
+ await enter(queuesPanel,'New queue');
  const form=dialog(page,'New queue');
  const title=form.getByLabel(/^Queue name/);
  await title.fill(name);
@@ -54,11 +68,12 @@ async function prepare(page,mobile){
  const listing=responseFor(page,cases,'GET');
  await navigate(page,mobile,'Service');
  assert.deepEqual(await read(listing),{cases:[],page:1,hasMore:false});
- await enter(region(page,'Service'),'Queues');
+ const queuesPanel=await openQueues(page);
  const intake=await createQueue(page,'Workshop help','Initial workshop questions');
  const destination=await createQueue(page,'Facilities','Room access requests');
  const loading=responseFor(page,cases,'GET');
  await enter(region(page,'Service'),'Cases');
+ await button(region(page,'Service'),'Cases').and(page.locator('[aria-pressed="true"]')).waitFor();
  assert.deepEqual((await read(loading)).cases,[]);
  const service=region(page,'Service');
  const newCase=button(service,'New case');
