@@ -1,6 +1,6 @@
 # W02 gift split allocation — local slice verification, December 23 2026
 
-Active Mac baseline 1a16976b8deba6b8ecf4a9775dbc7035b431548e; existing unrelated cockpit changes were preserved. This is dirty working-copy evidence, not merged or production evidence. W02 remains in progress; historical pledge commitment import is incomplete. No new workflow meter credit, paid operations, staging, commits, pushes, merges, hosted CI, deployments or production data.
+Active Mac baseline 1a16976b8deba6b8ecf4a9775dbc7035b431548e; existing unrelated cockpit changes were preserved. This is dirty working-copy evidence, not merged or production evidence. W02 remains in progress; historical pledge commitment import is locally implemented in the schema 75 candidate and awaits clean integration. No new workflow meter credit, paid operations, staging, commits, pushes, merges, hosted CI, deployments or production data.
 
 ## Delivered
 - Optional exact 11-column template extends campaign format with split_allocations, encoded as lowercase designation UUID:positive whole cents pairs delimited by semicolon. Two to 100 distinct allocations subject to existing CSV size bounds; designation_id and pledge_id must be blank when split data is supplied. Existing 9/10-column and blank split rows retain single-fund shape. Restricted split pledge credit explicitly refused pending approved policy; no change to existing ordinary pledge payment.
