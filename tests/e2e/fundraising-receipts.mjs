@@ -246,7 +246,7 @@ async function exercise(page,viewer,account,mobile){
  await overview.getByText('Matched. No exceptions.').waitFor();
  await overview.getByText('$65.67').first().waitFor();
  const downloading=page.waitForEvent('download');
- await overview.getByRole('link',{name:'Download reconciliation-calendar-2025.csv'}).click();
+ await overview.getByRole('button',{name:'Download reconciliation-calendar-2025.csv'}).click();
  const file=await readFile(await (await downloading).path());
  assert.equal(createHash('sha256').update(file).digest('hex'),exported.manifest.csvSha256);
  await checkPanel(page,overview,{alignStart:true,allowStatusGlyphs:true,allowScrolledCells:true});

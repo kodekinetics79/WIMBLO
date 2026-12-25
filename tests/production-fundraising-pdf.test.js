@@ -35,6 +35,22 @@ function drawnArabic(pdf){
   return [...runs[0][1].matchAll(/<([0-9a-f]+)>/g)].flatMap(hex=>hex[1].match(/..../g)).map(code=>map[parseInt(code,16)]).join('');
 }
 
+// Every page as the list of text runs on it, decoded through each font's own ToUnicode map.
+function drawnPages(pdf){
+  const objects=new Map([...pdf.toString('latin1').matchAll(/(\d+) 0 obj\n([\s\S]*?)\nendobj/g)].map(match=>[match[1],match[2]]));
+  const stream=id=>inflateSync(Buffer.from(objects.get(id).match(/stream\n([\s\S]*?)\nendstream/)[1],'latin1')).toString('latin1');
+  const fonts=resources=>Object.fromEntries([...objects.get(resources).matchAll(/\/(F\d+) (\d+) 0 R/g)].map(([,name,id])=>[name,
+    [...stream(objects.get(id).match(/\/ToUnicode (\d+) 0 R/)[1]).match(/\[(.*)\]/)[1].matchAll(/<([0-9a-f ]*)>/g)]
+      .map(entry=>entry[1].split(' ').filter(Boolean).map(hex=>String.fromCodePoint(parseInt(hex,16))).join(''))]));
+  return [...objects.values()].filter(body=>/\/Type \/Page\b(?!s)/.test(body)).map(page=>{
+    const map=fonts(page.match(/\/Resources (\d+) 0 R/)[1]);
+    return [...stream(page.match(/\/Contents (\d+) 0 R/)[1]).matchAll(/BT\n([\s\S]*?)ET/g)].map(([,block])=>{
+      const font=map[block.match(/\/(F\d+) [\d.]+ Tf/)[1]];
+      return [...block.matchAll(/<([0-9a-f]+)>/g)].flatMap(hex=>hex[1].match(/..../g)).map(code=>font[parseInt(code,16)]).join('');
+    });
+  });
+}
+
 test('the same snapshot gives the same bytes, here and in another process',async()=>{
   const here=[];
   for(const document of [receipt(),annual,statement()]){
@@ -70,4 +86,34 @@ test('text the fonts or the layout cannot draw correctly is refused, never drawn
       assert.equal(error.code,refused.code,name);assert.match(error.message,/PDF_TEXT_UNSUPPORTED/);assert.doesNotMatch(error.message,/علي|Riley|王/);return true;
     },name);
   }
+});
+
+test('a gift split across the most designations breaks inside its row, never one page per line',async()=>{
+  const document=statement(0),names=gift=>Array.from({length:100},(_,i)=>`Designation ${gift}-${String(i+1).padStart(3,'0')}`);
+  document.snapshot.lines=[1,2].map(gift=>({giftId:ID(gift),giftDate:`2025-0${gift}-01`,giftType:'cash',amountCents:100,receiptNumber:null,
+    allocations:names(gift).map(name=>({name,amountCents:1}))}));
+  const pages=drawnPages(await renderDocumentPdf(document)),runs=pages.flat();
+  assert.ok(pages.length<=12,`${pages.length} pages`);
+  for(const name of [...names(1),...names(2)])assert.equal(runs.filter(run=>run===name).length,1,name);
+  assert.equal(runs.filter(run=>run==='USD 0.01').length,200);
+  for(const page of pages.slice(0,-1))assert.ok(page.length>=30,`a page holds only ${page.length} runs`);
+});
+
+test('a long paragraph breaks across pages line by line and keeps every character in order',async()=>{
+  const unbroken=receipt();unbroken.snapshot.policy={...policy,wording:'Ж'.repeat(4000)};
+  const pages=drawnPages(await renderDocumentPdf(unbroken));
+  assert.ok(pages.length<=3,`${pages.length} pages`);
+  assert.equal(pages.flat().join('').split('Ж').length-1,4000);
+  const words=Array.from({length:1500},(_,i)=>`word${String(i).padStart(4,'0')}`),spaced=receipt();
+  spaced.snapshot.policy={...policy,wording:words.join(' ')};
+  const spread=drawnPages(await renderDocumentPdf(spaced));
+  assert.ok(spread.length<=4,`${spread.length} pages`);
+  assert.deepEqual(spread.flat().join(' ').match(/word\d{4}/g),words);
+});
+
+test('a Persian name keeps its zero-width non-joiner; elsewhere invisible characters stay refused',async()=>{
+  for(const name of ['رضا\u200cزاده','می\u200cروم'])assert.equal((await renderDocumentPdf(receipt(name))).subarray(0,5).toString(),'%PDF-');
+  // The non-joiner takes effect: the letters around it are drawn differently than when they run together.
+  assert.notEqual(sha(await renderDocumentPdf(receipt('می\u200cروم'))),sha(await renderDocumentPdf(receipt('میروم'))));
+  for(const name of ['Ri\u200cley','رضا\u200dزاده','رضا\u200fزاده'])await assert.rejects(()=>renderDocumentPdf(receipt(name)),refused,JSON.stringify(name));
 });

@@ -540,3 +540,46 @@ test('annual receipts and statements have their own files; a stale or voided sta
   const seen=await tenantPool.withTenantSession(tenantB,session=>session.query('SELECT count(*)::int AS n FROM fundraising_document_files'));
   assert.equal(seen.rows[0].n,0);
 });
+
+test('a statement issued while a refund is in flight never stands as current with the refunded gift',async()=>{
+  const refund=(session,giftId)=>session.query(
+    "UPDATE fundraising_gifts SET status='refunded',refund_date='2026-02-01',status_changed_at=now(),status_reason='Synthetic refund',version=2 WHERE tenant_id=$1 AND gift_id=$2",[tenantA,giftId]);
+  const scenario=async()=>{
+    const partyId=await newDonor(tenantA),wanted=wantedFor(partyId);
+    await gift(partyId,{amountCents:400});
+    const refunded=await gift(partyId,{amountCents:100});
+    return {wanted,refunded,preview:await statements().previewStatement(wanted)};
+  };
+
+  // The refund has written but not committed when the issue starts, so the issue must wait and then see it.
+  const held=await scenario();
+  let commit,written;
+  const hold=new Promise(resolve=>{commit=resolve;}),applied=new Promise(resolve=>{written=resolve;});
+  const refunding=tenantPool.withTransaction(tenantA,async session=>{await refund(session,held.refunded);written();await hold;});
+  await applied;
+  const issuing=issueStatement(held.wanted,held.preview.previewSha256).then(value=>({value}),error=>({error}));
+  let waiting=0;
+  for(let attempt=0;attempt<300&&!waiting;attempt++){
+    [{n:waiting}]=await ownerRows('SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())');
+    if(!waiting)await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  commit();await refunding;
+  const outcome=await issuing;
+  assert.equal(waiting,1,'the issue waited for the refund at the write gate');
+  assert.equal(outcome.error?.code,PERSISTENCE_CODES.CONFLICT);
+  assert.match(outcome.error.message,/Preview the statement again/);
+
+  // Started together, either order is allowed; a statement that was issued first must then read as out of date.
+  for(let round=0;round<6;round++){
+    const raced=await scenario();
+    const start=[()=>issueStatement(raced.wanted,raced.preview.previewSha256),()=>tenantPool.withTransaction(tenantA,session=>refund(session,raced.refunded))];
+    if(round%2)start.reverse();
+    const settled=await Promise.allSettled(start.map(run=>run()));
+    if(round%2)settled.reverse();
+    const [issue,refunded]=settled;
+    assert.equal(refunded.status,'fulfilled',refunded.reason?.message);
+    if(issue.status==='rejected'){assert.match(issue.reason.message,/Preview the statement again/);continue;}
+    const read=await statements().getStatement({...raced.wanted,statementId:issue.value.statement.statementId});
+    assert.equal(read.stale,true,'issued before the refund, so it is now out of date');
+  }
+});

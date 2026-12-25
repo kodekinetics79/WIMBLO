@@ -71,9 +71,10 @@ export function buildStatement({profile,policy,party,basis,year,startMonth,curre
     excluded:{feePayments:fees.length,receiptedGifts:listable.length-included.length},
     semantics:SEMANTICS,taxDeductibility:'Not determined'
   };
-  // What makes an issued statement out of date: the listed gifts and their receipt numbers, not designation names.
-  const giftsSha256=digest(included.slice().sort(by('giftId')).map(gift=>[gift.giftId,gift.giftDate,gift.giftType,gift.amountCents,
-    gift.allocations.slice().sort(by('designationId')).map(a=>[a.designationId,a.amountCents]),gift.receiptNumber]));
+  // What makes an issued statement out of date: the listed gifts, their receipt numbers and the counts of gifts left out,
+  // not designation names.
+  const giftsSha256=digest({gifts:included.slice().sort(by('giftId')).map(gift=>[gift.giftId,gift.giftDate,gift.giftType,gift.amountCents,
+    gift.allocations.slice().sort(by('designationId')).map(a=>[a.designationId,a.amountCents]),gift.receiptNumber]),excluded:snapshot.excluded});
   return {snapshot,giftsSha256,included};
 }
 

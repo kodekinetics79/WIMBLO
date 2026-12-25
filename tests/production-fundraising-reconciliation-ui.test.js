@@ -29,7 +29,8 @@ test('the panel asks for the period with labelled fields',()=>{
 test('a result states match or exceptions in words, shows the totals and hash, and offers the file',()=>{
   const matched=html(screen.ReconciliationResult,{result,locale:'en-US'});
   assert.match(matched,/Matched\. No exceptions\./);assert.match(matched,/\$45\.67/);assert.match(matched,/b{64}/);
-  assert.match(matched,/download="reconciliation-calendar-2025\.csv"/);assert.match(matched,/href="data:text\/csv;charset=utf-8,record_type%2Cgift_id/);
+  assert.match(matched,/<button[^>]*>Download reconciliation-calendar-2025\.csv<\/button>/);
+  assert.doesNotMatch(matched,/data:|record_type/,'the file is never written into the page');
   const exceptions=[{code:'receipt_on_unposted_gift',giftId:'00000000-0000-4000-8000-000000000001'},{code:'statement_out_of_date',statementId:'00000000-0000-4000-8000-000000000002'},{code:'totals_do_not_match'}];
   const open=html(screen.ReconciliationResult,{result:{...result,manifest:{...result.manifest,status:'exceptions',exceptions}},locale:'en-US'});
   assert.match(open,/3 exceptions found\./);assert.match(open,/A receipt is held on a gift that is not posted: gift 00000000-0000-4000-8000-000000000001/);
@@ -40,4 +41,20 @@ test('the export is requested with the period only',async()=>{
   const calls=[],api=createFundraisingApi({request:async(path,options={})=>{calls.push([options.method,path,options.body]);return result;}});
   assert.equal((await api.exportReconciliation({basis:'calendar',year:2025,month:3})).filename,result.filename);
   assert.equal(calls[0][0],'POST');assert.equal(calls[0][1],'/fundraising/reconciliation-export');
+});
+
+test('the file is handed over through a Blob URL that is revoked afterwards',async t=>{
+  const made=[],revoked=[],clicked=[],removed=[];
+  t.mock.method(URL,'createObjectURL',blob=>{made.push(blob);return 'blob:synthetic';});
+  t.mock.method(URL,'revokeObjectURL',url=>revoked.push(url));
+  t.mock.timers.enable({apis:['setTimeout']});
+  const before=globalThis.document;
+  globalThis.document={body:{append(){}},createElement:()=>{const anchor={click(){clicked.push([anchor.href,anchor.download]);},remove(){removed.push(anchor);}};return anchor;}};
+  t.after(()=>{globalThis.document=before;});
+  screen.saveCsv(result);
+  assert.equal(await made[0].text(),result.csv);assert.equal(made[0].type,'text/csv;charset=utf-8');
+  assert.deepEqual(clicked,[['blob:synthetic',result.filename]]);assert.equal(removed.length,1);
+  assert.deepEqual(revoked,[]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(revoked,['blob:synthetic']);
 });

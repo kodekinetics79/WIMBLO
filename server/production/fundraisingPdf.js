@@ -8,7 +8,7 @@ import {refuse} from './fundraisingRules.js';
 export const RENDERER_VERSION='pdfkit-0.21.0/1';
 const font=name=>fileURLToPath(new URL(`./fonts/${name}`,import.meta.url));
 const LATIN=font('NotoSans-Regular.ttf'),ARABIC=font('NotoSansArabic-Regular.ttf');
-const MARGIN=54,SIZE=10,SMALL=8,HEAD=15;
+const MARGIN=54,SIZE=10,SMALL=8,TITLE=12,HEAD=15;
 
 const unsupported=()=>refuse('A name or wording cannot be drawn correctly in a PDF. Use Print instead. (PDF_TEXT_UNSUPPORTED)');
 // No digits, Latin letters or brackets inside right-to-left text: their order and mirroring would need bidi handling.
@@ -21,28 +21,78 @@ const money=(cents,currency)=>{
 };
 const label=value=>{const words=String(value).replaceAll('_',' ');return words.charAt(0).toUpperCase()+words.slice(1);};
 
+// Words kept whole where they fit; a word wider than the box is broken between characters.
+function wrap(doc,text,boxWidth){
+  const fits=value=>doc.widthOfString(value)<=boxWidth,out=[];
+  let line='';
+  for(const word of text.match(/\s*\S+/g)||[]){
+    if(fits(line+word)){line+=word;continue;}
+    if(line)out.push(line);
+    line=line?word.trimStart():word;
+    if(fits(line))continue;
+    let part='';
+    for(const {segment} of new Intl.Segmenter().segment(line)){
+      if(part&&!fits(part+segment)){out.push(part);part='';}
+      part+=segment;
+    }
+    line=part;
+  }
+  out.push(line||' ');
+  return out;
+}
+
+// One line of source text: picks the font, checks it can be drawn, and returns it as the lines that will be printed.
+function measure(doc,raw,size,boxWidth){
+  const value=raw.replaceAll('\t',' ');
+  const rtl=/\p{Script=Arabic}/u.test(value);
+  // Persian spelling uses the zero-width non-joiner (U+200C); no other invisible or control character is drawn.
+  if(/[\p{Cc}\p{Cf}]/u.test(rtl?value.replaceAll('\u200c',''):value)||!(rtl?RIGHT_TO_LEFT:LEFT_TO_RIGHT).test(value)||(rtl&&/\p{Nd}/u.test(value)))unsupported();
+  const face=rtl?ARABIC:LATIN,features=rtl?{features:[]}:{};
+  doc.font(face).fontSize(size);
+  for(const char of value)if(!doc._font.font.hasGlyphForCodePoint(char.codePointAt(0)))unsupported();
+  if(rtl&&doc.widthOfString(value,features)>boxWidth)unsupported();
+  const height=doc.currentLineHeight(true);
+  return (rtl?[value]:wrap(doc,value,boxWidth)).map(text=>({height,
+    draw:(x,at)=>doc.font(face).fontSize(size).text(text,x,at,{lineBreak:false,...features})}));
+}
+
+// Whether every line of a wording can be drawn at its printed size. Asked before wording is approved, so that one
+// character can never stop every later file.
+export function canDrawInPdf(wording,{title=false}={}){
+  const size=title?TITLE:SIZE;
+  const doc=new PDFDocument({size:'LETTER',margin:MARGIN,font:LATIN});
+  try{
+    for(const line of String(wording).split(/\r\n|\r|\n/))measure(doc,line,size,doc.page.width-2*MARGIN);
+    return true;
+  }catch(error){
+    if(error.message.includes('PDF_TEXT_UNSUPPORTED'))return false;
+    throw error;
+  }
+}
+
 function writer(doc){
   const width=doc.page.width-2*MARGIN,bottom=()=>doc.page.height-MARGIN;
   let y=MARGIN;
-  // One line of source text: picks the font, checks it can be drawn, and returns its height and how to draw it.
-  const measure=(raw,size,boxWidth)=>{
-    const value=raw.replaceAll('\t',' ');
-    const rtl=/\p{Script=Arabic}/u.test(value);
-    if(/[\p{Cc}\p{Cf}]/u.test(value)||!(rtl?RIGHT_TO_LEFT:LEFT_TO_RIGHT).test(value)||(rtl&&/\p{Nd}/u.test(value)))unsupported();
-    doc.font(rtl?ARABIC:LATIN).fontSize(size);
-    for(const char of value)if(!doc._font.font.hasGlyphForCodePoint(char.codePointAt(0)))unsupported();
-    if(rtl){
-      if(doc.widthOfString(value,{features:[]})>boxWidth)unsupported();
-      return {height:doc.currentLineHeight(true),draw:(x,at)=>doc.font(ARABIC).fontSize(size).text(value,x,at,{lineBreak:false,features:[]})};
+  const lines=(value,size,boxWidth)=>String(value).split(/\r\n|\r|\n/).flatMap(line=>measure(doc,line,size,boxWidth));
+  const turn=()=>{doc.addPage();y=MARGIN;};
+  const room=height=>{if(y+height>bottom())turn();};
+  // Draws columns of printed lines side by side, continuing on new pages. pdfkit is never left to add a page itself.
+  const columns=laid=>{
+    const drawn=laid.map(()=>0);
+    for(;;){
+      let end=y;
+      laid.forEach((cell,i)=>{
+        let at=y;
+        while(drawn[i]<cell.items.length&&at+cell.items[drawn[i]].height<=bottom()){const item=cell.items[drawn[i]++];item.draw(cell.at,at);at+=item.height;}
+        end=Math.max(end,at);
+      });
+      if(laid.every((cell,i)=>drawn[i]===cell.items.length)){y=end;return;}
+      turn();
     }
-    const text=value||' ';
-    return {height:doc.heightOfString(text,{width:boxWidth}),draw:(x,at)=>doc.font(LATIN).fontSize(size).text(text,x,at,{width:boxWidth})};
   };
-  const lines=(value,size,boxWidth)=>String(value).split(/\r\n|\r|\n/).map(line=>measure(line,size,boxWidth));
-  const room=height=>{if(y+height>bottom()){doc.addPage();y=MARGIN;}};
   return {
     text(value,{size=SIZE,gap=3}={}){
-      for(const line of lines(value,size,width)){room(line.height);line.draw(MARGIN,y);y+=line.height;}
+      columns([{at:MARGIN,items:lines(value,size,width)}]);
       y+=gap;
     },
     fact(name,value){this.text(name,{size:SMALL,gap:0});this.text(value,{gap:5});},
@@ -53,10 +103,11 @@ function writer(doc){
         const boxWidth=width*cell.share-6,at=x;x+=width*cell.share;
         return {at,items:cell.values.flatMap(value=>lines(value,size,boxWidth))};
       });
+      // A row moves to a new page whole; only a row taller than a page is broken inside.
       const height=Math.max(...laid.map(cell=>cell.items.reduce((sum,item)=>sum+item.height,0)));
-      room(height);
-      for(const cell of laid){let at=y;for(const item of cell.items){item.draw(cell.at,at);at+=item.height;}}
-      y+=height+3;
+      if(height<=bottom()-MARGIN)room(height);
+      columns(laid);
+      y+=3;
     },
     space(height=8){y+=height;},
     signature(name){
@@ -72,7 +123,7 @@ function head(page,{profile},title){
   page.text(profile.address);
   page.text(`Tax identifier: ${profile.taxIdentifier}`);
   page.space();
-  page.text(title,{size:12});
+  page.text(title,{size:TITLE});
   page.space();
 }
 function close(page,{profile,policy},digest,{signature=false}={}){

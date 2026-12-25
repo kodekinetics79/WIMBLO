@@ -130,6 +130,7 @@ export const fundraisingReceiptMigrations=migration=>[
   referenceGuard('fundraising_giving_statements'),
   referenceGuard('fundraising_giving_statement_gifts'),
   ...appendOnly('fundraising_giving_statement_gifts'),
+  `CREATE TRIGGER fundraising_giving_statements_no_truncate BEFORE TRUNCATE ON fundraising_giving_statements FOR EACH STATEMENT EXECUTE FUNCTION public.wimblo_fundraising_append_only()`,
   // An issued statement is frozen: the only change ever allowed is issued to voided with the void facts.
   `CREATE FUNCTION public.wimblo_giving_statement_freeze() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
    BEGIN

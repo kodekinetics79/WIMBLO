@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildStatement,statementPeriod} from '../server/production/fundraisingStatements.js';
+import {MIGRATIONS} from '../server/persistence/migrations.js';
+
+test('both statement tables refuse truncation through the fundraising append-only function',()=>{
+  const statements=MIGRATIONS.find(item=>item.version===79).statements.join('\n');
+  for(const table of ['fundraising_giving_statements','fundraising_giving_statement_gifts'])
+    assert.match(statements,new RegExp(`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION public\\.wimblo_fundraising_append_only\\(\\)`),table);
+});
 
 const profile={profileVersion:1,organizationName:'Hope Foundation',address:'1 Main St',taxIdentifier:'12-3456789',signatureLabel:'Treasurer',customFooter:''};
 const policy={policyVersion:3,jurisdictionCode:'US-CA',statementWording:'Synthetic statement wording.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'SYN-1'};
@@ -59,4 +66,11 @@ test('the gift digest changes with any listed fact and ignores input order',()=>
 
 test('a designation rename does not make a statement out of date',()=>{
   assert.equal(build([gift('g-1')]).giftsSha256,build([gift('g-1',{allocations:[{designationId:'d-1',name:'Renamed',amountCents:10000}]})]).giftsSha256);
+});
+
+test('a change in what the statement says it left out makes it out of date',()=>{
+  const digest=(rows,over)=>build(rows,over).giftsSha256,listed=[gift('g-1')];
+  assert.notEqual(digest([...listed,gift('g-2',{giftType:'fee_payment'})]),digest(listed),'a fee payment recorded after issue');
+  const without={policy:{...policy,includeReceiptedGifts:false}},receipted=id=>gift(id,{receiptNumber:'R-00000001'});
+  assert.notEqual(digest([...listed,receipted('g-2')],without),digest(listed,without),'an already receipted gift recorded after issue');
 });

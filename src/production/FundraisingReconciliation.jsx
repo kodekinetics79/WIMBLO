@@ -1,5 +1,6 @@
 import React,{useMemo,useRef,useState} from 'react';
 import {selectField,textField} from './FundraisingFields.jsx';
+import {saveBlob} from './FundraisingPdfDownload.jsx';
 import {inlineError,useFocusFirstError} from './FundraisingStates.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
 import {todayIso} from './fundraisingForms.js';
@@ -20,15 +21,17 @@ const TOTALS=[['postedCashCents','Posted money'],['individuallyReceiptedCents','
   ['inKindCents','In kind, not counted as money'],['feeCents','Fee payments, not counted']];
 const describe=({code,giftId,statementId})=>`${EXCEPTIONS[code]||code}${giftId?`: gift ${giftId}`:statementId?`: statement ${statementId}`:'.'}`;
 
+export const saveCsv=({csv,filename})=>saveBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}),filename);
+
 export function ReconciliationResult({result,locale}){
-  const {manifest,filename,csv}=result,count=manifest.exceptions.length;
+  const {manifest,filename}=result,count=manifest.exceptions.length;
   return <>
     <p><strong>{manifest.status==='matched'?'Matched. No exceptions.':`${count} exception${count===1?'':'s'} found.`}</strong>{' '}
       {manifest.totals.giftCount} gift{manifest.totals.giftCount===1?'':'s'} from {manifest.period.start} to {manifest.period.end}.</p>
     <dl className="fr-facts">{TOTALS.map(([key,label])=><div key={key}><dt>{label}</dt><dd className="fr-num">{formatMoney(manifest.totals[key],manifest.currency,locale)}</dd></div>)}</dl>
     {count?<ul className="fr-annual-blockers">{manifest.exceptions.map((item,index)=><li key={index}>{describe(item)}</li>)}</ul>:null}
     <p className="fr-digest">File check (SHA-256): <code>{manifest.csvSha256}</code></p>
-    <p><a href={`data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`} download={filename}>Download {filename}</a></p>
+    <div className="fr-actions"><button type="button" className="prod-secondary" onClick={()=>saveCsv(result)}>Download {filename}</button></div>
   </>;
 }
 

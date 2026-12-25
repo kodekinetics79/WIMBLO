@@ -1,5 +1,6 @@
 import React,{useMemo,useRef,useState} from 'react';
 import AnnualReceiptPrintView from './AnnualReceiptPrintView.jsx';
+import {isSuperseded} from './ReceiptPrintView.jsx';
 import {AnnualReceiptIssueDialog,AnnualReceiptPrepareDialog,AnnualReceiptReplaceDialog,AnnualReceiptVoidDialog} from './FundraisingAnnualReceiptDialogs.jsx';
 import {selectField,textField} from './FundraisingFields.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
@@ -119,11 +120,12 @@ const humanize=action=>{const text=String(action||'').split('.').pop().replace(/
 const stamp=at=>typeof at==='string'?`${at.slice(0,10)} ${at.slice(11,16)} UTC`:'—';
 
 // One annual receipt: the frozen snapshot as a print view, its history, and the actions its status allows.
-export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,seed,onBack,onOpen}){
+export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,seed,policy:policySeed,onBack,onOpen}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),[dialog,setDialog]=useState(null),writable=access.canWrite;
   const resource=useResource(signal=>api.getAnnualReceipt(annualReceiptId,{signal}),[client,annualReceiptId],seed);
-  const gate=resourceGate(withAnnualError(resource),{loading:'Opening annual receipt…'}),receipt=resource.data;
-  const close=()=>setDialog(null),reload=()=>{setDialog(null);resource.reload();};
+  const policy=useResource(signal=>api.getReceiptPolicy({signal}),[client],policySeed);
+  const gate=resourceGate(withAnnualError(resource),{loading:'Opening annual receipt…'}),receipt=resource.data,superseded=isSuperseded(client,receipt,policy);
+  const close=()=>setDialog(null),reload=()=>{setDialog(null);resource.reload();policy.reload();};
   const [backRef,expectReceipt]=useFocusOnArrival(receipt?`${receipt.annualReceiptId}:${receipt.status}`:null);
   const done=updated=>{
     setDialog(null);
@@ -132,11 +134,13 @@ export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,
   };
   return <section className="fr-receipts fr-annual" aria-label="Annual receipt">
     <div className="fr-actions fr-no-print"><button ref={backRef} type="button" className="prod-secondary" onClick={onBack}>Back to annual receipts</button>
-      {writable&&receipt?.status==='prepared'?<button type="button" onClick={()=>setDialog('issue')}>Issue annual receipt</button>:null}
+      {writable&&receipt?.status==='prepared'&&!superseded?<button type="button" onClick={()=>setDialog('issue')}>Issue annual receipt</button>:null}
       {writable&&(receipt?.status==='prepared'||receipt?.status==='issued')?<button type="button" className="prod-danger" onClick={()=>setDialog('void')}>Void annual receipt</button>:null}
       {writable&&receipt?.status==='voided'?<button type="button" onClick={()=>setDialog('replace')}>Prepare replacement annual receipt</button>:null}</div>
     {receipt?.status==='issued'?<FundraisingPdfDownload client={client} access={access} collection="annual-receipts" documentId={annualReceiptId} fileName={`annual-receipt-${receipt.receiptNumber}.pdf`}/>:null}
     {gate||<>
+      {superseded?<p className="fr-note fr-no-print" role="status">Superseded. This draft was not prepared under the receipt policy now in force, so it cannot be issued.{' '}
+        Void this draft, then prepare its replacement.</p>:null}
       {receipt.priorReceiptId?<p className="fr-note fr-no-print">This receipt replaces an earlier voided annual receipt.</p>:null}
       <AnnualReceiptPrintView receipt={receipt} locale={locale}/>
       {receipt.events?.length?<div className="fr-table-wrap fr-no-print"><table className="fr-table"><caption>Receipt history</caption>

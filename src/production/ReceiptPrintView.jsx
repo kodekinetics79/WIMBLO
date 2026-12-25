@@ -8,6 +8,12 @@ import {formatMoney} from './fundraisingMoney.js';
 export const PolicyWording=({policy,status})=>policy?<p className="fr-pre">{policy.wording}</p>
   :<p className="fr-help">{status==='prepared'?'Prepared without an approved receipt policy. Prepare it again.':'Issued before policy records.'}</p>;
 
+// A draft binds the receipt policy in force when it was prepared and is never issued under any other. It cannot be voided
+// (the database voids only issued individual receipts), so the screens say it is superseded and offer no issue button.
+// Until the policy has been read nothing is claimed; the server refuses a stale issue either way.
+export const isSuperseded=(client,receipt,policy)=>!client.synthetic&&receipt?.status==='prepared'&&policy.status==='ready'
+  &&(!policy.data.policy||receipt.snapshot?.policy?.version!==policy.data.policy.policyVersion);
+
 export default function ReceiptPrintView({receipt,locale}){
   const snapshot=receipt.snapshot;
   if(!snapshot)return <section className="prod-state prod-error" role="alert"><h2>Receipt unavailable</h2><p>This receipt has no stored snapshot to print.</p></section>;

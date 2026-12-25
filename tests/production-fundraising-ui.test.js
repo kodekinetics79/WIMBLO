@@ -1047,3 +1047,18 @@ test('retyping the same pledge total does not ask for a reason; a different tota
   for(const amount of ['1000',' 1000 ','1000.0','1000.00'])assert.equal(reason.when({...values,amount}),false,amount);
   assert.equal(reason.when({...values,amount:'1000.01'}),true);assert.equal(reason.when({...values,amount:'1000',status:'paused'}),true);
 });
+
+test('a draft receipt prepared under no policy or an earlier one is labelled superseded and offers no issue button',()=>{
+  const {default:Receipts}=bundle('src/production/FundraisingReceipts.jsx');
+  const current={policy:{policyVersion:2},history:[]};
+  const drawn=(policyVersion,{policy=current,selectedId=receipt.receiptId,status='prepared'}={})=>{
+    const item={...receipt,status,snapshot:{...receipt.snapshot,policy:policyVersion?{version:policyVersion,wording:'Synthetic words.'}:undefined}};
+    return html(Receipts,{client:stubClient({}),access:fundraisingAccess(packs.enabled,'staff'),currency:'USD',locale:'en-US',seed:{receipts:[item],profile,policy,selectedId,annualReceipts:[]}});
+  };
+  for(const stale of [drawn(1),drawn(null),drawn(1,{policy:{policy:null,history:[]}})]){
+    assert.doesNotMatch(stale,/>Issue receipt</);assert.match(stale,/Superseded\./);assert.match(stale,/Prepare a new receipt/);
+  }
+  assert.match(drawn(2),/>Issue receipt</);assert.doesNotMatch(drawn(2),/Superseded/);
+  assert.match(drawn(1,{selectedId:null}),/Superseded/);assert.doesNotMatch(drawn(2,{selectedId:null}),/Superseded/);
+  assert.doesNotMatch(drawn(1,{status:'issued'}),/Superseded/);
+});

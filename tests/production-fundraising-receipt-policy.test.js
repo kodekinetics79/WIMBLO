@@ -68,3 +68,14 @@ test('a printed receipt shows its frozen policy wording, or says it predates pol
   const annual={kind:'annual',profile,recipient:{partyId:'p',displayName:'Ada'},calendarYear:2025,currency:'USD',giftCount:0,totalCents:0,gifts:[],policy:{wording:'Annual words.'}};
   assert.match(html('src/production/AnnualReceiptPrintView.jsx',{receipt:receipt(annual,'issued')}),/Annual words\./);
 });
+
+test('wording the PDF cannot draw is refused at approval, naming the field, so it can never block later files',()=>{
+  for(const [field,label] of [['receiptWording','Receipt wording'],['statementWording','Statement wording'],['statementTitle','Statement title']])
+    // The last is a right-to-left line too long to draw unwrapped; a title is capped far below that length.
+    for(const value of ['Thank you 😀','Thank\u200byou','感謝','תודה','شكرا Riley',...(field==='statementTitle'?[]:['محمد '.repeat(60).trim()])])
+      assert.throws(()=>normalizePolicyInput({...valid,[field]:value}),error=>{
+        assert.equal(error.code,PERSISTENCE_CODES.INVALID,value);assert.match(error.message,new RegExp(`^${label} .*PDF`),value);return true;
+      },`${field} ${value}`);
+  const fine='Thank you, Zoë.\r\n\tΩμέγα и Киев\n\nشکرا\nرضا\u200cزاده';
+  assert.equal(normalizePolicyInput({...valid,receiptWording:fine,statementWording:fine}).receiptWording,fine);
+});
