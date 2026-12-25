@@ -54,7 +54,14 @@ export const REPORT_DATASETS=Object.freeze({
   // The volunteer screens keep hours from viewers and need the module switched on, so the report does too.
   volunteer_hours:Object.freeze({label:'Volunteer hours',pack:'volunteer',pulse:'Hours pulse',noun:'volunteer hour entries',utc:true,savable:false,roles:['owner','admin','staff'],requiresEnabled:true,dateBasis:'Shift start date (UTC)',
     defaultColumns:['opportunityName','shiftName','status','minutes','startsAt'],
-    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Shift starts','date'],['decidedAt','Decided','date']])})
+    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Shift starts','date'],['decidedAt','Decided','date']])}),
+  memberships:Object.freeze({label:'Program memberships',pack:'membership',pulse:'Membership pulse',noun:'program memberships',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Start date (UTC)',defaultColumns:['planName','status','startsOn','endsOn'],
+    fields:fields([['planName','Plan','text'],['status','Status','text'],['partyId','Person ID','id'],['startsOn','Starts on','date'],['endsOn','Ends on','date'],['cancelledOn','Cancelled on','date']])}),
+  membership_dues:Object.freeze({label:'Membership dues',pack:'membership',pulse:'Dues pulse',noun:'membership dues assessments',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Assessment date (UTC)',defaultColumns:['status','amountText','assessedAt'],
+    fields:fields([['enrollmentId','Enrollment ID','id'],['status','Status','text'],['amountText','Amount with currency (text)','text'],['amountMinor','Amount in minor units','integer'],['currency','Currency','text'],
+      ['currencyScale','Decimal places','integer'],['assessedAt','Assessed','date']])}),
+  service_cases:Object.freeze({label:'Service cases',pack:'service',pulse:'Case pulse',noun:'service cases',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Opened date (UTC)',defaultColumns:['queueName','status','openedAt','closedAt'],
+    fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity}){
@@ -65,7 +72,7 @@ export function reportDatasets({person,organization,donor,gift,opportunity}){
   const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
   const personId={partyId:`${person.singular} ID`};
   return {...base,
-    event_registrations:worded(base.event_registrations,{},personId),volunteer_signups:worded(base.volunteer_signups,{},personId),volunteer_hours:worded(base.volunteer_hours,{},personId),
+    event_registrations:worded(base.event_registrations,{},personId),volunteer_signups:worded(base.volunteer_signups,{},personId),volunteer_hours:worded(base.volunteer_hours,{},personId),memberships:worded(base.memberships,{},personId),
     parties:worded(base.parties,named(base.parties,`${person.plural} and ${lower(organization.plural)}`,`${lower(person.plural)} and ${lower(organization.plural)}`)),
     opportunities:worded(base.opportunities,named(base.opportunities,opportunity.plural,lower(opportunity.plural))),
     gifts:worded(base.gifts,{...named(base.gifts,gift.plural,lower(gift.plural)),pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},

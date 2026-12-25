@@ -70,7 +70,7 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','memberships','membership_dues','service_cases']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
 });
 
@@ -1047,4 +1047,18 @@ test('Sales offers currency text with explicit units without converting old JPY 
   assert.equal(formatReportCell(spec,raw,{[raw]:120,currency:'JPY'},{columns:[raw,'currency']}),'—');
   assert.equal(formatReportCell(spec,raw,{[raw]:120},{columns:[raw]}),'120');
  }
+});
+
+test('membership and service datasets are offered only to the roles of those screens, and never while the module is off',()=>{
+  const pack=(code,state='enabled')=>({code,name:code,state,capabilities:state==='disabled'?off:{read:true,write:state==='enabled',export:true}});
+  const offered=(role,state)=>availableReportDatasets([core(),pack('membership',state),pack('service',state)],role).map(item=>item.dataset)
+    .filter(dataset=>['memberships','membership_dues','service_cases'].includes(dataset));
+  for(const state of ['enabled','suspended','retiring']){
+    assert.deepEqual(offered('owner',state),['memberships','membership_dues','service_cases'],state);
+    assert.deepEqual(offered('admin',state),['memberships','membership_dues','service_cases'],state);
+    assert.deepEqual(offered('staff',state),['memberships','service_cases'],state);
+    assert.deepEqual(offered('viewer',state),[],state);
+  }
+  assert.deepEqual(offered('owner','disabled'),[]);
+  for(const dataset of ['memberships','membership_dues','service_cases'])assert.equal(REPORT_DATASETS[dataset].savable,false,dataset);
 });

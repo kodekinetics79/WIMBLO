@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createMemberSelfService} from '../server/production/memberSelf.js';
 import {createMembershipService} from '../server/production/membershipService.js';
+import {MEMBERSHIP_STATUS_SQL} from '../server/production/membershipRepository.js';
 
 const tenantId=randomUUID(),enrollmentId=randomUUID(),partyId=randomUUID(),today='2028-03-01',at=today+'T00:00:00.000Z';
 const session=role=>({tenantId,identityId:randomUUID(),tenant:{status:'active'},membership:{role,status:'active',version:2}});
@@ -18,6 +19,8 @@ function setup(){
   version:1,plan_name:'Garden club',initial_start:today,ends_on:'2028-03-31',cancelled_on:null};
  const state={term,active:true,membershipVersion:2,grants:new Map(),requests:new Map(),receipts:new Map(),audits:[]};
  const one=row=>({rows:row?[row]:[]});
+ // Stands in for the status column that MEMBERSHIP_STATUS_SQL selects.
+ const statusOf=r=>r.cancelled_on?'cancelled':r.initial_start>today?'scheduled':r.ends_on<today?'expired':'active';
  const db={async query(sql,args=[]){
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
@@ -34,7 +37,8 @@ function setup(){
    case 'enrollment':case 'list':
     assert.match(sql,/membership_renewal_requests/);
     assert.match(sql,/wimblo_crm_event_helper_version/);
-    return one((op==='list'||args[1]===enrollmentId)&&{...state.term,renewal_requested:!!current?.assigned&&pending?.requested===true});
+    assert.ok(sql.includes(MEMBERSHIP_STATUS_SQL+' AS status'));
+    return one((op==='list'||args[1]===enrollmentId)&&{...state.term,status:statusOf(state.term),renewal_requested:!!current?.assigned&&pending?.requested===true});
    case 'directory':{
     assert.match(sql,/wimblo_crm_event_helper_version/);
     const ids=new Set(args[2]);
