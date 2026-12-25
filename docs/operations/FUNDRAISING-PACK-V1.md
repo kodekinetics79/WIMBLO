@@ -1,9 +1,9 @@
 # Fundraising Pack v1 (multi-tenant SaaS runtime)
 
-Written 2026-12-11; the unbalanced-gift, receipt-block and verification sections were updated 2026-12-25 on branch `feat/w02-completion-20261225` (uncommitted when updated):
+Written 2026-12-11; the unbalanced-gift, receipt-block and verification sections were updated 2026-12-25 on branch `feat/w02-completion-20261225`:
 
 - Implemented in code and covered by unit tests that use scripted fake database pools.
-- Run against a disposable local PostgreSQL 16, not yet against PostgreSQL 17 for these changes. See "Verification status".
+- Run against disposable local PostgreSQL 16 and 17.10. See "Verification status".
 - Not deployed, not accepted by any customer, not observed in production.
 
 This pack belongs to the PostgreSQL SaaS runtime (`server/production/`). It is separate from the legacy SQLite nonprofit evaluator, which keeps its own gift, pledge and receipt features and is not touched by this pack. The pack does not read, write or migrate the legacy `gift_ledger` and `gift_allocations` tables.
@@ -113,10 +113,11 @@ What was run on 2026-12-25 for the changes on `feat/w02-completion-20261225`. No
 |---|---|
 | Unit tests on scripted fake pools | `tests/production-fundraising-*.test.js` pass locally. They cannot show how real SQL, constraints, triggers or row-level security behave. |
 | Integration tests on PostgreSQL 16 (local, disposable) | The fundraising files run for this change (ledger repair, import, import proofs, recognition, reporting, annual receipts, receipts, API, import guard) passed. |
-| PostgreSQL 16 limits | Tests that need the PostgreSQL 17 `MAINTAIN` privilege fail on 16 (parts of `fundraising-schema`, `crm-merge`, `database-boundaries`, `history-recovery`, `migration-runner`). They were not verified. |
-| PostgreSQL 17 | Not run for these changes. |
+| PostgreSQL 16 limits | Tests that need the PostgreSQL 17 `MAINTAIN` privilege fail on 16. They pass on 17. |
+| PostgreSQL 17.10 (local, disposable) | The full boundary suite passed, 798/798. See `docs/engineering/w02-local-verification-2026-12-25.md`. |
 | Browser | `node scripts/product-e2e.mjs --fundraising-import` passed desktop and mobile on a local synthetic tenant at schema 77. |
-| Foundation verifier, CI, deployment, provider, customer | Not run for these changes. |
+| Foundation verifier | Passed locally on PostgreSQL 17.10. |
+| Deployment, provider, customer | Not run for these changes. |
 
 Not confirmed by any run recorded here:
 
