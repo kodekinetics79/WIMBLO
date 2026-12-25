@@ -1,15 +1,15 @@
-.sales-targets {margin-block:1rem;min-width:0;overflow-wrap:anywhere;color:#193638}
-.sales-targets button {min-height:44px;max-width:100%;padding:.55rem .85rem;font:inherit;font-weight:600;background:#14595b;color:white;border-radius:6px;border:1px solid #14595b}
-.sales-targets button:disabled {color:#395759;background:#e7eeef;border-color:#a9bfc1}
-.sales-targets :focus-visible {outline:3px solid #14595b;outline-offset:3px}
-.sales-targets .target-panel {background:white;border:1px solid #cedbdd;border-radius:8px;padding:1rem;margin-top:.6rem}
+.sales-targets {margin-block:1rem;min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.sales-targets button {min-height:44px;max-width:100%;padding:.55rem .85rem;font:inherit;font-weight:600;background:var(--accent);color:white;border-radius:6px;border:1px solid var(--accent)}
+.sales-targets button:disabled {color:var(--secondary-ink);background:var(--surface-subtle);border-color:var(--control-border)}
+.sales-targets :focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+.sales-targets .target-panel {background:white;border:1px solid var(--line);border-radius:8px;padding:1rem;margin-top:.6rem}
 .sales-targets form {display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin-block:.8rem}
-.sales-targets label {display:grid;gap:.3rem;min-width:0;flex:1 1 11rem;font-weight:600;font-size:.9rem}
-.sales-targets input,.sales-targets select {font:inherit;font-size:1rem;min-width:0;width:100%;min-height:44px;padding:.5rem;border:1px solid #637e82;border-radius:6px;color:#173d40;background:#fff}
-.sales-targets p {color:#41595d;font-size:.9rem;margin:.45rem 0}
-.sales-targets .quota {margin-top:1rem;padding-top:1rem;border-top:1px solid #cedbdd}
-.sales-targets .quota h3 {font-size:1.05rem;margin:0}
+.sales-targets label {display:grid;gap:.3rem;min-width:0;flex:1 1 11rem;font-weight:600;font-size:.8125rem}
+.sales-targets input,.sales-targets select {font:inherit;font-size:1rem;min-width:0;width:100%;min-height:44px;padding:.5rem;border:1px solid var(--muted);border-radius:6px;color:var(--ink);background:var(--paper)}
+.sales-targets p {color:var(--secondary-ink);font-size:.8125rem;margin:.45rem 0}
+.sales-targets .quota {margin-top:1rem;padding-top:1rem;border-top:1px solid var(--line)}
+.sales-targets .quota h3 {font-size:1rem;margin:0}
 .sales-targets dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.8rem;margin:.8rem 0 0}
-.sales-targets dt {font-size:.85rem;color:#41595d}
+.sales-targets dt {font-size:.8125rem;color:var(--secondary-ink)}
 .sales-targets dd {margin:.2rem 0 0;font-weight:600;font-variant-numeric:tabular-nums}
 .sales-targets .prod-inline-error {display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}

@@ -4,8 +4,8 @@
 .pay-workspace h1{font-size:1.5rem;line-height:1.25;font-weight:600}
 .pay-workspace :is(h2,h3){font-size:1rem;line-height:1.3;font-weight:600}
 .pay-workspace small,.pay-workspace time,.pay-workspace code{font-size:.75rem;line-height:1.5}
-.pay-form small{font-size:.88rem}
-.pay-form code{font-size:.9em}
+.pay-form small{font-size:.8125rem}
+.pay-form code{font-size:.8125rem}
 .pay-workspace header.fr-header{align-items:center;gap:.5rem 1rem}
 .pay-workspace header p,.pay-guidance,.pay-meta,.pay-contact small,.pay-balances p{color:var(--pay-muted)}
 .pay-workspace header p,.pay-guidance{font-size:.8125rem;max-width:82ch}
@@ -41,8 +41,8 @@
 .pay-list>li:last-child{padding-bottom:.2rem}
 .pay-search{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.8rem;align-items:end}
 .pay-form{margin-top:1rem}
-.pay-form label,.pay-search label{font-weight:600;font-size:.95rem}
-.pay-form input,.pay-search input,.pay-form select{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:.45rem;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
+.pay-form label,.pay-search label{font-weight:600;font-size:1rem}
+.pay-form input,.pay-search input,.pay-form select{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:6px;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
 @media(max-width:620px){
  .pay-search{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
  .pay-search label{grid-column:1/-1}
@@ -55,8 +55,8 @@
 .pay-options small{font-weight:400}
 .pay-form select{text-overflow:ellipsis}
 
-.pay-amount{font-variant-numeric:tabular-nums;font-size:clamp(1.3rem,2vw,1.6rem);line-height:1.3}
-.pay-form h3{margin:0;font-size:1.2rem}
+.pay-amount{font-variant-numeric:tabular-nums;font-size:clamp(1.375rem,2vw,1.5rem);line-height:1.3}
+.pay-form h3{margin:0;font-size:1.375rem}
 .pay-summary{min-width:0}
 .pay-form input[inputmode=decimal]{font-variant-numeric:tabular-nums}
 
@@ -68,13 +68,13 @@
 .pay-totals>div{padding:.5rem .75rem;min-width:0}
 .pay-totals>div:first-child{background:var(--selected-context);border-radius:.5rem}
 .pay-totals dt{font-size:.75rem;font-weight:500}
-.pay-totals dd{margin:.125rem 0 0;text-align:right;white-space:nowrap;font-size:1.25rem;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}
+.pay-totals dd{margin:.125rem 0 0;text-align:right;white-space:nowrap;font-size:1.375rem;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}
 .pay-totals.pay-wide dd{font-size:1rem}
 .pay-workspace h3[tabindex]{scroll-margin-block-start:7rem}
 @media(min-width:701px){
  .pay-workspace button{padding:.375rem .75rem;min-height:36px;font-size:.8125rem}
  .pay-workspace .pay-directory button{min-height:30px;padding:.25rem .625rem}
- .pay-search input{min-height:36px;padding:.375rem .5rem;font-size:.875rem}
+ .pay-search input{min-height:36px;padding:.375rem .5rem;font-size:.8125rem}
 }
 @media(max-width:700px){
  .pay-workspace.fr-workspace,.pay-workspace .pay-stack{gap:.625rem}
@@ -86,15 +86,15 @@
  .pay-workspace .pay-directory .pay-summary{gap:.25rem}
  .pay-contact{gap:.125rem .5rem}
  .pay-contact strong{flex-basis:100%}
- .pay-summary .pay-amount{font-size:1.25rem}
+ .pay-summary .pay-amount{font-size:1.375rem}
  .pay-totals,.pay-totals.pay-wide{grid-template-columns:minmax(0,1fr)}
  .pay-totals>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:.125rem .5rem;padding:.375rem .625rem}
  .pay-totals dd{margin:0 0 0 auto;font-size:1rem}
- .pay-totals:not(.pay-wide)>div:first-child dd{font-size:1.25rem}
+ .pay-totals:not(.pay-wide)>div:first-child dd{font-size:1.375rem}
  .pay-workspace .pay-balances{gap:.375rem}
 }
 @media(max-width:390px){
- .pay-summary .pay-amount,.pay-totals.pay-wide dd{font-size:.9375rem}
+ .pay-summary .pay-amount,.pay-totals.pay-wide dd{font-size:1rem}
 }
 @media(forced-colors:active){
  .pay-workspace .pay-saved:focus-visible{outline-color:Highlight}

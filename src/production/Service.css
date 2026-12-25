@@ -1,19 +1,19 @@
 .svc-workspace,.svc-form{min-width:0;overflow-wrap:anywhere;color:var(--ink);line-height:1.45}
 .svc-workspace h1,.svc-workspace h2,.svc-workspace h3,.svc-workspace p,.svc-form p{margin:0}
-.svc-workspace h1{font-size:clamp(1.75rem,4vw,2.25rem)}
-.svc-workspace h2{font-size:1.35rem;line-height:1.25}
-.svc-workspace h3{font-size:1.15rem;line-height:1.25}
-.svc-workspace small,.svc-form small,.svc-workspace time{font-size:.88rem;line-height:1.45}
-.svc-workspace code,.svc-form code{font-size:.9em}
+.svc-workspace h1{font-size:clamp(1.5rem,4vw,2rem)}
+.svc-workspace h2{font-size:1.375rem;line-height:1.25}
+.svc-workspace h3{font-size:1rem;line-height:1.25}
+.svc-workspace small,.svc-form small,.svc-workspace time{font-size:.8125rem;line-height:1.45}
+.svc-workspace code,.svc-form code{font-size:.8125rem}
 .svc-workspace header>*,.svc-workspace button,.svc-form button{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .svc-workspace :is(h2,[role=status],[role=alert]){scroll-margin-block-start:7rem}
-.svc-panel{padding:clamp(1rem,2vw,1.5rem);background:var(--paper);border:1px solid var(--line);border-radius:.75rem}
+.svc-panel{padding:clamp(1rem,2vw,1.5rem);background:var(--paper);border:1px solid var(--line);border-radius:8px}
 .svc-stack,.svc-identity,.svc-form,.svc-form label,.svc-search label{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:.85rem}
 .svc-identity,.svc-form label,.svc-search label{gap:.3rem}
 .svc-line,.svc-labels{display:flex;flex-wrap:wrap;align-items:center;gap:.8rem 1.2rem;justify-content:space-between}
 .svc-line>*{min-width:0;max-width:100%}
 .svc-labels{gap:.35rem;justify-content:flex-start}
-.svc-labels span{font-size:.85rem;font-weight:600;background:var(--mineral);padding:.22rem .55rem;border-radius:.35rem}
+.svc-labels span{font-size:.8125rem;font-weight:600;background:var(--mineral);padding:.22rem .55rem;border-radius:6px}
 .svc-labels .svc-block{background:var(--warning-surface);color:var(--warning)}
 .svc-labels .svc-eligible,.svc-workspace header .svc-labels span{background:var(--river);color:var(--paper)}
 .svc-list{list-style:none;margin:0;padding:0}
@@ -21,8 +21,8 @@
 .svc-list>li:last-child{padding-bottom:.2rem}
 .svc-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.8rem;align-items:end}
 .svc-form{margin-top:1rem}
-.svc-form label,.svc-search label{font-weight:600;font-size:.95rem}
-.svc-form input,.svc-search input,.svc-form select,.svc-search select{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:.45rem;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
+.svc-form label,.svc-search label{font-weight:600;font-size:1rem}
+.svc-form input,.svc-search input,.svc-form select,.svc-search select{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:6px;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
 @media(max-width:620px){
  .svc-search{grid-template-columns:minmax(0,1fr)}
  .svc-workspace .fr-actions button,.svc-list .svc-line>button,.svc-form .fr-actions button{flex:1 1 auto}
@@ -47,7 +47,7 @@
 .svc-group{padding-top:1rem;border-top:1px solid var(--line)}
 .svc-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:.5rem}
 .svc-metrics button.prod-secondary{display:grid;justify-items:start;grid-template-columns:minmax(0,1fr);gap:.7rem;padding:.8rem;min-height:4.5rem;text-align:left}
-.svc-metrics strong{font-size:1.6rem;font-variant-numeric:tabular-nums}
+.svc-metrics strong{font-size:1.5rem;font-variant-numeric:tabular-nums}
 .svc-metrics button[data-metric="overdue"]{border-bottom:3px solid var(--river)}
 .svc-metrics button[data-metric="escalated"]{border-bottom:3px solid var(--ink)}
 @media(max-width:580px){

@@ -1,6 +1,6 @@
 .constituent-import-form .constituent-import-confirm{display:flex;gap:.6rem}
 .constituent-import-form .constituent-file-name{overflow-wrap:anywhere}
-.import-columns{min-width:0;margin:0;padding:.85rem;border:1px solid var(--line);border-radius:7px;font-size:.88rem}
+.import-columns{min-width:0;margin:0;padding:.85rem;border:1px solid var(--line);border-radius:6px;font-size:.8125rem}
 .import-columns legend{font-weight:600;padding:0 .3rem}
 .import-columns>*+*{margin-top:.75rem}
 .import-columns p+p,.import-columns .import-column-fields+p{margin-top:.75rem}

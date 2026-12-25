@@ -3,7 +3,7 @@
   padding: clamp(1rem, 3vw, 1.5rem);
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   overflow-wrap: anywhere;
   display: grid;
   gap: 1rem;
@@ -20,7 +20,7 @@
   max-width: 100%;
   min-height: 44px;
   border: 1px solid var(--river);
-  border-radius: 7px;
+  border-radius: 6px;
   padding: .6rem;
   font: inherit;
   font-weight: 400;

@@ -1,23 +1,23 @@
 .pipeline-setup { max-width:48rem; margin-bottom:1.25rem }
 .pipeline-workspace>.pipeline-setup { margin-top:1.25rem }
 .pipeline-workspace>header>div { flex:1 1 15rem; min-width:0 }
-.pipeline-setup form { background:white; border:1px solid #d8e1e3; border-radius:.7rem; padding:clamp(.85rem,3vw,1.5rem) }
-.pipeline-setup fieldset { margin:.8rem 0; min-width:0; border:1px solid #c4d3d6; border-radius:.5rem; padding:.75rem }
-.pipeline-setup legend { color:#27545d; font-weight:600 }
-.pipeline-setup label { display:grid; min-width:0; gap:.3rem; font-size:.875rem; font-weight:600 }
-.pipeline-setup input { min-width:0; width:100%; border:1px solid #697e86; border-radius:.4rem; color:#17233a; padding:.55rem; font:inherit; min-height:44px }
-.pipeline-setup input:read-only { background:#f2f6f7 }
+.pipeline-setup form { background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:clamp(.85rem,3vw,1.5rem) }
+.pipeline-setup fieldset { margin:.8rem 0; min-width:0; border:1px solid var(--line); border-radius:.5rem; padding:.75rem }
+.pipeline-setup legend { color:var(--selected-ink); font-weight:600 }
+.pipeline-setup label { display:grid; min-width:0; gap:.3rem; font-size:.8125rem; font-weight:600 }
+.pipeline-setup input { min-width:0; width:100%; border:1px solid var(--muted); border-radius:6px; color:var(--ink); padding:.55rem; font:inherit; min-height:44px }
+.pipeline-setup input:read-only { background:var(--surface-subtle) }
 .pipeline-setup h2 { margin-top:1.4rem }
 .pipeline-stage-fields { display:grid; gap:.75rem; grid-template-columns:minmax(0,1fr) 9rem auto; align-items:end }
 .pipeline-setup-actions { display:flex; flex-wrap:wrap; gap:.75rem; justify-content:space-between; margin-top:1rem }
-.pipeline-setup button[type="button"]:enabled { color:#185958; background:#edf6f5; border:1px solid #8ba5a6 }
+.pipeline-setup button[type="button"]:enabled { color:var(--accent); background:var(--selected-context); border:1px solid var(--control-border) }
 .pipeline-setup button { min-height:44px }
 .pipeline-workspace,.pipeline-workspace>header,.pipeline-workspace .opportunity-card,.pipeline-workspace .opportunity-card select { min-width:0; overflow-wrap:anywhere }
 .pipeline-workspace .opportunity-card select { width:100% }
-.pipeline-workspace .pipeline-stage>p { color:#40545a }
+.pipeline-workspace .pipeline-stage>p { color:var(--secondary-ink) }
 .pipeline-workspace>header { flex-wrap:wrap; gap:.7rem; align-items:end }
-.pipeline-selector { display:grid; gap:.25rem; min-width:0; max-width:100%; font-size:.875rem; font-weight:600 }
-.pipeline-selector select { min-width:0; width:100%; max-width:18rem; min-height:44px; border:1px solid #697e86; border-radius:.4rem; color:#17233a; background:#fff; padding:.5rem; font:inherit }
+.pipeline-selector { display:grid; gap:.25rem; min-width:0; max-width:100%; font-size:.8125rem; font-weight:600 }
+.pipeline-selector select { min-width:0; width:100%; max-width:18rem; min-height:44px; border:1px solid var(--muted); border-radius:6px; color:var(--ink); background:var(--paper); padding:.5rem; font:inherit }
 .pipeline-workspace>header button { min-height:44px }
 .pipeline-stage-actions { display:flex; flex-wrap:wrap; gap:.4rem }
 .pipeline-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }

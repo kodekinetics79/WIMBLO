@@ -24,33 +24,33 @@
 .gift-import .gift-import-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;margin:1rem 0 1.5rem;padding:0;list-style:none}
 .gift-import .gift-import-steps li{display:flex;align-items:center;gap:.6rem;min-width:0;padding:.67rem;border:1px solid var(--line);border-radius:.5rem;font-weight:600}
 .gift-import .gift-import-steps li[aria-current=step]{border:2px solid var(--river);padding:calc(.67rem - 1px);background:var(--mineral);color:var(--ink)}
-.gift-import-steps small{display:block;font-weight:400;font-size:.77rem}
+.gift-import-steps small{display:block;font-weight:400;font-size:.75rem}
 .gift-import-step-index{display:grid;place-items:center;flex:none;width:1.65rem;height:1.65rem;border:1px solid var(--line);border-radius:50%;font-variant-numeric:tabular-nums}
 .gift-import-steps [data-complete] .gift-import-step-index{background:var(--mineral);border-color:var(--river);color:var(--ink)}
-.gift-import .gift-import-panel{padding:clamp(.9rem,2vw,1.5rem);border:1px solid var(--line);border-radius:.8rem;margin-block:1rem}
+.gift-import .gift-import-panel{padding:clamp(.9rem,2vw,1.5rem);border:1px solid var(--line);border-radius:8px;margin-block:1rem}
 .gift-import-panel>h2,.gift-import-panel>h3{margin-top:0;margin-bottom:.4rem}
 .gift-import-panel>p{margin:.35rem 0 1rem}
 .gift-import .gift-import-templates{display:flex;gap:.5rem .85rem;flex-wrap:wrap;align-items:center}
-.gift-import .gift-import-templates a{padding:.15rem .7rem;border:1px solid var(--line);border-radius:.4rem;text-decoration:none;font-weight:600}
+.gift-import .gift-import-templates a{padding:.15rem .7rem;border:1px solid var(--line);border-radius:6px;text-decoration:none;font-weight:600}
 .gift-import .gift-import-templates a:hover{text-decoration:underline;border-color:var(--river)}
 .gift-import .gift-import-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;max-width:none;margin-top:1rem}
 .gift-import .gift-import-form .fr-field{min-width:0;max-width:none;margin:0}
 .gift-import-form .fr-field:first-child,.gift-import-form-submit{grid-column:1/-1}
 .gift-import .gift-import-form input[type=file]{padding:.75rem;border:1px dashed var(--river);background:var(--mineral);color:var(--ink);border-radius:.5rem;width:100%}
 .gift-import-form-submit{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
-.gift-import-form-submit span,.gift-import-note{font-size:.88rem}
+.gift-import-form-submit span,.gift-import-note{font-size:.8125rem}
 .gift-import .gift-import-note{margin:.75rem 0 0}
 .gift-import-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.65rem;margin-block:1rem;font-variant-numeric:tabular-nums}
-.gift-import-metrics>div{display:grid;gap:.35rem;padding:.9rem;border:1px solid var(--line);border-radius:.55rem;background:var(--mineral);color:var(--ink)}
-.gift-import-metrics>div span{font-size:.82rem;font-weight:600}
-.gift-import-metrics strong{font-size:clamp(1.15rem,2.2vw,1.6rem);letter-spacing:-.02em}
+.gift-import-metrics>div{display:grid;gap:.35rem;padding:.9rem;border:1px solid var(--line);border-radius:8px;background:var(--mineral);color:var(--ink)}
+.gift-import-metrics>div span{font-size:.8125rem;font-weight:600}
+.gift-import-metrics strong{font-size:clamp(1rem,2.2vw,1.5rem);letter-spacing:-.02em}
 .gift-import .gift-import-totals{padding:0;list-style:none;border:1px solid var(--line);border-radius:.5rem}
 .gift-import .gift-import-totals li{display:flex;justify-content:space-between;gap:1rem;align-items:baseline;padding:.65rem .8rem}
 .gift-import .gift-import-totals li:first-child{border-top:none}
 .gift-import .gift-import-totals strong{font-variant-numeric:tabular-nums;text-align:right}
 .gift-import .gift-import-gifts{padding-left:1.75rem}
-.gift-import .gift-import-gifts>li{margin:.5rem 0;padding:1rem;border:1px solid var(--line);border-radius:.55rem}
-.gift-import .gift-import-split-table{width:100%;table-layout:fixed;border-collapse:collapse;margin-block:.65rem;font-size:.88rem}
+.gift-import .gift-import-gifts>li{margin:.5rem 0;padding:1rem;border:1px solid var(--line);border-radius:8px}
+.gift-import .gift-import-split-table{width:100%;table-layout:fixed;border-collapse:collapse;margin-block:.65rem;font-size:.8125rem}
 .gift-import-split-table th,.gift-import-split-table td{text-align:left;padding:.55rem .4rem;border-bottom:1px solid var(--line);vertical-align:top}
 .gift-import-split-table th:last-child,.gift-import-split-table td:last-child{text-align:right;width:8rem;font-variant-numeric:tabular-nums}
 .gift-import-split-table code{display:block;font-weight:400}
