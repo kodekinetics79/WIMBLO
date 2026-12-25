@@ -22,13 +22,14 @@ const personSchema=partySchema.extend({
 });
 const organizationSchema=partySchema.extend({
   legalName:z.string().trim().min(1).max(240),domain:z.string().trim().min(1).max(253).optional().nullable(),
-  industry:z.string().trim().min(1).max(120).optional().nullable(),employeeCount:z.number().int().min(0).optional().nullable(),
+  industry:z.string().trim().min(1).max(120).optional().nullable(),employeeCount:z.number().int().min(0).max(2147483647).optional().nullable(),
   foundedOn:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable()
 });
 const contactSchema=z.object({
   contactId:uuid.optional(),type:z.enum(['email','phone','address','website']),
   value:z.string().trim().min(1).max(500),displayValue:z.string().trim().min(1).max(500).optional(),
-  isPrimary:z.boolean().optional(),verifiedAt:z.string().datetime().optional().nullable()
+  // Verification is a server fact: a client that sends verifiedAt is refused.
+  isPrimary:z.boolean().optional(),verifiedAt:z.never().optional()
 });
 const relationshipSchema=z.object({
   relationshipId:uuid.optional(),fromPartyId:uuid,toPartyId:uuid,type:z.enum(['employee','owner','member','parent','partner','other']),

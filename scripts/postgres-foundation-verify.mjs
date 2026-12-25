@@ -487,7 +487,7 @@ async function main(){
       await restore.pop()();
       await owner.withAdminSession(session=>session.query('ALTER POLICY durable_jobs_tenant_isolation ON wimblo_platform.durable_jobs USING (true)'));
       restore.push(()=>owner.withAdminSession(session=>session.query('ALTER POLICY durable_jobs_tenant_isolation ON wimblo_platform.durable_jobs USING (tenant_id = wimblo_current_tenant())')));
-      assert(/wimblo_platform\.durable_jobs \(no tenant-isolating policy\)/.test((await expectFailure(boot,PERSISTENCE_CODES.ISOLATION,'permissive platform policy')).message),'permissive platform policy was not named');
+      assert(/wimblo_platform\.durable_jobs \(permissive policy without the tenant function: durable_jobs_tenant_isolation\)/.test((await expectFailure(boot,PERSISTENCE_CODES.ISOLATION,'permissive platform policy')).message),'permissive platform policy was not named');
       await restore.pop()();
       await owner.withAdminSession(session=>session.query(`GRANT UPDATE ON object_metadata TO ${identifier(tenantRole)}`));
       restore.push(async()=>{for(const sql of applicationRoleGrants(tenantRole))await owner.withAdminSession(session=>session.query(sql));});

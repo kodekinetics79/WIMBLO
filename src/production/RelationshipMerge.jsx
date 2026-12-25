@@ -230,7 +230,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
     </div> : !canEdit ? <p>This duplicate review is read-only. Merge requires current owner or administrator write access and an active source.</p> : <>
       <p>Source retained: <strong>{state.source.displayName}</strong> · saved version {state.source.version}</p>
       {state.candidates.status === 'loading' ? <p role="status">Loading suggestions…</p> : state.candidates.status === 'ready' && !state.candidates.rows.length ? <p>No suggested duplicates on this page. Search actual records to choose a survivor manually.</p> : null}
-      {state.candidates.truncated ? <p>Suggestions are incomplete. Absence from this list does not establish that a record is unique or eligible to merge.</p> : null}
+      {state.candidates.truncated ? <p role="status">The duplicate search stopped early. Suggestions are incomplete. Search actual records by name to find the survivor. Absence from this list does not establish that a record is unique or eligible to merge.</p> : null}
       {state.candidates.status === 'error' ? <button type="button" disabled={locked} onClick={() => loadCandidates()}>Retry suggestions</button> : null}
       {state.candidates.nextOffset !== null ? <button type="button" disabled={locked} onClick={() => loadCandidates(stateRef.current.candidates.nextOffset)}>Next suggestions</button> : null}
       <fieldset disabled={locked} style={{minInlineSize: 0, border: 0, padding: 0, display: 'grid', gap: '.75rem'}}>

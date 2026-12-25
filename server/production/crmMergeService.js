@@ -1,7 +1,8 @@
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,canonicalJson} from '../persistence/contract.js';
 
-const POLICY='unreferenced-v1',MAX_SCAN=1000,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// MAX_SCAN caps the page offset. The duplicate scan holds the write gate, so it also has a time budget.
+const POLICY='unreferenced-v1',MAX_SCAN=1000,SCAN_BATCH=5000,SCAN_BUDGET_MS=2000,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const readRoles=new Set(['owner','admin','staff','viewer']),writeRoles=new Set(['owner','admin']);
 const fail=(code,message)=>persistenceFail(code,message);
 const uuid=value=>{if(typeof value!=='string'||!UUID.test(value))fail(C.INVALID,'A valid party or actor identity is required.');return value.toLowerCase();};
@@ -23,7 +24,7 @@ const committed=(row,replayed)=>({merge:receipt(row),source:party(row.source_sna
 const selectSnapshot="jsonb_build_object('party',to_jsonb(p),'subtype',CASE WHEN p.party_type='person' THEN to_jsonb(pe) ELSE to_jsonb(o) END) AS snapshot";
 const joins='FROM parties p LEFT JOIN people pe ON pe.tenant_id=p.tenant_id AND pe.party_id=p.party_id LEFT JOIN organizations o ON o.tenant_id=p.tenant_id AND o.party_id=p.party_id';
 
-export function createCrmMergeService({tenantPool,moduleService,auditService,reviewSecret,clock=()=>new Date()}={}){
+export function createCrmMergeService({tenantPool,moduleService,auditService,reviewSecret,clock=()=>new Date(),elapsed=()=>performance.now()}={}){
  if(!tenantPool?.withTransaction||!moduleService?.authorize||!auditService?.assertActor)throw new TypeError('Merge requires tenant transactions, module authorization and trusted audit context.');
  const secret=typeof reviewSecret==='string'&&Buffer.byteLength(reviewSecret)>=32?Buffer.from(reviewSecret):null;
  const now=()=>{const value=new Date(clock());if(Number.isNaN(value.getTime()))fail(C.INVALID,'Merge clock is invalid.');return value;};
@@ -104,9 +105,21 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
   if(!Number.isSafeInteger(limit)||limit<1||limit>50||!Number.isSafeInteger(offset)||offset<0||offset>MAX_SCAN)fail(C.INVALID,'Duplicate page is invalid.');
   return transaction(input,false,async(session,_auth,context)=>{
    const source=await getParty(session,context.tenantId,id);
-   const {rows}=await session.query(`/*merge:candidates*/ SELECT ${selectSnapshot} ${joins} WHERE p.tenant_id=$1 AND p.party_type=$2 AND p.status='active' AND p.party_id<>$3 ORDER BY p.party_id LIMIT $4`,[context.tenantId,source.partyType,id,MAX_SCAN+1]);
-   const matches=rows.slice(0,MAX_SCAN).map(row=>party(row.snapshot)).filter(candidate=>normalizeDuplicateName(candidate.displayName)===normalizeDuplicateName(source.displayName));
-   return {source,candidates:matches.slice(offset,offset+limit),nextOffset:offset+limit<matches.length?offset+limit:null,truncated:rows.length>MAX_SCAN};
+   // Active candidates are paged through by name alone, because SQL lower() cannot reproduce normalizeDuplicateName
+   // exactly. Full records are read only for the returned page (at most 50). truncated means the results are incomplete:
+   // the time budget ran out, or further matches lie beyond the offset limit.
+   const wanted=normalizeDuplicateName(source.displayName),matches=[],end=offset+limit,started=elapsed();
+   let stopped=false;
+   for(let after='00000000-0000-0000-0000-000000000000';matches.length<=end;){
+    const {rows}=await session.query(`/*merge:candidates*/ SELECT p.party_id,p.display_name FROM parties p WHERE p.tenant_id=$1 AND p.party_type=$2 AND p.status='active' AND p.party_id<>$3 AND p.party_id>$4 ORDER BY p.party_id LIMIT $5`,[context.tenantId,source.partyType,id,after,SCAN_BATCH]);
+    for(const row of rows)if(normalizeDuplicateName(row.display_name)===wanted)matches.push(row.party_id);
+    if(rows.length<SCAN_BATCH)break;
+    after=rows.at(-1).party_id;
+    if(matches.length<=end&&elapsed()-started>=SCAN_BUDGET_MS){stopped=true;break;}
+   }
+   const page=matches.slice(offset,end),more=matches.length>end;
+   const {rows:found}=page.length?await session.query(`/*merge:matches*/ SELECT ${selectSnapshot} ${joins} WHERE p.tenant_id=$1 AND p.party_id=ANY($2::uuid[]) ORDER BY p.party_id`,[context.tenantId,page]):{rows:[]};
+   return {source,candidates:found.map(row=>party(row.snapshot)),nextOffset:more&&end<=MAX_SCAN?end:null,truncated:stopped||more&&end>MAX_SCAN};
   });
  }
  async function lineage(input){

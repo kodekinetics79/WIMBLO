@@ -2,7 +2,8 @@ import {isAbsolute,resolve} from 'node:path';
 import {isIP} from 'node:net';
 import {parsePostgresConnectionUrl} from '../persistence/databaseUrl.js';
 
-const fail=message=>{throw new Error(message);};
+// Messages here are fixed text that names settings. Never interpolate a setting's value: startup prints them.
+const fail=message=>{throw Object.assign(new Error(message),{configuration:true});};
 const REGIONS=new Set(['us-east-1','us-east-2','us-west-1','us-west-2','ca-central-1','ca-west-1']);
 const safeName=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(value);
 const bucket=value=>typeof value==='string'&&/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(value);

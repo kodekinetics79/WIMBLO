@@ -245,6 +245,8 @@ export async function assertControlPlaneRole(session){
  return {role:role.name,superuser:false,bypassRls:false,platformTables:CONTROL_PLANE_TABLES.length,businessTables:0,sequences:1,functions:CONTROL_PLANE_FUNCTIONS.length};
 }
 
+const TENANT_POLICY_EXPRESSIONS=['(tenant_id = wimblo_current_tenant())','(tenant_id = public.wimblo_current_tenant())'];
+
 /**
  * Prove tenant isolation is actually in force for THIS connection.
  * Throws with the exact reason when it is not.
@@ -257,20 +259,28 @@ export async function assertRowLevelSecurityEffective(session){
  // Tables are matched by (schema, name): the business tables live in the connection's schema, the foundation
  // tables the tenant role also has CRUD on live in wimblo_platform. A policy must exist AND constrain by the
  // tenant scope function, otherwise "enabled and forced" would still pass for a USING (true) policy.
+ // Permissive policies are OR-ed, so every one of them must be exactly the tenant expression in each clause it has
+ // (USING filters reads, WITH CHECK admits writes); one loose policy opens the table. Matching the function name
+ // alone would accept "... OR true". Restrictive policies only narrow. The public. form is how PostgreSQL prints
+ // the expression when public is not on the search path.
  const tenantPlatformTables=[...TENANT_FOUNDATION_TABLES,...SENSITIVE_AUDIT_TABLES];
  const platformNames=tenantPlatformTables.map(table=>table.split('.')[1]);
  const {rows}=await session.query(
   `/*role:rls-tables*/ SELECT n.nspname, c.relname, c.relrowsecurity, c.relforcerowsecurity,
-          (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid AND pg_get_expr(p.polqual, p.polrelid) LIKE '%wimblo_current_tenant()%')::int AS isolating_policies
+          (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid AND pg_get_expr(p.polqual, p.polrelid) LIKE '%wimblo_current_tenant()%')::int AS isolating_policies,
+          (SELECT string_agg(p.polname, ' ' ORDER BY p.polname) FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive
+             AND NOT (coalesce(pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid), '') = ANY($3)
+              AND coalesce(pg_get_expr(p.polwithcheck, p.polrelid), pg_get_expr(p.polqual, p.polrelid), '') = ANY($3))) AS open_policies
    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE (n.nspname = current_schema() AND c.relname = ANY($1))
-      OR (n.nspname = 'wimblo_platform' AND c.relname = ANY($2))`,[[...TENANT_TABLES],platformNames]);
+      OR (n.nspname = 'wimblo_platform' AND c.relname = ANY($2))`,[[...TENANT_TABLES],platformNames,TENANT_POLICY_EXPRESSIONS]);
  const found=new Map(rows.map(r=>[r.nspname==='wimblo_platform'?`wimblo_platform.${r.relname}`:r.relname,r]));
  const problems=[...TENANT_TABLES,...tenantPlatformTables].map(table=>{
   const row=found.get(table);
   if(!row)return `${table} (missing)`;
   if(!row.relrowsecurity)return `${table} (row-level security disabled)`;
   if(!row.relforcerowsecurity)return `${table} (row-level security not forced for the owner)`;
+  if(row.open_policies)return `${table} (permissive policy without the tenant function: ${row.open_policies})`;
   if(!(Number(row.isolating_policies)>=1))return `${table} (no tenant-isolating policy)`;
   return null;
  }).filter(Boolean);

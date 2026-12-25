@@ -555,3 +555,92 @@ test('Core recurring schedules persist private, bounded UTC series over HTTPS',a
   assert.ok(daily.slice(1).every(row=>row.status==='pending'&&row.version===1));
  });
 });
+
+test('a report that keeps hitting statement_timeout cannot starve later schedules; a lost connection burns nothing',{timeout:120000},async t=>{
+ const {tenantPool,accounts,database}=await createProductionHarness(root,cleanup=>t.after(cleanup));
+ const owner=actor(accounts.desktop),{tenantId}=owner;
+ const base=localDatabaseUrl();base.pathname='/'+database;
+ const fixture=createPostgresPool({connectionString:base.toString(),max:2,acquireAttempts:1});
+ t.after(()=>fixture.end());
+ const moduleService=createModuleService({tenantPool});
+ const reports=createCrmReportingService({tenantPool,moduleService});
+ await moduleService.enable({tenantId,code:'sales',expectedVersion:0,reason:'Slow report fixture',actorIdentityId:owner.actorIdentityId});
+ const leads=await reports.saveReport({...owner,name:'Slow leads',definition:{dataset:'leads',columns:['status'],filters:[]}});
+ const parties=await reports.saveReport({...owner,name:'People',definition});
+ let now=Date.now(),kill=false;
+ const clock=()=>new Date(now);
+ const timed={withTenantSession:tenantPool.withTenantSession,
+  withTransaction:(tenant,fn)=>tenantPool.withTransaction(tenant,async session=>{
+   await session.query("SET LOCAL statement_timeout='500ms'");
+   return fn(!kill?session:{...session,query:async(sql,values)=>{
+    if(!sql.includes('FROM leads'))return session.query(sql,values);
+    const {rows:[{pid}]}=await session.query('SELECT pg_backend_pid() AS pid');
+    await fixture.withAdminSession(s=>s.query('SELECT pg_terminate_backend($1)',[pid]));
+    return session.query(sql,values);
+   }});
+  })};
+ const service=createCrmReportScheduleService({tenantPool:timed,moduleService,clock});
+ const schedule=async report=>{
+  const {schedule:{scheduleId}}=await service.createSchedule({...owner,reportId:report.reportId,reportVersion:report.version,dueAt:new Date(now+60000).toISOString()});
+  now+=1000;
+  return scheduleId;
+ };
+ const slow=await schedule(leads),healthy=await schedule(parties);
+ now+=120000;
+ const status=async id=>(await tenantPool.withTransaction(tenantId,s=>s.query('SELECT status FROM crm_report_schedules WHERE schedule_id=$1',[id]))).rows[0].status;
+ const poll=()=>service.runDue({tenantId,limit:1});
+
+ kill=true;
+ for(let attempt=0;attempt<6;attempt++)await poll().catch(error=>assert.equal(error.code,C.UNAVAILABLE));
+ kill=false;
+ assert.equal(await status(slow),'pending');
+ assert.equal(await status(healthy),'ready');
+
+ const next=await schedule(parties);
+ now+=120000;
+ let release,locked;
+ const held=new Promise(resolve=>{release=resolve;});
+ const taken=new Promise(resolve=>{locked=resolve;});
+ const blocker=fixture.withAdminSession(async s=>{
+  await s.query('BEGIN');await s.query('LOCK TABLE leads IN ACCESS EXCLUSIVE MODE');locked();
+  await held;await s.query('ROLLBACK');
+ });
+ await taken;
+ try{
+  // The never-failed row goes first even though the slow one is older.
+  assert.deepEqual(await poll(),{ready:1,failed:0});
+  assert.equal(await status(next),'ready');
+  // A lock wait, a slow database and an admin cancel all raise 57014, so it never fails a schedule.
+  for(let round=0;round<6;round++){
+   await assert.rejects(poll,e=>e.detail?.pgCode==='57014');
+   assert.deepEqual(await poll(),{ready:0,failed:0});
+   now+=15*60000;
+  }
+  assert.equal(await status(slow),'pending');
+ }finally{release();await blocker;}
+ assert.deepEqual(await poll(),{ready:1,failed:0});
+ assert.equal(await status(slow),'ready');
+});
+
+// The unit fake cannot show an aborted transaction, so the report statement really fails here.
+for(const [pgCode,sql] of [['22003','SELECT 2147483647::int4+1'],['22P02',"SELECT 'x'::uuid"]]){
+ test('report SQL raising '+pgCode+' leaves the aborted transaction and is failed after five attempts',{timeout:120000},async t=>{
+  const {tenantPool,accounts}=await createProductionHarness(root,cleanup=>t.after(cleanup));
+  const owner=actor(accounts.desktop),{tenantId}=owner;
+  const moduleService=createModuleService({tenantPool});
+  const report=await createCrmReportingService({tenantPool,moduleService}).saveReport({...owner,name:'Broken',definition});
+  let now=Date.now();
+  const broken={withTenantSession:tenantPool.withTenantSession,
+   withTransaction:(tenant,fn)=>tenantPool.withTransaction(tenant,session=>fn({...session,query:(text,values)=>text.includes('FROM parties')?session.query(sql):session.query(text,values)}))};
+  const logged=[];
+  const service=createCrmReportScheduleService({tenantPool:broken,moduleService,clock:()=>new Date(now),log:entry=>logged.push(entry)});
+  const {schedule:{scheduleId}}=await service.createSchedule({...owner,reportId:report.reportId,reportVersion:report.version,dueAt:new Date(now+60000).toISOString()});
+  now+=120000;
+  const poll=()=>service.runDue({tenantId,limit:1});
+  for(let attempt=0;attempt<4;attempt++)await assert.rejects(poll,e=>e.detail?.pgCode===pgCode);
+  assert.deepEqual(await poll(),{ready:0,failed:1});
+  const {rows:[row]}=await tenantPool.withTransaction(tenantId,s=>s.query('SELECT status FROM crm_report_schedules WHERE schedule_id=$1',[scheduleId]));
+  assert.equal(row.status,'failed');
+  assert.deepEqual(logged.map(entry=>[entry.scheduleId,entry.pgCode]),[[scheduleId,pgCode]]);
+ });
+}

@@ -150,3 +150,26 @@ test('relationship listing passes a validated partyId and direction to the servi
   for(const query of ['partyId=nope','direction=sideways',`partyId=${partyId}&partyId=${partyId}`])assert.equal((await request(app,`/api/crm/relationships?${query}`)).status,400,query);
   assert.equal(calls.length,4);
 });
+
+test('organization employee counts beyond the column range are refused before the service',async()=>{
+  const calls=[];
+  const app=buildApp({crmService:{createOrganization:async input=>(calls.push(input),{})}});
+  const body={displayName:'Acme',legalName:'Acme Ltd'};
+  const over=await request(app,'/api/crm/organizations',{method:'POST',body:{...body,employeeCount:2147483648}});
+  assert.equal(over.status,400);
+  assert.equal(calls.length,0);
+  const edge=await request(app,'/api/crm/organizations',{method:'POST',body:{...body,employeeCount:2147483647}});
+  assert.equal(edge.status,201);
+});
+
+test('a client cannot declare a contact verified',async()=>{
+  const calls=[];
+  const app=buildApp({crmService:{createContact:async input=>(calls.push(input),{})}});
+  const path=`/api/crm/parties/${randomUUID()}/contacts`,body={type:'email',value:'ada@example.invalid'};
+  for(const verifiedAt of ['2025-05-01T00:00:00.000Z',null]){
+    assert.equal((await request(app,path,{method:'POST',body:{...body,verifiedAt}})).status,400,String(verifiedAt));
+  }
+  assert.equal(calls.length,0);
+  assert.equal((await request(app,path,{method:'POST',body})).status,201);
+  assert.equal(calls[0].verifiedAt,undefined);
+});

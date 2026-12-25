@@ -198,6 +198,7 @@ test('captured survivor navigation is fenced after client/party changes and unmo
 test('bounded pagination does not imply identity or eligibility and errors do not invent empty results',async()=>{
   const client=api(path=>path.includes('/duplicates?')?{source,candidates:[target],nextOffset:path.endsWith('offset=0')?20:null,truncated:true}:undefined),h=await ready(client);
   assert.match(markup(h),/Suggestions are incomplete/);assert.equal(field(h,'targetPartyId').props.value,'');
+  assert.match(markup(h),/The duplicate search stopped early/);assert.match(markup(h),/Search actual records by name/);
   change(h,'targetPartyId',target.partyId);
   await click(h,'Next suggestions');assert.equal(field(h,'targetPartyId').props.value,'');
   assert.equal(client.calls.at(-1).path,`/crm/parties/${source.partyId}/duplicates?limit=20&offset=20`);

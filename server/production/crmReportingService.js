@@ -26,6 +26,8 @@ const DATASETS=Object.freeze({
  grant_milestones:{table:'grant_milestones',id:'milestone_id',date:'due_date',datePlain:true,adminOnlyColumn:'admin_only',fields:{name:field('name','text'),kind:field('kind','text'),status:field('status','text'),dueDate:field('due_date','date',true),completedOn:field('completed_on','date',true),grantId:field('grant_id','id'),ownerIdentityId:field('owner_identity_id','id'),createdAt:field('created_at','date')}}
 });
 const OPERATORS=new Set(['eq','neq','contains','gte','lte']);
+// int4 columns. The other integer fields are bigint, where any safe integer fits.
+const INT4_COLUMNS=new Set(['probability','installments']);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const exactKeys=(object,allowed)=>{for(const key of Object.keys(object))if(!allowed.has(key))fail('Report definition contains an unknown key.');};
@@ -54,7 +56,7 @@ export function validateReportDefinition(input){
    : fieldSpec.type==='id'
     ? ['eq','neq'].includes(filter.operator)&&typeof filter.value==='string'&&UUID.test(filter.value)
     : fieldSpec.type==='integer'
-    ? ['eq','neq','gte','lte'].includes(filter.operator)&&Number.isSafeInteger(filter.value)
+    ? ['eq','neq','gte','lte'].includes(filter.operator)&&Number.isSafeInteger(filter.value)&&(!INT4_COLUMNS.has(fieldSpec.column)||(filter.value>=-2147483648&&filter.value<=2147483647))
     : ['eq','neq','gte','lte'].includes(filter.operator)&&isoDate(filter.value);
   if(!valid)fail('Report filter type or operator is invalid.');
   if(typeof filter.value==='string'&&filter.value.length>500)fail('Report filter is too long.');
