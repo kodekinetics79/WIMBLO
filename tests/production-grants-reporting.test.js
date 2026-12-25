@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES} from '../server/persistence/contract.js';
-import {createCrmReportingService,validateReportDefinition} from '../server/production/crmReportingService.js';
+import {createCrmReportingService,DATASET_MODULE,REPORT_DATASETS,validateReportDefinition} from '../server/production/crmReportingService.js';
 import {createGrantsSummary} from '../server/production/grantsSummary.js';
 
 const tenantId=randomUUID();
@@ -12,7 +11,6 @@ const only=allowedCodes=>({authorize:async({code})=>({allowed:allowedCodes.inclu
 const reporting=({codes=['core','grants'],rows=[],calls=[],respond}={})=>({calls,service:createCrmReportingService({tenantPool:poolFor(respond??(()=>({rows,rowCount:rows.length})),calls),moduleService:only(codes)})});
 const milestonesReport={dataset:'grant_milestones',columns:['name','kind','status','dueDate']};
 const grantsReport={dataset:'grants',columns:['name','stage','requestedCents','applicationDeadline']};
-const source=readFileSync(new URL('../server/production/crmReportingService.js',import.meta.url),'utf8');
 
 // ---- dataset registration ----
 
@@ -25,17 +23,13 @@ test('grants and grant_milestones are registered with exactly the planned fields
  for(const bad of ['completionReference','completion_reference','notes','completionSha256','completionDocumentId','adminOnly','admin_only','reminderDaysBefore','completedByIdentityId','tenantId'])assert.throws(()=>validateReportDefinition({dataset:'grant_milestones',columns:[bad]}),/field/i,bad);
 });
 
-test('each new dataset is a single line beginning with one space, as the UI parity test parses it',()=>{
- const lines=source.split('\n');
+test('each grants dataset declares exactly the planned field types and owning module',()=>{
  for(const [dataset,expected] of [['grants',[['name','text'],['stage','text'],['currency','text'],['externalRef','text'],['requestedCents','integer'],['awardedCents','integer'],['applicationDeadline','date'],['submittedOn','date'],['decisionDate','date'],['awardPeriodStart','date'],['awardPeriodEnd','date'],['funderPartyId','id'],['createdAt','date']]],
   ['grant_milestones',[['name','text'],['kind','text'],['status','text'],['dueDate','date'],['completedOn','date'],['grantId','id'],['ownerIdentityId','id'],['createdAt','date']]]]){
-  const matching=lines.filter(text=>new RegExp(`^ ${dataset}:\\{table:`).test(text));
-  assert.equal(matching.length,1,dataset);
-  const fields=[...matching[0].matchAll(/(\w+):field\('\w+','(\w+)'(?:,true)?\)/g)].map(match=>[match[1],match[2]]);
+  const fields=Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.type]);
   assert.deepEqual(fields,expected,dataset);
  }
- const moduleMap=source.match(/DATASET_MODULE=Object\.freeze\(\{([^}]*)\}\)/)[1];
- assert.deepEqual(Object.fromEntries([...moduleMap.matchAll(/(\w+):'(\w+)'/g)].map(match=>[match[1],match[2]])),{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants'});
+ assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants'});
 });
 
 test('plain date fields are flagged plain so they are read as ISO text, never shifted by a time zone',async()=>{
