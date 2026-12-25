@@ -25,7 +25,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
   migrations:['14'],routes:['/api/crm/pipelines','/api/crm/leads','/api/crm/opportunities'],tables:['pipelines','pipeline_stages','leads','opportunities','opportunity_stage_events'],
   ui:['src/production/PipelineBoard.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
- entry('marketing','Marketing',['core']),entry('service','Service',['core']),entry('events','Events',['core']),entry('membership','Membership',['core']),
+ entry('marketing','Marketing',['core']),entry('service','Service',['core']),entry('events','Events',['core'],implementation.available({migrations:['30'],routes:['/api/events/*'],tables:['events','event_ticket_types','event_registrations','event_registration_attendees','event_waitlist_entries','event_tickets','event_helper_assignments','event_checkins','event_checkin_reversals','event_sponsorship_levels','event_sponsorships','event_sponsorship_benefits','event_payment_links','event_tasks','event_events'],ui:['src/production/EventsWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'})),entry('membership','Membership',['core']),
  entry('fundraising','Fundraising',['core'],implementation.available({
   migrations:['17','22','24','25','26','27','28'],routes:['/api/fundraising/*'],tables:['fundraising_settings','fundraising_campaigns','fundraising_designations','fundraising_gifts','fundraising_pledges','fundraising_receipts','fundraising_events'],
   ui:['src/production/FundraisingWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'

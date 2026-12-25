@@ -2041,6 +2041,403 @@ export const MIGRATIONS=Object.freeze([
   `CREATE TRIGGER opportunity_stage_event_no_truncate BEFORE TRUNCATE ON opportunity_stage_events FOR EACH STATEMENT EXECUTE FUNCTION wimblo_opportunity_stage_event_append_only()`,
   ...['crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events'].map(table=>`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_crm_work_append_only()`)
  ])
+, migration(30,'events-production-pack',[
+  `CREATE TABLE events(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 200),
+    event_type text NOT NULL CHECK (event_type IN ('Gala','Run','Golf','Auction','Other')),
+    timezone text NOT NULL CHECK (timezone ~ '^[A-Za-z_]+/[A-Za-z0-9_+.-]+$'),
+    starts_at timestamptz NOT NULL,
+    ends_at timestamptz,
+    venue text CHECK (char_length(venue) BETWEEN 1 AND 200),
+    address text CHECK (char_length(address) BETWEEN 1 AND 2000),
+    capacity integer NOT NULL CHECK (capacity > 0 AND capacity <= 100000),
+    registration_opens_at timestamptz NOT NULL,
+    registration_closes_at timestamptz NOT NULL,
+    public_visibility boolean NOT NULL DEFAULT false,
+    campaign_id uuid,
+    designation_id uuid,
+    owner_identity_id uuid NOT NULL,
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','unpublished','closed')),
+    created_by_identity_id uuid NOT NULL,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, event_id),
+    UNIQUE (tenant_id, event_id, capacity),
+    FOREIGN KEY (tenant_id, campaign_id) REFERENCES fundraising_campaigns(tenant_id, campaign_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, designation_id) REFERENCES fundraising_designations(tenant_id, designation_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, owner_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT events_dates_ordered_check CHECK (ends_at IS NULL OR ends_at > starts_at),
+    CONSTRAINT events_registration_window_check CHECK (registration_closes_at > registration_opens_at AND registration_closes_at <= starts_at),
+    CONSTRAINT events_public_staff_only_check CHECK (public_visibility = false)
+   )`,
+  `CREATE TABLE event_ticket_types(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_id uuid NOT NULL,
+    ticket_type_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+    price_cents bigint NOT NULL CHECK (price_cents BETWEEN 0 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 100000),
+    sales_open_at timestamptz NOT NULL,
+    sales_close_at timestamptz NOT NULL,
+    seats_per_ticket integer NOT NULL DEFAULT 1 CHECK (seats_per_ticket BETWEEN 1 AND 20),
+    fair_market_value_cents bigint NOT NULL DEFAULT 0 CHECK (fair_market_value_cents BETWEEN 0 AND price_cents),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, ticket_type_id),
+    UNIQUE (tenant_id, event_id, ticket_type_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    CONSTRAINT event_ticket_type_window_check CHECK (sales_close_at > sales_open_at)
+   )`,
+  `CREATE TABLE event_registrations(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    registration_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    purchaser_party_id uuid NOT NULL,
+    status text NOT NULL DEFAULT 'confirmed' CHECK (status IN ('pending','confirmed','cancelled')),
+    source text NOT NULL DEFAULT 'staff' CHECK (source='staff'),
+    idempotency_key text NOT NULL CHECK (char_length(idempotency_key) BETWEEN 1 AND 200),
+    total_cents bigint NOT NULL DEFAULT 0 CHECK (total_cents BETWEEN 0 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    answers jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(answers)='object' AND pg_column_size(answers)<=65536),
+    cancel_reason text CHECK (char_length(cancel_reason) BETWEEN 1 AND 2000),
+    cancelled_at timestamptz,
+    cancelled_by_identity_id uuid,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, registration_id),
+    UNIQUE (tenant_id, event_id, registration_id),
+    UNIQUE (tenant_id, idempotency_key),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, purchaser_party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, cancelled_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT event_registrations_cancel_check CHECK ((status='cancelled') = (cancelled_at IS NOT NULL AND cancelled_by_identity_id IS NOT NULL AND cancel_reason IS NOT NULL))
+   )`,
+  `CREATE TABLE event_registration_attendees(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    attendee_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    registration_id uuid NOT NULL,
+    ticket_type_id uuid NOT NULL,
+    party_id uuid,
+    guest_name text CHECK (char_length(guest_name) BETWEEN 1 AND 200),
+    guest_approved_by_identity_id uuid,
+    seat_number integer CHECK (seat_number BETWEEN 1 AND 100000),
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, attendee_id),
+    UNIQUE (tenant_id, event_id, attendee_id),
+    FOREIGN KEY (tenant_id, event_id, registration_id) REFERENCES event_registrations(tenant_id, event_id, registration_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, event_id, ticket_type_id) REFERENCES event_ticket_types(tenant_id, event_id, ticket_type_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, guest_approved_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT event_attendee_identity_check CHECK ((party_id IS NOT NULL AND guest_name IS NULL AND guest_approved_by_identity_id IS NULL) OR (party_id IS NULL AND guest_name IS NOT NULL AND guest_approved_by_identity_id IS NOT NULL))
+   )`,
+  `CREATE TABLE event_waitlist_entries(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    waitlist_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    purchaser_party_id uuid NOT NULL,
+    position integer NOT NULL CHECK (position >= 1),
+    status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','offered','converted','cancelled','expired')),
+    source text NOT NULL DEFAULT 'staff' CHECK (source='staff'),
+    idempotency_key text NOT NULL CHECK (char_length(idempotency_key) BETWEEN 1 AND 200),
+    answers jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(answers)='object' AND pg_column_size(answers)<=65536),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, waitlist_id),
+    UNIQUE (tenant_id, event_id, waitlist_id),
+    UNIQUE (tenant_id, idempotency_key),
+    UNIQUE (tenant_id, event_id, position),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, purchaser_party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+    CONSTRAINT event_waitlist_source_check CHECK (source='staff')
+   )`,
+  `CREATE TABLE event_tickets(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    ticket_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    attendee_id uuid NOT NULL,
+    ticket_type_id uuid NOT NULL,
+    issued_price_cents bigint NOT NULL CHECK (issued_price_cents BETWEEN 0 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    status text NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','reissued','cancelled')),
+    credential_hash char(64) NOT NULL CHECK (credential_hash ~ '^[a-f0-9]{64}$'),
+    issued_by_identity_id uuid NOT NULL,
+    prior_ticket_id uuid,
+    replace_reason text CHECK (char_length(replace_reason) BETWEEN 1 AND 2000),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    issued_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, ticket_id),
+    UNIQUE (tenant_id, event_id, ticket_id),
+    UNIQUE (tenant_id, credential_hash),
+    FOREIGN KEY (tenant_id, event_id, attendee_id) REFERENCES event_registration_attendees(tenant_id, event_id, attendee_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, event_id, ticket_type_id) REFERENCES event_ticket_types(tenant_id, event_id, ticket_type_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, event_id, prior_ticket_id) REFERENCES event_tickets(tenant_id, event_id, ticket_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, issued_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT event_ticket_reissue_check CHECK ((prior_ticket_id IS NULL)=(replace_reason IS NULL))
+   )`,
+  `CREATE TABLE event_helper_assignments(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    assignment_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    identity_id uuid NOT NULL,
+    assigned_by_identity_id uuid NOT NULL,
+    assigned_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz,
+    revoked_by_identity_id uuid,
+    revoke_reason text CHECK (char_length(revoke_reason) BETWEEN 1 AND 2000),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, assignment_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, assigned_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, revoked_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT event_helper_revoke_check CHECK ((revoked_at IS NULL AND revoked_by_identity_id IS NULL AND revoke_reason IS NULL) OR (revoked_at IS NOT NULL AND revoked_by_identity_id IS NOT NULL AND revoke_reason IS NOT NULL))
+   )`,
+  `CREATE TABLE event_checkins(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    checkin_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    ticket_id uuid NOT NULL,
+    actor_identity_id uuid NOT NULL,
+    helper_assignment_id uuid,
+    checked_in_at timestamptz NOT NULL DEFAULT now(),
+    credential_hash char(64) NOT NULL CHECK (credential_hash ~ '^[a-f0-9]{64}$'),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, checkin_id),
+    UNIQUE (tenant_id, event_id, checkin_id),
+    FOREIGN KEY (tenant_id, event_id, ticket_id) REFERENCES event_tickets(tenant_id, event_id, ticket_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, helper_assignment_id) REFERENCES event_helper_assignments(tenant_id, assignment_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE event_checkin_reversals(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    reversal_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    checkin_id uuid NOT NULL,
+    actor_identity_id uuid NOT NULL,
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 2000),
+    reversed_at timestamptz NOT NULL DEFAULT now(),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, reversal_id),
+    UNIQUE (tenant_id, checkin_id),
+    FOREIGN KEY (tenant_id, event_id, checkin_id) REFERENCES event_checkins(tenant_id, event_id, checkin_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE event_sponsorship_levels(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    level_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+    amount_cents bigint NOT NULL CHECK (amount_cents BETWEEN 1 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    max_sponsors integer CHECK (max_sponsors BETWEEN 1 AND 10000),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, level_id),
+    UNIQUE (tenant_id, event_id, level_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE event_sponsorships(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    sponsorship_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    level_id uuid,
+    sponsor_party_id uuid NOT NULL,
+    amount_cents bigint NOT NULL CHECK (amount_cents BETWEEN 1 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    status text NOT NULL DEFAULT 'committed' CHECK (status IN ('prospect','committed','cancelled')),
+    notes text CHECK (char_length(notes)<=8000),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    PRIMARY KEY (tenant_id, sponsorship_id),
+    UNIQUE (tenant_id, event_id, sponsorship_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, event_id, level_id) REFERENCES event_sponsorship_levels(tenant_id, event_id, level_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, sponsor_party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE event_sponsorship_benefits(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    benefit_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    sponsorship_id uuid NOT NULL,
+    description text NOT NULL CHECK (char_length(description) BETWEEN 1 AND 500),
+    due_at timestamptz,
+    status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','fulfilled','waived')),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, benefit_id),
+    FOREIGN KEY (tenant_id, event_id, sponsorship_id) REFERENCES event_sponsorships(tenant_id, event_id, sponsorship_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE event_payment_links(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    link_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    target_type text NOT NULL CHECK (target_type IN ('registration','sponsorship')),
+    target_id uuid NOT NULL,
+    gift_id uuid NOT NULL,
+    amount_cents_at_link bigint NOT NULL CHECK (amount_cents_at_link BETWEEN 1 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    linked_by_identity_id uuid NOT NULL,
+    linked_at timestamptz NOT NULL DEFAULT now(),
+    unlinked_at timestamptz,
+    unlinked_by_identity_id uuid,
+    unlink_reason text CHECK (char_length(unlink_reason) BETWEEN 1 AND 2000),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, link_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, linked_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, unlinked_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT event_payment_link_target_check CHECK (target_type IN ('registration','sponsorship')),
+    CONSTRAINT event_payment_link_unlink_check CHECK ((unlinked_at IS NULL AND unlinked_by_identity_id IS NULL AND unlink_reason IS NULL) OR (unlinked_at IS NOT NULL AND unlinked_by_identity_id IS NOT NULL AND unlink_reason IS NOT NULL))
+   )`,
+  `CREATE TABLE event_tasks(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_task_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+    description text CHECK (char_length(description)<=4000),
+    assignee_identity_id uuid,
+    due_at timestamptz,
+    status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','cancelled')),
+    completed_at timestamptz,
+    completed_by_identity_id uuid,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, event_task_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, assignee_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, completed_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT event_tasks_completion_check CHECK ((status='done') = (completed_at IS NOT NULL AND completed_by_identity_id IS NOT NULL))
+   )`,
+  `CREATE TABLE event_events(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_id uuid NOT NULL,
+    domain_event_id uuid NOT NULL,
+    target_type text NOT NULL CHECK (target_type IN ('event','ticket_type','registration','waitlist','ticket','checkin','checkin_reversal','sponsorship_level','sponsorship','benefit','payment_link','task')),
+    target_id uuid NOT NULL,
+    action text NOT NULL CHECK (char_length(action) BETWEEN 1 AND 120),
+    actor_identity_id uuid NOT NULL,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND pg_column_size(details)<=262144),
+    at timestamptz NOT NULL DEFAULT now(),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    PRIMARY KEY (tenant_id, domain_event_id),
+    FOREIGN KEY (tenant_id, event_id) REFERENCES events(tenant_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE INDEX events_list ON events(tenant_id,status,starts_at DESC,event_id)`,
+  `CREATE INDEX events_owner ON events(tenant_id,owner_identity_id,starts_at DESC)`,
+  `CREATE INDEX event_ticket_types_event ON event_ticket_types(tenant_id,event_id,name)`,
+  `CREATE INDEX event_registrations_event_status ON event_registrations(tenant_id,event_id,status,created_at,registration_id)`,
+  `CREATE INDEX event_registrations_purchaser ON event_registrations(tenant_id,purchaser_party_id,created_at DESC)`,
+  `CREATE INDEX event_attendees_registration ON event_registration_attendees(tenant_id,registration_id,attendee_id)`,
+  `CREATE INDEX event_waitlist_event_position ON event_waitlist_entries(tenant_id,event_id,status,position)`,
+  `CREATE INDEX event_tickets_attendee ON event_tickets(tenant_id,attendee_id,issued_at DESC)`,
+  `CREATE UNIQUE INDEX event_tickets_one_active_attendee ON event_tickets(tenant_id,attendee_id) WHERE status='issued'`,
+  `CREATE INDEX event_helper_assignments_identity ON event_helper_assignments(tenant_id,identity_id,event_id)`,
+  `CREATE UNIQUE INDEX event_helpers_one_active_assignment ON event_helper_assignments(tenant_id,event_id,identity_id) WHERE revoked_at IS NULL`,
+  `CREATE INDEX event_checkins_ticket ON event_checkins(tenant_id,event_id,ticket_id,checked_in_at DESC)`,
+  `CREATE INDEX event_payment_links_target ON event_payment_links(tenant_id,event_id,target_type,target_id,linked_at DESC)`,
+  `CREATE UNIQUE INDEX event_payment_links_one_active_gift ON event_payment_links(tenant_id,gift_id) WHERE unlinked_at IS NULL`,
+  `CREATE INDEX event_tasks_open ON event_tasks(tenant_id,event_id,status,due_at) WHERE status='open'`,
+  `CREATE INDEX event_events_event_at ON event_events(tenant_id,event_id,at DESC)`,
+  `CREATE FUNCTION wimblo_events_append_only() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    BEGIN RAISE EXCEPTION 'Events history is append-only' USING ERRCODE='55000'; END
+   $fn$`,
+  ...['event_checkins','event_checkin_reversals','event_events'].flatMap(table=>[
+   `CREATE TRIGGER ${table}_append_only BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION wimblo_events_append_only()`,
+   `CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_events_append_only()`
+  ]),
+  `CREATE FUNCTION wimblo_events_capacity_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    DECLARE event_capacity integer; active_count integer;
+    BEGIN
+     IF TG_TABLE_NAME='event_registrations' AND NEW.status<>'confirmed' THEN RETURN NEW; END IF;
+     SELECT capacity INTO event_capacity FROM events WHERE tenant_id=NEW.tenant_id AND event_id=NEW.event_id FOR UPDATE;
+     IF event_capacity IS NULL THEN RAISE EXCEPTION 'Event not found' USING ERRCODE='23503'; END IF;
+     SELECT count(*) INTO active_count FROM event_registrations r WHERE r.tenant_id=NEW.tenant_id AND r.event_id=NEW.event_id AND r.status='confirmed' AND r.registration_id<>NEW.registration_id;
+     IF active_count >= event_capacity THEN RAISE EXCEPTION 'Event is at capacity; use an explicit waitlist entry' USING ERRCODE='23514',CONSTRAINT='event_capacity_check'; END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER event_registrations_capacity BEFORE INSERT OR UPDATE OF status ON event_registrations FOR EACH ROW EXECUTE FUNCTION wimblo_events_capacity_guard()`,
+  `CREATE FUNCTION wimblo_events_ticket_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    DECLARE attendee_status text; registration_status text; issued integer;
+    BEGIN
+     IF TG_OP='UPDATE' AND NEW.status IS DISTINCT FROM OLD.status THEN
+      RAISE EXCEPTION 'Ticket issue records are immutable; reissue creates a new linked ticket' USING ERRCODE='23514',CONSTRAINT='event_ticket_frozen_check';
+     END IF;
+     IF TG_OP='UPDATE' THEN RETURN NEW; END IF;
+     SELECT a.status,r.status INTO attendee_status,registration_status FROM event_registration_attendees a JOIN event_registrations r ON r.tenant_id=a.tenant_id AND r.registration_id=a.registration_id WHERE a.tenant_id=NEW.tenant_id AND a.event_id=NEW.event_id AND a.attendee_id=NEW.attendee_id;
+     IF attendee_status<>'active' OR registration_status<>'confirmed' THEN RAISE EXCEPTION 'A ticket requires an active attendee on a confirmed registration' USING ERRCODE='23514',CONSTRAINT='event_ticket_registration_check'; END IF;
+     SELECT count(*) INTO issued FROM event_tickets t WHERE t.tenant_id=NEW.tenant_id AND t.attendee_id=NEW.attendee_id AND t.status='issued';
+     IF issued>0 THEN RAISE EXCEPTION 'An attendee already has an active issued ticket' USING ERRCODE='23514',CONSTRAINT='event_ticket_active_check'; END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER event_tickets_guard BEFORE INSERT OR UPDATE ON event_tickets FOR EACH ROW EXECUTE FUNCTION wimblo_events_ticket_guard()`,
+  `CREATE FUNCTION wimblo_events_checkin_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    DECLARE ticket_status text; credential char(64); reversed integer;
+    BEGIN
+     IF TG_OP='INSERT' THEN
+      SELECT status,credential_hash INTO ticket_status,credential FROM event_tickets WHERE tenant_id=NEW.tenant_id AND event_id=NEW.event_id AND ticket_id=NEW.ticket_id;
+      IF ticket_status<>'issued' OR credential IS DISTINCT FROM NEW.credential_hash THEN RAISE EXCEPTION 'Check-in requires the exact active issued ticket credential' USING ERRCODE='23514',CONSTRAINT='event_checkin_credential_check'; END IF;
+      SELECT count(*) INTO reversed FROM event_checkin_reversals r WHERE r.tenant_id=NEW.tenant_id AND r.event_id=NEW.event_id AND r.checkin_id IN (SELECT c.checkin_id FROM event_checkins c WHERE c.tenant_id=NEW.tenant_id AND c.event_id=NEW.event_id AND c.ticket_id=NEW.ticket_id);
+      IF reversed=0 AND EXISTS (SELECT 1 FROM event_checkins c WHERE c.tenant_id=NEW.tenant_id AND c.event_id=NEW.event_id AND c.ticket_id=NEW.ticket_id) THEN RAISE EXCEPTION 'This ticket has already been checked in' USING ERRCODE='23514',CONSTRAINT='event_checkin_duplicate_check'; END IF;
+     END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER event_checkins_guard BEFORE INSERT ON event_checkins FOR EACH ROW EXECUTE FUNCTION wimblo_events_checkin_guard()`,
+  `CREATE FUNCTION wimblo_events_registration_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    DECLARE active_tickets integer;
+    BEGIN
+     IF TG_OP='UPDATE' AND OLD.status='cancelled' AND NEW.status<>'cancelled' THEN RAISE EXCEPTION 'A cancelled registration stays cancelled' USING ERRCODE='23514',CONSTRAINT='event_registration_terminal_check'; END IF;
+     IF TG_OP='UPDATE' AND OLD.status<>'cancelled' AND NEW.status='cancelled' THEN
+      SELECT count(*) INTO active_tickets FROM event_tickets t JOIN event_registration_attendees a ON a.tenant_id=t.tenant_id AND a.attendee_id=t.attendee_id WHERE a.tenant_id=NEW.tenant_id AND a.registration_id=NEW.registration_id AND t.status='issued';
+      IF active_tickets>0 THEN RAISE EXCEPTION 'Cancel or reissue active tickets before cancelling a registration' USING ERRCODE='23514',CONSTRAINT='event_registration_ticket_cancel_check'; END IF;
+     END IF;
+     IF TG_OP='UPDATE' AND NEW.event_id IS DISTINCT FROM OLD.event_id OR NEW.purchaser_party_id IS DISTINCT FROM OLD.purchaser_party_id THEN RAISE EXCEPTION 'Registration identity is immutable' USING ERRCODE='23514',CONSTRAINT='event_registration_frozen_check'; END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER event_registrations_guard BEFORE UPDATE ON event_registrations FOR EACH ROW EXECUTE FUNCTION wimblo_events_registration_guard()`,
+  `CREATE FUNCTION wimblo_events_payment_link_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    BEGIN
+     IF OLD.unlinked_at IS NOT NULL THEN RAISE EXCEPTION 'An unlinked payment allocation is frozen' USING ERRCODE='23514',CONSTRAINT='event_payment_link_frozen_check'; END IF;
+     IF ROW(NEW.tenant_id,NEW.link_id,NEW.event_id,NEW.target_type,NEW.target_id,NEW.gift_id,NEW.amount_cents_at_link,NEW.currency,NEW.linked_by_identity_id,NEW.linked_at) IS DISTINCT FROM ROW(OLD.tenant_id,OLD.link_id,OLD.event_id,OLD.target_type,OLD.target_id,OLD.gift_id,OLD.amount_cents_at_link,OLD.currency,OLD.linked_by_identity_id,OLD.linked_at) THEN RAISE EXCEPTION 'Payment link facts are frozen; only unlinking is allowed' USING ERRCODE='23514',CONSTRAINT='event_payment_link_frozen_check'; END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER event_payment_links_guard BEFORE UPDATE ON event_payment_links FOR EACH ROW EXECUTE FUNCTION wimblo_events_payment_link_guard()`,
+  `CREATE FUNCTION wimblo_events_event_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $fn$
+    BEGIN
+     IF NEW.capacity<>OLD.capacity AND EXISTS (SELECT 1 FROM event_registrations r WHERE r.tenant_id=NEW.tenant_id AND r.event_id=NEW.event_id AND r.status='confirmed') THEN RAISE EXCEPTION 'Capacity is protected once registrations exist' USING ERRCODE='23514',CONSTRAINT='events_capacity_frozen_check'; END IF;
+     IF NEW.public_visibility<>OLD.public_visibility THEN RAISE EXCEPTION 'Public registration is not available in this production build' USING ERRCODE='23514',CONSTRAINT='events_public_unavailable_check'; END IF;
+     RETURN NEW;
+    END
+   $fn$`,
+  `CREATE TRIGGER events_guard BEFORE UPDATE ON events FOR EACH ROW EXECUTE FUNCTION wimblo_events_event_guard()`,
+  ...['events','event_ticket_types','event_registrations','event_registration_attendees','event_waitlist_entries','event_tickets','event_helper_assignments','event_checkins','event_checkin_reversals','event_sponsorship_levels','event_sponsorships','event_sponsorship_benefits','event_payment_links','event_tasks','event_events'].flatMap(table=>[
+   `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+   `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+   `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id=wimblo_current_tenant()) WITH CHECK (tenant_id=wimblo_current_tenant())`
+  ]),
+  `CREATE TRIGGER event_events_sensitive_audit AFTER INSERT ON event_events FOR EACH ROW EXECUTE FUNCTION wimblo_platform.mirror_sensitive_event('events','record')`
+ ])
 
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
