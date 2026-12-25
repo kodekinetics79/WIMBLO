@@ -1,4 +1,5 @@
 import express from 'express';
+import { installMetrics } from './prometheusMetrics.js';
 import helmet from 'helmet';
 import { openDatabase, databaseExists } from './persistence/openDatabase.js';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -30,7 +31,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const cookieValue = (req, name) => (req.get('Cookie') || '').split(';').map(v => v.trim()).find(v => v.startsWith(name + '='))?.slice(name.length + 1);
 const fail = (status, message) => { const error = new Error(message); error.status = status; throw error; };
 
-export function createPlatformApp({ rootDir, legacyDbPath, seedLegacy = true, tenantFactory, initialPlatformAdmin, mfaKey=process.env.MFA_ENCRYPTION_KEY, mfaClock=Date.now } = {}) {
+export function createPlatformApp({ rootDir, legacyDbPath, seedLegacy = true, tenantFactory, initialPlatformAdmin, mfaKey=process.env.MFA_ENCRYPTION_KEY, mfaClock=Date.now, metricsToken=process.env.METRICS_TOKEN } = {}) {
   if (!rootDir || !legacyDbPath || typeof tenantFactory !== 'function') throw new Error('Platform requires rootDir, legacyDbPath and tenantFactory.');
   const production = process.env.NODE_ENV === 'production';
   const clientEvaluation=process.env.CLIENT_EVALUATION_MODE==='true',publicDeployment=production||clientEvaluation;
@@ -87,6 +88,8 @@ export function createPlatformApp({ rootDir, legacyDbPath, seedLegacy = true, te
   let closed = false; app.locals.close = () => { if (closed) return; closed = true; for (const child of apps.values()) child.locals.close?.(); db.close(); };
   if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
   app.use(helmet());
+  // Prometheus metrics: every request is measured; /metrics is bearer-token only and off unless a token is configured.
+  installMetrics(app, { service: 'wimblo-platform', token: metricsToken });
   // Provider callbacks have no workspace-selector cookie. Only these exact
   // endpoints bypass JSON parsing; each child verifies raw signature and binding.
   const callbackAttempts=new Map();

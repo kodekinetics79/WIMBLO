@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: wimblo
+    orgId: 1
+    folder: Wimblo
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    # A provisioned dashboard is changed in git and re-provisioned, not edited in the UI.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards
