@@ -194,7 +194,7 @@ test('each index matches the real SQL it was derived from, so a changed query ma
  }
  assert.equal(sent.length,0);
  // Dashboard: a tenant-bounded count over a half-open range of each dataset's date column.
- assert.match(reporting,/SELECT COUNT\(\*\)::int AS total FROM \$\{spec\.table\} WHERE tenant_id=\$1 AND \$\{rangeExpression\(spec,2,3\)\}/);
+ assert.match(reporting,/SELECT COUNT\(\*\)::int AS total FROM \$\{spec\.source\} WHERE tenant_id=\$1 AND \$\{rangeExpression\(spec,2,3\)\}/);
  assert.match(reporting,/const rangeExpression=\(spec,from,to\)=>spec\.datePlain\?.*:`\$\{spec\.date\}>=\$\{utcDayStart\(from\)\} AND \$\{spec\.date\}<\$\{utcDayEnd\(to\)\}`/);
  assert.match(reporting,/parties:\{table:'parties',id:'party_id',date:'created_at'/);
  assert.match(reporting,/opportunities:\{table:'opportunities',id:'opportunity_id',date:'created_at'/);
