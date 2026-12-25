@@ -256,3 +256,14 @@ Hover color feedback takes 80ms; navigation edge lighting and the selected rowâ€
 User authorized intelligent use of [SVGL](https://svgl.app/) as inspiration. Preserve Gather's approved generated sculptural mark and indigo/apricot materials. No third-party product logos are incorporated. The existing Lucide family now uses a shared 16px/1.75-stroke control treatment; navigation disclosure arrows are drawn Lucide chevrons rather than text glyphs. Icons retain their original semantic labels and business actions.
 
 Icon-only controls have consistent 36px geometry, six-pixel corners and hairline hover/open-state boundaries with 80ms color feedback. Mobile topbar actions use 44px targets; the menu symbol retains 20px visibility. Help triggers retain hover/focus/click guidance and visible open-state treatment through the existing DOM state. Header action spacing uses the four-pixel grid. Reduced-motion and forced-colors overrides remain authoritative. This refinement adds no integration, qualification or finance-completion claims.
+
+## Legacy workspace surface pass (2026-12)
+
+The legacy workspace (`App.jsx`, `npm run dev`) is not the teal production shell above. Its roles live in `src/wimblo.css`; `src/design-system.css` (loaded last) finalises them.
+
+- **Surfaces** are neutral graphite: canvas `#f7f7f5`, cards `#ffffff`, hairline `#e3e2de`. The warm cream and the peach selected-context tint are gone; `--selected-context` is a cool `#ebeef3`.
+- **Rail** is a light neutral (`--rail`), not a navy slab. The active item is a white step with a hairline and an accent icon. The Gather raster is replaced here by a flat inline-SVG mark (`Brand.jsx`); the raster stays only as favicon and in the production shell.
+- **Figures** open with a 1px ink rule over a hairline. The first figure is the hero (36px, unboxed); the others are secondary (22px). No tinted cell.
+- **Chart**: the selected month takes the accent, every other bar is neutral; the chart sits flat inside its panel with no second border.
+- **Sign-in** is a plain two-column page on neutral surfaces, with no rendered object and no boxed proof panel.
+- **Motion**: one 200ms ease-out fade-and-rise for page content, opacity and transform only, with a 30ms stagger; hover and focus use named colour transitions; reduced-motion removes all of it.

@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {cursorScope,decodeCursor,pageOf,readPage} from './volunteerPages.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Volunteer reminder access is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The opportunity or shift was not found.');
@@ -34,12 +35,18 @@ export function createVolunteerReminderService({tenantPool,moduleService,auditSe
   });
  }
 
- function list({auth,opportunityId}){
+ function list({auth,opportunityId,query={}}){
   return access(auth,opportunityId,false,async({db,tenantId})=>{
-   const {rows}=await db.query(`/*volunteer-reminder:rules*/ SELECT s.shift_id,r.version,r.enabled,r.lead_minutes
-    FROM volunteer_shifts s ${latest} WHERE s.tenant_id=$1 AND s.opportunity_id=$2 ORDER BY s.starts_at,s.shift_id`,
-   [tenantId,opportunityId]);
-   return {rules:rows.map(r=>({shiftId:r.shift_id,version:r.version??0,enabled:r.enabled??false,leadMinutes:r.lead_minutes??null}))};
+   const {limit,cursor,filters}=readPage(query,['shiftId']);
+   const scope=cursorScope('reminders',tenantId,opportunityId,null,filters);
+   const [at,id]=decodeCursor(cursor,scope,['time','id'])??[null,null];
+   const {rows}=await db.query(`/*volunteer-reminder:rules*/ SELECT s.shift_id,s.name,s.starts_at,r.version,r.enabled,r.lead_minutes,
+     to_char(s.starts_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS page_at
+    FROM volunteer_shifts s ${latest} WHERE s.tenant_id=$1 AND s.opportunity_id=$2 AND ($3::uuid IS NULL OR s.shift_id=$3)
+     AND ($4::timestamptz IS NULL OR (s.starts_at>=$4 AND (s.starts_at>$4 OR s.shift_id>$5::uuid)))
+    ORDER BY s.starts_at,s.shift_id LIMIT $6`,[tenantId,opportunityId,filters.shiftId??null,at,id,limit+1]);
+   return pageOf(rows,limit,scope,r=>[r.page_at,r.shift_id],r=>({shiftId:r.shift_id,name:r.name,
+    startsAt:new Date(r.starts_at).toISOString(),version:r.version??0,enabled:r.enabled??false,leadMinutes:r.lead_minutes??null}));
   });
  }
 

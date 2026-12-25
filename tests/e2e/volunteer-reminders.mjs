@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {noOverflow,responseFor} from './core-journey.mjs';
 import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {listResponse} from './volunteer-reads.mjs';
 
 const root='/api/volunteer/opportunities',self='/api/volunteer-self/opportunities';
 const name='Garden orientation',shiftName='Welcome crew',leadMinutes=3*24*60;
@@ -19,6 +20,12 @@ async function send(page,scope,label,path,method='GET',status=200){
  const pending=responseFor(page,path,method);
  await enter(scope,label);
  return read(pending,status);
+}
+
+async function rulesOf(pending){
+ const {items,nextCursor}=await pending;
+ assert.equal(nextCursor,null);
+ return {rules:items.map(({shiftId,version,enabled,leadMinutes})=>({shiftId,version,enabled,leadMinutes}))};
 }
 
 async function schedule(page,account,mobile){
@@ -64,7 +71,7 @@ async function schedule(page,account,mobile){
 async function configure(staff,mobile,{path,shiftId,personal,assignmentVersion}){
  await navigate(staff,mobile,'Volunteer');
  const list=path+'/reminders',endpoint=path+'/shifts/'+shiftId+'/reminders';
- const initial=await send(staff,staff,'Open '+name,list);
+ const initial=await rulesOf(send(staff,staff,'Open '+name,list));
  assert.deepEqual(initial,{rules:[{shiftId,version:0,enabled:false,leadMinutes:null}]});
  const rules=region(staff,'Shift reminders');
  const rule=rules.getByRole('listitem').filter({hasText:shiftId}).filter({hasText:shiftName});
@@ -72,10 +79,10 @@ async function configure(staff,mobile,{path,shiftId,personal,assignmentVersion})
  const form=dialog(staff,'Set reminder');
  await form.getByLabel(/^Minutes before start/).fill(String(leadMinutes));
  await checkPanel(staff,form);
- const refresh=responseFor(staff,list,'GET');
+ const refresh=listResponse(staff,list);
  const result=await send(staff,form,'Save reminder',endpoint,'POST');
  assert.deepEqual(result,{requestId:result.requestId,version:1,shiftId,enabled:true,leadMinutes,replayed:false});
- const saved=await read(refresh);
+ const saved=await rulesOf(read(refresh));
  assert.deepEqual(saved,{rules:[{shiftId,version:1,enabled:true,leadMinutes}]});
  await rule.filter({hasText:'4320 minutes before start'}).waitFor();
  assert.equal(await button(staff,'Turn on reminders').count(),0);
@@ -204,7 +211,9 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,worker,helpe
  await verify(helper,fixture,await preference(helper,fixture,false),signupId,2,false);
  await listView(helper,fixture,'Back to opportunities',false);
  await verify(helper,fixture,await open(),signupId,2,false);
- const current=await send(staff,staff,'Refresh reminders',fixture.path+'/reminders');
+ const reading=listResponse(staff,fixture.path+'/reminders');
+ await enter(staff,'Refresh reminders');
+ const current=await rulesOf(read(reading));
  assert.deepEqual(current,rules);
  return {configured:true,confirmed:true,defaultOff:true,optedIn:true,exactRetry:true,due:true,reloaded:true,
   withdrawn:true,staffDenied:true,viewerDenied:true,keyboard:true,noOverflow:true};
