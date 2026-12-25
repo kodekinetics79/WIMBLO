@@ -229,7 +229,7 @@ async function reload(page,prior){
 
 async function denied(viewer,mobile,enrollmentId){
  if(mobile)await enter(viewer,'Menu, open navigation');
- const nav=viewer.getByRole('navigation');
+ const nav=viewer.getByRole('navigation',{name:'Workspace sections'});
  await button(nav,'People & organizations').waitFor();
  assert.equal(await nav.getByRole('button',{name:/^Membership/}).count(),0);
  const statuses=await viewer.evaluate(paths=>Promise.all(paths.map(async path=>(await fetch(path)).status)),

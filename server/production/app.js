@@ -12,6 +12,7 @@ import {installCrmReportScheduleRoutes} from './crmReportScheduleRoutes.js';
 import {createCrmDocumentRepository} from './crmDocumentRepository.js';
 import {createCrmMergeService} from './crmMergeService.js';
 import {installCrmMergeRoutes} from './crmMergeRoutes.js';
+import {installPersonSectionRoutes} from './personSections.js';
 import {createCrmDocumentService} from './crmDocumentService.js';
 import {installCrmDocumentRoutes} from './crmDocumentRoutes.js';
 import express from 'express';
@@ -295,6 +296,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.grantsService)installGrantsRoutes(app,{grantsService:resolved.grantsService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule});
  if(resolved.crmDocumentService)installCrmDocumentRoutes(app,{documentService:resolved.crmDocumentService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmMergeService)installCrmMergeRoutes(app,{mergeService:resolved.crmMergeService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(resolved.crmService&&resolved.moduleService)installPersonSectionRoutes(app,{tenantPool,moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession});
  if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmCustomizationService)installCrmCustomizationRoutes(app,{customizationService:resolved.crmCustomizationService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};

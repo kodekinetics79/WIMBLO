@@ -43,7 +43,7 @@ async function historyNavigation(page,origin,mobile){
  }
  async function navigate(key){
   if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
-  await page.getByRole('navigation').getByRole('button',{name:routes[key].label,exact:true}).click();
+  await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:routes[key].label,exact:true}).click();
   await check(key);
  }
  await navigate('home');await navigate('people');await navigate('reports');
@@ -87,7 +87,7 @@ async function login(page,origin,account,role){
 }
 async function openPeople(page,mobile){
  if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
- const navigation=page.getByRole('navigation');
+ const navigation=page.getByRole('navigation',{name:'Workspace sections'});
  assert.equal(await navigation.getByRole('button',{name:/marketing|volunteer/i}).count(),0,'Modules not enabled in the core-only harness must not become navigation destinations');
  await navigation.getByRole('button',{name:'People & organizations',exact:true}).click();
  await page.getByRole('heading',{name:'People & organizations',exact:true}).waitFor();
