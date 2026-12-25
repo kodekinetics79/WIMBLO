@@ -7,6 +7,8 @@ import {fiscalYear as legacyFiscalYear} from '../src/lib.js';
 
 const tenantId=randomUUID(),actorIdentityId=randomUUID();
 const poolFor=(respond,calls)=>({withTenantSession:async(tenant,fn)=>{assert.equal(tenant,tenantId);return fn({query:async(sql,values)=>{calls.push({sql,values});return respond(sql,values);}});}});
+// Groups and totals must come from one read-only snapshot, so the summary may only open that kind of transaction.
+const snapshotPool=(respond,calls)=>({withTransaction:async(tenant,fn,options)=>{assert.deepEqual(options,{readOnlySnapshot:true});return poolFor(respond,calls).withTenantSession(tenant,fn);}});
 const only=allowedCodes=>({authorize:async({code})=>({allowed:allowedCodes.includes(code)})});
 const allow=()=>({authorize:async()=>({allowed:true})});
 const giftsReport={dataset:'gifts',columns:['giftDate','amountCents','status']};
@@ -160,7 +162,7 @@ function summaryFixture({codes=['core','fundraising'],settings=SETTINGS,groups=[
   if(sql.includes('/*fundraising:totals*/'))return {rows:[totals??{gift_count:'0',donor_count:'0',cash_cents:'0',noncash_cents:'0'}]};
   throw new Error(`unexpected sql ${sql}`);
  };
- return {calls,summary:createFundraisingSummary({tenantPool:poolFor(respond,calls),moduleService:only(codes),clock:()=>new Date('2026-12-11T00:00:00Z')})};
+ return {calls,summary:createFundraisingSummary({tenantPool:snapshotPool(respond,calls),moduleService:only(codes),clock:()=>new Date('2026-12-11T00:00:00Z')})};
 }
 const group=(key,label,n)=>({key,label,gift_count:String(n),donor_count:String(n-1),cash_cents:String(n*1000),noncash_cents:String(n*10)});
 const sqlOf=(calls,tag)=>calls.find(call=>call.sql.includes(`/*fundraising:${tag}*/`));
@@ -286,7 +288,7 @@ test('summary input is validated before any query',async()=>{
 
 test('summary requires a reporting role and both fundraising and core read capability before any query',async()=>{
  const asked=[],calls=[];
- const summary=createFundraisingSummary({tenantPool:poolFor(()=>({rows:[]}),calls),moduleService:{authorize:async input=>{asked.push(input);return {allowed:true};}}});
+ const summary=createFundraisingSummary({tenantPool:snapshotPool(()=>({rows:[]}),calls),moduleService:{authorize:async input=>{asked.push(input);return {allowed:true};}}});
  await summary.summarize({tenantId,actorRole:'viewer',groupBy:'campaign'});
  assert.deepEqual(asked.map(item=>[item.code,item.action,item.tenantId]).sort(),[['core','read',tenantId],['fundraising','read',tenantId]]);
  await assert.rejects(()=>summary.summarize({tenantId,actorRole:'guest',groupBy:'campaign'}),/role/i);

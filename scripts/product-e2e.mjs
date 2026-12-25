@@ -20,6 +20,9 @@ try{
  if(process.argv.includes('--core-owner-setup')){
   const {runCoreAccess}=await import('../tests/e2e/core-access-workflows.mjs');
   console.log('CORE_OWNER_RESULT '+JSON.stringify(await runCoreAccess({root,chrome,firstOwner:true})));
+ }else if(process.argv.includes('--account-security')){
+  const {runAccountSecurity}=await import('../tests/e2e/account-security.mjs');
+  console.log('ACCOUNT_SECURITY_RESULT '+JSON.stringify(await runAccountSecurity({root,chrome})));
  }else if(process.argv.includes('--workspace-guide')){
   const {runWorkspaceGuide}=await import('../tests/e2e/workspace-guide.mjs');
   console.log('WORKSPACE_GUIDE_RESULT '+JSON.stringify(await runWorkspaceGuide({root,chrome})));

@@ -176,7 +176,7 @@ export function HelperRoster({data,back,refresh,select,heading}){
  </section>;
 }
 
-export function HelperSession({client,session,memberships,onSwitchTenant,onSignOut,onVolunteer,onMembership}){
+export function HelperSession({client,session,memberships,onSwitchTenant,onSignOut,onSecurity,onVolunteer,onMembership}){
  const [view,setView]=useState({loading:true}),[selected,setSelected]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null);
  const active=useRef(null),scan=useRef(null),poll=useRef(null),departed=useRef(false);
@@ -276,6 +276,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
     </select></label>:null}
     {onMembership&&!view.data&&!view.recover?<button type="button" className="prod-secondary" onClick={()=>leave(onMembership)}>My memberships</button>:null}
     {onVolunteer&&!view.data&&!view.recover?<button type="button" className="prod-secondary" onClick={()=>leave(onVolunteer)}>My volunteer shifts</button>:null}
+    {onSecurity?<button type="button" className="prod-secondary" onClick={()=>leave(onSecurity)}>Account security</button>:null}
     <button type="button" className="prod-secondary" onClick={()=>leave(onSignOut)}>Sign out</button>
    </div>
   </header>
@@ -301,8 +302,8 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
  </main>;
 }
 
-export function HelperWorkspace({client,session,memberships=[],onSwitchTenant,onSignOut,onVolunteer,onMembership}){
+export function HelperWorkspace({client,session,memberships=[],onSwitchTenant,onSignOut,onSecurity,onVolunteer,onMembership}){
  const membership=session?.membership;
  if(client.synthetic||membership?.role!=='helper'||membership.status!=='active')return <main><h1>Event check-in</h1><p role="alert">Check-in unavailable.</p></main>;
- return <HelperSession key={membership.membershipId} {...{client,session,memberships,onSwitchTenant,onSignOut,onVolunteer,onMembership}}/>;
+ return <HelperSession key={membership.membershipId} {...{client,session,memberships,onSwitchTenant,onSignOut,onSecurity,onVolunteer,onMembership}}/>;
 }

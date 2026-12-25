@@ -104,3 +104,54 @@ test('a verified hard-reload session restores its CSRF token from auth me',async
  assert.equal(body.identity.identityId,f.identity.identityId);
  assert.equal(body.membership.tenantId,f.tenantA);
 });
+
+test('sign-in chooses the first membership whose workspace is active, and refuses when none is',async t=>{
+ const f=fixture();
+ const app=express();app.use(express.json());
+ installProductionAuthRoutes(app,{sessionService:f.service,appOrigin:'https://app.wimblo.example',
+  identityService:{authenticatePassword:async()=>f.identity,listActiveMemberships:async()=>[...f.memberships.values()].map(value=>({...value}))},
+  mfaService:{status:async()=>({enabled:false}),verifyChallenge:async()=>({identity:f.identity})}});
+ app.use((error,req,res,next)=>res.status(error.status||(error.code==='PERSISTENCE_ISOLATION'?403:500)).json({error:error.message}));
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const post=path=>fetch(`http://127.0.0.1:${server.address().port}${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+ f.tenants.get(f.tenantA).status='suspended';
+ for(const path of ['/api/auth/login','/api/auth/mfa/verify']){
+  assert.equal((await post(path)).status,200,path);
+  assert.equal(f.repository.created.at(-1).tenantId,f.tenantB,path);
+ }
+ f.tenants.get(f.tenantB).status='suspended';
+ const issued=f.repository.created.length;
+ for(const path of ['/api/auth/login','/api/auth/mfa/verify'])assert.equal((await post(path)).status,403,path);
+ assert.equal(f.repository.created.length,issued);
+});
+
+async function accountApp(t,{identityService,mfaService}){
+ const f=fixture(),issued=await f.service.issue({identity:f.identity,membership:f.memberships.get('a'),mfaVerifiedAt:new Date(start),recentAuthenticatedAt:new Date(start)});
+ const app=express();app.use(express.json());
+ installProductionAuthRoutes(app,{sessionService:f.service,identityService,mfaService,appOrigin:'https://app.wimblo.example'});
+ app.use((error,req,res,next)=>res.status(error.status||400).json({error:error.message}));
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const post=(path,body)=>fetch(`http://127.0.0.1:${server.address().port}${path}`,{method:'POST',headers:{'Content-Type':'application/json',Cookie:`wimblo_session=${issued.token}`,Origin:'https://app.wimblo.example','X-CSRF-Token':issued.csrfToken},body:JSON.stringify(body)});
+ return {...f,post};
+}
+
+test('a password proof for a different identity than the session changes nothing',async t=>{
+ const changes=[];
+ const f=await accountApp(t,{
+  identityService:{authenticatePassword:async()=>({identityId:randomUUID(),normalizedEmail:'person@example.com',status:'active',securityVersion:1}),changeOwnPassword:async input=>{changes.push(input);return input.account;}},
+  mfaService:{stepUp:async(id,code,reprove)=>{const proven=await reprove();if(!proven)throw Object.assign(new Error('refused'),{status:400});return proven;}}
+ });
+ const response=await f.post('/api/auth/account/password',{currentPassword:'Synthetic-current-password',newPassword:'Synthetic-replacement-password',code:'123456'});
+ assert.equal(response.status,400);
+ assert.equal(changes.length,0);
+});
+
+test('recovery reset reports that nothing is pending before it looks at the password',async t=>{
+ let checked=0;
+ const f=await accountApp(t,{
+  identityService:{authenticatePassword:async()=>{checked++;throw new Error('the password must not be checked');}},
+  mfaService:{assertRecoveryDeliveryPending:async()=>{throw Object.assign(new Error('MFA recovery delivery is not pending.'),{status:409});}}
+ });
+ for(const password of ['right-or-wrong','another'])assert.equal((await f.post('/api/auth/mfa/recovery/reset',{password})).status,409);
+ assert.equal(checked,0);
+});

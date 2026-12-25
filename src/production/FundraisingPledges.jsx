@@ -7,7 +7,7 @@ import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js
 import {changedOnly} from './fundraisingForms.js';
 import {useDonorNames} from './fundraisingDonors.js';
 import {PLEDGE_FREQUENCIES,PLEDGE_STATUSES,labelOf} from './fundraisingLabels.js';
-import {centsToDecimal,formatMoney} from './fundraisingMoney.js';
+import {centsToDecimal,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
 
 const PAGE=100;
 
@@ -22,7 +22,10 @@ export const pledgeFields=(reference,pledge=null)=>[
     options:(reference?.designations||[]).filter(item=>item.status==='active'||item.designationId===pledge?.designationId).map(item=>({value:item.designationId,label:item.name})),
     placeholder:'None',value:pledge?.designationId||''},
   {name:'campaignId',label:'Campaign',type:'select',options:(reference?.campaigns||[]).map(item=>({value:item.campaignId,label:item.name})),placeholder:'None',value:pledge?.campaignId||''},
-  ...(pledge?[{name:'status',label:'Status',type:'select',required:true,options:PLEDGE_STATUSES,value:pledge.status}]:[]),
+  ...(pledge?[{name:'status',label:'Status',type:'select',required:true,options:PLEDGE_STATUSES,value:pledge.status},
+    {name:'reason',label:'Reason',type:'textarea',required:true,requiredMessage:'Say why the pledge terms are changing.',maxLength:2000,
+      when:values=>parseMoneyToCents(values.amount).cents!==pledge.amountCents||Object.entries({startDate:pledge.startDate,installments:String(pledge.installments),frequency:pledge.frequency,status:pledge.status})
+        .some(([name,value])=>values[name]!==value)}]:[]),
   {name:'notes',label:'Notes',type:'textarea',maxLength:4000,value:pledge?.notes||''}
 ];
 
@@ -73,7 +76,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
         status:values.status,notes:values.notes||null};
       const body=changedOnly(editing,next,Object.keys(next));
       if(!Object.keys(body).length)throw Object.assign(new Error('Change at least one field before saving.'),{status:400});
-      await api.updatePledge(editing.pledgeId,{expectedVersion:editing.version,...body});
+      await api.updatePledge(editing.pledgeId,{expectedVersion:editing.version,...body,...(values.reason?{reason:values.reason}:{})});
       saved();
     }}/>:null;
   return <section className="fr-pledges" aria-labelledby="fr-pledges-title">
@@ -144,7 +147,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
        <label>Original source reference
        <input name="externalRef" aria-label="Original source reference" value={historical.externalRef} maxLength={200} disabled={historicalBusy}
        onChange={historicalChange} placeholder="Stable reference from the source system" required />
-       <small>Lowercase or mixed-case stable identifier; this is retained for exact replay.</small>
+       <small>One per pledge, retained for exact replay. Several pledges can share one source file.</small>
        </label>
        <label>Source SHA-256
        <input name="importSourceSha256" aria-label="Source SHA-256" value={historical.importSourceSha256} maxLength={64}

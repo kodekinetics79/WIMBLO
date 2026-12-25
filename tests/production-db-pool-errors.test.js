@@ -95,3 +95,24 @@ test('constraint failures preserve their PostgreSQL SQLSTATE for diagnosis',()=>
   assert.equal(failure.detail.pgCode,code,code);
  }
 });
+
+test('values PostgreSQL cannot store are invalid input, not an outage',()=>{
+ for(const code of ['22003','22021']){
+  const failure=classifyError({code,message:`bad value ${code}`});
+  assert.equal(failure.code,PERSISTENCE_CODES.INVALID,code);
+  assert.equal(failure.status,400,code);
+  assert.equal(failure.detail.pgCode,code,code);
+ }
+});
+
+test('changing a gift held by an issued receipt is a conflict, not invalid input',()=>{
+ const error=classifyError(Object.assign(new Error('gift is on an issued receipt'),{code:'23514',constraint:'fundraising_issued_gift_lock'}));
+ assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);
+});
+
+test('a violated constraint is carried in the error detail so it can be logged',()=>{
+ for(const code of ['23505','23514','23503','23P01'])
+  assert.equal(classifyError({code,constraint:'parties_email_key',message:'violates'}).detail.constraint,'parties_email_key',code);
+ assert.equal(classifyError({cause:{code:'23505',constraint:'wrapped_key'},message:'violates'}).detail.constraint,'wrapped_key');
+ assert.equal('constraint' in classifyError({code:'23505',message:'violates'}).detail,false);
+});

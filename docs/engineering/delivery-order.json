@@ -5,10 +5,11 @@
       "id": "W00-foundation",
       "title": "Secure SaaS foundation, canonical CRM and fundraising ledger",
       "dependsOn": [],
-      "state": "local-verified",
+      "state": "integrated",
       "evidence": {
         "plan": "docs/superpowers/plans/2026-12-17-wimblo-completion.md",
-        "local": "docs/engineering/w00-local-verification-2026-12-23.md"
+        "local": "docs/engineering/w00-local-verification-2026-12-23.md",
+        "integrated": "docs/engineering/w00-w01-integration-2026-12-25.md"
       },
       "acceptance": [
         "Verify tenant and module boundaries, exact gifts and receipts, immutable audit and data recovery.",
@@ -21,10 +22,11 @@
       "dependsOn": [
         "W00-foundation"
       ],
-      "state": "local-verified",
+      "state": "integrated",
       "evidence": {
         "plan": "docs/superpowers/plans/2026-12-17-w01-constituent-import.md",
-        "local": "docs/engineering/w01-local-verification-2026-12-23.md"
+        "local": "docs/engineering/w01-local-verification-2026-12-23.md",
+        "integrated": "docs/engineering/w00-w01-integration-2026-12-25.md"
       },
       "acceptance": [
         "Preview, map, normalize and validate source records before authorized apply.",
@@ -37,9 +39,10 @@
       "dependsOn": [
         "W01-donor-import"
       ],
-      "state": "in-progress",
+      "state": "local-verified",
       "evidence": {
-        "plan": "docs/engineering/w02-campaign-import-local-2026-12-23.md"
+        "plan": "docs/engineering/w02-campaign-import-local-2026-12-23.md",
+        "local": "docs/engineering/w02-local-verification-2026-12-25.md"
       },
       "acceptance": [
         "Map donors, campaigns and designations with exact minor-unit, currency and allocation checks.",

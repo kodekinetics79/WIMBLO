@@ -21,6 +21,8 @@ export function fundraisingAccess(modules=[],role=null){
 export function describeFundraisingError(error){
   const status=error?.status??0,message=typeof error?.message==='string'?error.message:'';
   if(error?.name==='AbortError')return {kind:'aborted',message:'',status};
+  // The server marks a business refusal whose message is written for the user; reloading would not change it.
+  if(status===409&&error.code==='CONFLICT_REFUSED')return {kind:'refused',message,status};
   if(status===409)return {kind:'conflict',message:'This record changed, or setup changed, since it was loaded. Reload to see the current data.',status};
   if(status===403){
     if(/recent authentication/i.test(message))return {kind:'reauth',message:'Confirm your identity by signing in again, then retry.',status};

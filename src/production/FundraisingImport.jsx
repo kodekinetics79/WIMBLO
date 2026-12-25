@@ -117,6 +117,12 @@ function verify(result,input,currency,review){
  return result;
 }
 
+function Duplicates({total,matches,items}){
+ return <div className="prod-readonly-banner" role="note" aria-label="Possible duplicate gifts">
+  <strong>{total} {total===1?'row':'rows'} may duplicate another gift{matches>items.length?' (first '+items.length+' of '+matches+' matches shown)':''}.</strong> Posting is still allowed. Check that this money has not already been recorded.
+  <ul>{items.map(d=><li key={d.row+':'+d.existingGiftId}>{`Row ${d.row} (${d.externalRef}): same donor, date and amount as ${d.existingGiftId?'posted gift '+d.existingGiftId:'another row in this file'}`}</li>)}</ul>
+ </div>;
+}
 function ImportSteps({step}){
  return <ol className="gift-import-steps" aria-label="Import progress">
   {['Prepare file','Review gifts','Confirm posting'].map((label,i)=><li key={label} aria-current={step===i?'step':undefined} data-complete={i<step||undefined}>
@@ -225,6 +231,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
  }
  function issue(e){
   if(e.status===401||e.status===403)return 'Sign in again with owner or administrator access, then review the same file.';
+  if(e.code==='CONFLICT_REFUSED')return e.message;
   if(e.status===409)return 'The source, records or review changed. Review the original file again and check for previously posted gifts.';
   if(e.status===400&&['The CSV row count differs from the expected number of gifts.','The CSV total differs from the expected cents.',
    'Use the exact gift template header and column order.','Remove empty rows or invalid line endings.'].includes(e.message))return e.message;
@@ -327,6 +334,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
    <h2 tabIndex={-1} ref={heading}>Review gifts</h2>
    <p className="gift-import-note">The file matches your control totals. Review every gift and allocation before approving.</p>
    <Summary result={review.result}/>
+   {review.result.duplicates?.total?<Duplicates {...review.result.duplicates}/>:null}
    <p>Check every reference, allocation and balance before posting. All gifts will be recorded together.</p>
    <div className="fr-check"><label><input type="checkbox" name="approveImport" checked={approved} disabled={locked}
     onChange={e=>{approval.current=e.target.checked;setApproved(e.target.checked);}}/>I approve posting these gifts</label></div>

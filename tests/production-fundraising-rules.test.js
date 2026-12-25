@@ -103,10 +103,12 @@ test('acknowledgement is once per posted non-fee gift with a date between gift d
 
 const current=(over={})=>({...normalizeGiftInput(baseGift({partyId:'11111111-1111-4111-8111-111111111111',allocations:[{designationId:d1,amountCents:6000},{designationId:d2,amountCents:4000}],...over})),acknowledgedOn:null});
 
-test('corrections diff financial fields, require a reason for them, and refuse no-op patches',()=>{
+test('corrections diff financial fields, require a reason for every change, and refuse no-op patches',()=>{
   const before=current();
-  const notesOnly=planCorrection(before,{notes:'updated note'},{});
-  assert.deepEqual(notesOnly.financialFields,[]);assert.deepEqual(notesOnly.changedFields,['notes']);assert.equal(notesOnly.reason,null);
+  const notesOnly=planCorrection(before,{notes:'updated note',reason:'clarified'},{});
+  assert.deepEqual(notesOnly.financialFields,[]);assert.deepEqual(notesOnly.changedFields,['notes']);assert.equal(notesOnly.reason,'clarified');
+  // fundraising_gift_adjustments.reason is NOT NULL, so no correction can be saved without one.
+  for(const patch of [{notes:'updated note'},{notes:'updated note',reason:null}])assert.throws(()=>planCorrection(before,patch,{}),{code:PERSISTENCE_CODES.INVALID,message:/reason/i});
   const dated=planCorrection(before,{giftDate:'2026-03-02',reason:' keyed wrong date '},{});
   assert.deepEqual(dated.changedFields,['giftDate']);assert.deepEqual(dated.financialFields,['giftDate']);assert.equal(dated.reason,'keyed wrong date');
   assert.equal(dated.before.giftDate,'2026-03-01');assert.equal(dated.after.giftDate,'2026-03-02');

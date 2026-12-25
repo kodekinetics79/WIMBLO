@@ -394,8 +394,63 @@ async function exercise(page,viewer,account,mobile,evidenceDir){
  await detail.waitFor();
  assert.deepEqual(uploads,[]);
  await noOverflow(admin);
+
+ // Void one imported gift through the register. Import history must keep what was posted beside what is true now.
+ const voidedId=posted.giftIds[1];
+ await tab(admin,'Gifts').click();
+ await admin.getByRole('button',{name:/^View gift of .*12[.]50/}).click();
+ await button(admin,'Void gift').click();
+ const voidDialog=admin.getByRole('dialog',{name:'Void gift'});
+ await voidDialog.getByLabel(/^Reason/).fill('Imported twice in the previous system');
+ const voiding=responseFor(admin,root+'/gifts/'+voidedId+'/void','POST');
+ await button(voidDialog,'Void gift').click();
+ assert.equal((await voiding).status(),200);
+ await voidDialog.waitFor({state:'hidden'});
+ await tab(admin,'Import gifts').click();
+ await read(listPath,button(importPanel,'Review earlier batches'));
+ await history.getByLabel('Batch ID',{exact:true}).fill(posted.batchId);
+ await read(listPath,button(history,'Find batch'));
+ const revised=await read(directPath,button(history,'Reconcile '+posted.batchId));
+ assert.deepEqual(revised.original,comparison.original);
+ assert.equal(revised.current.postedCount,1);
+ assert.equal(revised.current.postedCents,1251);
+ assert.deepEqual(revised.current.rows.map(g=>[g.status,g.changed]),[['posted',false],['voided',true]]);
+ assert.equal(await detail.locator('[data-history-total="original"]').innerText(),'USD 25.01');
+ assert.equal(await detail.locator('[data-history-total="current"]').innerText(),'USD 12.51');
+ const voidedItem=detail.locator('[data-history-gift="'+voidedId+'"]');
+ await voidedItem.getByText('Gift changed',{exact:true}).waitFor();
+ await voidedItem.getByText('Original · USD 12.50',{exact:true}).waitFor();
+ await voidedItem.getByText('voided',{exact:false}).first().waitFor();
+ await checkPanel(admin,detail,{alignStart:true});
+ await capture(detail,'import-history-voided');
+
+ // A gift covered only by an issued annual receipt keeps its Void button, so the refusal has to say why.
+ const covered=await admin.evaluate(async({root,partyId,designationId})=>{
+  const me=await (await fetch('/api/auth/me')).json();
+  const post=async(path,body,extra={})=>{
+   const response=await fetch(root+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrfToken,...extra},body:JSON.stringify(body)});
+   const data=await response.json();
+   if(!response.ok)throw new Error(path+' '+response.status+' '+JSON.stringify(data));
+   return data;
+  };
+  const {gift}=await post('/gifts',{partyId,giftDate:'2025-04-01',amountCents:3333,currency:'USD',giftType:'employee_giving',paymentMethod:'payroll',allocations:[{designationId,amountCents:3333}]},{'Idempotency-Key':'annual-covered-'+crypto.randomUUID()});
+  const {profile}=await post('/receipt-profile',{organizationName:'Browser Foundation',address:'1 Main Street',taxIdentifier:'12-3456789',signatureLabel:'Treasurer',customFooter:'',approved:true,expectedProfileVersion:0});
+  const {annualReceipt}=await post('/annual-receipts',{partyId,calendarYear:2025,currency:'USD',profileVersion:profile.profileVersion});
+  await post('/annual-receipts/'+annualReceipt.annualReceiptId+'/issue',{expectedVersion:annualReceipt.version,preparationDigest:annualReceipt.snapshotSha256,issueDate:new Date().toISOString().slice(0,10),channel:'print',printed:true,handSigned:true});
+  return gift.giftId;
+ },{root,partyId:donor.partyId,designationId:designation.designationId});
+ await tab(admin,'Gifts').click();
+ await admin.getByRole('button',{name:/^View gift of .*33[.]33/}).click();
+ await button(admin,'Void gift').click();
+ await voidDialog.getByLabel(/^Reason/).fill('Entered against the wrong donor');
+ const refused=responseFor(admin,root+'/gifts/'+covered+'/void','POST');
+ await button(voidDialog,'Void gift').click();
+ assert.equal((await refused).status(),409);
+ await voidDialog.getByRole('alert').getByText('This gift is part of an issued annual receipt. Void the annual receipt first.',{exact:true}).waitFor();
+ assert.equal(await button(voidDialog,'Reload').count(),0);
+ await capture(voidDialog,'void-refused-annual-receipt');
  return {historicalPledge:true,provenance:true,replayConflict:true,splitAllocation:true,receiptCheck:true,history:true,
-  adminReview:true,mismatch:true,reconciled:true,exactRetry:true,reloaded:true,postedOnce:true,viewerDenied:true,noOverflow:true};
+  adminReview:true,voidedAfterImport:true,annualRefusalShown:true,mismatch:true,reconciled:true,exactRetry:true,reloaded:true,postedOnce:true,viewerDenied:true,noOverflow:true};
 }
 
 export async function runFundraisingImport(options){

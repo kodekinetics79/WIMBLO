@@ -182,13 +182,13 @@ test('the merged grants handler is gated by the module service like every other 
  assert.equal(created.length,0);
 });
 
-test('the worker turns a module_suspended outcome from a grants job into a retry, not a completion',async()=>{
+test('the worker turns a module_suspended outcome from a grants job into a deferral, not a completion',async()=>{
  const handlers=createProductionJobHandlers({crmRepository:{processTaskReminder(){},getTask(){},createTask(){}},moduleService:{authorize:async()=>({allowed:false})},grantsRepository:{getMilestoneForJob:async()=>milestoneRow()}});
  const claimed={...job(),leaseOwner:'w1',attempts:1},events=[],controller=new AbortController();
  let served=false;
- const repository={claim:async()=>{if(served)return [];served=true;return [claimed];},complete:async()=>{events.push('complete');controller.abort();},retry:async input=>{events.push(['retry',input.errorCode]);controller.abort();},heartbeat:async job=>job};
+ const repository={claim:async()=>{if(served)return [];served=true;return [claimed];},complete:async()=>{events.push('complete');controller.abort();},retry:async()=>{events.push('retry');controller.abort();},defer:async input=>{events.push(['defer',input.jobId]);controller.abort();},heartbeat:async job=>job};
  await runWorker({repository,handlers,signal:controller.signal,tenantIds:[tenantId],pollIntervalMs:5,busyPollIntervalMs:5,sleepFn:()=>new Promise(resolve=>setTimeout(resolve,1)),log(){}});
- assert.deepEqual(events,[['retry','MODULE_SUSPENDED']]);
+ assert.deepEqual(events,[['defer',claimed.jobId]]);
 });
 
 test('loadGrantsRepository builds the repository from the tenant pool and job repository',async()=>{

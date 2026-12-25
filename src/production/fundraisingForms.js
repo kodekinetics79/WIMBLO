@@ -1,5 +1,6 @@
 // Validation for declarative field specs. A spec is {name,label,type,required,options,help,maxLength,min,max,value,mustBeTrue,validate}.
 // Types: text, textarea, date, select, money, number (whole numbers), checkbox, donor.
+// `when(values)` hides a field, and skips its validation, until the other values call for it.
 import {parseMoneyToCents} from './fundraisingMoney.js';
 
 export const todayIso=()=>new Date().toISOString().slice(0,10);
@@ -14,7 +15,10 @@ export const initialValuesOf=fields=>Object.fromEntries(fields.map(spec=>[
   spec.name,spec.type==='checkbox'?Boolean(spec.value):spec.type==='donor'?spec.value??null:spec.value??(spec.type==='date'&&spec.defaultToday?todayIso():'')
 ]));
 
-export function validateFields(fields,values){
+export const shownFields=(fields,values)=>fields.filter(spec=>!spec.when||spec.when(values));
+
+export function validateFields(specs,values){
+  const fields=shownFields(specs,values);
   const errors={},clean={};
   for(const spec of fields){
     const raw=values[spec.name];
@@ -29,7 +33,7 @@ export function validateFields(fields,values){
     }
     const text=typeof raw==='string'?raw.trim():typeof raw==='number'?String(raw):'';
     if(!text){
-      if(spec.required)errors[spec.name]=`${spec.label} is required.`;
+      if(spec.required)errors[spec.name]=spec.requiredMessage??`${spec.label} is required.`;
       clean[spec.name]=spec.type==='money'?null:'';
       continue;
     }

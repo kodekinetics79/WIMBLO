@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES as codes,persistenceFail} from '../persistence/contract.js';
 
 const missing=()=>persistenceFail(codes.NOT_FOUND,'Gift, party or recognition was not found.');
@@ -83,7 +84,7 @@ export async function writeRecognition(db,{tenantId,giftId,identityId,input,stam
  const grant=action==='grant';
  const original=grant?null:grants.find(e=>e.recognition_id===input.recognitionId);
  if(!grant&&!original)missing();
- if(!grant&&withdrawn.has(original.recognition_id))conflict('This recognition was already withdrawn.');
+ if(!grant&&withdrawn.has(original.recognition_id))refuse('This recognition was already withdrawn.');
  const recognitionId=grant?randomUUID():original.recognition_id;
  const partyId=grant?input.partyId:original.party_id;
  const kind=grant?input.kind:original.kind;
@@ -93,12 +94,12 @@ export async function writeRecognition(db,{tenantId,giftId,identityId,input,stam
  if(grant){
   if(!eligible({gift_status:gift.status,gift_type:gift.gift_type,donor_id:gift.party_id,
    party_status:party.status,party_id:partyId,import_retired_at:party.import_retired_at,kind})){
-   conflict('This gift and party are not eligible for that recognition.');
+   refuse('This gift and party are not eligible for that recognition.');
   }
   const open=grants.filter(e=>!withdrawn.has(e.recognition_id));
-  if(open.some(e=>e.party_id===partyId&&e.kind===kind))conflict('That recognition already exists.');
+  if(open.some(e=>e.party_id===partyId&&e.kind===kind))refuse('That recognition already exists.');
   // Reserve one withdrawal per unwithdrawn grant, including ineligible entries.
-  if(revision+open.length+1>maxEvents)conflict('This gift has reached its recognition limit.');
+  if(revision+open.length+1>maxEvents)refuse('This gift has reached its recognition limit.');
  }
 
  const saved=await db.query(`/*recognition:insert*/ INSERT INTO fundraising_recognition_events

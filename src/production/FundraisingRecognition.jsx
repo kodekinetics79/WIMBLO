@@ -126,7 +126,7 @@ export function GiftRecognition({client,access,gift,onReload}){
    if(signal.aborted)return;
    if([400,401,403,404,409].includes(e.status)){
     setPending(null);setLedger(null);reset();
-    setError(denied(e)||(e.status===409?'Recognition or eligibility changed. Reload recognition and check the latest entries.':'Check the gift and recipient. Reload recognition before trying again.'));
+    setError(denied(e)||(e.code==='CONFLICT_REFUSED'?e.message:e.status===409?'Recognition or eligibility changed. Reload recognition and check the latest entries.':'Check the gift and recipient. Reload recognition before trying again.'));
    }else{
     setPending(body);
     setError('Save unconfirmed. Retry the same request before leaving this gift.');

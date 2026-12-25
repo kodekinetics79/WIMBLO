@@ -6,8 +6,15 @@ const TTL_MS=5*60*1000;
 const RECOVERY_DELIVERY_WINDOW_MS=5*60*1000;
 const RECOVERY_DELIVERY_LIFETIME_MS=15*60*1000;
 const RECOVERY_DELIVERY_MAX_FAILURES=5;
+// Per identity, kept inside the encrypted, versioned MFA state. Sign-in and account step-up count separately, so someone
+// who only knows the password cannot use up the signed-in owner's attempts. The sign-in names predate the split.
+const VERIFY_WINDOW_MS=15*60*1000;
+const VERIFY_MAX_ATTEMPTS=10;
+const SIGN_IN_COUNTER={name:'sign_in',attempts:'verifyAttempts',startedAt:'verifyWindowStartedAt'};
+const STEP_UP_COUNTER={name:'step_up',attempts:'stepUpAttempts',startedAt:'stepUpWindowStartedAt'};
+const RECOVERY_CODE=/^[A-F0-9]{8}-[A-F0-9]{8}$/;
 const hash=value=>createHash('sha256').update(value,'utf8').digest('hex');
-const fail=(message,status=401)=>{throw new MfaError(message,status);};
+const fail=(message,status=401,detail)=>{throw Object.assign(new MfaError(message,status),detail);};
 const equal=(left,right)=>{const a=Buffer.from(left),b=Buffer.from(right);return a.length===b.length&&timingSafeEqual(a,b);};
 
 export function identitySecurityBinding(identity){
@@ -47,6 +54,36 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   payload.pendingRecoveryIssuedAt=issuedAt;payload.pendingRecoveryWindowStartedAt=windowStartedAt;payload.pendingRecoveryFailures=failures;delete payload.pendingRecoveryAttempts;
  };
 
+ // Counts the attempt before anything is compared. Parallel guesses read the same state version, so only one can reserve.
+ const contested=error=>{if(error?.code===PERSISTENCE_CODES.CONFLICT)fail('Another sign-in attempt is in progress. Try again.',409);throw error;};
+ const writeActive=(identityId,state,payload)=>repository.putMfaState({identityId,state:'active',secretCiphertext:protect(payload,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version,actorIdentityId:identityId});
+ async function reserveAttempt(identity,state,payload,time,counter){
+  const startedAt=payload[counter.startedAt],open=Number.isSafeInteger(startedAt)&&startedAt+VERIFY_WINDOW_MS>time;
+  const used=open&&Number.isSafeInteger(payload[counter.attempts])?payload[counter.attempts]:0;
+  if(used>=VERIFY_MAX_ATTEMPTS)fail('Too many authenticator attempts. Wait before trying again.',429,{lockout:counter.name,lockedUntil:startedAt+VERIFY_WINDOW_MS,account:identity.normalizedEmail});
+  payload[counter.attempts]=used+1;if(!open)payload[counter.startedAt]=time;
+  return writeActive(identity.identityId,state,payload).catch(contested);
+ }
+ const clearCounter=(payload,counter)=>{delete payload[counter.attempts];delete payload[counter.startedAt];};
+ const clearPendingDelivery=payload=>{for(const name of ['Codes','Attempts','IssuedAt','WindowStartedAt','Failures','Replacement'])delete payload[`pendingRecovery${name}`];};
+
+ // Current password and current authenticator code for a signed-in account change. Recovery codes are not accepted here.
+ async function stepUp(identityId,code,reprove){
+  const identity=await activeIdentity(identityId),state=await repository.getMfaState(identityId),time=now();
+  if(!state||state.state!=='active')fail('MFA is not enabled.',409);
+  const payload=unprotect(state.secretCiphertext,identityId),reserved=await reserveAttempt(identity,state,payload,time,STEP_UP_COUNTER);
+  let proven=null;
+  try{proven=await reprove();}catch(error){if(error?.code!==PERSISTENCE_CODES.INVALID)throw error;}
+  const step=matchTotp(payload.secret,code,payload.lastStep,time);
+  if(!proven||step===null)fail('Check your password and authenticator code.',400,{stepUpFailed:true});
+  // Success clears the count and records the used authenticator step in one versioned write.
+  payload.lastStep=step;clearCounter(payload,STEP_UP_COUNTER);await writeActive(identityId,reserved,payload).catch(contested);
+  return proven;
+ }
+
+ // Only first-enrollment codes are held for redelivery. Replaced codes are not: replacing again covers a lost response.
+ const redeliverable=payload=>Array.isArray(payload.pendingRecoveryCodes)&&!payload.pendingRecoveryReplacement;
+
  async function status(identityId){
   await activeIdentity(identityId);
   const state=await repository.getMfaState(identityId);
@@ -67,7 +104,7 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   const identity=await activeIdentity(identityId),time=now(),state=await repository.getMfaState(identityId);
   if(state?.state==='active'){
    const active=unprotect(state.secretCiphertext,identityId);
-   if(!Array.isArray(active.pendingRecoveryCodes))fail('Enrollment expired. Start again.',409);
+   if(!redeliverable(active))fail('Enrollment expired. Start again.',409);
    let delivery=pendingDelivery(active,state,time);
    if(delivery.issuedAt+RECOVERY_DELIVERY_LIFETIME_MS<=time)fail('Recovery-code delivery expired. Password reproof is required to reset delivery.',429);
    if(delivery.windowStartedAt+RECOVERY_DELIVERY_WINDOW_MS<=time)delivery={...delivery,windowStartedAt:time,failures:0};
@@ -95,7 +132,7 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   if(!state||state.state!=='active')fail('MFA recovery delivery is not pending.',409);
   const payload=unprotect(state.secretCiphertext,identityId);
   if(!Array.isArray(payload.pendingRecoveryCodes))fail('MFA recovery delivery is not pending.',409);
-  delete payload.pendingRecoveryCodes;delete payload.pendingRecoveryAttempts;delete payload.pendingRecoveryIssuedAt;delete payload.pendingRecoveryWindowStartedAt;delete payload.pendingRecoveryFailures;
+  clearPendingDelivery(payload);
   await repository.acknowledgeRecoveryCodeDelivery({identityId,secretCiphertext:protect(payload,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version,sessionToken,actorIdentityId:identityId});
   return {ok:true,reauthenticationRequired:true,sessionCleanupConfirmed:true};
  }
@@ -120,34 +157,50 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   if(!state||state.state!=='active')fail('Invalid or expired MFA challenge.');
   const payload=unprotect(state.secretCiphertext,identity.identityId);
   if(!equal(challenge.challengeHash,hash(`${challengeToken}:${identitySecurityBinding(identity)}`)))fail('Account access changed. Sign in again.');
-  let verified=false,nextStep=payload.lastStep;
-  const step=matchTotp(payload.secret,code,payload.lastStep,time);
-  if(step!==null){verified=true;nextStep=step;}
-  else if(typeof code==='string'&&/^[A-F0-9]{8}-[A-F0-9]{8}$/.test(code)){
+  // A 64-bit recovery code cannot be guessed within the challenge and rate limits, so it is not held to the sign-in
+  // count: it is the way in while someone else's wrong authenticator codes have that locked.
+  const recovery=typeof code==='string'&&RECOVERY_CODE.test(code);
+  const current=recovery?state:await reserveAttempt(identity,state,payload,time,SIGN_IN_COUNTER);
+  await repository.updateMfaChallenge({challengeId,expectedAttempts:challenge.attempts,attempts:challenge.attempts+1,completedAt:null}).catch(contested);
+  let step=null,verified=false;
+  if(recovery){
    try{await repository.consumeRecoveryCode({identityId:identity.identityId,codeHash:hash(`${identity.identityId}:${code}`),at:new Date(time)});verified=true;}catch(error){if(error?.code!==PERSISTENCE_CODES.CONFLICT)throw error;}
+  }else{
+   step=matchTotp(payload.secret,code,payload.lastStep,time);
+   if(step!==null){verified=true;payload.lastStep=step;}
   }
-  if(!verified){await repository.updateMfaChallenge({challengeId,expectedAttempts:challenge.attempts,attempts:challenge.attempts+1,completedAt:null});fail('Invalid or already used authenticator or recovery code.');}
-  if(nextStep!==payload.lastStep){payload.lastStep=nextStep;await repository.putMfaState({identityId:identity.identityId,state:'active',secretCiphertext:protect(payload,identity.identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version,actorIdentityId:identity.identityId});}
-  await repository.updateMfaChallenge({challengeId,expectedAttempts:challenge.attempts,attempts:challenge.attempts+1,completedAt:new Date(time)});
+  if(!verified)fail('Invalid or already used authenticator or recovery code.');
+  // A full sign-in ends redelivery of first-enrollment codes, so a session and password can no longer mint new ones.
+  const stale=Number.isSafeInteger(payload[SIGN_IN_COUNTER.startedAt])||redeliverable(payload);
+  clearCounter(payload,SIGN_IN_COUNTER);if(redeliverable(payload))clearPendingDelivery(payload);
+  // A recovery code is already spent atomically, so a lost state write must not discard it. A TOTP step must be recorded.
+  if(!recovery||stale)await writeActive(identity.identityId,current,payload).catch(error=>{if(!recovery||error?.code!==PERSISTENCE_CODES.CONFLICT)contested(error);});
+  await repository.updateMfaChallenge({challengeId,expectedAttempts:challenge.attempts+1,attempts:challenge.attempts+1,completedAt:new Date(time)}).catch(contested);
   return {verified:true,identity:{identityId:identity.identityId,normalizedEmail:identity.normalizedEmail,displayName:identity.displayName,status:identity.status,securityVersion:identity.securityVersion}};
  }
 
  async function regenerateRecoveryCodes(identityId,{sessionToken=null}={}){
-  const identity=await activeIdentity(identityId);const state=await repository.getMfaState(identityId);if(!state||state.state!=='active')fail('MFA is not enabled.',409);
+  await activeIdentity(identityId);const state=await repository.getMfaState(identityId);if(!state||state.state!=='active')fail('MFA is not enabled.',409);
   const payload=unprotect(state.secretCiphertext,identityId);
-  if(Array.isArray(payload.pendingRecoveryCodes))return {recoveryCodes:[...payload.pendingRecoveryCodes],securityVersion:identity.securityVersion,reauthenticationRequired:true,recoveryAcknowledgementRequired:true};
-  const time=now(),recoveryCodes=codes();payload.pendingRecoveryCodes=recoveryCodes;setPendingDelivery(payload,{issuedAt:time,windowStartedAt:time,failures:0});
+  const recoveryCodes=codes();clearPendingDelivery(payload);payload.pendingRecoveryCodes=[];payload.pendingRecoveryReplacement=true;
   const rotated=await repository.replaceRecoveryCodes({identityId,codeHashes:codeHashes(identityId,recoveryCodes),actorIdentityId:identityId,mfaState:{state:'active',secretCiphertext:protect(payload,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version},preserveSessionToken:sessionToken});
   return {recoveryCodes,securityVersion:rotated.securityVersion,reauthenticationRequired:true,recoveryAcknowledgementRequired:true};
  }
+
+ async function pendingRecovery(identityId){
+  await activeIdentity(identityId);const state=await repository.getMfaState(identityId);if(!state||state.state!=='active')fail('MFA recovery delivery is not pending.',409);
+  const payload=unprotect(state.secretCiphertext,identityId);if(!redeliverable(payload))fail('MFA recovery delivery is not pending.',409);
+  return {state,payload};
+ }
+
+ const assertRecoveryDeliveryPending=async identityId=>{await pendingRecovery(identityId);};
 
  async function resetPendingRecoveryDelivery(identityId,{sessionToken=null}={}){
-  await activeIdentity(identityId);const state=await repository.getMfaState(identityId);if(!state||state.state!=='active')fail('MFA recovery delivery is not pending.',409);
-  const payload=unprotect(state.secretCiphertext,identityId);if(!Array.isArray(payload.pendingRecoveryCodes))fail('MFA recovery delivery is not pending.',409);
+  const {state,payload}=await pendingRecovery(identityId);
   const time=now(),recoveryCodes=codes();payload.pendingRecoveryCodes=recoveryCodes;setPendingDelivery(payload,{issuedAt:time,windowStartedAt:time,failures:0});
   const rotated=await repository.replaceRecoveryCodes({identityId,codeHashes:codeHashes(identityId,recoveryCodes),actorIdentityId:identityId,mfaState:{state:'active',secretCiphertext:protect(payload,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version},preserveSessionToken:sessionToken});
   return {recoveryCodes,securityVersion:rotated.securityVersion,reauthenticationRequired:true,recoveryAcknowledgementRequired:true};
  }
 
- return Object.freeze({status,beginEnrollment,confirmEnrollment,acknowledgeRecoveryCodes,createChallenge,verifyChallenge,regenerateRecoveryCodes,resetPendingRecoveryDelivery});
+ return Object.freeze({stepUp,status,beginEnrollment,confirmEnrollment,acknowledgeRecoveryCodes,createChallenge,verifyChallenge,regenerateRecoveryCodes,assertRecoveryDeliveryPending,resetPendingRecoveryDelivery});
 }

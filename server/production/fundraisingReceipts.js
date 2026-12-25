@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 
@@ -96,7 +97,7 @@ function classify(gift,request){
   if(gift.giftType==='cash'){
     if(request.noncashDescription!==null)invalid('Cash receipts cannot contain noncash property descriptions.');
     if(!request.benefitsAssessment||!request.revenueClassification)invalid('Review and classify this cash payment and its goods/services assessment before preparing a receipt.');
-    if(request.revenueClassification!=='Contribution')conflict('Staff classified this as an exchange payment. A contribution receipt cannot be prepared; reconcile the payment using its business record.');
+    if(request.revenueClassification!=='Contribution')refuse('Staff classified this as an exchange payment. A contribution receipt cannot be prepared; reconcile the payment using its business record.');
     if(request.benefitsAssessment==='Provided'){
       if(!request.benefitsDescription||request.benefitValueCents===null)invalid('Goods/services provided requires an approved description and explicit value. No value is inferred.');
     }else if(request.benefitsDescription!==null||request.benefitValueCents!==null)invalid('The no-goods assessment cannot include a goods description or value.');
@@ -113,7 +114,7 @@ function classify(gift,request){
 // Pure and deterministic: identical inputs give identical canonical JSON and therefore an identical SHA-256.
 export function buildReceiptSnapshot({profile,party,gift,allocations,request}){
   const normalized=normalizeRequest(request);
-  if(gift.giftType==='fee_payment')conflict('Receipts require posted non-fee source gifts. Voids and fees are excluded.');
+  if(gift.giftType==='fee_payment')refuse('Receipts require posted non-fee source gifts. Voids and fees are excluded.');
   if(!Number.isSafeInteger(gift.amountCents)||gift.amountCents<=0)invalid('Gift value must be positive safe integer cents.');
   isoDay(gift.giftDate,'Gift date');
   if((gift.giftType==='in_kind')!==(gift.paymentMethod==='in_kind'))invalid('In-kind gift type and method must agree.');
@@ -208,7 +209,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
   }
   async function requireCurrentProfile(session,tenant,version){
     const profile=await latestProfile(session,tenant);
-    if(!profile)conflict('An administrator must configure and approve the organization receipt profile first.');
+    if(!profile)refuse('An administrator must configure and approve the organization receipt profile first.');
     if(profile.profileVersion!==version)conflict('Receipt profile changed. Reload the approved version.');
     return profile;
   }
@@ -228,11 +229,11 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
        WHERE tenant_id=$1 AND status IN ('prepared','issued') AND annual_receipt_id IN (SELECT annual_receipt_id FROM fundraising_annual_receipt_gifts WHERE tenant_id=$1 AND gift_id=$2) LIMIT 1`,
       [tenant,giftId]
     );
-    if(covered)conflict('This gift is part of an annual receipt. Void that annual receipt before receipting the gift individually.');
+    if(covered)refuse('This gift is part of an annual receipt. Void that annual receipt before receipting the gift individually.');
   }
   // Everything after the profile and gift lock: eligibility and the deterministic snapshot.
   async function deriveSnapshot(session,tenant,{request,gift,profile}){
-    if(gift.status!=='posted'||gift.giftType==='fee_payment')conflict('Receipts require posted non-fee source gifts. Voids and fees are excluded.');
+    if(gift.status!=='posted'||gift.giftType==='fee_payment')refuse('Receipts require posted non-fee source gifts. Voids and fees are excluded.');
     const {rows:allocationRows}=await session.query(
       `/*allocation:list*/ SELECT designation_id,amount_cents FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2 ORDER BY designation_id`,
       [tenant,gift.giftId]
@@ -242,7 +243,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       [tenant,gift.partyId]
     );
     if(!partyRow)notFound('Party was not found.');
-    if(partyRow.status==='merged')conflict('This receipt identity was merged. Select the surviving party.');
+    if(partyRow.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
     const allocations=allocationRows.map(r=>({designationId:r.designation_id,amountCents:dbCents(r.amount_cents,'Allocation amount')}));
     return buildReceiptSnapshot({profile,party:{partyId:partyRow.party_id,displayName:partyRow.display_name,partyType:partyRow.party_type},gift,allocations,request});
   }
@@ -350,28 +351,28 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       const unlocked=await readReceiptRow(session,tenant,receiptId);
       const gift=await lockGift(session,tenant,unlocked.gift_id,'update');
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'receipt:lock',lock:true});
-      if(row.status!=='prepared')conflict('Receipt was already issued. Repeated issue is not permitted.');
+      if(row.status!=='prepared')refuse('Receipt was already issued. Repeated issue is not permitted.');
       if(Number(row.version)!==input.expectedVersion)conflict('Receipt changed. Refresh before issuing.');
       if(row.snapshot_sha256!==input.snapshotSha256)conflict('Receipt snapshot changed. Reopen the prepared receipt.');
       const stored=verifiedSnapshot(row);
       if(issueDate<gift.giftDate)invalid('Issue date must be on or after the source gift date.');
       const profile=await requireCurrentProfile(session,tenant,Number(row.profile_version));
       const current=await deriveSnapshot(session,tenant,{request:stored.request,gift,profile});
-      if(receiptSnapshotSha256(current)!==row.snapshot_sha256)conflict('Profile or source records changed. Prepare and review a new receipt.');
+      if(receiptSnapshotSha256(current)!==row.snapshot_sha256)refuse('Profile or source records changed. Prepare and review a new receipt.');
       if(row.prior_receipt_id){
         const prior=await readReceiptRow(session,tenant,row.prior_receipt_id,{tag:'receipt:lock-prior',lock:true});
-        if(prior.status!=='voided')conflict('Void the previous issued receipt before issuing its replacement.');
+        if(prior.status!=='voided')refuse('Void the previous issued receipt before issuing its replacement.');
         const {rows:[taken]}=await session.query(
           `/*receipt:issued-replacement*/ SELECT receipt_id FROM fundraising_receipts WHERE tenant_id=$1 AND prior_receipt_id=$2 AND status='issued' LIMIT 1`,
           [tenant,row.prior_receipt_id]
         );
-        if(taken)conflict('The previous receipt already has an issued replacement.');
+        if(taken)refuse('The previous receipt already has an issued replacement.');
       }
       const {rows:[active]}=await session.query(
         `/*receipt:active-for-gift*/ SELECT receipt_id,receipt_number FROM fundraising_receipts WHERE tenant_id=$1 AND gift_id=$2 AND status='issued' LIMIT 1`,
         [tenant,row.gift_id]
       );
-      if(active)conflict('This gift already has an active issued receipt. Void it before issuing another.');
+      if(active)refuse('This gift already has an active issued receipt. Void it before issuing another.');
       await refuseIfInAnnualReceipt(session,tenant,row.gift_id);
       // Numbering: created on first use inside this transaction; the increment commits or rolls back with the issue.
       await session.query(
@@ -395,7 +396,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
           [tenant,receiptId,input.expectedVersion,receiptNumber,issueDate,actor]
         ));
       }catch(error){
-        if(isUniqueViolation(error))conflict('This gift already has an active issued receipt, or the replacement was already issued.');
+        if(isUniqueViolation(error))refuse('This gift already has an active issued receipt, or the replacement was already issued.');
         throw error;
       }
       if(!issued)conflict('Receipt changed. Refresh before issuing.');
@@ -413,7 +414,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'receipt:lock',lock:true});
-      if(row.status!=='issued')conflict('Only an active issued receipt can be voided.');
+      if(row.status!=='issued')refuse('Only an active issued receipt can be voided.');
       if(Number(row.version)!==expected)conflict('Receipt changed. Refresh before voiding.');
       const {rows:[voided]}=await session.query(
         `/*receipt:void*/ UPDATE fundraising_receipts SET status='voided',void_reason=$4,voided_by_identity_id=$5,version=version+1
@@ -437,13 +438,13 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       const unlocked=await readReceiptRow(session,tenant,receiptId);
       const gift=await lockGift(session,tenant,unlocked.gift_id,'share');
       const prior=await readReceiptRow(session,tenant,receiptId,{tag:'receipt:lock',lock:true});
-      if(prior.status!=='voided')conflict('Void the issued original receipt before preparing a replacement.');
+      if(prior.status!=='voided')refuse('Void the issued original receipt before preparing a replacement.');
       await refuseIfInAnnualReceipt(session,tenant,gift.giftId);
       const {rows:[taken]}=await session.query(
         `/*receipt:issued-replacement*/ SELECT receipt_id FROM fundraising_receipts WHERE tenant_id=$1 AND prior_receipt_id=$2 AND status='issued' LIMIT 1`,
         [tenant,receiptId]
       );
-      if(taken)conflict('Original already has an issued replacement; use that receipt for later correction.');
+      if(taken)refuse('Original already has an issued replacement; use that receipt for later correction.');
       // The replacement is re-reviewed: only the gift is carried over, benefit and classification inputs must be supplied again.
       const request=normalizeRequest({...input,giftId:prior.gift_id});
       const profile=await requireCurrentProfile(session,tenant,request.profileVersion);

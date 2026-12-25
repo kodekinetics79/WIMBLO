@@ -57,8 +57,12 @@ test('Internal email permissions and suppression through authenticated HTTPS and
   (SELECT count(*) FROM crm_tasks WHERE tenant_id=$1) AS tasks`);
  const person=async(firstName,fields={},actor=owner)=>(await actor('/api/crm/people',
   {firstName,lastName:'Local',displayName:firstName+' Local',status:'active',...fields},201)).party.partyId;
- const contact=async(partyId,value,isPrimary=true,type='email',actor=owner)=>(await actor('/api/crm/parties/'+partyId+'/contacts',
-  {type,value,isPrimary,verifiedAt:'2025-05-01T00:00:00.000Z'},201)).contact.contactId;
+ const contact=async(partyId,value,isPrimary=true,type='email',actor=owner)=>{
+  const {contactId}=(await actor('/api/crm/parties/'+partyId+'/contacts',{type,value,isPrimary},201)).contact;
+  // No client can declare a contact verified, so the scenario stores the date directly.
+  await tenantPool.withTransaction(tenantId,db=>db.query("UPDATE contact_points SET verified_at='2025-05-01T00:00:00.000Z' WHERE tenant_id=$1 AND contact_id=$2",[tenantId,contactId]));
+  return contactId;
+ };
  const ada=await person('Ada'),bea=await person('Bea'),cal=await person('Cal',{isDeceased:true});
  const {party:org}=await owner('/api/crm/organizations',{legalName:'Local group',displayName:'Local group'},201);
  const address='ada_primary@example.invalid',primary=await contact(ada,address);

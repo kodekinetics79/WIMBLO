@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256} from '../persistence/contract.js';
 import {formatReceiptNumber,receiptSnapshotSha256} from './fundraisingReceipts.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
@@ -154,7 +155,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
       `/*fr-annual:profile*/ SELECT profile_version,organization_name,address,tax_identifier,signature_label,custom_footer,approved_by_identity_id,approved_at
        FROM fundraising_receipt_profiles WHERE tenant_id=$1 ORDER BY profile_version DESC LIMIT 1`,[tenant]);
     const profile=mapProfile(row);
-    if(!profile)conflict('An administrator must configure and approve the organization receipt profile first.');
+    if(!profile)refuse('An administrator must configure and approve the organization receipt profile first.');
     if(profile.profileVersion!==version)conflict('Receipt profile changed. Reload the approved version.');
     return profile;
   }
@@ -189,7 +190,8 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
        WHERE tenant_id=$1 AND party_id=$2 AND calendar_year=$3 AND currency=$4 AND status='issued' LIMIT 1`,[tenant,partyId,year,currency]);
     return row??null;
   }
-  // Eligible gifts that already sit in a prepared or issued annual receipt, and eligible gifts that have a prepared or issued individual receipt.
+  // Eligible gifts that already sit in a prepared or issued annual receipt, and eligible gifts that have an issued individual receipt.
+  // A merely prepared individual receipt cannot be voided, and can no longer be issued once the annual receipt exists, so it never blocks.
   async function giftConflicts(session,tenant,partyId,year,currency){
     const args=eligibleArgs(tenant,partyId,year,currency);
     const {rows:annual}=await session.query(
@@ -199,7 +201,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
        WHERE ${ELIGIBLE} GROUP BY r.annual_receipt_id,r.status`,args);
     const {rows:individual}=await session.query(
       `/*fr-annual:conflicts-individual*/ SELECT i.status,count(DISTINCT i.gift_id)::int AS gift_count FROM fundraising_gifts g
-       JOIN fundraising_receipts i ON i.tenant_id=g.tenant_id AND i.gift_id=g.gift_id AND i.status IN ('prepared','issued')
+       JOIN fundraising_receipts i ON i.tenant_id=g.tenant_id AND i.gift_id=g.gift_id AND i.status='issued'
        WHERE ${ELIGIBLE} GROUP BY i.status`,args);
     return {annual:annual.reduce((sum,row)=>sum+Number(row.gift_count),0),individual:individual.reduce((sum,row)=>sum+Number(row.gift_count),0)};
   }
@@ -221,7 +223,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
         if(await activeIssued(session,tenant,partyId,year,chosen.currency))blockers.push({code:'ALREADY_ISSUED',message:`An annual receipt for ${year} in ${chosen.currency} is already issued. Void it first, then reissue.`});
         const conflicts=await giftConflicts(session,tenant,partyId,year,chosen.currency);
         if(conflicts.annual)blockers.push({code:'GIFTS_IN_ANNUAL_RECEIPT',message:`${conflicts.annual} of these gifts are already on a prepared or issued annual receipt.`});
-        if(conflicts.individual)blockers.push({code:'GIFTS_IN_INDIVIDUAL_RECEIPT',message:`${conflicts.individual} of these gifts have a prepared or issued individual receipt.`});
+        if(conflicts.individual)blockers.push({code:'GIFTS_IN_INDIVIDUAL_RECEIPT',message:`${conflicts.individual} of these gifts have an issued individual receipt.`});
       }
       return {partyId,calendarYear:year,eligible,blockers};
     });
@@ -231,16 +233,16 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
   async function prepareInSession(session,tenant,actor,{partyId,year,currency,profile,priorReceiptId=null,reissueReason=null}){
     // Serialises annual preparation per party, so two requests cannot both pick the same gifts.
     const party=await readParty(session,tenant,partyId,{lock:true});
-    if(party.status==='merged')conflict('This receipt identity was merged. Select the surviving party.');
+    if(party.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
     const summary=await eligibleSummary(session,tenant,partyId,year,currency);
     if(!summary.length)invalid(`No posted payroll gifts were found for ${year}${currency?` in ${currency}`:''}.`);
     if(summary.length>1)invalid(`Gifts were found in several currencies (${currencyList(summary)}). Name the currency; each currency gets its own receipt.`);
     const [chosen]=summary;
     if(chosen.giftCount>MAX_GIFTS)invalid(overCap(chosen.giftCount));
-    if(await activeIssued(session,tenant,partyId,year,chosen.currency))conflict('An annual receipt for this year and currency is already issued. Void it first, then reissue.');
+    if(await activeIssued(session,tenant,partyId,year,chosen.currency))refuse('An annual receipt for this year and currency is already issued. Void it first, then reissue.');
     const conflicts=await giftConflicts(session,tenant,partyId,year,chosen.currency);
-    if(conflicts.annual)conflict('Some of these gifts are already on a prepared or issued annual receipt. Void that receipt first.');
-    if(conflicts.individual)conflict('Some of these gifts have a prepared or issued individual receipt. Void that receipt first.');
+    if(conflicts.annual)refuse('Some of these gifts are already on a prepared or issued annual receipt. Void that receipt first.');
+    if(conflicts.individual)refuse('Some of these gifts have an issued individual receipt. Void that receipt first.');
     const gifts=await eligibleGifts(session,tenant,partyId,year,chosen.currency);
     const snapshot=buildAnnualReceiptSnapshot({profile,party:{partyId:party.party_id,displayName:party.display_name},calendarYear:year,currency:chosen.currency,gifts,preparedAt:now()});
     const hash=receiptSnapshotSha256(snapshot),annualReceiptId=randomUUID();
@@ -278,11 +280,11 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
       const prior=await readReceiptRow(session,tenant,receiptId,{tag:'lock',lock:true});
-      if(prior.status!=='voided')conflict('Void the annual receipt before preparing a replacement.');
+      if(prior.status!=='voided')refuse('Void the annual receipt before preparing a replacement.');
       if(Number(prior.version)!==expected)conflict('Receipt changed. Refresh before reissuing.');
       const {rows:[taken]}=await session.query(
         `/*fr-annual:replacement-issued*/ SELECT annual_receipt_id FROM fundraising_annual_receipts WHERE tenant_id=$1 AND prior_receipt_id=$2 AND status='issued' LIMIT 1`,[tenant,receiptId]);
-      if(taken)conflict('Original already has an issued replacement; use that receipt for later correction.');
+      if(taken)refuse('Original already has an issued replacement; use that receipt for later correction.');
       const profile=await requireCurrentProfile(session,tenant,profileVersion);
       return prepareInSession(session,tenant,actor,{partyId:prior.party_id,year:Number(prior.calendar_year),currency:prior.currency,profile,priorReceiptId:receiptId,reissueReason:reason});
     });
@@ -300,7 +302,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
       await requireActiveMembership(session,tenant,actor,input.auditSession);
       // Lock order: the receipt, then its gifts in gift_id order. Gift corrections lock the gift first and only read the receipt tables, so they cannot deadlock with this.
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'lock',lock:true});
-      if(row.status!=='prepared')conflict(row.status==='issued'?'Receipt was already issued. Repeated issue is not permitted.':'A voided receipt cannot be issued. Prepare a new one.');
+      if(row.status!=='prepared')refuse(row.status==='issued'?'Receipt was already issued. Repeated issue is not permitted.':'A voided receipt cannot be issued. Prepare a new one.');
       if(Number(row.version)!==expected)conflict('Receipt changed. Refresh before issuing.');
       if(row.snapshot_sha256!==input.preparationDigest)conflict('Receipt snapshot changed. Reopen the prepared receipt.');
       const stored=verifiedSnapshot(row),year=Number(row.calendar_year);
@@ -311,28 +313,28 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
          WHERE a.tenant_id=$1 AND a.annual_receipt_id=$2 ORDER BY a.gift_id FOR UPDATE OF g`,[tenant,receiptId]);
       const profile=await requireCurrentProfile(session,tenant,Number(row.profile_version));
       const party=await readParty(session,tenant,row.party_id);
-      if(party.status==='merged')conflict('This receipt identity was merged. Select the surviving party.');
+      if(party.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
       const current=await eligibleGifts(session,tenant,row.party_id,year,row.currency);
       const changed='Gifts changed since preparation. Void this receipt and prepare it again.';
-      if(!sameGifts(current,stored.gifts)||storedRows.length!==current.length||storedRows.some((item,index)=>item.gift_id!==current[index].giftId||dbCents(item.amount_cents,'Gift amount')!==current[index].amountCents))conflict(changed);
+      if(!sameGifts(current,stored.gifts)||storedRows.length!==current.length||storedRows.some((item,index)=>item.gift_id!==current[index].giftId||dbCents(item.amount_cents,'Gift amount')!==current[index].amountCents))refuse(changed);
       const rebuilt=buildAnnualReceiptSnapshot({profile,party:{partyId:party.party_id,displayName:party.display_name},calendarYear:year,currency:row.currency,gifts:current,preparedAt:stored.preparedAt});
-      if(receiptSnapshotSha256(rebuilt)!==row.snapshot_sha256)conflict('Profile or source records changed. Prepare and review a new receipt.');
+      if(receiptSnapshotSha256(rebuilt)!==row.snapshot_sha256)refuse('Profile or source records changed. Prepare and review a new receipt.');
       if(row.prior_receipt_id){
         const prior=await readReceiptRow(session,tenant,row.prior_receipt_id,{tag:'lock-prior',lock:true});
-        if(prior.status!=='voided')conflict('Void the previous issued receipt before issuing its replacement.');
+        if(prior.status!=='voided')refuse('Void the previous issued receipt before issuing its replacement.');
       }
-      if(await activeIssued(session,tenant,row.party_id,year,row.currency))conflict('An annual receipt for this year and currency is already issued. Void it first, then reissue.');
+      if(await activeIssued(session,tenant,row.party_id,year,row.currency))refuse('An annual receipt for this year and currency is already issued. Void it first, then reissue.');
       const {rows:[overlap]}=await session.query(
         `/*fr-annual:overlap-annual*/ SELECT mine.annual_receipt_id FROM fundraising_annual_receipt_gifts mine
          JOIN fundraising_annual_receipt_gifts other ON other.tenant_id=mine.tenant_id AND other.gift_id=mine.gift_id AND other.annual_receipt_id<>mine.annual_receipt_id
          JOIN fundraising_annual_receipts r ON r.tenant_id=other.tenant_id AND r.annual_receipt_id=other.annual_receipt_id AND r.status='issued'
          WHERE mine.tenant_id=$1 AND mine.annual_receipt_id=$2 LIMIT 1`,[tenant,receiptId]);
-      if(overlap)conflict('A gift on this receipt is already covered by another issued annual receipt.');
+      if(overlap)refuse('A gift on this receipt is already covered by another issued annual receipt.');
       const {rows:[individual]}=await session.query(
         `/*fr-annual:overlap-individual*/ SELECT mine.gift_id FROM fundraising_annual_receipt_gifts mine
          JOIN fundraising_receipts i ON i.tenant_id=mine.tenant_id AND i.gift_id=mine.gift_id AND i.status='issued'
          WHERE mine.tenant_id=$1 AND mine.annual_receipt_id=$2 LIMIT 1`,[tenant,receiptId]);
-      if(individual)conflict('A gift on this receipt already has an issued individual receipt. Void that receipt first.');
+      if(individual)refuse('A gift on this receipt already has an issued individual receipt. Void that receipt first.');
       // Numbering: the same counter and statements as individual receipts; created on first use inside this transaction and rolled back with it.
       await session.query(
         `/*fr-annual:counter-ensure*/ INSERT INTO fundraising_receipt_counters(tenant_id,prefix,next_number) VALUES($1,'R-',1) ON CONFLICT (tenant_id) DO NOTHING`,[tenant]);
@@ -349,7 +351,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
            WHERE tenant_id=$1 AND annual_receipt_id=$2 AND version=$3 AND status='prepared'
            RETURNING ${COLUMNS}`,[tenant,receiptId,expected,receiptNumber,issueDate,actor]));
       }catch(error){
-        if(isUniqueViolation(error)||isCheckViolation(error))conflict('Another issued receipt now covers this year or one of these gifts. Refresh and review.');
+        if(isUniqueViolation(error)||isCheckViolation(error))refuse('Another issued receipt now covers this year or one of these gifts. Refresh and review.');
         throw error;
       }
       if(!issued)conflict('Receipt changed. Refresh before issuing.');
@@ -367,7 +369,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'lock',lock:true});
-      if(row.status!=='prepared'&&row.status!=='issued')conflict('Only a prepared or issued annual receipt can be voided.');
+      if(row.status!=='prepared'&&row.status!=='issued')refuse('Only a prepared or issued annual receipt can be voided.');
       if(Number(row.version)!==expected)conflict('Receipt changed. Refresh before voiding.');
       const {rows:[voided]}=await session.query(
         `/*fr-annual:void*/ UPDATE fundraising_annual_receipts SET status='voided',void_reason=$4,voided_by_identity_id=$5,version=version+1

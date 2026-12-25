@@ -166,3 +166,9 @@ test('opening a gift from recognition and returning refreshes that recipient wit
  h.click('Open gift');assert.ok(h.html().includes(giftId));assert.doesNotMatch(h.html(),/Show recognition/);
  await h.click('Back to recognition '+giftId);assert.match(h.html(),/Duplicate record/);assert.equal(h.calls[0].path,h.calls[1].path);
 });
+test('a marked business refusal shows its reason and does not ask for a reload',async()=>{
+ const reason='That recognition already exists.';
+ const h=setup(n=>{if(n===1)return blank;throw Object.assign(new Error(reason),{status:409,code:'CONFLICT_REFUSED'});});
+ await h.open();h.select();await h.submit();
+ assert.match(h.html(),/That recognition already exists\./);assert.doesNotMatch(h.html(),/Recognition or eligibility changed/);
+});

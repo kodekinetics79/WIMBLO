@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES as codes,persistenceFail} from '../persistence/contract.js';
+import {refuse} from './fundraisingRules.js';
 
 // The reference and number are unique within their respective tenant tables.
 // Resolve both independently in one snapshot. Never use a number to select the
@@ -40,7 +41,7 @@ export async function checkGiftReceipts(db,{tenantId,rows}){
  // The route validates the file header, row identities, dates and control totals.
  if(!Array.isArray(rows)||!rows.length||rows.length>100)persistenceFail(codes.INVALID,'Supply 1 to 100 individual receipts.');
  const {rows:facts}=await db.query(comparison,[tenantId,rows.map(row=>row.externalRef),rows.map(row=>row.receiptNumber)]);
- if(facts.length!==rows.length)persistenceFail(codes.CONFLICT,'The receipt comparison is incomplete. Check fundraising settings.');
+ if(facts.length!==rows.length)refuse('The receipt comparison is incomplete. Check fundraising settings.');
  const currency=facts[0].base_currency;
  if(rows.some(row=>row.currency!==currency))persistenceFail(codes.INVALID,'Receipt currency must match the tenant currency.');
  let totalCents=0,matchedCount=0,matchedCents=0;

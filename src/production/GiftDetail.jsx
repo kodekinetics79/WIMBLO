@@ -28,6 +28,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   if(gate)return <section aria-label="Gift">{back}{gate}</section>;
   const {events,receipts,adjustments}=resource.data,money=cents=>formatMoney(cents,gift.currency,locale),campaigns=reference?.campaigns||[],designations=reference?.designations||[];
   const posted=gift.status==='posted',hasReceipt=Boolean(gift.activeReceipt),isFee=gift.giftType==='fee_payment';
+  // Receipted gifts keep these buttons focusable (aria-disabled), so keyboard and screen-reader users meet the reason.
+  const blocked=hasReceipt?{'aria-disabled':true,'aria-describedby':'fr-receipt-block'}:{};
   const close=()=>setDialog(null),done=updated=>{setDialog(null);resource.reload();onChanged?.(updated);};
   const reload=()=>{setDialog(null);resource.reload();};
   const donorName=names(gift.partyId);
@@ -68,14 +70,14 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       <div><dt>Receipt</dt><dd>{gift.activeReceipt?.receiptNumber||(hasReceipt?'Issued':'None')}</dd></div>
     </dl>
     {posted&&(access.canWrite||access.canAdmin)?<div className="fr-actions" role="group" aria-label="Gift actions">
-      {access.canWrite&&posted?<button type="button" disabled={hasReceipt} onClick={()=>setDialog('correct')}>Correct gift</button>:null}
+      {access.canWrite&&posted?<button type="button" {...blocked} onClick={()=>hasReceipt||setDialog('correct')}>Correct gift</button>:null}
       {access.canWrite&&posted&&!gift.acknowledgement&&!isFee?<button type="button" onClick={()=>setDialog('ack')}>Acknowledge gift</button>:null}
       {access.canWrite&&posted&&!hasReceipt&&!isFee?<button type="button" onClick={()=>setDialog('receipt')}>Prepare receipt</button>:null}
-      {access.canWrite&&posted?<button type="button" className="prod-danger" onClick={()=>setDialog('void')}>Void gift</button>:null}
+      {access.canWrite&&posted?<button type="button" className="prod-danger" {...blocked} onClick={()=>hasReceipt||setDialog('void')}>Void gift</button>:null}
       {access.canAdmin&&posted?<button type="button" onClick={()=>setDialog('fiscal')}>Reassign fiscal year</button>:null}
-      {access.canAdmin&&posted?<button type="button" className="prod-danger" onClick={()=>setDialog('refund')}>Refund gift</button>:null}
+      {access.canAdmin&&posted?<button type="button" className="prod-danger" {...blocked} onClick={()=>hasReceipt||setDialog('refund')}>Refund gift</button>:null}
     </div>:null}
-    {access.canWrite&&posted&&hasReceipt?<p className="fr-note">A receipt has been issued for this gift. Void the receipt before correcting it.</p>:null}
+    {(access.canWrite||access.canAdmin)&&posted&&hasReceipt?<p id="fr-receipt-block" className="fr-note">A receipt has been issued for this gift. Void the receipt before correcting, voiding or refunding it.</p>:null}
     {access.canWrite&&access.canRecognize!==false&&!client.synthetic?<GiftRecognition key={gift.giftId+':'+gift.version} client={client} access={access} gift={gift} onReload={reload}/>:null}
     <h3>Allocations</h3>
     <div className="fr-table-wrap"><table className="fr-table"><thead><tr><th scope="col">Designation</th><th scope="col">Amount</th></tr></thead>

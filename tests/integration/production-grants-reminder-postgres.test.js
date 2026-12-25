@@ -62,11 +62,12 @@ test('Grants reminders use the real queue, worker, CRM task API and tenant audit
  const handlersFor=crmRepository=>createProductionJobHandlers({moduleService,grantsRepository,crmRepository});
  const handlers=handlersFor(crm);
  // Stop after one claim. runWorker still waits for the in-flight handler and lease settlement.
- async function step(active=handlers){
+ // `logged` is the whole expected log: empty, or the one entry a deferred pass writes.
+ async function step(active=handlers,logged=[]){
   const controller=new AbortController(),errors=[],before=repository.getMetrics().claims;
   await runWorker({repository,handlers:active,signal:controller.signal,tenantIds:[tenantId],concurrency:1,
    sleepFn:async()=>controller.abort(),log:error=>errors.push(error)});
-  assert.deepEqual(errors,[]);
+  assert.deepEqual(errors,logged);
   assert.equal(repository.getMetrics().claims,before+1);
  }
 
@@ -130,22 +131,30 @@ test('Grants reminders use the real queue, worker, CRM task API and tenant audit
   assert.doesNotMatch(JSON.stringify(task),/Private milestone|Private minutes|Confidential appendix|Synthetic award/);
  });
 
- await t.test('suspended Grants retains the attempt for a later retry',async()=>{
+ await t.test('suspended Grants defers the job without spending its attempt budget',async()=>{
   const id=await add('Resume after reactivation');
   const input={tenantId,code:'grants',actorIdentityId:owner.identityId,reason:'Local suspension check'};
   const paused=await moduleService.suspend({...input,expectedVersion:1});
-  await step();
+  const [{job_id:jobId}]=await jobs(id),deferred=[{level:'info',event:'worker_job_deferred',tenantId,jobId,code:'MODULE_SUSPENDED'}];
+  await step(handlers,deferred);
   const [waiting]=await jobs(id);
   assert.equal(waiting.state,'retry_wait');
   assert.equal(waiting.title,null);
   assert.deepEqual(await rows('SELECT error_code FROM wimblo_platform.durable_job_attempts WHERE tenant_id=$1 AND job_id=$2',waiting.job_id),
    [{error_code:'MODULE_SUSPENDED'}]);
+  // Longer than all five attempts: the job waits, is never dead-lettered and keeps one history row.
+  for(let pass=0;pass<6;pass++){advance+=300_000;await step(handlers,deferred);}
+  const [held]=await jobs(id);
+  assert.deepEqual([held.state,held.attempts],['retry_wait',0]);
+  assert.equal((await rows('SELECT 1 FROM wimblo_platform.dead_letter_jobs WHERE tenant_id=$1 AND job_id=$2',held.job_id)).length,0);
   await moduleService.enable({...input,expectedVersion:paused.version});
-  advance+=2_000;
+  advance+=300_000;
   await step();
   const [resumed]=await jobs(id);
   assert.equal(resumed.state,'completed');
-  assert.equal(resumed.attempts,2);
+  assert.equal(resumed.attempts,1);
+  assert.deepEqual(await rows('SELECT outcome,error_code FROM wimblo_platform.durable_job_attempts WHERE tenant_id=$1 AND job_id=$2',resumed.job_id),
+   [{outcome:'completed',error_code:null}]);
   assert.equal(resumed.owner_identity_id,staff.identityId);
  });
 

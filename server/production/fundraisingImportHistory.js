@@ -1,9 +1,10 @@
 import {z} from 'zod';
+import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES as codes,persistenceFail} from '../persistence/contract.js';
 import {assertUuid,MAX_ALLOCATIONS} from './fundraisingRules.js';
 
 const invalid=()=>persistenceFail(codes.INVALID,'Invalid import history page.');
-const incomplete=()=>persistenceFail(codes.CONFLICT,'The batch could not be reconciled with the gift ledger.');
+const incomplete=()=>refuse('The batch could not be reconciled with the gift ledger.');
 const id=z.string().uuid(),name=z.string().min(1);
 const money=z.number().int().positive();
 const allocation=z.object({designationId:id,name,amountCents:money});
@@ -117,7 +118,7 @@ export async function reconcileGiftImport(db,{tenantId,batchId}){
  const linked=new Set(original.rows.map(item=>item.pledgeId).filter(Boolean));
  const {rows:[facts]}=await db.query(snapshot,[tenantId,original.giftIds,[...linked],meta.currency]);
  if(!facts?.gifts||facts.gifts.length!==meta.count)incomplete();
- if(facts.receipts?.length>10000)persistenceFail(codes.CONFLICT,'This batch exceeds the 10,000 receipt link review limit.');
+ if(facts.receipts?.length>10000)refuse('This batch exceeds the 10,000 receipt link review limit.');
  const gifts=new Map(facts.gifts.map(row=>[row.gift_id,row]));
  const trails=new Map();
  for(const {giftId,kind,receiptId,status,receiptNumber,issueDate} of facts.receipts??[]){

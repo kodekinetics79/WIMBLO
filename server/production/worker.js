@@ -13,6 +13,7 @@ import {certifyProductionPools} from './startupChecks.js';
 import {createFundraisingJobHandlers} from './fundraisingJobs.js';
 import {createGrantsJobHandlers} from './grantsJobs.js';
 
+import {cause,fatal} from './errorCause.js';
 const sleep=(ms,signal)=>signal?.aborted?Promise.resolve():new Promise(resolveSleep=>{const timer=setTimeout(done,ms);signal?.addEventListener('abort',done,{once:true});function done(){clearTimeout(timer);signal?.removeEventListener('abort',done);resolveSleep();}});
 const tenants=async source=>{const value=typeof source==='function'?await source():source;if(!value||typeof value[Symbol.iterator]!=='function')throw new TypeError('Worker tenantIds must be an iterable or a function returning one.');return [...new Set(value)];};
 const DEFAULT_IDLE_POLL_MS=1_000,DEFAULT_BUSY_POLL_MS=50,DEFAULT_TENANT_CACHE_TTL_MS=5_000,TENANT_BACKOFF_MS=30_000;
@@ -22,30 +23,43 @@ export function createTenantIdCache(source,{ttlMs=DEFAULT_TENANT_CACHE_TTL_MS,no
  return async()=>{
   if(cached&&ttlMs>0&&now()<expiresAt)return cached;
   // A failed refresh serves the last good list: one control-plane blip must not stop every tenant's jobs.
-  if(!loading)loading=tenants(source).then(list=>{cached=list;expiresAt=now()+ttlMs;return list;},error=>{if(!cached)throw error;log({level:'error',event:'worker_tenant_list_stale',message:String(error?.message).slice(0,500)});expiresAt=now()+ttlMs;return cached;}).finally(()=>{loading=null;});
+  if(!loading)loading=tenants(source).then(list=>{cached=list;expiresAt=now()+ttlMs;return list;},error=>{if(!cached)throw error;log({level:'error',event:'worker_tenant_list_stale',...cause(error)});expiresAt=now()+ttlMs;return cached;}).finally(()=>{loading=null;});
   return loading;
  };
 }
 const handlerFor=(handlers,kind)=>handlers instanceof Map?handlers.get(kind):handlers?.[kind];
-const failure=error=>({errorCode:String(error?.code||'HANDLER_FAILED').slice(0,120),errorDetail:String(error?.message||'Job handler failed.').slice(0,2_000)});
+const failure=error=>({errorCode:cause(error).code??'HANDLER_FAILED',errorDetail:['Job handler failed.',...Object.entries(cause(error)).map(([key,value])=>`${key}=${value}`)].join(' ')});
+
+// Only a suspended or retiring module defers. A disabled one fails the attempt, so its job still ends in the dead letters.
+// Handlers report both the same way, so each run notes which state refused it.
+const disabledOutcomes=new WeakSet();
+const noteDisabled=(build,moduleService)=>Object.freeze(Object.fromEntries(Object.keys(build(moduleService)).map(kind=>[kind,async job=>{
+ let disabled=false;
+ const result=await build({authorize:async(input,session)=>{const access=await moduleService.authorize(input,session);disabled||=!access.allowed&&access.state==='disabled';return access;}})[kind](job);
+ if(disabled)disabledOutcomes.add(result);
+ return result;
+}])));
 
 export function createProductionJobHandlers({crmRepository,moduleService,fundraisingRepository,grantsRepository}={}){
  if(!crmRepository||typeof crmRepository.processTaskReminder!=='function')throw new TypeError('CRM reminder processing repository is required.');
  if(!moduleService||typeof moduleService.authorize!=='function')throw new TypeError('A module service is required so suspended modules can deny background jobs.');
- // Fundraising handlers are registered only when a fundraising repository exists, so a worker never claims a kind it cannot run.
- const fundraising=fundraisingRepository?createFundraisingJobHandlers({fundraisingRepository,crmRepository,moduleService}):{};
- // The same rule holds for grants: its reminder kind is claimed only when its repository loaded.
- const grants=grantsRepository?createGrantsJobHandlers({grantsRepository,crmRepository,moduleService}):{};
- return Object.freeze({
-  'platform.noop':async()=>{},
-  'crm.task_reminder':async job=>{
-   const access=await moduleService.authorize({tenantId:job.tenantId,code:'core',action:'job'});
-   if(!access.allowed)return {outcome:'suppressed',reason:'module_suspended',taskId:job.payload?.taskId};
-   return crmRepository.processTaskReminder({tenantId:job.tenantId,taskId:job.payload?.taskId,expectedTaskVersion:job.payload?.expectedTaskVersion,jobId:job.jobId});
-  },
-  ...fundraising,
-  ...grants
- });
+ const build=modules=>{
+  // Fundraising handlers are registered only when a fundraising repository exists, so a worker never claims a kind it cannot run.
+  const fundraising=fundraisingRepository?createFundraisingJobHandlers({fundraisingRepository,crmRepository,moduleService:modules}):{};
+  // The same rule holds for grants: its reminder kind is claimed only when its repository loaded.
+  const grants=grantsRepository?createGrantsJobHandlers({grantsRepository,crmRepository,moduleService:modules}):{};
+  return {
+   'platform.noop':async()=>{},
+   'crm.task_reminder':async job=>{
+    const access=await modules.authorize({tenantId:job.tenantId,code:'core',action:'job'});
+    if(!access.allowed)return {outcome:'suppressed',reason:'module_suspended',taskId:job.payload?.taskId};
+    return crmRepository.processTaskReminder({tenantId:job.tenantId,taskId:job.payload?.taskId,expectedTaskVersion:job.payload?.expectedTaskVersion,jobId:job.jobId});
+   },
+   ...fundraising,
+   ...grants
+  };
+ };
+ return noteDisabled(build,moduleService);
 }
 
 // The fundraising repository module is loaded on demand. Only its own absence is tolerated (logged, handler not registered);
@@ -85,6 +99,18 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
  const nextSchedulePoll=new Map();
  const active=new Set(),activeTenants=new Set(),listTenants=createTenantIdCache(tenantIds,{ttlMs:tenantCacheTtlMs,now,log}),backoffUntil=new Map();let tenantCursor=0,claimedLastPass=false;
 
+ // A deferral that cannot be written must not reach retry(), which could dead-letter the job's last attempt. Releasing
+ // gives the attempt back. If the database refuses that too, the lease expires on its own.
+ const defer=async(job,input)=>{
+  try{await repository.defer(input);}
+  catch(error){
+   log({level:'error',event:'worker_job_defer_failed',tenantId:job.tenantId,jobId:job.jobId,...cause(error)});
+   backoffUntil.set(job.tenantId,now()+tenantBackoffMs);
+   await repository.release?.(input);
+   return;
+  }
+  log({level:'info',event:'worker_job_deferred',tenantId:job.tenantId,jobId:job.jobId,code:'MODULE_SUSPENDED'});
+ };
  const processJob=async job=>{
   let owned=job,stopped=false,leaseLost=false,heartbeatChain=Promise.resolve();const leaseSignal=new AbortController();
   const beat=()=>{heartbeatChain=heartbeatChain.then(async()=>{if(stopped||typeof repository.heartbeat!=='function')return;owned=await repository.heartbeat({...owned,workerId:owned.leaseOwner||workerId});}).catch(()=>{leaseLost=true;leaseSignal.abort();});};
@@ -93,10 +119,16 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   try{
    const handler=handlerFor(handlers,job.kind);if(typeof handler!=='function'){const error=new Error(`No handler is registered for job kind ${job.kind}.`);error.code='HANDLER_NOT_REGISTERED';throw error;}
    const result=await handler({...job,signal:leaseSignal.signal});
-   // A suspended module means the work was NOT done. Completing the job would lose it for good; failing it keeps the attempt, error code and (after the last attempt) a dead-letter row.
-   if(result?.outcome==='suppressed'&&result.reason==='module_suspended'){const error=new Error('Capability is suspended; the job was not performed.');error.code='MODULE_SUSPENDED';throw error;}
+   // A suspended module means the work was NOT done. Completing the job would lose it for good, and failing it would burn every attempt during a routine suspension, so it is deferred.
+   const disabled=disabledOutcomes.has(result),suspended=!disabled&&result?.outcome==='suppressed'&&result.reason==='module_suspended';
+   if(disabled){const error=new Error('Capability is disabled; the job was not performed.');error.code='MODULE_DISABLED';throw error;}
+   // A repository that cannot defer keeps the job through the ordinary retry path.
+   if(suspended&&typeof repository.defer!=='function'){const error=new Error('Capability is suspended; the job was not performed.');error.code='MODULE_SUSPENDED';throw error;}
    await stopHeartbeat();if(leaseLost)return;
-   await repository.complete({...owned,workerId:owned.leaseOwner||workerId});
+   const input={...owned,workerId:owned.leaseOwner||workerId};
+   // Returned without await on purpose: a failure here goes to launch()'s log, never to the retry below.
+   if(suspended)return defer(job,input);
+   await repository.complete(input);
   }catch(error){
    await stopHeartbeat();if(leaseLost)return;
    await repository.retry({...owned,workerId:owned.leaseOwner||workerId,...failure(error)});
@@ -107,14 +139,14 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   const work=execution.finally(()=>{active.delete(work);activeTenants.delete(tenantId);});
   active.add(work);
  };
- const launch=job=>track(job.tenantId,processJob(job).catch(error=>log({level:'error',event:'worker_job_settle_failed',tenantId:job.tenantId,jobId:job.jobId,code:String(error?.code||'').slice(0,64),message:String(error?.message).slice(0,500)})));
+ const launch=job=>track(job.tenantId,processJob(job).catch(error=>log({level:'error',event:'worker_job_settle_failed',tenantId:job.tenantId,jobId:job.jobId,...cause(error)})));
  const pollSchedule=async tenantId=>{
   try{await reportScheduleService?.runDue({tenantId,limit:1});}
-  catch{log({level:'error',event:'worker_schedule_failed',tenantId});}
+  catch(error){log({level:'error',event:'worker_schedule_failed',tenantId,...cause(error)});}
   // An injected receiver uses this same bounded slot. Never infer a provider from the environment.
   if(noticeService&&!signal.aborted){
    try{await noticeService.dispatchDue(tenantId);}
-   catch{log({level:'error',event:'worker_notice_failed',tenantId});}
+   catch(error){log({level:'error',event:'worker_notice_failed',tenantId,...cause(error)});}
   }
   nextSchedulePoll.set(tenantId,{after:now()+5000,claimFirst:true});
  };
@@ -138,7 +170,7 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
     if(previousPoll)previousPoll.claimFirst=false;
     let job;
     try{[job]=await repository.claim({tenantId,workerId,limit:1,kinds:registeredKinds});}
-    catch(error){log({level:'error',event:'worker_claim_failed',tenantId,code:String(error?.code||'').slice(0,64),message:String(error?.message).slice(0,500)});backoffUntil.set(tenantId,now()+tenantBackoffMs);continue;}
+    catch(error){log({level:'error',event:'worker_claim_failed',tenantId,...cause(error)});backoffUntil.set(tenantId,now()+tenantBackoffMs);continue;}
     if(job){
      claimed=true;
      if(signal.aborted){
@@ -183,8 +215,8 @@ export async function main(env=process.env){
  const moduleService=createModuleService({tenantPool,auditService});
  const reportScheduleService=createCrmReportScheduleService({tenantPool,moduleService});
  const runtime=await startWorkerRuntime({config,repository,reportScheduleService,handlers:createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService}),tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyProductionPools({tenantPool,controlPool})});
- const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(`Wimblo worker shutdown failed: ${error.message}\n`);process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
+ const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(fatal('Wimblo worker shutdown failed',error));process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
  return runtime;
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().then(runtime=>runtime.running).catch(error=>{process.stderr.write(`Wimblo worker startup failed: ${error.message}\n`);process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().then(runtime=>runtime.running).catch(error=>{process.stderr.write(fatal('Wimblo worker startup failed',error));process.exitCode=1;});

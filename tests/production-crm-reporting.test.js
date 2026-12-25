@@ -171,3 +171,13 @@ for(const [dataset,raw,exact,column,decimal] of [
  assert.ok(sql.includes(column+'>=$2')&&sql.includes('ORDER BY '+column+' DESC'));
  assert.deepEqual(values,[tenantId,105,1001]);
 });
+
+test('integer report filters are bounded to the column range',()=>{
+ const filtered=(dataset,field,value)=>()=>validateReportDefinition({dataset,columns:[field],filters:[{field,operator:'eq',value}]});
+ for(const [dataset,field] of [['leads','probability'],['opportunities','probability'],['pledges','installments']]){
+  for(const value of [2147483648,-2147483649])assert.throws(filtered(dataset,field,value),{status:400},`${dataset}.${field} ${value}`);
+  for(const value of [2147483647,-2147483648])assert.doesNotThrow(filtered(dataset,field,value));
+ }
+ // bigint money columns still accept any exact integer.
+ assert.doesNotThrow(filtered('leads','expectedValueCents',Number.MAX_SAFE_INTEGER));
+});

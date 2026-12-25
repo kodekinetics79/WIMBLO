@@ -119,7 +119,7 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
 
 const sameTerms=(row,prior)=>row&&prior&&row.enrollmentId===prior.enrollmentId&&row.assignmentVersion===prior.assignmentVersion&&
  row.version===prior.version&&row.requestVersion===prior.requestVersion&&row.requested===prior.requested&&row.renewable===prior.renewable;
-export function MemberSession({client,session,memberships,onSwitchTenant,onSignOut,onCheckIn}){
+export function MemberSession({client,session,memberships,onSwitchTenant,onSignOut,onSecurity,onCheckIn}){
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),timer=useRef(null),held=useRef(null),focus=useRef(null),alert=useRef(null);
@@ -232,6 +232,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
      {memberships.map(m=><option key={m.membershipId} value={m.membershipId}>{m.tenantName||m.tenantId}</option>)}
     </select></label>:null}
     <button type="button" disabled={locked} className="prod-secondary" onClick={()=>leave(onCheckIn)}>Check-in desk</button>
+    {onSecurity?<button type="button" className="prod-secondary" onClick={()=>leave(onSecurity)}>Account security</button>:null}
     <button type="button" className="prod-secondary" onClick={()=>leave(onSignOut)}>Sign out</button>
    </div>
   </header>
@@ -277,10 +278,10 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  </main>;
 }
 
-export function MemberSelfWorkspace({client,session,memberships=[],onSwitchTenant,onSignOut,onCheckIn}){
+export function MemberSelfWorkspace({client,session,memberships=[],onSwitchTenant,onSignOut,onSecurity,onCheckIn}){
  const membership=session?.membership;
  if(client.synthetic||membership?.role!=='helper'||membership.status!=='active'){
   return <main><h1>Membership access unavailable</h1><p role="alert">Sign in with an active helper account.</p></main>;
  }
- return <MemberSession key={membership.membershipId} {...{client,session,memberships,onSwitchTenant,onSignOut,onCheckIn}}/>;
+ return <MemberSession key={membership.membershipId} {...{client,session,memberships,onSwitchTenant,onSignOut,onSecurity,onCheckIn}}/>;
 }

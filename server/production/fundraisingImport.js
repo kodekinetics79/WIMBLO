@@ -1,11 +1,12 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
+import {refuse} from './fundraisingRules.js';
 import {z} from 'zod';
 import {PERSISTENCE_CODES,canonicalJson,persistenceFail,sha256} from '../persistence/contract.js';
 import {checkGiftReceipts} from './fundraisingReceiptCheck.js';
 import {assertCents,assertIsoDate,assertUuid,normalizeGiftInput} from './fundraisingRules.js';
 import {readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import {listGiftImports,reconcileGiftImport} from './fundraisingImportHistory.js';
-import {inspectGiftImport,postGiftImport} from './fundraisingImportLedger.js';
+import {findLikelyDuplicates,inspectGiftImport,postGiftImport} from './fundraisingImportLedger.js';
 
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const conflict=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
@@ -107,7 +108,7 @@ async function guard(db,auth,moduleService,auditService){
  }
  await auditService.assertActor(db,tenantId,identityId,auth);
  const {rows:[actor]}=await db.query('SELECT public.wimblo_crm_customization_role($2::uuid) AS role FROM fundraising_settings WHERE tenant_id=$1 FOR SHARE',[tenantId,identityId]);
- if(!actor)conflict('Configure Fundraising before importing gifts.');
+ if(!actor)refuse('Configure Fundraising before importing gifts.');
  if(actor.role!==membership.role)denied();
  for(const code of ['fundraising','core']){
   if(!(await moduleService.authorize({tenantId,code,action:'write'},db))?.allowed)denied();
@@ -161,13 +162,13 @@ export function installGiftImportRoutes(app,{tenantPool,moduleService,auditServi
      'SELECT actor_identity_id,review_token,summary FROM fundraising_gift_imports WHERE tenant_id=$1 AND source_sha256=$2',[tenantId,sourceHash]);
     if(prior){
      if(prior.actor_identity_id!==identityId||posting&&!equalToken(provided,prior.review_token))
-      conflict('This source has already been posted. Check the original batch.');
+      refuse('This source has already been posted. Check the original batch.');
      return {...prior.summary,replayed:true};
     }
     const references=await inspectGiftImport(db,{tenantId,gifts});
     const review={committed:false,count:gifts.length,totalCents:input.expectedCents,currency:gifts[0].currency,receiptCount:0,...references};
     const reviewToken=createHmac('sha256',reviewSecret).update(canonicalJson({tenantId,identityId,sourceHash,review,version:1})).digest('hex');
-    if(!posting)return {...review,reviewToken};
+    if(!posting)return {...review,duplicates:await findLikelyDuplicates(db,{tenantId,gifts}),reviewToken};
     if(!equalToken(provided,reviewToken))conflict('Gift details changed. Review the file again before posting.');
     const batchId=randomUUID();
     const giftIds=await postGiftImport(db,{tenantId,identityId,gifts,batchId,auth,auditService,stamp});

@@ -43,7 +43,7 @@ const giftSchema=z.object({
   campaignId:uuid.nullable().optional(),pledgeId:uuid.nullable().optional(),externalRef:note(200),notes:note(8000),allocations
 }).strict();
 const correctionSchema=z.object({
-  expectedVersion:version,reason:reason.optional(),partyId:uuid.optional(),giftDate:date.optional(),amountCents:cents.optional(),giftType:z.enum(GIFT_TYPES).optional(),
+  expectedVersion:version,reason,partyId:uuid.optional(),giftDate:date.optional(),amountCents:cents.optional(),giftType:z.enum(GIFT_TYPES).optional(),
   paymentMethod:z.enum(PAYMENT_METHODS).optional(),giftKind:z.enum(GIFT_KINDS).optional(),campaignId:uuid.nullable().optional(),pledgeId:uuid.nullable().optional(),
   externalRef:note(200),notes:note(8000),allocations:allocations.optional()
 }).strict();
@@ -63,7 +63,7 @@ const historicalPledgeSchema=z.object({
 }).strict();
 const pledgeUpdateSchema=z.object({
   expectedVersion:version,name:z.string().trim().min(1).max(250).optional(),amountCents:cents.optional(),startDate:date.optional(),installments:z.number().int().min(1).max(120).optional(),
-  frequency:z.enum(PLEDGE_FREQUENCIES).optional(),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),status:z.enum(PLEDGE_STATUSES).optional(),notes:note(4000)
+  frequency:z.enum(PLEDGE_FREQUENCIES).optional(),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),status:z.enum(PLEDGE_STATUSES).optional(),notes:note(4000),reason:reason.optional()
 }).strict();
 
 const number=z.string().regex(/^\d{1,9}$/).transform(Number);
