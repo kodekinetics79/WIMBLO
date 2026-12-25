@@ -1062,3 +1062,24 @@ test('a draft receipt prepared under no policy or an earlier one is labelled sup
   assert.match(drawn(1,{selectedId:null}),/Superseded/);assert.doesNotMatch(drawn(2,{selectedId:null}),/Superseded/);
   assert.doesNotMatch(drawn(1,{status:'issued'}),/Superseded/);
 });
+
+test('approval warnings about text a PDF cannot draw are shown in words as a status',async()=>{
+  const warning='Receipt footer cannot be drawn in a PDF.';
+  const statusTexts=tree=>findAll(tree,node=>node.props?.role==='status').map(textOf).join(' ');
+  const profileClient=stubClient({'POST /fundraising/receipt-profile':{profile:{...profile,profileVersion:2,warnings:[warning]}}});
+  const settingsHarness=hookHarness('src/production/FundraisingSettings.jsx'),props={client:profileClient,settings,canWrite:true,seed:{profile}};
+  let tree=settingsHarness.render(props);
+  find(tree,node=>node.props?.name==='approved').props.onChange({target:{name:'approved',type:'checkbox',checked:true}});tree=settingsHarness.render(props);
+  await find(tree,node=>node.type==='form'&&node.props['aria-labelledby']==='fr-profile-title').props.onSubmit({preventDefault(){}});await flush();
+  assert.ok(statusTexts(settingsHarness.render(props)).includes(warning),'profile warning');
+
+  const stored={policyVersion:1,jurisdictionCode:'US',receiptWording:'Words.',statementWording:'Words.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'REF'};
+  const policyWarning='Statement wording cannot be drawn in a PDF.';
+  const policyClient=stubClient({'POST /fundraising/receipt-policy':{policy:{...stored,policyVersion:2,warnings:[policyWarning]}},'GET /fundraising/receipt-policy':{policy:stored,history:[stored]}});
+  const policyHarness=hookHarness('src/production/ReceiptPolicySettings.jsx'),policyProps={client:policyClient,canApprove:true,seed:{policy:stored,history:[stored]}};
+  tree=policyHarness.render(policyProps);
+  find(tree,node=>node.props?.name==='approved').props.onChange({target:{name:'approved',type:'checkbox',checked:true}});tree=policyHarness.render(policyProps);
+  change(tree,'effectiveFrom','2026-02-01');change(tree,'approvalReference','REF-2');tree=policyHarness.render(policyProps);
+  await find(tree,node=>node.type==='form').props.onSubmit({preventDefault(){}});await flush();
+  assert.ok(statusTexts(policyHarness.render(policyProps)).includes(policyWarning),'policy warning');
+});

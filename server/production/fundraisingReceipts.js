@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {STALE_POLICY_MESSAGE,POLICY_COLUMNS,mapPolicy,normalizePolicyInput,policyInForce,requirePolicyInForce,receiptPolicyFacts,takeTenantGate} from './fundraisingReceiptPolicy.js';
+import {STALE_POLICY_MESSAGE,POLICY_COLUMNS,mapPolicy,normalizePolicyInput,policyInForce,requirePolicyInForce,receiptPolicyFacts,takeTenantGate,policyPdfWarnings} from './fundraisingReceiptPolicy.js';
+import {PDF_SIZES,pdfWarnings} from './fundraisingPdf.js';
 import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
@@ -298,7 +299,9 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
         throw error;
       }
       await appendEvent(session,{tenant,targetType:'settings',targetId:tenant,action:'receipt_profile.approved',actor,details:{profileVersion:version}});
-      return mapProfile(row);
+      // Every profile field the PDF draws, as it draws it.
+      return {...mapProfile(row),warnings:pdfWarnings([['Organization name',organizationName,PDF_SIZES.heading],['Address',address],['Tax identifier',`Tax identifier: ${taxIdentifier}`],
+        ['Signature label',signatureLabel],['Receipt footer',customFooter]])};
     });
   }
 
@@ -324,7 +327,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
          VALUES($1,$2,$3,$4,$5,$6,$7,$8::date,$9,$10,$11::timestamptz) RETURNING ${POLICY_COLUMNS}`,
         [tenant,version,policy.jurisdictionCode,policy.receiptWording,policy.statementWording,policy.statementTitle,policy.includeReceiptedGifts,policy.effectiveFrom,policy.approvalReference,actor,now()]);
       await appendEvent(session,{tenant,targetType:'receipt_policy',targetId:tenant,action:'receipt_policy.approved',actor,details:{policyVersion:version}});
-      return mapPolicy(row);
+      return {...mapPolicy(row),warnings:policyPdfWarnings(policy)};
     });
   }
 

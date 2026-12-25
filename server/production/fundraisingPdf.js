@@ -56,10 +56,8 @@ function measure(doc,raw,size,boxWidth){
     draw:(x,at)=>doc.font(face).fontSize(size).text(text,x,at,{lineBreak:false,...features})}));
 }
 
-// Whether every line of a wording can be drawn at its printed size. Asked before wording is approved, so that one
-// character can never stop every later file.
-export function canDrawInPdf(wording,{title=false}={}){
-  const size=title?TITLE:SIZE;
+// Whether every line of a text can be drawn at its printed size.
+function canDrawInPdf(wording,size){
   const doc=new PDFDocument({size:'LETTER',margin:MARGIN,font:LATIN});
   try{
     for(const line of String(wording).split(/\r\n|\r|\n/))measure(doc,line,size,doc.page.width-2*MARGIN);
@@ -69,6 +67,12 @@ export function canDrawInPdf(wording,{title=false}={}){
     throw error;
   }
 }
+
+// Warnings for approved text a PDF cannot draw, one per field, as [label, printed text, printed size]. Approval is not
+// refused: the text still prints from the browser; only the PDF download refuses it.
+export const PDF_SIZES=Object.freeze({body:SIZE,title:TITLE,heading:HEAD});
+export const pdfWarnings=fields=>fields.filter(([,value,size=SIZE])=>value&&!canDrawInPdf(value,size))
+  .map(([label])=>`${label} cannot be drawn in a PDF. It still prints, but PDF download is not available for documents that show it.`);
 
 function writer(doc){
   const width=doc.page.width-2*MARGIN,bottom=()=>doc.page.height-MARGIN;

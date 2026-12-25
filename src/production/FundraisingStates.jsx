@@ -69,3 +69,6 @@ export function useFocusOnArrival(currentKey){
   useEffect(()=>{if(pending.current===currentKey&&currentKey&&ref.current){pending.current=null;ref.current.focus();}},[currentKey]);
   return [ref,key=>{pending.current=key;}];
 }
+
+// Warnings returned by an approval. The region is always there, so a warning that arrives is announced.
+export const approvalWarnings=warnings=><div role="status">{(warnings||[]).map(text=><p key={text} className="prod-notice">{text}</p>)}</div>;

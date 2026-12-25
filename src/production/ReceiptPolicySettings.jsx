@@ -1,6 +1,6 @@
 import React,{useMemo,useRef,useState} from 'react';
 import {specField} from './FundraisingFields.jsx';
-import {errorState,inlineError,loadingState,useFocusFirstError,useResource} from './FundraisingStates.jsx';
+import {approvalWarnings,errorState,inlineError,loadingState,useFocusFirstError,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
 import {validateFields} from './fundraisingForms.js';
 
@@ -21,7 +21,7 @@ const carried=['jurisdictionCode','receiptWording','statementTitle','statementWo
 export default function ReceiptPolicySettings({client,canApprove=false,seed=null}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const resource=useResource(signal=>api.getReceiptPolicy({signal}),[client],seed??undefined);
-  const [edits,setEdits]=useState({}),[errors,setErrors]=useState({}),[failure,setFailure]=useState(null),[saved,setSaved]=useState(''),[busy,setBusy]=useState(false),[tick,setTick]=useState(0);
+  const [edits,setEdits]=useState({}),[errors,setErrors]=useState({}),[failure,setFailure]=useState(null),[saved,setSaved]=useState(''),[busy,setBusy]=useState(false),[tick,setTick]=useState(0),[warnings,setWarnings]=useState([]);
   const formRef=useRef(null),busyRef=useRef(false);
   useFocusFirstError(formRef,tick);
   const heading=<h2 id="fr-policy-title">Receipt policy</h2>;
@@ -34,12 +34,12 @@ export default function ReceiptPolicySettings({client,canApprove=false,seed=null
     event?.preventDefault?.();
     if(busyRef.current||!canApprove)return;
     const result=validateFields(FIELDS,values);
-    setErrors(result.errors);setFailure(null);setSaved('');
+    setErrors(result.errors);setFailure(null);setSaved('');setWarnings([]);
     if(!result.ok){setTick(count=>count+1);return;}
     busyRef.current=true;setBusy(true);
     try{
       const next=await api.approveReceiptPolicy({...result.values,jurisdictionCode:result.values.jurisdictionCode.toUpperCase(),approved:true,expectedVersion:latest?.policyVersion??0});
-      setEdits({});setSaved(`Receipt policy version ${next.policyVersion} approved. It applies from ${next.effectiveFrom}.`);
+      setEdits({});setWarnings(next.warnings||[]);setSaved(`Receipt policy version ${next.policyVersion} approved. It applies from ${next.effectiveFrom}.`);
       await resource.reload();
     }catch(error){setFailure(describeFundraisingError(error));setTick(count=>count+1);}
     finally{busyRef.current=false;setBusy(false);}
@@ -59,5 +59,6 @@ export default function ReceiptPolicySettings({client,canApprove=false,seed=null
       <div className="fr-actions"><button type="submit" disabled={busy}>{busy?'Saving…':'Approve receipt policy'}</button></div>
     </form>:<p className="fr-help">Only an owner can approve a receipt policy.</p>}
     {saved?<p role="status">{saved}</p>:null}
+    {approvalWarnings(warnings)}
   </>;
 }

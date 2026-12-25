@@ -30,6 +30,11 @@ function fakeDb(overrides={}){
       case 'membership:active':return rows([{active:true}]);
       case 'gate:tenant':return rows([{}]);
       case 'policy:in-force':return rows(state.policies.slice(-1));
+      case 'policy:latest':return rows([{version:state.policies.at(-1)?.policy_version??0}]);
+      case 'policy:insert':{
+        const row={policy_version:v[1],jurisdiction_code:v[2],receipt_wording:v[3],statement_wording:v[4],statement_title:v[5],include_receipted_gifts:v[6],effective_from:v[7],approval_reference:v[8],approved_by_identity_id:v[9],approved_at:v[10]};
+        state.policies.push(row);return rows([row]);
+      }
       case 'profile:latest':{const p=[...state.profiles].sort((a,b)=>b.profile_version-a.profile_version)[0];return rows(p?[p]:[]);}
       case 'profile:insert':{
         if(state.profiles.some(p=>p.profile_version===v[1]))throw Object.assign(new Error('duplicate key'),{code:'23505'});
@@ -544,4 +549,27 @@ test('a gift covered by a prepared or issued annual receipt cannot be receipted 
   assert.deepEqual(check.values,[T,GIFT]);
   assert.match(check.sql,/status IN \('prepared','issued'\)/);
   assert.doesNotMatch(check.sql,/\bJOIN\b/);
+});
+
+test('profile approval succeeds but warns, field by field, about printed text a PDF cannot draw',async()=>{
+  const {db,service}=setup();
+  db.state.profiles=[];
+  const body={organizationName:'Hope',address:'1 Main',taxIdentifier:'12',signatureLabel:'Treasurer',customFooter:'',approved:true};
+  const plain=await service.approveReceiptProfile({...base('owner'),...body,expectedProfileVersion:0});
+  assert.deepEqual(plain.warnings,[]);
+  const footer=await service.approveReceiptProfile({...base('owner'),...body,customFooter:'Thank you 😀',expectedProfileVersion:1});
+  assert.equal(footer.profileVersion,2);assert.equal(footer.customFooter,'Thank you 😀');
+  assert.equal(footer.warnings.length,1);assert.match(footer.warnings[0],/^Receipt footer .*PDF download is not available/);
+  const every=await service.approveReceiptProfile({...base('owner'),...body,organizationName:'תקווה',address:'1 Main\n東京',taxIdentifier:'رقم',signatureLabel:'גזבר',customFooter:'תודה',expectedProfileVersion:2});
+  assert.deepEqual(every.warnings.map(warning=>warning.split(' cannot ')[0]),['Organization name','Address','Tax identifier','Signature label','Receipt footer']);
+});
+
+test('policy approval succeeds but warns about wording a PDF cannot draw',async()=>{
+  const {db,service}=setup();
+  db.state.policies=[];
+  const body={jurisdictionCode:'IL',receiptWording:'Thank you.',statementWording:'Thank you.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'SYN',approved:true};
+  assert.deepEqual((await service.approveReceiptPolicy({...base('owner'),...body,expectedVersion:0})).warnings,[]);
+  const saved=await service.approveReceiptPolicy({...base('owner'),...body,statementWording:'תודה',statementTitle:'感謝',expectedVersion:1});
+  assert.equal(saved.policyVersion,2);assert.equal(saved.statementWording,'תודה');
+  assert.deepEqual(saved.warnings.map(warning=>warning.split(' cannot ')[0]),['Statement wording','Statement title']);
 });

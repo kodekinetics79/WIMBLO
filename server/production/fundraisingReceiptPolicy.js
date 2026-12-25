@@ -1,6 +1,6 @@
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {refuse} from './fundraisingRules.js';
-import {canDrawInPdf} from './fundraisingPdf.js';
+import {PDF_SIZES,pdfWarnings} from './fundraisingPdf.js';
 
 // The owner-approved receipt policy (migration 78). Receipts, annual receipts and giving statements all bind the version
 // in force; "in force" is decided by the database date, the same clock the issue trigger uses.
@@ -13,14 +13,6 @@ const field=(value,label,max)=>{
   return value.trim();
 };
 
-// Wording is printed on every later PDF, so what the PDF cannot draw is refused here, while it can still be changed.
-const printed=(value,label,max,options)=>{
-  const text=field(value,label,max);
-  if(!canDrawInPdf(text,options))invalid(`${label} cannot be printed in a PDF. Remove emoji and invisible characters. Hebrew, Chinese and other scripts outside Latin, Greek, Cyrillic and Arabic are not supported, `
-    +`and an Arabic-script line must fit on one line without numbers or Latin letters.`);
-  return text;
-};
-
 export function normalizePolicyInput(input){
   if(input.approved!==true)invalid('The receipt policy must be explicitly approved.');
   if(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<0)invalid('Expected policy version must be zero or a positive integer.');
@@ -29,11 +21,13 @@ export function normalizePolicyInput(input){
   const day=input.effectiveFrom;
   if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||Number.isNaN(Date.parse(`${day}T00:00:00Z`))||new Date(`${day}T00:00:00Z`).toISOString().slice(0,10)!==day)invalid('Effective date must be an actual calendar date.');
   return {
-    expectedVersion:input.expectedVersion,jurisdictionCode:input.jurisdictionCode,receiptWording:printed(input.receiptWording,'Receipt wording',4000),
-    statementWording:printed(input.statementWording,'Statement wording',4000),statementTitle:printed(input.statementTitle,'Statement title',120,{title:true}),
+    expectedVersion:input.expectedVersion,jurisdictionCode:input.jurisdictionCode,receiptWording:field(input.receiptWording,'Receipt wording',4000),
+    statementWording:field(input.statementWording,'Statement wording',4000),statementTitle:field(input.statementTitle,'Statement title',120),
     includeReceiptedGifts:input.includeReceiptedGifts,effectiveFrom:day,approvalReference:field(input.approvalReference,'Approval reference',200)
   };
 }
+
+export const policyPdfWarnings=policy=>pdfWarnings([['Receipt wording',policy.receiptWording],['Statement wording',policy.statementWording],['Statement title',policy.statementTitle,PDF_SIZES.title]]);
 
 export const POLICY_COLUMNS=`policy_version,jurisdiction_code,receipt_wording,statement_wording,statement_title,include_receipted_gifts,effective_from::text AS effective_from,
   approval_reference,approved_by_identity_id,approved_at`;
