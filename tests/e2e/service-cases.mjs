@@ -60,7 +60,10 @@ async function prepare(page,mobile){
  const loading=responseFor(page,cases,'GET');
  await enter(region(page,'Service'),'Cases');
  assert.deepEqual((await read(loading)).cases,[]);
- await enter(page,'New case');
+ const service=region(page,'Service');
+ const newCase=button(service,'New case');
+ await newCase.waitFor({state:'visible'});
+ await newCase.click();
  const form=dialog(page,'New case');
  await form.waitFor();
  const title=form.getByLabel(/^Subject/);
