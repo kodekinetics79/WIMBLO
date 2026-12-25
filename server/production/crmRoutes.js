@@ -1,3 +1,4 @@
+import {normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
 import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 
@@ -179,7 +180,15 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
    app.post('/api/crm/exports',...exporter,async(req,res)=>{const result=await crmReportingService.exportReport({...parse(reportRequestSchema,req.body),...context(req)});res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition',`attachment; filename="${result.filename.replace(/[^A-Za-z0-9._-]/g,'_')}"`);res.setHeader('X-Content-Type-Options','nosniff');res.send(result.csv);});
   }
   if(crmImportService){
-   const importSource=req=>{const sourceSystem=req.get('X-Source-System');if(!sourceSystem||typeof req.body!=='string')persistenceFail(PERSISTENCE_CODES.INVALID,'Import source or CSV body is invalid.');return {sourceSystem,csv:req.body};};
+   const importSource=req=>{
+    const sourceSystem=req.get('X-Source-System');if(!sourceSystem||typeof req.body!=='string')persistenceFail(PERSISTENCE_CODES.INVALID,'Import source or CSV body is invalid.');
+    if(Object.keys(req.query).some(key=>key!=='mapping'))persistenceFail(PERSISTENCE_CODES.INVALID,'Import query is invalid.');
+    if(req.query.mapping===undefined)return {sourceSystem,csv:req.body};
+    let mapping;
+    try{if(typeof req.query.mapping!=='string'||Buffer.byteLength(req.query.mapping,'utf8')>4096)throw new Error();mapping=normalizePeopleMapping(JSON.parse(req.query.mapping));}
+    catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import column mapping is invalid.');}
+    return {sourceSystem,csv:req.body,mapping};
+   };
    const importIdentity=req=>{const idempotencyKey=req.get('Idempotency-Key');if(!idempotencyKey)persistenceFail(PERSISTENCE_CODES.INVALID,'Import identity is invalid.');return {idempotencyKey,...importSource(req)};};
    app.post('/api/crm/imports/preview',...importer,async(req,res)=>res.status(201).json({batch:await crmImportService.previewPeople({...importIdentity(req),...context(req)})}));
    app.post('/api/crm/imports/mappings/review',...importer,async(req,res)=>res.json(await crmImportService.reviewPeopleMappingConflicts({...importSource(req),...context(req)})));

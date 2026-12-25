@@ -1,74 +1,38 @@
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
-import {createSensitiveAuditService} from './sensitiveAuditService.js';
+import {DEFAULT_PEOPLE_MAPPING,readPeopleCsv,normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
+export {IMPORT_LIMITS} from '../../shared/peopleCsvMapping.js';
 
 // shortcut: commit runs ~5 statements per row one by one in a single transaction, so rows are capped at 1000 (~5000 round trips). Batch the inserts with unnest before raising this.
-export const IMPORT_LIMITS=Object.freeze({maxBytes:1024*1024,maxRows:1000,maxColumns:64,maxCellBytes:4096});
 const REQUIRED=['external_key','display_name','first_name','last_name'];
 const IMPORT_ROLES=new Set(['owner','admin']);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const digest=value=>createHash('sha256').update(value).digest('hex');
-const MAPPING=Object.freeze({externalKey:'external_key',displayName:'display_name',firstName:'first_name',lastName:'last_name'});
-const mappingDigest=digest(JSON.stringify(MAPPING));
+const defaultMappingJson=JSON.stringify(DEFAULT_PEOPLE_MAPPING);
 const FIELD_LIMITS=Object.freeze({external_key:300,display_name:200,first_name:120,last_name:160});
 const compareKeys=(left,right)=>left<right?-1:left>right?1:0;
 
-function parseCells(source){
- const rows=[];let row=[],cell='',quoted=false,afterQuote=false;
- for(let index=0;index<source.length;index++){
-  const char=source[index];
-  if(char==='\0')fail('CSV contains a NUL byte.');
-  if(quoted){
-   if(char==='"'){
-    if(source[index+1]==='"'){cell+='"';index++;}
-    else {quoted=false;afterQuote=true;}
-   }else cell+=char;
-   continue;
-  }
-  if(afterQuote&&char!==','&&char!=='\n'&&char!=='\r')fail('CSV quote is malformed.');
-  if(char==='"'){if(cell.length||afterQuote)fail('CSV quote is malformed.');quoted=true;continue;}
-  if(char===','){row.push(cell);cell='';afterQuote=false;continue;}
-  if(char==='\n'||char==='\r'){
-   if(char==='\r'&&source[index+1]==='\n')index++;
-   row.push(cell);cell='';afterQuote=false;
-   if(row.some(value=>value!==''))rows.push(row);
-   row=[];
-   continue;
-  }
-  cell+=char;
- }
- if(quoted)fail('CSV quote is malformed.');
- if(cell||row.length){row.push(cell);if(row.some(value=>value!==''))rows.push(row);}
- return rows;
-}
-
-export function parsePeopleCsv(csv){
- if(typeof csv!=='string')fail('CSV text is required.');
- if(csv.includes('\uFFFD'))fail('CSV encoding is invalid.');
- const bytes=Buffer.byteLength(csv,'utf8');
- if(bytes<1||bytes>IMPORT_LIMITS.maxBytes)fail('CSV byte limit was exceeded.');
- const matrix=parseCells(csv);
- if(!matrix.length)fail('CSV header is required.');
- const headers=matrix[0].map(value=>value.trim());
- if(headers.length>IMPORT_LIMITS.maxColumns||headers.some(value=>!value)||new Set(headers).size!==headers.length)fail('CSV headers are invalid.');
- for(const name of REQUIRED)if(!headers.includes(name))fail('CSV required header is missing.');
- if(matrix.length-1>IMPORT_LIMITS.maxRows)fail('CSV row limit was exceeded.');
+export function parsePeopleCsv(csv,mapping){
+ let matrix,headers,bytes,normalized;
+ try{({matrix,headers,byteCount:bytes}=readPeopleCsv(csv));normalized=normalizePeopleMapping(mapping,headers);}catch(error){fail(error.message);}
+ const mappingJson=JSON.stringify(normalized),mappingSha256=digest(mappingJson);
  const rows=[];const errors=[];const externalKeys=new Set();
  for(let i=1;i<matrix.length;i++){
   const values=matrix[i];
-  if(values.some(value=>Buffer.byteLength(value,'utf8')>IMPORT_LIMITS.maxCellBytes))fail('CSV cell limit was exceeded.');
   if(values.length!==headers.length){errors.push({rowNumber:i+1,field:'row',code:'COLUMN_COUNT'});continue;}
   const raw=Object.fromEntries(headers.map((name,index)=>[name,values[index].trim()]));
-  const missing=REQUIRED.find(name=>!raw[name]);
+  const canonical=Object.fromEntries(Object.entries(DEFAULT_PEOPLE_MAPPING).map(([field,name])=>[name,raw[normalized[field]]]));
+  const missing=REQUIRED.find(name=>!canonical[name]);
   if(missing){errors.push({rowNumber:i+1,field:missing,code:'REQUIRED'});continue;}
-  const tooLong=REQUIRED.find(name=>Array.from(raw[name]).length>FIELD_LIMITS[name]);
+  const tooLong=REQUIRED.find(name=>Array.from(canonical[name]).length>FIELD_LIMITS[name]);
   if(tooLong){errors.push({rowNumber:i+1,field:tooLong,code:'MAX_LENGTH'});continue;}
-  if(externalKeys.has(raw.external_key)){errors.push({rowNumber:i+1,field:'external_key',code:'DUPLICATE_EXTERNAL_KEY'});continue;}
-  externalKeys.add(raw.external_key);
-  rows.push({rowNumber:i+1,externalKey:raw.external_key,displayName:raw.display_name,firstName:raw.first_name,lastName:raw.last_name,rowHash:digest(JSON.stringify(raw))});
+  if(externalKeys.has(canonical.external_key)){errors.push({rowNumber:i+1,field:'external_key',code:'DUPLICATE_EXTERNAL_KEY'});continue;}
+  externalKeys.add(canonical.external_key);
+  // Preserve existing default-template hashes; a custom mapping must also bind field selection.
+  rows.push({rowNumber:i+1,externalKey:canonical.external_key,displayName:canonical.display_name,firstName:canonical.first_name,lastName:canonical.last_name,rowHash:digest(JSON.stringify(mappingJson===defaultMappingJson?raw:{mapping:normalized,values:raw}))});
  }
- return {rows,errors:errors.slice(0,100),rowCount:matrix.length-1,validCount:rows.length,invalidCount:errors.length,byteCount:bytes,sourceSha256:digest(Buffer.from(csv,'utf8')),mappingSha256:mappingDigest};
+ return {rows,errors:errors.slice(0,100),rowCount:matrix.length-1,validCount:rows.length,invalidCount:errors.length,byteCount:bytes,sourceSha256:digest(Buffer.from(csv,'utf8')),mappingSha256};
 }
 
 async function authorize(moduleService,input){
@@ -130,7 +94,7 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
 
  async function reviewPeopleMappingConflicts(input){
   await authorize(moduleService,input);if(!reviewSecret)persistenceFail(PERSISTENCE_CODES.INVALID,'Import reconciliation review is unavailable.');
-  const parsed=parsePeopleCsv(input.csv),source=typeof input.sourceSystem==='string'?input.sourceSystem.trim():'',actorIdentityId=typeof input.actorIdentityId==='string'?input.actorIdentityId.toLowerCase():'';
+  const parsed=parsePeopleCsv(input.csv,input.mapping),source=typeof input.sourceSystem==='string'?input.sourceSystem.trim():'',actorIdentityId=typeof input.actorIdentityId==='string'?input.actorIdentityId.toLowerCase():'';
   if(!source||source.length>120||!UUID.test(actorIdentityId))fail('Import reconciliation review is invalid.');const keys=parsed.rows.map(row=>row.externalKey).sort(compareKeys),reviewedAt=new Date(clock()),expiresAt=new Date(reviewedAt.getTime()+15*60*1000).toISOString();
   const rows=await tenantPool.withTransaction(input.tenantId,async session=>(await session.query(`/*import-map:review-conflicts*/ SELECT m.external_key,m.target_subject_id,m.source_row_hash,m.target_version,p.version AS current_target_version FROM crm_import_source_mappings m JOIN people pe ON pe.tenant_id=m.tenant_id AND pe.party_id=m.target_subject_id JOIN parties p ON p.tenant_id=pe.tenant_id AND p.party_id=pe.party_id WHERE m.tenant_id=$1 AND m.source_system=$2 AND m.entity_type='people' AND m.external_key=ANY($3::text[]) AND m.target_version<>p.version ORDER BY m.external_key LIMIT 101`,[input.tenantId,source,keys])).rows);
   const conflicts=rows.slice(0,100).map(row=>{const facts={kind:'people-mapping-review',tenantId:input.tenantId,actorIdentityId,sourceSystem:source,externalKey:row.external_key,targetSubjectId:row.target_subject_id,sourceRowHash:row.source_row_hash,mappingTargetVersion:Number(row.target_version),currentTargetVersion:Number(row.current_target_version),expiresAt};return {externalKey:facts.externalKey,targetSubjectId:facts.targetSubjectId,mappingTargetVersion:facts.mappingTargetVersion,currentTargetVersion:facts.currentTargetVersion,reviewedToken:issueReviewedToken(facts)};});
@@ -164,7 +128,7 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
 
  async function previewPeople(input){
   await authorize(moduleService,input);
-  const parsed=parsePeopleCsv(input.csv),batchId=input.batchId??randomUUID();
+  const parsed=parsePeopleCsv(input.csv,input.mapping),batchId=input.batchId??randomUUID();
   const key=String(input.idempotencyKey??'').trim(),source=String(input.sourceSystem??'').trim();
   if(!key||key.length>200||!source||source.length>120)fail('Import identity is invalid.');
   const now=new Date(clock()),expires=new Date(now.getTime()+60*60*1000).toISOString();
@@ -191,7 +155,7 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
 
  async function commitPeople(input){
   await authorize(moduleService,input);
-  const parsed=parsePeopleCsv(input.csv);
+  const parsed=parsePeopleCsv(input.csv,input.mapping);
   if(input.expectedSourceSha256&&input.expectedSourceSha256!==parsed.sourceSha256)fail('Import source does not match its preview.');
   if(!UUID.test(input.batchId)||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)fail('Import commit identity is invalid.');
   return tenantPool.withTransaction(input.tenantId,async session=>{
