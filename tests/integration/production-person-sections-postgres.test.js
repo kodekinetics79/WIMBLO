@@ -60,7 +60,15 @@ async function fixture(t){
   const commit=(review,idempotencyKey=randomUUID(),extra={})=>run(()=>service.commit({...input(),reviewedToken:review.reviewedToken,reason,idempotencyKey,...extra}));
   return {tenantId,identityId,otherId,viewerId,context,input,run,person,organization,pair,preview,commit};
  };
- return {tenantPool,moduleService,world};
+ // Merge rows the service would never write (a chain today, a cycle never), as damaged data would hold them.
+ const sourceUrl=new URL(base);sourceUrl.pathname=`/${databases[0]}`;
+ const damaged=createPostgresPool({connectionString:sourceUrl.toString(),max:1,acquireAttempts:1});pools.push(damaged);
+ const forceMerge=(tenantId,sourceId,targetId)=>damaged.withAdminSession(async s=>{
+  await s.query("SET session_replication_role='replica'");
+  await s.query(`INSERT INTO crm_party_merges SELECT (jsonb_populate_record(m,jsonb_build_object('merge_id',gen_random_uuid(),'source_party_id',$2::uuid,'target_party_id',$3::uuid,'idempotency_key',gen_random_uuid()::text))).* FROM crm_party_merges m WHERE m.tenant_id=$1 LIMIT 1`,[tenantId,sourceId,targetId]);
+  await s.query("SET session_replication_role='origin'");
+ });
+ return {tenantPool,moduleService,world,forceMerge};
 }
 
 test('a person resolves to the surviving record inside one tenant and lists sections by role and module state',async t=>{
@@ -82,9 +90,35 @@ test('a person resolves to the surviving record inside one tenant and lists sect
  const call=async(tenantId,partyId,role)=>{let body;await handler({params:{partyId},productionSession:{tenantId,membership:{role}}},{json:value=>{body=value;},status(){return this;}});return body;};
  const viewer=await call(w.tenantId,source.partyId,'viewer');
  assert.deepEqual(viewer.party,{partyId:target.partyId,requestedPartyId:source.partyId,merged:true});
- // Only Core is enabled in this tenant, so every other module is unavailable rather than empty.
- assert.deepEqual(viewer.sections.filter(item=>item.state==='available').map(item=>item.key),['overview','timeline']);
- assert.ok(!viewer.sections.some(item=>['service','payments','memberships','grants'].includes(item.key)));
- assert.ok((await call(w.tenantId,company.partyId,'viewer')).sections.some(item=>item.key==='grants'));
+ // Only Core has ever been turned on, so no other module is mentioned at all.
+ const coreOnly=[{key:'overview',state:'available'},{key:'timeline',state:'available'}];
+ assert.deepEqual(viewer.sections,coreOnly);
+ assert.deepEqual((await call(w.tenantId,company.partyId,'owner')).sections,coreOnly);
+ // A module that was on and is now suspended is named as unavailable.
+ await w.run(()=>f.moduleService.enable({tenantId:w.tenantId,code:'sales',expectedVersion:0,reason:'Person section pause check',actorIdentityId:w.identityId}));
+ const sales=(await f.moduleService.list(w.tenantId)).find(item=>item.code==='sales');
+ await w.run(()=>f.moduleService.suspend({tenantId:w.tenantId,code:'sales',expectedVersion:sales.version,reason:'Person section pause check',actorIdentityId:w.identityId}));
+ assert.deepEqual((await call(w.tenantId,target.partyId,'viewer')).sections,[...coreOnly,{key:'sales',state:'unavailable'}]);
  await assert.rejects(()=>call(other.tenantId,target.partyId,'owner'),{code:'PERSISTENCE_NOT_FOUND',message:'Party was not found.'});
+});
+
+test('a chain of merges resolves to its last record, and a cycle ends with one safe answer',async t=>{
+ const f=await fixture(t),w=await f.world();
+ const [a,b,c]=[await w.person('Chain A'),await w.person('Chain B'),await w.person('Chain C')];
+ const resolve=partyId=>f.tenantPool.withTenantSession(w.tenantId,session=>resolveParty(session,w.tenantId,partyId));
+ await w.commit(await w.preview({source:a,target:b}));
+ await f.forceMerge(w.tenantId,b.partyId,c.partyId);
+ const group=[a.partyId,b.partyId,c.partyId].sort();
+ for(const id of group){
+  const found=await resolve(id);
+  assert.equal(found.survivorId,c.partyId,'every member of the chain resolves to its end');
+  assert.deepEqual([...found.ids].sort(),group);
+  assert.equal(found.merged,id!==c.partyId);
+ }
+ await f.forceMerge(w.tenantId,c.partyId,a.partyId);
+ for(const id of group){
+  const found=await resolve(id);
+  assert.ok(group.includes(found.survivorId),'the walk stops inside the cycle');
+  assert.deepEqual([...found.ids].sort(),group,'each record appears once');
+ }
 });

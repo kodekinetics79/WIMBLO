@@ -12,10 +12,14 @@ const SECTIONS=[
 ];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Paused or off is `unavailable`, even where the module still allows export-style reads. No counts, ever.
+// A module that was turned on and is now paused or off is `unavailable`, even where it still allows export-style
+// reads. One that was never turned on (no enabledAt) is left out. No counts, ever.
 export function personSections(role,modules,partyType){
- return SECTIONS.filter(([,,roles,only])=>roles.includes(role)&&(!only||only===partyType))
-  .map(([key,code])=>({key,state:modules.find(item=>item.code===code)?.state==='enabled'?'available':'unavailable'}));
+ return SECTIONS.filter(([,,roles,only])=>roles.includes(role)&&(!only||only===partyType)).flatMap(([key,code])=>{
+  const found=modules.find(item=>item.code===code);
+  if(found?.state==='enabled')return [{key,state:'available'}];
+  return found?.enabledAt?[{key,state:'unavailable'}]:[];
+ });
 }
 
 export function installPersonSectionRoutes(app,{tenantPool,moduleService,requireTenantSession}={}){

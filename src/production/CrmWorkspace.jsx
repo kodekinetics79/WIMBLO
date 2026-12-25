@@ -398,7 +398,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   searchController.current?.abort();
   setQuery('');setSearchResults([]);setSearchState('idle');
  }
- function showRoute(next,focus=true){setLinked(null);clearSearch();setGuided(null);setImportBatch(null);setRoute(next);setDrawer(false);setNotice('');setCreating(false);setCreation(null);if(focus&&typeof document!=='undefined'){
+ function showRoute(next,focus=true){setLinked(null);setFocusName(null);clearSearch();setGuided(null);setImportBatch(null);setRoute(next);setDrawer(false);setNotice('');setCreating(false);setCreation(null);if(focus&&typeof document!=='undefined'){
    // Let the mobile drawer release inert. A user may already have moved
    // into the search field or another control by the time it does.
    const origin=document.activeElement;
@@ -444,10 +444,12 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  // A person the user picked, as opposed to one the page selected for them: it gets its own history entry.
  function choosePerson(party){
   if(typeof window!=='undefined'&&!initialRoute&&party.partyId!==selected?.partyId)pushRoute('people',party.partyId);
+  setCreation(current=>current?.partyId===party.partyId?current:null);setFocusName(null);
   setLinked(null);selectParty(party);
  }
  async function loadParties(){
-  const request={choice:null};
+  // A retry keeps the person already on screen; a first load has nobody to keep.
+  const request={choice:partyStatus==='error'?selected:null};
   pendingDirectory.current=request;
   setPartyStatus('loading');
   setNotice('');
@@ -478,7 +480,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  useEffect(()=>{
   if(linked?.status!=='loading')return;
   const {id}=linked;
-  if(selected?.partyId===id){setLinked(null);return;}
+  if(selected?.partyId===id){setFocusName(id);setLinked(null);return;}
   const controller=new AbortController();
   (async()=>{
    try{
@@ -492,7 +494,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
     if(controller.signal.aborted)return;
     if(merged)setCreation({partyId:party.partyId,message:`You opened ${merged.displayName} (merged). Showing the current record.`,focus:true});
     setParties(current=>current.some(item=>item.partyId===party.partyId)?current.map(item=>item.partyId===party.partyId?party:item):[party,...current]);
-    selectParty(party);setLinked(null);
+    setFocusName(party.partyId);selectParty(party);setLinked(null);
    }catch(error){
     if(!controller.signal.aborted)setLinked({id,status:[400,403,404].includes(error.status)?'unavailable':'error'});
    }
@@ -504,6 +506,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   const link=readLink(window.location.href),id=selected.partyId.toLowerCase();
   if(link.view==='people'&&link.id!==id)window.history.replaceState({},'',linkPath(window.location.href,'people',id));
  },[route,selected,linked,creating,initialRoute]);
+ // A person opened from an address, whose name should take focus once it has loaded.
+ const [focusName,setFocusName]=useState(null);
  function closeDrawer(){setDrawer(false);setTimeout(()=>menuRef.current?.focus(),0);}
  function trapDrawerFocus(event){
   if(!mobile||!drawer||event.key!=='Tab')return;
@@ -520,6 +524,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const suspended=sales&&['suspended','retiring'].includes(sales.state);
  // The record already on screen needs no loading state, which would discard anything typed into it.
  const pendingLink=linked&&!(linked.status==='loading'&&selected?.partyId===linked.id)?linked.status:null;
+ const recordsUnavailable=<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>;
  const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
  return <div className="production-shell"><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
  <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
@@ -549,9 +554,9 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
 </section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
   {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}
   <button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button></div>:null}</header>
- {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'?<Loading/>:partyStatus==='error'?<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>:!parties.length?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
+ {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'&&!selected?<Loading/>:partyStatus==='error'&&!selected?recordsUnavailable:!parties.length&&!selected?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{partyStatus==='loading'?<Loading/>:partyStatus==='error'?recordsUnavailable:null}{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
  {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
- <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} focusAfterCreate={creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>setCreation(current=>current?{...current,focus:false}:null)} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
+ <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} locale={config?.locale} focusAfterCreate={focusName===selected.partyId||creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>{setFocusName(null);setCreation(current=>current?{...current,focus:false}:null);}} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
  {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role}/>:null}
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}

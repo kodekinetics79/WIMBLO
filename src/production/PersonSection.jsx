@@ -13,7 +13,7 @@ const cursor=data=>Boolean(data.nextCursor);
 const LISTS={
  timeline:[{id:'timeline',title:'Timeline',noun:'timeline entries',info:'Timeline',
   load:(client,partyId,limit,signal)=>client.request(`/crm/subjects/${partyId}/timeline?limit=${limit}`,{signal}),
-  rows:data=>data.items||[],more:cursor,key:item=>`${item.kind}-${item.sourceId}-${item.sourceVersion||''}`,
+  rows:data=>data.items||[],more:cursor,key:item=>`${item.kind}-${item.id}-${item.version}`,
   row:item=>`${item.summary||words(item.kind)}${item.occurredAt?`, ${String(item.occurredAt).slice(0,10)}`:''}`}],
  giving:[
   {id:'gifts',title:'Gifts',noun:'gifts',info:'Giving',load:list('/fundraising/gifts','partyId'),rows:data=>data.gifts||[],more:cursor,key:item=>item.giftId,
@@ -41,19 +41,19 @@ function blocksFor(sections){
 
 export function PersonSection({block,state:sectionState,client,partyId,locale,revision,announce,onLostAccess}){
  const [request,setRequest]=useState({limit:FIRST,attempt:0}),[result,setResult]=useState({partyId,status:'loading',data:null});
- const listRef=useRef(null),shown=useRef(null),headingId=`person-${block.id}`;
+ const sectionRef=useRef(null),listRef=useRef(null),shown=useRef(null),headingId=`person-${block.id}`;
  useEffect(()=>{
   if(sectionState!=='available')return;
   const controller=new AbortController();
-  setResult(current=>({partyId,status:'loading',data:current.partyId===partyId?current.data:null}));
+  setResult(current=>current.partyId===partyId?{...current,status:'loading'}:{partyId,status:'loading',data:null});
   (async()=>{
    try{
     const data=await block.load(client,partyId,request.limit,controller.signal);
-    if(!controller.signal.aborted)setResult({partyId,status:'ready',data});
+    if(!controller.signal.aborted)setResult({partyId,status:'ready',data,limit:request.limit});
    }catch(error){
     if(controller.signal.aborted)return;
     const status=error?.status!==403?'error':error.code==='MODULE_UNAVAILABLE'?'unavailable':'denied';
-    setResult(current=>({partyId,status,data:status==='error'&&current.partyId===partyId?current.data:null}));
+    setResult(current=>status==='error'&&current.partyId===partyId?{...current,status}:{partyId,status,data:null});
     if(status==='denied')onLostAccess();
    }
   })();
@@ -64,7 +64,9 @@ export function PersonSection({block,state:sectionState,client,partyId,locale,re
  useEffect(()=>{
   if(shown.current===null||result.status!=='ready')return;
   const before=shown.current,added=rows.length-before;shown.current=null;
-  if(added>0)listRef.current?.children[before]?.focus();
+  // Only while the user is still here: rows that arrive late must not pull focus back.
+  const active=globalThis.document?.activeElement;
+  if(added>0&&(!active||active===document.body||sectionRef.current?.contains(active)))listRef.current?.children[before]?.focus();
   announce(added>0?`${added} more ${block.noun} shown`:`No more ${block.noun}`);
  },[result]);
  if(result.status==='denied')return null;
@@ -77,10 +79,10 @@ export function PersonSection({block,state:sectionState,client,partyId,locale,re
    {loading?<p>Loading {block.noun}…</p>:null}
    {result.status==='error'?<div className="prod-inline-error" role="alert">Could not load {block.noun}. <button type="button" onClick={()=>setRequest(current=>({...current,attempt:current.attempt+1}))}>Try again</button></div>:null}
    {result.status==='ready'&&!rows.length?<p>No {block.noun} recorded.</p>:null}
-   {data&&request.limit===FIRST&&block.more(data,FIRST)?<button type="button" className="prod-secondary" aria-label={`Show more ${block.noun}`} onClick={()=>{shown.current=rows.length;setRequest({limit:MORE,attempt:0});}}>Show more</button>:null}
+   {data&&result.limit===FIRST&&block.more(data,FIRST)?<button type="button" className="prod-secondary" aria-label={`Show more ${block.noun}`} onClick={()=>{if(loading)return;shown.current=rows.length;setRequest({limit:MORE,attempt:0});}}>Show more</button>:null}
   </>;
  }
- return <section className="person-section" aria-labelledby={headingId} aria-busy={loading}><h3 id={headingId} tabIndex={-1}>{block.title}</h3>{body}</section>;
+ return <section ref={sectionRef} className="person-section" aria-labelledby={headingId} aria-busy={loading}><h3 id={headingId} tabIndex={-1}>{block.title}</h3>{body}</section>;
 }
 
 export default function PersonSections({client,partyId,locale,revision,onSections}){
@@ -96,7 +98,12 @@ export default function PersonSections({client,partyId,locale,revision,onSection
     if(controller.signal.aborted)return;
     const sections=value.sections||[];
     setResult({partyId,status:'ready',sections});onSections?.(sections);
-   }catch(error){if(!controller.signal.aborted)setResult({partyId,status:error?.status===403?'denied':error?.status===404?'missing':'error',sections:[]});}
+   }catch(error){
+    if(controller.signal.aborted)return;
+    setResult({partyId,status:error?.status===403?'denied':error?.status===404?'missing':'error',sections:[]});
+    // Nothing is known to be paused, so the rest of the record is shown as usual.
+    onSections?.([]);
+   }
   })();
   return()=>controller.abort();
  },[client,partyId,attempt]);

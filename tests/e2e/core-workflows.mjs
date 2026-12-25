@@ -159,6 +159,8 @@ export async function runTimelineUnavailableRetry({page,origin,subjectId,mobile,
  let abortedRequests=0;
  const abortOnce=async route=>{assert.equal(route.request().method(),'GET');abortedRequests++;await route.abort('failed');};
  await openPeople(page,mobile);
+ // The person's page reads the same timeline path. Let it finish, so the abort hits the Work timeline's own read.
+ await page.locator('.person-section').filter({has:page.getByRole('heading',{level:3,name:'Timeline',exact:true})}).getByRole('listitem').first().waitFor();
  await page.route(match,abortOnce,{times:1});
  try{
   if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();

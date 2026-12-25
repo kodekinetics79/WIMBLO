@@ -28,6 +28,8 @@ export async function runPersonPage({root,chrome}){
     context.setDefaultTimeout(15_000);
     context.on('page',page=>{
      page.on('pageerror',error=>errors.push(error.message));
+     // Signed out, the session check answers 401 and Chrome logs it; every other console error fails the journey.
+     page.on('console',message=>{if(message.type()==='error'&&!(message.location().url.endsWith('/api/auth/me')&&message.text().includes('401')))errors.push(`${message.text()} ${message.location().url}`);});
      page.on('response',response=>{if(response.status()>=500)serverErrors.push(`${response.status()} ${new URL(response.url()).pathname}`);});
     });
     return context;
@@ -54,7 +56,20 @@ export async function runPersonPage({root,chrome}){
      const saved=responseFor(page,`/api/crm/subjects/${party.partyId}/activities`,'POST');
      await activity.getByLabel('Confirmed summary').fill(`Visit ${number}`);await activity.getByRole('button',{name:'Record activity',exact:true}).click();
      assert.equal((await saved).status(),201);
+     await section('Timeline').getByRole('listitem').filter({hasText:`Visit ${number}`}).first().waitFor();
+     // A second kind of entry in the middle, so rows of one kind are not simply matched by position.
+     if(number===3){
+      const note=page.getByRole('form',{name:'Write note',exact:true}),noted=responseFor(page,`/api/crm/subjects/${party.partyId}/notes`,'POST');
+      await note.getByLabel('Note title').fill('Follow-up');await note.getByLabel('Note body').fill('Call back.');await note.getByRole('button',{name:'Save note',exact:true}).click();
+      assert.equal((await noted).status(),201);
+      await section('Timeline').getByRole('listitem').nth(3).waitFor();
+     }
     }
+    // Without a reload: the list already on screen takes the new rows, newest first, each once.
+    const expected=['Visit 6','Visit 5','Visit 4','other','Visit 3'];
+    const visits=async()=>(await section('Timeline').getByRole('listitem').allTextContents()).map(text=>text.match(/Visit \d/)?.[0]||'other');
+    for(let attempt=0;attempt<50&&JSON.stringify(await visits())!==JSON.stringify(expected);attempt++)await page.waitForTimeout(100);
+    assert.deepEqual(await visits(),expected,'timeline order after recording, without a reload');
     await page.reload();
     await section('Timeline').getByRole('listitem').nth(4).waitFor();
     assert.equal(await section('Timeline').getByRole('listitem').count(),5);

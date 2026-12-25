@@ -4,7 +4,8 @@ import {personSections,installPersonSectionRoutes} from '../server/production/pe
 
 const TENANT='10000000-0000-4000-8000-000000000001',PERSON='20000000-0000-4000-8000-00000000000a',SURVIVOR='20000000-0000-4000-8000-00000000000b';
 const CODES=['core','sales','fundraising','grants','events','volunteer','membership','service','payments','marketing'];
-const modules=(changes={})=>CODES.map(code=>{const state=changes[code]||'enabled';return{code,state,capabilities:state==='enabled'?['read','write']:state==='suspended'?['read','export']:[]};});
+// `never` is how the module service reports a module nobody has turned on: disabled, with no enabledAt.
+const modules=(changes={})=>CODES.map(code=>{const never=changes[code]==='never',state=never?'disabled':changes[code]||'enabled';return{code,state,enabledAt:never?null:'2026-12-01T00:00:00.000Z',capabilities:state==='enabled'?['read','write']:state==='suspended'?['read','export']:[]};});
 const keys=(role,type='person')=>personSections(role,modules(),type).map(item=>item.key);
 const everyone=['overview','timeline','sales','giving','events','volunteering'];
 
@@ -17,11 +18,14 @@ test('each role is told only about the sections it may read, in a fixed order',(
  assert.deepEqual(keys('viewer','organization'),['overview','timeline','sales','giving','grants','events','volunteering']);
 });
 
-test('a paused or switched-off module is unavailable; no section carries a count or a hidden name',()=>{
- const list=personSections('staff',modules({membership:'suspended',fundraising:'disabled',events:'retiring'}),'person');
- for(const key of ['memberships','giving','events'])assert.deepEqual(list.find(item=>item.key===key),{key,state:'unavailable'});
+test('a paused module is unavailable; one never turned on is not mentioned; no section carries a count',()=>{
+ const list=personSections('staff',modules({membership:'suspended',events:'retiring',fundraising:'disabled',sales:'never',volunteer:'never'}),'person');
+ for(const key of ['memberships','events','giving'])assert.deepEqual(list.find(item=>item.key===key),{key,state:'unavailable'});
+ assert.deepEqual(list.map(item=>item.key),['overview','timeline','giving','events','memberships','marketing']);
  assert.deepEqual(list.find(item=>item.key==='timeline'),{key:'timeline',state:'available'});
- assert.doesNotMatch(JSON.stringify(list),/service|payments|count|hidden/);
+ assert.doesNotMatch(JSON.stringify(list),/service|payments|sales|count|hidden/);
+ const coreOnly=Object.fromEntries(CODES.slice(1).map(code=>[code,'never']));
+ assert.deepEqual(personSections('owner',modules(coreOnly),'person').map(item=>item.key),['overview','timeline']);
 });
 
 function endpoint({states={},row={party_id:PERSON,survivor_id:PERSON,party_type:'person'}}={}){

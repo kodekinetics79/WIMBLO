@@ -136,3 +136,116 @@ test('each list asks the existing endpoint for this person only, and money shows
  assert.match(line('gifts',{giftDate:'2026-03-03',amountCents:12000,currency:'USD',status:'posted'}),/Gift, \$120\.00, 2026-03-03, posted/);
  assert.match(line('grants',{name:'Arts fund',requestedCents:500000,currency:'EUR',stage:'submitted'}),/Arts fund, €5,000\.00 requested, submitted/);
 });
+
+// A row exactly as the timeline endpoint returns it (crmRepository listTimeline).
+const entry=(kind,n)=>({kind,id:`${kind}-${n}`,version:1,occurredAt:`2026-12-0${n}T10:00:00.000Z`,summary:`${kind} ${n}`});
+
+test('timeline rows of one kind have their own keys, which stay when another row is added above them',async()=>{
+ const {blocks}=await page(list([['timeline']]));
+ let items=[entry('activity',3),entry('note',1),entry('activity',2),entry('activity',1)];
+ const render=mount('PersonSection'),props={block:blocks[0].props.block,state:'available',client:{request:async()=>({items})},partyId:PERSON,revision:0,announce(){},onLostAccess(){}};
+ const keys=tree=>all(tree,node=>node.type==='li').map(node=>node.key);
+ const before=keys(await settle(render,props));
+ assert.equal(new Set(before).size,4);
+ items=[entry('activity',4),...items];
+ const after=keys(await settle(render,{...props,revision:1}));
+ assert.equal(new Set(after).size,5);
+ assert.deepEqual(after.slice(1),before);
+});
+
+test('a failed Show more keeps its button, so focus has somewhere to stay, and a retry can use it',async()=>{
+ let fail=true;
+ const s=section(limit=>{if(limit===25&&fail)throw Object.assign(new Error('boom'),{status:503});return rows(limit===5?5:8);});
+ let tree=await settle(s.render,s.props);
+ button(tree,'Show more').props.onClick();
+ assert.ok(button(s.render(s.props),'Show more'),'the button stays while the longer list loads');
+ tree=await settle(s.render,s.props);
+ assert.match(text(tree),/Could not load memberships/);
+ assert.ok(button(tree,'Show more'),'the button stays after the failure');
+ fail=false;button(tree,'Show more').props.onClick();
+ tree=await settle(s.render,s.props);
+ assert.equal(all(tree,node=>node.type==='li').length,8);
+ assert.equal(button(tree,'Show more'),null);
+});
+
+test('rows that arrive after the user has moved elsewhere are announced without taking focus back',async()=>{
+ const prior=globalThis.document,body={},elsewhere={};
+ globalThis.document={body,activeElement:body};
+ try{
+  const s=section(limit=>rows(limit===5?5:8));
+  let tree=await settle(s.render,s.props);
+  const focused=[];
+  find(tree,node=>node.type==='ul').props.ref.current={children:Array.from({length:8},(_,i)=>({focus:()=>focused.push(i)}))};
+  find(tree,node=>node.type==='section').props.ref.current={contains:node=>node!==elsewhere};
+  button(tree,'Show more').props.onClick();
+  globalThis.document.activeElement=elsewhere;
+  await settle(s.render,s.props);
+  assert.deepEqual(focused,[]);
+  assert.deepEqual(s.notices,['3 more memberships shown']);
+ }finally{globalThis.document=prior;}
+});
+
+test('a section list that cannot be read is reported as naming nothing paused',async()=>{
+ const listed=[],render=mount('default'),props={client:{request:async()=>{throw Object.assign(new Error('boom'),{status:503});}},partyId:PERSON,onSections:value=>listed.push(value)};
+ await settle(render,props);
+ assert.deepEqual(listed,[[]]);
+});
+
+const ME='30000000-0000-4000-8000-000000000001';
+const Sections=()=>null,Panel=()=>null;
+function relationshipPage(changes={}){
+ let index=0,state=[],queued=[];
+ const changed=(old,deps)=>!old||!deps||old.deps.some((item,i)=>!Object.is(item,deps[i]));
+ const mock={...React,
+  useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
+  useRef(initial){const i=index++;return state[i]??=({current:initial});},
+  useEffect(fn,deps){const i=index++;if(changed(state[i],deps)){const old=state[i];state[i]={deps:deps||[],cleanup:null};queued.push(()=>{old?.cleanup?.();state[i].cleanup=fn()||null;});}}};
+ const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/RelationshipWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
+ const require=id=>id==='react'?mock:{__esModule:true,default:id==='./PersonSection.jsx'?Sections:id==='./DonorGivingPanel.jsx'?Panel:()=>null};
+ new Function('require','module','exports',code)(require,module,module.exports);
+ const party={partyId:PERSON,partyType:'person',displayName:'Ana Diaz',status:'active',version:1};
+ const props={client:{request:async()=>({})},party,writable:true,initialRecord:party,initialContacts:[],initialSubject:{subjectId:PERSON,subjectType:'party',ownerIdentityId:ME,version:1},
+  initialMembers:[{identityId:ME,displayName:'Staff User',role:'staff'}],signedInIdentityId:ME,fundraising:{readable:true},...changes};
+ let tree;
+ const render=extra=>{Object.assign(props,extra);index=0;queued=[];tree=module.exports.default(props);for(const run of queued)run();return tree;};
+ render();
+ return{render,props,get tree(){return tree;},sections:()=>find(tree,node=>node.type===Sections),panel:()=>find(tree,node=>node.type===Panel)};
+}
+
+test('giving figures wait for the section list: hidden when paused, shown when available or the list fails',()=>{
+ for(const [listed,shown] of [[[{key:'giving',state:'unavailable'}],false],[[{key:'giving',state:'available'}],true],[[],true]]){
+  const app=relationshipPage();
+  assert.equal(app.panel(),null,'nothing is requested before the list arrives');
+  app.sections().props.onSections(listed);app.render();
+  assert.equal(Boolean(app.panel()),shown,JSON.stringify(listed));
+ }
+ assert.ok(relationshipPage({client:{synthetic:true,request:async()=>({})}}).panel(),'the synthetic preview has no section list');
+});
+
+test('one save reloads each list once, and the sections get the workspace locale',async()=>{
+ const app=relationshipPage({locale:'de-DE'});
+ assert.equal(app.sections().props.locale,'de-DE');
+ const seen=[app.sections().props.revision];
+ const note=()=>{const value=app.sections().props.revision;if(value!==seen.at(-1))seen.push(value);};
+ for(let save=0;save<2;save++){
+  const pending=find(app.tree,node=>node.type==='form'&&node.props['aria-label']==='Record activity').props.onSubmit({preventDefault(){}});
+  app.render();note();
+  await pending;app.render();note();
+ }
+ assert.equal(seen.length,3,`one change per save, got ${JSON.stringify(seen)}`);
+});
+
+test('the name takes focus when asked, unless the user has already moved somewhere else',()=>{
+ const prior=globalThis.document,body={},main={id:'production-main'},input={};
+ try{
+  for(const [active,focuses] of [[body,1],[null,1],[main,1],[input,0]]){
+   globalThis.document={body,activeElement:active};
+   const app=relationshipPage(),taken=[],consumed=[];
+   const heading=find(app.tree,node=>node.type==='h2');
+   heading.ref.current={focus:()=>taken.push(true)};
+   app.render({focusAfterCreate:true,onCreationFocused:()=>consumed.push(true)});
+   assert.equal(taken.length,focuses);
+   assert.ok(consumed.length,'the request is used up either way');
+  }
+ }finally{globalThis.document=prior;}
+});

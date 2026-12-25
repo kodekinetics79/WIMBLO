@@ -168,3 +168,91 @@ test('a link to a merged person opens the surviving record, replaces the id and 
   assert.match(view.html(),/You opened Ana D \(merged\)\. Showing the current record\./);
  }finally{view.close();}
 });
+
+const unavailable=()=>{throw Object.assign(new Error('boom'),{status:503});};
+const element=app=>find(app.tree,node=>node.type===relationship);
+
+test('a failed list never hides the linked person, and retrying keeps them selected',async()=>{
+ let fail=true,release;
+ const app=await open(`/?view=people&id=${FAR}`,url=>{
+  if(!url.startsWith('/crm/parties?'))return directory(url);
+  if(fail)return unavailable();
+  return new Promise(resolve=>{release=()=>resolve(directory(url));});
+ });
+ try{
+  assert.equal(app.shown(),FAR);
+  assert.match(app.html(),/Records unavailable/);
+  fail=false;app.button('Try again').props.onClick();await app.settle();
+  assert.equal(app.shown(),FAR,'stays on screen while the list is retried');
+  release();await app.settle();
+  assert.equal(app.shown(),FAR);
+  assert.equal(app.page.current(),`/?view=people&id=${FAR}`);
+  assert.ok(!app.html().includes('Records unavailable'));
+  assert.ok(app.button('Ana Diaz'),'the retried list is shown');
+ }finally{app.close();}
+});
+
+test('a list that fails again still leaves the linked person selected',async()=>{
+ const app=await open(`/?view=people&id=${FAR}`,url=>url.startsWith('/crm/parties?')?unavailable():directory(url));
+ try{
+  app.button('Try again').props.onClick();await app.settle();
+  assert.equal(app.shown(),FAR);
+  assert.equal(app.page.current(),`/?view=people&id=${FAR}`);
+  assert.match(app.html(),/Records unavailable/);
+ }finally{app.close();}
+});
+
+test('the merged notice goes away when another person is chosen',async()=>{
+ const OLD='20000000-0000-4000-8000-00000000000c';
+ const app=await open(`/?view=people&id=${OLD}`,url=>{
+  if(url===`/crm/parties/${OLD}`)return{party:{...party(OLD,'Ana D'),status:'merged'}};
+  if(url===`/crm/parties/${OLD}/sections`)return{party:{partyId:FAR,requestedPartyId:OLD,merged:true},sections:[]};
+  return directory(url);
+ });
+ try{
+  assert.match(app.html(),/\(merged\)/);
+  app.button('Ben Ode').props.onClick();await app.settle();
+  assert.equal(app.shown(),B);
+  assert.doesNotMatch(app.html(),/You opened/);
+ }finally{app.close();}
+});
+
+test('a link asks for the name to take focus; the first row and list clicks do not',async()=>{
+ for(const id of [A,FAR]){
+  const linked=await open(`/?view=people&id=${id}`,directory);
+  try{
+   assert.equal(element(linked).props.focusAfterCreate,true,id);
+   element(linked).props.onCreationFocused();await linked.settle();
+   assert.equal(element(linked).props.focusAfterCreate,false);
+   linked.button('Ben Ode').props.onClick();await linked.settle();
+   assert.equal(element(linked).props.focusAfterCreate,false);
+  }finally{linked.close();}
+ }
+ const plain=await open('/?view=people',directory);
+ try{assert.equal(element(plain).props.focusAfterCreate,false);}finally{plain.close();}
+ const moved=await open(`/?view=people&id=${FAR}`,directory);
+ try{
+  moved.button('Ben Ode').props.onClick();await moved.settle();
+  assert.equal(element(moved).props.focusAfterCreate,false,'choosing someone else drops the request');
+ }finally{moved.close();}
+});
+
+test('Back and Forward to a link wait for the unsaved-changes prompt',async()=>{
+ const app=await open(`/?view=people&id=${B}`,directory);
+ try{
+  app.page.window.history.pushState({},'','/?view=security');
+  app.page.back();await app.settle();
+  app.page.forward();await app.settle();
+  const guard=find(app.tree,node=>node.props?.leaveGuard).props.leaveGuard;
+  const asked=[];guard.current=move=>asked.push(move);
+  const before=app.calls.length;
+  app.page.back();await app.settle();
+  assert.equal(asked.length,1);
+  assert.equal(app.page.current(),'/?view=security','staying keeps the address and the screen');
+  assert.equal(element(app),null);
+  assert.equal(app.calls.length,before,'nothing is requested for the link yet');
+  asked[0]();guard.current=null;await app.settle();
+  assert.equal(app.page.current(),`/?view=people&id=${B}`);
+  assert.equal(app.shown(),B);
+ }finally{app.close();}
+});
