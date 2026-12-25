@@ -34,6 +34,8 @@ test('historical pledge actors are repaired forward against the trusted session'
  const sql=repair.statements.join('\n');
  for(const fragment of ['CREATE OR REPLACE FUNCTION public.wimblo_historical_pledge_guard',
   "NEW.created_by_identity_id IS DISTINCT FROM nullif(current_setting('wimblo.actor_identity_id',true),'')::uuid",
+  'OLD.created_by_identity_id IS DISTINCT FROM NEW.created_by_identity_id',
+  'Historical pledge provenance and creator are immutable',
   'wimblo_crm_customization_role','fundraising','state=\'enabled\'','NOT restoring']){
   assert.ok(sql.includes(fragment),fragment);
  }

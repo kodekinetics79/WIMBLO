@@ -108,7 +108,7 @@ test('migration 74 refuses forged split facts at direct SQL insertion and retain
 });
 
 
-test('migration 76 binds direct historical-pledge inserts to the trusted actor and leaves owner restore available',async t=>{
+test('migration 76 binds historical-pledge inserts to the trusted actor, freezes the creator and leaves owner restore available',async t=>{
  const {origin,accounts,tenantPool,database}=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeFundraising:true});
  const {desktop:a,mobile:b}=accounts,{tenantId}=a,{identityId}=a.owner;
  const login=async(account)=>{
@@ -146,6 +146,9 @@ test('migration 76 binds direct historical-pledge inserts to the trusted actor a
  await reject(attempt());
  await tenantPool.withTransaction(tenantId,async db=>db.query("UPDATE wimblo_platform.tenant_modules SET state='enabled' WHERE tenant_id=$1 AND module_key='fundraising'",[tenantId]));
  await attempt();
+ await assert.rejects(tenantPool.withTransaction(tenantId,db=>db.query(
+  'UPDATE fundraising_pledges SET created_by_identity_id=$3 WHERE tenant_id=$1 AND pledge_id=$2',[tenantId,pledgeId,a.viewer.identityId]
+ )),error=>error.detail?.pgCode==='23514');
  const url=localDatabaseUrl();url.pathname='/'+database;
  const restore=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
  try{await restore.withTransaction(tenantId,db=>insert(db,identityId,randomUUID(),'RESTORE-'+randomUUID(),sha256(randomUUID())));}finally{await restore.end();}

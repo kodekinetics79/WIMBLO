@@ -191,9 +191,10 @@ export const fundraisingImportMigrations=migration=>[
        OR (NEW.designation_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.fundraising_designations d WHERE d.tenant_id=NEW.tenant_id AND d.designation_id=NEW.designation_id AND d.status='active'))
        OR (NEW.campaign_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.fundraising_campaigns c WHERE c.tenant_id=NEW.tenant_id AND c.campaign_id=NEW.campaign_id))
      THEN RAISE EXCEPTION 'Historical pledge references are unavailable' USING ERRCODE='23514'; END IF;
-    ELSIF TG_OP='UPDATE' AND (OLD.import_source_sha256 IS DISTINCT FROM NEW.import_source_sha256 OR OLD.import_external_ref IS DISTINCT FROM NEW.import_external_ref
+    ELSIF TG_OP='UPDATE' AND (OLD.created_by_identity_id IS DISTINCT FROM NEW.created_by_identity_id
+      OR OLD.import_source_sha256 IS DISTINCT FROM NEW.import_source_sha256 OR OLD.import_external_ref IS DISTINCT FROM NEW.import_external_ref
       OR OLD.import_idempotency_key IS DISTINCT FROM NEW.import_idempotency_key OR OLD.pledge_request_sha256 IS DISTINCT FROM NEW.pledge_request_sha256) THEN
-     RAISE EXCEPTION 'Historical pledge provenance is immutable' USING ERRCODE='23514';
+     RAISE EXCEPTION 'Historical pledge provenance and creator are immutable' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
    END $fn$`,
