@@ -182,7 +182,7 @@ const splitRow={...originalRow,pledgeId:null,allocations:splitAllocations};
 const splitPreview={...attributed,rows:[splitRow],designations:splitAllocations,pledges:[]};
 const splitSaved={...splitPreview,committed:true,batchId:saved.batchId,giftIds:saved.giftIds,replayed:false};
 
-test('guided import exposes all three exact templates and verifies a split gift from preview to commit',async()=>{
+test('guided import exposes all three exact templates and verifies split and campaign reconciliation from preview to commit',async()=>{
  const h=setup(n=>n===1?splitPreview:structuredClone(splitSaved));
  setSource(h,splitSource);
  assert.match(h.html(),/aria-current="step"[^>]*>/);
@@ -191,6 +191,8 @@ test('guided import exposes all three exact templates and verifies a split gift 
  await h.review();assert.deepEqual(h.calls[0].body.source,splitSource);
  assert.match(h.html(),/Food relief/);assert.match(h.html(),/USD 5.34/);assert.match(h.html(),/Housing/);
  assert.match(h.html(),/role="group" aria-label="Reconciled totals"/);
+ assert.match(h.html(),/<h3>Campaign totals<\/h3>/);assert.match(h.html(),/Winter drive/);assert.match(h.html(),/USD 12\.34/);
+ assert.equal(h.html().match(/data-reconciliation-total="12\.34"/g)?.length,2);
  assert.equal(h.button('Post gifts').props.disabled,true);
  h.approve();await h.button('Post gifts').props.onClick();
  assert.deepEqual(h.calls[1].body,{...h.calls[0].body,reviewToken:preview.reviewToken});
@@ -206,6 +208,8 @@ test('split verification rejects forged sums, names, duplicate IDs, ambiguous so
   [splitSource,{...splitPreview,rows:[{...splitRow,allocations:[...splitAllocations].reverse()}]}],
   [splitSource,{...splitPreview,rows:[{...splitRow,allocations:[splitAllocations[0],splitAllocations[0]]}]}],
   [splitSource,{...splitPreview,designations:splitAllocations.map(a=>({...a,name:'Wrong fund'}))}],
+  [splitSource,{...splitPreview,rows:[{...splitRow,campaignId:null,campaignName:null}]}],
+  [splitSource,{...splitPreview,rows:[{...splitRow,allocations:splitAllocations.map(a=>({...a,amountCents:a.amountCents+1}))}],designations:splitAllocations.map(a=>({...a,amountCents:a.amountCents+1}))}],
   [splitSource.replace('check,,,','check,'+designationId+',,'),splitPreview],
   [splitSource.replace('check,,,','check,,'+pledgeId+','),splitPreview],
   [splitSource.replace(splitField,designationId+':1234'),splitPreview]
