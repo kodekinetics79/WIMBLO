@@ -6,6 +6,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createClamAvDocumentScanner} from '../server/production/crmDocumentScanner.js';
+import {createScannerHealth} from '../server/production/scannerHealth.js';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const input = (bytes = Buffer.from('CRM document')) => ({bytes, sha256: digest(bytes), contentType: 'text/plain'});
@@ -179,4 +180,130 @@ test('disconnect while uploading and missing Unix socket are unavailable', async
   const directory = await mkdtemp(join(tmpdir(), 'clam-'));
   t.after(() => rm(directory, {recursive: true, force: true}));
   assert.equal((await createClamAvDocumentScanner({socketPath: join(directory, 'absent')})(input())).status, 'unavailable');
+});
+
+// VERSION carries the signature database date in ctime form, without a time zone.
+function versionReply(ageDays = 0) {
+  const at = new Date(Date.now() - ageDays * 86400000);
+  const [day, , month] = at.toUTCString().replace(',', '').split(' ');
+  const pad = value => String(value).padStart(2, '0');
+  return `ClamAV 1.4.2/27500/${day} ${month} ${String(at.getUTCDate()).padStart(2, ' ')} `
+    + `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}:${pad(at.getUTCSeconds())} ${at.getUTCFullYear()}\0`;
+}
+
+async function commandDaemon(t, replies) {
+  const sockets = new Set();
+  const commands = [];
+  const server = net.createServer(socket => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    socket.on('close', () => sockets.delete(socket));
+    socket.once('data', data => {
+      const command = data.toString();
+      commands.push(command);
+      const reply = replies[command];
+      if (reply !== null) socket.end(reply ?? 'UNKNOWN COMMAND\0');
+    });
+  });
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await new Promise(resolve => server.listen({host: '127.0.0.1', port: 0}, resolve));
+  return {options: {host: '127.0.0.1', port: server.address().port}, commands};
+}
+
+const probeOf = options => createClamAvDocumentScanner(options).probe();
+
+test('probe is ready only for an exact PONG and signatures no older than three days', async t => {
+  for (const age of [0, 2.9]) {
+    const fake = await commandDaemon(t, {'zPING\0': 'PONG\0', 'zVERSION\0': versionReply(age)});
+    assert.deepEqual(await probeOf(fake.options), {status: 'ready'});
+    assert.deepEqual(fake.commands.sort(), ['zPING\0', 'zVERSION\0']);
+  }
+});
+
+test('probe refuses stale, future or garbled answers', async t => {
+  const good = versionReply();
+  for (const [ping, version, reason] of [
+    ['PONG\0', versionReply(3.1), 'stale_signatures'],
+    ['PONG\0', versionReply(-2), 'invalid_reply'],
+    ['PONG\0', 'ClamAV 1.4.2\0', 'invalid_reply'],
+    ['PONG\0', good.slice(0, -1), 'invalid_reply'],
+    ['PONG\0', good + 'extra', 'invalid_reply'],
+    ['PONG\0', good.replace('ClamAV', 'OtherAV'), 'invalid_reply'],
+    ['PONG\0', 'ClamAV 1.4.2/27500/Mon Feb 30 10:00:00 2026\0', 'invalid_reply'],
+    ['PONG', good, 'invalid_reply'],
+    ['PONG\0PONG\0', good, 'invalid_reply'],
+    ['', good, 'invalid_reply'],
+  ]) {
+    const fake = await commandDaemon(t, {'zPING\0': ping, 'zVERSION\0': version});
+    assert.deepEqual(await probeOf(fake.options), {status: 'unavailable', reason}, JSON.stringify([ping, version]));
+  }
+});
+
+test('probe bounds a silent daemon, and reports a missing or unconfigured one', async t => {
+  const silent = await commandDaemon(t, {'zPING\0': null, 'zVERSION\0': null});
+  const start = performance.now();
+  assert.deepEqual(await probeOf({...silent.options, timeoutMs: 80}), {status: 'unavailable', reason: 'timeout'});
+  assert.ok(performance.now() - start < 1500);
+  const directory = await mkdtemp(join(tmpdir(), 'clam-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  assert.equal((await probeOf({socketPath: join(directory, 'absent')})).status, 'unavailable');
+  assert.deepEqual(await probeOf({}), {status: 'unavailable', reason: 'not_configured'});
+});
+
+function healthFixture(status = 'ready') {
+  const f = {status, probes: 0, now: 0, hold: null, verdict: 'clean'};
+  const scanDocument = async () => {
+    if (f.verdict === 'throw') throw new Error('gone');
+    return {status: f.verdict};
+  };
+  scanDocument.probe = async () => {
+    f.probes++;
+    await f.hold;
+    return {status: f.status};
+  };
+  f.health = createScannerHealth(scanDocument, {clock: () => f.now});
+  return f;
+}
+
+test('health shares one probe among 50 checks and caches ready for 60 seconds, unavailable for 10', async () => {
+  const f = healthFixture();
+  assert.deepEqual(new Set(await Promise.all(Array.from({length: 50}, () => f.health.available()))), new Set([true]));
+  assert.equal(f.probes, 1);
+  f.status = 'unavailable';
+  f.now = 59999;
+  assert.equal(await f.health.available(), true);
+  f.now = 60000;
+  assert.equal(await f.health.available(), false);
+  f.status = 'ready';
+  f.now = 69999;
+  assert.equal(await f.health.available(), false);
+  f.now = 70000;
+  assert.equal(await f.health.available(), true);
+  assert.equal(f.probes, 3);
+});
+
+test('a failed scan closes the gate at once, even while a probe is in flight', async () => {
+  for (const verdict of ['unavailable', 'throw']) {
+    const f = healthFixture();
+    let release;
+    f.hold = new Promise(resolve => { release = resolve; });
+    const early = f.health.available();
+    f.verdict = verdict;
+    await f.health.scan({}).catch(() => {});
+    release();
+    assert.equal(await early, false);
+    assert.equal(await f.health.available(), false);
+    f.now = 10000;
+    assert.equal(await f.health.available(), true);
+  }
+});
+
+test('a scanner without a live probe is never reported available', async () => {
+  for (const scanDocument of [null, async () => ({status: 'clean'}),
+    Object.assign(async () => {}, {probe: async () => { throw new Error('broken'); }})]) {
+    assert.equal(await createScannerHealth(scanDocument).available(), false);
+  }
 });

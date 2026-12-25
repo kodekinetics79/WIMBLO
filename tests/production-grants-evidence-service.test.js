@@ -98,9 +98,10 @@ function fixture(role='staff'){
    state.readback=true;
    return store.get(ref);
   }};},
-  scanDocument:async({sha256})=>{state.scans++;return {sha256,engine:'synthetic',status:'clean'};}
+  scanDocument:Object.assign(async({sha256})=>{state.scans++;return state.scannerDies?{status:'unavailable',reason:'connection_error'}:{sha256,engine:'synthetic',status:'clean'};},
+   {probe:async()=>({status:state.scannerDead?'unavailable':'ready'})})
  });
- return {state,input,upload:(extra={})=>service.upload({...input,...extra}),
+ return {state,input,availability:(extra={})=>service.availability({auth,grantId,...extra}),upload:(extra={})=>service.upload({...input,...extra}),
   download:(extra={})=>service.download({auth,grantId,documentId:state.file?.document_id,refresh:input.refresh,...extra})};
 }
 
@@ -229,4 +230,27 @@ test('ambiguous publication sees committed document on the fresh reference check
  assert.deepEqual(state.retired,[]);
  assert.deepEqual((await download()).bytes,input.bytes);
  assert.equal((await upload()).replayed,true);
+});
+
+test('a dead scanner is not offered, stores nothing, and still confirms an earlier upload',async()=>{
+ const f=fixture();
+ f.state.scannerDead=true;
+ assert.deepEqual(await f.availability(),{uploadAvailable:false,unavailableReason:'File uploads are not available yet.'});
+ await assert.rejects(f.upload(),{status:503,message:'File uploads are not available yet.'});
+ assert.equal(f.state.scans,0);assert.equal(f.state.file,undefined);
+ const g=fixture();
+ assert.deepEqual(await g.availability(),{uploadAvailable:true,unavailableReason:null});
+ const saved=await g.upload();g.state.scannerDies=true;
+ assert.deepEqual(await g.upload(),{...saved,replayed:true});
+});
+test('a scanner that dies mid-upload publishes nothing and withdraws the offer',async()=>{
+ const f=fixture();assert.equal((await f.availability()).uploadAvailable,true);
+ f.state.scannerDies=true;
+ await assert.rejects(f.upload(),{status:503});
+ assert.equal(f.state.file,undefined);
+ assert.equal((await f.availability()).uploadAvailable,false);
+});
+test('upload availability is refused to viewers and for another grant',async()=>{
+ await assert.rejects(fixture('viewer').availability(),{status:403});
+ await assert.rejects(fixture().availability({grantId:randomUUID()}),{status:404});
 });

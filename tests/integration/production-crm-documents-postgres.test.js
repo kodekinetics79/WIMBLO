@@ -64,9 +64,10 @@ async function fixture(t){
   await modules.enable({tenantId:world.tenantId,code:'core',expectedVersion:0,reason:'Disposable document verification'});
  }
  const audit=createSensitiveAuditService({tenantPool}),repository=createCrmDocumentRepository({tenantPool,auditService:audit}),backend=createS3ObjectBackend({client,bucket});
- const hooks={get:null,put:null,scan:null,scanStatus:'clean',failPut:false,failGet:false,provider:true,scanner:true};
+ const hooks={get:null,put:null,scan:null,scanStatus:'clean',failPut:false,failGet:false,provider:true,scanner:true,alive:true};
  const objectStoreForTenant=async(tenantId,pool=tenantPool)=>createPrivateObjectStore({backend:{...backend,async put(...args){if(hooks.failPut)throw new Error('Injected PUT failure');const result=await backend.put(...args);await hooks.put?.();return result;},async get(...args){await hooks.getAttempt?.();if(hooks.failGet)return Buffer.from('corrupt');const result=await backend.get(...args);await hooks.get?.();return result;}},catalog:createPostgresObjectCatalog({pool,tenantId}),encryptionKey:KEY,namespace,bucket,commands:s3,residency:{databaseRegion:'us-east-1',storageRegion:'us-east-1'}});
  const scanner=async({sha256})=>{await hooks.scan?.();if(hooks.scanStatus==='error')throw new Error('Scanner offline');return {status:hooks.scanStatus,sha256,engine:'synthetic-byte-contract-only'};};
+ scanner.probe=async()=>({status:hooks.alive?'ready':'unavailable'});
  let service;
  const restart=(pool=tenantPool)=>service=createCrmDocumentService({repository:createCrmDocumentRepository({tenantPool:pool,auditService:createSensitiveAuditService({tenantPool:pool})}),moduleService:createModuleService({tenantPool:pool}),objectStoreForTenant:hooks.provider?tenantId=>objectStoreForTenant(tenantId,pool):null,scanDocument:hooks.scanner?scanner:null});restart();
  const app=express();app.use(express.json({limit:'64kb'}));let origin;
@@ -130,10 +131,16 @@ test('authenticated documents persist private bytes, quarantine, policies and hi
  });
  await t.test('scanner rejects, scanner failures and provider absence never publish',async()=>{
   const count=(await f.request()).json.documents.length;
-  f.hooks.scanStatus='quarantined';assert.equal((await f.upload()).status,422);f.hooks.scanStatus='error';assert.equal((await f.upload()).status,503);f.hooks.scanStatus='clean';
+  f.hooks.scanStatus='quarantined';assert.equal((await f.upload()).status,422);
+  const stored=async()=>(await f.tenantPool.withTenantSession(a.tenantId,s=>s.query('SELECT (SELECT count(*)::int FROM object_metadata WHERE tenant_id=$1) AS objects,(SELECT count(*)::int FROM crm_document_scans WHERE tenant_id=$1) AS scans',[a.tenantId]))).rows[0];
+  const before=await stored();
+  // The scanner answers the probe, then dies during the scan.
+  f.hooks.scanStatus='error';assert.equal((await f.upload()).status,503);assert.equal((await f.request()).json.uploadAvailable,false);f.hooks.scanStatus='clean';
+  f.hooks.alive=false;f.restart();assert.equal((await f.request()).json.uploadAvailable,false);assert.equal((await f.upload()).status,503);f.hooks.alive=true;f.restart();assert.equal((await f.request()).json.uploadAvailable,true);
+  assert.deepEqual(await stored(),before,'A scanner outage stores and records nothing');
   f.hooks.scanner=false;f.restart();assert.equal((await f.upload()).status,503);assert.equal((await f.request()).json.uploadAvailable,false);f.hooks.scanner=true;
   f.hooks.provider=false;f.restart();assert.equal((await f.upload()).status,503);f.hooks.provider=true;f.restart();assert.equal((await f.request()).json.documents.length,count);
-  const quarantine=await f.request('/quarantine');assert.ok(quarantine.json.uploads.some(row=>row.status==='quarantined'));assert.ok(quarantine.json.uploads.some(row=>row.status==='unavailable'));assert.equal((await f.request('/quarantine',{account:a.accounts.staff})).status,403);assert.doesNotMatch(JSON.stringify(quarantine.json),/object_id|objectKey|bucket/);
+  const quarantine=await f.request('/quarantine');assert.ok(quarantine.json.uploads.some(row=>row.status==='quarantined'));assert.ok(!quarantine.json.uploads.some(row=>row.status==='unavailable'));assert.equal((await f.request('/quarantine',{account:a.accounts.staff})).status,403);assert.doesNotMatch(JSON.stringify(quarantine.json),/object_id|objectKey|bucket/);
  });
  await t.test('audit failure rolls document policy and all object holds back atomically',async()=>{
   await f.owner.withAdminSession(s=>s.query("CREATE FUNCTION docs_fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='crm_document_policy_changed' THEN RAISE EXCEPTION 'Injected policy audit failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER docs_fail_audit BEFORE INSERT ON wimblo_platform.sensitive_audit FOR EACH ROW EXECUTE FUNCTION docs_fail_audit()"));

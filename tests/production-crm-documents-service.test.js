@@ -7,12 +7,14 @@ import {createPrivateObjectStore,createMemoryObjectBackend,createMemoryObjectCat
 const tenantId=randomUUID(),subjectId=randomUUID(),identityId=randomUUID();
 const context=(role='staff')=>({tenantId,actorIdentityId:identityId,actorRole:role,auditSession:{tenantId,identityId,tenant:{status:'active'},membership:{status:'active',role}}});
 const input=()=>({...context(),subjectId,fileName:'evidence.txt',contentType:'text/plain;charset=utf-8',bytes:Buffer.from('Private evidence\n')});
-function fixture({provider=true,scanner=true}={}){
+// The scanner contract: a callable with a live probe.
+const live=(scan,ready=()=>true)=>Object.assign(scan,{probe:async()=>({status:ready()?'ready':'unavailable'})});
+function fixture({provider=true,scanner=true,ready=()=>true}={}){
  const backend=createMemoryObjectBackend(),catalog=createMemoryObjectCatalog();
  const store=createPrivateObjectStore({backend,catalog,namespace:'documents-test',encryptionKey:'b'.repeat(64),residency:{databaseRegion:'us-east-1',storageRegion:'us-east-1'}});
  let document=null,published=0,denied=false,subjectVersion=1;
  const repository={async recordScan(x){return {...x,scanId:randomUUID()};},async subject(){return {subjectType:'party',version:subjectVersion};},async get(){if(!document)throw Object.assign(new Error('Missing'),{status:404});return document;},async publish(x){if(x.subjectVersion!==subjectVersion)throw Object.assign(new Error('Stale'),{status:409});published++;document={documentId:x.documentId,subjectId,version:1,currentRevision:1,accessScope:'tenant',legalHold:false,retainUntil:null,...x,objectId:x.object.objectId,objectRevision:1,revision:x.revision};return document;},async list(){return {documents:document?[document]:[],hasMore:false};},async revisions(){return {revisions:document?[document]:[],hasMore:false};}};
- const service=createCrmDocumentService({repository,moduleService:{async authorize(){return {allowed:!denied};}},objectStoreForTenant:provider?async()=>store:null,scanDocument:typeof scanner==='function'?scanner:scanner?async({sha256})=>({status:'clean',sha256,engine:'test-only'}):null});
+ const service=createCrmDocumentService({repository,moduleService:{async authorize(){return {allowed:!denied};}},objectStoreForTenant:provider?async()=>store:null,scanDocument:scanner?live(typeof scanner==='function'?scanner:async({sha256})=>({status:'clean',sha256,engine:'test-only'}),ready):null});
  return {service,store,backend,catalog,repository,published:()=>published,deny:()=>{denied=true;},changeSubject:()=>subjectVersion++};
 }
 test('bounded filenames, MIME and bytes reject traversal, header injection, invalid dates and unknown policy input',()=>{
@@ -31,8 +33,36 @@ test('trusted identity mismatch and session revocation fail closed',async()=>{co
 test('unconfigured scanner fails closed before storing or publishing',async()=>{const f=fixture({scanner:false});await assert.rejects(f.service.upload(input()),{status:503});assert.equal(f.backend.size(),0);assert.equal(f.published(),0);});
 test('declared media must match bounded byte content',()=>{for(const contentType of ['application/pdf','image/png','image/jpeg'])assert.throws(()=>validateDocumentUpload({...input(),contentType}));assert.throws(()=>validateDocumentUpload({...input(),bytes:Buffer.from([0xff,0xfe])}));});
 
-test('scanner rejection, wrong checksum and unavailable scan never publish verified bytes',async()=>{
- for(const scanner of [async({sha256})=>({status:'quarantined',sha256,engine:'test-only'}),async()=>({status:'clean',sha256:'0'.repeat(64),engine:'test-only'}),async()=>{throw new Error('Offline');}]){
-  const f=fixture({scanner});await assert.rejects(f.service.upload(input()),error=>[422,503].includes(error.status));assert.equal(f.published(),0);assert.equal((await f.catalog.list({tenantId})).length,1);
+test('scanner rejection keeps a quarantine record and never publishes',async()=>{
+ const f=fixture({scanner:async({sha256})=>({status:'quarantined',sha256,engine:'test-only'})});
+ await assert.rejects(f.service.upload(input()),{status:422});assert.equal(f.published(),0);assert.equal((await f.catalog.list({tenantId})).length,1);
+});
+test('a scanner that stops answering or answers for other bytes leaves nothing stored or recorded',async()=>{
+ for(const scanner of [async()=>({status:'clean',sha256:'0'.repeat(64),engine:'test-only'}),async()=>({status:'unavailable',reason:'connection_error'}),async()=>{throw new Error('Offline');}]){
+  const f=fixture({scanner});let records=0;f.repository.recordScan=async()=>{records++;};
+  await assert.rejects(f.service.upload(input()),{status:503});
+  assert.equal(f.backend.size(),0);assert.equal((await f.catalog.list({tenantId})).length,0);assert.equal(records,0);assert.equal(f.published(),0);
  }
+});
+test('a dead scanner is not offered and nothing is scanned or stored',async()=>{
+ let scans=0;const f=fixture({scanner:async()=>{scans++;},ready:()=>false});
+ const page=await f.service.list(input());
+ assert.equal(page.uploadAvailable,false);assert.equal(page.unavailableReason,'File uploads are not available yet.');
+ await assert.rejects(f.service.upload(input()),{status:503,message:'File uploads are not available yet.'});
+ assert.equal(scans,0);assert.equal(f.backend.size(),0);
+});
+test('a live scanner is offered, and a failed scan withdraws the offer',async()=>{
+ const f=fixture({scanner:async()=>({status:'unavailable'})});
+ assert.equal((await f.service.list(input())).uploadAvailable,true);
+ await assert.rejects(f.service.upload(input()),{status:503});
+ assert.equal((await f.service.list(input())).uploadAvailable,false);
+});
+test('the scan is finished before the first storage write',async()=>{
+ const order=[],f=fixture({scanner:async({sha256})=>{order.push('scan');return {status:'clean',sha256,engine:'test-only'};}}),put=f.store.put;
+ f.store.put=async x=>{order.push('put');return put(x);};
+ await f.service.upload(input());assert.deepEqual(order,['scan','put']);
+});
+test('an access or version change during the scan stores nothing',async()=>{
+ let f;f=fixture({scanner:async({sha256})=>{f.deny();return {status:'clean',sha256,engine:'test-only'};}});
+ await assert.rejects(f.service.upload(input()),{status:403});assert.equal(f.backend.size(),0);
 });

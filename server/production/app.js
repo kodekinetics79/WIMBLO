@@ -12,6 +12,7 @@ import {createCrmDocumentRepository} from './crmDocumentRepository.js';
 import {createCrmMergeService} from './crmMergeService.js';
 import {installCrmMergeRoutes} from './crmMergeRoutes.js';
 import {createCrmDocumentService} from './crmDocumentService.js';
+import {createScannerHealth} from './scannerHealth.js';
 import {installCrmDocumentRoutes} from './crmDocumentRoutes.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -117,7 +118,7 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
  };
 }
 
-function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,deliverInvitation,noticeReceiver}){
+function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,noticeReceiver}){
  const repository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
@@ -167,7 +168,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   eventHelperService:createEventHelperService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   grantsService:createGrantsService({repository:grantsRepository,moduleService,giftReader:giftReaderFor(fundraisingService),summary:createGrantsSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),clock:()=>new Date(nowMs(clock))}),
   fundraisingReceiptInstaller:(router,{guards})=>installFundraisingReceiptRoutes(router,{receiptService:createFundraisingReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),annualReceiptService:createAnnualReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),guards}),
-  crmDocumentService:createCrmDocumentService({repository:createCrmDocumentRepository({tenantPool,auditService}),moduleService,objectStoreForTenant,scanDocument}),
+  crmDocumentService:createCrmDocumentService({repository:createCrmDocumentRepository({tenantPool,auditService}),moduleService,objectStoreForTenant,scanDocument,scanner}),
   crmMergeService:createCrmMergeService({tenantPool,moduleService,auditService,reviewSecret:derivedSecret(config.sessionSecret,'crm-party-merge-review'),clock:()=>new Date(nowMs(clock))}),
   crmService:createCrmService({repository:crmRepository,moduleService,memberDirectory:identityService}),
   crmDirectoryService:createCrmDirectoryService({tenantPool,moduleService,auditService,reviewSecret:derivedSecret(config.sessionSecret,'crm-directory-review'),clock}),
@@ -193,7 +194,9 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
  if(!renderProxy&&(!Array.isArray(config.network?.trustedProxyCidrs)||!config.network.trustedProxyCidrs.length))throw new TypeError('Production application requires an explicit trusted proxy allowlist.');
- const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,deliverInvitation,noticeReceiver});
+ // One live check of the scanner gates both CRM documents and grant evidence.
+ const scanner=createScannerHealth(scanDocument);
+ const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,noticeReceiver});
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
@@ -313,7 +316,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,requireModule});
  if(tenantPool&&resolved.grantsService&&resolved.auditService&&resolved.moduleService){
   const currentTime=()=>new Date(nowMs(clock));
-  const service=createGrantEvidenceService({tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,objectStoreForTenant,scanDocument,clock:currentTime});
+  const service=createGrantEvidenceService({tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,objectStoreForTenant,scanDocument,scanner,clock:currentTime});
   installGrantEvidenceRoutes(app,{...connectionGuards,service,clock:currentTime});
  }
  if(tenantPool&&resolved.fundraisingService&&resolved.moduleService&&resolved.auditService){

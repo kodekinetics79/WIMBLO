@@ -2,6 +2,9 @@ import {randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
 import {OBJECT_CONTENT_TYPES,OBJECT_MAX_BYTES,ENCRYPTION_ALGORITHM} from '../persistence/objectStore.js';
 import {PERSISTENCE_CODES as C,persistenceFail as fail} from '../persistence/contract.js';
+import {createScannerHealth} from './scannerHealth.js';
+
+export const UPLOADS_UNAVAILABLE='File uploads are not available yet.';
 
 const uuid=z.string().uuid();
 const scope=z.enum(['tenant','administrators']);
@@ -27,7 +30,7 @@ const administrator=role=>role==='owner'||role==='admin';
 const publicDocument=row=>({documentId:row.documentId,subjectId:row.subjectId,accessScope:row.accessScope,version:row.version,currentRevision:row.currentRevision,legalHold:row.legalHold,retainUntil:row.retainUntil,createdAt:row.createdAt,updatedAt:row.updatedAt,...(row.fileName?{fileName:row.fileName,contentType:row.contentType,sizeBytes:row.sizeBytes}:{})});
 const publicRevision=row=>({revision:row.revision,fileName:row.fileName,contentType:row.contentType,sizeBytes:row.sizeBytes,createdAt:row.revisionCreatedAt??row.createdAt,accessScope:row.revisionAccessScope??row.accessScope,legalHold:row.objectLegalHold,retainUntil:row.objectRetainUntil});
 
-export function createCrmDocumentService({repository,moduleService,objectStoreForTenant=null,scanDocument=null}={}){
+export function createCrmDocumentService({repository,moduleService,objectStoreForTenant=null,scanDocument=null,scanner=createScannerHealth(scanDocument)}={}){
  if(!repository||!moduleService?.authorize)throw new TypeError('Document repository and module service are required.');
  async function authorize(input,action='read'){
   const {tenantId,actorIdentityId,actorRole,auditSession}=input;
@@ -53,37 +56,46 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
  }
  async function objectWork(work){try{return await work();}catch{fail(C.UNAVAILABLE,'Private document bytes could not be verified. The upload catalogue is retained for reconciliation.');}}
  return {
-  async list(input){await authorize(input);const page=await repository.list({...input,...parseDocumentInput(documentPageSchema,{limit:input.limit,offset:input.offset})});return {...page,documents:page.documents.map(publicDocument),uploadAvailable:Boolean(objectStoreForTenant&&scanDocument),unavailableReason:!objectStoreForTenant?'Private document storage is not configured.':!scanDocument?'Document scanning is not configured.':null};},
+  async list(input){await authorize(input);const page=await repository.list({...input,...parseDocumentInput(documentPageSchema,{limit:input.limit,offset:input.offset})});const uploadAvailable=Boolean(objectStoreForTenant)&&await scanner.available();return {...page,documents:page.documents.map(publicDocument),uploadAvailable,unavailableReason:uploadAvailable?null:UPLOADS_UNAVAILABLE};},
   async quarantine(input){await authorize(input);if(!administrator(input.actorRole))fail(C.ISOLATION,'Only administrators may review quarantine.');return repository.quarantine({...input,...parseDocumentInput(documentPageSchema,{limit:input.limit,offset:input.offset})});},
   async revisions(input){await authorize(input);await get(input);const page=await repository.revisions({...input,...parseDocumentInput(documentPageSchema,{limit:input.limit,offset:input.offset})});return {...page,revisions:page.revisions.map(publicRevision)};},
   async upload(input){
    const metadata=validateDocumentUpload(input),subject=await authorize(input,'write');
    if(input.documentId&&input.accessScope!==undefined)fail(C.INVALID,'Revision uploads cannot change access scope.');
    if(!administrator(input.actorRole)&&metadata.accessScope&&metadata.accessScope!=='tenant')fail(C.ISOLATION,'Only administrators can choose restricted access.');
-   if(typeof scanDocument!=='function')fail(C.UNAVAILABLE,'Document scanning is not configured.');
-   const previous=input.documentId?await get(input):null;
-   if(previous&&previous.version!==metadata.expectedVersion)fail(C.CONFLICT,'The document changed. Reload before uploading a revision.');
-   const documentId=previous?.documentId??randomUUID(),revision=(previous?.currentRevision??0)+1;
+   if(!await scanner.available())fail(C.UNAVAILABLE,UPLOADS_UNAVAILABLE);
+   const current=async context=>{
+    const row=input.documentId?await get(context):null;
+    if(row&&row.version!==metadata.expectedVersion)fail(C.CONFLICT,'The document changed. Reload before uploading a revision.');
+    return row;
+   };
+   await current(input);
    const store=await storage(input.tenantId),objectId=randomUUID();
-   const object=await objectWork(async()=>{
-    const meta=await store.put({tenantId:input.tenantId,objectId,revision:1,bytes:input.bytes,contentType:metadata.contentType,legalHold:previous?.legalHold??false,retainUntil:previous?.retainUntil??null});
-    const verified=await store.get({tenantId:input.tenantId,objectId,revision:1});
-    if(meta.tenantId!==input.tenantId||meta.objectId!==objectId||meta.revision!==1||meta.state!=='active'||!meta.providerVersion||meta.providerVersion==='null'||meta.encryptionAlgorithm!==ENCRYPTION_ALGORITHM||meta.custody!=='application-managed-key'||meta.encryptionKeyId!==store.encryption.keyId||meta.contentType!==metadata.contentType||meta.sha256!==createHash('sha256').update(input.bytes).digest('hex')||!verified.bytes.equals(input.bytes))throw new Error('Object verification failed.');
-    return meta;
-   });
-   const fresh=await refresh(input,'write');
-   if(!administrator(fresh.actorRole)&&metadata.accessScope==='administrators')fail(C.ISOLATION,'Only administrators can choose restricted access.');
-   if(previous)await get(fresh);
-   await repository.recordScan({...fresh,object,fileName:metadata.fileName,status:'pending',engine:null});
+   // Scanning finishes before anything is stored. The scanner gets its own copy.
+   const bytes=Buffer.from(input.bytes),sha256=createHash('sha256').update(bytes).digest('hex');
    let receipt;
    try{
     const signal=AbortSignal.timeout(30000);
-    receipt=await Promise.race([scanDocument({bytes:input.bytes,contentType:metadata.contentType,sha256:object.sha256,signal}),new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('Scan timed out')),{once:true}))]);
-    if(!receipt||!['clean','quarantined'].includes(receipt.status)||receipt.sha256!==object.sha256||typeof receipt.engine!=='string'||!receipt.engine.trim()||receipt.engine.length>120||/[\x00-\x1f\x7f]/.test(receipt.engine))throw new Error('Unverified scan');
-   }catch{
-    await repository.recordScan({...fresh,object,fileName:metadata.fileName,status:'unavailable',engine:null});
-    fail(C.UNAVAILABLE,'Document scanning is unavailable. The file remains quarantined and cannot be downloaded.');
-   }
+    receipt=await Promise.race([scanner.scan({bytes:Buffer.from(bytes),contentType:metadata.contentType,sha256,signal}),new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('Scan timed out')),{once:true}))]);
+    if(!receipt||!['clean','quarantined'].includes(receipt.status)||receipt.sha256!==sha256||typeof receipt.engine!=='string'||!receipt.engine.trim()||receipt.engine.length>120||/[\x00-\x1f\x7f]/.test(receipt.engine))throw new Error('Unverified scan');
+   }catch{fail(C.UNAVAILABLE,'The file could not be checked, so nothing was saved.');}
+   // Access, the document version and any new legal hold are read again after the scan.
+   const allowed=async()=>{
+    const context=await refresh(input,'write');
+    if(!administrator(context.actorRole)&&metadata.accessScope==='administrators')fail(C.ISOLATION,'Only administrators can choose restricted access.');
+    return context;
+   };
+   const previous=await current(await allowed());
+   const documentId=previous?.documentId??randomUUID(),revision=(previous?.currentRevision??0)+1;
+   const object=await objectWork(async()=>{
+    const meta=await store.put({tenantId:input.tenantId,objectId,revision:1,bytes,contentType:metadata.contentType,legalHold:previous?.legalHold??false,retainUntil:previous?.retainUntil??null});
+    const verified=await store.get({tenantId:input.tenantId,objectId,revision:1});
+    if(meta.tenantId!==input.tenantId||meta.objectId!==objectId||meta.revision!==1||meta.state!=='active'||!meta.providerVersion||meta.providerVersion==='null'||meta.encryptionAlgorithm!==ENCRYPTION_ALGORITHM||meta.custody!=='application-managed-key'||meta.encryptionKeyId!==store.encryption.keyId||meta.contentType!==metadata.contentType||meta.sha256!==sha256||!verified.bytes.equals(bytes))throw new Error('Object verification failed.');
+    return meta;
+   });
+   const fresh=await allowed();
+   if(previous)await get(fresh);
+   await repository.recordScan({...fresh,object,fileName:metadata.fileName,status:'pending',engine:null});
    const finalContext=await refresh(fresh,'write');
    const scan=await repository.recordScan({...finalContext,object,fileName:metadata.fileName,status:receipt.status,engine:receipt.engine});
    if(receipt.status!=='clean')throw Object.assign(new Error('The file was quarantined by the document scanner.'),{status:422,code:'DOCUMENT_QUARANTINED'});
