@@ -35,12 +35,12 @@ export const CAPABILITY_CATALOG=Object.freeze([
  })),
  entry('marketing','Marketing',['core'],implementation.available({
   migrations:['59','60','61','62'],routes:[
-   '/api/marketing/campaigns/:campaignId/test-run',
+   '/api/marketing/campaigns/:campaignId/test-run','/api/marketing/campaigns/:campaignId/results',
    '/api/marketing/campaigns','/api/marketing/campaigns/:campaignId','/api/marketing/campaigns/:campaignId/approve',
    '/api/marketing/audiences','/api/marketing/audiences/:audienceId','/api/marketing/audiences/:audienceId/preview',
    '/api/marketing/templates','/api/marketing/templates/:templateId','/api/marketing/templates/:templateId/approve',
    '/api/marketing/contacts','/api/marketing/contacts/:contactId','/api/marketing/contacts/:contactId/decisions'],
-  tables:['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('service','Service',['core'],implementation.available({
   migrations:['66','67','68'],routes:[
    '/api/service/cases/:caseId/task',
