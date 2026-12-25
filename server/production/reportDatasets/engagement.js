@@ -31,6 +31,7 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
   {eventId:['event_id','id'],eventName:['event_name','text'],eventStartsAt:['event_starts_at','date'],ticketName:['ticket_name','text'],
    status:['status','text'],partyId:['party_id','id'],createdAt:['created_at','date'],checkedInAt:['checked_in_at','date']}),
  // One row per signup, cancelled ones included, as the opportunity screen lists them. The cancellation reason stays out.
+ // Reports keep these readable while Core or Volunteers is paused, by design; the screen refuses even reads when Core is.
  volunteer_signups:dataset('volunteer','volunteer_signups','signup_id','shift_starts_at',
   `SELECT v.tenant_id,v.signup_id,o.name AS opportunity_name,s.name AS shift_name,s.starts_at AS shift_starts_at,v.status,v.party_id,v.created_at
    FROM volunteer_signups v

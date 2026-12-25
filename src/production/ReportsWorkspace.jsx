@@ -52,9 +52,9 @@ export const REPORT_DATASETS=Object.freeze({
   volunteer_signups:Object.freeze({label:'Volunteer shift sign-ups',pack:'volunteer',pulse:'Sign-up pulse',noun:'volunteer shift sign-ups',utc:true,savable:false,dateBasis:'Shift start date (UTC)',defaultColumns:['opportunityName','shiftName','shiftStartsAt','status'],
     fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['shiftStartsAt','Shift starts','date'],['status','Status','text'],['partyId','Person ID','id'],['createdAt','Signed up','date']])}),
   // The volunteer screens keep hours from viewers and need the module switched on, so the report does too.
-  volunteer_hours:Object.freeze({label:'Volunteer hours',pack:'volunteer',pulse:'Hours pulse',noun:'volunteer hour entries',utc:true,savable:false,roles:['owner','admin','staff'],requiresEnabled:true,dateBasis:'Shift start date (UTC)',
+  volunteer_hours:Object.freeze({label:'Volunteer hours',pack:'volunteer',pulse:'Hours pulse',noun:'volunteer hour entries',utc:true,savable:false,roles:['owner','admin','staff'],requiresEnabled:true,dateBasis:'Service start date (UTC)',
     defaultColumns:['opportunityName','shiftName','status','minutes','startsAt'],
-    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Shift starts','date'],['decidedAt','Decided','date']])})
+    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Service starts','date'],['decidedAt','Decided','date']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity}){
