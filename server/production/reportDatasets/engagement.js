@@ -1,0 +1,56 @@
+// Events and volunteering report datasets (design section 1.3, slice R2). Each source follows the rule of the
+// module screen it reports on, and every column is chosen: no names of people, emails or free text about a person.
+// None is savable until crm_saved_reports' dataset CHECK is widened (slice R6).
+const EVERYONE=['owner','admin','staff','viewer'];
+const dataset=(module,table,id,date,source,fields,extra={})=>({
+ table,id,date,module,source:`(${source}) AS ${table}`,
+ readRoles:EVERYONE,exportRoles:['owner','admin'],recentAuth:false,savable:false,schedulable:true,
+ fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type]])=>[name,{column,type}])),...extra
+});
+
+export const ENGAGEMENT_DATASETS=Object.freeze({
+ // Counts as eventsRepository.summaries: a checked-in registration still holds its confirmed place.
+ events:dataset('events','events','event_id','starts_at',
+  `SELECT e.tenant_id,e.event_id,e.name,e.starts_at,e.ends_at,e.status,e.capacity::bigint AS capacity,
+    count(*) FILTER (WHERE r.status IN ('confirmed','checked_in')) AS confirmed,
+    count(*) FILTER (WHERE r.status='waitlisted') AS waitlisted,
+    count(*) FILTER (WHERE r.status='checked_in') AS checked_in,
+    count(*) FILTER (WHERE r.status='cancelled') AS cancelled
+   FROM event_sessions e LEFT JOIN event_registrations r ON r.tenant_id=e.tenant_id AND r.event_id=e.event_id
+   WHERE e.tenant_id=$1 GROUP BY e.tenant_id,e.event_id`,
+  {name:['name','text'],startsAt:['starts_at','date'],endsAt:['ends_at','date'],status:['status','text'],capacity:['capacity','integer'],
+   confirmed:['confirmed','integer'],waitlisted:['waitlisted','integer'],checkedIn:['checked_in','integer'],cancelled:['cancelled','integer']}),
+ // One row per registration, cancelled ones included, as the event screen lists them. Registering again is a new row.
+ event_registrations:dataset('events','event_registrations','registration_id','created_at',
+  `SELECT r.tenant_id,r.registration_id,r.event_id,e.name AS event_name,e.starts_at AS event_starts_at,t.name AS ticket_name,
+    r.status,r.party_id,r.created_at,r.checked_in_at
+   FROM event_registrations r
+   JOIN event_sessions e ON e.tenant_id=r.tenant_id AND e.event_id=r.event_id
+   JOIN event_ticket_types t ON t.tenant_id=r.tenant_id AND t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
+   WHERE r.tenant_id=$1`,
+  {eventId:['event_id','id'],eventName:['event_name','text'],eventStartsAt:['event_starts_at','date'],ticketName:['ticket_name','text'],
+   status:['status','text'],partyId:['party_id','id'],createdAt:['created_at','date'],checkedInAt:['checked_in_at','date']}),
+ // One row per signup, cancelled ones included, as the opportunity screen lists them. The cancellation reason stays out.
+ volunteer_signups:dataset('volunteer','volunteer_signups','signup_id','shift_starts_at',
+  `SELECT v.tenant_id,v.signup_id,o.name AS opportunity_name,s.name AS shift_name,s.starts_at AS shift_starts_at,v.status,v.party_id,v.created_at
+   FROM volunteer_signups v
+   JOIN volunteer_shifts s ON s.tenant_id=v.tenant_id AND s.opportunity_id=v.opportunity_id AND s.shift_id=v.shift_id
+   JOIN volunteer_opportunities o ON o.tenant_id=v.tenant_id AND o.opportunity_id=v.opportunity_id
+   WHERE v.tenant_id=$1`,
+  {opportunityName:['opportunity_name','text'],shiftName:['shift_name','text'],shiftStartsAt:['shift_starts_at','date'],
+   status:['status','text'],partyId:['party_id','id'],createdAt:['created_at','date']}),
+ // As volunteerHours: the latest event of a signup is its record, so corrected and reversed hours count once.
+ // The hours screen is closed to viewers and needs the module switched on, not merely readable.
+ volunteer_hours:dataset('volunteer','volunteer_hours','signup_id','starts_at',
+  `SELECT h.tenant_id,h.signup_id,o.name AS opportunity_name,s.name AS shift_name,v.party_id,
+    CASE h.action WHEN 'submitted' THEN 'pending' ELSE h.action END AS status,h.minutes::bigint AS minutes,h.starts_at,
+    CASE WHEN h.action<>'submitted' THEN h.at END AS decided_at
+   FROM (SELECT DISTINCT ON (opportunity_id,shift_id,signup_id) tenant_id,opportunity_id,shift_id,signup_id,action,minutes,starts_at,at
+     FROM volunteer_hour_events WHERE tenant_id=$1 ORDER BY opportunity_id,shift_id,signup_id,version DESC) h
+   JOIN volunteer_signups v ON v.tenant_id=h.tenant_id AND v.opportunity_id=h.opportunity_id AND v.shift_id=h.shift_id AND v.signup_id=h.signup_id
+   JOIN volunteer_shifts s ON s.tenant_id=h.tenant_id AND s.opportunity_id=h.opportunity_id AND s.shift_id=h.shift_id
+   JOIN volunteer_opportunities o ON o.tenant_id=h.tenant_id AND o.opportunity_id=h.opportunity_id`,
+  {opportunityName:['opportunity_name','text'],shiftName:['shift_name','text'],partyId:['party_id','id'],status:['status','text'],
+   minutes:['minutes','integer'],startsAt:['starts_at','date'],decidedAt:['decided_at','date']},
+  {readRoles:['owner','admin','staff'],schedulable:false,requiresEnabled:true})
+});
