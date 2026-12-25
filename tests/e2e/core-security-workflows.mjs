@@ -64,7 +64,7 @@ export async function runCoreSecurityWorkflows({page,harness,account,mobile,part
   return url.origin===harness.origin&&reportReads.has(url.pathname)&&response.request().method()==='GET';
  }),(async()=>{
   if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
-  await page.getByRole('navigation').getByRole('button',{name:'Reports & data',exact:true}).click();
+  await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:'Reports & data',exact:true}).click();
  })()]);
  assert.equal(refused.status(),401);
  await page.getByRole('heading',{name:'Sign in to Wimblo',exact:true}).waitFor();

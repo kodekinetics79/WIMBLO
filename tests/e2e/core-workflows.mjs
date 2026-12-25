@@ -124,7 +124,7 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
 
  const timelineResponse=responseFor(page,`/api/crm/subjects/${id}/timeline`,'GET');
  if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
- await page.getByRole('navigation').getByRole('button',{name:'Work timeline',exact:true}).click();
+ await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:'Work timeline',exact:true}).click();
  const response=await timelineResponse;assert.equal(response.status(),200);
  let timeline=await response.json(),items=[...timeline.items];
  await page.getByRole('heading',{name:'Relationship timeline',exact:true}).waitFor();
@@ -159,10 +159,12 @@ export async function runTimelineUnavailableRetry({page,origin,subjectId,mobile,
  let abortedRequests=0;
  const abortOnce=async route=>{assert.equal(route.request().method(),'GET');abortedRequests++;await route.abort('failed');};
  await openPeople(page,mobile);
+ // The person's page reads the same timeline path. Let it finish, so the abort hits the Work timeline's own read.
+ await page.locator('.person-section').filter({has:page.getByRole('heading',{level:3,name:'Timeline',exact:true})}).getByRole('listitem').first().waitFor();
  await page.route(match,abortOnce,{times:1});
  try{
   if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
-  await page.getByRole('navigation').getByRole('button',{name:'Work timeline',exact:true}).click();
+  await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:'Work timeline',exact:true}).click();
   await page.locator('.record-timeline').getByRole('alert').filter({hasText:'The workspace could not be reached.'}).waitFor();
   assert.equal(abortedRequests,1,'Only one actual timeline GET is aborted');
   assert.equal(await page.getByRole('heading',{name:'No history yet',exact:true}).count(),0,'Unavailable history must not claim successful empty history');

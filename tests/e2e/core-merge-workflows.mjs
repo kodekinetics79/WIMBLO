@@ -157,6 +157,11 @@ export async function runCoreMerge({root, chrome}) {
         axe.push(await audit(page, 'retained-original'));
         await panel(page).getByRole('button', {name: 'Open survivor', exact: true}).click();
         await page.getByRole('heading', {name: target.displayName, exact: true}).waitFor();
+        // A link to the merged record opens the survivor, says so, and puts the survivor's address and name in front.
+        await page.goto(`${harness.origin}/?view=people&id=${source.partyId}`);
+        await page.getByText(`You opened ${source.displayName} (merged). Showing the current record.`, {exact: true}).waitFor();
+        await page.getByRole('heading', {level: 2, name: target.displayName, exact: true}).and(page.locator(':focus')).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('id'), target.partyId);
         console.log(`Core merge: ${viewport.name} normal merge, retained reload and survivor navigation verified`);
 
         const staleSource = await createParty(page, type, `Manual source ${suffix}`), staleTarget = await createParty(page, type, `Manual survivor ${suffix}`);

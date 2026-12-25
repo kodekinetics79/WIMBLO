@@ -206,7 +206,7 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,worker,helper
  await deniedGrant(staff,fixture.path,persisted.contact,'staff',403);
 
  if(mobile)await enter(viewer,'Menu, open navigation');
- const nav=viewer.getByRole('navigation');
+ const nav=viewer.getByRole('navigation',{name:'Workspace sections'});
  await button(nav,'People & organizations').waitFor();
  assert.equal(await nav.getByRole('button',{name:/^Marketing/}).count(),0);
  const denied=await viewer.evaluate(async paths=>Promise.all(paths.map(async path=>(await fetch(path)).status)),[contacts,fixture.path]);

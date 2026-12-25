@@ -9,7 +9,7 @@ export async function closeCoreAcceptance(browser,cleanupHarness){
  const failures=[];
  try{await browser?.close();}catch(error){failures.push(error);}
  try{await cleanupHarness?.();}catch(error){failures.push(error);}
- if(failures.length)throw new AggregateError(failures,'Core acceptance cleanup failed');
+ if(failures.length)throw new AggregateError(failures,`Core acceptance cleanup failed: ${failures.map(error=>error.message).join('; ')}`);
 }
 
 export async function runCoreAcceptance({root,chrome,securityOnly=false}){
