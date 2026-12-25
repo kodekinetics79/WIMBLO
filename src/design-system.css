@@ -263,3 +263,95 @@ summary { min-height: 24px; padding-block: 4px; cursor: pointer; }
 .empty-state h2 { color: var(--ink); margin-bottom: var(--space-1); font-size: var(--text-section); }
 /* Keyboard users see which scrolling table has focus. */
 .table-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* =====================================================================================
+   Surface pass (2026-12): quiet chrome, one ledger rule, one number that matters.
+   - Neutral graphite surfaces. The rail is a light neutral, not a navy slab; selection is a
+     white step with a hairline, not a peach block.
+   - Colour is held back for content: the current month in the chart, the single hero figure,
+     the primary action. Nothing in the chrome glows, glosses or casts shadow.
+   - Signature: a 1px ink rule opens each figures strip, the way a ledger opens a column.
+   ===================================================================================== */
+:root { --figure-hero: 36px; }
+
+/* ---------- Rail ---------- */
+.sidebar { background: var(--rail); border-right: 1px solid var(--line); color: var(--rail-text); --scroll-thumb: #b4b3ae; --scroll-track: var(--rail); }
+.sidebar .brand-name, .login-story .brand-name { color: var(--ink); }
+.brand-name { font-size: 20px; font-weight: 600; letter-spacing: -.03em; }
+.brand-mark { width: 32px; height: 32px; }
+.brand-mark svg { display: block; width: 32px; height: 32px; }
+.brand-mark-field { fill: var(--accent); }
+.brand-mark-stroke { fill: none; stroke: var(--white); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.brand-button { padding: var(--space-5) var(--space-4) var(--space-4); }
+.sidebar .organization, .sidebar .organization span, .sidebar .organization small { color: var(--rail-muted); }
+.sidebar .organization strong { color: var(--rail-text); }
+.sidebar nav button, .sidebar-bottom > button { border: 1px solid transparent; color: var(--rail-text); }
+.sidebar nav button:hover:not(.active), .sidebar-bottom > button:hover:not(.active) { background: var(--rail-hover); color: var(--ink); }
+.sidebar nav button.active, .sidebar-bottom > button.active,
+.sidebar nav button.active:hover, .sidebar-bottom > button.active:hover {
+  background: var(--white); border-color: var(--line); color: var(--ink); animation: none; box-shadow: none !important;
+}
+.sidebar nav button.active svg, .sidebar-bottom > button.active svg { color: var(--accent); }
+.sidebar nav button > svg, .sidebar-bottom > button > svg { color: var(--rail-muted); }
+.sidebar nav button small, .sidebar nav small { background: transparent; color: var(--rail-muted); border: 1px solid var(--line); }
+.sidebar nav button.active small { background: var(--table-header); color: var(--ink); }
+.navigation-group > summary { color: var(--rail-muted); }
+.sidebar button:focus-visible, .sidebar summary:focus-visible { outline-color: var(--focus); outline-offset: -2px; }
+.sidebar .user-profile small, .sidebar .user-profile button { color: var(--rail-muted); }
+.sidebar .user-profile strong { color: var(--ink); }
+.sidebar .avatar { background: var(--white); color: var(--ink); border: 1px solid var(--line); }
+
+/* ---------- Top bar ---------- */
+.sample-label { background: transparent; border: 0; padding: 0; color: var(--muted); }
+.sample-label i { background: var(--chart-neutral); }
+.notice-dot { background: var(--accent); border-color: var(--white); }
+
+/* ---------- Figures: a ledger rule, one hero number, no tinted cell ---------- */
+.metrics-strip, .summary-strip, .operations-overview {
+  background: transparent; border: 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); border-radius: 0;
+}
+.metrics-strip { grid-template-columns: 1.6fr 1fr 1fr 1fr; }
+.metric, .summary-strip > div { padding: var(--space-4) var(--space-5); }
+.metric:first-child, .summary-strip > div:first-child { background: transparent; border-radius: 0; padding-left: 0; }
+.metric:first-child .metric-label, .metric:first-child .metric-label svg { color: var(--muted); }
+.metric:first-child > strong, .summary-strip > div:first-child strong { font-size: var(--figure-hero); letter-spacing: -.03em; line-height: 1.1; }
+.operations-overview { padding: var(--space-4) 0; }
+.operations-overview > div:first-child strong { font-size: var(--figure-hero); }
+
+/* ---------- Chart: the one drawn moment on the dashboard ---------- */
+.chart-scene { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.chart-gridline { stroke: var(--line); stroke-dasharray: 0; }
+.chart-value-text { fill: var(--ink); }
+.chart-inspector { border-top: 1px solid var(--line); }
+.progress-track { height: 4px; background: var(--line); }
+.progress-track span { background: var(--accent); }
+
+/* ---------- Sign-in: a plain page, not a poster ---------- */
+.login-story { background: var(--rail); color: var(--ink); border-right: 1px solid var(--line); }
+.login-story h1 { color: var(--ink); font-weight: 600; font-size: 36px; line-height: 1.15; max-width: 14ch; }
+.login-story .login-message > p, .login-footer { color: var(--muted); }
+.login-story .login-message > p.login-proof { color: var(--secondary-ink); }
+.login-proof { background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: var(--space-4) 0 0; }
+.login-proof svg { color: var(--accent); }
+.login-proof small { color: var(--muted); }
+.login-form h2 { font-size: var(--text-page); }
+.about-mark { display: block; width: 96px; height: 96px; }
+.about-mark svg { width: 96px; height: 96px; }
+.about-introduction figure { align-items: flex-start; }
+.about-introduction figcaption { color: var(--muted); }
+
+/* ---------- Motion: one entrance, one curve. Opacity and transform only. ---------- */
+@keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
+.workspace-main > * { animation: view-in 200ms cubic-bezier(.2, .7, .2, 1) both; }
+.workspace-main > :nth-child(2) { animation-delay: 30ms; }
+.workspace-main > :nth-child(3) { animation-delay: 60ms; }
+.workspace-main > :nth-child(n+4) { animation-delay: 90ms; }
+.panel, .campaign-row, .task-row, tbody tr { transition: background-color 120ms ease-out, border-color 120ms ease-out; }
+
+@media (max-width: 700px) {
+  :root { --figure-hero: 28px; }
+  .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+  .metric:first-child { grid-column: 1 / -1; }
+  .login-story h1 { font-size: var(--text-page); }
+  .about-mark, .about-mark svg { width: 72px; height: 72px; }
+}
