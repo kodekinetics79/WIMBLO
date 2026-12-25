@@ -54,7 +54,19 @@ export const REPORT_DATASETS=Object.freeze({
   // The volunteer screens keep hours from viewers and need the module switched on, so the report does too.
   volunteer_hours:Object.freeze({label:'Volunteer hours',pack:'volunteer',pulse:'Hours pulse',noun:'volunteer hour entries',utc:true,savable:false,roles:['owner','admin','staff'],requiresEnabled:true,dateBasis:'Shift start date (UTC)',
     defaultColumns:['opportunityName','shiftName','status','minutes','startsAt'],
-    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Shift starts','date'],['decidedAt','Decided','date']])})
+    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Shift starts','date'],['decidedAt','Decided','date']])}),
+  // Payments, settlements and campaigns: a recent sign-in is needed, the words never claim money moved or email left.
+  payment_records:Object.freeze({label:'Payment records',pack:'payments',pulse:'Payment record pulse',noun:'payment records',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Record created date (UTC)',
+    defaultColumns:['status','amountText','createdAt'],
+    fields:fields([['status','Status','text'],['partyId','Person ID','id'],['amountText','Amount with currency (text)','text'],['amountMinor','Amount (smallest currency unit)','integer'],['currency','Currency','text'],
+      ['currencyScale','Currency decimal places','integer'],['createdAt','Created','date']])}),
+  settlements:Object.freeze({label:'Settlements entered by staff',pack:'payments',pulse:'Settlement pulse',noun:'settlements entered by staff',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Settlement entry date (UTC)',
+    defaultColumns:['status','grossText','netText','createdAt'],
+    fields:fields([['status','Status','text'],['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net (text)','text'],
+      ['currency','Currency','text'],['createdAt','Entered','date'],['postedAt','Posted','date']])}),
+  marketing_campaigns:Object.freeze({label:'Marketing campaigns',pack:'marketing',pulse:'Campaign pulse',noun:'marketing campaigns',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Latest change date (UTC)',
+    defaultColumns:['name','status','recipientCount','testRunAt'],
+    fields:fields([['name','Name','text'],['status','Status','text'],['recipientCount','Recipients','integer'],['approvedAt','Approved','date'],['testRunAt','Test run, no email sent','date']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity}){

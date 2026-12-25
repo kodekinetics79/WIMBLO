@@ -70,7 +70,7 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
 });
 
@@ -116,6 +116,35 @@ test('event and volunteer timestamps are shown in UTC and labelled so, whatever 
     const text=formatReportCell(REPORT_DATASETS[dataset],dataset==='events'||dataset==='volunteer_hours'?'startsAt':dataset==='volunteer_signups'?'shiftStartsAt':'createdAt',
       {startsAt:'2026-07-01T23:15:00.000Z',shiftStartsAt:'2026-07-01T23:15:00.000Z',createdAt:'2026-07-01T23:15:00.000Z'},{locale:'en-US',clock});
     assert.match(text,/^Jul 1, 2026, 11:15\sPM UTC$/,dataset);
+  }
+});
+
+const payments=(state='enabled',caps={read:true,write:true,export:true})=>({code:'payments',name:'Payments',state,capabilities:caps});
+const marketing=(state='enabled',caps={read:true,write:true,export:true})=>({code:'marketing',name:'Marketing',state,capabilities:caps});
+const held=['payment_records','settlements','marketing_campaigns'];
+const heldOf=(modules,role)=>availableReportDatasets(modules,role).map(item=>item.dataset).filter(name=>held.includes(name));
+
+test('payment and campaign datasets follow their module state and the roles of the module screens',()=>{
+  const on=[core(),payments(),marketing()];
+  for(const role of ['owner','admin'])assert.deepEqual(heldOf(on,role),held,role);
+  assert.deepEqual(heldOf(on,'staff'),['marketing_campaigns'],'payments are closed to staff');
+  assert.deepEqual(heldOf(on,'viewer'),[]);
+  assert.deepEqual(heldOf([core(),payments('disabled',off),marketing('disabled',off)],'owner'),[]);
+  for(const state of ['suspended','retiring'])
+    assert.deepEqual(heldOf([core(),payments(state,readOnly),marketing(state,readOnly)],'owner'),held,`${state} packs still read`);
+  for(const dataset of held)assert.deepEqual(reportAccessForDataset(on,'owner',dataset),{dataset,canImport:true,canSave:false,canExport:true});
+  assert.equal(reportAccessForDataset(on,'staff','marketing_campaigns').canExport,false);
+});
+
+test('payment and campaign reports never say paid or sent, and name test records as tests',()=>{
+  assert.deepEqual(held.map(name=>REPORT_DATASETS[name].label),['Payment records','Settlements entered by staff','Marketing campaigns']);
+  assert.equal(REPORT_DATASETS.marketing_campaigns.fields.testRunAt.label,'Test run, no email sent');
+  for(const name of held){
+    const {fields,label,pulse,noun,dateBasis}=REPORT_DATASETS[name];
+    const words=[label,pulse,noun,dateBasis,...Object.values(fields).map(field=>field.label)].join(' | ');
+    assert.doesNotMatch(words,/\bpaid\b/i,name);
+    assert.doesNotMatch(words.replace('Test run, no email sent',''),/\bsent\b/i,name);
+    assert.match(dateBasis,/\(UTC\)$/,name);
   }
 });
 
