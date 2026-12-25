@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import * as taskDates from '../src/production/taskDateTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const previousZone = process.env.TZ;
@@ -27,7 +28,7 @@ function harness(client, extra = {}) {
     useEffect(fn, next) {const i = index++; if (!deps[i] || next.some((value, j) => !Object.is(value, deps[i][j]))) effects.push(() => {cleanups[i]?.(); deps[i] = next; cleanups[i] = fn();});},
   };
   const module = {exports: {}};
-  new Function('require', 'module', 'exports', code)(id => {assert.equal(id, 'react'); return mock;}, module, module.exports);
+  new Function('require', 'module', 'exports', code)(id => {if (id === './taskDateTime.js') return taskDates; assert.equal(id, 'react'); return mock;}, module, module.exports);
   const props = {client, task: {...task}, members, writable: true, ...extra};
   const cleanup = () => cleanups.forEach(fn => fn?.());
   return {props, unmount: cleanup, render() {

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import * as taskDates from '../src/production/taskDateTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0));
-function harness(path){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
+function harness(path){let index=0,state=[],effects=[];const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
 const html=tree=>renderToStaticMarkup(tree);
 const party={partyId:'20000000-0000-4000-8000-000000000001',partyType:'person',displayName:'Avery & Co',status:'active',version:3,firstName:'Avery',lastName:'Chen'};
@@ -38,8 +39,20 @@ test('staff party update uses the saved optimistic version and replaces it with 
 });
 
 test('task owner select sends the chosen member and lifecycle uses each returned optimistic version',async()=>{
- const calls=[],taskId='60000000-0000-4000-8000-000000000001',h=harness('src/production/RelationshipWorkspace.jsx'),client={request:async(path,options)=>{calls.push([path,options]);if(path.endsWith('/tasks')&&options.method==='POST')return {task:{taskId,title:options.body.title,status:'open',ownerIdentityId:options.body.ownerIdentityId,version:1}};const previous=options.body.expectedVersion;return {task:{taskId,title:'Call back',status:options.body.status,ownerIdentityId:secondId,version:previous+1}};}},props=ready({client,writable:true});let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Create task');find(form,node=>node.props?.name==='taskTitle').props.onChange({target:{name:'taskTitle',value:'Call back'}});tree=h.render(props);form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Create task');find(form,node=>node.props?.name==='taskOwner').props.onChange({target:{name:'taskOwner',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Create task').props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);await find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes('Start task')).props.onClick();await flush();tree=h.render(props);await find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes('Complete task')).props.onClick();
- assert.deepEqual(calls.map(([,options])=>options.body),[{title:'Call back',ownerIdentityId:secondId},{status:'in_progress',expectedVersion:1},{status:'completed',expectedVersion:2}]);
+ const calls=[],h=harness('src/production/RelationshipWorkspace.jsx');let taskId;
+ const client={request:async(path,options)=>{
+  calls.push([path,options]);
+  if(path.endsWith('/tasks')&&options.method==='POST'){taskId=options.body.taskId;return {task:{...options.body,subjectId:party.partyId,status:'open',version:1}};}
+  return {task:{taskId,title:'Call back',status:options.body.status,ownerIdentityId:secondId,version:options.body.expectedVersion+1}};
+ }},props=ready({client,writable:true});
+ const taskForm=()=>find(h.render(props),node=>node.type==='form'&&node.props['aria-label']==='Create task');
+ find(taskForm(),node=>node.props?.name==='taskTitle').props.onChange({target:{name:'taskTitle',value:'Call back'}});
+ find(taskForm(),node=>node.props?.name==='taskOwner').props.onChange({target:{name:'taskOwner',value:secondId}});
+ await taskForm().props.onSubmit({preventDefault(){}});
+ for(const label of ['Start task','Complete task'])await find(h.render(props),node=>node.type==='button'&&React.Children.toArray(node.props.children).includes(label)).props.onClick();
+ assert.match(taskId,/^[a-f0-9-]{36}$/);
+ assert.deepEqual(calls.map(([path])=>path),[`/crm/subjects/${party.partyId}/tasks`,`/crm/tasks/${taskId}`,`/crm/tasks/${taskId}`]);
+ assert.deepEqual(calls.map(([,options])=>options.body),[{taskId,title:'Call back',ownerIdentityId:secondId,details:null,dueAt:null,reminderAt:null},{status:'in_progress',expectedVersion:1},{status:'completed',expectedVersion:2}]);
 });
 
 test('two sequential owner changes send selected member IDs and returned subject versions',async()=>{
