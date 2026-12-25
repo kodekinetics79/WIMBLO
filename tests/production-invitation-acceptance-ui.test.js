@@ -108,7 +108,9 @@ test('membership refresh is read only and cannot restore stale organizations aft
       return new Promise(resolve=>{finish=resolve;});}};
   const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
   // The signed-in workspace is rendered inside the wording provider.
-  h.render();await flush();const outer=h.render().props.children;assert.equal(outer.type,workspace);
+  h.render();await flush();const provider=h.render(),outer=provider.props.children;assert.equal(outer.type,workspace);
+  assert.equal(provider.type,wordingModules['./wording.jsx'].WordingProvider);assert.equal(provider.props.client,client);
+  assert.equal(provider.key,'original:0');
   const first=outer.props.onInvitationAccepted();finish({memberships:[active,{...active,membershipId:'new',tenantId:'second'}]});await first;
   assert.equal(h.render().props.children.props.memberships.length,2);assert.deepEqual(calls,['/auth/tenants','/modules','/auth/tenants']);
   const late=h.render().props.children.props.onInvitationAccepted();expired({type:'expired'});finish({memberships:[{membershipId:'late'}]});await late;

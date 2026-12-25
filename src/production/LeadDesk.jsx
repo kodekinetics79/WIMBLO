@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import SalesOwner from './SalesOwner.jsx';
 import {useWording} from './wording.jsx';
-import {lower,withArticle} from '../../shared/organizationWording.js';
+import {lower} from '../../shared/organizationWording.js';
 import './LeadDesk.css';
 
 const PAGE=6,SEARCH=10;
@@ -232,7 +232,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
   event.preventDefault();
   if(blocked()||statusChange||stale||reading.current||lead.status==='disqualified'||!page.rows.includes(lead)||!isSalesCurrency(lead.currency,lead.currencyScale)||lead.partyStatus!=='active'||!stages.some(s=>s.stageId===lead.stageId))return;
   const name=names[lead.leadId]?.trim();
-  if(!name||name.length>200){setNotice('');setError('Enter '+withArticle(terms.opportunity.singular)+' name of up to 200 characters.');return;}
+  if(!name||name.length>200){setNotice('');setError('Enter a name of up to 200 characters for the '+opportunity+'.');return;}
   return submit({lead,body:{opportunityId:crypto.randomUUID(),expectedVersion:lead.version,expectedOwnerVersion:ownerVersion(lead),name,amountCents:lead.expectedValueCents,
    currency:lead.currency,...salesScaleFields(lead.currency),probability:lead.probability,expectedCloseDate:lead.expectedCloseDate}});
  }
@@ -253,7 +253,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
      searchRows.length?searchRows.length+' active matches on this page.':'No active matches on this page.':'Enter at least two characters to find an active '+constituent+'.'}</small>
     {searchRows.length?<ul className="lead-results" aria-label={'Matching '+lower(terms.constituent.plural)}>{searchRows.map(row=><li key={row.partyId}>
      <button type="button" className="lead-secondary" disabled={locked} onClick={()=>{if(!blocked()){restoreFocus.current=true;setParty(row);setError('');}}}>
-      <strong>{row.displayName}</strong> · {row.partyType} · {row.partyId.slice(-8)}
+      <strong>{row.displayName}</strong> · {terms[row.partyType]?lower(terms[row.partyType].singular):row.partyType} · {row.partyId.slice(-8)}
      </button></li>)}</ul>:null}
     {skip||search.more?<div className="lead-actions"><button type="button" className="lead-secondary" disabled={locked||!skip} onClick={()=>!blocked()&&setSkip(skip-SEARCH)}>Previous matches</button>
      <button type="button" className="lead-secondary" disabled={locked||!search.more} onClick={()=>!blocked()&&setSkip(skip+SEARCH)}>Next matches</button></div>:null}

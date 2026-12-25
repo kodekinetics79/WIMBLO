@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERM_CHARACTERS, TERMS, resolveTerms, sameWording} from '../../shared/organizationWording.js';
+import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERMS, isTerm, resolveTerms, sameWording} from '../../shared/organizationWording.js';
 import {useWording} from './wording.jsx';
 
 const fields = [
@@ -50,8 +50,8 @@ function validate(draft) {
     if (!pair.some(Boolean)) continue;
     forms.forEach(([form], index) => {
       const value = pair[index];
-      if (!value || value.length > MAX_TERM_LENGTH || !TERM_CHARACTERS.test(value))
-        errors[`wording.${key}.${form}`] = `Enter both words, each 1 to ${MAX_TERM_LENGTH} characters, or leave both empty.`;
+      if (!isTerm(value))
+        errors[`wording.${key}.${form}`] = `Enter both words, or leave both empty. Each needs a letter or number, up to ${MAX_TERM_LENGTH} characters, with no hidden characters.`;
     });
     values.wording[key] = {singular: pair[0], plural: pair[1]};
   }
@@ -200,7 +200,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
             const name = `wording.${key}.${part}`, id = idFor(name);
             return <div key={name}>
               <label htmlFor={id}>{labelFor(name)}</label>
-              <input id={id} name={name} value={typedTerm(draft, key, part)} maxLength={MAX_TERM_LENGTH} autoComplete="off"
+              <input id={id} name={name} value={typedTerm(draft, key, part)} maxLength={MAX_TERM_LENGTH * 2} autoComplete="off"
                 placeholder={resolveTerms(draft.organizationType)[key][part]}
                 readOnly={!writable || blocked || saving} onChange={change}
                 aria-invalid={errors[name] ? 'true' : undefined}
@@ -212,7 +212,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
         {writable && !blocked && <p><button type="button" disabled={saving} onClick={usePresetWords}>Use preset words</button></p>}
         {invalid.length > 0 && <div className="prod-inline-error" ref={message} tabIndex={-1} role="alert">
           <p>Fix these fields, then save again.</p>
-          <ul>{invalid.map(([name, text]) => <li key={name}><a href={'#' + idFor(name)}>{labelFor(name)}</a>: {text}</li>)}</ul>
+          <ul>{invalid.map(([name, text]) => <li key={name}><a href={'#' + idFor(name)} onClick={event => {event.preventDefault(); document.getElementById(idFor(name))?.focus();}}>{labelFor(name)}</a>: {text}</li>)}</ul>
         </div>}
         {error && <p className="prod-inline-error" ref={message} tabIndex={-1} role="alert">
           {error}{blocked && ' Reloading shows the latest saved settings and discards the edits above.'}

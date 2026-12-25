@@ -1,11 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useWording} from './wording.jsx';
-import {lower,withArticle} from '../../shared/organizationWording.js';
+import {lower} from '../../shared/organizationWording.js';
 
 // Funder search over the existing CRM endpoint (/api/crm/parties?search=). A funder must already be an Organization party, so the request asks for
 // organizations and the list is filtered again here; there is deliberately no way to create a party from this screen. Results are plain buttons.
 export default function GrantsFunderPicker({client,value,onChange,error,errorId,describedBy,disabled=false,required=true,label='Funder',inputId='gr-funder-search',delay=250}){
-  const {terms}=useWording(),organizations=lower(terms.organization.plural),anOrganization=withArticle(terms.organization.singular);
+  const {terms}=useWording(),organizations=lower(terms.organization.plural),organization=lower(terms.organization.singular);
   const [query,setQuery]=useState(''),[results,setResults]=useState([]),[status,setStatus]=useState('idle'),generation=useRef(0);
   useEffect(()=>{
     const needle=query.trim();
@@ -36,8 +36,8 @@ export default function GrantsFunderPicker({client,value,onChange,error,errorId,
     {results.length?<ul className="fr-picker-results" aria-label={`Matching ${organizations}`}>{results.map(party=>
       <li key={party.partyId}>
         <button type="button" onClick={()=>{onChange({partyId:party.partyId,displayName:party.displayName,partyType:party.partyType});setQuery('');}}>
-          <strong>{party.displayName}</strong> <small>{party.partyType}</small></button></li>)}</ul>:null}
-    <small id={`${inputId}-note`} className="fr-help">A funder must already be {anOrganization}. Find or add it in <a href="?view=people">{terms.person.plural} &amp; {organizations}</a>.</small>
+          <strong>{party.displayName}</strong> <small>{party.partyType==='organization'?organization:party.partyType}</small></button></li>)}</ul>:null}
+    <small id={`${inputId}-note`} className="fr-help">Funders come from existing {organization} records. Find or add one in <a href="?view=people">People &amp; organizations</a>.</small>
     {error?<small id={errorId} className="fr-error">{error}</small>:null}
   </div>;
 }

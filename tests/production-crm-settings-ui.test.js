@@ -36,7 +36,14 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(handle=()=>({settings}),writable=true){
   const calls=[],confirmed=[],worded=[];
   const props={client:{async request(path,options={}){calls.push({path,...options});return handle(options);}},writable,onApplied:value=>confirmed.push(value)};
-  const values=[],deps=[],cleanup=[];let index=0,effects=[];
+  const values=[],deps=[],cleanup=[],focused=[];let index=0,effects=[];
+  // Stand in for React attaching refs to elements, so focus moves can be observed.
+  function attach(node){
+    if(!node||typeof node!=='object')return;
+    const ref=node.props?.ref;
+    if(ref)ref.current={focus:()=>focused.push(node),querySelector:()=>null};
+    for(const child of React.Children.toArray(node.props?.children))attach(child);
+  }
   const Viewer=component('WorkspaceSettings.jsx',{...React,
     useState(initial){
       const i=index++;if(!(i in values))values[i]=typeof initial==='function'?initial():initial;
@@ -51,6 +58,7 @@ function harness(handle=()=>({settings}),writable=true){
   const wording={apply:value=>worded.push(value)};
   function render(){
     index=0;effects=[];const tree=Viewer(props);
+    attach(tree);
     for(const effect of effects)effect();
     return tree;
   }
@@ -60,7 +68,7 @@ function harness(handle=()=>({settings}),writable=true){
     for(const child of React.Children.toArray(node.props?.children)){const match=find(child,name);if(match)return match;}
   }
   const field=name=>find(render(),name);
-  return {calls,confirmed,worded,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
+  return {calls,confirmed,worded,props,field,focused,tree:render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
     change(name,value){field(name).props.onChange({target:{name,value}});},
     save(){return field('form').props.onSubmit({preventDefault(){}});},
     async click(name){
@@ -152,4 +160,31 @@ test('reset returns every term to the preset and half-filled terms are refused w
   await h.click('Use preset words');
   assert.equal(h.field('wording.case.singular').props.value,'');assert.equal(h.field('wording.gift.singular').props.value,'');
   await h.save();assert.deepEqual(h.calls[1].body.wording,{});h.unmount();
+});
+
+test('a failed save moves focus to the error summary, whose links focus their field',async()=>{
+  const h=await ready();
+  term(h,'gift','singular','Levy');await h.save();h.tree();
+  const summary=h.focused.at(-1);
+  assert.equal(summary.props.role,'alert');assert.equal(summary.props.tabIndex,-1);
+  assert.match(renderToStaticMarkup(summary),/Fix these fields/);
+  const link=(function find(node){
+    if(!node||typeof node!=='object')return null;
+    if(node.type==='a')return node;
+    for(const child of React.Children.toArray(node.props?.children)){const match=find(child);if(match)return match;}
+  })(summary);
+  const asked=[];let prevented=false;const original=globalThis.document;
+  globalThis.document={getElementById:id=>({focus:()=>asked.push(id)})};
+  try{link.props.onClick({preventDefault(){prevented=true;}});}finally{globalThis.document=original;}
+  assert.ok(prevented);assert.deepEqual(asked,['workspace-wording-gift-plural']);h.unmount();
+});
+test('the form refuses hidden or blank words and counts length by code point, like the server',async()=>{
+  const h=await ready(({method,body})=>method==='PUT'?{settings:{...body,expectedVersion:undefined,version:7}}:{settings});
+  for(const value of ['Le\u200bvy','\u3164','Le\u202evy','\u{20000}'.repeat(41)]){
+    term(h,'gift','singular',value);term(h,'gift','plural','Levies');await h.save();
+    assert.ok(h.field('wording.gift.singular').props['aria-invalid'],JSON.stringify(value));assert.equal(h.calls.length,1);
+  }
+  assert.ok(h.field('wording.gift.singular').props.maxLength>=80,'the input must not cut 40 two-unit characters');
+  term(h,'gift','singular','\u{20000}'.repeat(40));await h.save();
+  assert.equal(h.calls[1].body.wording.gift.singular,'\u{20000}'.repeat(40));h.unmount();
 });

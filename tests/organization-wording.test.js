@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ORGANIZATION_TYPES,TERMS,PRESETS,resolveTerms,sameWording,lower,withArticle} from '../shared/organizationWording.js';
+import {ORGANIZATION_TYPES,TERMS,PRESETS,resolveTerms,sameWording,lower,isTerm} from '../shared/organizationWording.js';
 
 test('every organization type has a singular and plural preset for every term',()=>{
  assert.deepEqual(Object.keys(ORGANIZATION_TYPES),['charity','association','small_business','service_organization']);
@@ -25,6 +25,17 @@ test('wording equality ignores key order',()=>{
  assert.ok(sameWording({gift,case:gift},{case:{plural:'B',singular:'A'},gift}));
  assert.ok(!sameWording({gift},{}));
 });
-test('words keep acronyms when lower-cased and take the right article',()=>{
- assert.deepEqual([lower('Opportunities'),lower('NGO partner'),withArticle('Organization'),withArticle('Deal')],['opportunities','NGO partner','an organization','a deal']);
+test('only built-in words change case mid-sentence; a saved word keeps the case the workspace typed',()=>{
+ assert.deepEqual(['Opportunities','People','Deal','NGOs','Levy','NGO partner'].map(lower),['opportunities','people','deal','NGOs','Levy','NGO partner']);
+});
+// Words the screens may show, and text that must never reach them. The same rule runs in the form and the server.
+export const good={persian:'\u0645\u06cc\u200c\u0634\u0648\u062f',arabic:'\u0645\u062a\u0628\u0631\u0639',accented:'\u00c9l\u00e8ve donn\u00e9es',cjk:'\u6350\u8d08\u8005',
+ decomposed:'Cafe\u0301',joinerAfterMark:'\u0915\u094d\u200d\u0937',forty:'\u{20000}'.repeat(40)};
+export const bad={zeroWidthSpace:'Gi\u200bft',onlyZeroWidthSpace:'\u200b',hangulFiller:'\u3164',halfwidthFiller:'\uffa0',override:'Gift\u202egift',
+ lineSeparator:'Gi\u2028ft',paragraphSeparator:'Gi\u2029ft',loneSurrogate:'Gi\ud800ft',control:'Gi\u0085ft',leadingJoiner:'\u200cGift',trailingJoiner:'Gift\u200d',
+ doubleJoiner:'Gi\u200c\u200cft',joinerBesideSpace:'Gi \u200cft',noLetterOrNumber:'--',empty:'',tooLong:'\u{20000}'.repeat(41)};
+test('a term needs a visible letter or number and no hidden characters, counted by code point',()=>{
+ for(const [name,value] of Object.entries(good))assert.ok(isTerm(value),name);
+ for(const [name,value] of Object.entries(bad))assert.ok(!isTerm(value),name);
+ for(const value of [null,undefined,5])assert.ok(!isTerm(value));
 });

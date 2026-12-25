@@ -48,10 +48,12 @@ export function reportDatasets({person,organization,donor,gift,opportunity}){
   const worded=(spec,changes,labels={})=>({...spec,...changes,fields:Object.fromEntries(Object.entries(spec.fields)
     .map(([name,field])=>[name,labels[name]?{...field,label:labels[name]}:field]))});
   const base=REPORT_DATASETS,donorId=`${donor.singular} ID`,giftDate=`${gift.singular} date`;
+  // A renamed dataset carries its own mid-sentence form, so a saved word such as NGOs keeps its capitals.
+  const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
   return {...base,
-    parties:worded(base.parties,{label:`${person.plural} and ${lower(organization.plural)}`}),
-    opportunities:worded(base.opportunities,{label:opportunity.plural}),
-    gifts:worded(base.gifts,{label:gift.plural,pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},
+    parties:worded(base.parties,named(base.parties,`${person.plural} and ${lower(organization.plural)}`,`${lower(person.plural)} and ${lower(organization.plural)}`)),
+    opportunities:worded(base.opportunities,named(base.opportunities,opportunity.plural,lower(opportunity.plural))),
+    gifts:worded(base.gifts,{...named(base.gifts,gift.plural,lower(gift.plural)),pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},
       {giftType:`${gift.singular} type`,giftKind:`${gift.singular} kind`,giftDate,partyId:donorId}),
     pledges:worded(base.pledges,{},{partyId:donorId})};
 }
@@ -190,7 +192,7 @@ function previewTable({spec,shown,display,prepared=false,fullExport=false}){
   if(shown?.status!=='ready')return null;
   if(!shown.rows.length)return <p role="status">No rows match this definition.</p>;
   return <>
-    <div className="report-table-wrap"><table className="report-table"><caption>{prepared?'Prepared report':`Preview of ${spec.label.toLowerCase()}`}</caption>
+    <div className="report-table-wrap"><table className="report-table"><caption>{prepared?'Prepared report':`Preview of ${spec.caption??spec.label.toLowerCase()}`}</caption>
       <thead><tr>{shown.columns.map(name=><th key={name} scope="col">{reportColumnLabel(spec,name,shown.columns)}</th>)}</tr></thead>
       <tbody>{shown.rows.map((row,index)=><tr key={index}>{shown.columns.map(name=><td key={name} className={isMoney(spec,name)?'report-num':undefined}>
         {formatReportCell(spec,name,row,{columns:shown.columns,locale:display.locale,clock:display.clock})}</td>)}</tr>)}</tbody></table></div>
@@ -514,10 +516,10 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
           </nav>:null}
         </>}
       </article>
-      {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions])} client={client} savedReports={savedReports}
+      {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions.map(({dataset,canSave,canExport})=>[dataset,canSave,canExport])])} client={client} savedReports={savedReports}
         options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={datasets} refreshReports={loadSavedReports}
         renderResult={result=>previewTable({spec:datasets[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
-      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. For {organizations}, contacts or links, open {terms.person.plural} &amp; {organizations} and select Import CSV.</p>
+      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open People &amp; organizations and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
           <p className="report-hint">Choose a different source column for each {people} field. Unselected columns are not imported.</p>

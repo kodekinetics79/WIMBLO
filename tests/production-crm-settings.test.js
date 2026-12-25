@@ -129,11 +129,38 @@ test('unknown types, unknown term keys, half terms and bad words are refused bef
  const f=service(base);
  for(const change of [{organizationType:'hospital'},{organizationType:null},{wording:null},{wording:{receipt:gift}},{wording:{gift:{singular:'Levy'}}},
   {wording:{gift:{...gift,dual:'Both'}}},{wording:{gift:{singular:'   ',plural:'Levies'}}},{wording:{gift:{singular:'a'.repeat(41),plural:'Levies'}}},
-  {wording:{gift:{singular:'Le\nvy',plural:'Levies'}}},{wording:{gift:{singular:'Le\u0085vy',plural:'Levies'}}},{wording:[]}]){
+  {wording:{gift:{singular:'Le\nvy',plural:'Levies'}}},{wording:{gift:{singular:'Le\u200bvy',plural:'Levies'}}},{wording:{gift:{singular:'\u3164',plural:'Levies'}}},
+  {wording:{gift:{singular:'Levy',plural:'Le\u202evies'}}},{wording:{gift:{singular:'Le\u2028vy',plural:'Levies'}}},{wording:{gift:{singular:'Le\ud800vy',plural:'Levies'}}},{wording:{gift:{singular:'Le\u0085vy',plural:'Levies'}}},{wording:[]}]){
   await assert.rejects(f.update({...base,expectedVersion:3,...change}),{status:400},JSON.stringify(change));
  }
  assert.deepEqual(f.state.writes,[]);
  await assert.doesNotReject(f.update({...base,expectedVersion:3,wording:{gift:{singular:'a'.repeat(40),plural:'b'}}}));
+});
+
+test('forty characters are counted by code point and joiners inside a word are kept',async()=>{
+ const wording={gift:{singular:'\u{20000}'.repeat(40),plural:'\u0645\u06cc\u200c\u0634\u0648\u062f'}};
+ assert.deepEqual((await service(base).update({...base,expectedVersion:3,wording})).wording,wording);
+});
+
+const stored={organizationType:'hospital',wording:{gift:{singular:'Levy',plural:'Levies'},case:{singular:'Matter'},member:{singular:'Mem\u200bber',plural:'Members'},
+ volunteer:'Helper',household:{singular:'Household',plural:'Households'}}};
+test('an unusable stored type or term is read as the preset, one by one, instead of failing the page',async()=>{
+ const settings=await service({...base,...stored}).read();
+ assert.equal(settings.organizationType,'charity');assert.deepEqual(settings.wording,{gift:stored.wording.gift});
+ for(const wording of ['words',7,[],null])assert.deepEqual((await service({...base,organizationType:'association',wording}).read()).wording,{});
+});
+
+test('saving repairs unusable stored values and keeps term keys this server does not know',async()=>{
+ const s=service({...base,...stored});
+ const saved=await s.update({...base,brandingName:'South office',organizationType:'charity',wording:{gift},expectedVersion:3});
+ assert.deepEqual(saved.wording,{gift});assert.equal(saved.organizationType,'charity');
+ assert.equal(s.state.config.organizationType,'charity');
+ assert.deepEqual(s.state.config.wording,{household:stored.wording.household,gift});
+ assert.deepEqual((await s.read()).wording,{gift});
+});
+
+test('the four older stored fields stay strict',async()=>{
+ await assert.rejects(service({...base,displayTimezone:'No/Such_City'}).read(),error=>/review/.test(error.message));
 });
 
 test('a stale version still conflicts when only the wording changes',async()=>{
