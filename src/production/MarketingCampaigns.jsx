@@ -147,8 +147,8 @@ export default function MarketingCampaigns({client,access,onRecovery}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),focus=useRef(null);
  const canWrite=mayManage(access);
- const [recoveringRun,setRecoveringRun]=useState(false),[runChanges,setRunChanges]=useState(0);
- function recoverRun(locked){setRecoveringRun(locked);onRecovery(locked);if(!locked)setRunChanges(n=>n+1);}
+ const [recoveringRun,setRecoveringRun]=useState(false);
+ function recoverRun(locked){setRecoveringRun(locked);onRecovery(locked);}
  function markHistorical(){setView(old=>({...old,detail:{...old.detail,current:false}}));}
  function start(){
   flight.current?.abort();flight.current=new AbortController();setView({loading:true});
@@ -259,7 +259,7 @@ export default function MarketingCampaigns({client,access,onRecovery}){
    </div>:null}
    {snapshot?<MarketingRuns key={row.campaignId+'-'+row.version} {...{client,access}} campaign={row} current={detail.current}
     onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}/>:null}
-   {snapshot?<MarketingResults key={'results-'+row.campaignId+'-'+row.version+'-'+runChanges} client={client} campaign={row} onRefused={refuse}/>:null}
+   {snapshot&&!recoveringRun?<MarketingResults key={'results-'+row.campaignId+'-'+row.version} client={client} campaign={row} onRefused={refuse}/>:null}
    {recipients?<section className="mk-recipient-review mk-stack" aria-label={snapshot?'Recipient snapshot':'Live preview'}>
     <h3 ref={preview?focus:null} tabIndex={-1}>{snapshot?'Recipient snapshot':'Live preview'}</h3>
     {snapshot?<>

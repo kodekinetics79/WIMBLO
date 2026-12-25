@@ -89,7 +89,10 @@ test('Campaign results: counts and totals that followed a test run, over authent
  await gift('Ada',RUN-1,111100);
  await gift('Ada',RUN,99900);
  await gift('Ada',RUN+1,10000);
- await gift('Ada',RUN+5,5000);
+ // Posted as 90.00 and then corrected to 50.00: only the corrected amount counts, once.
+ const mistaken=await gift('Ada',RUN+5,9000);
+ await owner('/api/fundraising/gifts/'+mistaken.giftId+'/corrections',{expectedVersion:mistaken.version,reason:'Amount entered wrongly',
+  amountCents:5000,allocations:[{designationId,amountCents:5000}]});
  await gift('Ada',RUN+5,2000,'in_kind');
  await gift('Cal',RUN+3,3000);
  await gift('Dia',RUN+3,50000);
@@ -104,6 +107,11 @@ test('Campaign results: counts and totals that followed a test run, over authent
  const [{ticketTypeId}]=(await owner(eventPath)).ticketTypes;
  const register=async name=>(await owner(eventPath+'/registrations',{...key(),partyId:people[name].partyId,ticketTypeId},201)).registrationId;
  await register('Ada');await register('Dia');
+ // Ada also registers for a second event: two registrations, still one person.
+ const second=await owner('/api/events',{...key(),name:'Autumn workshop',location:'North room',startsAt:'2027-10-05T13:00:00.000Z',
+  endsAt:'2027-10-05T15:00:00.000Z',capacity:10,ticketTypes:[{name:'General',capacity:10}]},201);
+ const [secondTicket]=(await owner('/api/events/'+second.eventId)).ticketTypes;
+ await owner('/api/events/'+second.eventId+'/registrations',{...key(),partyId:people.Ada.partyId,ticketTypeId:secondTicket.ticketTypeId},201);
  const beaPlace=await register('Bea');
  await owner(eventPath+'/registrations/'+beaPlace+'/cancel',{...command(1),reason:'Schedule change'});
 
@@ -132,18 +140,21 @@ test('Campaign results: counts and totals that followed a test run, over authent
   return out;
  };
  const served=await serve(RUN+7,['Ada','Bea']);
+ await serve(RUN+8,['Ada']);
  await serve(RUN-10,['Cal']);
  await owner(served.Bea.record+'/reverse',{...served.Bea.change(2),reason:'Recorded against the wrong shift'});
 
  await owner('/api/marketing/contacts/'+people.Cal.contactId+'/decisions',{...command(1),action:'withdraw',partyVersion:1,contactVersion:1,reason:'Local synthetic evidence'});
+ // Granting again later does not undo that a withdrawal followed the run.
+ await owner('/api/marketing/contacts/'+people.Cal.contactId+'/decisions',{...command(2),action:'grant',partyVersion:1,contactVersion:1,reason:'Local synthetic evidence'});
 
  const available=value=>({status:'available',...value});
  const usd=(gifts,cashMinor,inKindMinor,currency='USD')=>({currency,scale:2,gifts,cashMinor,inKindMinor});
  const expected={
   gifts:available({people:2,totals:[usd(4,18000,2000)]}),
-  events:available({people:1,registrations:1}),
+  events:available({people:1,registrations:2}),
   memberships:available({people:1,memberships:2}),
-  volunteerHours:available({people:1,minutes:90}),
+  volunteerHours:available({people:1,minutes:180}),
   consentWithdrawn:available({people:1})
  };
  const figures=body=>Object.fromEntries(Object.keys(expected).map(name=>[name,body[name]]));
@@ -195,8 +206,9 @@ test('Campaign results: counts and totals that followed a test run, over authent
     `'gift_id',${id('o')},'party_id',${id('x')},'idempotency_key','other-'||n`,size+1);
    await clone(session,'event_registrations',mine,`'registration_id',${id('r')},'party_id',${id('p')},'queue_number',n+10`);
    await clone(session,'membership_terms',`${mine} AND action='enroll'`,`'enrollment_id',${id('m')},'party_id',${id('p')},'request_id',${id('mq')}`);
-   await clone(session,'volunteer_signups',mine,`'signup_id',${id('s')},'party_id',${id('p')},'queue_number',n+10`);
-   await clone(session,'volunteer_hour_events',`signup_id=(SELECT signup_id FROM volunteer_signups WHERE ${mine} LIMIT 1) AND action='approved'`,
+   const oneSignup=`signup_id=(SELECT signup_id FROM volunteer_signups WHERE ${mine} ORDER BY signup_id LIMIT 1)`;
+   await clone(session,'volunteer_signups',oneSignup,`'signup_id',${id('s')},'party_id',${id('p')},'queue_number',n+10`);
+   await clone(session,'volunteer_hour_events',`${oneSignup} AND action='approved'`,
     `'signup_id',${id('s')},'request_id',${id('sq')}`);
    await clone(session,'marketing_contact_events',`contact_id='${people.Cal.contactId}' AND action='withdraw'`,
     `'event_id',${id('e')},'contact_id',${id('c')},'request_id',${id('eq')}`);
@@ -210,8 +222,8 @@ test('Campaign results: counts and totals that followed a test run, over authent
    times.push(Math.round(performance.now()-started));
   }
   assert.deepEqual(figures(body),{gifts:available({people:size+2,totals:[usd(size+4,size*10000+18000,2000)]}),
-   events:available({people:size+1,registrations:size+1}),memberships:available({people:size+1,memberships:size+2}),
-   volunteerHours:available({people:size+1,minutes:(size+1)*90}),consentWithdrawn:available({people:size+1})});
+   events:available({people:size+1,registrations:size+2}),memberships:available({people:size+1,memberships:size+2}),
+   volunteerHours:available({people:size+1,minutes:(size+2)*90}),consentWithdrawn:available({people:size+1})});
   t.diagnostic(`results request with ${size+3} recipients and ${2*size} extra gifts, ms per attempt: ${times.join(', ')}`);
   assert.ok(Math.max(...times)<5000,'slowest '+Math.max(...times)+' ms');
   const spent={};

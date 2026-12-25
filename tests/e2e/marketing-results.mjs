@@ -39,9 +39,9 @@ async function give(page,partyId){
 async function figures(page,{gifts,withdrawn}){
  await show(panel(page),'After the test run. No email was sent.');
  await line(page,'People with a posted gift',gifts);
- await line(page,'Withdrew email consent',withdrawn);
+ await line(page,'Consent withdrawn or email blocked',withdrawn);
  // These modules are not turned on here, so they are unavailable, never zero.
- for(const label of ['Event registrations not cancelled','Membership joins and renewals','Approved volunteer hours'])await line(page,label,'Unavailable');
+ for(const label of ['Event registrations including waitlist, not cancelled','Membership joins and renewals','Approved volunteer hours'])await line(page,label,'Unavailable');
  assert.equal(await panel(page).getByText(/because of|caused|thanks to/i).count(),0);
  await checkPanel(page,panel(page));
 }
@@ -84,6 +84,10 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,worker,helper
  await alert.and(page.locator(':focus')).waitFor();
  await button(panel(page),'Refresh results').press('Enter');
  await figures(page,{gifts:'1 person',withdrawn:'0 people'});
+ // A successful refresh leaves focus on the control that asked for it.
+ await button(panel(page),'Refresh results').press('Enter');
+ await panel(page).locator('dl').waitFor();
+ await button(panel(page),'Refresh results').and(page.locator(':focus')).waitFor();
 
  await navigate(staff,mobile,'Marketing Read-only');
  await listing(staff,campaign);
