@@ -26,6 +26,19 @@ test('import summaries restore after gifts and allocations and can only be appen
  assert.equal(controlPlaneRoleGrants('wimblo_control').some(sql=>sql.startsWith('GRANT')&&sql.includes(table)),false);
 });
 
+test('historical pledge actors are repaired forward against the trusted session',()=>{
+ const original=MIGRATIONS.find(entry=>entry.version===75);
+ assert.equal(original.name,'fundraising-historical-pledge-imports');
+ const repair=MIGRATIONS.find(entry=>entry.version===76);
+ assert.equal(repair.name,'fundraising-historical-pledge-trusted-actor');
+ const sql=repair.statements.join('\n');
+ for(const fragment of ['CREATE OR REPLACE FUNCTION public.wimblo_historical_pledge_guard',
+  "NEW.created_by_identity_id IS DISTINCT FROM nullif(current_setting('wimblo.actor_identity_id',true),'')::uuid",
+  'wimblo_crm_customization_role','fundraising','state=\'enabled\'','NOT restoring']){
+  assert.ok(sql.includes(fragment),fragment);
+ }
+});
+
 test('forward split migration 74 leaves the original import guard checksum and schema 73 unchanged',()=>{
  const old=MIGRATIONS.slice(0,73).map(({version,name,checksum})=>({version,name,checksum}));
  assert.equal(old[46].checksum,'d4cf93162ab6a00c5101bd11aca2e2a010d10396097e31f12f08af5a069d727d');

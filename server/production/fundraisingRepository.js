@@ -586,18 +586,25 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       await requireParty(session,tenant,pledge.partyId);await requireDesignation(session,tenant,pledge.designationId);await requireCampaign(session,tenant,pledge.campaignId);
       const lookup=`/*fr-pledge-import:idempotent*/ SELECT ${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS} FROM fundraising_pledges
         WHERE tenant_id=$1 AND (import_idempotency_key=$2 OR import_source_sha256=$3) ORDER BY pledge_id LIMIT 1`;
-      const {rows:[existing]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.importSourceSha256]);
-      if(existing){
+      const exact=existing=>{
         const stored=mapPledgeStored(existing);
         if(stored.requestSha256!==requestHash||stored.importSourceSha256!==pledge.importSourceSha256)conflict('This historical pledge reference or source was already imported with different terms.');
         return {...stored,replayed:true,schedule:[]};
-      }
+      };
+      const {rows:[existing]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.importSourceSha256]);
+      if(existing)return exact(existing);
       const {rows:[row]}=await session.query(
         `/*fr-pledge:insert*/ INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,designation_id,campaign_id,status,notes,created_by_identity_id,
           import_source_sha256,import_external_ref,import_idempotency_key,pledge_request_sha256)
-         VALUES($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING ${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS}`,
+         VALUES($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         ON CONFLICT DO NOTHING RETURNING ${PLEDGE_COLUMNS},${PLEDGE_PROVENANCE_COLUMNS}`,
         [tenant,pledgeId,pledge.partyId,pledge.name,pledge.amountCents,settings.baseCurrency,pledge.startDate,pledge.installments,pledge.frequency,
          pledge.designationId,pledge.campaignId,pledge.status,pledge.notes,actor,pledge.importSourceSha256,pledge.externalRef,pledge.importIdempotencyKey,requestHash]);
+      if(!row){
+        const {rows:[winner]}=await session.query(lookup,[tenant,pledge.importIdempotencyKey,pledge.importSourceSha256]);
+        if(!winner)conflict('The historical pledge import conflicted without an exact committed source. Reload before retrying.');
+        return exact(winner);
+      }
       await appendEvent(session,{tenant,targetType:'pledge',targetId:pledgeId,action:'pledge.imported',actor,
         details:{partyId:pledge.partyId,amountCents:pledge.amountCents,installments:pledge.installments,frequency:pledge.frequency,
           externalRef:pledge.externalRef,sourceSha256:pledge.importSourceSha256}});

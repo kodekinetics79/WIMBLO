@@ -4,7 +4,7 @@ Purpose: align the canonical GitHub main source with the latest verified local d
 
 ## Integration boundary
 
-The main source was reconciled locally from `2d6916ca0a44743a94157956057044a7f8aa0f52` with the advanced local branch. W00/W01 remain **local-verified** in the delivery ledger; no exact-SHA hosted CI or production acceptance is represented. All 11 modules run locally; 91/95 tracked workflows remain locally verified. W02 gift/pledge history now has local campaign mapping, split allocation and historical pledge commitment slices on the schema 75 candidate; clean integration and acceptance remain open. Quotes remain internal, provider delivery/payment remains simulated. Existing W00/W01 test evidence is retained; changing documentation and the Git deployment gate does not change application code.
+The main source was reconciled locally from `2d6916ca0a44743a94157956057044a7f8aa0f52` with the advanced local branch. W00/W01 remain **local-verified** in the delivery ledger; no exact-SHA hosted CI or production acceptance is represented. All 11 modules run locally; 91/95 tracked workflows remain locally verified. W02 gift/pledge history now has local campaign mapping, split allocation and historical pledge commitment slices on the schema 75 candidate plus a forward schema-76 trusted-actor and exact-replay repair; clean integration and acceptance remain open. Quotes remain internal, provider delivery/payment remains simulated. Existing W00/W01 test evidence is retained; changing documentation and the Git deployment gate does not change application code.
 
 ## Preservation and remaining reconciliation
 
