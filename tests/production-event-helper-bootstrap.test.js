@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {wordingModules} from './wording-test-support.js';
 
 test('helper sign-in bypasses CRM bootstrap and switches roles only on a fresh session',async()=>{
  const source=readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8');
@@ -22,7 +23,7 @@ test('helper sign-in bypasses CRM bootstrap and switches roles only on a fresh s
    return {memberships:[{membershipId:'helper'},{membershipId:'staff'}],modules:[{code:'core'}]};
   }};
  const item={exports:{}};
- const require=id=>id==='react'?mock:id==='./CrmWorkspace.jsx'?{__esModule:true,default:crm}:
+ const require=id=>id==='react'?mock:wordingModules[id]?wordingModules[id]:id==='./CrmWorkspace.jsx'?{__esModule:true,default:crm}:
   id==='./MemberSelf.jsx'?{__esModule:true,MemberSelfWorkspace:member}:
   id==='./VolunteerSelf.jsx'?{__esModule:true,VolunteerSelfWorkspace:portal}:
   id==='./EventHelpers.jsx'?{__esModule:true,HelperWorkspace:helper}:{__esModule:true,default:()=>null};
@@ -47,7 +48,8 @@ test('helper sign-in bypasses CRM bootstrap and switches roles only on a fresh s
  view.props.onVolunteer();
  view=render();assert.equal(view.type,portal);
  await view.props.onSwitchTenant('staff');
- view=render();assert.equal(view.type,crm);assert.equal(view.props.modules[0].code,'core');
+  // The signed-in workspace is rendered inside the wording provider.
+ view=render().props.children;assert.equal(view.type,crm);assert.equal(view.props.modules[0].code,'core');
  await view.props.onSwitchTenant('helper');
  view=render();assert.equal(view.type,helper);assert.equal(view.props.modules,undefined);
  assert.deepEqual(calls,['/auth/tenants','/auth/tenant','/auth/tenants','/modules','/auth/tenant','/auth/tenants']);

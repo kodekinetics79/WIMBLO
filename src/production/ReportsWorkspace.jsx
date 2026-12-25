@@ -1,5 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import ReportSchedules from './ReportSchedules.jsx';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {IMPORT_LIMITS,DEFAULT_PEOPLE_MAPPING,PEOPLE_IMPORT_FIELDS,readPeopleCsv,normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
@@ -41,6 +43,20 @@ export const REPORT_DATASETS=Object.freeze({
     fields:fields([['name','Name','text'],['kind','Kind','text'],['status','Status','text'],['dueDate','Due date','date'],['completedOn','Completed on','date'],
       ['grantId','Grant ID','id'],['ownerIdentityId','Owner ID','id'],['createdAt','Created','date']])})
 });
+// The same datasets with the workspace's words in their labels. Keys, types and packs never change.
+export function reportDatasets({person,organization,donor,gift,opportunity}){
+  const worded=(spec,changes,labels={})=>({...spec,...changes,fields:Object.fromEntries(Object.entries(spec.fields)
+    .map(([name,field])=>[name,labels[name]?{...field,label:labels[name]}:field]))});
+  const base=REPORT_DATASETS,donorId=`${donor.singular} ID`,giftDate=`${gift.singular} date`;
+  // A renamed dataset carries its own mid-sentence form, so a saved word such as NGOs keeps its capitals.
+  const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
+  return {...base,
+    parties:worded(base.parties,named(base.parties,`${person.plural} and ${lower(organization.plural)}`,`${lower(person.plural)} and ${lower(organization.plural)}`)),
+    opportunities:worded(base.opportunities,named(base.opportunities,opportunity.plural,lower(opportunity.plural))),
+    gifts:worded(base.gifts,{...named(base.gifts,gift.plural,lower(gift.plural)),pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},
+      {giftType:`${gift.singular} type`,giftKind:`${gift.singular} kind`,giftDate,partyId:donorId}),
+    pledges:worded(base.pledges,{},{partyId:donorId})};
+}
 const MAX_FILTERS=10,MAX_TEXT=500,MAX_COLUMNS=20;
 const OPERATORS=Object.freeze({text:['eq','neq','contains'],integer:['eq','neq','gte','lte'],id:['eq','neq'],date:['eq','neq','gte','lte']});
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -176,7 +192,7 @@ function previewTable({spec,shown,display,prepared=false,fullExport=false}){
   if(shown?.status!=='ready')return null;
   if(!shown.rows.length)return <p role="status">No rows match this definition.</p>;
   return <>
-    <div className="report-table-wrap"><table className="report-table"><caption>{prepared?'Prepared report':`Preview of ${spec.label.toLowerCase()}`}</caption>
+    <div className="report-table-wrap"><table className="report-table"><caption>{prepared?'Prepared report':`Preview of ${spec.caption??spec.label.toLowerCase()}`}</caption>
       <thead><tr>{shown.columns.map(name=><th key={name} scope="col">{reportColumnLabel(spec,name,shown.columns)}</th>)}</tr></thead>
       <tbody>{shown.rows.map((row,index)=><tr key={index}>{shown.columns.map(name=><td key={name} className={isMoney(spec,name)?'report-num':undefined}>
         {formatReportCell(spec,name,row,{columns:shown.columns,locale:display.locale,clock:display.clock})}</td>)}</tr>)}</tbody></table></div>
@@ -187,9 +203,12 @@ function previewTable({spec,shown,display,prepared=false,fullExport=false}){
 export default function ReportsWorkspace({client,modules=[],role='viewer',membership,initialDashboard=null,locale,displayTimezone,defaultCurrency,synthetic=false,onOpenImport}){
   // The offline preview has no task, activity or lead report data.
   const offline=synthetic||client?.synthetic;
+  const {terms}=useWording(),datasets=reportDatasets(terms);
+  const people=lower(terms.person.plural),organizations=lower(terms.organization.plural);
   const defaults=reportAccessForModules(modules,role,membership),[picked,setPicked]=useState(null),
-    options=availableReportDatasets(modules,role,membership).filter(item=>!offline||!['tasks','activities','leads'].includes(item.dataset)),
-    dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,baseSpec=REPORT_DATASETS[dataset],
+    options=availableReportDatasets(modules,role,membership).filter(item=>!offline||!['tasks','activities','leads'].includes(item.dataset))
+      .map(item=>({...item,label:datasets[item.dataset].label})),
+    dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,baseSpec=datasets[dataset],
     spec=offline&&dataset==='opportunities'?{...baseSpec,fields:Object.fromEntries(Object.entries(baseSpec.fields).filter(([key])=>key!=='amountText'))}:baseSpec,
     {canImport:roleCanImport,canSave,canExport}=reportAccessForDataset(modules,role,dataset,membership);
   const core=modules.find(item=>item.code==='core');
@@ -426,7 +445,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
     <div className="report-layout">
       <article><h2>{spec.pulse}</h2><p className="report-hint">Year to date</p>
         {pulse==='loading'?<p role="status">Calculating the dashboard…</p>:pulse==='error'?<p role="status">Dashboard unavailable.</p>
-          :<p className="report-number">{dashboard?.total??0}<small> {dataset} in range</small></p>}</article>
+          :<p className="report-number">{dashboard?.total??0}<small> {dataset==='gifts'?lower(terms.gift.plural):dataset==='opportunities'?lower(terms.opportunity.plural):dataset} in range</small></p>}</article>
       <form className="report-builder" aria-label="Report definition" noValidate onSubmit={runPreview}><h2 ref={builderHeading} tabIndex={-1}>Build a report</h2>
         <p id="report-display" className="report-hint">Locale {display.locale} · Time zone {display.zone} · Default currency {display.currency}</p>
         {options.length>1?<div className="report-field"><label htmlFor="report-dataset">Dataset</label>
@@ -472,7 +491,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
         {stale?<p role="status">The definition changed. Run the preview again to see matching rows.</p>:null}
         {previewTable({spec,shown,display,fullExport:canExport&&!managerWorkExport})}</form>
       <article><h2>{managerWorkExport?'Export Core work':'Complete export or refuse'}</h2>
-        {managerWorkExport?<p id="report-export-scope">Your CSV includes only work linked to people and organizations. The preview may also show Sales work linked to leads and opportunities.</p>:null}
+        {managerWorkExport?<p id="report-export-scope">Your CSV includes only work linked to {people} and {organizations}. The preview may also show Sales work linked to leads and {lower(terms.opportunity.plural)}.</p>:null}
         <p>Exports never silently truncate rows. Wimblo refuses the download when the complete file exceeds its governed limit.</p>
         <button disabled={!canExport} aria-describedby={managerWorkExport?'report-export-scope':undefined} onClick={exportCsv}>{managerWorkExport?'Export Core CSV':'Export complete CSV'}</button></article>
       <form aria-label="Save report definition" onSubmit={saveReport}><h2>Save this report</h2>
@@ -497,13 +516,13 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
           </nav>:null}
         </>}
       </article>
-      {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions])} client={client} savedReports={savedReports}
-        options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={REPORT_DATASETS} refreshReports={loadSavedReports}
-        renderResult={result=>previewTable({spec:REPORT_DATASETS[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
-      <article className="import-card"><h2>Preview people import</h2><p>Choose four source columns for people. For organizations, contacts or links, open People &amp; organizations and select Import CSV.</p>
+      {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions.map(({dataset,canSave,canExport})=>[dataset,canSave,canExport])])} client={client} savedReports={savedReports}
+        options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={datasets} refreshReports={loadSavedReports}
+        renderResult={result=>previewTable({spec:datasets[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
+      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open People &amp; organizations and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
-          <p className="report-hint">Choose a different source column for each people field. Unselected columns are not imported.</p>
+          <p className="report-hint">Choose a different source column for each {people} field. Unselected columns are not imported.</p>
           {Object.entries(PEOPLE_IMPORT_FIELDS).map(([field,label])=><div className="report-field" key={field}><label htmlFor={`import-mapping-${field}`}>{label}</label>
             <select id={`import-mapping-${field}`} name={`importMapping-${field}`} value={importMapping[field]} onChange={event=>changeImportMapping(field,event.target.value)}>
               <option value="">Choose a source column</option>{review.current.headers.map(header=><option key={header} value={header}>{header}</option>)}</select></div>)}
