@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {wordingModules} from './wording-test-support.js';
 
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const source=name=>readFileSync(new URL('../src/production/'+name+'.jsx',import.meta.url),'utf8');
@@ -21,7 +22,7 @@ function harness(name,props,imports={}){
     useRef(value){return slots[i++]??={current:value};},
     useEffect(fn,next){const k=i++;if(!deps[k]||next.some((v,j)=>!Object.is(v,deps[k][j])))effects.push(()=>{cleanup[k]?.();deps[k]=next;cleanup[k]=fn();});}};
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
-  new Function('require','module','exports',code)(key=>key==='react'?mock:{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
+  new Function('require','module','exports',code)(key=>key==='react'?mock:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
   const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {props,render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.())};
@@ -106,11 +107,14 @@ test('membership refresh is read only and cannot restore stale organizations aft
     request:async path=>{calls.push(path);if(path==='/modules')return {modules:[]};if(calls.length<=2)return {memberships:[active]};
       return new Promise(resolve=>{finish=resolve;});}};
   const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
-  h.render();await flush();const outer=h.render();assert.equal(outer.type,workspace);
+  // The signed-in workspace is rendered inside the wording provider.
+  h.render();await flush();const provider=h.render(),outer=provider.props.children;assert.equal(outer.type,workspace);
+  assert.equal(provider.type,wordingModules['./wording.jsx'].WordingProvider);assert.equal(provider.props.client,client);
+  assert.equal(provider.key,'original:0');
   const first=outer.props.onInvitationAccepted();finish({memberships:[active,{...active,membershipId:'new',tenantId:'second'}]});await first;
-  assert.equal(h.render().props.memberships.length,2);assert.deepEqual(calls,['/auth/tenants','/modules','/auth/tenants']);
-  const late=h.render().props.onInvitationAccepted();expired({type:'expired'});finish({memberships:[{membershipId:'late'}]});await late;
-  assert.notEqual(h.render().type,workspace);
+  assert.equal(h.render().props.children.props.memberships.length,2);assert.deepEqual(calls,['/auth/tenants','/modules','/auth/tenants']);
+  const late=h.render().props.children.props.onInvitationAccepted();expired({type:'expired'});finish({memberships:[{membershipId:'late'}]});await late;
+  assert.notEqual(h.render().props.children?.type,workspace);
 });
 
 test('a partial or wrong-identity membership refresh never replaces the current workspace selector',async()=>{
@@ -121,8 +125,8 @@ test('a partial or wrong-identity membership refresh never replaces the current 
   const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
   h.render();await flush();
   for(const list of [[],[active],[active,active],[active,{...active,membershipId:'unexpected',tenantId:'two',identityId:'other'}],[{...active,membershipId:'new',tenantId:'two'}]]){
-    next=list;await assert.rejects(h.render().props.onInvitationAccepted());
-    assert.deepEqual(h.render().props.memberships,[active]);
+    next=list;await assert.rejects(h.render().props.children.props.onInvitationAccepted());
+    assert.deepEqual(h.render().props.children.props.memberships,[active]);
   }
 });
 

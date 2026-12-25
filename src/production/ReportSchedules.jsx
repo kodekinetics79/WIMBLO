@@ -1,4 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const path='/crm/report-schedules';
 const rowActions={display:'flex',flexWrap:'wrap',gap:'.6rem',marginTop:'.6rem'};
@@ -46,15 +48,17 @@ function confirmedSeries({schedule,schedules},body,dates){
   return schedules;
 }
 
-function workScope(result){
+function workScope(result,{person,organization,opportunity}){
   if(!['tasks','activities'].includes(result.dataset))return null;
-  const label=result.workScope==='party'?'People and organizations only':
-    result.workScope==='sales'?'People, organizations, leads and opportunities':
+  const organizations=lower(organization.plural);
+  const label=result.workScope==='party'?`${person.plural} and ${organizations} only`:
+    result.workScope==='sales'?`${person.plural}, ${organizations}, leads and ${lower(opportunity.plural)}`:
     'Original work scope unavailable for this older report';
   return <p className="report-hint">Scope at preparation · {label}</p>;
 }
 
 export default function ReportSchedules({client,savedReports,options,canWrite,display,datasets,renderResult,refreshReports}){
+  const {terms}=useWording();
   const [page,setPage]=useState(null),[choice,setChoice]=useState(null),[time,setTime]=useState('');
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[prepared,setPrepared]=useState(null);
   const [frequency,setFrequency]=useState('once'),[runCount,setRunCount]=useState('3');
@@ -280,7 +284,7 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
     {prepared&&prepared.client===client?<div style={{minWidth:0}}>
       <h3 tabIndex={-1} ref={resultHeading}>{reportName(prepared.row)} · version {prepared.row.reportVersion}</h3>
       <button type="button" className="prod-secondary" onClick={()=>{setPrepared(null);opener.current?.focus();}}>Close prepared report</button>
-      {workScope(prepared.result)}
+      {workScope(prepared.result,terms)}
       {renderResult(prepared.result)}
     </div>:null}
   </section>;

@@ -31,9 +31,10 @@ test('Core settings persist only approved values with atomic history, isolation,
   [a.tenantId,JSON.stringify({displayTimezone:'America/Toronto',defaultCurrency:'CAD',unrelated:{flag:true}})]));
  const before=await service.read(a);
  assert.equal(before.displayTimezone,'America/Toronto');assert.equal(before.defaultCurrency,'CAD');
- assert.equal(before.locale,'en-US');assert.match(before.brandingName,/^Browser desktop/);
+ assert.equal(before.locale,'en-US');assert.equal(before.organizationType,'charity');assert.deepEqual(before.wording,{});assert.match(before.brandingName,/^Browser desktop/);
  const payload={expectedVersion:before.version,brandingName:'  Sample label  ',locale:'fr-ca',defaultCurrency:'cad',displayTimezone:'America/Toronto'};
- const normalized={version:before.version+1,brandingName:'Sample label',locale:'fr-CA',defaultCurrency:'CAD',displayTimezone:'America/Toronto'};
+ const normalized={version:before.version+1,brandingName:'Sample label',locale:'fr-CA',defaultCurrency:'CAD',displayTimezone:'America/Toronto',
+  organizationType:'charity',wording:{}};
 
  await t.test('production HTTPS requires a recent owner and CSRF, allows reader GET, and rejects stale writes',async t=>{
   assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -59,7 +60,7 @@ test('Core settings persist only approved values with atomic history, isolation,
 
  assert.deepEqual(await service.read(b),originalB);
  assert.deepEqual((await readRow()).config.unrelated,{flag:true});
- const expectedHistory=[{details:{changedKeys:['brandingName','locale']}}];
+ const expectedHistory=[{details:{changedKeys:['brandingName','locale'],version:normalized.version}}];
  assert.deepEqual(await history(),{events:expectedHistory,audit:expectedHistory});
  const next={...payload,expectedVersion:normalized.version};
  assert.deepEqual(await service.update(a,next),normalized);
@@ -100,5 +101,16 @@ test('Core settings persist only approved values with atomic history, isolation,
  assert.equal(resumed.version,suspended.version+1);
  assert.deepEqual(await service.read(a),{...suspended,version:resumed.version});
  assert.deepEqual((await readRow()).config,retained);
+ assert.deepEqual(await service.read(b),originalB);
+
+ // Type and words round-trip through jsonb, survive an older client, and stay out of both histories.
+ const wording={gift:{singular:'Levy',plural:'Levies'},case:{singular:'Matter',plural:'Matters'}};
+ const worded=await service.update(a,{...next,expectedVersion:resumed.version,organizationType:'association',wording});
+ assert.deepEqual([worded.organizationType,worded.wording],['association',wording]);
+ const older=await service.update(a,{...next,brandingName:'Older client',expectedVersion:worded.version});
+ assert.deepEqual([older.organizationType,older.wording],['association',wording]);
+ assert.deepEqual(await service.read(a),older);
+ assert.deepEqual((await readRow()).config.unrelated,{flag:true});
+ assert.doesNotMatch(JSON.stringify(await history()),/Levy|Matter|association/);
  assert.deepEqual(await service.read(b),originalB);
 });

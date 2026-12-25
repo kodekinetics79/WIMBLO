@@ -39,10 +39,11 @@
       "dependsOn": [
         "W01-donor-import"
       ],
-      "state": "local-verified",
+      "state": "integrated",
       "evidence": {
         "plan": "docs/engineering/w02-campaign-import-local-2026-12-23.md",
-        "local": "docs/engineering/w02-local-verification-2026-12-25.md"
+        "local": "docs/engineering/w02-local-verification-2026-12-25.md",
+        "integrated": "docs/engineering/w02-integration-2026-12-25.md"
       },
       "acceptance": [
         "Map donors, campaigns and designations with exact minor-unit, currency and allocation checks.",
@@ -55,7 +56,10 @@
       "dependsOn": [
         "W02-gift-import"
       ],
-      "state": "planned",
+      "state": "in-progress",
+      "evidence": {
+        "plan": "docs/engineering/w03-parallel-build-plan-2026-12-25.md"
+      },
       "acceptance": [
         "Reconcile statement/export totals to authoritative posted gifts and valid receipt history.",
         "Use approved policy, jurisdiction and consent where applicable; never infer deductibility; prove exact PDF/export access and repeatability."

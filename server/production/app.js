@@ -66,6 +66,8 @@ import {createServiceDesk} from './serviceDesk.js';
 import {installServiceRoutes} from './serviceRoutes.js';
 import {createMembershipService} from './membershipService.js';
 import {installMembershipRoutes} from './membershipRoutes.js';
+import {createMarketingResultsService} from './marketingResults.js';
+import {installMarketingResultsRoutes} from './marketingResultsRoutes.js';
 import {createMarketingRunService} from './marketingRuns.js';
 import {installMarketingRunRoutes} from './marketingRunRoutes.js';
 import {createMarketingCampaignService} from './marketingCampaigns.js';
@@ -154,6 +156,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
   marketingRunService:createMarketingRunService({tenantPool,moduleService,auditService,provider:marketingProvider,clock:()=>new Date(nowMs(clock))}),
+  marketingResultsService:createMarketingResultsService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingCampaignService:createMarketingCampaignService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingDefinitionService:createMarketingDefinitionService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingService:createMarketingService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -304,6 +307,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.intelligenceService)installIntelligenceRoutes(app,{...connectionGuards,service:resolved.intelligenceService,requireModule});
  if(resolved.paymentService)installPaymentRoutes(app,{...connectionGuards,service:resolved.paymentService,requireModule});
  if(resolved.marketingRunService)installMarketingRunRoutes(app,{...connectionGuards,service:resolved.marketingRunService,requireModule});
+ if(resolved.marketingResultsService)installMarketingResultsRoutes(app,{...connectionGuards,service:resolved.marketingResultsService,requireModule});
  if(resolved.marketingCampaignService)installMarketingCampaignRoutes(app,{...connectionGuards,service:resolved.marketingCampaignService,requireModule});
  if(resolved.marketingDefinitionService)installMarketingDefinitionRoutes(app,{...connectionGuards,service:resolved.marketingDefinitionService,requireModule});
  if(resolved.marketingService)installMarketingRoutes(app,{...connectionGuards,service:resolved.marketingService,requireModule});

@@ -4,18 +4,19 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import * as organizationWording from '../shared/organizationWording.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
-function component(file,react=React){
+function component(file,react=React,dependencies={}){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='react'?react:{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='react'?react:dependencies[id]||{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
 const core={code:'core',state:'enabled',capabilities:{read:true}};
-const settings={brandingName:'Food Network',defaultCurrency:'USD',locale:'en-US',displayTimezone:'UTC',version:6};
-const applied={brandingName:'Food Bank',defaultCurrency:'CAD',locale:'fr-CA',displayTimezone:'America/Toronto',version:7};
+const settings={brandingName:'Food Network',defaultCurrency:'USD',locale:'en-US',displayTimezone:'UTC',organizationType:'charity',wording:{},version:6};
+const applied={brandingName:'Food Bank',defaultCurrency:'CAD',locale:'fr-CA',displayTimezone:'America/Toronto',organizationType:'charity',wording:{},version:7};
 function route(role,module=core){
   const session={identity:{displayName:'Test owner'},membership:{membershipId:'one',role}};
   return renderToStaticMarkup(React.createElement(Workspace,{session,modules:[module],initialParties:[],initialRoute:'settings',client:{}}));
@@ -33,9 +34,16 @@ test('owner and administrator see the saved workspace name and settings route, s
 });
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(handle=()=>({settings}),writable=true){
-  const calls=[],confirmed=[];
+  const calls=[],confirmed=[],worded=[];
   const props={client:{async request(path,options={}){calls.push({path,...options});return handle(options);}},writable,onApplied:value=>confirmed.push(value)};
-  const values=[],deps=[],cleanup=[];let index=0,effects=[];
+  const values=[],deps=[],cleanup=[],focused=[];let index=0,effects=[];
+  // Stand in for React attaching refs to elements, so focus moves can be observed.
+  function attach(node){
+    if(!node||typeof node!=='object')return;
+    const ref=node.props?.ref;
+    if(ref)ref.current={focus:()=>focused.push(node),querySelector:()=>null};
+    for(const child of React.Children.toArray(node.props?.children))attach(child);
+  }
   const Viewer=component('WorkspaceSettings.jsx',{...React,
     useState(initial){
       const i=index++;if(!(i in values))values[i]=typeof initial==='function'?initial():initial;
@@ -46,9 +54,11 @@ function harness(handle=()=>({settings}),writable=true){
       const i=index++;
       if(!deps[i]||next.some((value,j)=>value!==deps[i][j]))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});
     }
-  });
+  },{'../../shared/organizationWording.js':organizationWording,'./wording.jsx':{useWording:()=>wording}});
+  const wording={apply:value=>worded.push(value)};
   function render(){
     index=0;effects=[];const tree=Viewer(props);
+    attach(tree);
     for(const effect of effects)effect();
     return tree;
   }
@@ -58,7 +68,7 @@ function harness(handle=()=>({settings}),writable=true){
     for(const child of React.Children.toArray(node.props?.children)){const match=find(child,name);if(match)return match;}
   }
   const field=name=>find(render(),name);
-  return {calls,confirmed,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
+  return {calls,confirmed,worded,props,field,focused,tree:render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
     change(name,value){field(name).props.onChange({target:{name,value}});},
     save(){return field('form').props.onSubmit({preventDefault(){}});},
     async click(name){
@@ -124,4 +134,57 @@ test('switching out of settings aborts pending work and a late save cannot renam
   h.change('brandingName','Food Bank');const saving=h.save();h.unmount();
   assert.ok(h.calls[1].signal.aborted);pending.resolve({settings:{...settings,brandingName:'Food Bank',version:7}});await saving;
   assert.deepEqual(h.confirmed,[settings]);
+});
+
+const term=(h,key,form,value)=>h.field(`wording.${key}.${form}`).props.onChange({target:{name:`wording.${key}.${form}`,value}});
+test('choosing a type previews its words, says only words change, and saves type and renamed terms',async()=>{
+  const h=await ready(({method,body})=>method==='PUT'?{settings:{...body,expectedVersion:undefined,version:7}}:{settings});
+  assert.match(h.html(),/never turns modules on or off/);assert.match(h.html(),/Gift \/ Gifts|Gifts/);
+  h.change('organizationType','small_business');
+  assert.match(h.html(),/Payment \/ Payments/);
+  term(h,'gift','singular',' Levy ');term(h,'gift','plural','Levies');
+  assert.match(h.html(),/Levy \/ Levies/);
+  await h.save();
+  assert.equal(h.calls[1].body.organizationType,'small_business');
+  assert.deepEqual(h.calls[1].body.wording,{gift:{singular:'Levy',plural:'Levies'}});
+  assert.match(h.html(),/Workspace settings saved\./);
+  assert.equal(h.worded.at(-1).version,7);assert.equal(h.confirmed.at(-1).version,7);h.unmount();
+});
+test('reset returns every term to the preset and half-filled terms are refused with a linked summary',async()=>{
+  const saved={...settings,wording:{case:{singular:'Matter',plural:'Matters'}}};
+  const h=await ready(({method,body})=>method==='PUT'?{settings:{...body,expectedVersion:undefined,version:7}}:{settings:saved});
+  assert.equal(h.field('wording.case.singular').props.value,'Matter');
+  term(h,'gift','singular','Levy');await h.save();
+  assert.equal(h.calls.length,1);assert.ok(h.field('wording.gift.plural').props['aria-invalid']);
+  assert.match(h.html(),/href="#workspace-wording-gift-plural"/);
+  await h.click('Use preset words');
+  assert.equal(h.field('wording.case.singular').props.value,'');assert.equal(h.field('wording.gift.singular').props.value,'');
+  await h.save();assert.deepEqual(h.calls[1].body.wording,{});h.unmount();
+});
+
+test('a failed save moves focus to the error summary, whose links focus their field',async()=>{
+  const h=await ready();
+  term(h,'gift','singular','Levy');await h.save();h.tree();
+  const summary=h.focused.at(-1);
+  assert.equal(summary.props.role,'alert');assert.equal(summary.props.tabIndex,-1);
+  assert.match(renderToStaticMarkup(summary),/Fix these fields/);
+  const link=(function find(node){
+    if(!node||typeof node!=='object')return null;
+    if(node.type==='a')return node;
+    for(const child of React.Children.toArray(node.props?.children)){const match=find(child);if(match)return match;}
+  })(summary);
+  const asked=[];let prevented=false;const original=globalThis.document;
+  globalThis.document={getElementById:id=>({focus:()=>asked.push(id)})};
+  try{link.props.onClick({preventDefault(){prevented=true;}});}finally{globalThis.document=original;}
+  assert.ok(prevented);assert.deepEqual(asked,['workspace-wording-gift-plural']);h.unmount();
+});
+test('the form refuses hidden or blank words and counts length by code point, like the server',async()=>{
+  const h=await ready(({method,body})=>method==='PUT'?{settings:{...body,expectedVersion:undefined,version:7}}:{settings});
+  for(const value of ['Le\u200bvy','\u3164','Le\u202evy','\u{20000}'.repeat(41)]){
+    term(h,'gift','singular',value);term(h,'gift','plural','Levies');await h.save();
+    assert.ok(h.field('wording.gift.singular').props['aria-invalid'],JSON.stringify(value));assert.equal(h.calls.length,1);
+  }
+  assert.ok(h.field('wording.gift.singular').props.maxLength>=80,'the input must not cut 40 two-unit characters');
+  term(h,'gift','singular','\u{20000}'.repeat(40));await h.save();
+  assert.equal(h.calls[1].body.wording.gift.singular,'\u{20000}'.repeat(40));h.unmount();
 });

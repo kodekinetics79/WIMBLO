@@ -5,6 +5,7 @@ import {VolunteerSelfWorkspace} from './VolunteerSelf.jsx';
 import {HelperWorkspace} from './EventHelpers.jsx';
 import CrmWorkspace from './CrmWorkspace.jsx';
 import './production.css';
+import {WordingProvider} from './wording.jsx';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 
@@ -76,5 +77,5 @@ export default function ProductionApp({client=productionApi,mode='production'}={
   return <HelperWorkspace key={session.membership.membershipId} {...options} onSecurity={onSecurity}
    onVolunteer={()=>setHelperView('volunteer')} onMembership={()=>setHelperView('membership')}/>;
  }
- return <CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onInvitationAccepted={refreshMemberships} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/>;
+ return <WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onInvitationAccepted={refreshMemberships} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>;
 }

@@ -1,4 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERMS, isTerm, resolveTerms, sameWording} from '../../shared/organizationWording.js';
+import {useWording} from './wording.jsx';
 
 const fields = [
   ['brandingName', 'Workspace name', 'Shown in the sidebar. The organization name stays the same.', 200],
@@ -11,6 +13,19 @@ const suggestions = {
   defaultCurrency: Intl.supportedValuesOf?.('currency') ?? ['USD', 'CAD', 'GBP', 'EUR', 'AUD'],
   displayTimezone: ['UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])],
 };
+
+const forms = [['singular', 'one'], ['plural', 'several']];
+const typedTerm = (draft, key, form) => draft?.wording?.[key]?.[form] ?? '';
+const labelFor = name => {
+  const field = fields.find(([key]) => key === name);
+  if (field) return field[1];
+  if (name === 'organizationType') return 'Organization type';
+  const [, key, form] = name.split('.');
+  return `${TERMS[key]} (${Object.fromEntries(forms)[form]})`;
+};
+const idFor = name => 'workspace-' + name.replaceAll('.', '-');
+const changed = (values, saved) => fields.some(([name]) => values[name] !== saved[name])
+  || values.organizationType !== saved.organizationType || !sameWording(values.wording, saved.wording);
 
 function validate(draft) {
   const errors = {};
@@ -27,11 +42,25 @@ function validate(draft) {
     if (values.displayTimezone.length > 64 || /^[+-]/.test(values.displayTimezone)) throw new RangeError();
     new Intl.DateTimeFormat('en', {timeZone: values.displayTimezone});
   } catch { errors.displayTimezone = 'Enter a named time zone, such as Europe/London or UTC.'; }
+  values.organizationType = draft?.organizationType ?? DEFAULT_ORGANIZATION_TYPE;
+  if (!Object.hasOwn(ORGANIZATION_TYPES, values.organizationType)) errors.organizationType = 'Choose an organization type.';
+  values.wording = {};
+  for (const key of Object.keys(TERMS)) {
+    const pair = forms.map(([form]) => String(typedTerm(draft, key, form)).trim());
+    if (!pair.some(Boolean)) continue;
+    forms.forEach(([form], index) => {
+      const value = pair[index];
+      if (!isTerm(value))
+        errors[`wording.${key}.${form}`] = `Enter both words, or leave both empty. Each needs a letter or number, up to ${MAX_TERM_LENGTH} characters, with no hidden characters.`;
+    });
+    values.wording[key] = {singular: pair[0], plural: pair[1]};
+  }
   return {errors, values};
 }
 
 function verified(response) {
   const saved = response?.settings;
+  // Settings written before types and words existed read as a charity with preset words.
   const {errors, values} = validate(saved);
   if (!Number.isSafeInteger(saved?.version) || saved.version < 1 || Object.keys(errors).length) throw new Error();
   return {...values, version: saved.version};
@@ -42,6 +71,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
   const [read, setRead] = useState(0);
   const [state, setState] = useState({status: 'loading'});
   const scope = useRef(null), message = useRef(null), form = useRef(null);
+  const {apply} = useWording();
   const {status, draft, errors = {}, error} = state;
   const saving = status === 'saving', blocked = status === 'reload';
 
@@ -57,24 +87,32 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
         const saved = verified(result);
         setState({status: 'ready', draft: saved, saved});
         onApplied?.(saved);
+        apply(saved);
       } catch (cause) {
         if (!controller.signal.aborted) setState({status: 'failed', error: cause?.status === 403 ? denied : 'We couldn’t load workspace settings.'});
       }
     }
     load();
     return () => {controller.abort(); scope.current = null;};
-  }, [client, writable, read, onApplied]);
+  }, [client, writable, read, onApplied, apply]);
 
   useEffect(() => {
-    if (status === 'invalid') form.current?.querySelector('[aria-invalid="true"]')?.focus();
-    else if (error || status === 'saved') message.current?.focus();
+    if (error || status === 'saved' || status === 'invalid') message.current?.focus();
     else if (read && status === 'ready') form.current?.querySelector('input')?.focus();
   }, [status, error, read]);
 
   function change(event) {
     if (!writable || saving || blocked) return;
     const {name, value} = event.target;
-    setState({...state, draft: {...draft, [name]: value}, status: 'editing', error: '', errors: {...errors, [name]: ''}});
+    const [group, key, part] = name.split('.');
+    const next = group === 'wording' ? {...draft, wording: {...draft.wording, [key]: {...draft.wording[key], [part]: value}}} : {...draft, [name]: value};
+    setState({...state, draft: next, status: 'editing', error: '', errors: {...errors, [name]: ''}});
+  }
+
+  function usePresetWords(event) {
+    event.preventDefault();
+    if (!writable || saving || blocked) return;
+    setState({...state, draft: {...draft, wording: {}}, status: 'editing', error: '', errors: {}});
   }
 
   async function save(event) {
@@ -95,21 +133,23 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
       });
       if (scope.current !== token) return;
       const saved = verified(response);
-      const changed = fields.some(([name]) => values[name] !== state.saved[name]);
-      if (saved.version !== expectedVersion + Number(changed) || fields.some(([name]) => values[name] !== saved[name])) throw new Error();
+      if (saved.version !== expectedVersion + Number(changed(values, state.saved)) || changed(values, saved)) throw new Error();
       setState({status: 'saved', draft: saved, saved});
       onApplied?.(saved);
+      apply(saved);
     } catch (cause) {
       if (scope.current !== token) return;
       const status = cause?.status;
       const error = status === 409 ? 'Workspace settings changed since you opened this page.'
         : status === 403 || status === 401 ? denied
-        : status === 400 ? 'The settings weren’t accepted. Check the name, locale, currency and time zone.'
+        : status === 400 ? 'The settings weren’t accepted. Check the name, locale, currency, time zone and words.'
         : 'We couldn’t confirm whether the changes were saved.';
       setState({...state, status: status === 400 ? 'rejected' : 'reload', error});
     } finally { token.saving = false; }
   }
 
+  const preview = status === 'loading' || status === 'failed' ? null : resolveTerms(draft.organizationType, draft.wording);
+  const invalid = status === 'invalid' ? Object.entries(errors).filter(([, text]) => text) : [];
   return <section className="workspace-settings" aria-labelledby="workspace-settings-title">
     <h1 id="workspace-settings-title">Workspace settings</h1>
     {status === 'loading' ? <p role="status">Loading workspace settings…</p> :
@@ -137,6 +177,43 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
             </div>;
           })}
         </div>
+        <h2 id="workspace-words-title">Organization type and words</h2>
+        <p>Changing the organization type changes words only. It never turns modules on or off or changes your data. Receipts keep their approved wording.</p>
+        <div className="settings-fields">
+          <div>
+            <label htmlFor="workspace-organizationType">Organization type</label>
+            <div className="fr-field"><select id="workspace-organizationType" name="organizationType" value={draft.organizationType}
+              disabled={!writable || blocked || saving} onChange={change}>
+              {Object.entries(ORGANIZATION_TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select></div>
+          </div>
+          <div>
+            <p id="workspace-preview-title">Words your team will see</p>
+            <ul aria-labelledby="workspace-preview-title">
+              {Object.keys(TERMS).map(key => <li key={key}>{`${TERMS[key]}: ${preview[key].singular} / ${preview[key].plural}`}</li>)}
+            </ul>
+          </div>
+        </div>
+        <p id="workspace-terms-hint">Rename a term by entering both words. Leave both empty to use the preset shown as a placeholder.</p>
+        <div className="settings-fields">
+          {Object.keys(TERMS).flatMap(key => forms.map(([part]) => {
+            const name = `wording.${key}.${part}`, id = idFor(name);
+            return <div key={name}>
+              <label htmlFor={id}>{labelFor(name)}</label>
+              <input id={id} name={name} value={typedTerm(draft, key, part)} maxLength={MAX_TERM_LENGTH * 2} autoComplete="off"
+                placeholder={resolveTerms(draft.organizationType)[key][part]}
+                readOnly={!writable || blocked || saving} onChange={change}
+                aria-invalid={errors[name] ? 'true' : undefined}
+                aria-describedby={'workspace-terms-hint' + (errors[name] ? ' ' + id + '-error' : '')}/>
+              {errors[name] && <p id={id + '-error'} role="alert">{errors[name]}</p>}
+            </div>;
+          }))}
+        </div>
+        {writable && !blocked && <p><button type="button" disabled={saving} onClick={usePresetWords}>Use preset words</button></p>}
+        {invalid.length > 0 && <div className="prod-inline-error" ref={message} tabIndex={-1} role="alert">
+          <p>Fix these fields, then save again.</p>
+          <ul>{invalid.map(([name, text]) => <li key={name}><a href={'#' + idFor(name)} onClick={event => {event.preventDefault(); document.getElementById(idFor(name))?.focus();}}>{labelFor(name)}</a>: {text}</li>)}</ul>
+        </div>}
         {error && <p className="prod-inline-error" ref={message} tabIndex={-1} role="alert">
           {error}{blocked && ' Reloading shows the latest saved settings and discards the edits above.'}
         </p>}
