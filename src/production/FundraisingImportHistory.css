@@ -6,7 +6,7 @@
 .import-history .fr-field{flex:1 1 18rem;max-width:26rem}
 .import-history .history-item{border-top:1px solid var(--line);padding-block:1rem}
 .import-history .history-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem;padding-block:.75rem}
-.import-history .history-pair>div{min-width:0;background:var(--mineral);color:var(--ink);border-radius:.4rem;padding:.75rem}
+.import-history .history-pair>div{min-width:0;background:var(--mineral);color:var(--ink);border-radius:6px;padding:.75rem}
 .import-history .history-allocation-list{padding:0;list-style:none;margin:.5rem 0}
 .import-history .history-allocation-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;padding:.6rem 0;border-top:1px solid var(--line)}
 .import-history .history-allocation-list code{display:block;font-weight:400}

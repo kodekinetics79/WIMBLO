@@ -17,10 +17,10 @@
   gap:1rem;
   padding:clamp(1rem,2vw,1.6rem);
   border:1px solid var(--line);
-  border-radius:10px;
+  border-radius:8px;
   background:var(--paper);
 }
-.workspace-connection .connection-review {border-left:4px solid var(--river)}
+.workspace-connection .connection-review {border:1px solid var(--line);border-radius:8px}
 .workspace-connection .connection-actions,.workspace-connection li {display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
 .workspace-connection h2 {margin-right:auto}
 .workspace-connection ul {list-style:none;padding:0}
@@ -30,7 +30,7 @@
 .workspace-connection dd {font-weight:600}
 .workspace-connection label {display:grid;gap:.4rem;font-weight:600;min-width:0}
 .workspace-connection :is(button,input,[tabindex]) {scroll-margin-block:12rem 1.5rem}
-.workspace-connection :is(button,input) {font:inherit;min-width:0;max-width:100%;min-height:44px;background:var(--paper);color:var(--river);border:1px solid var(--river);border-radius:7px;padding:.65rem .85rem}
+.workspace-connection :is(button,input) {font:inherit;min-width:0;max-width:100%;min-height:44px;background:var(--paper);color:var(--river);border:1px solid var(--river);border-radius:6px;padding:.65rem .85rem}
 .workspace-connection input {width:100%;color:var(--ink);font-family:monospace;font-weight:400}
 .workspace-connection button {font-weight:600;justify-self:start}
 .workspace-connection .connection-review button:last-child {color:var(--paper);background:var(--river)}

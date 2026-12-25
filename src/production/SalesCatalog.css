@@ -3,9 +3,9 @@
 .sales-catalog h2 button{font-size:1rem}
 .sales-catalog h2 button::after{content:"";display:inline-block;width:.45em;height:.45em;margin:0 .2em .18em .85em;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}
 .sales-catalog h2 button[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:-.1em}
-.sales-catalog button{min-height:44px;max-width:100%;font-size:.9rem}
+.sales-catalog button{min-height:44px;max-width:100%;font-size:.8125rem}
 .sales-catalog button.catalog-secondary{background:var(--paper);border:1px solid var(--river);color:var(--river)}
-.sales-catalog button:disabled{background:var(--mineral);border:1px solid var(--line);color:#526167}
+.sales-catalog button:disabled{background:var(--mineral);border:1px solid var(--line);color:var(--muted)}
 .sales-catalog button:not(:disabled):hover{text-decoration:underline}
 .sales-catalog :focus-visible{outline:3px solid var(--river);outline-offset:3px}
 .sales-catalog [tabindex]{scroll-margin-top:6rem}
@@ -13,13 +13,13 @@
 .catalog-editor{background:var(--mineral)}
 .catalog-filters,.catalog-actions{display:flex;gap:.6rem;align-items:end;flex-wrap:wrap}
 .catalog-filters label:first-child{flex:1 1 14rem}
-.sales-catalog label{display:grid;gap:.35rem;font-weight:600;font-size:.875rem;min-width:0;max-width:100%}
-.sales-catalog input,.sales-catalog select{font:inherit;font-weight:400;min-width:0;width:100%;min-height:44px;border:1px solid #697e86;border-radius:6px;background:var(--paper);color:var(--ink);padding:.5rem}
+.sales-catalog label{display:grid;gap:.35rem;font-weight:600;font-size:.8125rem;min-width:0;max-width:100%}
+.sales-catalog input,.sales-catalog select{font:inherit;font-weight:400;min-width:0;width:100%;min-height:44px;border:1px solid var(--muted);border-radius:6px;background:var(--paper);color:var(--ink);padding:.5rem}
 .catalog-inputs{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr))}
 .catalog-products{list-style:none;padding:0;margin:0}
 .catalog-products li{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;padding-block:.8rem;border-top:1px solid var(--line)}
 .catalog-products li>div:first-child{flex:1 1 15rem;min-width:0}
-.catalog-products li p,.catalog-body>p{color:#435762;font-size:.875rem}
+.catalog-products li p,.catalog-body>p{color:var(--secondary-ink);font-size:.8125rem}
 .sales-catalog .prod-inline-error{display:grid;gap:.6rem;justify-items:start;margin:0}
 @media(max-width:560px){
  .catalog-filters{display:grid;grid-template-columns:minmax(0,1fr)}

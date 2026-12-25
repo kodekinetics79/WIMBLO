@@ -1,5 +1,5 @@
 .sales-owner{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
-.sales-owner span{flex:1 1 8rem;font-size:.9rem}
+.sales-owner span{flex:1 1 8rem;font-size:.8125rem}
 .sales-owner button{min-height:44px;max-width:100%}
 .sales-owner button.lead-secondary:enabled{background:var(--paper);color:var(--river);border:1px solid var(--river)}
 .sales-owner form,.lead-list .sales-owner form{display:flex;flex-wrap:wrap;gap:.5rem;min-width:0;width:100%}

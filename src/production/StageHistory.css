@@ -1,5 +1,5 @@
-.stage-history {min-width:0; overflow-wrap:anywhere; color:#243d4b; font-size:.875rem}
-.stage-history summary {cursor:pointer; font-weight:600; padding:.55rem 0; color:#145855}
+.stage-history {min-width:0; overflow-wrap:anywhere; color:var(--ink); font-size:.8125rem}
+.stage-history summary {cursor:pointer; font-weight:600; padding:.55rem 0; color:var(--accent)}
 .stage-history ol {margin:.25rem 0; padding-inline-start:1.3rem}
 .stage-history li {margin-bottom:.65rem}
-.stage-history time {display:block; font-size:.8rem; margin-top:.18rem; color:#465961}
+.stage-history time {display:block; font-size:.8125rem; margin-top:.18rem; color:var(--secondary-ink)}

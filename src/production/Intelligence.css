@@ -22,15 +22,15 @@
 .intel-description{gap:.25rem}
 .intel-date{gap:.125rem .75rem}
 .intel-date strong{font-weight:600;font-size:.75rem;padding:2px 8px;border-radius:4px}
-.intel-late{color:#843611;background:#ffeadb}
-.intel-today{color:#24476a;background:#e3eef8}
+.intel-late{color:var(--warning);background:var(--warning-surface)}
+.intel-today{color:var(--info);background:var(--info-surface)}
 .intel-source{font-size:.8125rem}
 .intel-source summary{color:var(--river);font-weight:500;cursor:pointer;padding-block:5px;min-height:30px;width:fit-content}
 .intel-source summary:focus-visible{outline:2px solid var(--river);outline-offset:2px}
 .intel-source[open]{padding-bottom:.5rem}
 .intel-source[open] p{margin-block:.25rem}
 .intel-description .intel-date{gap:.25rem .625rem;margin-top:2px}
-.intel .intel-result{background:#eaf4ee;color:#175239}
+.intel .intel-result{background:var(--success-surface);color:var(--success)}
 .intel .intel-result svg{color:currentColor}
 @media(max-width:700px){.intel-source summary{padding-block:12px;min-height:44px}}
 .intel-task button[aria-disabled=true]{cursor:progress}
