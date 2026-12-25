@@ -6,14 +6,14 @@
   max-width: 38rem;
   padding: clamp(1rem, 4vw, 2rem);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--paper);
 }
 .prod-auth > .invitee { max-width: none; border: 0; border-radius: 0; padding: clamp(1.25rem, 5vw, 4rem) }
 .invitee :is(h1,p,small) { margin: 0 }
-.invitee h1 { font-size: clamp(1.7rem, 4vw, 2.5rem); line-height: 1.1 }
+.invitee h1 { font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.1 }
 .invitee label { display: grid; gap: .35rem; min-width: 0; font-weight: 600 }
-.invitee input,.invitee button { font: inherit; font-weight: 400; min-height: 44px; min-width: 0; border-radius: 7px; padding: .75rem }
+.invitee input,.invitee button { font: inherit; font-weight: 400; min-height: 44px; min-width: 0; border-radius: 6px; padding: .75rem }
 .invitee input { width: 100%; border: 1px solid var(--river) }
 .invitee button { justify-self: start; border: 0; color: var(--paper); background: var(--river); padding-inline: 1rem }
 .invitee button:disabled { opacity: .6; cursor: wait }

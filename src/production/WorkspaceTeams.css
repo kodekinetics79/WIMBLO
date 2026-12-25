@@ -2,25 +2,25 @@
 .workspace-teams :is(h2,h3,h4){margin:0}
 .workspace-teams p{margin:.55rem 0;line-height:1.45}
 .workspace-teams .team-heading,.workspace-teams .team-actions,.workspace-teams li{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:.8rem}
-.workspace-teams .team-panel{padding:clamp(1rem,2vw,1.65rem);background:var(--paper);border-radius:10px;border:1px solid var(--line)}
+.workspace-teams .team-panel{padding:clamp(1rem,2vw,1.65rem);background:var(--paper);border-radius:8px;border:1px solid var(--line)}
 .workspace-teams .team-actions{justify-content:flex-start}
 .workspace-teams ul{padding:0;list-style:none}
 .workspace-teams li{padding-block:.8rem;border-bottom:1px solid var(--line)}
 .workspace-teams li>div{flex:1 1 14rem;min-width:0}
 .workspace-teams fieldset{border:0;margin:1rem 0 0;padding:0;min-inline-size:0;display:grid;grid-template-columns:minmax(0,1fr);gap:.85rem}
-.workspace-teams legend,.workspace-teams h4{font-weight:600;font-size:1.08rem;margin-bottom:.55rem;padding:0}
+.workspace-teams legend,.workspace-teams h4{font-weight:600;font-size:1rem;margin-bottom:.55rem;padding:0}
 .workspace-teams label,.workspace-teams .team-select{display:grid;gap:.35rem;min-width:0;max-width:32rem;font-weight:600}
-.workspace-teams :is(input,select,button){font:inherit;font-weight:400;background:var(--paper);color:var(--ink);max-width:100%;min-width:0;min-height:44px;border:1px solid var(--river);padding:.65rem .85rem;border-radius:7px}
+.workspace-teams :is(input,select,button){font:inherit;font-weight:400;background:var(--paper);color:var(--ink);max-width:100%;min-width:0;min-height:44px;border:1px solid var(--river);padding:.65rem .85rem;border-radius:6px}
 .workspace-teams :is(input,select){width:100%}
 .workspace-teams .team-check{display:flex;align-items:center;gap:.65rem;font-weight:400;cursor:pointer;min-height:44px}
 .workspace-teams input[type=checkbox]{width:1.2rem;flex:0 0 1.2rem;min-height:1.2rem;accent-color:var(--river);margin:0}
 .workspace-teams .team-roster{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.25rem 1rem}
-.workspace-teams small{font-size:.94rem;margin-top:-.55rem}
+.workspace-teams small{font-size:1rem;margin-top:-.55rem}
 .workspace-teams button{color:var(--river);font-weight:600}
 .workspace-teams button[type=submit],.workspace-teams .team-review button:last-child{color:var(--paper);background:var(--river)}
 .workspace-teams button:enabled:hover{color:var(--paper);background:var(--ink)}
 .workspace-teams button:disabled{background:var(--mineral);border-color:var(--line);color:var(--ink);cursor:not-allowed}
-.workspace-teams .team-review{background:var(--mineral);margin-top:1rem;padding:1rem;border-left:4px solid var(--river)}
+.workspace-teams .team-review{background:var(--mineral);margin-top:1rem;padding:1rem;border:1px solid var(--line);border-radius:8px}
 .workspace-teams .team-review .team-actions{margin-top:1rem}
 .workspace-teams dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem}
 .workspace-teams dd{font-weight:600;margin:0}
@@ -29,6 +29,6 @@
 @media(max-width:900px){.workspace-teams .team-roster,.workspace-teams dl{grid-template-columns:minmax(0,1fr)}.workspace-teams dd{margin-bottom:.5rem}}
 @media(max-width:700px){.workspace-teams button{flex:1 1 auto}.workspace-teams :is(button,input,select,[tabindex]){scroll-margin-block-start:1rem}}
 .workspace-teams .team-role-grants{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem}
-.workspace-teams .team-role-summary{background:var(--mineral);padding:.75rem 1rem;border-radius:7px}
+.workspace-teams .team-role-summary{background:var(--mineral);padding:.75rem 1rem;border-radius:6px}
 .workspace-teams .team-role-summary :first-child{margin-top:0}
 .workspace-teams .team-role-summary dl{margin-bottom:0}

@@ -1,12 +1,12 @@
 .mk-nav{display:flex;gap:.4rem;flex-wrap:wrap;padding-bottom:.35rem}
 .mk-nav button{flex:0 1 auto}
-.mk-form select,.mk-form textarea{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:.45rem;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
+.mk-form select,.mk-form textarea{min-width:0;width:100%;min-height:44px;padding:.65rem;border-radius:6px;border:1px solid color-mix(in srgb,var(--ink) 55%,var(--paper));font:inherit;font-size:1rem;font-weight:400;background:var(--paper);color:var(--ink)}
 .mk-form textarea{resize:vertical;line-height:1.5}
 .mk-copy{white-space:pre-wrap;background:var(--mineral);padding:.85rem 1rem;border-radius:.5rem}
 .mk-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.65rem;margin:0}
 .mk-counts div{display:grid;gap:.15rem;background:var(--mineral);padding:.8rem 1rem;border-radius:.5rem}
 .mk-counts div:nth-child(2){background:var(--river);color:var(--paper)}
-.mk-counts dd{margin:0;font-size:1.6rem;font-weight:700;font-variant-numeric:tabular-nums}
+.mk-counts dd{margin:0;font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
 @media(max-width:620px){
  .mk-nav button{flex:1 1 auto}
  .mk-counts div{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.4rem .85rem}

@@ -2,5 +2,5 @@
 .mb-dues :is(h3,h4){scroll-margin-block-start:7rem}
 .mb-dues-totals{display:grid;gap:.7rem;margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
 .mb-dues-totals div{display:grid;gap:.3rem;padding:.75rem 1rem;background:var(--mineral);border-radius:.5rem}
-.mb-dues-totals dt{font-size:.9rem;font-weight:600}
-.mb-dues-totals dd{font-size:1.3rem;font-variant-numeric:tabular-nums;margin:0;font-weight:700}
+.mb-dues-totals dt{font-size:.8125rem;font-weight:600}
+.mb-dues-totals dd{font-size:1.375rem;font-variant-numeric:tabular-nums;margin:0;font-weight:700}

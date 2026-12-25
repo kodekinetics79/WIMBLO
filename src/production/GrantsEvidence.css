@@ -13,7 +13,7 @@
 .gr-detail-table tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));border:1px solid var(--line)}
 .gr-detail-table tbody th,.gr-detail-table tbody td{display:block;min-width:0;white-space:normal;border-bottom:0}
 .gr-detail-table tbody th{grid-column:1/-1;background:var(--mineral)}
-.gr-detail-table .gr-evidence-label{display:block;color:var(--ink);font-size:.82rem;font-weight:600;margin-bottom:.25rem}
+.gr-detail-table .gr-evidence-label{display:block;color:var(--ink);font-size:.8125rem;font-weight:600;margin-bottom:.25rem}
 .gr-detail-table .fr-flag,.gr-detail-table code{white-space:normal;overflow-wrap:anywhere}
 .gr-detail-table summary{cursor:pointer;min-height:44px}
 .gr-detail-table button{max-width:100%;overflow-wrap:anywhere}
