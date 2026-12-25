@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
@@ -244,4 +245,19 @@ test('an empty queue directory is a successful load and does not block fresh sea
  const h=session(path=>path.startsWith(queueBase)?queues():path.startsWith(casesBase)?listing():{members:[]});
  await h.mount();assert.ok(!find(h.tree(),n=>n.props.name==='q').props.disabled);
  input(h,'q','New');await h.submit();assert.match(h.html(),/No matching cases/);
+});
+
+
+test('the browser queue journey waits for the completed queues panel before keyboard activation',()=>{
+ const source=readFileSync(new URL('./e2e/service-cases.mjs',import.meta.url),'utf8');
+ const open=source.slice(source.indexOf('async function openQueues'),source.indexOf('async function createQueue'));
+ const create=source.slice(source.indexOf('async function createQueue'),source.indexOf('async function prepare'));
+ const prepare=source.slice(source.indexOf('async function prepare'),source.indexOf('async function verify'));
+ assert.match(open,/button:enabled/);
+ assert.match(open,/getByRole\('heading',\{name:'Queues',exact:true\}\)\.waitFor\(\)/);
+ assert.match(open,/getByRole\('alert'\).*waitFor\(\)/);
+ assert.doesNotMatch(create,/openQueues\(page\)/,'queue creation must not re-select the Queues tab');
+ assert.match(create,/button\(queuesPanel,'New queue'\).*\.waitFor\(\)/);
+ assert.ok(create.indexOf('.waitFor()')<create.indexOf("enter(queuesPanel,'New queue')"),'readiness is awaited before Enter');
+ assert.match(prepare,/const queuesPanel=await openQueues\(page\);\n const intake=await createQueue/);
 });
