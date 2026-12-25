@@ -4,18 +4,19 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import * as organizationWording from '../shared/organizationWording.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
-function component(file,react=React){
+function component(file,react=React,dependencies={}){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='react'?react:{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='react'?react:dependencies[id]||{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
 const core={code:'core',state:'enabled',capabilities:{read:true}};
-const settings={brandingName:'Food Network',defaultCurrency:'USD',locale:'en-US',displayTimezone:'UTC',version:6};
-const applied={brandingName:'Food Bank',defaultCurrency:'CAD',locale:'fr-CA',displayTimezone:'America/Toronto',version:7};
+const settings={brandingName:'Food Network',defaultCurrency:'USD',locale:'en-US',displayTimezone:'UTC',organizationType:'charity',wording:{},version:6};
+const applied={brandingName:'Food Bank',defaultCurrency:'CAD',locale:'fr-CA',displayTimezone:'America/Toronto',organizationType:'charity',wording:{},version:7};
 function route(role,module=core){
   const session={identity:{displayName:'Test owner'},membership:{membershipId:'one',role}};
   return renderToStaticMarkup(React.createElement(Workspace,{session,modules:[module],initialParties:[],initialRoute:'settings',client:{}}));
@@ -33,7 +34,7 @@ test('owner and administrator see the saved workspace name and settings route, s
 });
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(handle=()=>({settings}),writable=true){
-  const calls=[],confirmed=[];
+  const calls=[],confirmed=[],worded=[];
   const props={client:{async request(path,options={}){calls.push({path,...options});return handle(options);}},writable,onApplied:value=>confirmed.push(value)};
   const values=[],deps=[],cleanup=[];let index=0,effects=[];
   const Viewer=component('WorkspaceSettings.jsx',{...React,
@@ -46,7 +47,8 @@ function harness(handle=()=>({settings}),writable=true){
       const i=index++;
       if(!deps[i]||next.some((value,j)=>value!==deps[i][j]))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});
     }
-  });
+  },{'../../shared/organizationWording.js':organizationWording,'./wording.jsx':{useWording:()=>wording}});
+  const wording={apply:value=>worded.push(value)};
   function render(){
     index=0;effects=[];const tree=Viewer(props);
     for(const effect of effects)effect();
@@ -58,7 +60,7 @@ function harness(handle=()=>({settings}),writable=true){
     for(const child of React.Children.toArray(node.props?.children)){const match=find(child,name);if(match)return match;}
   }
   const field=name=>find(render(),name);
-  return {calls,confirmed,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
+  return {calls,confirmed,worded,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
     change(name,value){field(name).props.onChange({target:{name,value}});},
     save(){return field('form').props.onSubmit({preventDefault(){}});},
     async click(name){
@@ -124,4 +126,30 @@ test('switching out of settings aborts pending work and a late save cannot renam
   h.change('brandingName','Food Bank');const saving=h.save();h.unmount();
   assert.ok(h.calls[1].signal.aborted);pending.resolve({settings:{...settings,brandingName:'Food Bank',version:7}});await saving;
   assert.deepEqual(h.confirmed,[settings]);
+});
+
+const term=(h,key,form,value)=>h.field(`wording.${key}.${form}`).props.onChange({target:{name:`wording.${key}.${form}`,value}});
+test('choosing a type previews its words, says only words change, and saves type and renamed terms',async()=>{
+  const h=await ready(({method,body})=>method==='PUT'?{settings:{...body,expectedVersion:undefined,version:7}}:{settings});
+  assert.match(h.html(),/never turns modules on or off/);assert.match(h.html(),/Gift \/ Gifts|Gifts/);
+  h.change('organizationType','small_business');
+  assert.match(h.html(),/Payment \/ Payments/);
+  term(h,'gift','singular',' Levy ');term(h,'gift','plural','Levies');
+  assert.match(h.html(),/Levy \/ Levies/);
+  await h.save();
+  assert.equal(h.calls[1].body.organizationType,'small_business');
+  assert.deepEqual(h.calls[1].body.wording,{gift:{singular:'Levy',plural:'Levies'}});
+  assert.match(h.html(),/Workspace settings saved\./);
+  assert.equal(h.worded.at(-1).version,7);assert.equal(h.confirmed.at(-1).version,7);h.unmount();
+});
+test('reset returns every term to the preset and half-filled terms are refused with a linked summary',async()=>{
+  const saved={...settings,wording:{case:{singular:'Matter',plural:'Matters'}}};
+  const h=await ready(({method,body})=>method==='PUT'?{settings:{...body,expectedVersion:undefined,version:7}}:{settings:saved});
+  assert.equal(h.field('wording.case.singular').props.value,'Matter');
+  term(h,'gift','singular','Levy');await h.save();
+  assert.equal(h.calls.length,1);assert.ok(h.field('wording.gift.plural').props['aria-invalid']);
+  assert.match(h.html(),/href="#workspace-wording-gift-plural"/);
+  await h.click('Use preset words');
+  assert.equal(h.field('wording.case.singular').props.value,'');assert.equal(h.field('wording.gift.singular').props.value,'');
+  await h.save();assert.deepEqual(h.calls[1].body.wording,{});h.unmount();
 });

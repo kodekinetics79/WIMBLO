@@ -7,6 +7,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as money from '../src/production/fundraisingMoney.js';
+import {wordingModules} from './wording-test-support.js';
 
 const open={stageId:randomUUID(),name:'Discovery',kind:'open',probability:25,position:1};
 const won={stageId:randomUUID(),name:'Won',kind:'won',probability:100,position:3};
@@ -39,7 +40,7 @@ function harness({rows=[],parties=[party],respond,synthetic=false,onConverted}={
  };
  const module={exports:{}};
  new Function('require','module','exports','setTimeout','clearTimeout',code)(
-  name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:name.endsWith('fundraisingMoney.js')?money:{},module,module.exports,setImmediate,clearImmediate);
+  name=>wordingModules[name]?wordingModules[name]:name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:name.endsWith('fundraisingMoney.js')?money:{},module,module.exports,setImmediate,clearImmediate);
  const client={synthetic,request:async(path,options={})=>{
   calls.push({path,...options});
   const result=await respond?.(path,options);

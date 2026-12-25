@@ -1,8 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useWording} from './wording.jsx';
+import {lower,withArticle} from '../../shared/organizationWording.js';
 
 // Funder search over the existing CRM endpoint (/api/crm/parties?search=). A funder must already be an Organization party, so the request asks for
 // organizations and the list is filtered again here; there is deliberately no way to create a party from this screen. Results are plain buttons.
 export default function GrantsFunderPicker({client,value,onChange,error,errorId,describedBy,disabled=false,required=true,label='Funder',inputId='gr-funder-search',delay=250}){
+  const {terms}=useWording(),organizations=lower(terms.organization.plural),anOrganization=withArticle(terms.organization.singular);
   const [query,setQuery]=useState(''),[results,setResults]=useState([]),[status,setStatus]=useState('idle'),generation=useRef(0);
   useEffect(()=>{
     const needle=query.trim();
@@ -26,15 +29,15 @@ export default function GrantsFunderPicker({client,value,onChange,error,errorId,
   return <div className="fr-donor-picker">
     <label htmlFor={inputId}>{label}{required?<span className="fr-required"> (required)</span>:null}</label>
     <input id={inputId} name="funderSearch" type="search" autoComplete="off" value={query} onChange={event=>setQuery(event.target.value)} aria-required={required?'true':undefined}
-      aria-invalid={error?'true':undefined} aria-describedby={[errorId,`${inputId}-status`,`${inputId}-note`,describedBy].filter(Boolean).join(' ')} placeholder="Search organizations by name"/>
+      aria-invalid={error?'true':undefined} aria-describedby={[errorId,`${inputId}-status`,`${inputId}-note`,describedBy].filter(Boolean).join(' ')} placeholder={`Search ${organizations} by name`}/>
     <small id={`${inputId}-status`} className="fr-help" role="status">
-      {status==='loading'?'Searching…':status==='error'?'Search failed. Try again.':status==='ready'?(results.length?`${results.length} match${results.length===1?'':'es'}`:'No matching organizations.'):'Type at least two letters.'}
+      {status==='loading'?'Searching…':status==='error'?'Search failed. Try again.':status==='ready'?(results.length?`${results.length} match${results.length===1?'':'es'}`:`No matching ${organizations}.`):'Type at least two letters.'}
     </small>
-    {results.length?<ul className="fr-picker-results" aria-label="Matching organizations">{results.map(party=>
+    {results.length?<ul className="fr-picker-results" aria-label={`Matching ${organizations}`}>{results.map(party=>
       <li key={party.partyId}>
         <button type="button" onClick={()=>{onChange({partyId:party.partyId,displayName:party.displayName,partyType:party.partyType});setQuery('');}}>
           <strong>{party.displayName}</strong> <small>{party.partyType}</small></button></li>)}</ul>:null}
-    <small id={`${inputId}-note`} className="fr-help">A funder must already be an organization. Find or add it in <a href="?view=people">People &amp; organizations</a>.</small>
+    <small id={`${inputId}-note`} className="fr-help">A funder must already be {anOrganization}. Find or add it in <a href="?view=people">{terms.person.plural} &amp; {organizations}</a>.</small>
     {error?<small id={errorId} className="fr-error">{error}</small>:null}
   </div>;
 }

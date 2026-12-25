@@ -19,6 +19,7 @@ function bundle(path,react=React){
 function hookHarness(path){
   let index=0,state=[],effects=[];
   const mock={...React,
+    useContext:context=>context._currentValue,
     useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
     useRef(initial){const i=index++;return state[i]??=({current:initial});},
     useEffect(fn,deps){index++;effects.push({fn,deps});},
