@@ -15,14 +15,14 @@ Requires Node.js 24 (`engines`: `>=24.0.0 <25.0.0`) and `npm ci`.
 
 ```sh
 # Legacy nonprofit evaluator (SQLite, synthetic data)
-npm run build        # production frontend into dist/
+npm run build:legacy # evaluator frontend into dist/
 npm run evaluate     # local evaluator at http://127.0.0.1:4321
-npm run server       # API only for source development (use `npm run dev` in a second terminal)
+npm run server:legacy # API only for source development (use `npm run dev:legacy` in a second terminal)
 
 # Multi-tenant SaaS (PostgreSQL; needs the environment described in the runbook, no defaults)
 npm run migrate:saas:production     # explicit migrations
 npm run bootstrap:saas:production   # first organization/administrator
-npm run start:saas:web              # PROCESS_ROLE=web
+npm start                            # same as start:saas:web, PROCESS_ROLE=web
 npm run start:saas:worker           # PROCESS_ROLE=worker (durable jobs)
 
 # Verification
@@ -85,7 +85,7 @@ Requires Node.js 24 or newer. Build the frontend after installing locked depende
 git clone https://github.com/kodekinetics79/CRM.git
 cd CRM
 npm ci
-npm run build
+npm run build:legacy
 npm test
 npm run evaluate
 ```
@@ -107,7 +107,7 @@ Open [the independent evaluator](http://127.0.0.1:4321). It serves the bundled a
 
 Client testing includes eleven guided workflows, manually recorded Passed/Needs attention/Blocked outcomes, reproduction details and shared CSV/JSON exports. Board viewers can submit testing observations while business records remain read-only. [CONTROLS-AND-CONNECTIVITY.md](./CONTROLS-AND-CONNECTIVITY.md) describes implemented controls and external approval gaps.
 
-For source development, use `npm run server` and `npm run dev` in separate terminals. Development preview runs at http://127.0.0.1:5174 with API port4311 and its own `server/data/foundation.sqlite`; it is separate from the handover evaluator.
+For evaluator source development, use `npm run server:legacy` and `npm run dev:legacy` in separate terminals. `npm run dev` serves the production workspace, which needs the SaaS API behind HTTPS; `npm run dev:evaluation` runs it on synthetic data. A build or dev server with no `VITE_WIMBLO_APP_MODE` stops with an error. Development preview runs at http://127.0.0.1:5174 with API port4311 and its own `server/data/foundation.sqlite`; it is separate from the handover evaluator.
 
 ## Demo accounts
 
@@ -169,7 +169,7 @@ The Express server serves `dist/` in production mode. This mode requires an exac
 | `PLATFORM_DATA_DIR` | Durable platform registry and isolated tenant directory |
 | `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_NAME`, `PLATFORM_ADMIN_PASSWORD` | Separate initial platform administrator; strong password, remove bootstrap password after enrollment |
 
-After a build, configure these variables privately for the intended HTTPS setup and run `npm run start`. Fresh nondemo production startup fails if administrator provisioning values are missing. Production rejects demonstration startup and existing demonstration accounts. Use a separate fresh DB_PATH and PLATFORM_DATA_DIR on the verified durable mount. Never substitute DEMO_MODE for a security policy.
+After a build, configure these variables privately for the intended HTTPS setup and run `npm run start:legacy`. Fresh nondemo production startup fails if administrator provisioning values are missing. Production rejects demonstration startup and existing demonstration accounts. Use a separate fresh DB_PATH and PLATFORM_DATA_DIR on the verified durable mount. Never substitute DEMO_MODE for a security policy.
 
 See [production handover](PRODUCTION-HANDOVER.md) for the current deployment blockers and verified control scope. These configuration controls do not establish readiness for public hosting. Durable hosting, live database/disk encryption, hosted recovery/key custody, institutional review and operational support remain separate work. [Platform and intelligence status](PLATFORM-AND-INTELLIGENCE-STATUS.md) lists separate platform/provider variables; neither tenant labels nor AI configuration implement billing or approved real-data transfer.
 

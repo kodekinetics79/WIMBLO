@@ -150,3 +150,10 @@ test('the in-range count names the selected records with the workspace word',asy
   assert.ok(renderToStaticMarkup(count()).includes(`<small> ${word} in range</small>`),renderToStaticMarkup(count()));
  }
 });
+
+test('screens get the workspace locale and default currency, and neither is assumed before settings load',async()=>{
+ const h=provider(async()=>({settings:{...words,locale:'fr-CA',defaultCurrency:'CAD'}}));
+ assert.equal(h.render().defaultCurrency,undefined);assert.equal(h.render().locale,undefined);
+ h.start();await tick();
+ assert.deepEqual([h.render().locale,h.render().defaultCurrency],['fr-CA','CAD']);
+});

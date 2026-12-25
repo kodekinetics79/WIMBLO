@@ -25,7 +25,7 @@ September 13, 2026. Kode Kinetics LLC. See [PROCUREMENT-REVIEW-CORRECTIONS.md](P
 
 ## Runtime profile prepared for the existing backend
 
-Build `npm ci && npm run build`; start `npm start`; Node 24.x; listener `0.0.0.0`, Render-supplied PORT. Serve frontend and API together on the backend origin for the first validated rollout. Set APP_ORIGIN to that exact HTTPS origin and TRUST_PROXY=true only behind the controlled HTTPS proxy. Existing API HTTPS/Origin/CSRF enforcement remains active.
+Build `npm ci && npm run build`; start `npm run start:legacy` (this section describes the legacy SQLite runtime; `npm start` now runs the SaaS web server, see RENDER-SETUP.md); Node 24.x; listener `0.0.0.0`, Render-supplied PORT. Serve frontend and API together on the backend origin for the first validated rollout. Set APP_ORIGIN to that exact HTTPS origin and TRUST_PROXY=true only behind the controlled HTTPS proxy. Existing API HTTPS/Origin/CSRF enforcement remains active.
 
 For the current SQLite architecture, use **one instance with a persistent disk mounted at /var/data**. Set PERSISTENT_DATA_DIR=/var/data, PERSISTENT_STORAGE_CONFIRMED=true after checking the actual mount, DB_PATH=/var/data/wimblo.sqlite, PLATFORM_DATA_DIR=/var/data/wimblo-platform. Both business database and platform registry must be inside the mount. Symbolic-link escapes, missing mounts, duplicate backup/MFA keys, evaluator/demo/acceptance startup are rejected before initialization. Graceful shutdown stops new connections and has a bounded 25-second deadline.
 

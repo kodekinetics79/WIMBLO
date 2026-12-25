@@ -17,7 +17,7 @@ const find=(node,predicate)=>{
  }
  return null;
 };
-function harness({readOnly=false,synthetic=false,respond}={}){
+function harness({readOnly=false,synthetic=false,respond,settings={defaultCurrency:'USD'}}={}){
  const code=transformSync(readFileSync(new URL('../src/production/SalesCatalog.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  let index=0,rows=[item];
  const state=[],effects=[],calls=[],module={exports:{}};
@@ -26,7 +26,7 @@ function harness({readOnly=false,synthetic=false,respond}={}){
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='react'?react:name==='./wording.jsx'?{useWording:()=>settings}:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
   const result=await respond?.(path,options);
@@ -231,4 +231,12 @@ test('a receipt missing its required catalog scale cannot confirm a create',asyn
  const h=harness({respond:async(path,{method,body})=>method==='POST'?{product:{...body,currencyScale:undefined,status:'active',version:1}}:undefined});
  await createDraft(h);h.change('productCurrency','KWD');h.change('productPrice','0.005');await h.click('Create item');
  assert.ok(h.button('Retry create'));assert.equal(h.writes()[0].body.unitPriceCents,5);
+});
+
+test('a new product starts in the workspace default currency and never assumes one',async()=>{
+ for(const [defaultCurrency,expected] of [['GBP','GBP'],[undefined,'']]){
+  const h=harness({settings:{defaultCurrency}});
+  await h.click('Products and services');h.click('Add product or service');
+  assert.equal(h.field('productCurrency').props.value,expected);
+ }
 });

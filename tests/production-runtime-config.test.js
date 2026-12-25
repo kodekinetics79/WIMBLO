@@ -70,23 +70,52 @@ test('SaaS production accepts only an attested Render edge profile without a wil
  ])assert.throws(()=>resolveSaasRuntimeConfig({...env,...changes},'/srv/wimblo'),/trusted proxy|Render/i);
 });
 
-test('SaaS production accepts verified private Neon storage only with its credential-free branch endpoint',()=>{
+test('Render mode starts on a custom https domain while Render itself attests the platform',()=>{
+ const env={...validEnv(),APP_ORIGIN:'https://crm.example.org',TRUSTED_PROXY_CIDRS:undefined,TRUSTED_PROXY_PROVIDER:'render',RENDER:'true',RENDER_EXTERNAL_HOSTNAME:'wimblo-saas-web.onrender.com'};
+ assert.deepEqual(resolveSaasRuntimeConfig(env,'/srv/wimblo').network,{trustedProxyProvider:'render',trustedProxyCidrs:[]});
+ assert.equal(resolveSaasRuntimeConfig({...env,APP_ORIGIN:'https://wimblo-saas-web.onrender.com'},'/srv/wimblo').appOrigin,'https://wimblo-saas-web.onrender.com');
+ for(const changes of [
+  {RENDER:undefined},
+  {RENDER:'1'},
+  {RENDER_EXTERNAL_HOSTNAME:undefined},
+  {RENDER_EXTERNAL_HOSTNAME:'crm.example.org.evil.test'},
+  {RENDER_EXTERNAL_HOSTNAME:'evil.onrender.com.evil.test'},
+  {RENDER_EXTERNAL_HOSTNAME:'.onrender.com'},
+  // Another Render service's address, an address literal or a local name is not a custom domain.
+  {APP_ORIGIN:'https://someone-else.onrender.com'},
+  {APP_ORIGIN:'https://203.0.113.10'},
+  {APP_ORIGIN:'https://[2001:db8::1]'},
+  {APP_ORIGIN:'https://localhost'},
+  {APP_ORIGIN:'https://intranet'},
+  {APP_ORIGIN:'https://crm.localhost'},
+  {APP_ORIGIN:'https://crm.internal'},
+  {APP_ORIGIN:'https://crm.local'},
+  {TRUSTED_PROXY_CIDRS:'10.0.0.0/8'}
+ ])assert.throws(()=>resolveSaasRuntimeConfig({...env,...changes},'/srv/wimblo'),/trusted proxy|Render/i,JSON.stringify(changes));
+ assert.throws(()=>resolveSaasRuntimeConfig({...env,APP_ORIGIN:'http://crm.example.org'},'/srv/wimblo'),/exact HTTPS origin/);
+});
+
+test('a document storage provider that cannot hold documents is refused at start-up, for web and worker',()=>{
+ const neon={DOCUMENT_STORAGE_PROVIDER:'neon',BACKUP_STORAGE_PROVIDER:'neon',AWS_ENDPOINT_URL_S3:'https://br-production.storage.c-11.us-east-1.aws.neon.tech'};
+ for(const PROCESS_ROLE of ['web','worker'])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...neon,PROCESS_ROLE},'/srv/wimblo'),{message:'SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3. Documents cannot be stored with any other provider.'});
+});
+
+test('SaaS production accepts Neon backup storage only with its credential-free branch endpoint',()=>{
  const env={
   ...validEnv(),
-  DOCUMENT_STORAGE_PROVIDER:'neon',
-  AWS_ENDPOINT_URL_S3:'https://br-production.storage.c-11.us-east-1.aws.neon.tech',
+  BACKUP_STORAGE_PROVIDER:'neon',
   BACKUP_AWS_ENDPOINT_URL_S3:'https://br-production.storage.c-11.us-east-1.aws.neon.tech'
  };
  const config=resolveSaasRuntimeConfig(env,'/srv/wimblo');
- assert.equal(config.objectStorage.provider,'neon');
- assert.equal(config.objectStorage.endpoint,env.AWS_ENDPOINT_URL_S3);
+ assert.equal(config.objectStorage.provider,'s3');
+ assert.equal(config.objectStorage.endpoint,null);
  assert.equal(config.backupStorage.provider,'neon');
  assert.equal(config.backupStorage.endpoint,env.BACKUP_AWS_ENDPOINT_URL_S3);
  assert.equal(JSON.stringify(config.publicMetadata()).includes('storage.c-11'),false);
  for(const changes of [
-  {AWS_ENDPOINT_URL_S3:undefined},
-  {AWS_ENDPOINT_URL_S3:'http://unsafe.example.test'},
-  {AWS_ENDPOINT_URL_S3:'https://key:secret@example.test'}
+  {BACKUP_AWS_ENDPOINT_URL_S3:undefined},
+  {BACKUP_AWS_ENDPOINT_URL_S3:'http://unsafe.example.test'},
+  {BACKUP_AWS_ENDPOINT_URL_S3:'https://key:secret@example.test'}
  ])assert.throws(()=>resolveSaasRuntimeConfig({...env,...changes},'/srv/wimblo'),/Neon storage requires a credential-free HTTPS branch endpoint/);
 });
 

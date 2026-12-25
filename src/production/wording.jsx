@@ -1,9 +1,10 @@
 import React,{createContext,useCallback,useContext,useEffect,useMemo,useState} from 'react';
 import {DEFAULT_ORGANIZATION_TYPE,resolveTerms} from '../../shared/organizationWording.js';
 
-// The workspace's words. Screens read them with useWording(); they change labels only.
+// The workspace's words, locale and default currency. Screens read them with useWording(); they change presentation only.
+// Locale and currency stay undefined until the settings are read, so nothing assumes a country.
 const wordingFor=(settings,apply)=>({organizationType:settings?.organizationType??DEFAULT_ORGANIZATION_TYPE,
-  terms:resolveTerms(settings?.organizationType,settings?.wording),apply});
+  terms:resolveTerms(settings?.organizationType,settings?.wording),locale:settings?.locale,defaultCurrency:settings?.defaultCurrency,apply});
 const WordingContext=createContext(wordingFor(null,()=>{}));
 export const useWording=()=>useContext(WordingContext);
 

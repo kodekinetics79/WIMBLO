@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
+import {useWording} from './wording.jsx';
 import './SalesTargets.css';
 
 const path='/crm/sales-targets';
@@ -40,7 +41,8 @@ function Quota({target,currency,active}){
 }
 
 export default function SalesTargets({client,readOnly=false}){
- const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7)),[currency,setCurrency]=useState('USD');
+ const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7)),[chosen,setCurrency]=useState(null);
+ const {defaultCurrency}=useWording(),currency=chosen??defaultCurrency??'';
  const [data,setData]=useState(null),[teamId,setTeamId]=useState(''),[value,setValue]=useState('');
  const [busy,setBusy]=useState(''),[retry,setRetry]=useState(null),[stale,setStale]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');

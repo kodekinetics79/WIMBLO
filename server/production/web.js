@@ -31,8 +31,16 @@ export async function certifyWebDependencies({tenantPool,controlPool,documentSto
 // The storage factories refuse settings with fixed 503 text; anything else they throw stays unmarked.
 const storageFrom=(factory,env)=>{try{return factory(env);}catch(error){if(error?.status===503)error.configuration=true;throw error;}};
 
+// Documents never go off silently: say which settings are missing, by name only.
+export function documentsOffNotice(config){
+ const storage=[!config.documentEncryptionKey&&'DOCUMENT_ENCRYPTION_KEY',!config.documentResidencyConfirmed&&'DATA_RESIDENCY_CONFIRMED=true'].filter(Boolean);
+ const missing=[...storage,!config.documentScanner&&'a file scanner (CLAMAV_SOCKET_PATH, or CLAMAV_HOST with CLAMAV_PORT)'].filter(Boolean);
+ return missing.length?`Wimblo documents: ${storage.length?'uploads and downloads are':'uploads are'} off. Missing: ${missing.join('; ')}.\n`:null;
+}
+
 export async function main(env=process.env){
  const config=resolveSaasRuntimeConfig(env,process.cwd()),overrides={max:config.limits.dbPoolMax};
+ const notice=documentsOffNotice(config);if(notice)process.stdout.write(notice);
  const tenantPool=poolFromEnv(env,overrides),controlPool=controlPoolFromEnv(env,overrides),documentStorage=storageFrom(createObjectStorageFromEnv,env),backupStorage=storageFrom(createBackupStorageFromEnv,env),objectStoreForTenant=createCrmDocumentStoreFactory({config,tenantPool,documentStorage}),app=createProductionApp({config,controlPool,tenantPool,objectStoreForTenant,scanDocument:config.documentScanner?createClamAvDocumentScanner(config.documentScanner):null});
  const runtime=await startWebRuntime({config,app,pools:[controlPool,tenantPool],verify:()=>certifyWebDependencies({tenantPool,controlPool,documentStorage,backupStorage}),listen:value=>new Promise((resolveListen,reject)=>{const server=value.listen(config.http.port,config.http.host,()=>resolveListen(server));server.once('error',reject);})});
  const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(fatal('Wimblo web shutdown failed',error));process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);

@@ -60,13 +60,19 @@ function trustedProxyCidrs(value){
  return Object.freeze(entries);
 }
 
+const RENDER_HOSTNAME=/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.onrender\.com$/;
+// A public DNS name of the owner's own: not an address literal, a local name or another Render service's address.
+const customDomain=hostname=>/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(hostname)&&!/\.(?:localhost|local|internal|onrender\.com)$/.test(hostname);
+
 function trustedNetwork(env,appOrigin){
  if(env.PROCESS_ROLE!=='web')return Object.freeze({trustedProxyCidrs:Object.freeze([])});
  if(env.TRUSTED_PROXY_PROVIDER){
   if(env.TRUSTED_PROXY_PROVIDER!=='render')fail('SaaS production trusted proxy provider is invalid.');
   if(env.TRUSTED_PROXY_CIDRS)fail('SaaS production Render proxy mode cannot be combined with TRUSTED_PROXY_CIDRS.');
   const origin=new URL(appOrigin);
-  if(env.RENDER!=='true'||env.RENDER_EXTERNAL_HOSTNAME!==origin.hostname)fail('SaaS production Render proxy mode requires an attested matching Render hostname.');
+  // Render sets RENDER and RENDER_EXTERNAL_HOSTNAME itself. The latter stays the onrender.com name when a custom domain is added.
+  const external=env.RENDER_EXTERNAL_HOSTNAME;
+  if(env.RENDER!=='true'||external!==origin.hostname&&!(RENDER_HOSTNAME.test(external??'')&&customDomain(origin.hostname)))fail('SaaS production Render proxy mode requires RENDER=true and a RENDER_EXTERNAL_HOSTNAME that APP_ORIGIN matches, or an onrender.com hostname with a custom APP_ORIGIN domain.');
   return Object.freeze({trustedProxyProvider:'render',trustedProxyCidrs:Object.freeze([])});
  }
  return Object.freeze({trustedProxyCidrs:trustedProxyCidrs(env.TRUSTED_PROXY_CIDRS)});
@@ -96,15 +102,15 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  if(!key32(env.MFA_ENCRYPTION_KEY))fail('SaaS production requires a valid 32-byte MFA_ENCRYPTION_KEY.');
  if(typeof env.SESSION_SECRET!=='string'||Buffer.byteLength(env.SESSION_SECRET,'utf8')<32)fail('SaaS production requires SESSION_SECRET with at least 32 bytes.');
  if(!key32(env.BACKUP_ENCRYPTION_KEY))fail('SaaS production requires a valid 32-byte BACKUP_ENCRYPTION_KEY.');
- if(!['s3','neon'].includes(env.DOCUMENT_STORAGE_PROVIDER)||!bucket(env.DOCUMENT_STORAGE_BUCKET)||!safeName(env.DOCUMENT_STORAGE_NAMESPACE)||env.DOCUMENT_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.AWS_REGION))fail('SaaS production requires verified private document storage in an approved region.');
+ if(env.DOCUMENT_STORAGE_PROVIDER==='neon')fail('SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3. Documents cannot be stored with any other provider.');
+ if(env.DOCUMENT_STORAGE_PROVIDER!=='s3'||!bucket(env.DOCUMENT_STORAGE_BUCKET)||!safeName(env.DOCUMENT_STORAGE_NAMESPACE)||env.DOCUMENT_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.AWS_REGION))fail('SaaS production requires verified private document storage in an approved region.');
  if(!bucket(env.BACKUP_STORAGE_BUCKET)||!safeName(env.BACKUP_STORAGE_NAMESPACE)||env.BACKUP_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.BACKUP_AWS_REGION||env.AWS_REGION))fail('SaaS production requires verified private backup storage in an approved region.');
  if(!env.AWS_ACCESS_KEY_ID||!env.AWS_SECRET_ACCESS_KEY)fail('SaaS production requires server-only object storage credentials.');
  if(env.AWS_ENDPOINT_URL||env.BACKUP_AWS_ENDPOINT_URL)fail('SaaS production object storage cannot use a generic custom endpoint.');
  const storageProvider=env.DOCUMENT_STORAGE_PROVIDER,backupProvider=env.BACKUP_STORAGE_PROVIDER||storageProvider;
  if(!['s3','neon'].includes(backupProvider))fail('SaaS production backup storage provider is invalid.');
- const documentEndpoint=storageProvider==='neon'?neonStorageEndpoint(env.AWS_ENDPOINT_URL_S3):null;
- const backupEndpoint=backupProvider==='neon'?neonStorageEndpoint(env.BACKUP_AWS_ENDPOINT_URL_S3||env.AWS_ENDPOINT_URL_S3):null;
- if(storageProvider==='s3'&&env.AWS_ENDPOINT_URL_S3||backupProvider==='s3'&&env.BACKUP_AWS_ENDPOINT_URL_S3)fail('Native S3 production storage cannot use a custom endpoint.');
+ const backupEndpoint=backupProvider==='neon'?neonStorageEndpoint(env.BACKUP_AWS_ENDPOINT_URL_S3):null;
+ if(env.AWS_ENDPOINT_URL_S3||backupProvider==='s3'&&env.BACKUP_AWS_ENDPOINT_URL_S3)fail('Native S3 production storage cannot use a custom endpoint.');
  if(typeof root!=='string'||!isAbsolute(resolve(root)))fail('SaaS production requires an absolute application root.');
  const cookieName=env.SESSION_COOKIE_NAME||'wimblo_session';
  if(!/^[A-Za-z][A-Za-z0-9_]{2,63}$/.test(cookieName))fail('SaaS production session cookie name is invalid.');
@@ -118,7 +124,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  });
  const http=Object.freeze({host:'0.0.0.0',port:integer(env,'PORT',{min:1,max:65535,defaultValue:3000})});
  const objectStorage=Object.freeze({
-  provider:storageProvider,bucket:env.DOCUMENT_STORAGE_BUCKET,namespace:env.DOCUMENT_STORAGE_NAMESPACE,region:env.AWS_REGION,endpoint:documentEndpoint,privateConfirmed:true,
+  provider:storageProvider,bucket:env.DOCUMENT_STORAGE_BUCKET,namespace:env.DOCUMENT_STORAGE_NAMESPACE,region:env.AWS_REGION,endpoint:null,privateConfirmed:true,
   credentials:Object.freeze({accessKeyId:env.AWS_ACCESS_KEY_ID,secretAccessKey:env.AWS_SECRET_ACCESS_KEY,...(env.AWS_SESSION_TOKEN?{sessionToken:env.AWS_SESSION_TOKEN}:{})})
  });
  let documentScanner=null;

@@ -48,7 +48,7 @@ envVarGroups:
       - key: DOCUMENT_STORAGE_PRIVATE_CONFIRMED
         sync: false
       - key: DATA_RESIDENCY_CONFIRMED
-        value: "true"
+        sync: false
       - key: AWS_REGION
         value: us-east-1
       - key: AWS_ACCESS_KEY_ID

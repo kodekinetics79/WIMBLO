@@ -2,7 +2,7 @@
 
 ## Scope and cost boundary
 
-This runbook covers the industry-neutral PostgreSQL SaaS web and worker runtimes. It does not certify the legacy SQLite `npm start` runtime, the synthetic evaluator, a provider deployment, billing, customer UAT, or customer acceptance. Local certification performs no Git push, pull request, merge, deployment, hosting upgrade, paid check, or billable provider activation.
+This runbook covers the industry-neutral PostgreSQL SaaS web and worker runtimes. It does not certify the legacy SQLite `npm run start:legacy` runtime, the synthetic evaluator, a provider deployment, billing, customer UAT, or customer acceptance. Local certification performs no Git push, pull request, merge, deployment, hosting upgrade, paid check, or billable provider activation.
 
 ## Release gates
 

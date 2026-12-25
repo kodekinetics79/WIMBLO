@@ -41,6 +41,12 @@ for(const [name,file] of [['worker','server/production/worker.js'],['web','serve
  });
 }
 test('a web storage setting refused after the runtime settings is still explained',()=>{
- const line=start('server/production/web.js',{...settings('web'),DOCUMENT_STORAGE_PROVIDER:'neon',BACKUP_STORAGE_PROVIDER:'s3',AWS_ENDPOINT_URL_S3:'https://br-quiet-1.storage.c-2.us-east-1.aws.neon.tech'});
- assert.equal(line,'Wimblo web startup failed: Production recovery cannot use a custom AWS endpoint.');
+ const line=start('server/production/web.js',{...settings('web'),BACKUP_STORAGE_PROVIDER:'neon',BACKUP_AWS_REGION:'ca-west-1',BACKUP_AWS_ENDPOINT_URL_S3:'https://br-quiet-1.storage.c-2.us-east-1.aws.neon.tech'});
+ assert.equal(line,'Wimblo web startup failed: Neon object storage requires a supported Neon region.');
+});
+
+test('a web that starts with document uploads off says so and names the missing settings only',()=>{
+ const run=spawnSync(process.execPath,['server/production/web.js'],{cwd:root,env:{PATH:process.env.PATH,...settings('web'),DOCUMENT_ENCRYPTION_KEY:'c'.repeat(64)},encoding:'utf8',timeout:60_000});
+ assert.ok(!`${run.stdout}${run.stderr}`.includes(SECRET),'a setting value reached the output');
+ assert.equal(run.stdout,'Wimblo documents: uploads and downloads are off. Missing: DATA_RESIDENCY_CONFIRMED=true; a file scanner (CLAMAV_SOCKET_PATH, or CLAMAV_HOST with CLAMAV_PORT).\n');
 });

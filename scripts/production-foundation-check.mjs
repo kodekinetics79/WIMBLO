@@ -20,7 +20,7 @@ const GATES=Object.freeze([
 export const PRODUCTION_BACKUP_RPO_SECONDS=24*60*60;
 
 // runtimeConfig.js validates the Neon endpoint shape (credential-free HTTPS, br-*.storage.c-*.<region>.aws.neon.tech)
-// and refuses a custom endpoint for native S3, so both providers are acceptable here; render.yaml ships `neon`.
+// and refuses a custom endpoint for native S3. Documents must be `s3` (start-up refuses `neon`); backups may be either.
 export const ACCEPTED_STORAGE_PROVIDERS=Object.freeze(['s3','neon']);
 
 // Gates whose evidence is an env string or an operator-written file, not something this script observed.
