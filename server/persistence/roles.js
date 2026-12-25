@@ -28,6 +28,8 @@ export const TENANT_TABLES=Object.freeze([
  ,'fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_events'
  ,'grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events'
  ,'fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments'
+ ,'membership_plans','membership_plan_versions','membership_terms','membership_status_events','membership_renewal_offers','membership_payment_links','membership_events'
+ ,'service_queues','service_sla_policies','service_cases','service_case_assignments','service_case_notes','service_case_sla_events','service_case_events'
 ]);
 // The tenant role may read these but never write them. `tenants` carries the lifecycle (status, retention,
 // scheduled deletion) and residency of the tenant itself; a role that serves tenant traffic must not be able to
@@ -44,10 +46,10 @@ export const OBJECT_METADATA_TENANT_UPDATABLE_COLUMNS=Object.freeze([
  'ciphertext_sha256','encryption_algorithm','encryption_key_id','provider_version','created_at','state_changed_at','deleted_at'
 ]);
 const PROTECTED_TABLE_GRANTS=Object.freeze(['tenants','wimblo_platform.sensitive_audit','object_metadata']);
-const APPEND_ONLY_TENANT_TABLES=Object.freeze(['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_gift_adjustments']);
+const APPEND_ONLY_TENANT_TABLES=Object.freeze(['party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_gift_adjustments','membership_status_events','membership_events','service_case_assignments','service_case_sla_events','service_case_events']);
 const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
  'fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts',
- 'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments']);
+ 'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments','membership_plans','membership_terms','membership_renewal_offers','membership_payment_links','service_queues','service_sla_policies','service_cases','service_case_notes','membership_plan_versions']);
 // fundraising_gift_allocations keeps full CRUD on purpose: a gift correction replaces its allocation lines.
 // fundraising_events and fundraising_receipt_profiles are append-only (SELECT, INSERT) and also guarded by triggers.
 // Annual employee receipts: fundraising_annual_receipt_gifts is append-only (also trigger-guarded); fundraising_annual_receipts is mutable but never deleted (void instead).

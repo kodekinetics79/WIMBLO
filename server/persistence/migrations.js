@@ -2040,7 +2040,381 @@ export const MIGRATIONS=Object.freeze([
   `CREATE TRIGGER party_event_no_truncate BEFORE TRUNCATE ON party_events FOR EACH STATEMENT EXECUTE FUNCTION wimblo_party_event_append_only()`,
   `CREATE TRIGGER opportunity_stage_event_no_truncate BEFORE TRUNCATE ON opportunity_stage_events FOR EACH STATEMENT EXECUTE FUNCTION wimblo_opportunity_stage_event_append_only()`,
   ...['crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events'].map(table=>`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_crm_work_append_only()`)
- ])
+ ]),
+migration(30,'reserved-events-pack-slot',[`SELECT 1`]),
+migration(31,'reserved-volunteer-pack-slot',[`SELECT 1`]),
+migration(32,'reserved-marketing-pack-slot',[`SELECT 1`]),
+migration(33,'membership-production-pack',[
+ `CREATE EXTENSION IF NOT EXISTS btree_gist`,
+ `CREATE TABLE membership_plans(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   plan_id uuid NOT NULL,
+   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
+   description text CHECK (char_length(description) <= 4000),
+   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, plan_id),
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE TABLE membership_plan_versions(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   plan_id uuid NOT NULL,
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   fee_cents bigint NOT NULL CHECK (fee_cents BETWEEN 0 AND 1000000000000),
+   currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+   term_unit text NOT NULL CHECK (term_unit IN ('month','year')),
+   term_count integer NOT NULL CHECK (term_count BETWEEN 1 AND 120),
+   grace_days integer NOT NULL DEFAULT 0 CHECK (grace_days BETWEEN 0 AND 365),
+   auto_renew_allowed boolean NOT NULL DEFAULT false,
+   benefits jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(benefits) = 'array' AND octet_length(benefits::text) <= 262144),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, plan_id, version),
+   FOREIGN KEY (tenant_id, plan_id) REFERENCES membership_plans(tenant_id, plan_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE TABLE membership_terms(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   term_id uuid NOT NULL,
+   party_id uuid NOT NULL,
+   plan_id uuid NOT NULL,
+   plan_version integer NOT NULL DEFAULT 1,
+   status text NOT NULL DEFAULT 'current' CHECK (status IN ('scheduled','current','grace','lapsed','cancelled','suspended')),
+   starts_on date NOT NULL,
+   ends_on date NOT NULL,
+   grace_days integer NOT NULL DEFAULT 0 CHECK (grace_days BETWEEN 0 AND 365),
+   coverage_ends_on date NOT NULL,
+   source text NOT NULL DEFAULT 'staff' CHECK (source IN ('staff','import','renewal','reinstatement')),
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, term_id),
+   UNIQUE (tenant_id, term_id, party_id, plan_id),
+   FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, plan_id, plan_version) REFERENCES membership_plan_versions(tenant_id, plan_id, version) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   CONSTRAINT membership_terms_window_check CHECK (ends_on >= starts_on AND coverage_ends_on >= ends_on)
+  )`,
+ `ALTER TABLE membership_terms ADD CONSTRAINT membership_active_term_exclusion EXCLUDE USING gist (
+   tenant_id WITH =, party_id WITH =, plan_id WITH =, daterange(starts_on,coverage_ends_on,'[]') WITH &&
+  ) WHERE (status IN ('current','grace'))`,
+ `CREATE TABLE membership_status_events(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   event_id uuid NOT NULL,
+   term_id uuid NOT NULL,
+   from_status text,
+   to_status text NOT NULL,
+   effective_on date NOT NULL,
+   reason text NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 2000),
+   actor_identity_id uuid NOT NULL,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text) <= 262144),
+   at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, event_id),
+   FOREIGN KEY (tenant_id, term_id) REFERENCES membership_terms(tenant_id, term_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE TABLE membership_renewal_offers(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   offer_id uuid NOT NULL,
+   party_id uuid NOT NULL,
+   plan_id uuid NOT NULL,
+   plan_version integer NOT NULL DEFAULT 1,
+   prior_term_id uuid,
+   offered_starts_on date NOT NULL,
+   offered_ends_on date NOT NULL,
+   status text NOT NULL DEFAULT 'offered' CHECK (status IN ('offered','accepted','declined','expired')),
+   accepted_by_identity_id uuid,
+   accepted_at timestamptz,
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, offer_id),
+   UNIQUE (tenant_id, offer_id, party_id, plan_id),
+   FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, plan_id, plan_version) REFERENCES membership_plan_versions(tenant_id, plan_id, version) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, prior_term_id) REFERENCES membership_terms(tenant_id, term_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, accepted_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   CONSTRAINT membership_renewal_offer_window_check CHECK (offered_ends_on >= offered_starts_on),
+   CONSTRAINT membership_renewal_offer_acceptance_check CHECK ((status='accepted' AND accepted_by_identity_id IS NOT NULL AND accepted_at IS NOT NULL) OR (status<>'accepted' AND accepted_by_identity_id IS NULL AND accepted_at IS NULL))
+  )`,
+ `CREATE TABLE membership_payment_links(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   link_id uuid NOT NULL,
+   offer_id uuid,
+   term_id uuid,
+   payment_reference text NOT NULL CHECK (char_length(payment_reference) BETWEEN 1 AND 200),
+   amount_cents bigint NOT NULL CHECK (amount_cents BETWEEN 0 AND 1000000000000),
+   currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+   applied_amount_cents bigint NOT NULL DEFAULT 0 CHECK (applied_amount_cents BETWEEN 0 AND amount_cents),
+   reconciliation_status text NOT NULL DEFAULT 'pending' CHECK (reconciliation_status IN ('pending','applied','rejected')),
+   reconciled_by_identity_id uuid,
+   reconciled_at timestamptz,
+   reason text CHECK (char_length(reason) BETWEEN 3 AND 2000),
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, link_id),
+   UNIQUE (tenant_id, payment_reference),
+   FOREIGN KEY (tenant_id, offer_id) REFERENCES membership_renewal_offers(tenant_id, offer_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, term_id) REFERENCES membership_terms(tenant_id, term_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, reconciled_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   CONSTRAINT membership_payment_link_target_check CHECK (offer_id IS NOT NULL OR term_id IS NOT NULL),
+   CONSTRAINT membership_payment_link_reconciliation_check CHECK ((reconciliation_status='pending' AND reconciled_by_identity_id IS NULL AND reconciled_at IS NULL AND reason IS NULL) OR (reconciliation_status IN ('applied','rejected') AND reconciled_by_identity_id IS NOT NULL AND reconciled_at IS NOT NULL AND reason IS NOT NULL))
+  )`,
+ `CREATE TABLE membership_events(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   event_id uuid NOT NULL,
+   target_type text NOT NULL CHECK (target_type IN ('plan','plan_version','term','renewal_offer','payment_link')),
+   target_id uuid NOT NULL,
+   action text NOT NULL CHECK (char_length(action) BETWEEN 1 AND 120),
+   actor_identity_id uuid NOT NULL,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text) <= 262144),
+   at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, event_id),
+   FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE INDEX membership_terms_party_current ON membership_terms(tenant_id,party_id,status,ends_on)`,
+ `CREATE INDEX membership_terms_plan_current ON membership_terms(tenant_id,plan_id,status,ends_on)`,
+ `CREATE INDEX membership_status_events_term ON membership_status_events(tenant_id,term_id,at DESC,event_id)`,
+ `CREATE INDEX membership_renewal_offers_party ON membership_renewal_offers(tenant_id,party_id,status,offered_starts_on)`,
+ `CREATE INDEX membership_payment_links_offer ON membership_payment_links(tenant_id,offer_id,reconciliation_status)`,
+ `CREATE FUNCTION wimblo_membership_append_only() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+   BEGIN RAISE EXCEPTION 'Membership history and plan versions are append-only' USING ERRCODE='55000', CONSTRAINT='membership_history_append_only'; END
+  $fn$`,
+ `CREATE TRIGGER membership_plan_versions_no_update BEFORE UPDATE OR DELETE ON membership_plan_versions FOR EACH ROW EXECUTE FUNCTION wimblo_membership_append_only()`,
+ `CREATE TRIGGER membership_status_events_no_update BEFORE UPDATE OR DELETE ON membership_status_events FOR EACH ROW EXECUTE FUNCTION wimblo_membership_append_only()`,
+ `CREATE TRIGGER membership_events_no_update BEFORE UPDATE OR DELETE ON membership_events FOR EACH ROW EXECUTE FUNCTION wimblo_membership_append_only()`,
+ `CREATE TRIGGER membership_plan_versions_no_delete BEFORE DELETE ON membership_plan_versions FOR EACH ROW EXECUTE FUNCTION wimblo_membership_append_only()`,
+ `CREATE TRIGGER membership_status_events_no_delete BEFORE DELETE ON membership_status_events FOR EACH ROW EXECUTE FUNCTION wimblo_membership_append_only()`,
+ `CREATE TRIGGER membership_events_no_delete BEFORE DELETE ON membership_events FOR EACH ROW EXECUTE FUNCTION wimblo_membership_append_only()`,
+ `CREATE FUNCTION wimblo_membership_renewal_requires_acceptance() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+   BEGIN
+    IF NEW.offer_id IS NOT NULL THEN
+     IF NOT EXISTS (SELECT 1 FROM membership_renewal_offers o WHERE o.tenant_id=NEW.tenant_id AND o.offer_id=NEW.offer_id AND o.status='accepted') THEN
+      RAISE EXCEPTION 'A membership payment link requires explicit authorized renewal acceptance' USING ERRCODE='23514', CONSTRAINT='membership_renewal_requires_acceptance';
+     END IF;
+    END IF;
+    IF NEW.reconciliation_status='applied' AND NEW.term_id IS NULL THEN
+     RAISE EXCEPTION 'An applied membership payment must name an explicit term' USING ERRCODE='23514', CONSTRAINT='membership_payment_link_requires_reconciliation';
+    END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+ `CREATE TRIGGER membership_renewal_acceptance_guard BEFORE INSERT OR UPDATE OF offer_id,term_id,reconciliation_status ON membership_payment_links FOR EACH ROW EXECUTE FUNCTION wimblo_membership_renewal_requires_acceptance()`,
+ ...['membership_plans','membership_plan_versions','membership_terms','membership_status_events','membership_renewal_offers','membership_payment_links','membership_events'].flatMap(table=>[
+  `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+  `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id=wimblo_current_tenant()) WITH CHECK (tenant_id=wimblo_current_tenant())`
+ ]),
+ `CREATE TRIGGER membership_events_sensitive_audit AFTER INSERT ON membership_events FOR EACH ROW EXECUTE FUNCTION wimblo_platform.mirror_sensitive_event('membership','record')`
+]),
+migration(34,'service-production-pack',[
+ `CREATE TABLE service_queues(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   queue_id uuid NOT NULL,
+   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
+   description text CHECK (char_length(description) <= 4000),
+   visibility text NOT NULL DEFAULT 'internal' CHECK (visibility IN ('internal','customer')),
+   assignment_rule text NOT NULL DEFAULT 'manual' CHECK (assignment_rule IN ('manual','round_robin','queue')),
+   business_start time NOT NULL DEFAULT '09:00',
+   business_end time NOT NULL DEFAULT '17:00',
+   timezone text NOT NULL DEFAULT 'UTC' CHECK (char_length(timezone) BETWEEN 1 AND 80),
+   business_days smallint[] NOT NULL DEFAULT ARRAY[1,2,3,4,5]::smallint[],
+   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, queue_id),
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   CONSTRAINT service_queues_hours_check CHECK (business_end > business_start)
+  )`,
+ `CREATE TABLE service_sla_policies(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   sla_policy_id uuid NOT NULL,
+   version integer NOT NULL CHECK (version >= 1),
+   name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 160),
+   first_response_minutes integer NOT NULL CHECK (first_response_minutes BETWEEN 1 AND 525600),
+   resolution_minutes integer NOT NULL CHECK (resolution_minutes BETWEEN 1 AND 525600),
+   escalation_minutes integer CHECK (escalation_minutes BETWEEN 1 AND 525600),
+   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, sla_policy_id, version),
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   CONSTRAINT service_sla_resolution_order_check CHECK (resolution_minutes >= first_response_minutes)
+  )`,
+ `CREATE TABLE service_cases(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   case_id uuid NOT NULL,
+   queue_id uuid NOT NULL,
+   party_id uuid NOT NULL,
+   subject text NOT NULL CHECK (char_length(subject) BETWEEN 1 AND 250),
+   category text NOT NULL CHECK (char_length(category) BETWEEN 1 AND 80),
+   priority text NOT NULL DEFAULT 'normal' CHECK (priority IN ('low','normal','high','urgent')),
+   channel text NOT NULL DEFAULT 'staff' CHECK (channel IN ('staff','email','phone','web','import')),
+   description text NOT NULL CHECK (char_length(description) BETWEEN 1 AND 12000),
+   confidentiality text NOT NULL DEFAULT 'internal' CHECK (confidentiality IN ('internal','customer')),
+   status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','waiting','resolved','closed')),
+   pinned_sla_policy_id uuid NOT NULL,
+   pinned_sla_policy_version integer NOT NULL CHECK (pinned_sla_policy_version >= 1),
+   assigned_identity_id uuid,
+   waiting_reason text CHECK (char_length(waiting_reason) BETWEEN 3 AND 2000),
+   resolution text CHECK (char_length(resolution) BETWEEN 3 AND 12000),
+   reopened_from_status text CHECK (reopened_from_status IN ('open','in_progress','waiting','resolved','closed')),
+   opened_at timestamptz NOT NULL DEFAULT now(),
+   first_response_due_at timestamptz NOT NULL,
+   resolution_due_at timestamptz NOT NULL,
+   first_responded_at timestamptz,
+   resolved_at timestamptz,
+   closed_at timestamptz,
+   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, case_id),
+   FOREIGN KEY (tenant_id, queue_id) REFERENCES service_queues(tenant_id, queue_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, party_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, pinned_sla_policy_id, pinned_sla_policy_version) REFERENCES service_sla_policies(tenant_id, sla_policy_id, version) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, assigned_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   CONSTRAINT service_cases_due_dates_check CHECK (first_response_due_at >= opened_at AND resolution_due_at >= first_response_due_at),
+   CONSTRAINT service_cases_evidence_check CHECK ((status='waiting' AND waiting_reason IS NOT NULL) OR (status<>'waiting' AND waiting_reason IS NULL)),
+   CONSTRAINT service_cases_status_evidence_check CHECK ((status IN ('resolved','closed') AND resolution IS NOT NULL AND resolved_at IS NOT NULL) OR (status NOT IN ('resolved','closed') AND resolution IS NULL AND resolved_at IS NULL)),
+   CONSTRAINT service_cases_closed_check CHECK ((status='closed' AND closed_at IS NOT NULL) OR (status<>'closed' AND closed_at IS NULL)),
+   CONSTRAINT service_cases_reopen_check CHECK (reopened_from_status IS NULL OR status='open')
+  )`,
+ `CREATE TABLE service_case_assignments(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   assignment_id uuid NOT NULL,
+   case_id uuid NOT NULL,
+   queue_id uuid NOT NULL,
+   assigned_identity_id uuid,
+   assignment_sequence bigint NOT NULL CHECK (assignment_sequence >= 1),
+   assigned_by_identity_id uuid NOT NULL,
+   reason text NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 2000),
+   assigned_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, assignment_id),
+   UNIQUE (tenant_id, case_id, assignment_sequence),
+   FOREIGN KEY (tenant_id, case_id) REFERENCES service_cases(tenant_id, case_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, queue_id) REFERENCES service_queues(tenant_id, queue_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, assigned_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, assigned_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE TABLE service_case_notes(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   note_id uuid NOT NULL,
+   case_id uuid NOT NULL,
+   visibility text NOT NULL DEFAULT 'internal' CHECK (visibility IN ('internal','customer')),
+   body text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 12000),
+   created_by_identity_id uuid NOT NULL,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, note_id),
+   FOREIGN KEY (tenant_id, case_id) REFERENCES service_cases(tenant_id, case_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE TABLE service_case_sla_events(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   sla_event_id uuid NOT NULL,
+   case_id uuid NOT NULL,
+   kind text NOT NULL CHECK (kind IN ('first_response_due','resolution_due','overdue','escalated','first_response_recorded')),
+   due_at timestamptz,
+   observed_at timestamptz NOT NULL DEFAULT now(),
+   actor_identity_id uuid,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text) <= 262144),
+   PRIMARY KEY (tenant_id, sla_event_id),
+   FOREIGN KEY (tenant_id, case_id) REFERENCES service_cases(tenant_id, case_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE TABLE service_case_events(
+   tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+   event_id uuid NOT NULL,
+   case_id uuid NOT NULL,
+   target_type text NOT NULL CHECK (target_type IN ('case','assignment','note','sla')),
+   target_id uuid NOT NULL,
+   action text NOT NULL CHECK (char_length(action) BETWEEN 1 AND 120),
+   actor_identity_id uuid NOT NULL,
+   details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object' AND octet_length(details::text) <= 262144),
+   at timestamptz NOT NULL DEFAULT now(),
+   PRIMARY KEY (tenant_id, event_id),
+   FOREIGN KEY (tenant_id, case_id) REFERENCES service_cases(tenant_id, case_id) ON DELETE RESTRICT,
+   FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+  )`,
+ `CREATE INDEX service_cases_queue_status_due ON service_cases(tenant_id,queue_id,status,resolution_due_at,case_id)`,
+ `CREATE INDEX service_cases_assignee_status ON service_cases(tenant_id,assigned_identity_id,status,resolution_due_at)`,
+ `CREATE INDEX service_cases_party_recent ON service_cases(tenant_id,party_id,opened_at DESC,case_id)`,
+ `CREATE INDEX service_case_notes_case ON service_case_notes(tenant_id,case_id,visibility,created_at,note_id)`,
+ `CREATE INDEX service_case_sla_events_case ON service_case_sla_events(tenant_id,case_id,due_at,kind)`,
+ `CREATE FUNCTION wimblo_service_case_transition_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+   BEGIN
+    IF TG_OP='INSERT' THEN
+     IF NEW.status<>'open' THEN RAISE EXCEPTION 'A case must be created open' USING ERRCODE='23514', CONSTRAINT='service_case_transition_guard'; END IF;
+     RETURN NEW;
+    END IF;
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+     IF NOT ((OLD.status='open' AND NEW.status IN ('in_progress','waiting','resolved','closed'))
+      OR (OLD.status='in_progress' AND NEW.status IN ('waiting','resolved','closed'))
+      OR (OLD.status='waiting' AND NEW.status IN ('resolved','closed','open'))
+      OR (OLD.status='resolved' AND NEW.status IN ('closed','open'))
+      OR (OLD.status='closed' AND NEW.status='open')) THEN
+      RAISE EXCEPTION 'Illegal service case transition' USING ERRCODE='23514', CONSTRAINT='service_case_transition_guard';
+     END IF;
+     IF NEW.status IN ('resolved','closed') AND COALESCE(char_length(NEW.resolution),0)<3 THEN
+      RAISE EXCEPTION 'Resolution evidence is required' USING ERRCODE='23514', CONSTRAINT='service_case_transition_guard';
+     END IF;
+     IF NEW.status='open' AND OLD.status IN ('resolved','closed') AND (NEW.reopened_from_status IS NULL OR COALESCE(char_length(NEW.waiting_reason),0)<3) THEN
+      RAISE EXCEPTION 'Reopening requires a reason and retained prior status' USING ERRCODE='23514', CONSTRAINT='service_case_transition_guard';
+     END IF;
+    END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+ `CREATE TRIGGER service_case_transition_guard BEFORE INSERT OR UPDATE OF status ON service_cases FOR EACH ROW EXECUTE FUNCTION wimblo_service_case_transition_guard()`,
+ `CREATE FUNCTION wimblo_service_case_assignment_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public, wimblo_platform AS $fn$
+   DECLARE role text;
+   BEGIN
+    IF NEW.assigned_identity_id IS NULL THEN RETURN NEW; END IF;
+    SELECT wimblo_platform.membership_role(requested.tenant_id,NEW.assigned_identity_id) INTO role FROM (SELECT NEW.tenant_id AS tenant_id) AS requested;
+    IF role IS NULL OR role NOT IN ('owner','admin','staff') THEN
+     RAISE EXCEPTION 'Cases can only be assigned to an active staff member' USING ERRCODE='23514', CONSTRAINT='service_case_assignment_guard';
+    END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+ `CREATE TRIGGER service_case_assignment_guard BEFORE INSERT OR UPDATE OF assigned_identity_id ON service_cases FOR EACH ROW EXECUTE FUNCTION wimblo_service_case_assignment_guard()`,
+ `CREATE FUNCTION wimblo_service_append_only() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+   BEGIN RAISE EXCEPTION 'Service history is append-only' USING ERRCODE='55000', CONSTRAINT='service_history_append_only'; END
+  $fn$`,
+ `CREATE TRIGGER service_case_assignments_no_update BEFORE UPDATE OR DELETE ON service_case_assignments FOR EACH ROW EXECUTE FUNCTION wimblo_service_append_only()`,
+ `CREATE TRIGGER service_case_sla_events_no_update BEFORE UPDATE OR DELETE ON service_case_sla_events FOR EACH ROW EXECUTE FUNCTION wimblo_service_append_only()`,
+ `CREATE TRIGGER service_case_events_no_update BEFORE UPDATE OR DELETE ON service_case_events FOR EACH ROW EXECUTE FUNCTION wimblo_service_append_only()`,
+ `CREATE TRIGGER service_case_assignments_no_delete BEFORE DELETE ON service_case_assignments FOR EACH ROW EXECUTE FUNCTION wimblo_service_append_only()`,
+ `CREATE TRIGGER service_case_sla_events_no_delete BEFORE DELETE ON service_case_sla_events FOR EACH ROW EXECUTE FUNCTION wimblo_service_append_only()`,
+ `CREATE TRIGGER service_case_events_no_delete BEFORE DELETE ON service_case_events FOR EACH ROW EXECUTE FUNCTION wimblo_service_append_only()`,
+ `CREATE FUNCTION wimblo_service_internal_notes_projection() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+   BEGIN
+    IF TG_OP='UPDATE' AND OLD.visibility='internal' AND NEW.visibility='customer' THEN
+     RAISE EXCEPTION 'Internal notes never appear in member-facing projections' USING ERRCODE='23514', CONSTRAINT='service_internal_notes_projection';
+    END IF;
+    RETURN NEW;
+   END
+  $fn$`,
+ `CREATE TRIGGER service_case_note_visibility_guard BEFORE UPDATE OF visibility ON service_case_notes FOR EACH ROW EXECUTE FUNCTION wimblo_service_internal_notes_projection()`,
+ ...['service_queues','service_sla_policies','service_cases','service_case_assignments','service_case_notes','service_case_sla_events','service_case_events'].flatMap(table=>[
+  `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+  `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+  `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id=wimblo_current_tenant()) WITH CHECK (tenant_id=wimblo_current_tenant())`
+ ]),
+ `CREATE TRIGGER service_case_events_sensitive_audit AFTER INSERT ON service_case_events FOR EACH ROW EXECUTE FUNCTION wimblo_platform.mirror_sensitive_event('service','record')`
+])
 
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
