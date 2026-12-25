@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createSyntheticEvaluationClient} from '../src/production/syntheticEvaluationClient.js';
+import {DATASET_MODULE,REPORT_DATASETS as SERVER_DATASETS} from '../server/production/crmReportingService.js';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0)),source=path=>readFileSync(new URL(path,root),'utf8');
 
@@ -19,6 +20,7 @@ function bundle(path,react=React){
 function hookHarness(path){
   let index=0,state=[],effects=[];
   const mock={...React,
+    useContext:context=>context._currentValue,
     useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
     useRef(initial){const i=index++;return state[i]??=({current:initial});},
     useEffect(fn,deps){index++;effects.push({fn,deps});},
@@ -58,15 +60,13 @@ const {availableReportDatasets,reportAccessForDataset,reportAccessForModules,REP
 // ---------------------------------------------------------------------------------------------------------------
 
 test('the dataset catalogue mirrors the server field names, types and owning pack exactly',()=>{
-  const server=source('server/production/crmReportingService.js'),moduleMap=server.match(/DATASET_MODULE=Object\.freeze\(\{([^}]*)\}\)/)[1];
-  const packOf=Object.fromEntries([...moduleMap.matchAll(/(\w+):'(\w+)'/g)].map(match=>[match[1],match[2]]));
-  const serverKeys=[...server.matchAll(/^ (\w+):\{table:/gm)].map(match=>match[1]);
+  const serverKeys=Object.keys(SERVER_DATASETS);
   assert.deepEqual(Object.keys(REPORT_DATASETS).sort(),serverKeys.sort());
   for(const dataset of serverKeys){
-    const line=server.split('\n').find(text=>new RegExp(`^ ${dataset}:\\{table:`).test(text)),fields=[...line.matchAll(/(\w+):field\('\w+','(\w+)'(?:,true)?\)/g)].map(match=>[match[1],match[2]]);
+    const fields=Object.entries(SERVER_DATASETS[dataset].fields).map(([name,field])=>[name,field.type]);
     assert.ok(fields.length>2,dataset);
     assert.deepEqual(Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.type]),fields,`${dataset} fields`);
-    assert.equal(REPORT_DATASETS[dataset].pack,packOf[dataset]??'core',`${dataset} pack`);
+    assert.equal(REPORT_DATASETS[dataset].pack,DATASET_MODULE[dataset]??'core',`${dataset} pack`);
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }

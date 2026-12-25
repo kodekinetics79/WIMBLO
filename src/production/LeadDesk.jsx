@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import SalesOwner from './SalesOwner.jsx';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 import './LeadDesk.css';
 
 const PAGE=6,SEARCH=10;
@@ -36,8 +38,8 @@ function confirmed(request,result){
   matches(result.opportunity,{...terms,leadId:lead.leadId,partyId:lead.partyId,pipelineId:lead.pipelineId,stageId:lead.stageId,status:'open'})&&
   Number.isSafeInteger(result.opportunity.version)&&result.opportunity.version>0;
 }
-function createTerms(draft,party,pipeline,stages){
- if(!active(party))return 'Choose an active person or organization.';
+function createTerms(draft,party,pipeline,stages,partyWords){
+ if(!active(party))return 'Choose an active '+partyWords+'.';
  if(!draft.source.trim()||draft.source.trim().length>120)return 'Enter a source of up to 120 characters.';
  if(!stages.some(stage=>stage.stageId===draft.stageId))return 'Choose an open stage.';
  const currency=draft.currency.trim().toUpperCase(),scale=salesScale(currency);
@@ -54,6 +56,9 @@ function createTerms(draft,party,pipeline,stages){
 }
 
 export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange,ownerControls,interactionLocked=false}){
+ const {terms}=useWording();
+ const constituent=lower(terms.constituent.singular),opportunity=lower(terms.opportunity.singular);
+ const partyWords=lower(terms.person.singular)+' or '+lower(terms.organization.singular);
  const stages=(pipeline?.stages??[]).filter(stage=>stage.kind==='open').sort((a,b)=>a.position-b.position);
  const pipelineId=pipeline?.pipelineId;
  const enabled=Boolean(client&&!client.synthetic&&UUID.test(pipelineId)&&pipeline.status!=='retired');
@@ -176,7 +181,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
     pending.current=request;setReplay(request);
     setError('The save could not be confirmed. Keep this page open and retry the same request to check the result.');
    }else{
-    setError(e.status===401||e.status===403?'Check your access and sign in again if needed.':'Could not save. Check the constituent, stage and details, then try again.');
+    setError(e.status===401||e.status===403?'Check your access and sign in again if needed.':'Could not save. Check the '+constituent+', stage and details, then try again.');
    }
    return;
   }finally{
@@ -205,7 +210,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
  function create(event){
   event.preventDefault();
   if(blocked()||statusChange||stale||needsPipelineRefresh)return;
-  const body=createTerms(draft,party,pipeline,stages);
+  const body=createTerms(draft,party,pipeline,stages,partyWords);
   if(typeof body==='string'){setNotice('');setError(body);return;}
   return submit({party,body});
  }
@@ -227,7 +232,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
   event.preventDefault();
   if(blocked()||statusChange||stale||reading.current||lead.status==='disqualified'||!page.rows.includes(lead)||!isSalesCurrency(lead.currency,lead.currencyScale)||lead.partyStatus!=='active'||!stages.some(s=>s.stageId===lead.stageId))return;
   const name=names[lead.leadId]?.trim();
-  if(!name||name.length>200){setNotice('');setError('Enter an opportunity name of up to 200 characters.');return;}
+  if(!name||name.length>200){setNotice('');setError('Enter a name of up to 200 characters for the '+opportunity+'.');return;}
   return submit({lead,body:{opportunityId:crypto.randomUUID(),expectedVersion:lead.version,expectedOwnerVersion:ownerVersion(lead),name,amountCents:lead.expectedValueCents,
    currency:lead.currency,...salesScaleFields(lead.currency),probability:lead.probability,expectedCloseDate:lead.expectedCloseDate}});
  }
@@ -240,15 +245,15 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
     'Select Refresh pipeline above to load the current settings. Your draft will stay here.':
     'Review the stage and probability against the refreshed pipeline before creating this lead.'}</p>:null}
    {party?<div className="lead-choice"><strong>{party.displayName}</strong>
-    <button type="button" className="lead-secondary" disabled={locked} onClick={()=>{if(!blocked()){restoreFocus.current=true;setParty(null);setQuery('');setSkip(0);}}}>Change constituent</button>
+    <button type="button" className="lead-secondary" disabled={locked} onClick={()=>{if(!blocked()){restoreFocus.current=true;setParty(null);setQuery('');setSkip(0);}}}>Change {constituent}</button>
    </div>:<>
-    <label>Person or organization<input name="leadPartySearch" ref={searchInput} type="search" autoComplete="off" maxLength={100} placeholder="Search by name" value={query}
+    <label>{terms.person.singular+' or '+lower(terms.organization.singular)}<input name="leadPartySearch" ref={searchInput} type="search" autoComplete="off" maxLength={100} placeholder="Search by name" value={query}
      disabled={locked} aria-describedby="lead-search-help" onChange={event=>{if(!blocked()){setQuery(event.target.value);setSkip(0);setSearch({});}}}/></label>
     <small id="lead-search-help" role="status">{search.loading?'Searching…':search.failed?'Search failed. Try again.':search.rows?
-     searchRows.length?searchRows.length+' active matches on this page.':'No active matches on this page.':'Enter at least two characters to find an active constituent.'}</small>
-    {searchRows.length?<ul className="lead-results" aria-label="Matching constituents">{searchRows.map(row=><li key={row.partyId}>
+     searchRows.length?searchRows.length+' active matches on this page.':'No active matches on this page.':'Enter at least two characters to find an active '+constituent+'.'}</small>
+    {searchRows.length?<ul className="lead-results" aria-label={'Matching '+lower(terms.constituent.plural)}>{searchRows.map(row=><li key={row.partyId}>
      <button type="button" className="lead-secondary" disabled={locked} onClick={()=>{if(!blocked()){restoreFocus.current=true;setParty(row);setError('');}}}>
-      <strong>{row.displayName}</strong> · {row.partyType} · {row.partyId.slice(-8)}
+      <strong>{row.displayName}</strong> · {terms[row.partyType]?lower(terms[row.partyType].singular):row.partyType} · {row.partyId.slice(-8)}
      </button></li>)}</ul>:null}
     {skip||search.more?<div className="lead-actions"><button type="button" className="lead-secondary" disabled={locked||!skip} onClick={()=>!blocked()&&setSkip(skip-SEARCH)}>Previous matches</button>
      <button type="button" className="lead-secondary" disabled={locked||!search.more} onClick={()=>!blocked()&&setSkip(skip+SEARCH)}>Next matches</button></div>:null}
@@ -282,7 +287,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
     {busy?'Saving…':error||notice}
     {review&&replay?<div className="lead-review">
      <p>Check lead ID <code>{replay.lead?.leadId??replay.body.leadId}</code>
-      {replay.body.opportunityId?<> and opportunity ID <code>{replay.body.opportunityId}</code></>:null} before entering it again.</p>
+      {replay.body.opportunityId?<> and {opportunity} ID <code>{replay.body.opportunityId}</code></>:null} before entering it again.</p>
      <label><input type="checkbox" name="leadRequestReviewed" disabled={interactionLocked||busy}
       checked={review==='checked'} onChange={e=>setReview(e.target.checked?'checked':'required')}/>I checked or recorded the ID details for follow-up.</label>
      <button type="button" className="lead-secondary" disabled={interactionLocked||busy||review!=='checked'} onClick={clearReviewed}>Clear reviewed request</button>
@@ -295,7 +300,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
     const selected=statusChange?.lead===row,eligible=stage&&row.partyStatus==='active';
     const statusDisabled=locked||stale||page.loading||!eligible||Boolean(names[row.leadId])||Boolean(statusChange&&!selected);
     return <li data-lead-id={row.leadId} key={row.leadId}>
-     <h3>{row.partyDisplayName||'Constituent '+row.partyId.slice(-8)}</h3>
+     <h3>{row.partyDisplayName||terms.constituent.singular+' '+row.partyId.slice(-8)}</h3>
      {review&&row.leadId===replay?.body.leadId?<p>Lead ID <code>{row.leadId}</code></p>:null}
      <p>{row.source} · {stage?.name??'Unavailable stage'} · {supported?row.currency+' '+formatSalesAmount(row.expectedValueCents,row.currency):row.currency+' requires review. Value hidden.'}</p>
      <p>{row.probability}% probability · Expected close <time dateTime={row.expectedCloseDate}>{row.expectedCloseDate}</time></p>
@@ -311,10 +316,10 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
       <button type="submit" className="lead-secondary" disabled={statusDisabled||!selected}>Apply status</button>
       {selected?<button type="button" className="lead-secondary" disabled={locked} onClick={()=>{if(!blocked())setStatusChange(null);}}>Cancel status change</button>:null}
      </form>:null}
-     {eligible&&names[row.leadId]?<small>Convert this lead or clear its opportunity name before changing status.</small>:null}
-     {row.status==='disqualified'&&supported?<p>{eligible?'Reopen this lead before converting it.':'Reopening requires an active constituent and an open stage.'}</p>:
-     !supported?<p>Conversion is unavailable. Check the original currency and amount.</p>:row.partyStatus!=='active'?<p>This constituent is inactive or unavailable.</p>:stage?<form onSubmit={event=>convert(event,row)} aria-label={'Convert lead for '+(row.partyDisplayName||row.partyId)}>
-      <label>Opportunity name<input name="opportunityName" required maxLength={200} value={names[row.leadId]??''} disabled={listLocked||stale||page.loading}
+     {eligible&&names[row.leadId]?<small>Convert this lead or clear its {opportunity} name before changing status.</small>:null}
+     {row.status==='disqualified'&&supported?<p>{eligible?'Reopen this lead before converting it.':'Reopening requires an active '+constituent+' and an open stage.'}</p>:
+     !supported?<p>Conversion is unavailable. Check the original currency and amount.</p>:row.partyStatus!=='active'?<p>This {constituent} is inactive or unavailable.</p>:stage?<form onSubmit={event=>convert(event,row)} aria-label={'Convert lead for '+(row.partyDisplayName||row.partyId)}>
+      <label>{terms.opportunity.singular} name<input name="opportunityName" required maxLength={200} value={names[row.leadId]??''} disabled={listLocked||stale||page.loading}
        onChange={e=>{if(!blocked()&&!statusChange&&!stale&&!reading.current){const value=e.target.value;setNames(current=>({...current,[row.leadId]:value}));}}}/></label>
       <button type="submit" disabled={listLocked||stale||page.loading}>Convert lead</button>
      </form>:<p>Conversion requires an open stage.</p>}

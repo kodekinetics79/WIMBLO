@@ -4,6 +4,7 @@ import {mayManage} from './MarketingApi.js';
 import {createDefinitionsApi} from './MarketingDefinitionsApi.js';
 import {draftCommand,approvalCommand,createCampaignApi,confirmSaved} from './MarketingCampaignsApi.js';
 import MarketingRuns from './MarketingRuns.jsx';
+import MarketingResults from './MarketingResults.jsx';
 import './MarketingCampaigns.css';
 
 function Message({template}){
@@ -258,6 +259,7 @@ export default function MarketingCampaigns({client,access,onRecovery}){
    </div>:null}
    {snapshot?<MarketingRuns key={row.campaignId+'-'+row.version} {...{client,access}} campaign={row} current={detail.current}
     onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}/>:null}
+   {snapshot&&!recoveringRun?<MarketingResults key={'results-'+row.campaignId+'-'+row.version} client={client} campaign={row} onRefused={refuse}/>:null}
    {recipients?<section className="mk-recipient-review mk-stack" aria-label={snapshot?'Recipient snapshot':'Live preview'}>
     <h3 ref={preview?focus:null} tabIndex={-1}>{snapshot?'Recipient snapshot':'Live preview'}</h3>
     {snapshot?<>

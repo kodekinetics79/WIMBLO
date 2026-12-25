@@ -59,6 +59,9 @@ try{
  }else if(process.argv.includes('--membership-terms')){
   const {runMembershipTerms}=await import('../tests/e2e/membership-terms.mjs');
   console.log('MEMBERSHIP_TERMS_RESULT '+JSON.stringify(await runMembershipTerms({root,chrome})));
+ }else if(process.argv.includes('--marketing-results')){
+  const {runMarketingResults}=await import('../tests/e2e/marketing-results.mjs');
+  console.log('MARKETING_RESULTS_RESULT '+JSON.stringify(await runMarketingResults({root,chrome})));
  }else if(process.argv.includes('--marketing-runs')){
   const {runMarketingRuns}=await import('../tests/e2e/marketing-runs.mjs');
   console.log('MARKETING_RUNS_RESULT '+JSON.stringify(await runMarketingRuns({root,chrome})));

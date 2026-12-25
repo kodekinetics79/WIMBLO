@@ -7,6 +7,8 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as money from '../src/production/fundraisingMoney.js';
+import {wordingModules} from './wording-test-support.js';
+import {resolveTerms} from '../shared/organizationWording.js';
 
 const open={stageId:randomUUID(),name:'Discovery',kind:'open',probability:25,position:1};
 const won={stageId:randomUUID(),name:'Won',kind:'won',probability:100,position:3};
@@ -28,7 +30,8 @@ const find=(node,predicate)=>{
 };
 const requestError=status=>Object.assign(new Error('Private server details'),{status});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function harness({rows=[],parties=[party],respond,synthetic=false,onConverted}={}){
+function harness({rows=[],parties=[party],respond,synthetic=false,onConverted,words}={}){
+ const wording=words&&{useWording:()=>({terms:resolveTerms('charity',words),apply(){}})};
  const code=transformSync(readFileSync(new URL('../src/production/LeadDesk.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  const state=[],effects=[],calls=[],converted=[],draftStates=[];
  let index=0;
@@ -39,7 +42,7 @@ function harness({rows=[],parties=[party],respond,synthetic=false,onConverted}={
  };
  const module={exports:{}};
  new Function('require','module','exports','setTimeout','clearTimeout',code)(
-  name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:name.endsWith('fundraisingMoney.js')?money:{},module,module.exports,setImmediate,clearImmediate);
+  name=>name==='./wording.jsx'&&wording?wording:wordingModules[name]?wordingModules[name]:name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:name.endsWith('fundraisingMoney.js')?money:{},module,module.exports,setImmediate,clearImmediate);
  const client={synthetic,request:async(path,options={})=>{
   calls.push({path,...options});
   const result=await respond?.(path,options);
@@ -615,4 +618,12 @@ test('a conversion that loses its explicit currency scale is never acknowledged'
  }});
  await h.flush();h.change('opportunityName','Pending');await h.click('Convert lead');
  assert.equal(h.converted.length,0);assert.ok(h.button('Retry conversion'));
+});
+
+test('search results and the missing-name message use the workspace words, without an article',async()=>{
+ const h=harness({rows:[lead],words:{person:{singular:'Contact',plural:'Contacts'},opportunity:{singular:'Order',plural:'Orders'}}});
+ await h.flush();h.change('leadPartySearch','Elena');await h.flush();
+ assert.match(renderToStaticMarkup(h.render()),/<strong>Elena Good<\/strong> · contact · /);
+ await h.click('Convert lead');
+ assert.match(renderToStaticMarkup(h.render()),/Enter a name of up to 200 characters for the Order\./);
 });
