@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
+import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {canDecide,canSubmit,createHourApi,hourCommand,hourDuration,hourLabels,servicePeriod,verifyHourSave} from './VolunteerHourApi.js';
 import './VolunteerHours.css';
 
@@ -133,31 +134,39 @@ function message(status){
  return 'Could not verify service hours. Refresh the opportunity to check the latest signups.';
 }
 
-export function VolunteerHours({client,access,detail,locale,identityId,onLocks,onRecovery}){
- const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
+export function VolunteerHours({client,access,detail,locale,identityId,onChanged,onRecovery}){
+ const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
+ const [totals,setTotals]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
  const enabled=Boolean(access.write&&identityId&&!client?.synthetic);
+ const pages=usePages(async(cursor,signal)=>{
+  const page=await createHourApi(client).list(detail,{cursor},signal);
+  if(!signal.aborted)setTotals(page);
+  return page;
+ },item=>item.signup.signupId);
  function clear(next){
-  onRecovery?.(false);onLocks?.(null);setPending(null);setDialog(null);setView(next);
+  onRecovery?.(false);setPending(null);setDialog(null);setView(next);
  }
+ // A saved change is checked against its own record before the list is shown.
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();pages.stop();
   const controller=new AbortController(),{signal}=controller;
-  flight.current=controller;clear({loading:true,saved});
+  flight.current=controller;clear({saved,checking:Boolean(saved)});
   try{
-   const data=await createHourApi(client).list(detail,signal);
-   if(signal.aborted)return;
-   const notice=saved?verifyHourSave(data,saved.command,saved.result):'';
-   const records=new Map(data.records.map(row=>[row.signupId,row]));
-   onLocks?.(new Set(data.records.filter(row=>['pending','approved'].includes(row.status)).map(row=>row.signupId)));
-   setView({data,records,notice});
+   if(saved){
+    const {items}=await createHourApi(client).list(detail,{signupId:saved.result.signupId},signal);
+    if(signal.aborted)return;
+    const notice=verifyHourSave({records:items.map(item=>item.record).filter(Boolean)},saved.command,saved.result);
+    setView({notice,pinned:items[0]});
+   }
+   await pages.reload();
   }catch(err){
    if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+message(err?.status)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{
   if(enabled)load();
-  return ()=>flight.current?.abort();
+  return ()=>{flight.current?.abort();pages.stop();};
  },[client,detail.opportunity.opportunityId,identityId,enabled]);
  useEffect(()=>{feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
@@ -165,30 +174,32 @@ export function VolunteerHours({client,access,detail,locale,identityId,onLocks,o
   onRecovery?.(Boolean(request));
   setPending(request?{...dialog,recovery:request}:null);setDialog(null);
  }
- const shifts=new Map(detail.shifts.map(row=>[row.shiftId,row]));
- const signups=detail.signups.filter(row=>row.status==='confirmed'||view.records?.has(row.signupId));
+ const {pinned}=view;
+ const items=pinned&&pages.loaded&&!pages.items.some(item=>item.signup.signupId===pinned.signup.signupId)?[pinned,...pages.items]:pages.items;
+ const shown=!view.error&&!view.checking;
  return <section className="ev-panel ev-stack vh-panel" aria-label="Service hours">
   <div className="ev-line">
    <h3>Service hours</h3>
    <button type="button" className="prod-secondary" disabled={Boolean(pending)} onClick={()=>load(view.saved)}>Refresh hours</button>
   </div>
   <p>Only recorded service counts here. A scheduled shift alone adds no time. Totals cover this opportunity.</p>
-  {view.loading?<p role="status">Loading service records…</p>:null}
+  {view.checking?<p role="status">Checking the saved record…</p>:null}
   {view.notice&&!pending?<p role="status" className="ev-notice" ref={feedback} tabIndex={-1}>{view.notice}</p>:null}
   {view.error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{view.error}</p>:null}
   {pending?<div className="fr-note ev-info" ref={feedback} tabIndex={-1} role="alert">
    Save unconfirmed. Resume this request before leaving the opportunity.
    <button type="button" onClick={()=>setDialog(pending)}>Resume save</button>
-  </div>:view.data?<>
-   <dl className="ev-stats">
-    <div><dt>Approved time</dt><dd>{hourDuration(view.data.approvedMinutes)}</dd></div>
-    <div><dt>Pending time</dt><dd>{hourDuration(view.data.pendingMinutes)}</dd></div>
-   </dl>
-   {!signups.length?<p>No recorded service for this opportunity.</p>:null}
-   {signups.map(signup=><HourCard key={signup.signupId} {...{signup,identityId,access,locale}} shift={shifts.get(signup.shiftId)}
-    record={view.records.get(signup.signupId)} open={setDialog}/>)}
+  </div>:shown?<>
+   {pages.loaded&&totals?<dl className="ev-stats">
+    <div><dt>Approved time</dt><dd>{hourDuration(totals.approvedMinutes)}</dd></div>
+    <div><dt>Pending time</dt><dd>{hourDuration(totals.pendingMinutes)}</dd></div>
+   </dl>:null}
+   {pages.loaded&&!items.length?<p>No recorded service for this opportunity.</p>:null}
+   {items.map(({signup,shift,record})=><HourCard key={signup.signupId} {...{signup,shift,identityId,access,locale}}
+    record={record??undefined} open={setDialog}/>)}
+   <LoadMore pages={pages} noun="service records" one="service record" explain={message}/>
   </>:null}
   {dialog?<HourDialog {...dialog} {...{detail,identityId,access,locale,client}} onClose={close}
-   onSaved={(command,result)=>load({command,result})} onRefused={status=>clear({error:message(status)})}/>:null}
+   onSaved={(command,result)=>{onChanged?.();return load({command,result});}} onRefused={status=>clear({error:message(status)})}/>:null}
  </section>;
 }

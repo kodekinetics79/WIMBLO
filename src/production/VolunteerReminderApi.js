@@ -1,3 +1,4 @@
+import {pageQuery,readPage} from './VolunteerApi.js';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 export const validLead=value=>Number.isInteger(value)&&value>=1&&value<=10080;
 function check(value,message='Could not verify shift reminders.'){if(!value)throw new Error(message);}
@@ -29,11 +30,15 @@ export function preferenceCommand({opportunityId,assignmentVersion},preference){
 }
 export function createReminderApi(client){
  return {
-  async list(opportunity,shifts,signal){
-   const {rules}=await client.request(path(opportunity)+'/reminders',{signal});
-   const remaining=new Set(shifts.map(shift=>shift.shiftId));
-   check(Array.isArray(rules)&&rules.length===remaining.size&&rules.every(rule=>remaining.delete(rule.shiftId)));
-   return rules.map(readRule);
+  async list(opportunity,{cursor,shiftId}={},signal){
+   const data=await client.request(path(opportunity)+'/reminders'+pageQuery({cursor,shiftId}),{signal});
+   const page=readPage({items:data.items,nextCursor:data.nextCursor},'shiftId',row=>{
+    readRule(row);
+    check(typeof row.name==='string'&&Boolean(row.name.trim())&&Number.isFinite(Date.parse(row.startsAt))&&
+     (!shiftId||row.shiftId===shiftId));
+   });
+   // Keep only what the screen uses, whatever else the reply carries.
+   return {...page,items:page.items.map(row=>({...readRule(row),name:row.name,startsAt:row.startsAt}))};
   },
   async save({kind,path,body,shiftId},signal){
    const result=await client.request(path,{method:'POST',body,signal});
