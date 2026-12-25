@@ -20,7 +20,7 @@ import {createTestPaymentProvider,disabledPaymentProvider} from '../../server/pr
 import {createTestMarketingProvider,disabledMarketingProvider} from '../../server/production/providers/marketingProvider.js';
 import {createProductionApp} from '../../server/production/app.js';
 import {hashPassword} from '../../server/production/passwordHash.js';
-import {totp} from '../../server/mfa.js';
+import {createMfaSecretProtector,totp} from '../../server/mfa.js';
 
 const run=promisify(execFile);
 const identifier=value=>{
@@ -179,7 +179,17 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
    await once(fresh,'listening');
    server=fresh;
   }
-  return {origin,accounts,tenantPool,restartWeb,paymentProvider,paymentReceipts,marketingProvider,marketingReceipts,inbox,securityEvents,database,schemaVersion:SCHEMA_VERSION,cleanup,
+  // Each accepted authenticator step is single use. Rewind it so a journey need not wait 30 seconds per proof.
+  async function rewindAuthenticator(identityId){
+   const url=localDatabaseUrl();url.pathname='/'+database;
+   const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1}),protector=createMfaSecretProtector(mfaKey);
+   try{await db.withAdminSession(async session=>{
+    const {rows:[row]}=await session.query('SELECT secret_ciphertext FROM wimblo_platform.mfa_settings WHERE identity_id=$1',[identityId]);
+    const payload={...JSON.parse(protector.decrypt(row.secret_ciphertext,identityId)),lastStep:-1};
+    await session.query('UPDATE wimblo_platform.mfa_settings SET secret_ciphertext=$2 WHERE identity_id=$1',[identityId,protector.encrypt(JSON.stringify(payload),identityId)]);
+   });}finally{await db.end();}
+  }
+  return {origin,accounts,mfaKey,rewindAuthenticator,tenantPool,restartWeb,paymentProvider,paymentReceipts,marketingProvider,marketingReceipts,inbox,securityEvents,database,schemaVersion:SCHEMA_VERSION,cleanup,
    provisionOwner:({email,actorIdentityId})=>provisionTenant({
     adminPool:owner,actor:{identityId:actorIdentityId,label:'Disposable setup fixture'},
     invitationSecret:deriveInvitationSecret(config.sessionSecret),

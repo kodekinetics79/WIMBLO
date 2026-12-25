@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {productionApi} from './productionApi.js';
 import {MemberSelfWorkspace} from './MemberSelf.jsx';
 import {VolunteerSelfWorkspace} from './VolunteerSelf.jsx';
@@ -6,6 +6,7 @@ import {HelperWorkspace} from './EventHelpers.jsx';
 import CrmWorkspace from './CrmWorkspace.jsx';
 import './production.css';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
+const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 
 function SignIn({client,onReady,message=''}){
  const [step,setStep]=useState('password'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[challenge,setChallenge]=useState(''),[code,setCode]=useState(''),[enrollment,setEnrollment]=useState(null),[recovery,setRecovery]=useState(null),[recoveryReset,setRecoveryReset]=useState(false),[reproofPassword,setReproofPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -43,7 +44,7 @@ function SignIn({client,onReady,message=''}){
 export default function ProductionApp({client=productionApi,mode='production'}={}){
  if(mode==='production'&&client.synthetic)throw new Error('Production mode refuses synthetic evaluation data.');
  const [helperView,setHelperView]=useState('events');
- const [state,setState]=useState('checking'),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null);
+ const [state,setState]=useState('checking'),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null),leaveGuard=useRef(null);
  async function bootstrap(){setHelperView('events');const current=++generation.current;pending.current?.abort();const controller=new AbortController();pending.current=controller;setError('');try{const restored=await client.restore({signal:controller.signal});if(current!==generation.current)return;const [tenants,capabilities]=await Promise.all([client.request('/auth/tenants',{signal:controller.signal}),restored.membership?.role==='helper'?{modules:[]}:client.request('/modules',{signal:controller.signal})]);if(current!==generation.current)return;setSession(restored);setMemberships(tenants.memberships||[]);setModules(capabilities.modules||[]);setState('workspace');}catch(e){if(e.name==='AbortError')return;if(e.status===401){client.clear?.();setState('signed-out');return;}setError(e.message);setState('error');}}
  useEffect(()=>{bootstrap();return()=>{generation.current++;pending.current?.abort();};},[client]);
  useEffect(()=>client.subscribeSession?.(event=>{if(event.type!=='expired')return;generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setError('');setExpired('Your session expired. Sign in again to continue.');setState('signed-out');}),[client]);
@@ -60,6 +61,7 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  }
  async function switchTenant(membershipId){const current=++generation.current;pending.current?.abort();setSession(null);setModules([]);setState('checking');try{const result=await client.request('/auth/tenant',{method:'POST',body:{membershipId}});client.setCsrf?.(result.csrfToken);if(typeof window!=='undefined')window.history.replaceState({},'',window.location.pathname);if(current===generation.current)await bootstrap();}catch(e){if(current===generation.current){setError(e.message);setState(e.status===401?'signed-out':'error');}}}
  async function signOut(){try{await client.request('/auth/logout',{method:'POST',body:{}});client.clear?.();setSession(null);setModules([]);setState('signed-out');}catch(e){if(e.status===401){client.clear?.();setSession(null);setModules([]);setState('signed-out');return;}setError('Sign-out was not confirmed. Your secure session may still be active. Try again before leaving this browser.');setState('logout-error');}}
+ function recoverySaved(){generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setExpired('Recovery codes saved. Sign in again to continue.');setState('signed-out');}
  async function reset(){generation.current++;pending.current?.abort();setSession(null);setMemberships([]);setModules([]);setState('checking');if(typeof window!=='undefined')window.history.replaceState({},'',window.location.pathname);await client.reset?.();setWorkspaceKey(value=>value+1);await bootstrap();}
  if(state==='checking')return <main className="prod-state prod-boot" role="status"><span className="prod-skeleton"/>Restoring your secure workspace…</main>;
  if(state==='signed-out')return <SignIn client={client} onReady={()=>{setExpired('');return bootstrap();}} message={expired}/>;
@@ -67,11 +69,12 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  if(state==='error')return <main className="prod-state prod-error"><h1>Workspace unavailable</h1><p role="alert">{error}</p><button onClick={bootstrap}>Try again</button></main>;
  if(session?.membership?.role==='helper'){
   const options={client,session,memberships,onSwitchTenant:switchTenant,onSignOut:signOut};
-  const onCheckIn=()=>setHelperView('events');
-  if(helperView==='membership')return <MemberSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn}/>;
-  if(helperView==='volunteer')return <VolunteerSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn}/>;
-  return <HelperWorkspace key={session.membership.membershipId} {...options}
+  const onCheckIn=()=>setHelperView('events'),onSecurity=()=>setHelperView('security');
+  if(helperView==='security')return <main className="production-main"><button type="button" className="prod-secondary" onClick={()=>leaveGuard.current?leaveGuard.current(onCheckIn):onCheckIn()}>Back to check-in</button><Suspense fallback={<p role="status">Loading…</p>}><AccountSecurity client={client} onRecoverySaved={recoverySaved} leaveGuard={leaveGuard}/></Suspense></main>;
+  if(helperView==='membership')return <MemberSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>;
+  if(helperView==='volunteer')return <VolunteerSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>;
+  return <HelperWorkspace key={session.membership.membershipId} {...options} onSecurity={onSecurity}
    onVolunteer={()=>setHelperView('volunteer')} onMembership={()=>setHelperView('membership')}/>;
  }
- return <CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onInvitationAccepted={refreshMemberships} onSwitchTenant={switchTenant} onSignOut={signOut} synthetic={mode==='synthetic-evaluation'} onReset={reset}/>;
+ return <CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onInvitationAccepted={refreshMemberships} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/>;
 }

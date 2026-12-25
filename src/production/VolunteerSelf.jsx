@@ -15,7 +15,7 @@ function explanation(status){
  return signIn(status)||'Could not verify access to your shifts. Refresh your opportunities.';
 }
 
-export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSwitchTenant}){
+export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSecurity,onSwitchTenant}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const read=useRef(null),write=useRef(null),active=useRef(null),timer=useRef(null);
  const left=useRef(false),paused=useRef(false),feedback=useRef(null),heading=useRef(null);
@@ -145,6 +145,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSw
      {memberships.map(m=><option key={m.membershipId} value={m.membershipId}>{m.tenantName||m.tenantId}</option>)}
     </select></label>:null}
     <button type="button" className="prod-secondary" disabled={Boolean(pending||view.holding)} onClick={()=>leave(onCheckIn)}>Check-in desk</button>
+    {onSecurity?<button type="button" className="prod-secondary" onClick={()=>leave(onSecurity)}>Account security</button>:null}
     <button type="button" className="prod-secondary" onClick={()=>leave(onSignOut)}>Sign out</button>
    </div>
   </header>
@@ -208,10 +209,10 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSw
  </main>;
 }
 
-export function VolunteerSelfWorkspace({client,session,memberships=[],onSwitchTenant,onSignOut,onCheckIn}){
+export function VolunteerSelfWorkspace({client,session,memberships=[],onSwitchTenant,onSignOut,onSecurity,onCheckIn}){
  const membership=session?.membership;
  if(client.synthetic||membership?.role!=='helper'||membership.status!=='active'){
   return <main><h1>Volunteer access unavailable</h1><p role="alert">Sign in with an active helper account.</p></main>;
  }
- return <SelfSession key={membership.membershipId} {...{client,session,memberships,onSwitchTenant,onSignOut,onCheckIn}}/>;
+ return <SelfSession key={membership.membershipId} {...{client,session,memberships,onSwitchTenant,onSignOut,onSecurity,onCheckIn}}/>;
 }

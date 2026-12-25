@@ -102,15 +102,15 @@ const nowMs=clock=>{const value=clock();const date=value instanceof Date?value:n
 const derivedSecret=(secret,purpose)=>createHmac('sha256',secret).update(`wimblo/${purpose}/v1`).digest('base64url');
 
 // shortcut: counters live in this process, so every limit multiplies by the instance count. render.yaml pins numInstances: 1; move the counters to the database before raising it.
-function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor=req=>req.ip||'unknown',rejectAtCapacity=false}){
- const buckets=new Map();
+function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor=req=>req.ip||'unknown',rejectAtCapacity=false,onRefuse=()=>{}}){
+ const buckets=new Map();let capacityReportedUntil=0;
  return (req,res,next)=>{
   const time=nowMs(clock),key=String(keyFor(req));let bucket=buckets.get(key);
   if(bucket?.resetAt<=time){buckets.delete(key);bucket=null;}
-  if(!bucket){for(const [candidate,value] of buckets)if(value.resetAt<=time)buckets.delete(candidate);if(buckets.size>=maxKeys){if(rejectAtCapacity){res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining','0');res.setHeader('RateLimit-Reset',String(Math.ceil((time+windowMs)/1000)));res.setHeader('Retry-After',String(Math.max(1,Math.ceil(windowMs/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}buckets.delete(buckets.keys().next().value);}bucket={count:0,resetAt:time+windowMs};buckets.set(key,bucket);}
+  if(!bucket){for(const [candidate,value] of buckets)if(value.resetAt<=time)buckets.delete(candidate);if(buckets.size>=maxKeys){if(rejectAtCapacity){if(time>=capacityReportedUntil){capacityReportedUntil=time+windowMs;onRefuse(req,res);}res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining','0');res.setHeader('RateLimit-Reset',String(Math.ceil((time+windowMs)/1000)));res.setHeader('Retry-After',String(Math.max(1,Math.ceil(windowMs/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}buckets.delete(buckets.keys().next().value);}bucket={count:0,resetAt:time+windowMs};buckets.set(key,bucket);}
   bucket.count++;
   res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining',String(Math.max(0,limit-bucket.count)));res.setHeader('RateLimit-Reset',String(Math.ceil(bucket.resetAt/1000)));
-  if(bucket.count>limit){res.setHeader('Retry-After',String(Math.max(1,Math.ceil((bucket.resetAt-time)/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}
+  if(bucket.count>limit){if(bucket.count===limit+1)onRefuse(req,res);res.setHeader('Retry-After',String(Math.max(1,Math.ceil((bucket.resetAt-time)/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}
   next();
  };
 }
@@ -194,12 +194,32 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
- const emit=(req,res,event,status,code)=>{
+ const emit=(req,res,event,status,code,extra={})=>{
   if(res.locals.securityLogged)return;res.locals.securityLogged=true;const route=req.route?.path;
   try{
    log({level:status>=500?'error':'warn',event,status,code,method:req.method,route:typeof route==='string'?route:null,
-    tenantId:req.productionSession?.tenantId??null,timestamp:new Date(nowMs(clock)).toISOString()});
+    tenantId:req.productionSession?.tenantId??null,...extra,timestamp:new Date(nowMs(clock)).toISOString()});
   }catch{}
+ };
+ // Lets operators tie refusals to one account without the log holding its address.
+ const accountPseudonymKey=config.sessionSecret?derivedSecret(config.sessionSecret,'rate-limit-account'):null;
+ const accountPseudonym=(req,email=req.productionSession?.identity?.normalizedEmail??req.body?.email)=>{
+  return accountPseudonymKey&&typeof email==='string'&&email.trim()?createHmac('sha256',accountPseudonymKey).update(email.trim().toLowerCase().slice(0,320)).digest('base64url'):null;
+ };
+ // One line per bucket per window, so a flood cannot flood the log. The route is a mounted pattern, never the raw URL.
+ const refused=(req,res)=>{
+  emit(req,res,'rate_limited',429,'RATE_LIMITED',{route:typeof req.route?.path==='string'?req.route.path:req.baseUrl||null,account:accountPseudonym(req)});
+ };
+ const rateLimit=options=>createRateLimit({clock,onRefuse:refused,...options});
+ // Refused step-ups and identity lockouts, by pseudonym only. One lockout line per account and counter per window.
+ const lockoutsReported=new Map();
+ const securityEvent=(req,res,error)=>{
+  if(!error?.stepUpFailed&&!error?.lockout)return;
+  const account=accountPseudonym(req,req.productionSession?.identity?.normalizedEmail??error.account);
+  if(error.stepUpFailed)return emit(req,res,'step_up_failed',400,'STEP_UP_REFUSED',{account});
+  const time=nowMs(clock);for(const [key,until] of lockoutsReported)if(until<=time)lockoutsReported.delete(key);
+  const key=`${error.lockout}:${account}`;if(lockoutsReported.has(key))return;lockoutsReported.set(key,error.lockedUntil);
+  emit(req,res,'identity_locked',429,'IDENTITY_LOCKED',{scope:error.lockout,account});
  };
  // shortcut: /health is static and probed by Render without X-Forwarded-Proto, so it stays ahead of the HTTPS gate.
  app.get('/health',(req,res)=>{res.setHeader('Cache-Control','no-store');res.json({status:'ok',service:'wimblo-web'});});
@@ -211,8 +231,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH,PUT');res.setHeader('Access-Control-Allow-Headers','Content-Type,X-CSRF-Token,Idempotency-Key,X-Source-System,If-Match,X-Source-SHA256,X-Entity-Type');return res.status(204).end();}
   next();
  });
- const bulkIpLimit=createRateLimit({clock,limit:60,rejectAtCapacity:true,keyFor:ipKey});
- const bulkIdentityLimit=createRateLimit({clock,limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession?.identityId||req.ip||'unknown'}`});
+ const bulkIpLimit=rateLimit({limit:60,rejectAtCapacity:true,keyFor:ipKey});
+ const bulkIdentityLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession?.identityId||req.ip||'unknown'}`});
  app.post(BULK_PATHS,bulkIpLimit);
  app.use('/api/crm/imports',express.raw({limit:'1mb',type:'text/csv'}));
  // Allow all 50 profile text values and both label sets in UTF-8 without raising other request limits.
@@ -240,15 +260,20 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   return readyProbe;
  };
  app.get('/ready',async(req,res)=>(await probeReady())?res.json({status:'ready'}):res.status(503).json({status:'unavailable'}));
- app.use(['/api/auth/login','/api/auth/mfa/verify'],createRateLimit({clock}));
- app.use('/api/auth/login',createRateLimit({clock,rejectAtCapacity:true,keyFor:accountKey}));
- app.use('/api/auth/mfa/verify',createRateLimit({clock,rejectAtCapacity:true,keyFor:challengeKey}));
+ app.use(['/api/auth/login','/api/auth/mfa/verify'],rateLimit({}));
+ app.use('/api/auth/login',rateLimit({rejectAtCapacity:true,keyFor:accountKey}));
+ app.use('/api/auth/mfa/verify',rateLimit({rejectAtCapacity:true,keyFor:challengeKey}));
  for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
-  app.post(path,createRateLimit({clock,limit:30,rejectAtCapacity:true}),createRateLimit({clock,keyFor:accountKey,rejectAtCapacity:true}));
+  app.post(path,rateLimit({limit:30,rejectAtCapacity:true}),rateLimit({keyFor:accountKey,rejectAtCapacity:true}));
  }
- const invitationIssueLimit=createRateLimit({clock,limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
- const mfaConfirmationRateLimit=createRateLimit({clock,rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:`ip:${req.ip||'unknown'}`});
- const account=installProductionAuthRoutes(app,{identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ const invitationIssueLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
+ const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:`ip:${req.ip||'unknown'}`});
+ // Password proof on a signed-in account is limited like sign-in: by address and by account.
+ app.use(['/api/auth/account/password','/api/auth/account/recovery-codes'],rateLimit({}));
+ const accountProofRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
+ // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
+ const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
+ const account=installProductionAuthRoutes(app,{securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
  if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
  if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
   ...account,service:resolved.volunteerReminderService,selfService:resolved.volunteerSelfService
@@ -299,7 +324,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   installSalesQuoteDraftRoutes(app,salesOptions);
  }
  if(resolved.crmConnectionService)installCrmConnectionRoutes(app,{...connectionGuards,connectionService:resolved.crmConnectionService,
-  machineRateLimit:createRateLimit({clock,limit:120,rejectAtCapacity:true,keyFor:ipKey})});
+  machineRateLimit:rateLimit({limit:120,rejectAtCapacity:true,keyFor:ipKey})});
  if(resolved.crmNoticeService)installCrmNoticeRoutes(app,{...connectionGuards,noticeService:resolved.crmNoticeService});
  if(resolved.crmReportScheduleService)installCrmReportScheduleRoutes(app,{scheduleService:resolved.crmReportScheduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmService)installCrmRoutes(app,{tenantPool,auditCursorSecret:config.sessionSecret?derivedSecret(config.sessionSecret,'crm-audit-cursor'):null,crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});

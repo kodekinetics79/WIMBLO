@@ -34,6 +34,13 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
   return {...session,identity,membership,tenant,token,csrfToken:csrfForToken(token)};
  }
 
+ // Sign-in must not land in a suspended workspace while the person still has an active one.
+ async function signInMembership(memberships){
+  for(const membership of memberships){if((await repository.getTenantState(membership.tenantId))?.status==='active')return membership;}
+  return null;
+ }
+ async function revokeOthers(token,session){return repository.revokeOtherSessions({identityId:session.identityId,keepToken:token,actorIdentityId:session.identityId});}
+
  async function switchTenant(token,membershipId){
   const current=await authenticate(token);if(!current)persistenceFail(PERSISTENCE_CODES.ISOLATION,'A current verified session is required.');
   const membership=await repository.getMembership(membershipId);if(!membership||membership.identityId!==current.identityId||membership.status!=='active')persistenceFail(PERSISTENCE_CODES.ISOLATION,'An active membership is required for tenant switching.');
@@ -43,5 +50,5 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
  async function logout(token){const session=await repository.getSession(token);await revoke(token,session);return {ok:true,cookie:clearCookie()};}
  const verifyCsrf=(session,value)=>Boolean(session?.csrfHash&&typeof value==='string'&&safeEqual(session.csrfHash,digest(value)));
  const isRecent=session=>Boolean(session?.recentAuthenticatedAt&&now()-new Date(session.recentAuthenticatedAt).getTime()<=recentAuthenticationMs);
- return Object.freeze({cookieName,issue,authenticate,switchTenant,logout,verifyCsrf,isRecent,cookie,clearCookie});
+ return Object.freeze({signInMembership,revokeOthers,cookieName,issue,authenticate,switchTenant,logout,verifyCsrf,isRecent,cookie,clearCookie});
 }

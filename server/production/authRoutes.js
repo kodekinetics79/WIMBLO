@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {memberChange,memberPage} from './identityService.js';
+import {memberChange,memberPage,passwordRule} from './identityService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
 
@@ -17,20 +17,24 @@ export function requireCsrf(sessionService,appOrigin){
 }
 export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession))return forbidden('Recent authentication is required.');next();}catch(error){next(error);}};}
 
-export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next()}){
+export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next()}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
  const identity=requireIdentitySession(sessionService),tenant=requireTenantSession(sessionService),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
  app.post('/api/auth/login',async(req,res)=>{
   const account=await identityService.authenticatePassword(req.body||{}),memberships=await identityService.listActiveMemberships(account.identityId);
-  if(!memberships.length)return forbidden('No active tenant membership is available.');
+  const membership=await sessionService.signInMembership(memberships);
+  if(!membership)return forbidden('No active tenant membership is available.');
   const factor=await mfaService.status(account.identityId);
   if(factor.enabled){const challenge=await mfaService.createChallenge(account.identityId);return res.json({mfaRequired:true,...challenge});}
-  const issued=await sessionService.issue({identity:account,membership:memberships[0],mfaVerifiedAt:null,recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({mfaEnrollmentRequired:true,csrfToken:issued.csrfToken});
+  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:null,recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({mfaEnrollmentRequired:true,csrfToken:issued.csrfToken});
  });
- app.post('/api/auth/mfa/verify',async(req,res)=>{const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code),memberships=await identityService.listActiveMemberships(verified.identity.identityId);if(!memberships.length)return forbidden('No active tenant membership is available.');const issued=await sessionService.issue({identity:verified.identity,membership:memberships[0],mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});});
+ const reported=(req,res)=>error=>{securityEvent(req,res,error);throw error;};
+ app.post('/api/auth/mfa/verify',async(req,res)=>{const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code).catch(reported(req,res)),membership=await sessionService.signInMembership(await identityService.listActiveMemberships(verified.identity.identityId));if(!membership)return forbidden('No active tenant membership is available.');const issued=await sessionService.issue({identity:verified.identity,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});});
  app.post('/api/auth/mfa/enroll',identity,csrf,recent,async(req,res)=>res.json(await mfaService.beginEnrollment(req.productionSession.identityId)));
  app.post('/api/auth/mfa/confirm',identity,csrf,recent,mfaConfirmationRateLimit,async(req,res)=>res.json(await mfaService.confirmEnrollment(req.productionSession.identityId,req.body?.code,{sessionToken:req.productionSessionToken})));
  app.post('/api/auth/mfa/recovery/reset',identity,csrf,mfaConfirmationRateLimit,async(req,res)=>{
+  // Refused before the password is looked at, so the answer cannot say whether it was right.
+  await mfaService.assertRecoveryDeliveryPending(req.productionSession.identityId);
   const account=await identityService.authenticatePassword({email:req.productionSession.identity.normalizedEmail,password:req.body?.password});
   if(account.identityId!==req.productionSession.identityId)return forbidden('Password reproof did not match the current identity.');
   const reset=await mfaService.resetPendingRecoveryDelivery(account.identityId,{sessionToken:req.productionSessionToken});
@@ -73,6 +77,36 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   if(!cookieValue(req.headers.cookie,sessionService.cookieName))return next();
   return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>denial?next(denial):recent(req,res,next)));
  };
+ // Account security acts only on the signed-in identity: no route or body carries an identity ID.
+ const account='/api/auth/account';
+ const code=z.string().max(16),current=z.string().min(1).max(4096);
+ const command=(schema,req)=>{
+  const parsed=schema.safeParse(req.body);
+  if(!parsed.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid account security request.');
+  return parsed.data;
+ };
+ const passwordChange=z.strictObject({currentPassword:current,newPassword:passwordRule,code}).refine(input=>input.newPassword!==input.currentPassword);
+ const recoveryReplacement=z.strictObject({currentPassword:current,code});
+ const prove=(req,res,input)=>mfaService.stepUp(req.productionSession.identityId,input.code,async()=>{
+  const proven=await identityService.authenticatePassword({email:req.productionSession.identity.normalizedEmail,password:input.currentPassword});
+  return proven.identityId===req.productionSession.identityId?proven:null;
+ }).catch(reported(req,res));
+ app.post(account+'/password',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
+  const input=command(passwordChange,req),proven=await prove(req,res,input);
+  const changed=await identityService.changeOwnPassword({account:proven,password:input.newPassword});
+  const issued=await sessionService.issue({identity:changed,membership:req.productionSession.membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});
+  res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});
+ });
+ app.post(account+'/recovery-codes',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
+  await prove(req,res,command(recoveryReplacement,req));
+  const replaced=await mfaService.regenerateRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});
+  res.json({recoveryCodes:replaced.recoveryCodes,recoveryAcknowledgementRequired:true});
+ });
+ app.post(account+'/sessions/revoke-others',tenant,csrf,recent,sessionRevokeRateLimit,bodyOnly,async(req,res)=>{
+  command(z.strictObject({}),req);
+  const result=await sessionService.revokeOthers(req.productionSessionToken,req.productionSession);
+  res.json({ok:true,revoked:result.revoked});
+ });
  const startEnrollment=async(accepted,res)=>{
   const issued=await sessionService.issue({identity:accepted.identity,membership:accepted.membership,mfaVerifiedAt:null});
   res.setHeader('Set-Cookie',issued.cookie);

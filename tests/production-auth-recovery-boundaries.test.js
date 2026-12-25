@@ -15,7 +15,7 @@ function routeHarness(overrides={}){
  const membership={membershipId:randomUUID(),identityId:identity.identityId,tenantId:randomUUID(),role:'owner',status:'active',version:1};
  const session={...identity,identity,membership,identityId:identity.identityId,mfaVerifiedAt:new Date().toISOString(),csrfToken:'csrf'};
  const sessionService={cookieName:'wimblo_session',authenticate:async()=>session,verifyCsrf:()=>true,isRecent:()=>true,clearCookie:()=> 'wimblo_session=; Max-Age=0',issue:async()=>({cookie:'wimblo_session=new-token',csrfToken:'new-csrf'}),logout:async()=>({cookie:'wimblo_session=; Max-Age=0'}),...overrides.sessionService};
- installProductionAuthRoutes(app,{appOrigin:'https://app.example.test',identityService:{authenticatePassword:async()=>identity,listActiveMemberships:async()=>[membership],...overrides.identityService},mfaService:{status:async()=>({enabled:true}),createChallenge:async()=>({}),verifyChallenge:async()=>({}),beginEnrollment:async()=>({}),confirmEnrollment:async()=>({enabled:true,recoveryCodes:['CODE']}),acknowledgeRecoveryCodes:async()=>({ok:true}),resetPendingRecoveryDelivery:async()=>({recoveryCodes:['ROTATED-CODE'],securityVersion:4}),...overrides.mfaService},sessionService});
+ installProductionAuthRoutes(app,{appOrigin:'https://app.example.test',identityService:{authenticatePassword:async()=>identity,listActiveMemberships:async()=>[membership],...overrides.identityService},mfaService:{status:async()=>({enabled:true}),createChallenge:async()=>({}),verifyChallenge:async()=>({}),beginEnrollment:async()=>({}),confirmEnrollment:async()=>({enabled:true,recoveryCodes:['CODE']}),acknowledgeRecoveryCodes:async()=>({ok:true}),assertRecoveryDeliveryPending:async()=>{},resetPendingRecoveryDelivery:async()=>({recoveryCodes:['ROTATED-CODE'],securityVersion:4}),...overrides.mfaService},sessionService});
  return {routes,identity,membership,sessionService};
 }
 
@@ -98,7 +98,7 @@ test('locked pending recovery delivery resets only after same-identity password 
  const calls=[];
  const h=routeHarness({
   identityService:{authenticatePassword:async input=>{calls.push(['password',input]);return h.identity;}},
-  mfaService:{resetPendingRecoveryDelivery:async(identityId,input)=>{calls.push(['reset',identityId,input]);return {recoveryCodes:['ROTATED-CODE'],securityVersion:4};}},
+  mfaService:{assertRecoveryDeliveryPending:async()=>{},resetPendingRecoveryDelivery:async(identityId,input)=>{calls.push(['reset',identityId,input]);return {recoveryCodes:['ROTATED-CODE'],securityVersion:4};}},
   sessionService:{issue:async input=>{calls.push(['issue',input]);return {cookie:'wimblo_session=new-token',csrfToken:'new-csrf'};},logout:async token=>{calls.push(['logout',token]);return {cookie:'wimblo_session=; Max-Age=0'};}}
  });
  const handlers=h.routes.get('POST /api/auth/mfa/recovery/reset');
@@ -112,7 +112,7 @@ test('locked pending recovery delivery resets only after same-identity password 
 });
 
 test('recovery delivery reset refuses a password result for any other identity before rotating codes',async()=>{
- let resets=0;const h=routeHarness({identityService:{authenticatePassword:async()=>({identityId:randomUUID(),normalizedEmail:'other@example.test',status:'active',securityVersion:1})},mfaService:{resetPendingRecoveryDelivery:async()=>{resets++;}}});
+ let resets=0;const h=routeHarness({identityService:{authenticatePassword:async()=>({identityId:randomUUID(),normalizedEmail:'other@example.test',status:'active',securityVersion:1})},mfaService:{assertRecoveryDeliveryPending:async()=>{},resetPendingRecoveryDelivery:async()=>{resets++;}}});
  const session=await h.sessionService.authenticate();
  await assert.rejects(()=>invoke(h.routes.get('POST /api/auth/mfa/recovery/reset'),{session,body:{password:'wrong-account'}}),error=>error.code===PERSISTENCE_CODES.ISOLATION);
  assert.equal(resets,0);
