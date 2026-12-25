@@ -75,7 +75,8 @@ before(async()=>{
     await session.query(`CREATE ROLE ${identifier(tenantRole)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${password}'`);
     await session.query(`CREATE DATABASE ${identifier(database)} OWNER ${identifier(ownerRole)}`);
   });
-  const owner=createPostgresPool({connectionString:databaseUrl(database,ownerRole,password),max:2,applicationName:'wimblo-plans-owner'});
+  // Loads about 220,000 rows; a slow CI runner needs longer than a request does. The tenant pool under test keeps the normal limits.
+  const owner=createPostgresPool({connectionString:databaseUrl(database,ownerRole,password),max:2,statementTimeoutMs:60_000,transactionTimeoutMs:180_000,applicationName:'wimblo-plans-owner'});
   const tenantPool=createPostgresPool({connectionString:databaseUrl(database,tenantRole,password),max:2,applicationName:'wimblo-plans-tenant'});
   fixture={admin,owner,tenantPool,database,ownerRole,tenantRole};
   await owner.withAdminSession(async session=>{
