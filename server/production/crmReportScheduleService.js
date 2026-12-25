@@ -2,7 +2,7 @@ import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
-import {createCrmReportingService,DATASET_MODULE,isWorkDataset,validateReportDefinition} from './crmReportingService.js';
+import {createCrmReportingService,isWorkDataset,REPORT_DATASETS,requireDataset,validateReportDefinition} from './crmReportingService.js';
 
 const fail=(code,message)=>persistenceFail(code,message);
 const allowed=role=>role==='owner'||role==='admin';
@@ -36,7 +36,7 @@ const summary=row=>({scheduleId:row.schedule_id,reportId:row.report_id,reportVer
  completedAt:iso(row.completed_at),version:Number(row.version),
  ...(row.series_id?{seriesId:row.series_id,seriesIndex:Number(row.series_index),seriesCount:Number(row.series_count),frequency:row.frequency}:{})});
 
-export function createCrmReportScheduleService({tenantPool,moduleService,clock=()=>new Date(),log=entry=>process.stderr.write(JSON.stringify(entry)+'\n')}={}){
+export function createCrmReportScheduleService({tenantPool,moduleService,clock=()=>new Date(),log=entry=>process.stderr.write(JSON.stringify(entry)+'\n'),datasets=REPORT_DATASETS}={}){
  if(!tenantPool?.withTransaction||!moduleService?.authorize)throw new TypeError('Schedule transactions and module authorization are required.');
  const now=()=>new Date(clock()).toISOString();
 
@@ -53,22 +53,21 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
  async function asOwner(input,action,fn){
   if(!allowed(input.actorRole)||!uuid.safeParse(input.actorIdentityId).success)fail(C.ISOLATION,'Administrator access is required.');
   return tenantPool.withTransaction(input.tenantId,async session=>{
-   await authorize(session,input.tenantId,input.actorIdentityId,action);
-   return fn(session);
+   return fn(session,await authorize(session,input.tenantId,input.actorIdentityId,action));
   });
  }
- async function reportFor(session,tenantId,reportId,version,action){
+ // action is requireDataset's: the owner's current role is checked against the dataset at create, run and read.
+ async function reportFor(session,tenantId,actorRole,reportId,version,action){
   const {rows:[row]}=await session.query(`/*schedule:report*/ SELECT dataset,definition,version FROM crm_saved_reports
    WHERE tenant_id=$1 AND report_id=$2 AND state='active' AND kind='report' FOR SHARE`,[tenantId,reportId]);
   if(!row)fail(C.NOT_FOUND,'Saved report not found.');
   if(Number(row.version)!==version)fail(C.CONFLICT,'Saved report version changed.');
-  const definition=validateReportDefinition(row.definition);
+  const definition=validateReportDefinition(row.definition,datasets);
   if(row.dataset!==definition.dataset)fail(C.CONFLICT,'Saved report dataset changed.');
-  const code=DATASET_MODULE[definition.dataset];
-  if(code){
-   await session.query('/*schedule:modules*/ SELECT module_key FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key=$2 FOR SHARE',[tenantId,code]);
-   await capability(session,tenantId,code,action);
-  }
+  const code=datasets[definition.dataset].module;
+  if(code)await session.query('/*schedule:modules*/ SELECT module_key FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key=$2 FOR SHARE',[tenantId,code]);
+  await requireDataset({tenantId,actorRole},definition.dataset,action,{datasets,clock,
+   allows:async(module,moduleAction)=>{await capability(session,tenantId,module,moduleAction);return true;}});
   return definition;
  }
  async function createSeries(session,input){
@@ -100,8 +99,8 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
  async function createSchedule(input){
   const {reportId,reportVersion,dueAt,tenantId,actorIdentityId}=input;
   if(!scheduleRequest.safeParse({reportId,reportVersion,dueAt,recurrence:input.recurrence}).success)fail(C.INVALID,'A saved report version and UTC time are required.');
-  return asOwner(input,'write',async session=>{
-   await reportFor(session,tenantId,reportId,reportVersion,'write');
+  return asOwner(input,'write',async(session,actorRole)=>{
+   await reportFor(session,tenantId,actorRole,reportId,reportVersion,'schedule');
    if(input.recurrence)return createSeries(session,input);
    // withTransaction holds the tenant write gate. Replays retain the original terminal state.
    const {rows:[existing]}=await session.query(`/*schedule:existing*/ SELECT ${fields} FROM crm_report_schedules
@@ -168,10 +167,10 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
    [input.tenantId,input.actorIdentityId,row.series_id,now()]);
   return {cancelledCount:rowCount};
  });
- const readResult=input=>asOwner(input,'read',async session=>{
+ const readResult=input=>asOwner(input,'read',async(session,actorRole)=>{
   const row=await get(session,input,false);
   if(row.status!=='ready')fail(C.CONFLICT,'Report is not ready.');
-  const definition=await reportFor(session,input.tenantId,row.report_id,Number(row.report_version),'read');
+  const definition=await reportFor(session,input.tenantId,actorRole,row.report_id,Number(row.report_version),'result');
   if(row.result?.dataset!==definition.dataset)fail(C.CONFLICT,'Report changed.');
   // Older snapshots have no scope marker and may include commercial work.
   if(isWorkDataset(definition.dataset)&&row.work_scope!=='party'){
@@ -181,7 +180,7 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
   const result={...row.result,columns:definition.columns};
   // Old snapshots can predate currency validation. Keep their original
   // cents-only contract when no currency column was selected.
-  if(DATASET_MODULE[definition.dataset]==='sales'&&definition.columns.includes('currency')){
+  if(datasets[definition.dataset].module==='sales'&&definition.columns.includes('currency')){
    const cents=definition.dataset==='leads'?'expectedValueCents':'amountCents';
    if(definition.columns.includes(cents))result.rows=result.rows.map(item=>
     isSalesCurrency(item.currency)?item:{...item,[cents]:null});
@@ -193,7 +192,7 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
  const lockSales=(session,tenantId)=>session.query("/*schedule:modules*/ SELECT module_key FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key=$2 FOR SHARE",[tenantId,'sales']);
  async function prepare(session,tenantId,row){
   const actorRole=await authorize(session,tenantId,row.owner_identity_id,'job');
-  const definition=await reportFor(session,tenantId,row.report_id,Number(row.report_version),'job');
+  const definition=await reportFor(session,tenantId,actorRole,row.report_id,Number(row.report_version),'job');
   let scope=null;
   if(isWorkDataset(definition.dataset)){
    await lockSales(session,tenantId);
@@ -202,6 +201,7 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
   }
   // Run the normal bounded report on the connection holding the schedule and access locks.
   const reports=createCrmReportingService({
+   datasets,clock,
    tenantPool:{withTenantSession:(_,fn)=>fn(session)},
    moduleService:{authorize:input=>input.code==='sales'&&scope==='party'?{allowed:false}:moduleService.authorize(input,session)}
   });
