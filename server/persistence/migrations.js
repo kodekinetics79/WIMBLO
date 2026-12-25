@@ -2042,6 +2042,154 @@ export const MIGRATIONS=Object.freeze([
   ...['crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events'].map(table=>`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_crm_work_append_only()`)
  ])
 
+ ,migration(30,'reserved-events-production',[`SELECT 1`])
+ ,migration(31,'reserved-volunteer-production',[`SELECT 1`])
+ ,migration(32,'reserved-marketing-production',[`SELECT 1`])
+ ,migration(33,'reserved-membership-production',[`SELECT 1`])
+ ,migration(34,'reserved-service-production',[`SELECT 1`])
+ ,migration(35,'payments-pack-v1',[
+  `CREATE TABLE payment_connections(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    connection_id uuid NOT NULL,
+    provider text NOT NULL CHECK (char_length(provider) BETWEEN 1 AND 80),
+    mode text NOT NULL CHECK (mode IN ('disabled','test','live')),
+    configured boolean NOT NULL DEFAULT false,
+    health text NOT NULL DEFAULT 'unknown' CHECK (health IN ('unknown','healthy','failing','disabled')),
+    public_config jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(public_config)='object' AND octet_length(public_config::text)<=32768),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, connection_id),
+    UNIQUE (tenant_id, provider)
+   )`,
+  `CREATE TABLE payment_intents(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    intent_id uuid NOT NULL,
+    idempotency_key text NOT NULL CHECK (char_length(idempotency_key) BETWEEN 1 AND 200),
+    target_type text NOT NULL CHECK (target_type IN ('fundraising_gift','event_ticket','event_sponsorship','event_auction_award','grant_award','membership_term')),
+    target_id uuid NOT NULL,
+    amount_cents bigint NOT NULL CHECK (amount_cents BETWEEN 1 AND 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    state text NOT NULL CHECK (state IN ('prepared','provider_disabled','pending','succeeded','failed','cancelled','refunded','disputed','reconciled')),
+    provider_reference text,
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_by_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, intent_id),
+    UNIQUE (tenant_id, idempotency_key),
+    FOREIGN KEY (tenant_id, created_by_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CONSTRAINT payment_intents_terminal_reference CHECK (state IN ('prepared','provider_disabled','pending') OR provider_reference IS NOT NULL)
+   )`,
+  `CREATE INDEX payment_intents_recent ON payment_intents(tenant_id, created_at DESC, intent_id DESC)`,
+  `CREATE TABLE payment_provider_events(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_id uuid NOT NULL,
+    provider text NOT NULL,
+    provider_event_id text NOT NULL CHECK (char_length(provider_event_id) BETWEEN 1 AND 200),
+    payload_sha256 char(64) NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}$'),
+    event_type text NOT NULL CHECK (char_length(event_type) BETWEEN 1 AND 120),
+    signature_verified boolean NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    processed_at timestamptz,
+    PRIMARY KEY (tenant_id, event_id),
+    UNIQUE (tenant_id, provider, provider_event_id)
+   )`,
+  `CREATE TABLE payment_transactions(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    transaction_id uuid NOT NULL,
+    intent_id uuid NOT NULL,
+    provider text NOT NULL,
+    provider_transaction_id text NOT NULL,
+    amount_cents bigint NOT NULL CHECK (amount_cents BETWEEN 1 AND 1000000000000),
+    fee_cents bigint NOT NULL DEFAULT 0 CHECK (fee_cents >= 0 AND fee_cents <= 1000000000000),
+    currency char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    state text NOT NULL CHECK (state IN ('succeeded','failed','refunded','partially_refunded','disputed')),
+    occurred_at timestamptz NOT NULL,
+    CONSTRAINT payment_transactions_fee_lte_amount CHECK (fee_cents <= amount_cents),
+    PRIMARY KEY (tenant_id, transaction_id),
+    UNIQUE (tenant_id, provider, provider_transaction_id),
+    FOREIGN KEY (tenant_id, intent_id) REFERENCES payment_intents(tenant_id, intent_id) ON DELETE RESTRICT
+   )`,
+  `CREATE TABLE payment_reconciliations(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    reconciliation_id uuid NOT NULL,
+    transaction_id uuid NOT NULL,
+    target_type text NOT NULL,
+    target_id uuid NOT NULL,
+    applied_cents bigint NOT NULL CHECK (applied_cents BETWEEN 1 AND 1000000000000),
+    state text NOT NULL CHECK (state IN ('reviewed','linked','unmatched','reversed')),
+    reason text NOT NULL CHECK (char_length(reason) BETWEEN 3 AND 2000),
+    actor_identity_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, reconciliation_id),
+    FOREIGN KEY (tenant_id, transaction_id) REFERENCES payment_transactions(tenant_id, transaction_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+   )`,
+  `CREATE UNIQUE INDEX payment_reconciliations_one_linked_transaction ON payment_reconciliations(tenant_id, transaction_id) WHERE state='linked'`,
+  `CREATE TABLE payment_events(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_id uuid NOT NULL,
+    target_type text NOT NULL,
+    target_id uuid NOT NULL,
+    action text NOT NULL,
+    actor_identity_id uuid,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object'),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, event_id),
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+   )`,
+  ...['payment_connections','payment_intents','payment_provider_events','payment_transactions','payment_reconciliations','payment_events'].flatMap(table=>[
+    `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+    `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+    `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id=wimblo_current_tenant()) WITH CHECK (tenant_id=wimblo_current_tenant())`
+  ])
+ ]),
+ migration(36,'intelligence-pack-v1',[
+  `CREATE TABLE intelligence_policies(
+    tenant_id uuid PRIMARY KEY REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    enabled boolean NOT NULL DEFAULT false,
+    provider_mode text NOT NULL DEFAULT 'disabled' CHECK (provider_mode IN ('disabled','local','cloud')),
+    approved_scopes jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(approved_scopes)='array'),
+    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+    updated_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  `CREATE TABLE intelligence_runs(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    run_id uuid NOT NULL,
+    actor_identity_id uuid NOT NULL,
+    task_type text NOT NULL CHECK (task_type IN ('help','summary','thank_you')),
+    policy_version integer NOT NULL,
+    source_refs jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(source_refs)='array'),
+    provider text NOT NULL DEFAULT 'disabled',
+    state text NOT NULL CHECK (state IN ('completed','disabled','stale','withheld','failed')),
+    output_sha256 char(64),
+    output_text text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, run_id),
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT,
+    CHECK ((state='completed')=(output_sha256 IS NOT NULL))
+   )`,
+  `CREATE INDEX intelligence_runs_recent ON intelligence_runs(tenant_id, created_at DESC, run_id DESC)`,
+  `CREATE TABLE intelligence_events(
+    tenant_id uuid NOT NULL REFERENCES tenants(tenant_id) ON DELETE RESTRICT,
+    event_id uuid NOT NULL,
+    run_id uuid,
+    action text NOT NULL,
+    actor_identity_id uuid,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(details)='object'),
+    at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, event_id),
+    FOREIGN KEY (tenant_id, run_id) REFERENCES intelligence_runs(tenant_id, run_id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id, identity_id) ON DELETE RESTRICT
+   )`,
+  ...['intelligence_policies','intelligence_runs','intelligence_events'].flatMap(table=>[
+    `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
+    `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
+    `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id=wimblo_current_tenant()) WITH CHECK (tenant_id=wimblo_current_tenant())`
+  ])
+ ])
+
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 
