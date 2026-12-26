@@ -56,3 +56,50 @@ test('after a background recheck the person keeps a control that survives, and a
  hold.keep();doc.activeElement=landing();assert.equal(hold.claim(),true);
  doc.activeElement=control();hold.keep();hold.start();assert.equal(hold.claim(),true,'a load the person asked for replaces it');
 }));
+test('a control reached after the response but before the result is drawn keeps focus',()=>{
+ page(landing(),(doc,hold)=>{
+  hold.start();assert.equal(hold.settle(),true);
+  doc.activeElement=control();
+  assert.equal(hold.claim(),false);assert.equal(hold.claim(),true,'for that load only');
+ });
+ page(control(),(doc,hold)=>{
+  hold.start();hold.settle();doc.activeElement=landing();
+  assert.equal(hold.claim(),true,'a control the result removed does not count');
+ });
+ page(control(),(doc,hold)=>{
+  hold.start(false);hold.settle();doc.activeElement=control();
+  assert.equal(hold.claim(),true,'after a save the closing dialog moves focus itself');
+ });
+ const box={isConnected:true};
+ page(control({closest:selector=>selector==='dialog'?box:{}}),(doc,hold)=>{
+  hold.start();hold.settle();box.isConnected=false;doc.activeElement=control();
+  assert.equal(hold.claim(),true,'a dialog that closes with the result hands focus back by itself');
+ });
+});
+test('once the result is drawn, moving on does not silence a later message',()=>{
+ page(landing(),(doc,hold)=>{
+  hold.render();hold.start();hold.render();hold.settle();hold.render();
+  doc.activeElement=control();hold.render();
+  assert.equal(hold.claim(),true);
+ });
+ page(landing(),(doc,hold)=>{
+  hold.render();hold.start();hold.render();hold.settle();hold.render();doc.activeElement=control();
+  assert.equal(hold.claim(),false,'a control reached before the result was drawn still counts');
+ });
+});
+test('a dialog opened during the load may close with the result and hand focus back',()=>page(control(),(doc,hold)=>{
+ const box={isConnected:true};
+ hold.start();doc.activeElement={isConnected:true,closest:selector=>selector==='dialog'?box:null};
+ assert.equal(hold.settle(),true);
+ box.isConnected=false;doc.activeElement=control();
+ assert.equal(hold.claim(),true);
+}));
+test('a dialog whose button was disabled for the load may still close and hand focus back',()=>{
+ const box={isConnected:true},trigger={isConnected:true,closest:selector=>selector==='dialog'?box:{}};
+ page(trigger,(doc,hold)=>{
+  hold.start();doc.activeElement=landing();
+  assert.equal(hold.settle(),true);
+  box.isConnected=false;doc.activeElement=control();
+  assert.equal(hold.claim(),true);
+ });
+});

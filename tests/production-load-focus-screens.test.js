@@ -26,7 +26,7 @@ const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).
 
 async function mount({source,name='default',props,reply},use){
  const state=[],effects=[],pending=[],focused=[],timers=[],attached=new Set();
- let index=0,dirty=false,tree,queued=[];
+ let index=0,dirty=false,tree,queued=[],beforeEffects=null;
  const react={...React,
   useState(initial){const k=index++;if(!(k in state))state[k]=typeof initial==='function'?initial():initial;
    return [state[k],next=>{const value=typeof next==='function'?next(state[k]):next;if(value!==state[k]){state[k]=value;dirty=true;}}];},
@@ -49,6 +49,7 @@ async function mount({source,name='default',props,reply},use){
    const ref=node.props[key];if(!ref||typeof ref!=='object'||!('current' in ref))continue;
    ref.current={focus(){focused.push(node.type?.name||node.type);},querySelector:()=>null,contains:()=>false,children:[],close(){},showModal(){}};attached.add(ref);
   }});
+  beforeEffects?.();beforeEffects=null;
   queued.forEach(({fn,deps},n)=>{
    const last=effects[n];
    if(last&&deps&&last.length===deps.length&&deps.every((value,i)=>Object.is(value,last[i])))return;
@@ -70,6 +71,8 @@ async function mount({source,name='default',props,reply},use){
  async function answer(){while(pending.length)await answerOne();}
  // The person lands on another control; a removed control leaves focus on the body.
  const move=()=>{doc.activeElement=control();},drop=()=>{doc.activeElement=doc.body;};
+ // The result is drawn first and its focus effect runs a moment later; the person moves in between.
+ const moveWhileDrawing=()=>{beforeEffects=move;};
  function submit(){
   let form;walk(tree,node=>{if(!form&&node.type==='form')form=node;});
   assert.ok(form,source+': a form');form.props.onSubmit({preventDefault(){}});
@@ -80,7 +83,7 @@ async function mount({source,name='default',props,reply},use){
  }
  try{
   render();await settle();
-  return await use({click,submit,answer,answerOne,settle,state,render,move,drop,recheck,focused,pending,given,
+  return await use({click,submit,answer,answerOne,settle,state,render,move,moveWhileDrawing,drop,recheck,focused,pending,given,
    async after(){await settle();if(dirty)render();}});
  }finally{globalThis.document=previous.document;globalThis.window=previous.window;}
 }
@@ -90,7 +93,7 @@ async function run({reach=[],move,...screen}){
   for(const step of reach){await step(page);await page.after();}
   assert.ok(page.pending.length,screen.source+': a load is in flight');
   page.focused.length=0;
-  if(move)page.move();
+  if(move==='while drawing')page.moveWhileDrawing();else if(move)page.move();
   await page.answer();
   return page.focused.length;
  });
@@ -238,5 +241,6 @@ for(const screen of screens){
  test(screen.title+': a finished load takes focus only if the person has not moved',async()=>{
   assert.ok(await run({...screen,move:false})>0,'focus follows the result');
   assert.equal(await run({...screen,move:true}),0,'focus stays on the control the person reached');
+  assert.equal(await run({...screen,move:'while drawing'}),0,'also when the person reached it while the result was being drawn');
  });
 }
