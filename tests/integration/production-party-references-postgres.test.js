@@ -59,7 +59,6 @@ async function fixture(t){
  const url=new URL(base);url.pathname=`/${database}`;url.username=ownerRole;url.password=password;
  const owner=createPostgresPool({connectionString:url.toString(),max:2,acquireAttempts:1});pools.push(owner);
  await owner.withAdminSession(async s=>{await applyMigrations(s);for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);
-  await s.query(`GRANT EXECUTE ON FUNCTION public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text) TO ${identifier(runtimeRole)}`);
  });
  const inside=new URL(base);inside.pathname=`/${database}`;
  const root=createPostgresPool({connectionString:inside.toString(),max:2,acquireAttempts:1});pools.push(root);

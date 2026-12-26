@@ -94,10 +94,10 @@ const CORE_TEAM_MEMBERS='wimblo_platform.core_team_members';
 export const CONTROL_PLANE_TABLES=Object.freeze([...CONTROL_CRUD_TABLES,CORE_TEAMS,CORE_TEAM_MEMBERS,CORE_ROLES]);
 const CONTROL_PLANE_SEQUENCE='wimblo_platform.control_audit_audit_id_seq';
 const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)']);
-const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
+// The old merge pair (without _v2) stays granted for this release, because the previous version's startup check requires it.
+// That check also refuses the _v2 pair, so going back means running the previous version's migrate step as well.
+const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
 export const SENSITIVE_AUDIT_TABLES=Object.freeze(['wimblo_platform.sensitive_audit']);
-// Merge with history is built but not switched on: no server code calls it, so the runtime role must not be able to run it.
-const UNRELEASED_FUNCTIONS=Object.freeze(['public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)']);
 export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_party_group(uuid)','public.wimblo_crm_same_person(uuid,uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_current_tenant()','public.wimblo_crm_write_gate()',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_payment_dues_chronology()','public.wimblo_crm_queue_notice()',...CONTROL_PLANE_FUNCTIONS,...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit']);
@@ -338,9 +338,9 @@ export async function assertRowLevelSecurityEffective(session){
  const exposedTables=controlTables.filter(item=>item.has_privilege).map(item=>item.object_name);
  const {rows:functions}=await session.query(
   `SELECT signature,has_function_privilege(current_user,signature,'EXECUTE') AS executable
-   FROM unnest($1::text[]) AS inspected(signature)`,[[...CONTROL_PLANE_FUNCTIONS,...UNRELEASED_FUNCTIONS,...TENANT_RUNTIME_FUNCTIONS]]);
+   FROM unnest($1::text[]) AS inspected(signature)`,[[...CONTROL_PLANE_FUNCTIONS,...TENANT_RUNTIME_FUNCTIONS]]);
  const functionAccess=new Map(functions.map(item=>[item.signature,item.executable]));
- const exposedFunctions=[...CONTROL_PLANE_FUNCTIONS,...UNRELEASED_FUNCTIONS].filter(signature=>functionAccess.get(signature));
+ const exposedFunctions=CONTROL_PLANE_FUNCTIONS.filter(signature=>functionAccess.get(signature));
  const missingFunctions=TENANT_RUNTIME_FUNCTIONS.filter(signature=>!functionAccess.get(signature));
  if(exposedTables.length||exposedFunctions.length||missingFunctions.length){
   const details=[...exposedTables,...exposedFunctions,...missingFunctions.map(signature=>`${signature} (required execute missing)`)];

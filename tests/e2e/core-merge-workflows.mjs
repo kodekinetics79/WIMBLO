@@ -7,10 +7,14 @@ import {chromium} from 'playwright-core';
 import {createProductionHarness} from './production-harness.mjs';
 import {closeCoreAcceptance} from './core-acceptance.mjs';
 import {login, openPeople, responseFor, noOverflow} from './core-journey.mjs';
+import {funds} from '../integration/partyMergeFixture.js';
 
 const require = createRequire(import.meta.url);
 const axeSource = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 const panel = page => page.getByRole('region', {name: 'Duplicate review and merge', exact: true});
+const earlierRecords = (page, type = 'person') => page.getByRole('region', {name: `Earlier records of this ${type}`, exact: true});
+const earlierRecord = (page, party, type) => earlierRecords(page, type).getByRole('button', {name: new RegExp(`^${party.displayName} · merged `)});
+const heading = (page, party) => page.getByRole('heading', {level: 2, name: party.displayName, exact: true}).and(page.locator(':focus'));
 const reason = 'Reviewed both original records and confirmed this survivor explicitly.';
 async function result(pending, status = 200) {
   const response = await pending, body = await response.json();
@@ -89,14 +93,32 @@ function assertMerged(before, after, receipt, actorId) {
   for (const event of before.events) assert.deepEqual(after.events.find(value => value.event_id === event.event_id), event);
   assert.deepEqual(after.events.filter(row => !before.events.some(old => old.event_id === row.event_id)).map(row => row.action).sort(), ['party.merge_received', 'party.merged']);
 }
-async function audit(page, state) {
-  await panel(page).evaluate(element => {
+// What a merge must not leave behind: the history a person brings to the survivor.
+async function giveHistory(harness, account, partyId) {
+  const tx = work => harness.tenantPool.withTransaction(account.tenantId, async session => {
+    await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)", [account.owner.identityId]); return work(session);
+  });
+  const w = {tenantId: account.tenantId, identityId: account.owner.identityId, tx, q: (text, values) => tx(session => session.query(text, values))};
+  const money = await funds(null, w); await money.gift(partyId, 10001);
+}
+const relate = (harness, tenantId, from, to) => harness.tenantPool.withTransaction(tenantId, session => session.query(
+  "INSERT INTO relationships(tenant_id,relationship_id,from_party_id,to_party_id,type,effective_from) VALUES($1,$2,$3,$4,'other','2025-01-01')", [tenantId, randomUUID(), from, to]));
+// The main path by keyboard: the next control must be reached with Tab alone.
+async function tabTo(page, locator) {
+  for (let presses = 0; presses < 40; presses++) {
+    if (await locator.evaluate(element => element === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  assert.fail(`Not reachable with Tab: ${await locator.evaluate(element => element.outerHTML.slice(0, 120))}`);
+}
+async function audit(page, state, region = panel(page)) {
+  await region.evaluate(element => {
     const top = document.querySelector('.prod-topbar')?.getBoundingClientRect().bottom || 0;
     window.scrollBy(0, element.getBoundingClientRect().top - top - 24);
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.evaluate(axeSource);
-  const report = await panel(page).evaluate(element => window.axe.run(element, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa']}}));
+  const report = await region.evaluate(element => window.axe.run(element, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa']}}));
   const details = rows => rows.map(row => ({id: row.id, nodes: row.nodes.map(node => ({target: node.target, summary: node.failureSummary}))}));
   assert.deepEqual(details(report.violations), [], `${state}: axe violations`);
   assert.deepEqual(details(report.incomplete), [], `${state}: incomplete axe audit requires a separate manual disposition, never a fabricated zero`);
@@ -117,10 +139,10 @@ export async function runCoreMerge({root, chrome}) {
   };
   process.once('SIGINT', interrupted); process.once('SIGTERM', interrupted);
   try {
-    harness = await createProductionHarness(root, cleanup => {cleanupHarness = cleanup;});
+    harness = await createProductionHarness(root, cleanup => {cleanupHarness = cleanup;}, {includeFundraising: true});
     browser = await chromium.launch({executablePath: chrome, headless: true,
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
-    for (const viewport of [{name: 'desktop', width: 1440, height: 900}, {name: 'mobile', width: 390, height: 844}]) {
+    for (const viewport of [{name: 'desktop', width: 1440, height: 900}, {name: 'mobile', width: 320, height: 844}]) {
       const mobile = viewport.name === 'mobile', account = harness.accounts[viewport.name], type = mobile ? 'organization' : 'person';
       const options = {viewport: {width: viewport.width, height: viewport.height}, isMobile: mobile, hasTouch: mobile, ignoreHTTPSErrors: true, serviceWorkers: 'block'};
       const context = await browser.newContext(options); context.setDefaultTimeout(15_000);
@@ -156,7 +178,8 @@ export async function runCoreMerge({root, chrome}) {
         assert.deepEqual(await snapshot(harness, account.tenantId, [source.partyId, target.partyId]), after);
         axe.push(await audit(page, 'retained-original'));
         await panel(page).getByRole('button', {name: 'Open survivor', exact: true}).click();
-        await page.getByRole('heading', {name: target.displayName, exact: true}).waitFor();
+        await heading(page, target).waitFor();
+        await earlierRecord(page, source, type).waitFor();
         // A link to the merged record opens the survivor, says so, and puts the survivor's address and name in front.
         await page.goto(`${harness.origin}/?view=people&id=${source.partyId}`);
         await page.getByText(`You opened ${source.displayName} (merged). Showing the current record.`, {exact: true}).waitFor();
@@ -206,16 +229,34 @@ export async function runCoreMerge({root, chrome}) {
         assert.deepEqual(await snapshot(harness, account.tenantId, [staleSource.partyId, staleTarget.partyId]), committedBeforeRecovery);
         console.log(`Core merge: ${viewport.name} stale review and actual committed-abort replay verified`);
 
-        const blockedSource = await createParty(page, type, `Blocked source ${suffix}`), blockedTarget = await createParty(page, type, `Blocked survivor ${suffix}`);
+        // Two people with history, and a link between them that stops the merge until it is ended.
+        const blockedSource = await createParty(page, 'person', `Duplicate source ${suffix}`), blockedTarget = await createParty(page, 'person', `Duplicate survivor ${suffix}`);
+        await giveHistory(harness, account, blockedSource.partyId);
+        await relate(harness, account.tenantId, blockedSource.partyId, blockedTarget.partyId);
         await selectParty(page, blockedSource);
-        const contacts = page.getByRole('form', {name: 'Add contact', exact: true}); await contacts.getByLabel('Contact value', {exact: true}).fill(`merge-${suffix}@example.test`);
-        const adding = responseFor(page, `/api/crm/parties/${blockedSource.partyId}/contacts`, 'POST'); await contacts.getByRole('button', {name: 'Add contact', exact: true}).click(); await result(adding, 201);
+        const noting = responseFor(page, `/api/crm/subjects/${blockedSource.partyId}/activities`, 'POST');
+        const activity = page.getByRole('form', {name: 'Record activity', exact: true});
+        await activity.getByLabel('Confirmed summary', {exact: true}).fill(`Earlier visit ${suffix}`);
+        await activity.getByRole('button', {name: 'Record activity', exact: true}).click(); await result(noting, 201);
+        await selectParty(page, blockedSource);
         const blockedBefore = await snapshot(harness, account.tenantId, [blockedSource.partyId, blockedTarget.partyId]);
-        const blocked = await review(page, blockedTarget, true); assert.equal(blocked.eligible, false); assert.equal(blocked.reviewedToken, null);
+        const query = panel(page).getByLabel('Search actual records', {exact: true}), survivor = panel(page).getByRole('combobox', {name: 'Survivor record', exact: true});
+        const previewButton = panel(page).getByRole('button', {name: 'Preview merge', exact: true});
+        await query.focus(); await page.keyboard.type(blockedTarget.displayName);
+        const searching = page.waitForResponse(response => new URL(response.url()).searchParams.get('search') === blockedTarget.displayName);
+        await tabTo(page, panel(page).getByRole('button', {name: 'Search records', exact: true})); await page.keyboard.press('Enter'); await result(searching);
+        await tabTo(page, survivor); await page.keyboard.type(blockedTarget.displayName);
+        assert.equal(await survivor.inputValue(), blockedTarget.partyId);
+        const refusing = responseFor(page, '/api/crm/merges/preview', 'POST');
+        await tabTo(page, previewButton); await page.keyboard.press('Enter');
+        const blocked = await result(refusing); assert.equal(blocked.eligible, false); assert.equal(blocked.reviewedToken, null);
+        assert.deepEqual(blocked.blockers.map(blocker => blocker.code), ['RELATIONSHIP_ACTIVE']);
+        const reasons = panel(page).getByRole('list', {name: 'Reasons this pair cannot be merged', exact: true});
+        await reasons.and(page.locator(':focus')).waitFor();
+        assert.deepEqual(await reasons.getByRole('listitem').allTextContents(), blocked.blockers.map(blocker => blocker.message));
         assert.equal(await panel(page).getByRole('textbox', {name: 'Reason for merging', exact: true}).count(), 0);
-        await panel(page).getByText('Merge unavailable; additional review required.', {exact: true}).waitFor(); assert.equal(await panel(page).getByRole('button', {name: 'Commit merge', exact: true}).count(), 0);
-        assert.deepEqual(await snapshot(harness, account.tenantId, [blockedSource.partyId, blockedTarget.partyId]), blockedBefore); axe.push(await audit(page, 'blocked-reference'));
-
+        assert.equal(await panel(page).getByRole('button', {name: 'Commit merge', exact: true}).count(), 0);
+        assert.deepEqual(await snapshot(harness, account.tenantId, [blockedSource.partyId, blockedTarget.partyId]), blockedBefore); axe.push(await audit(page, 'blocked-relationship'));
         const viewerContext = await browser.newContext(options); viewerContext.setDefaultTimeout(15_000); observe(viewerContext);
         try {
           const viewer = await viewerContext.newPage(); await login(viewer, harness.origin, account.viewer, 'viewer'); await openPeople(viewer, mobile); await selectParty(viewer, source);
@@ -233,14 +274,52 @@ export async function runCoreMerge({root, chrome}) {
           assert.deepEqual(await snapshot(harness, account.tenantId, [blockedSource.partyId, blockedTarget.partyId]), blockedBefore);
           assert.deepEqual(await snapshot(harness, account.tenantId, [staleSource.partyId, staleTarget.partyId]), committedBeforeRecovery);
           axe.push(await audit(viewer, 'viewer-retained-original'));
+          await panel(viewer).getByRole('button', {name: 'Open survivor', exact: true}).click();
+          await earlierRecord(viewer, source, type).waitFor();
         } finally {await viewerContext.close();}
+
+        // Fix the blocker, review again, merge and open the survivor, by keyboard.
+        const links = page.getByRole('region', {name: 'Relationship links', exact: true});
+        await links.getByRole('button', {name: 'End link', exact: true}).focus(); await page.keyboard.press('Enter');
+        const ending = links.getByRole('form', {name: 'Change relationship link', exact: true});
+        await ending.getByLabel('End date', {exact: true}).fill(new Date().toISOString().slice(0, 10));
+        await ending.getByRole('textbox', {name: 'Reason', exact: true}).focus(); await page.keyboard.type('Both records describe one person.');
+        await tabTo(page, ending.getByRole('button', {name: 'Confirm end link', exact: true})); await page.keyboard.press('Enter');
+        await links.getByRole('status').filter({hasText: 'Relationship link ended.'}).waitFor();
+        const allowing = responseFor(page, '/api/crm/merges/preview', 'POST');
+        await previewButton.focus(); await page.keyboard.press('Enter');
+        const allowed = await result(allowing); assert.equal(allowed.eligible, true, JSON.stringify(allowed.blockers));
+        await panel(page).getByRole('heading', {name: 'Review the direction', exact: true}).and(page.locator(':focus')).waitFor();
+        await panel(page).getByText('These facts differ between the two records: Name', {exact: false}).waitFor();
+        await panel(page).getByText('A merge cannot be undone.', {exact: true}).waitFor();
+        axe.push(await audit(page, 'history-review'));
+        await panel(page).getByRole('heading', {name: 'Review the direction', exact: true}).focus();
+        await tabTo(page, panel(page).getByRole('textbox', {name: 'Reason for merging', exact: true})); await page.keyboard.type(reason);
+        await tabTo(page, panel(page).getByRole('checkbox')); await page.keyboard.press('Space');
+        const combining = responseFor(page, '/api/crm/merges', 'POST');
+        await tabTo(page, panel(page).getByRole('button', {name: 'Commit merge', exact: true})); await page.keyboard.press('Enter');
+        const combined = await result(combining); await committed(page, combined);
+        await panel(page).getByText(/Retained original:/).and(page.locator(':focus')).waitFor();
+        await panel(page).getByRole('button', {name: 'Open survivor', exact: true}).focus(); await page.keyboard.press('Enter');
+        await heading(page, blockedTarget).waitFor();
+        const sections = page.locator('.person-sections');
+        await sections.getByRole('listitem').filter({hasText: /^Gift, .*100\.01.*recorded under Duplicate source /}).waitFor();
+        axe.push(await audit(page, 'survivor-with-history', sections));
+        // The survivor leads back to the record that still holds the earlier timeline, by keyboard.
+        const earlier = earlierRecords(page);
+        await earlier.getByText('Contact details, timeline entries, tasks, notes and documents from before the merge are kept there.', {exact: true}).waitFor();
+        axe.push(await audit(page, 'earlier-records', earlier));
+        await earlierRecord(page, blockedSource).focus(); await page.keyboard.press('Enter');
+        await heading(page, blockedSource).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('id'), blockedSource.partyId);
+        await sections.getByRole('listitem').filter({hasText: `Earlier visit ${suffix}`}).waitFor();
         assert.deepEqual(errors, []); assert.deepEqual(remote, []); assert.deepEqual(serverErrors, []);
         journeys.push({viewport: viewport.name, dimensions: {width: viewport.width, height: viewport.height}, partyType: type,
           sourcePartyId: source.partyId, targetPartyId: target.partyId, mergeId: normal.merge.mergeId, recoveredMergeId: recovered.merge.mergeId,
           weakUnicodeSuggestions: true, manualTarget: true, explicitDirection: true, persistedReload: true, originalSubtypesPreserved: true,
           subjectIdentityPreserved: true, priorEventsPreserved: true, survivorNavigation: true, staleReview: true, freshConfirmation: true,
           committedAbortRecovery: true, exactKeyReplay: true, replayed: recovered.replayed, noDuplicateLedgerOrAudit: true,
-          blockedReferencesPreserved: true, viewerReadOnly: true, viewerPreviewStatus: 403, viewerCommitStatus: 403, noOverflow: true, axe});
+          blockedReferencesPreserved: true, blockerFixedByKeyboard: true, earlierWorkUnderSurvivor: true, earlierRecordsReachable: true, viewerReadOnly: true, viewerPreviewStatus: 403, viewerCommitStatus: 403, noOverflow: true, axe});
         console.log(`Core merge: ${viewport.name} passed`);
       } finally {await context.close();}
     }
@@ -250,5 +329,5 @@ export async function runCoreMerge({root, chrome}) {
     finally {process.removeListener('SIGINT', interrupted); process.removeListener('SIGTERM', interrupted);}
   }
   return {mode: 'journey', scope: 'core-merge-workflows', schemaVersion: harness.schemaVersion, cleanup: true, journeys,
-    excluded: ['referenced-record merging', 'financial consolidation', 'document transfer', 'backup/restore execution', 'expired-token replay timing', 'production deployment', 'whole Core acceptance']};
+    excluded: ['financial consolidation', 'document transfer', 'backup/restore execution', 'expired-token replay timing', 'production deployment', 'whole Core acceptance']};
 }

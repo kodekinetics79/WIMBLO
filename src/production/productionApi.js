@@ -30,7 +30,7 @@ export async function productionRequest(path,{method='GET',body,headers={},signa
  let data=null;
  try{data=response==='blob'&&result.ok?await result.blob():response==='text'||type.includes('text/csv')?await result.text():result.status===204?null:await result.json();}
  catch{throw new ProductionApiError('The server returned an unreadable response.',{status:result.status,code:'UNREADABLE_RESPONSE'});}
- if(!result.ok){if(result.status===401&&sentUnder===csrfToken){clearProductionSession();for(const listener of sessionListeners)listener({type:'expired'});}if(data?.code===SIGN_IN_AGAIN&&sentUnder===csrfToken)for(const listener of sessionListeners)listener({type:'sign-in-again'});throw new ProductionApiError(data?.error||'Request was refused.',{status:result.status,code:data?.code||'REQUEST_REFUSED'});}
+ if(!result.ok){if(result.status===401&&sentUnder===csrfToken){clearProductionSession();for(const listener of sessionListeners)listener({type:'expired'});}if(data?.code===SIGN_IN_AGAIN&&sentUnder===csrfToken)for(const listener of sessionListeners)listener({type:'sign-in-again'});if(data?.code==='PARTY_MERGED'&&data.survivorPartyId&&sentUnder===csrfToken)for(const listener of sessionListeners)listener({type:'party-merged',survivorPartyId:data.survivorPartyId});throw new ProductionApiError(data?.error||'Request was refused.',{status:result.status,code:data?.code||'REQUEST_REFUSED'});}
  if(data?.csrfToken)setProductionCsrf(data.csrfToken);
  return data;
 }

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {applyMigrations,applicationRoleGrants,createPostgresPool} from '../../server/persistence/index.js';
 import {createCrmRepository} from '../../server/production/crmRepository.js';
-import {createCrmMergeService} from '../../server/production/crmMergeService.js';
 import {createCrmReportingService} from '../../server/production/crmReportingService.js';
 import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
 import {createFundraisingService} from '../../server/production/fundraisingService.js';
@@ -46,10 +45,9 @@ async function fixture(t){
  const poolFor=role=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:6,acquireAttempts:1});pools.push(pool);return pool;};
  const owner=poolFor(ownerRole);
- await owner.withAdminSession(async s=>{await applyMigrations(s);for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);
-  await s.query(`GRANT EXECUTE ON FUNCTION public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text) TO ${identifier(runtimeRole)}`);});
+ await owner.withAdminSession(async s=>{await applyMigrations(s);for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
  const tenantPool=poolFor(runtimeRole),auditService=createSensitiveAuditService({tenantPool}),moduleService=createModuleService({tenantPool});
- const crm=createCrmRepository({tenantPool,auditService}),merges=createCrmMergeService({tenantPool,moduleService,auditService,reviewSecret:randomBytes(48).toString('hex')});
+ const crm=createCrmRepository({tenantPool,auditService});
  const allow={authorize:async()=>({allowed:true,state:'enabled'})};
  const repo=createFundraisingRepository({tenantPool}),money={
   repo,
@@ -91,8 +89,10 @@ async function fixture(t){
   const credit=(giftId,partyId,kind='soft_credit')=>recognise(giftId,'grant',{partyId,kind});
   const merge=async(source,target)=>{const [{r}]=await q('SELECT public.wimblo_crm_merge_review_v2($1,$2) r',[source,target]);assert.deepEqual(r.blockers,[],JSON.stringify(r.blockers));
    await q('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6)',[randomUUID(),JSON.stringify(r),reason,randomUUID(),H,'b'.repeat(64)]);};
-  const oldMerge=async(source,target)=>{const review=await run(()=>merges.preview({...input,sourcePartyId:source.partyId,targetPartyId:target.partyId,sourceVersion:source.version,targetVersion:target.version}));
-   await run(()=>merges.commit({...input,reviewedToken:review.reviewedToken,reason,idempotencyKey:randomUUID()}));};
+  // The older database functions, as the screen called them before the history merge was switched on.
+  const oldMerge=async(source,target)=>run(()=>tx(async s=>{const merge=randomUUID();
+   await s.query("SELECT set_config('wimblo.audit_transaction_key',$1,true)",[merge]);
+   await s.query('SELECT public.wimblo_crm_merge_commit($1,public.wimblo_crm_merge_review($2,$3),$4,$5,$6,$6)',[merge,source.partyId,target.partyId,reason,merge,H]);}));
   return {T,A,des,input,run,tx,q,person,organization,gift,pledge,recognise,credit,merge,oldMerge};
  };
  return {owner,tenantPool,money,world};
