@@ -510,7 +510,12 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
 test('a version 83 database with events, volunteering, receipts, documents and tasks upgrades without rewriting a row',async t=>{
  const f=await fixture(t,{upTo:83}),w=await f.world(),money=await funds(f,w);
  const [person,waiting,donor]=[await w.person('Upgrade volunteer'),await w.person('Upgrade waiting'),await w.person('Upgrade donor')],club=await w.organization('Upgrade sponsor');
- const e=await w.openEvent(),registered=await w.register(e,person);await w.checkIn(e,registered);
+ // The events repository reads and writes columns from migration 89, so the event is written directly and nothing here
+ // reads it back through the repository.
+ const e={eventId:randomUUID(),ticketTypeId:randomUUID()};
+ await w.q("INSERT INTO event_sessions(tenant_id,event_id,name,location,starts_at,ends_at,capacity,created_by_identity_id) VALUES($1,$2,'Gala','Hall',$3,$4,10,$5)",[w.tenantId,e.eventId,day(FUTURE,9),day(FUTURE,17),w.identityId]);
+ await w.q("INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity) VALUES($1,$2,$3,'General',10)",[w.tenantId,e.eventId,e.ticketTypeId]);
+ const registered=await w.register(e,person);await w.event('check-in',{expectedVersion:1},{eventId:e.eventId,registrationId:registered});
  await w.run(auth=>f.followUps.assign({auth,eventId:e.eventId,registrationId:registered,body:{requestId:randomUUID(),expectedVersion:2,ownerIdentityId:w.identityId,title:'Task',dueAt:DUE}}));
  const {sponsorshipId}=await w.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,action:'create',body:{requestId:randomUUID(),partyId:club,title:'Gold',amountCents:1000,currency:'USD',benefits:['Logo']}}));
  const sponsored=await money.gift(club,100,'sponsorship');

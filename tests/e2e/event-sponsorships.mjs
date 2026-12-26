@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {openPeople,noOverflow,responseFor} from './core-journey.mjs';
-import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {button,checkDialog,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
 
 const events='/api/events',fundraising='/api/fundraising';
 const eventName='Local training session',title='Training materials',benefit='Prepare workshop materials';
@@ -129,7 +129,7 @@ async function link(page,base,path,gift){
  const choice=form.getByRole('radio',{name:new RegExp(gift.giftId)});
  await choice.press('Space');
  assert.equal(await choice.isChecked(),true);
- await checkPanel(page,form);
+ await checkDialog(page,form);
  const endpoint=path+'/links';
  let first;
  // Commit the real link and interrupt just the reply to the first request.

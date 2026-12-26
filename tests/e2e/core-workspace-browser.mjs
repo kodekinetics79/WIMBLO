@@ -97,4 +97,12 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
  return {journeys,cleanup:true,schemaVersion};
 }
 
-export {button,navigate,checkPanel,createParty};
+// A tall window for the axe pass, at the same width. axe cannot measure a dialog that is scrolled, or one opened over
+// a page scrolled far down: it reports the text as overlapped by another element.
+async function checkDialog(page,form){
+ const size=page.viewportSize();
+ await page.setViewportSize({width:size.width,height:2000});
+ await checkPanel(page,form);
+ await page.setViewportSize(size);
+}
+export {button,navigate,checkPanel,checkDialog,createParty};
