@@ -34,6 +34,7 @@ function Summary({row,members,timeZone,locale}){
   </div>
   <div className="svc-identity">
    <strong>{row.partyName}</strong>
+   {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
    <small>CRM record ID <code>{row.partyId}</code></small>
    <span>{row.queueName}</span>
    <small>Queue version {row.queueVersion} · <code>{row.queueId}</code></small>

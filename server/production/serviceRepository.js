@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {recordedColumns,recordedFields} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Service access is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The queue, case or CRM record was not found.');
@@ -85,8 +86,9 @@ const subtypes=`LEFT JOIN people person ON person.tenant_id=p.tenant_id AND pers
  LEFT JOIN organizations org ON org.tenant_id=p.tenant_id AND org.party_id=p.party_id`;
 
 export async function requireServiceParty({db,tenantId},id,version){
- const {rows:[row]}=await db.query(`/*service:party*/ SELECT p.version,${active} AS active FROM parties p
-  ${subtypes} WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[tenantId,id]);
+ const {rows:[row]}=await db.query(`/*service:party*/ SELECT own.version,${active} AS active FROM parties own
+  JOIN parties p ON p.tenant_id=own.tenant_id AND p.party_id=(public.wimblo_crm_party_group(own.party_id))[1]
+  ${subtypes} WHERE own.tenant_id=$1 AND own.party_id=$2 FOR SHARE OF p,own`,[tenantId,id]);
  if(!row)missing();
  if(!row.active||row.version!==version)persistenceFail(C.CONFLICT,'Choose a current, active CRM record.');
 }
@@ -102,11 +104,12 @@ export async function requireServiceOwner({db,tenantId},id){
 const caseSource=one=>`SELECT c.case_id,c.version,c.status,c.subject,c.at,c.owner_identity_id,c.due_at,c.escalated,
  CASE WHEN c.owner_identity_id IS NULL THEN false ELSE
   (public.wimblo_crm_customization_role(c.owner_identity_id) IN ('owner','admin','staff')) IS TRUE END AS owner_active,
- c.party_id,p.display_name AS party_name,p.version AS party_version,${active} AS party_active,
+ c.party_id,p.party_id AS person_id,p.display_name AS party_name,own.version AS party_version,${active} AS party_active,${recordedColumns('c')},
  c.queue_id,q.name AS queue_name,q.version AS queue_version,q.active AS queue_active
  FROM (SELECT DISTINCT ON (case_id) * FROM service_cases
   WHERE tenant_id=$1 ${one?'AND case_id=$2':''} ORDER BY case_id,version DESC) c
- JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=c.party_id ${subtypes}
+ JOIN parties own ON own.tenant_id=c.tenant_id AND own.party_id=c.party_id
+ JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=(public.wimblo_crm_party_group(c.party_id))[1] ${subtypes}
  JOIN LATERAL (SELECT name,version,active FROM service_queues
   WHERE tenant_id=c.tenant_id AND queue_id=c.queue_id ORDER BY version DESC LIMIT 1) q ON true`;
 
@@ -118,7 +121,7 @@ export function serviceCaseView(row,asOf){
  return {caseId:row.case_id,version:row.version,queueId:row.queue_id,queueName:row.queue_name,
   queueVersion:row.queue_version,queueActive:row.queue_active,partyId:row.party_id,partyName:row.party_name,
   partyActive:row.party_active,subject:row.subject,status:row.status,ownerIdentityId:row.owner_identity_id,
-  ownerActive:row.owner_active,dueAt,escalated:row.escalated,overdue,updatedAt:new Date(row.at).toISOString()};
+  ownerActive:row.owner_active,dueAt,escalated:row.escalated,overdue,updatedAt:new Date(row.at).toISOString(),...recordedFields(row)};
 }
 
 const metrics=['open','waiting','closed','unassigned','overdue','escalated','mine'];

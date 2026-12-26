@@ -15,6 +15,7 @@ function Summary({row,children,showPrepared=false}){
   <div className="pay-headline">
    <div className="pay-contact">
     <strong>{row.partyName}</strong>
+    {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     <span>{labels[row.status]}</span>
     <small>Version {row.version}</small>
    </div>

@@ -31,6 +31,7 @@ function validCase(row){
  check(id(row.caseId)&&version(row.version)&&line(row.subject,1,160)&&stamp(row.updatedAt));
  check(id(row.queueId)&&version(row.queueVersion)&&line(row.queueName,1,120)&&bool(row.queueActive));
  check(id(row.partyId)&&text(row.partyName)&&bool(row.partyActive)&&Object.hasOwn(states,row.status));
+ check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
  check((row.ownerIdentityId===null||id(row.ownerIdentityId))&&bool(row.ownerActive)&&(!row.ownerActive||row.ownerIdentityId));
 }
 function transition(item,prior){
@@ -151,7 +152,7 @@ export function createServiceApi(client){
   },
   async search(query,offset,signal){
    check(line(query,1,100)&&Number.isSafeInteger(offset)&&offset>=0);
-   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset)});
+   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+params,{signal});
    check(Array.isArray(parties)&&parties.length<=8);
    const rows=parties.filter(activeParty).map(({partyId,partyType,status,version,displayName})=>({partyId,partyType,status,version,displayName}));

@@ -44,3 +44,9 @@ test('a restore loads merge lineage before the records that are compared through
  assert.match(source,/const RESTORE_MERGE_GUARDS=[\s\S]*?'crm_party_profiles'[\s\S]*?crm_merge_reference_guard/);
  assert.ok(TENANT_TABLES.indexOf('organizations')<TENANT_TABLES.indexOf('crm_party_profiles'));
 });
+
+test('the email guards look up earlier records one recipient at a time',()=>{
+ // Working the merge group out per address instead of per recipient made approving 502 recipients take minutes on old statistics.
+ assert.equal(sqlOf(85).split("AND NOT EXISTS(SELECT 1 FROM unnest(public.wimblo_crm_party_group(p.party_id)) AS member(party_id)").length-1,2);
+ assert.equal(sqlOf(85).split("member.party_id<>p.party_id OFFSET 0)").length-1,2);
+});

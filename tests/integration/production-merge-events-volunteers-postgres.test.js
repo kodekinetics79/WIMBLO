@@ -537,11 +537,11 @@ test('a version 83 database with events, volunteering, receipts, documents and t
  const before=await snapshot();
  for(const table of ['event_sessions','event_registrations','event_sponsorships','event_sponsorship_actions','event_follow_ups','volunteer_signups','volunteer_hour_events','volunteer_self_access','fundraising_receipts','crm_document_scans','crm_documents','crm_tasks'])assert.ok(before[table]?.length,`${table} has data before the upgrade`);
  await f.owner.withAdminSession(async s=>{
-  const upgrade=await applyMigrations(s);assert.deepEqual(upgrade.applied.map(m=>m.version),[84]);
+  const upgrade=await applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)});assert.deepEqual(upgrade.applied.map(m=>m.version),[84]);
   for(const grant of applicationRoleGrants(f.runtimeRole))await s.query(grant);
  });
  assert.deepEqual(await snapshot(),before);
- const again=await f.owner.withAdminSession(s=>applyMigrations(s));
+ const again=await f.owner.withAdminSession(s=>applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)}));
  assert.deepEqual(again.applied,[]);assert.equal(again.currentVersion,84);
  assert.deepEqual(await snapshot(),before);
 });

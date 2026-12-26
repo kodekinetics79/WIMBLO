@@ -2,6 +2,7 @@ import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js
 import {
  createMarketingAccess,marketingDirectory,marketingHistory,marketingOnce,readMarketingContact,recordMarketingDecision
 } from './marketingRepository.js';
+import {requireUnmerged} from './partyGroup.js';
 
 const decisions={
  grant:{allowed:c=>c.active&&c.primary&&!c.suppressed&&c.consent!=='granted',audit:'marketing.contact_granted'},
@@ -21,6 +22,8 @@ export function createMarketingService(options){
     persistenceFail(C.CONFLICT,'This email contact changed. Reload before continuing.');
    }
    const decision=decisions[action];
+   // An earlier record's address can only be closed off. Permission is given on the current record.
+   if(action==='grant'||action==='release')await requireUnmerged(ctx.db,ctx.tenantId,contact.partyId);
    if(!decision.allowed(contact))persistenceFail(C.CONFLICT,'This decision is unavailable for the current email contact.');
    const version=contact.version+1;
    await recordMarketingDecision(ctx,contact,body,version);

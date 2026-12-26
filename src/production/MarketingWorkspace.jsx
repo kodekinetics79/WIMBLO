@@ -24,6 +24,7 @@ const statuses={unknown:'Unknown',granted:'Granted',withdrawn:'Withdrawn'};
 function Identity({contact}){
  return <div className="mk-identity">
   <strong>{contact.partyName}</strong>
+  {contact.recordedName?<div>Recorded under {contact.recordedName}</div>:null}
   <span><bdi>{contact.email}</bdi></span>
   <small>Contact ID <code>{contact.contactId}</code></small>
  </div>;
@@ -62,8 +63,10 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
    result=await createMarketingApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400){
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400){
     setPending(null);setError('Check your reason before submitting this decision again.');
    }else{
     setPending(command);setError('Save unconfirmed. Retry the original decision to verify the result.');
@@ -90,6 +93,8 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
 }
 
 function permissionsNote(row){
+ if(row.recordedName)return 'This address belongs to an earlier record. It is not used for email. You can withdraw or suppress it here; record new permission on the current record.';
+ if(row.earlierWithdrawal)return 'Email permission was withdrawn or blocked on an earlier record of this person.';
  if(!row.active)return 'This record or address is unavailable for a new grant or release.';
  if(row.suppressed)return 'Suppression blocks this address. Releasing it leaves consent withdrawn.';
  if(!row.primary)return 'Only a primary address can receive a new grant.';

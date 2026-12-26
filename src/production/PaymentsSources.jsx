@@ -21,7 +21,7 @@ function message(status){
  return 'Unable to verify this comparison. Refresh to try again.';
 }
 
-export default function PaymentsSources({client,access,provider,sources={},row,partyName,recoveryRef,onGuard}){
+export default function PaymentsSources({client,access,provider,sources={},row,partyName,recordedName,recoveryRef,onGuard}){
  const [view,setView]=useState({loading:true}),[review,setReview]=useState(null),[busy,setBusy]=useState(false);
  const [pending,setPending]=useState(()=>{
   const recovery=recoveryRef?.current;
@@ -146,6 +146,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
     <p>Simulation only. This does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}.</p>
     <div className="pay-identity">
      <strong>{partyName}</strong>
+     {recordedName?<div>Recorded under {recordedName}</div>:null}
      <small>Internal posting ID <code>{row.postingId}</code></small>
      <small>Settlement ID <code>{row.settlementId}</code></small>
     </div>

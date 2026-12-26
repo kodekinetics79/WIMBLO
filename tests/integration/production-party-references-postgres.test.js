@@ -111,8 +111,8 @@ test('every column that holds a person, organization or contact ID is declared',
  });
 });
 
-// One row per `map` entry on the person to be merged. Modules that still block merging get their row written with keys and
-// triggers off: the merge only asks whether a row is there.
+// One row per `map` entry on the person to be merged. Rows with made-up parents are written with keys and triggers off: the
+// merge only asks whether a row is there.
 async function world(f){
  const T=randomUUID(),A=randomUUID(),helper=randomUUID(),designation=randomUUID(),pipeline=randomUUID(),stage=randomUUID();
  await f.owner.withAdminSession(async s=>{
@@ -121,7 +121,7 @@ async function world(f){
   await s.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'owner','active')",[randomUUID(),T,A]);
   await s.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Reference helper','fixture')",[helper,`${helper}@example.invalid`]);
   await s.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'helper','active')",[randomUUID(),T,helper]);
-  await s.query("INSERT INTO wimblo_platform.tenant_modules(tenant_id,module_key,state) VALUES($1,'core','enabled'),($1,'fundraising','enabled'),($1,'events','enabled'),($1,'volunteer','enabled')",[T]);
+  await s.query("INSERT INTO wimblo_platform.tenant_modules(tenant_id,module_key,state) VALUES($1,'core','enabled'),($1,'fundraising','enabled'),($1,'events','enabled'),($1,'volunteer','enabled'),($1,'membership','enabled'),($1,'service','enabled'),($1,'payments','enabled'),($1,'marketing','enabled')",[T]);
  });
  const tx=fn=>f.runtime.withTransaction(T,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[A]);return fn(s);});
  const q=(sql,values=[])=>tx(async s=>(await s.query(sql,values)).rows);
@@ -143,10 +143,13 @@ async function world(f){
  await raw("INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity) VALUES($1,$2,$3,'General',100)",[T,event,ticket]);
  await raw("INSERT INTO volunteer_opportunities(tenant_id,opportunity_id,name,description,location,created_by_identity_id) VALUES($1,$2,'Food bank','Sorting','Depot',$3)",[T,opportunity,A]);
  await raw("INSERT INTO volunteer_shifts(tenant_id,opportunity_id,shift_id,name,starts_at,ends_at,capacity,created_by_identity_id) VALUES($1,$2,$3,'Morning','2030-01-02T09:00Z','2030-01-02T12:00Z',100,$4)",[T,opportunity,shift,A]);
- return {T,A,helper,event,ticket,opportunity,shift,designation,pipeline,stage,tx,q,raw,party};
+ const plan=randomUUID(),queue=randomUUID();
+ for(const [table,column,id] of [['membership_plans','plan_id',plan],['service_queues','queue_id',queue]])
+  await raw(`INSERT INTO ${table}(tenant_id,${column},version,name,description,active,actor_identity_id,request_id) VALUES($1,$2,1,'Standard','For a test',true,$3,$4)`,[T,id,A,randomUUID()]);
+ return {T,A,helper,plan,queue,event,ticket,opportunity,shift,designation,pipeline,stage,tx,q,raw,party};
 }
 function fixtures(w){
- const {T,A,helper,event,ticket,opportunity,shift,pipeline,stage,designation,q,tx,raw}=w,H='a'.repeat(64),uid=randomUUID;
+ const {T,A,helper,plan,queue,event,ticket,opportunity,shift,pipeline,stage,designation,q,tx,raw}=w,H='a'.repeat(64),uid=randomUUID;
  const gift=(party,cents=100,type='cash',method='check')=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id) VALUES($1,$2,$3,'2025-03-01',$4,'USD',$5,$6,$7)",[T,id,party,cents,type,method,A]);await s.query("INSERT INTO fundraising_gift_allocations VALUES($1,$2,$3,$4,'USD')",[T,id,designation,cents]);return id;});
  const receipt=async party=>{const id=uid(),g=await gift(party);await q("INSERT INTO fundraising_receipts(tenant_id,receipt_id,gift_id,party_id,profile_version,snapshot,snapshot_sha256,monetary_cents,currency,prepared_by_identity_id) VALUES($1,$2,$3,$4,1,'{\"policy\":{\"version\":1}}',$5,100,'USD',$6)",[T,id,g,party,H,A]);return id;};
  const annual=(party,g)=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,prepared_by_identity_id) VALUES($1,$2,$3,2025,'USD',1,'{\"policy\":{\"version\":1}}',$4,100,1,$5)",[T,id,party,H,A]);await s.query("INSERT INTO fundraising_annual_receipt_gifts VALUES($1,$2,$3,100,'USD')",[T,id,g]);return id;});
@@ -155,6 +158,7 @@ function fixtures(w){
  const relationship=async(from,to)=>{const id=uid();await q("INSERT INTO relationships(tenant_id,relationship_id,from_party_id,to_party_id,type,effective_from) VALUES($1,$2,$3,$4,'other','2025-01-01')",[T,id,from,to]);return id;};
  const refused=(pg,constraint)=>error=>error.detail?.pgCode===pg&&(!constraint||error.detail?.constraint===constraint);
  const TERMINAL=refused('23505','crm_merge_terminal_reference');
+ // A module guard may refuse a merged person before the merge guard does; the control row shows the insert is otherwise good.
  // add(person) writes the row and returns its key; again(person) is a second new row, refused once the person is retained.
  const simple=(key,add,type)=>({key,add,type,again:add,refusal:TERMINAL});
  // Rows with made-up parents: the first is written with triggers off. The second goes through them, and the merge guard
@@ -164,6 +168,12 @@ function fixtures(w){
   refusal:error=>error.detail?.pgCode==='23514'&&message.test(error.message),add:async p=>{const id=uid();await raw(...row(id,p));return id;},again:p=>q(...row(uid(),p,true)),
   // Rolled back before commit, where the request rows a real write also needs would be checked.
   control:p=>assert.rejects(()=>tx(async s=>{await s.query(...row(uid(),p,true));throw new Error('rolled back');}),/rolled back/)});
+ // The first row is written with triggers off, because its parents are made up; a second one for the retained person goes
+ // through them. `control` shows the same insert passes for an active person, so the refusal is about the person.
+ const added=(key,row,message,control)=>({key,refusal:error=>error.detail?.pgCode==='23514'&&message.test(error.message),
+  add:async p=>{const id=uid();await raw(...row(id,p));return id;},prepare:async p=>()=>q(...row(uid(),p)),
+  control:control&&(p=>assert.rejects(()=>tx(async s=>{await s.query(...row(uid(),p));throw new Error('rolled back');}),/rolled back/))});
+ const grant=(contact,party)=>["INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id) VALUES($1,$2,$3,(SELECT coalesce(max(version),0)+1 FROM marketing_contact_events WHERE tenant_id=$1 AND contact_id=$2),1,1,'grant','granted',false,'Consent for a test',$4,$5)",[T,contact,party,A,uid()]];
  return {
   'contact_points.party_id':simple('contact_id',async p=>{const id=uid();await q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[T,id,p,`${id}@example.invalid`]);return id;}),
   'relationships.from_party_id':simple('relationship_id',async p=>relationship(p,await w.party())),
@@ -184,12 +194,16 @@ function fixtures(w){
   'event_sponsorships.party_id':later('sponsorship_id',(id,p)=>["INSERT INTO event_sponsorships(tenant_id,event_id,sponsorship_id,party_id,title,amount_cents,currency,benefits,actor_identity_id,request_id) VALUES($1,$2,$3,$4,$6,100,'USD','[\"Logo\"]',$5,$3)",[T,event,id,p,A,`Gold ${id}`]],/Sponsor organization is unavailable/,'organization'),
   'volunteer_signups.party_id':later('signup_id',(id,p)=>["INSERT INTO volunteer_signups(tenant_id,opportunity_id,shift_id,signup_id,party_id,status,queue_number,created_by_identity_id) VALUES($1,$2,$3,$4,$5,'confirmed',(SELECT coalesce(max(queue_number),0)+1 FROM volunteer_signups WHERE tenant_id=$1 AND shift_id=$3),$6)",[T,opportunity,shift,id,p,A]],/Volunteer or opportunity is unavailable/),
   'volunteer_self_access.party_id':later('request_id',(id,p,assigned=false)=>["INSERT INTO volunteer_self_access(tenant_id,opportunity_id,identity_id,party_id,version,membership_version,assigned,reason,actor_identity_id,request_id) VALUES($1,$2,$3,$4,(SELECT coalesce(max(version),0)+1 FROM volunteer_self_access WHERE tenant_id=$1 AND opportunity_id=$2 AND identity_id=$3),1,$7,'Access for a test',$5,$6)",[T,opportunity,helper,p,A,id,assigned]],/Person is unavailable/),
-  'membership_terms.party_id':{add:p=>raw("INSERT INTO membership_terms(tenant_id,enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id) VALUES($1,$2,1,'enroll',$3,1,$4,1,'2025-01-01','2025-12-31','Enrolled for a test',$5,$6)",[T,uid(),uid(),p,A,uid()])},
-  'service_cases.party_id':{add:p=>raw("INSERT INTO service_cases(tenant_id,case_id,version,action,queue_id,queue_version,party_id,party_version,subject,status,reason,actor_identity_id,request_id) VALUES($1,$2,1,'create',$3,1,$4,1,'Help','open','Opened for a test',$5,$6)",[T,uid(),uid(),p,A,uid()])},
-  'payment_intents.party_id':{add:p=>raw("INSERT INTO payment_intents(tenant_id,intent_id,version,party_id,party_version,amount_minor,currency,currency_scale,status,actor_identity_id,request_id) VALUES($1,$2,1,$3,1,100,'USD',2,'prepared',$4,$5)",[T,uid(),p,A,uid()])},
-  'marketing_recipients.party_id':{add:p=>raw("INSERT INTO marketing_recipients(tenant_id,campaign_id,campaign_version,position,party_id,party_name,party_version,contact_id,email,contact_version,consent_version) VALUES($1,$2,1,1,$3,'Someone',1,$4,'a@example.invalid',1,1)",[T,uid(),p,uid()])},
+  'membership_terms.party_id':added('enrollment_id',(id,p)=>["INSERT INTO membership_terms(tenant_id,enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id) VALUES($1,$2,1,'enroll',$3,1,$4,1,'2025-01-01','2025-12-31','Enrolled for a test',$5,$6)",[T,id,plan,p,A,uid()]],
+   /Membership requires its eligible party and plan revision/,true),
+  'service_cases.party_id':added('case_id',(id,p)=>["INSERT INTO service_cases(tenant_id,case_id,version,action,queue_id,queue_version,party_id,party_version,subject,status,reason,actor_identity_id,request_id) VALUES($1,$2,1,'create',$3,1,$4,1,'Help','open','Opened for a test',$5,$6)",[T,id,queue,p,A,uid()]],
+   /current eligible party/,true),
+  'payment_intents.party_id':added('intent_id',(id,p)=>["INSERT INTO payment_intents(tenant_id,intent_id,version,party_id,party_version,amount_minor,currency,currency_scale,status,actor_identity_id,request_id) VALUES($1,$2,1,$3,1,100,'USD',2,'prepared',$4,$5)",[T,id,p,A,uid()]],/Payment requires its current eligible party/,true),
+  'marketing_recipients.party_id':{key:'campaign_id',add:async p=>{const id=uid();await raw("INSERT INTO marketing_recipients(tenant_id,campaign_id,campaign_version,position,party_id,party_name,party_version,contact_id,email,contact_version,consent_version) VALUES($1,$2,1,1,$3,'Someone',1,$4,'a@example.invalid',1,1)",[T,id,p,uid()]);return id;}},
   // Only the contact names the person here: the event row carries someone else.
-  'marketing_contact_events.contact_id':{add:async p=>{const contact=uid();await q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[T,contact,p,`${contact}@example.invalid`]);await raw("INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id) VALUES($1,$2,$3,1,1,1,'grant','granted',false,'Consent for a test',$4,$5)",[T,contact,uid(),A,uid()]);}}
+  'marketing_contact_events.contact_id':{key:'contact_id',refusal:error=>error.detail?.pgCode==='23514'&&/Refresh the email contact and party/.test(error.message),
+   add:async p=>{const contact=uid();await q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[T,contact,p,`${contact}@example.invalid`]);await raw(...grant(contact,uid()));return contact;},
+   prepare:async p=>{const [contact]=await q("SELECT contact_id FROM contact_points WHERE party_id=$1 AND type='email'",[p]);return ()=>q(...grant(contact.contact_id,p));}}
  };
 }
 
@@ -208,7 +222,7 @@ test('every mapped column keeps its row through a merge, or blocks the merge whi
   const before=await row();assert.equal(before.length,1);
   await w.q('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$5)',[randomUUID(),JSON.stringify(reviewed),'Both records are one person',randomUUID(),'a'.repeat(64)]);
   assert.deepEqual(await row(),before,'the row is byte-identical');
-  if(item.refusal)await assert.rejects(again,item.refusal);else await again();
+  if(item.refusal)await assert.rejects(again,item.refusal);else await again?.();
   if(item.control)await item.control(await w.party(item.type));
  });
 });

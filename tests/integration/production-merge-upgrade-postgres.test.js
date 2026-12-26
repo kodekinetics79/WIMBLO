@@ -1,0 +1,50 @@
+// A version 84 workspace with rows in every module migration 85 touches, upgraded and then merged.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createMembershipService} from '../../server/production/membershipService.js';
+import {createServiceDesk} from '../../server/production/serviceDesk.js';
+import {createPaymentService} from '../../server/production/paymentService.js';
+import {createMarketingService} from '../../server/production/marketingService.js';
+import {createTestPaymentProvider} from '../../server/production/providers/paymentProvider.js';
+import {backup,mergeFixture,reason,restoresEqual} from './partyMergeFixture.js';
+
+const TABLES=['parties','membership_terms','service_cases','payment_intents','marketing_contact_events','crm_party_merges'];
+const today=new Date().toISOString().slice(0,10);
+const later=new Date(Date.now()+40*86400000).toISOString().slice(0,10);
+
+test('a version 84 workspace upgrades to 85 without rewriting a row and then merges',async t=>{
+ const f=await mergeFixture(t,{upTo:84}),w=await f.world();
+ const membership=createMembershipService(f.deps),desk=createServiceDesk(f.deps);
+ const payments=createPaymentService({...f.deps,provider:createTestPaymentProvider()}),consent=createMarketingService({...f.deps,controlRepository:w.controlRepository});
+ const call=fn=>w.run(fn),body=extra=>({requestId:randomUUID(),...extra});
+ const [a,b]=[await w.person('Upgrade old'),await w.person('Upgrade kept')];
+ const version=await w.partyVersion(a);
+ const {planId}=await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
+ const {enrollmentId}=await call(auth=>membership.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
+ const {queueId}=await call(auth=>desk.saveQueue({auth,body:body({expectedVersion:0,name:'General',description:'Cases',active:true})}));
+ const {caseId}=await call(auth=>desk.mutate({auth,action:'create',body:body({queueId,queueVersion:1,partyId:a,partyVersion:version,subject:'Question',reason})}));
+ await call(auth=>payments.mutate({auth,action:'prepare',body:body({partyId:a,partyVersion:version,amountMinor:5000,currency:'USD',currencyScale:2})}));
+ const contactId=randomUUID();
+ await w.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,true)",[w.tenantId,contactId,a,`${contactId}@example.invalid`]);
+ const contact=()=>call(auth=>consent.get({auth,contactId})).then(r=>r.contact);
+ const decide=async action=>{const current=await contact();return call(auth=>consent.decide({auth,contactId,body:body({expectedVersion:current.version,contactVersion:current.contactVersion,partyVersion:current.partyVersion,action,reason})}));};
+ await decide('grant');
+
+ const rows=async()=>Object.fromEntries(await Promise.all(TABLES.map(async table=>[table,(await w.q(`SELECT to_jsonb(x) r FROM ${table} x ORDER BY to_jsonb(x)::text`)).map(row=>row.r)])));
+ const before=await rows();
+ // Before the upgrade these modules hold the merge back.
+ assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85]);
+ assert.deepEqual((await f.migrate()).applied,[]);
+ assert.deepEqual(await rows(),before);
+ assert.equal((await f.owner.withAdminSession(s=>s.query('SELECT public.wimblo_crm_merge_inventory_ok() ok'))).rows[0].ok,true);
+
+ await w.merge(a,b);
+ const term=await call(auth=>membership.get({auth,enrollmentId})).then(r=>r.enrollment);
+ assert.equal(term.personPartyId,b);
+ await call(auth=>membership.mutate({auth,enrollmentId,action:'cancel',body:body({expectedVersion:term.version,reason})}));
+ await call(async auth=>desk.mutate({auth,caseId,action:'close',body:body({expectedVersion:(await desk.get({auth,caseId})).case.version,reason})}));
+ await decide('withdraw');
+ await restoresEqual(await backup(f,w.tenantId));
+});
