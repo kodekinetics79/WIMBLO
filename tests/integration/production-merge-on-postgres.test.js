@@ -118,7 +118,7 @@ async function workspace(f,web){
 
 async function fixture(t){
  const f=await mergeFixture(t),web=await app(f);
- t.after(()=>{web.server.closeAllConnections();web.server.close();});
+ f.closing.push(()=>{web.server.closeAllConnections();web.server.close();});
  return {f,web,w:await workspace(f,web)};
 }
 

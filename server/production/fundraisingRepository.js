@@ -260,10 +260,11 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       const before=new Set(current.allocations.map(item=>item.designationId));
       if(changed('allocations'))await requireUsableDesignations(session,tenant,after.allocations.map(item=>item.designationId).filter(id=>!before.has(id)));
       // A new amount must not undo a refund or move under a link that counts the old one. A typing mistake below
-      // what the latest refund left can still be put right.
+      // what the refunds left can still be put right. Each refund leaves less than the one before, so the smallest is the
+      // limit; the recorded times come from server clocks and can disagree.
       if(after.amountCents>current.amountCents){
         const {rows:[refund]}=await session.query(`/*fr-gift:refunded*/ SELECT after_facts->>'amountCents' AS amount_cents FROM fundraising_gift_adjustments
-          WHERE tenant_id=$1 AND gift_id=$2 AND kind='refund' ORDER BY created_at DESC,(after_facts->>'amountCents')::bigint LIMIT 1`,[tenant,giftId]);
+          WHERE tenant_id=$1 AND gift_id=$2 AND kind='refund' ORDER BY (after_facts->>'amountCents')::bigint LIMIT 1`,[tenant,giftId]);
         const left=refund?safe(refund.amount_cents,'Refunded gift amount'):null;
         if(left!==null&&after.amountCents>left)refuse(`Part of this gift was refunded, so its amount cannot be more than ${money(left,current.currency)}. Record a new gift instead.`);
       }

@@ -46,5 +46,5 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  await call(auth=>membership.mutate({auth,enrollmentId,action:'cancel',body:body({expectedVersion:term.version,reason})}));
  await call(async auth=>desk.mutate({auth,caseId,action:'close',body:body({expectedVersion:(await desk.get({auth,caseId})).case.version,reason})}));
  await decide('withdraw');
- await restoresEqual(await backup(f,w.tenantId));
+ await t.test('the upgraded workspace restores from its backup',async()=>{await restoresEqual(await backup(f,w.tenantId));});
 });

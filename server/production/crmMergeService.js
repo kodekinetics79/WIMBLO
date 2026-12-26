@@ -60,16 +60,23 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
  }
  const sign=payload=>{const encoded=Buffer.from(JSON.stringify(payload)).toString('base64url');return `${encoded}.${createHmac('sha256',secret).update(encoded).digest('base64url')}`;};
  function verify(token,context){
+  let foreign=false;
   try{
    if(!secret||typeof token!=='string'||token.length>6000)throw Error();
    const [encoded,signature,...rest]=token.split('.');if(rest.length||!encoded||!signature)throw Error();
    const expected=createHmac('sha256',secret).update(encoded).digest(),actual=Buffer.from(signature,'base64url');
    if(actual.length!==expected.length||actual.toString('base64url')!==signature||!timingSafeEqual(expected,actual))throw Error();
    const p=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+   foreign=p.tenantId!==context.tenantId;
    if(p.kind!=='crm-party-merge'||p.policy!==POLICY||p.tenantId!==context.tenantId||p.actorIdentityId!==context.actor||typeof p.expiresAt!=='string'||!Number.isFinite(Date.parse(p.expiresAt))||Date.parse(p.expiresAt)<=now().getTime()||!UUID.test(p.sourcePartyId)||!UUID.test(p.targetPartyId)||p.sourcePartyId===p.targetPartyId||!/^[a-f0-9]{64}$/.test(p.reviewSha256))throw Error();
    for(const key of ['sourceVersion','targetVersion','membershipVersion','moduleVersion'])version(p[key]);
    return p;
-  }catch{notSaved('The merge review is stale or invalid. Review the pair again.');}
+  }catch{
+   const message='The merge review is stale or invalid. Review the pair again.';
+   // The saved merge was looked up in this workspace only, so nothing is known about another workspace's review.
+   if(foreign)fail(C.CONFLICT,message);
+   notSaved(message);
+  }
  }
  async function preview(input){
   const source=uuid(input.sourcePartyId),target=uuid(input.targetPartyId),sourceVersion=version(input.sourceVersion),targetVersion=version(input.targetVersion);

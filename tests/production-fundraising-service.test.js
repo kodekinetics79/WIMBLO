@@ -709,7 +709,7 @@ test('a refunded gift can be corrected up to what the latest refund left, never 
   const refunded=(extra={})=>({'fr-gift:refunded':[{amount_cents:'12000'}],...extra});
   const raised=correct(refunded(),amountPatch(12001));
   await assert.rejects(raised.run(),refusal(/^Part of this gift was refunded, so its amount cannot be more than USD 120\.00\. Record a new gift instead\.$/));notWritten(raised.f);
-  assert.match(raised.f.calls.find(call=>call.sql.includes('/*fr-gift:refunded*/')).sql,/kind='refund' ORDER BY created_at DESC/);
+  assert.match(raised.f.calls.find(call=>call.sql.includes('/*fr-gift:refunded*/')).sql,/kind='refund' ORDER BY \(after_facts->>'amountCents'\)::bigint LIMIT 1/);
   for(const cents of [12000,11000,9000])assert.equal((await correct(refunded(amended(cents)),amountPatch(cents)).run()).gift.amountCents,cents,String(cents));
   await correct(refunded(),{giftDate:'2026-06-02',reason:'keyed the wrong day'}).run();
 });
