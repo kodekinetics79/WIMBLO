@@ -1,0 +1,188 @@
+import {z} from 'zod';
+import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+import {REPORT_DATASETS,csvFromRows,requireDataset} from './crmReportingService.js';
+
+// Four fixed reports across two modules (design sections 1.4 to 1.7). Each names its sources as dataset keys, so the
+// roles, module gates and recent sign-in are the dataset registry's and are written nowhere else. If any source is
+// closed to the reader the whole report is refused: a partial report looks complete.
+// Each side is added up per person before the two are joined, so two visits and three gifts are never six gifts.
+// Days are UTC. A merged person is counted under the record they were merged into.
+
+const REFUSAL="You can't open one of the records this report uses.";
+const SCREEN_CAP={export:1000,view:100},FILE_CAP=10000,EVENT_CHOICES=500;
+
+const day=z.iso.date().refine(value=>!value.startsWith('0000'));
+const dates={from:day,to:day};
+const ordered=schema=>schema.refine(value=>value.from<=value.to);
+
+// The survivor of each merged record, following a chain to its end.
+const MERGED=`WITH RECURSIVE chain(source_id,person_id,path) AS (
+  SELECT source_party_id,target_party_id,ARRAY[source_party_id,target_party_id] FROM crm_party_merges WHERE tenant_id=$1
+  UNION ALL SELECT c.source_id,m.target_party_id,c.path||m.target_party_id FROM chain c
+   JOIN crm_party_merges m ON m.tenant_id=$1 AND m.source_party_id=c.person_id WHERE NOT m.target_party_id=ANY(c.path)
+ ), merged AS (SELECT DISTINCT ON (source_id) source_id,person_id FROM chain ORDER BY source_id,cardinality(path) DESC)`;
+const SURVIVOR=table=>`LEFT JOIN merged m ON m.source_id=${table}.party_id`;
+const PERSON=table=>`COALESCE(m.person_id,${table}.party_id) AS person_id`;
+const utcDay=column=>`(${column} AT TIME ZONE 'UTC')::date`;
+
+// Gifts that count, by the rule of fundraisingSummary.js: posted only and never a fee payment, so a void or a refund
+// removes the gift on the next run. Amounts are stored as hundredths.
+const giftSide=window=>`SELECT ${PERSON('g')},g.currency,count(*) AS gift_count,sum(g.amount_cents) AS minor
+  FROM fundraising_gifts g ${SURVIVOR('g')}
+  WHERE g.tenant_id=$1 AND g.status='posted' AND g.gift_type<>'fee_payment' AND ${window}
+  GROUP BY 1,2`;
+const GIFTS_IN_PERIOD='g.gift_date BETWEEN $2::date AND $3::date';
+const withGifts=(facts,columns,window)=>`${MERGED}, facts AS (${facts}), given AS (${giftSide(window)})
+ SELECT p.display_name AS person_name,facts.person_id,${columns},given.gift_count,
+   given.currency||' '||(given.minor*0.01)::text AS gift_total_text,given.minor AS gift_total_minor,given.currency,2 AS currency_scale
+ FROM facts JOIN given ON given.person_id=facts.person_id
+ JOIN parties p ON p.tenant_id=$1 AND p.party_id=facts.person_id
+ ORDER BY p.display_name,facts.person_id,given.currency`;
+
+const GIFT_COLUMNS=['giftCount','giftTotalText','giftTotalMinor','currency','currencyScale'];
+const exactText=(currency,minor,scale)=>`${currency}||' '||(CASE ${scale} WHEN 0 THEN ${minor}::numeric WHEN 2 THEN ${minor}*0.01 WHEN 3 THEN ${minor}*0.001 END)::text`;
+const report=(sources,columns,sql,extra={})=>Object.freeze({sources:Object.freeze(sources),columns:Object.freeze(['personName','personId',...columns]),sql,
+ schema:ordered(z.object({...dates,...extra}).strict()),params:Object.keys(extra)});
+
+export const CROSS_REPORTS=Object.freeze({
+ // A member in the period is someone whose membership overlaps it.
+ members_giving:report(['memberships','gifts'],['plans','memberSince','membershipEnds',...GIFT_COLUMNS],
+  datasets=>withGifts(`SELECT ${PERSON('memberships')},string_agg(DISTINCT memberships.plan_name,'; ' ORDER BY memberships.plan_name) AS plans,
+     to_char(min(memberships.starts_on),'YYYY-MM-DD') AS member_since,to_char(max(memberships.ends_on),'YYYY-MM-DD') AS membership_ends
+    FROM ${datasets.memberships.source} ${SURVIVOR('memberships')}
+    WHERE memberships.starts_on<=$3::date AND COALESCE(memberships.cancelled_on,memberships.ends_on)>=$2::date GROUP BY 1`,
+   'facts.plans,facts.member_since,facts.membership_ends',GIFTS_IN_PERIOD)),
+ // Gifts from the day of the event to N days after it, and inside the chosen dates.
+ event_then_giving:report(['event_registrations','gifts'],['eventName','eventStartsAt','checkedInAt',...GIFT_COLUMNS],
+  datasets=>{
+   const eventDay=`(SELECT ${utcDay('starts_at')} FROM event_sessions WHERE tenant_id=$1 AND event_id=$4::uuid)`;
+   return withGifts(`SELECT ${PERSON('event_registrations')},min(event_registrations.event_name) AS event_name,
+      min(event_registrations.event_starts_at) AS event_starts_at,min(event_registrations.checked_in_at) AS checked_in_at
+     FROM ${datasets.event_registrations.source} ${SURVIVOR('event_registrations')}
+     WHERE event_registrations.event_id=$4::uuid AND event_registrations.status='checked_in' GROUP BY 1`,
+    'facts.event_name,facts.event_starts_at,facts.checked_in_at',`${GIFTS_IN_PERIOD} AND g.gift_date BETWEEN ${eventDay} AND ${eventDay}+$5::int`);
+  },{eventId:z.uuid(),withinDays:z.number().int().min(1).max(366)}),
+ volunteers_giving:report(['volunteer_hours','gifts'],['approvedMinutes','approvedShifts',...GIFT_COLUMNS],
+  datasets=>withGifts(`SELECT ${PERSON('volunteer_hours')},sum(volunteer_hours.minutes) AS approved_minutes,count(*) AS approved_shifts
+    FROM ${datasets.volunteer_hours.source} ${SURVIVOR('volunteer_hours')}
+    WHERE volunteer_hours.status='approved' AND ${utcDay('volunteer_hours.starts_at')} BETWEEN $2::date AND $3::date GROUP BY 1`,
+   'facts.approved_minutes,facts.approved_shifts',GIFTS_IN_PERIOD)),
+ // One row per dues record. Settled: a settlement whose latest source event links it to this term and which is posted.
+ // Assessed, net settled and refund stand side by side; no balance is worked out, because no rule for fees exists.
+ dues_settled:report(['membership_dues','settlements'],['enrollmentId','termVersion','assessedAt','assessedText','assessedMinor','netSettledText','netSettledMinor',
+   'refundText','refundMinor','currency','currencyScale','settlementSource','recordType','settlementStatus'],
+  datasets=>`${MERGED}, settled AS (
+    SELECT e.enrollment_id,e.term_version,s.currency,s.currency_scale,sum(s.net_minor) AS net,sum(s.refund_minor) AS refund
+    FROM (SELECT DISTINCT ON (settlement_id) settlement_id,kind,linked,enrollment_id,term_version
+      FROM payment_source_events WHERE tenant_id=$1 ORDER BY settlement_id,version DESC) e
+    JOIN (SELECT DISTINCT ON (settlement_id) settlement_id,status,currency,currency_scale,net_minor,refund_minor
+      FROM payment_settlements WHERE tenant_id=$1 ORDER BY settlement_id,version DESC) s USING (settlement_id)
+    WHERE e.kind='dues' AND e.linked AND s.status='posted' GROUP BY 1,2,3,4
+   )
+   SELECT p.display_name AS person_name,p.party_id AS person_id,a.enrollment_id,r.term_version,membership_dues.assessed_at,
+     membership_dues.amount_text AS assessed_text,membership_dues.amount_minor AS assessed_minor,
+     ${exactText('a.currency','a.net','a.currency_scale')} AS net_settled_text,a.net AS net_settled_minor,
+     ${exactText('a.currency','a.refund','a.currency_scale')} AS refund_text,a.refund AS refund_minor,a.currency,a.currency_scale,
+     'Settlements entered by staff' AS settlement_source,'Test only' AS record_type,'Posted, test only, no money moved' AS settlement_status
+   FROM ${datasets.membership_dues.source}
+   JOIN membership_dues r ON r.tenant_id=$1 AND r.request_id=membership_dues.request_id
+   JOIN settled a ON a.enrollment_id=r.enrollment_id AND a.term_version=r.term_version
+     AND a.currency=membership_dues.currency AND a.currency_scale=membership_dues.currency_scale
+   JOIN membership_terms t ON t.tenant_id=$1 AND t.enrollment_id=r.enrollment_id AND t.version=r.term_version
+   ${SURVIVOR('t')}
+   JOIN parties p ON p.tenant_id=$1 AND p.party_id=COALESCE(m.person_id,t.party_id)
+   WHERE membership_dues.status='assessed' AND ${utcDay('membership_dues.assessed_at')} BETWEEN $2::date AND $3::date
+   ORDER BY p.display_name,p.party_id,a.enrollment_id,r.term_version,a.currency`)
+});
+
+const reportFor=key=>Object.hasOwn(CROSS_REPORTS,key)?CROSS_REPORTS[key]:persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Report was not found.');
+export function parseCrossReport(key,body){
+ const parsed=reportFor(key).schema.safeParse(body);
+ if(!parsed.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Request body is invalid.');
+ return parsed.data;
+}
+export const crossReportNeedsRecentSignIn=key=>reportFor(key).sources.some(source=>REPORT_DATASETS[source].recentAuth);
+
+const INTEGERS=new Set(['giftCount','giftTotalMinor','currencyScale','approvedMinutes','approvedShifts','termVersion','assessedMinor','netSettledMinor','refundMinor']);
+const snake=name=>name.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase());
+const integer=value=>{
+ const number=Number(value);
+ if(!Number.isSafeInteger(number))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'A report amount is too large to show exactly.');
+ return number;
+};
+const mapRow=columns=>row=>Object.fromEntries(columns.map(name=>{const value=row[snake(name)]??null;return [name,INTEGERS.has(name)&&value!==null?integer(value):value];}));
+const tooLarge=()=>persistenceFail(PERSISTENCE_CODES.INVALID,'The report is too large to export.',{tooLarge:true});
+
+export function createCrmCrossReports({tenantPool,moduleService,auditService,clock=()=>new Date(),datasets=REPORT_DATASETS}={}){
+ if(typeof tenantPool?.withTransaction!=='function'||typeof moduleService?.authorize!=='function'||typeof auditService?.run!=='function')
+  persistenceFail(PERSISTENCE_CODES.INVALID,'Cross-module report dependencies are required.');
+ // The same datasets without the sign-in rule, so that "closed to you" and "sign in again" get different answers.
+ const open=Object.fromEntries(Object.entries(datasets).map(([key,spec])=>[key,{...spec,recentAuth:false}]));
+ const asker=(tenantId,session,states={})=>{
+  const answers=new Map();
+  return async(code,action)=>{
+   const key=`${code}:${action}`;
+   if(!answers.has(key)){const answer=await moduleService.authorize({tenantId,code,action},session);answers.set(key,answer?.allowed===true);states[code]=answer?.state;}
+   return answers.get(key);
+  };
+ };
+ const passes=async(input,sources,action,rules,allows)=>{
+  try{for(const source of sources)await requireDataset(input,source,action,{datasets:rules,clock,allows});return true;}
+  catch(error){if(error.code!==PERSISTENCE_CODES.ISOLATION)throw error;return false;}
+ };
+ const moduleCodes=sources=>[...new Set(['core',...sources.map(source=>datasets[source].module).filter(Boolean)])].sort();
+
+ // Inside one transaction: hold the module rows, in module-key order, then check every source and read.
+ async function read(session,input,key,values,action,limit){
+  const definition=reportFor(key),codes=moduleCodes(definition.sources),states={};
+  await session.query('/*cross:modules*/ SELECT module_key FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key=ANY($2::text[]) ORDER BY module_key FOR SHARE',[input.tenantId,codes]);
+  const allows=asker(input.tenantId,session,states);
+  if(!await passes(input,definition.sources,action,open,allows))persistenceFail(PERSISTENCE_CODES.ISOLATION,REFUSAL);
+  for(const source of definition.sources)await requireDataset(input,source,action,{datasets,clock,allows});
+  // The planner cannot estimate how many people a dataset source yields. Expecting one, it loops and adds up every gift
+  // again for each person, which outlasts the statement timeout. This lasts to the end of this transaction only.
+  await session.query('/*cross:plan*/ SET LOCAL enable_nestloop=off');
+  const args=[input.tenantId,values.from,values.to,...definition.params.map(name=>values[name])];
+  const {rows}=await session.query(`/*cross:report*/ ${definition.sql(datasets)} LIMIT $${args.length+1}`,[...args,limit]);
+  return {rows:rows.map(mapRow(definition.columns)),sourceStates:Object.fromEntries(codes.map(code=>[code,states[code]])),columns:definition.columns};
+ }
+
+ async function list(input){
+  const states={},allows=asker(input.tenantId,null,states),reports=[];
+  for(const [key,{sources}] of Object.entries(CROSS_REPORTS)){
+   if(!await passes(input,sources,'read',open,allows))continue;
+   reports.push({key,sourceStates:Object.fromEntries(moduleCodes(sources).map(code=>[code,states[code]])),
+    signInNeeded:!await passes(input,sources,'read',datasets,allows),canExport:await passes(input,sources,'export',open,allows)});
+  }
+  let events=[];
+  if(reports.some(item=>item.key==='event_then_giving')){
+   const {rows}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(
+    `/*cross:events*/ SELECT event_id,name,starts_at FROM event_sessions WHERE tenant_id=$1 ORDER BY starts_at DESC,event_id LIMIT ${EVENT_CHOICES}`,[input.tenantId]));
+   events=rows.map(row=>({eventId:row.event_id,name:row.name,startsAt:row.starts_at}));
+  }
+  return {reports,events};
+ }
+
+ async function run(input){
+  const values=parseCrossReport(input.key,input.body);
+  const cap=reportFor(input.key).sources.every(source=>datasets[source].exportRoles.includes(input.actorRole))?SCREEN_CAP.export:SCREEN_CAP.view;
+  const {rows,sourceStates}=await tenantPool.withTransaction(input.tenantId,session=>read(session,input,input.key,values,'read',cap+1));
+  return {report:input.key,rows:rows.slice(0,cap),truncated:rows.length>cap,sourceStates};
+ }
+
+ async function exportCsv(input){
+  const {key,tenantId,actorIdentityId,auditSession}=input,values=parseCrossReport(key,input.body);
+  const {result}=await auditService.run({tenantId,actorIdentityId,auditSession,action:'export.report.generated',targetType:'cross_report',targetId:key,
+   details:file=>({report:key,from:values.from,to:values.to,rowCount:file.rowCount}),
+   write:async session=>{
+    const {rows,columns}=await read(session,input,key,values,'export',FILE_CAP+1);
+    if(rows.length>FILE_CAP)tooLarge();
+    let file;
+    // The row count is checked above, so what is left for the helper to refuse is the size in bytes.
+    try{file=csvFromRows(rows,columns,{maxRows:FILE_CAP});}catch(error){if(error.code!==PERSISTENCE_CODES.INVALID)throw error;tooLarge();}
+    return {...file,filename:`wimblo-${key}.csv`};
+   }});
+  return result;
+ }
+ return Object.freeze({list,run,exportCsv});
+}

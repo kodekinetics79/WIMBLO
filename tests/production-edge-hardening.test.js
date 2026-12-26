@@ -54,7 +54,7 @@ test('MFA verification is limited per challenge regardless of source address',as
 });
 
 test('bulk CRM prefixes are throttled before body parsing so an oversized body is refused by the limiter first',async t=>{
- for(const [path,type] of [['/api/crm/exports','application/json'],['/api/crm/reports/execute','application/json'],['/api/crm/imports/preview','text/csv']]){
+ for(const [path,type] of [['/api/crm/exports','application/json'],['/api/crm/reports/execute','application/json'],['/api/crm/cross-reports/members_giving/run','application/json'],['/api/crm/cross-reports/members_giving/export','application/json'],['/api/crm/imports/preview','text/csv']]){
   const f=await start(t),big='x'.repeat(2_000_000);let last;
   for(let index=0;index<60;index++)last=await f.request(path,{method:'POST',headers:{'Content-Type':type},body:'{}'});
   assert.equal(last.status,401,`${path} stays authentication-gated within the window`);

@@ -1,0 +1,155 @@
+import React,{useEffect,useRef,useState} from 'react';
+
+// Four fixed questions across two modules. The server says which are open, checks every run and export again, and
+// works out every total; this screen only asks and shows. It is mounted anew when the role, membership or a module
+// state changes, so rows never outlive the access that read them.
+
+const stamp=value=>value?`${String(value).slice(0,16).replace('T',' ')} UTC`:'';
+const PERSON=['personName','Name'];
+const GIFTS=[['giftCount','Gifts',true],['giftTotalText','Gift total',true]];
+const GIFT_NOTE='Gift totals count posted gifts, including gifts in kind, and leave out fee payments, voided gifts and refunds. Each currency has its own row.';
+const QUESTIONS={
+  members_giving:{sentence:'Which members also gave in this period?',heading:'Members who gave',empty:'No members gave in this period.',note:GIFT_NOTE,
+    columns:[PERSON,['plans','Membership plans'],['memberSince','Member since'],['membershipEnds','Membership ends'],...GIFTS]},
+  event_then_giving:{sentence:'Who came to this event and gave within the days you choose?',heading:'Gave after attending',empty:'No one who attended gave in this window.',
+    note:`Counts people checked in to the event, and their gifts from the day of the event to the number of days after it that also fall between your two dates. ${GIFT_NOTE}`,
+    columns:[PERSON,['eventName','Event'],['eventStartsAt','Event starts',false,stamp],['checkedInAt','Checked in',false,stamp],...GIFTS]},
+  volunteers_giving:{sentence:'Who had approved volunteer hours in this period and also gave?',heading:'Volunteers who gave',empty:'No volunteers gave in this period.',note:GIFT_NOTE,
+    columns:[PERSON,['approvedMinutes','Approved minutes',true],['approvedShifts','Approved shifts',true],...GIFTS]},
+  dues_settled:{sentence:'Which assessed dues have a posted, linked settlement?',heading:'Assessed dues with a settlement',empty:'No settled dues in this period.',
+    note:'Dues assessed between your two dates. Settlements entered by staff. Test only: no money moved. Amounts stand side by side and no balance is worked out.',
+    columns:[PERSON,['assessedAt','Assessed on',false,stamp],['assessedText','Assessed',true],['netSettledText','Net settled',true],['refundText','Refund',true],
+      ['settlementSource','Source'],['recordType','Record type'],['settlementStatus','Settlement']]}
+};
+const SIGN_IN_RUN='Sign in again to run this report. It uses records that need a recent sign-in.';
+const CLOSED="You can't open one of the records this report uses.";
+
+export default function CrossReports({client,modules=[]}){
+  const [list,setList]=useState({status:'loading',reports:[],events:[]});
+  const [picked,setPicked]=useState(''),[values,setValues]=useState(()=>{const today=new Date().toISOString().slice(0,10);return {from:`${today.slice(0,4)}-01-01`,to:today,eventId:'',days:'30'};});
+  const [problem,setProblem]=useState(null),[result,setResult]=useState(null),[busy,setBusy]=useState('');
+  const run=useRef(0),summary=useRef(null);
+
+  async function load(){
+    const reply=await client.request('/crm/cross-reports');
+    const next={status:'ready',reports:(reply?.reports??[]).filter(report=>Object.hasOwn(QUESTIONS,report.key)),events:reply?.events??[]};
+    setList(next);
+    return next;
+  }
+  const open=()=>{setList({status:'loading',reports:[],events:[]});load().catch(()=>setList({status:'error',reports:[],events:[]}));};
+  useEffect(()=>{open();return()=>{run.current++;};},[client]);
+  useEffect(()=>{if(problem)summary.current?.focus();},[problem]);
+
+  const report=list.reports.find(item=>item.key===picked)??list.reports[0],key=report?.key,question=key?QUESTIONS[key]:null,withEvent=key==='event_then_giving';
+
+  // Anything that changes the question clears the answer to the old one.
+  function reset(){run.current++;setResult(null);setProblem(null);setBusy('');}
+  const change=name=>event=>{reset();setValues({...values,[name]:event.target.value});};
+
+  function body(){
+    const fields={},{from,to,eventId,days}=values,withinDays=Number(days);
+    if(!from)fields.from='Enter a from date.';
+    if(!to)fields.to='Enter a to date.';
+    else if(from&&from>to)fields.from='From date must be on or before the to date.';
+    if(withEvent&&!eventId)fields.eventId='Choose an event.';
+    if(withEvent&&!(Number.isInteger(withinDays)&&withinDays>=1&&withinDays<=366))fields.days='Enter a number of days from 1 to 366.';
+    if(Object.keys(fields).length){setProblem({messages:Object.values(fields),fields});return null;}
+    setProblem(null);
+    return withEvent?{from,to,eventId,withinDays}:{from,to};
+  }
+
+  // A refusal carries no reason, so the list is read again to tell a closed report from an old sign-in.
+  async function refused(error,action,ticket){
+    if(error?.status!==403||error.code==='SIGN_IN_AGAIN'){setProblem({messages:[error.message],fields:{}});return;}
+    let next;
+    try{next=await load();}catch{next=null;}
+    if(ticket!==run.current)return;
+    const still=next?.reports.find(item=>item.key===key);
+    if(!still){setPicked('');setProblem({messages:[CLOSED],fields:{}});}
+    else if(action==='export'&&still.canExport)setProblem({messages:['Sign in again to export this report.'],fields:{}});
+    else if(!still.signInNeeded)setProblem({messages:[CLOSED],fields:{}});
+  }
+
+  async function show(event){
+    event?.preventDefault?.();
+    const request=body();
+    if(!request)return;
+    const ticket=++run.current;
+    setResult(null);setBusy('run');
+    try{
+      const reply=await client.request(`/crm/cross-reports/${key}/run`,{method:'POST',body:request});
+      if(ticket===run.current)setResult({key,rows:reply.rows??[],truncated:Boolean(reply.truncated),sourceStates:reply.sourceStates??{}});
+    }catch(error){if(ticket===run.current)await refused(error,'run',ticket);}
+    if(ticket===run.current)setBusy('');
+  }
+
+  async function exportCsv(){
+    const request=body();
+    if(!request)return;
+    const ticket=run.current;
+    setBusy('export');
+    try{
+      const csv=await client.request(`/crm/cross-reports/${key}/export`,{method:'POST',body:request,response:'text'});
+      if(ticket!==run.current)return;
+      const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),anchor=document.createElement('a');
+      anchor.href=url;anchor.download=`wimblo-${key}.csv`;anchor.click();URL.revokeObjectURL(url);
+    }catch(error){if(ticket===run.current)await refused(error,'export',ticket);}
+    if(ticket===run.current)setBusy('');
+  }
+
+  const states=(result?.key===key&&result?.sourceStates)||report?.sourceStates||{};
+  const paused=Object.entries(states).filter(([,state])=>state&&state!=='enabled').map(([code])=>modules.find(item=>item.code===code)?.name??code);
+  const shown=result?.key===key?result:null;
+  const invalid=name=>problem?.fields?.[name]?{'aria-invalid':'true','aria-describedby':'cross-problem'}:{};
+
+  return <section className="report-builder" aria-labelledby="cross-title">
+    <h2 id="cross-title">Across modules</h2>
+    {list.status==='loading'?<p role="status">Loading cross-module reports…</p>:list.status==='error'?<>
+      <p className="prod-inline-error" role="alert">Cross-module reports could not be loaded.</p>
+      <div className="prod-actions"><button type="button" onClick={open}>Try again</button></div>
+    </>:null}
+    {problem?<div id="cross-problem" className="prod-inline-error" role="alert" tabIndex={-1} ref={summary}>{problem.messages.map(message=><p key={message} className="report-hint">{message}</p>)}</div>:null}
+    {list.status==='ready'&&!report?<p>No cross-module reports are open to you.</p>:null}
+    {report?<form className="report-builder" aria-labelledby="cross-title" noValidate onSubmit={show}>
+      <fieldset><legend>Question</legend>
+        {list.reports.map(item=><label key={item.key} className="report-check">
+          <input type="radio" name="cross-question" value={item.key} checked={item.key===key} onChange={()=>{reset();setPicked(item.key);}}/> {QUESTIONS[item.key].sentence}</label>)}
+      </fieldset>
+      <div className="report-filter-row">
+        <div className="report-field"><label htmlFor="cross-from">From date (UTC)</label>
+          <input id="cross-from" name="cross-from" type="date" value={values.from} onChange={change('from')} {...invalid('from')}/></div>
+        <div className="report-field"><label htmlFor="cross-to">To date (UTC)</label>
+          <input id="cross-to" name="cross-to" type="date" value={values.to} onChange={change('to')} {...invalid('to')}/></div>
+        {withEvent?<div className="report-field"><label htmlFor="cross-event">Event</label>
+          <select id="cross-event" name="cross-event" value={values.eventId} onChange={change('eventId')} {...invalid('eventId')}>
+            <option value="">Choose an event</option>
+            {list.events.map(item=><option key={item.eventId} value={item.eventId}>{`${item.name} (${String(item.startsAt).slice(0,10)})`}</option>)}
+          </select></div>:null}
+        {withEvent?<div className="report-field"><label htmlFor="cross-days">Days after the event (1 to 366)</label>
+          <input id="cross-days" name="cross-days" type="number" min="1" max="366" value={values.days} onChange={change('days')} {...invalid('days')}/></div>:null}
+      </div>
+      {withEvent&&!list.events.length?<p role="status">No events are recorded yet.</p>:null}
+      <p className="report-hint">{question.note}</p>
+      {paused.map(name=><p key={name} role="status">{name} is paused. These figures include only what was recorded before the pause.</p>)}
+      {report.signInNeeded?<p role="status">{SIGN_IN_RUN}</p>:null}
+      <div className="prod-actions">
+        <button type="submit" disabled={report.signInNeeded||busy!==''}>{busy==='run'?'Running…':'Run report'}</button>
+        {report.canExport?<button type="button" className="prod-secondary" disabled={report.signInNeeded||busy!==''} onClick={exportCsv}>{busy==='export'?'Exporting…':'Export CSV'}</button>:null}
+      </div>
+      {shown&&!shown.rows.length?<p role="status">{question.empty}</p>:null}
+      {shown?.rows.length?<>
+        <p role="status">{shown.truncated?`Only the first ${shown.rows.length} rows are shown. ${report.canExport?'Export the file for the rest, or shorten the dates.':'Shorten the dates to see the rest.'}`
+          :`${shown.rows.length} ${shown.rows.length===1?'row':'rows'}.`}</p>
+        <div className="report-table-wrap" role="region" aria-label={question.heading} tabIndex={0}>
+          <table className="report-table"><caption>{question.heading}</caption>
+            <thead><tr>{question.columns.map(([name,label,number])=><th key={name} scope="col" className={number?'report-num':undefined}>{label}</th>)}</tr></thead>
+            <tbody>{shown.rows.map((row,index)=><tr key={index}>{question.columns.map(([name,,number,format],at)=>{
+              const value=format?format(row[name]):row[name]??'';
+              return at===0?<th key={name} scope="row">{value}</th>:<td key={name} className={number?'report-num':undefined}>{value}</td>;
+            })}</tr>)}</tbody>
+          </table>
+        </div>
+      </>:null}
+    </form>:null}
+  </section>;
+}

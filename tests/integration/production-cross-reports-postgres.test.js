@@ -1,0 +1,314 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {request} from 'playwright-core';
+import {totp} from '../../server/mfa.js';
+import {createPostgresPool} from '../../server/persistence/index.js';
+import {createModuleService} from '../../server/production/moduleService.js';
+import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+
+// The four cross-module reports over HTTPS and PostgreSQL. Records are seeded as the database owner with triggers and
+// foreign keys off (table checks still apply); what is proved here is what the reports add up and who may read it.
+const root=fileURLToPath(new URL('../../',import.meta.url));
+async function login(t,origin,{email,password,secret}){
+ assert.equal(new URL(origin).hostname,'127.0.0.1');
+ const client=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,extraHTTPHeaders:{Origin:origin},maxRedirects:0});
+ t.after(()=>client.dispose());
+ const {challengeToken}=await (await client.post('/api/auth/login',{data:{email,password}})).json();
+ const verified=await client.post('/api/auth/mfa/verify',{data:{challengeToken,code:totp(secret)}});
+ assert.equal(verified.status(),200);
+ const {csrfToken}=await verified.json();
+ return async(url,data,expected=200,method=data?'POST':'GET')=>{
+  const response=await client.fetch(url,{method,data,headers:{'X-CSRF-Token':csrfToken},timeout:60_000}),text=await response.text();
+  assert.equal(response.status(),expected,url+' '+text.slice(0,400));
+  return response.headers()['content-type']?.startsWith('text/csv')?text:JSON.parse(text);
+ };
+}
+const KEYS=['members_giving','event_then_giving','volunteers_giving','dues_settled'];
+const day=ago=>new Date(Date.now()-ago*86_400_000).toISOString().slice(0,10);
+const FORMULA='=HYPERLINK(1)';
+const REFUSED={error:'Request was refused.',code:'REQUEST_REFUSED'};
+
+test('Cross-module reports add each record once and follow each source',{timeout:900_000},async t=>{
+ const {origin,accounts,tenantPool,database,rewindAuthenticator}=await createProductionHarness(root,cleanup=>t.after(cleanup),
+  {includeEvents:true,includeFundraising:true,includeMembership:true,includeVolunteer:true,includePayments:true,includeStaff:true});
+ const {desktop:a,mobile:b}=accounts,{tenantId}=a,actor=a.owner.identityId;
+ const [owner,staff,viewer,other]=await Promise.all([a.owner,a.staff,a.viewer,b.owner].map(user=>login(t,origin,user)));
+ const adminUrl=localDatabaseUrl();adminUrl.pathname='/'+database;
+ const admin=createPostgresPool({connectionString:adminUrl.toString(),max:1,statementTimeoutMs:600_000});
+ t.after(()=>admin.end());
+ const seed=work=>admin.withAdminSession(async db=>{
+  await db.query("SET session_replication_role='replica'");
+  try{return await work(db);}finally{await db.query("SET session_replication_role='origin'");}
+ });
+ // Fixture changes and reads made as the database owner, outside any tenant session.
+ const privileged=(sql,...params)=>seed(db=>db.query(sql,params));
+ const put=(db,table,row)=>db.query(`INSERT INTO ${table}(${Object.keys(row)}) VALUES(${Object.keys(row).map((_,index)=>'$'+(index+1))})`,Object.values(row));
+
+ const eventId=randomUUID(),otherEvent=randomUUID(),opportunityId=randomUUID(),planId=randomUUID(),secondPlan=randomUUID();
+ const eventAgo=60,people={},gifts={},dues={};
+ await seed(async db=>{
+  const own={tenant_id:tenantId};
+  for(const [name,label] of Object.entries({ada:'Ada Lovelace',bea:'Bea Ng',cai:FORMULA,dee:'Dee Duplicate',eve:'Eve NoGifts'})){
+   people[name]=randomUUID();
+   await put(db,'parties',{...own,party_id:people[name],party_type:'person',display_name:label,status:name==='dee'?'merged':'active'});
+  }
+  await put(db,'crm_party_merges',{...own,merge_id:randomUUID(),source_party_id:people.dee,target_party_id:people.ada,actor_identity_id:actor,
+   source_snapshot:'{}',target_snapshot:'{}',source_expected_version:1,target_expected_version:1,source_subject_expected_version:1,target_subject_expected_version:1,
+   source_version:2,target_version:2,source_subject_version:2,target_subject_version:2,membership_version:1,policy_version:'unreferenced-v1',
+   reason:'Seeded duplicate record',idempotency_key:randomUUID(),request_sha256:'a'.repeat(64),review_sha256:'b'.repeat(64)});
+  const gift=async(name,ago,cents,extra={})=>{
+   const gift_id=randomUUID();
+   await put(db,'fundraising_gifts',{...own,gift_id,party_id:people[name],gift_date:day(ago),amount_cents:cents,currency:'USD',gift_type:'cash',payment_method:'check',recorded_by_identity_id:actor,...extra});
+   return gift_id;
+  };
+  // Bea: three gifts in one currency and one in another, against two tickets, two shifts and two memberships.
+  await gift('bea',eventAgo,100);await gift('bea',eventAgo-5,200);await gift('bea',eventAgo-30,300);
+  await gift('bea',eventAgo-6,500,{currency:'EUR'});
+  // Ada and the record merged into her. One gift falls the day after the window, one the day before the event.
+  gifts.voided=await gift('ada',eventAgo-1,1000);gifts.refunded=await gift('ada',eventAgo-2,2550);await gift('ada',eventAgo-31,99);await gift('ada',eventAgo+1,11);
+  await gift('dee',eventAgo-3,100);
+  await gift('ada',eventAgo-3,5000,{gift_type:'fee_payment'});
+  await gift('ada',eventAgo-3,7000,{status:'voided',status_reason:'Entered twice'});
+  await gift('ada',eventAgo-3,8000,{status:'refunded',status_reason:'Returned',refund_date:day(eventAgo-3)});
+  await gift('ada',800,9000);
+  await gift('cai',eventAgo-4,400);
+
+  for(const [id,name,ago] of [[eventId,'Spring gala',eventAgo],[otherEvent,'Open day',90]])
+   await put(db,'event_sessions',{...own,event_id:id,name,location:'Hall',starts_at:`${day(ago)}T18:00:00Z`,ends_at:`${day(ago)}T20:00:00Z`,capacity:100,created_by_identity_id:actor});
+  let queue=0;
+  for(const [name,event,status] of [['bea',eventId,'checked_in'],['ada',eventId,'checked_in'],['bea',otherEvent,'checked_in'],['dee',eventId,'checked_in'],['cai',eventId,'confirmed']]){
+   const ticket_type_id=randomUUID();
+   await put(db,'event_ticket_types',{...own,event_id:event,ticket_type_id,name:'Ticket '+(++queue),capacity:100});
+   await put(db,'event_registrations',{...own,event_id:event,registration_id:randomUUID(),ticket_type_id,party_id:people[name],status,queue_number:queue,
+    checked_in_at:status==='checked_in'?`${day(eventAgo)}T18:30:00Z`:null});
+  }
+
+  await put(db,'volunteer_opportunities',{...own,opportunity_id:opportunityId,name:'Sorting',description:'Sort',location:'Hall',created_by_identity_id:actor});
+  let place=0;
+  const hours=async(name,actions,minutes)=>{
+   const signup_id=randomUUID(),shiftId=randomUUID();
+   await put(db,'volunteer_shifts',{...own,opportunity_id:opportunityId,shift_id:shiftId,name:'Shift '+(++place),starts_at:`${day(40)}T09:00:00Z`,ends_at:`${day(40)}T11:00:00Z`,capacity:20,created_by_identity_id:actor});
+   await put(db,'volunteer_signups',{...own,opportunity_id:opportunityId,shift_id:shiftId,signup_id,party_id:people[name],status:'confirmed',queue_number:place,created_by_identity_id:actor});
+   for(const [index,action] of actions.entries())await put(db,'volunteer_hour_events',{...own,opportunity_id:opportunityId,shift_id:shiftId,signup_id,version:index+1,action,
+    starts_at:`${day(40)}T09:00:00Z`,ends_at:`${day(40)}T11:00:00Z`,minutes,reason:['rejected','reversed'].includes(action)?'Recorded in error':null,actor_identity_id:actor,request_id:randomUUID()});
+  };
+  await hours('bea',['submitted','approved'],60);await hours('bea',['submitted','approved'],45);
+  await hours('ada',['submitted','approved'],90);await hours('dee',['submitted','approved'],30);
+  await hours('ada',['submitted','approved','reversed'],500);await hours('ada',['submitted'],700);
+
+  for(const [id,name] of [[planId,'Friends'],[secondPlan,'Patrons']])
+   await put(db,'membership_plans',{...own,plan_id:id,version:1,name,description:'Seeded',active:true,actor_identity_id:actor,request_id:randomUUID()});
+  const enroll=async(name,plan_id=planId)=>{
+   const enrollment_id=randomUUID();
+   await put(db,'membership_terms',{...own,enrollment_id,version:1,action:'enroll',plan_id,plan_version:1,party_id:people[name],party_version:1,
+    starts_on:day(200),ends_on:day(-100),reason:'Seeded',actor_identity_id:actor,request_id:randomUUID()});
+   return enrollment_id;
+  };
+  const assess=async(enrollment_id,currency,currency_scale,amount_minor,statuses=['assessed'])=>{
+   for(const [index,status] of statuses.entries())await put(db,'membership_dues',{...own,enrollment_id,term_version:1,version:index+1,enrollment_version:1,status,
+    amount_minor,currency,currency_scale,reason:'Seeded',actor_identity_id:actor,request_id:randomUUID(),at:`${day(50)}T10:00:00Z`});
+  };
+  // One settlement and its links to a dues record. The last link is the settlement's current one.
+  const settle=async(enrollment_id,currency,currency_scale,net,{posted=true,links=[true]}={})=>{
+   const settlement_id=randomUUID();
+   await put(db,'payment_settlements',{...own,settlement_id,version:1,action:posted?'post':'match',status:posted?'posted':'matched',intent_id:randomUUID(),intent_version:1,
+    currency,currency_scale,gross_minor:net+1,fee_minor:1,refund_minor:0,loss_minor:0,net_minor:net,posting_id:posted?randomUUID():null,actor_identity_id:actor,request_id:randomUUID()});
+   for(const [index,linked] of links.entries())await put(db,'payment_source_events',{...own,settlement_id,version:index+1,kind:'dues',enrollment_id,term_version:1,source_version:1,linked,actor_identity_id:actor,request_id:randomUUID()});
+  };
+  dues.sar=await enroll('bea');await assess(dues.sar,'SAR',2,12345);await settle(dues.sar,'SAR',2,10000);await settle(dues.sar,'SAR',2,2345);
+  dues.bhd=await enroll('bea',secondPlan);await assess(dues.bhd,'BHD',3,1005);await settle(dues.bhd,'BHD',3,1005);
+  dues.jpy=await enroll('ada');await assess(dues.jpy,'JPY',0,9007199254);await settle(dues.jpy,'JPY',0,9007199254);
+  const matched=await enroll('cai');await assess(matched,'USD',2,100);await settle(matched,'USD',2,100,{posted:false});
+  const unlinked=await enroll('dee',secondPlan);await assess(unlinked,'USD',2,100);await settle(unlinked,'USD',2,100,{links:[true,false]});
+  const voided=await enroll('eve');await assess(voided,'USD',2,100,['assessed','void']);await settle(voided,'USD',2,100);
+ });
+
+ const year={from:day(365),to:day(0)};
+ const body=(key,extra={})=>key==='event_then_giving'?{...year,eventId,withinDays:30,...extra}:{...year,...extra};
+ const run=(api,key,extra,expected)=>api(`/api/crm/cross-reports/${key}/run`,body(key,extra),expected);
+ const file=(api,key,extra,expected)=>api(`/api/crm/cross-reports/${key}/export`,body(key,extra),expected);
+ const gifted=result=>result.rows.map(row=>[row.personName,row.currency,row.giftCount,row.giftTotalMinor,row.giftTotalText,row.currencyScale]);
+ const listed=async api=>(await api('/api/crm/cross-reports')).reports.map(report=>report.key);
+
+ await t.test('members who gave: each gift once, currencies apart, merged records together',async()=>{
+  const result=await run(owner,'members_giving');
+  assert.deepEqual(gifted(result),[
+   [FORMULA,'USD',1,400,'USD 4.00',2],['Ada Lovelace','USD',5,3760,'USD 37.60',2],
+   ['Bea Ng','EUR',1,500,'EUR 5.00',2],['Bea Ng','USD',3,600,'USD 6.00',2]]);
+  const [,ada,,bea]=result.rows;
+  assert.equal(ada.personId,people.ada);
+  assert.equal(bea.plans,'Friends; Patrons');assert.equal(bea.memberSince,day(200));assert.equal(bea.membershipEnds,day(-100));
+  assert.equal(result.truncated,false);
+  assert.deepEqual(result.sourceStates,{core:'enabled',fundraising:'enabled',membership:'enabled'});
+ });
+
+ await t.test('gave after attending: checked in only, from the event day to N days after',async()=>{
+  assert.deepEqual(gifted(await run(owner,'event_then_giving')),[
+   ['Ada Lovelace','USD',3,3650,'USD 36.50',2],['Bea Ng','EUR',1,500,'EUR 5.00',2],['Bea Ng','USD',3,600,'USD 6.00',2]]);
+  const short=await run(owner,'event_then_giving',{withinDays:1});
+  assert.deepEqual(gifted(short),[['Ada Lovelace','USD',1,1000,'USD 10.00',2],['Bea Ng','USD',1,100,'USD 1.00',2]]);
+  assert.equal(short.rows[1].eventName,'Spring gala');
+  // The chosen dates limit the gifts as well.
+  assert.deepEqual(gifted(await run(owner,'event_then_giving',{to:day(eventAgo)})),[['Bea Ng','USD',1,100,'USD 1.00',2]]);
+  assert.deepEqual((await run(owner,'event_then_giving',{eventId:randomUUID()})).rows,[]);
+ });
+
+ await t.test('volunteers who gave: the latest approved hours once, reversed and pending left out',async()=>{
+  const result=await run(owner,'volunteers_giving');
+  assert.deepEqual(result.rows.map(row=>[row.personName,row.currency,row.approvedMinutes,row.approvedShifts,row.giftCount,row.giftTotalMinor]),
+   [['Ada Lovelace','USD',120,2,5,3760],['Bea Ng','EUR',105,2,1,500],['Bea Ng','USD',105,2,3,600]]);
+  assert.deepEqual((await run(owner,'volunteers_giving',{to:day(41)})).rows,[]);
+ });
+
+ await t.test('a void or a refund removes the gift on the next run',async()=>{
+  await privileged("UPDATE fundraising_gifts SET status='voided',status_reason='Entered twice' WHERE tenant_id=$1 AND gift_id=$2",tenantId,gifts.voided);
+  await privileged("UPDATE fundraising_gifts SET status='refunded',status_reason='Returned',refund_date=gift_date WHERE tenant_id=$1 AND gift_id=$2",tenantId,gifts.refunded);
+  const ada=(await run(owner,'members_giving')).rows.find(row=>row.personName==='Ada Lovelace');
+  assert.deepEqual([ada.giftCount,ada.giftTotalMinor],[3,210]);
+ });
+
+ await t.test('settled dues: posted and linked only, exact at scales 0, 2 and 3, test only',async()=>{
+  const result=await run(owner,'dues_settled');
+  assert.deepEqual(result.rows.map(row=>[row.personName,row.enrollmentId,row.assessedText,row.netSettledText,row.netSettledMinor,row.refundText,row.currencyScale]).sort(),[
+   ['Ada Lovelace',dues.jpy,'JPY 9007199254','JPY 9007199254',9007199254,'JPY 0',0],
+   ['Bea Ng',dues.bhd,'BHD 1.005','BHD 1.005',1005,'BHD 0.000',3],
+   ['Bea Ng',dues.sar,'SAR 123.45','SAR 123.45',12345,'SAR 0.00',2]].sort());
+  for(const row of result.rows){
+   assert.equal(row.recordType,'Test only');assert.equal(row.settlementSource,'Settlements entered by staff');
+   assert.equal(row.settlementStatus,'Posted, test only, no money moved');assert.equal(Object.hasOwn(row,'balance'),false);
+  }
+ });
+
+ await t.test('a file neutralises a formula name, and its audit row holds no names',async()=>{
+  const text=await file(owner,'members_giving');
+  assert.ok(text.split('\r\n').some(line=>line.startsWith(`'${FORMULA},`)),text);
+  const settled=await file(owner,'dues_settled');
+  assert.match(settled,/Settlements entered by staff,Test only,"Posted, test only, no money moved"/);
+  assert.doesNotMatch(settled,/\bpaid\b/i);
+  const {rows}=await privileged("SELECT action,target_type,target_id,details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_type='cross_report' ORDER BY target_id DESC",tenantId);
+  assert.deepEqual(rows.map(row=>[row.action,row.target_id]),[['export.report.generated','members_giving'],['export.report.generated','dues_settled']]);
+  assert.deepEqual(rows[0].details,{report:'members_giving',...year,rowCount:4});
+ });
+
+ await t.test('unknown fields, a backwards period and a day count out of range are refused',async()=>{
+  for(const [key,extra] of [['members_giving',{tenantId:b.tenantId}],['members_giving',{withinDays:5}],['members_giving',{from:day(0),to:day(1)}],
+    ['event_then_giving',{withinDays:0}],['event_then_giving',{withinDays:367}]]){
+   await run(owner,key,extra,400);await file(owner,key,extra,400);
+  }
+  await run(owner,'event_then_giving',{withinDays:366});
+  await owner('/api/crm/cross-reports/payroll/run',year,404);
+  const events=(await owner('/api/crm/cross-reports')).events;
+  assert.deepEqual(events.map(event=>event.name),['Spring gala','Open day']);
+ });
+
+ await t.test('another tenant sees none of it',async()=>{
+  const events=(await other('/api/crm/cross-reports')).events;
+  assert.deepEqual(events,[]);
+  for(const key of KEYS){
+   assert.deepEqual((await run(other,key)).rows,[],key);
+   assert.equal((await file(other,key)).trim().split('\r\n').length,1,key);
+  }
+ });
+
+ const may={owner:KEYS,admin:KEYS,staff:KEYS.slice(0,3),viewer:['event_then_giving']};
+ const matrix=async(role,api)=>{
+  assert.deepEqual(await listed(api),may[role],role);
+  for(const key of KEYS){
+   const allowed=may[role].includes(key),result=await run(api,key,{},allowed?200:403);
+   if(!allowed)assert.deepEqual(result,REFUSED,`${role} ${key}`);
+   const exports=['owner','admin'].includes(role),answer=await file(api,key,{},exports?200:403);
+   if(!exports)assert.deepEqual(answer,REFUSED,`${role} export ${key}`);
+  }
+ };
+ await t.test('every role against every report: list, run and export',async()=>{
+  await matrix('owner',owner);await matrix('staff',staff);await matrix('viewer',viewer);
+  // The same person made an administrator, signing in again.
+  await privileged("UPDATE wimblo_platform.memberships SET role='admin' WHERE tenant_id=$1 AND identity_id=$2",tenantId,a.staff.identityId);
+  await rewindAuthenticator(a.staff.identityId);
+  await matrix('admin',await login(t,origin,a.staff));
+ });
+
+ await t.test('a sign-in that is no longer recent gets the existing answer, only where a source needs one',async()=>{
+  const where='WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL';
+  await privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=now()-interval '1 hour' ${where}`,tenantId,actor);
+  const existing=await owner('/api/crm/reports/execute',{definition:{dataset:'memberships',columns:['status']}},403);
+  for(const key of ['members_giving','dues_settled'])assert.deepEqual(await run(owner,key,{},403),existing,key);
+  for(const key of ['event_then_giving','volunteers_giving'])await run(owner,key);
+  for(const key of KEYS)assert.deepEqual(await file(owner,key,{},403),existing,`export ${key}`);
+  const {reports}=await owner('/api/crm/cross-reports');
+  assert.deepEqual(reports.map(report=>[report.key,report.signInNeeded]),[['members_giving',true],['event_then_giving',false],['volunteers_giving',false],['dues_settled',true]]);
+  await privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=now() ${where}`,tenantId,actor);
+ });
+
+ await t.test('a paused module is read and named; a disabled one closes every report that uses it',async()=>{
+  const modules=createModuleService({tenantPool});
+  const version=async code=>(await modules.list(tenantId)).find(module=>module.code===code).version;
+  const change=async(method,code,extra={})=>modules[method]({tenantId,code,expectedVersion:await version(code),reason:'Local reporting check',actorIdentityId:actor,...extra});
+  await change('suspend','events');
+  const paused=await run(owner,'event_then_giving');
+  assert.equal(paused.sourceStates.events,'suspended');assert.ok(paused.rows.length);
+  await file(owner,'event_then_giving');
+  // The volunteer hours dataset needs its module switched on, so the report does too.
+  await change('suspend','volunteer');
+  assert.deepEqual(await run(owner,'volunteers_giving',{},403),REFUSED);
+  assert.deepEqual(await listed(owner),['members_giving','event_then_giving','dues_settled']);
+  await change('beginRetirement','events',{dependencyReview:true,exportReview:true});
+  await change('disable','events',{dependencyReview:true,exportReview:true});
+  assert.deepEqual(await run(owner,'event_then_giving',{},403),REFUSED);
+  assert.deepEqual(await file(owner,'event_then_giving',{},403),REFUSED);
+  assert.deepEqual(await listed(owner),['members_giving','dues_settled']);
+  assert.deepEqual((await owner('/api/crm/cross-reports')).events,[]);
+ });
+
+ await t.test('50,000 rows per source over two years finish inside the statement timeout',async()=>{
+  const theirs=b.tenantId;
+  const event=(await privileged("SELECT overlay(overlay(md5('event1') placing '4' from 13) placing '8' from 17)::uuid AS id")).rows[0].id;
+  await seed(async db=>{
+   const at="now()-interval '730 days'+n*(interval '730 days'/50000)",on="current_date-730+(n*730/50000)",id=(kind,n)=>`md5('${kind}'||(${n}))::uuid`;
+   // Event IDs are sent back in requests, so they have the form of a random UUID.
+   const eventKey=n=>`overlay(overlay(md5('event'||(${n})) placing '4' from 13) placing '8' from 17)::uuid`;
+   const insert=(table,columns,select,rows=50000)=>db.query(`INSERT INTO ${table}(tenant_id,${columns}) SELECT $1,${select} FROM generate_series(1,${rows}) n`,[theirs]);
+   await insert('parties','party_id,party_type,display_name',`${id('p','n')},'person','Person '||n`);
+   await insert('fundraising_gifts','gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id',
+    `${id('g','n')},${id('p','n')},${on},100+n,'USD','cash','check',${id('actor',1)}`);
+   await insert('event_sessions','event_id,name,location,starts_at,ends_at,capacity,created_by_identity_id',
+    `${eventKey('n')},'Day '||n,'Hall',now()-interval '365 days',now()-interval '365 days'+interval '2 hours',10000,${id('actor',1)}`,5);
+   await insert('event_ticket_types','event_id,ticket_type_id,name,capacity',`${eventKey('n')},${id('ticket','n')},'General',10000`,5);
+   await insert('event_registrations','event_id,registration_id,ticket_type_id,party_id,status,queue_number,checked_in_at',
+    `${eventKey('n%5+1')},${id('r','n')},${id('ticket','n%5+1')},${id('p','n')},'checked_in',n,now()-interval '365 days'`);
+   await insert('volunteer_opportunities','opportunity_id,name,description,location,created_by_identity_id',`${id('o','n')},'Opportunity '||n,'Sort','Hall',${id('actor',1)}`,100);
+   await insert('volunteer_shifts','opportunity_id,shift_id,name,starts_at,ends_at,capacity,created_by_identity_id',
+    `${id('o','(n-1)%100+1')},${id('s','n')},'Shift '||n,now()-interval '730 days'+n*(interval '730 days'/500),now()-interval '730 days'+n*(interval '730 days'/500)+interval '2 hours',200,${id('actor',1)}`,500);
+   await insert('volunteer_signups','opportunity_id,shift_id,signup_id,party_id,status,queue_number,created_by_identity_id',
+    `${id('o','(n-1)%500%100+1')},${id('s','(n-1)%500+1')},${id('v','n')},${id('p','n')},'confirmed',n,${id('actor',1)}`);
+   for(const [version,action] of [[1,'submitted'],[2,'approved']])
+    await insert('volunteer_hour_events','opportunity_id,shift_id,signup_id,version,action,starts_at,ends_at,minutes,actor_identity_id,request_id',
+     `${id('o','(n-1)%500%100+1')},${id('s','(n-1)%500+1')},${id('v','n')},${version},'${action}',${at},${at}+interval '1 hour',60,${id('actor',version)},${id('q'+version,'n')}`);
+   await insert('membership_plans','plan_id,version,name,description,active,actor_identity_id,request_id',`${id('plan','n')},1,'Plan '||n,'Seeded',true,${id('actor',1)},${id('planq','n')}`,100);
+   for(const [version,action] of [[1,'enroll'],[2,'renew']])
+    await insert('membership_terms','enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id',
+     `${id('m','n')},${version},'${action}',${id('plan','(n-1)%100+1')},1,${id('p','n')},1,${on},${on}+${version*365},'Seeded',${id('actor',1)},${id('termq'+version,'n')}`);
+   await insert('membership_dues','enrollment_id,term_version,version,enrollment_version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at',
+    `${id('m','n')},1,1,2,'assessed',1000+n,'SAR',2,'Seeded',${id('actor',1)},${id('dueq','n')},${at}`);
+   await insert('payment_settlements','settlement_id,version,action,status,intent_id,intent_version,posting_id,currency,currency_scale,gross_minor,fee_minor,refund_minor,loss_minor,net_minor,actor_identity_id,request_id',
+    `${id('st','n')},1,'post','posted',${id('i','n')},1,${id('post','n')},'SAR',2,1001+n,1,0,0,1000+n,${id('actor',1)},${id('stq','n')}`);
+   await insert('payment_source_events','settlement_id,version,kind,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id',
+    `${id('st','n')},1,'dues',${id('m','n')},1,1,true,${id('actor',1)},${id('srcq','n')}`);
+   for(const table of ['parties','membership_plans','event_sessions','volunteer_shifts','fundraising_gifts','event_registrations','volunteer_signups','volunteer_hour_events','membership_terms','membership_dues','payment_settlements','payment_source_events'])await db.query('ANALYZE '+table);
+  });
+  const timed=async(label,work)=>{const start=performance.now(),result=await work();t.diagnostic(`${label}: ${Math.round(performance.now()-start)} ms`);return result;};
+  const two={from:day(730),to:day(0)};
+  for(const key of KEYS){
+   const extra=key==='event_then_giving'?{...two,eventId:event,withinDays:366}:two;
+   const result=await timed(`${key} run, two years`,()=>run(other,key,extra));
+   assert.equal(result.rows.length,1000,key);assert.equal(result.truncated,true);
+   // One event holds at most 10,000 people, so its report always fits one file.
+   if(key!=='event_then_giving')assert.equal((await timed(`${key} export of two years, refused`,()=>file(other,key,extra,422))).code,'REPORT_TOO_LARGE');
+   const short=key==='event_then_giving'?{from:day(365),to:day(0),eventId:event,withinDays:366}:{from:day(130),to:day(30)};
+   const text=await timed(`${key} export, a shorter period`,()=>file(other,key,short));
+   assert.ok(text.split('\r\n').length>4000,`${key} ${text.split('\r\n').length}`);
+  }
+ });
+});

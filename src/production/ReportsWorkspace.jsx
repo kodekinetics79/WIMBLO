@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import ReportSchedules from './ReportSchedules.jsx';
+import CrossReports from './CrossReports.jsx';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {formatMoney} from './fundraisingMoney.js';
@@ -566,6 +567,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions.map(({dataset,canSave,canExport})=>[dataset,canSave,canExport])])} client={client} savedReports={savedReports}
         options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={datasets} refreshReports={loadSavedReports}
         renderResult={result=>previewTable({spec:datasets[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
+      {offline?null:<CrossReports key={JSON.stringify([role,membership?.membershipId,modules.map(item=>[item.code,item.state])])} client={client} modules={modules}/>}
       <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open People &amp; organizations and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
