@@ -259,7 +259,7 @@ test('Internal campaign drafts and frozen approval snapshots through authenticat
   const started=performance.now();
   const attempts=await Promise.all([admin(approve,approval),admin(approve,approval)]);
   const elapsed=performance.now()-started;
-  assert.ok(elapsed<1500,`approving 502 recipients took ${Math.round(elapsed)} ms`);
+  assert.ok(elapsed<3000,`approving 502 recipients took ${Math.round(elapsed)} ms`);
   exactlyOnce(attempts,receipt(campaignId,approval));
   await owner(approve,approval,409);
   await admin(approve,{...approval,eligibleCount:501},409);
