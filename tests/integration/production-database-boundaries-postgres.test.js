@@ -2328,7 +2328,7 @@ test('tenant logical backup restores and verifies every production CRM and found
   await assert.rejects(()=>restoreComparisons([{...duesLink,sourceVersion:2,at:'2024-06-10T10:00:00Z'}]),/eligible matching assessment/);
   // Dated 2 January: a workspace ahead of UTC may be one day on, never two.
   await assert.rejects(()=>restoreComparisons([{...giftLink,at:'2025-12-31T11:00:00Z'}]),/eligible matching gift/);
-  await assert.rejects(()=>restoreComparisons([{...giftLink,settlementId:finalSettlement}]),/eligible posting and payer/);
+  await assert.rejects(()=>restoreComparisons([{...giftLink,settlementId:finalSettlement}]),/amount still held/);
   await assert.rejects(()=>restoreComparisons([{...giftLink,wrongReceipt:true}]),/matching receipt/);
   await assert.rejects(()=>restoreComparisons([giftLink,{...giftUnlink,sourceVersion:2}]),/Invalid payment source revision/);
   for(const sourceVersion of [2,3])await assert.rejects(()=>restoreComparisons([{...sponsorLink,sourceVersion}]),/eligible matching gift/);
