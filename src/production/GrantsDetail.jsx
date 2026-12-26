@@ -44,7 +44,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
   const target=dialog?.target,open=(name,item=null)=>()=>setDialog({name,target:item}),moves=allowedNextStages(grant,access);
   const dialogs={
     stage:()=><GrantsStageDialog {...common} mode="stage" linkedCents={linkedCents}/>,award:()=><GrantsStageDialog {...common} mode="award" linkedCents={linkedCents}/>,
-    edit:()=><GrantsEditDialog {...common}/>,
+    edit:()=><GrantsEditDialog {...common} baseCurrency={data.baseCurrency}/>,
     milestone:()=><MilestoneFormDialog {...common} milestone={target}/>,complete:()=><MilestoneCompleteDialog {...common} milestone={target} documents={documents}/>,
     reopenMilestone:()=><MilestoneReopenDialog {...common} milestone={target}/>,
     upload:()=>uploadable?<EvidenceUploadDialog {...common} pending={pendingUpload} onPending={setPendingUpload}/>:null,

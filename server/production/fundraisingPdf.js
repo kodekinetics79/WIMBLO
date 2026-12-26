@@ -163,7 +163,7 @@ const LAYOUTS={
       page.fact('Goods or services provided',benefits.description);
       if(typeof benefits.valueCents==='number')page.fact('Value of goods or services',money(benefits.valueCents,currency));
     }
-    page.text(`Tax treatment: ${snapshot.taxDeductibility}.`);
+    if(snapshot.taxDeductibility)page.text(`Tax treatment: ${snapshot.taxDeductibility}.`);
     close(page,snapshot,snapshotSha256,{signature:true});
   },
   annual_receipt(page,{snapshot,receiptNumber,issuedOn,snapshotSha256}){

@@ -4,6 +4,7 @@ import {canonicalJson,PERSISTENCE_CODES as C,persistenceFail,sha256} from '../pe
 import {createMarketingAccess,marketingOnce} from './marketingRepository.js';
 import {reviewMarketingAudience} from './marketingDefinitions.js';
 import {disabledMarketingProvider} from './providers/marketingProvider.js';
+import {NO_EMAIL_PROVIDER} from '../../shared/providerNotices.js';
 
 const invalid=()=>persistenceFail(C.ISOLATION,'Unrecognized simulation evidence.');
 const conflict=()=>persistenceFail(C.CONFLICT,'This campaign cannot run a simulation. Review the current approval and eligibility.');
@@ -114,7 +115,7 @@ export function createMarketingRunService({provider=disabledMarketingProvider,..
   return access(auth,true,ctx=>marketingOnce(ctx,{operation:'marketing-test-run',campaignId,body},async()=>{
    const {expectedVersion:version,sourceDigest}=body;
    const row=await campaign(ctx,campaignId,version);
-   if(mode!=='test_only')persistenceFail(C.CONFLICT,'Email delivery is disabled. Nothing was sent.');
+   if(mode!=='test_only')persistenceFail(C.CONFLICT,NO_EMAIL_PROVIDER,{refusal:NO_EMAIL_PROVIDER});
    if(row.source_digest!==sourceDigest||await prior(ctx,campaignId,version)||!await eligible(ctx,row))conflict();
    const input=Object.freeze({tenantId:ctx.tenantId,campaignId,version,runId:randomUUID(),simulatedCount:row.recipient_count});
    const proof=verified(provider,provider.simulate(input));

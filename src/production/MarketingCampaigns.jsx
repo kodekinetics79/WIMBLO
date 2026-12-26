@@ -148,6 +148,8 @@ export default function MarketingCampaigns({client,access,onRecovery}){
  const flight=useRef(null),focus=useRef(null);
  const canWrite=mayManage(access);
  const [recoveringRun,setRecoveringRun]=useState(false);
+ // The campaign version the server said has no email provider and no earlier run: it has no results to window.
+ const [noResults,setNoResults]=useState('');
  function recoverRun(locked){setRecoveringRun(locked);onRecovery(locked);}
  function markHistorical(){setView(old=>({...old,detail:{...old.detail,current:false}}));}
  function start(){
@@ -258,8 +260,9 @@ export default function MarketingCampaigns({client,access,onRecovery}){
     <button type="button" disabled={recoveringRun} className="prod-secondary" onClick={()=>setDialog({})}>Edit campaign</button>
    </div>:null}
    {snapshot?<MarketingRuns key={row.campaignId+'-'+row.version} {...{client,access}} campaign={row} current={detail.current}
-    onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}/>:null}
-   {snapshot&&!recoveringRun?<MarketingResults key={'results-'+row.campaignId+'-'+row.version} client={client} campaign={row} onRefused={refuse}/>:null}
+    onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}
+    onUnavailable={off=>setNoResults(off?row.campaignId+'-'+row.version:'')}/>:null}
+   {snapshot&&!recoveringRun&&noResults!==row.campaignId+'-'+row.version?<MarketingResults key={'results-'+row.campaignId+'-'+row.version} client={client} campaign={row} onRefused={refuse}/>:null}
    {recipients?<section className="mk-recipient-review mk-stack" aria-label={snapshot?'Recipient snapshot':'Live preview'}>
     <h3 ref={preview?focus:null} tabIndex={-1}>{snapshot?'Recipient snapshot':'Live preview'}</h3>
     {snapshot?<>
