@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
@@ -86,8 +87,9 @@ export function GiftRecognition({client,access,gift,onReload}){
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[pending,setPending]=useState(null),[stale,setStale]=useState(false);
  const flight=useRef(null),feedback=useRef(null),reasonField=useRef(null);
  const activeClient=useMemo(()=>recipientSearch(client,true),[client]);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client,gift.giftId,gift.version]);
- useEffect(()=>{if(error||notice)feedback.current?.focus();},[error,notice]);
+ useEffect(()=>{const free=hold.claim();if(free&&(error||notice))feedback.current?.focus();},[error,notice]);
  useEffect(()=>{if(withdraw)reasonField.current?.focus();},[withdraw]);
  if(!allowed(access,client))return null;
  const api=createFundraisingApi(client);
@@ -96,17 +98,19 @@ export function GiftRecognition({client,access,gift,onReload}){
  }
  async function load(saved){
   if(flight.current)return;
+  hold.start(!saved);
   const request=new AbortController(),{signal}=request;
   flight.current=request;setBusy('Loading recognition…');setLedger(null);setStale(false);reset();
   try{
    const data=await api.readRecognition(gift.giftId,{signal});
    if(signal.aborted)return;
    const message=verifyLedger(data,gift,saved);
-   if(data.giftVersion!==gift.version){setStale(true);return setError('The gift changed. Reload the gift to see its current recognition.');}
+   if(data.giftVersion!==gift.version){hold.settle();setStale(true);return setError('The gift changed. Reload the gift to see its current recognition.');}
    setLedger(data);
    if(saved)setNotice(message);
   }catch(e){
-   if(!signal.aborted)setError(denied(e)||(saved?'The change was accepted. Refresh recognition to check the current record.':'Could not load recognition. Try again.'));
+   if(signal.aborted)return;
+   hold.settle();setError(denied(e)||(saved?'The change was accepted. Refresh recognition to check the current record.':'Could not load recognition. Try again.'));
   }finally{
    if(flight.current===request){flight.current=null;setBusy('');}
   }

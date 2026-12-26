@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import './ImportHistory.css';
@@ -134,6 +135,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
  const [historySearch,setHistorySearch]=useState('');
  const historyControl=useRef(null),historyHeading=useRef(null),historyRequest=useRef(null);
  const allowed=permitted&&!client?.synthetic;
+ const hold=useLoadFocus();
  useEffect(()=>{active.current=true;return()=>{active.current=false;operation.current?.abort();review.current=null;pendingOutcome.current=false;pendingReversal.current=null;reviewedReversal.current=null;};},[]);
  useEffect(()=>{if(allowed)(validBatchId(initialReversalBatchId)?reversalHeading:heading).current?.focus();},[allowed,initialReversalBatchId]);
  useEffect(()=>{
@@ -144,8 +146,10 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
   };
  },[client,allowed]);
  useEffect(()=>{
-  if(busy==='history')historyControl.current?.focus();
-  else if(historyPage)historyHeading.current?.focus();
+  // The wait is shown on the history control; what the person does from there counts as moving.
+  if(busy==='history'){historyControl.current?.focus();hold.start();return;}
+  const free=hold.claim();
+  if(free&&historyPage)historyHeading.current?.focus();
  },[busy,historyPage]);
  function clearApproval(){
   setPreview(null);setConfirmed(false);setCompleted(null);setError('');setReviewable(false);setConflict(null);setReason('');setMappingNotice('');
@@ -344,9 +348,10 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
    const result=await client.request('/crm/imports/history'+(before?'?before='+encodeURIComponent(before):''),{method:'GET',signal:controller.signal});
    if(!isCurrent(controller))return;
    if(!usableHistory(result,trail))throw new Error('Invalid history');
+   hold.settle();
    setHistoryPage({batches:result.batches,nextBefore:result.nextBefore,trail});
   }catch(e){
-   if(isCurrent(controller))setHistoryPage({error:historyError(e),trail});
+   if(isCurrent(controller)){hold.settle();setHistoryPage({error:historyError(e),trail});}
   }finally{
    if(historyRequest.current===controller)historyRequest.current=null;
    finish(controller);

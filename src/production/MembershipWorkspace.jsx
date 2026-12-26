@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {accessFor,createMembershipApi,renewable,nextDay,titles,verifySaved} from './MembershipApi.js';
 import {MembershipDialog} from './MembershipDialog.jsx';
 import {MemberSelfAccess} from './MemberSelf.jsx';
@@ -51,8 +52,9 @@ export function MembershipSession({client,access}){
  const [view,setView]=useState({loading:true}),[query,setQuery]=useState(''),[selection,setSelection]=useState({q:'',page:1});
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  async function load(target={},saved=null){
-  flight.current?.abort();setDialog(null);setPending(null);setChecking(false);
+  flight.current?.abort();setDialog(null);setPending(null);setChecking(false);hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;flight.current=controller;
   setView({target,loading:true});
   const {plans,enrollmentId,q='',page=1,version}=target;
@@ -60,15 +62,18 @@ export function MembershipSession({client,access}){
    const api=createMembershipApi(client);
    if(plans){
     const data=await api.plans(page,signal);if(signal.aborted)return;
+    hold.settle();
     setView({target,plans:data,notice:saved?verifySaved(data,saved):''});return;
    }
    if(!enrollmentId){
     setSelection({q,page});setQuery(q);
     const data=await api.list(q,page,signal);
-    if(!signal.aborted)setView({target,list:data});return;
+    if(signal.aborted)return;
+    hold.settle();setView({target,list:data});return;
    }
    const detail=await api.detail(enrollmentId,page,signal);if(signal.aborted)return;
    if(version&&version!==detail.enrollment.version){
+    hold.settle();
     setView({target:{enrollmentId},error:'Membership history changed. Reload the newest decision before continuing.'});return;
    }
    const notice=saved?verifySaved(detail,saved):'';
@@ -77,17 +82,19 @@ export function MembershipSession({client,access}){
     try{plan=await api.currentPlan(detail.enrollment,signal);}
     catch(err){if([401,403].includes(err?.status))throw err;}
    }
-   if(!signal.aborted)setView({target,detail,plan,notice});
+   if(signal.aborted)return;
+   hold.settle();setView({target,detail,plan,notice});
   }catch(err){
    if(signal.aborted)return;
-   setView({target,saved,error:(saved?'Save accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target,saved,error:(saved?'Save accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading&&!view.idle)focus.current?.focus();
+  if(free&&!view.loading&&!view.idle)focus.current?.focus();
  },[view,pending]);
  const {target={},list,plans,detail,plan}=view;
  const row=detail?.enrollment,asOf=detail?.asOf;

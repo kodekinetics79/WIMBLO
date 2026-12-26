@@ -8,6 +8,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as salesMoney from '../shared/salesMoney.js';
+import {loadFocusModule} from './load-focus-module.js';
 
 const item={productId:randomUUID(),sku:'KIT-24',name:'Campaign kit',kind:'product',unitPriceCents:435,currency:'USD',version:3,status:'active'};
 const opportunity={opportunityId:randomUUID(),name:'Spring appeal',currency:'USD',version:7,ownerVersion:3,status:'open'};
@@ -33,7 +34,7 @@ function harness({readOnly=false,synthetic=false,respond,subject=opportunity,pro
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='./loadFocus.js'?loadFocusModule(react):name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
   const result=await respond?.(path,options);

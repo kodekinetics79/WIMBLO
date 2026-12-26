@@ -1,5 +1,6 @@
 import {signInAgain} from '../../shared/signInAgain.js';
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import './RelationshipProfile.css';
 
 const types={text:'Text',number:'Number',date:'Date',boolean:'Yes or no'};
@@ -73,15 +74,18 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     if(!current(token))return;
     token.state={...token.state,...patch};setState(token.state);
   }
+  const hold=useLoadFocus();
   async function load(token,reload=false){
     if(!current(token)||token.state.busy)return;
+    hold.start();
     update(token,{...initial,busy:'Loading profile…'});
     try{
       const options={signal:token.controller.signal};
       const [{fields},{profile}]=await Promise.all([client.request('/crm/fields',options),client.request(path,options)]);
       if(!fieldsValid(fields)||!profileValid(profile,partyId,fields))throw new Error();
+      if(reload&&current(token))hold.settle();
       update(token,{fields,profile,draft:toDraft(profile),busy:'',notice:reload?'Profile reloaded.':''});
-    }catch{update(token,{busy:'',error:'The relationship profile is unavailable. Reload to try again.'});}
+    }catch{if(current(token))hold.settle();update(token,{busy:'',error:'The relationship profile is unavailable. Reload to try again.'});}
   }
   useEffect(()=>{
     const token={client,partyId,status,writable,administrator,state:initial,controller:new AbortController()};
@@ -89,6 +93,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     return()=>{scope.current=null;token.controller.abort();};
   },[client,partyId,status,writable,administrator]);
   useEffect(()=>{
+    if(!hold.claim())return;
     if(state.invalid)section.current?.querySelector('[aria-invalid="true"]')?.focus();
     else if(state.error||state.notice)feedback.current?.focus();
   },[state.error,state.notice,state.invalid]);

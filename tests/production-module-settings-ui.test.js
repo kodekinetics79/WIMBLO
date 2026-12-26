@@ -7,6 +7,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {REPORT_DATASETS} from '../server/production/crmReportingService.js';
+import {loadFocusModule} from './load-focus-module.js';
 
 const source=readFileSync(new URL('../src/production/WorkspaceModules.jsx',import.meta.url),'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -27,7 +28,7 @@ function harness(handle){
   useEffect(fn,next){const i=index++;if(!deps[i]||next.some((value,j)=>value!==deps[i][j]))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});}
  };
  const module={exports:{}};
- new Function('require','module','exports',transformSync(source,{loader:'jsx',format:'cjs'}).code)(id=>id==='react'?react:wordingModules[id]??{},module,module.exports);
+ new Function('require','module','exports',transformSync(source,{loader:'jsx',format:'cjs'}).code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:wordingModules[id]??{},module,module.exports);
  const props={client:{async request(path,options={}){calls.push({path,method:options.method||'GET',body:options.body,signal:options.signal});return handle(path,options);}},onChanged:modules=>changes.push(modules)};
  const render=()=>{index=0;effects=[];const tree=module.exports.default(props);for(const effect of effects)effect();return tree;};
  function find(node,match){
@@ -256,7 +257,7 @@ function shell(){
  const Workspace=()=>null,stub={__esModule:true,default:()=>null,WordingProvider:()=>null};
  const code=transformSync(readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  const module={exports:{}};
- new Function('require','module','exports',code)(id=>id==='react'?react:id==='./productionApi.js'?{}:id==='./CrmWorkspace.jsx'?{__esModule:true,default:Workspace}:stub,module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:id==='./productionApi.js'?{}:id==='./CrmWorkspace.jsx'?{__esModule:true,default:Workspace}:stub,module,module.exports);
  const render=()=>{index=0;effects.length=0;return module.exports.default({client});};
  const find=(node,match)=>{
   if(!node||typeof node!=='object')return null;

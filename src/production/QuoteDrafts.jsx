@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {createPortal} from 'react-dom';
 import {formatSalesAmount,isSalesCurrency,salesScaleFields} from '../../shared/salesMoney.js';
@@ -60,6 +61,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
  const [stale,setStale]=useState(false),[retry,setRetry]=useState(null);
  const dialog=useRef(null),trigger=useRef(null),search=useRef(null),feedback=useRef(null);
  const active=useRef(null),pending=useRef(null),session=useRef(null),live=useRef(false);
+ const hold=useLoadFocus();
  const rows=writable?editing:null,locked=Boolean(busy||retry||stale);
  // Owner edits can invalidate a saved request or refresh the whole board.
  // Keep each mounted retry protected until it resolves or the card unmounts.
@@ -81,9 +83,11 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
   if(!open)return;
   const node=dialog.current;
   node?.showModal();
+  // The dialog takes focus as it opens; a load still running compares with that.
+  if(active.current)hold.start();
   return ()=>{node?.close();trigger.current?.focus();};
  },[open]);
- useEffect(()=>{if(open&&(error||notice))feedback.current?.focus();},[open,error,notice]);
+ useEffect(()=>{const free=hold.claim();if(free&&open&&(error||notice))feedback.current?.focus();},[open,error,notice]);
  useEffect(()=>{if(rows)search.current?.focus();},[Boolean(rows)]);
  function start(kind){
   if(!live.current||active.current)return null;
@@ -102,7 +106,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
  async function load(trail=[]){
   if(!enabled||pending.current)return;
   const controller=start('history');if(!controller)return;
-  clearEditor();setOpen(true);setHistory(null);
+  hold.start();clearEditor();setOpen(true);setHistory(null);
   const before=trail.at(-1);
   try{
    const result=await client.request(path+(before?'?beforeVersion='+before:''),{signal:controller.signal});
@@ -110,7 +114,8 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
    if(!validHistory(result,opportunity,before))throw new Error('Invalid draft history');
    setHistory({...result,trail});
   }catch(e){
-   if(!controller.signal.aborted)setError(signInAgain(e)||(e?.status===403?'Quote drafts are unavailable with your current access.':'Could not verify the draft history. Reload drafts to try again.'));
+   if(controller.signal.aborted)return;
+   hold.settle();setError(signInAgain(e)||(e?.status===403?'Quote drafts are unavailable with your current access.':'Could not verify the draft history. Reload drafts to try again.'));
   }finally{finish(controller);}
  }
  function begin(){

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createFollowUpApi,followUpCommand,followUpStatuses} from './EventFollowUpApi.js';
 import {timeField,toLocal,utcWall,zoneOf,zonedTime} from './workspaceTime.js';
@@ -92,27 +93,30 @@ export function EventFollowUps({client,event,rows,access,locale,timeZone}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [query,setQuery]=useState('');
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const enabled=access.write&&!client?.synthetic&&rows.length>0;
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setDialog(null);setPending(null);setView({loading:true,saved});
   try{
    const api=createFollowUpApi(client);
    const [{tasks,ineligible},members]=await Promise.all([api.list(event,rows,signal),api.members(signal)]);
    if(signal.aborted)return;
+   hold.settle();
    if(saved&&tasks.get(saved.registrationId)?.taskId!==saved.taskId)throw new Error('Unverified task');
    if(saved)setQuery('');
    setView({tasks,ineligible,members,notice:saved?'Follow-up saved.':''});
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Task accepted. ':'')+accessMessage(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Task accepted. ':'')+accessMessage(err?.status)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{
   if(enabled)load();
   return ()=>flight.current?.abort();
  },[client,event.eventId,enabled]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(command){
   setPending(command?{person:dialog.person,recovery:command}:null);setDialog(null);

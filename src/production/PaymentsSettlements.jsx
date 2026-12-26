@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import PaymentsSources from './PaymentsSources.jsx';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createPaymentsApi,currencies,formatMoney} from './PaymentsApi.js';
@@ -54,10 +55,11 @@ function PayoutFields({fields,update}){
 function CapturePicker({client,row,onSelect,onDenied}){
  const [q,setQ]=useState(''),[view,setView]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client]);
- useEffect(()=>{if(view?.error||view?.list)feedback.current?.focus();},[view]);
+ useEffect(()=>{const free=hold.claim();if(free&&(view?.error||view?.list))feedback.current?.focus();},[view]);
  async function read(page,intent){
-  flight.current?.abort();
+  flight.current?.abort();hold.start();
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({busy:true});
   try{
@@ -65,17 +67,18 @@ function CapturePicker({client,row,onSelect,onDenied}){
    if(!intent){
     const list=await api.list(q.trim(),page,signal);if(signal.aborted)return;
     if(list.provider!=='test')return onDenied(409);
-    setView({list});return;
+    hold.settle();setView({list});return;
    }
    const candidate=await api.detail(intent.intentId,signal);if(signal.aborted)return;
    if(candidate.provider!=='test')return onDenied(409);
+   hold.settle();
    if(candidate.intent.version!==intent.version)return setView({error:'This capture changed. Search again.'});
    try{checkMatch(row,candidate);}catch(err){setView({list:view.list,error:err.message});return;}
    onSelect(candidate);
   }catch(err){
    if(signal.aborted)return;
    if([401,403].includes(err?.status))return onDenied(err.status);
-   setView({error:'Could not verify the capture. Search again.'});
+   hold.settle();setView({error:'Could not verify the capture. Search again.'});
   }
  }
  const list=view?.list,items=list?.intents.filter(r=>r.status==='simulated')||[];
@@ -194,18 +197,21 @@ export default function PaymentsSettlements({client,access,provider,sources,init
  const [view,setView]=useState(restore?{target:{id:restore.command.row?.settlementId}}:{loading:true});
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(restore||null);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const {target={},list,detail,source}=view,row=detail?.settlement;
  const writable=accessFor(access).write&&provider==='test'&&(!source||source.provider==='test');
  const listPage=target.listPage||1;
  async function load(next={},saved=null){
   flight.current?.abort();setDialog(null);setPending(null);onGuard(comparing);
+  if(!next.changed)hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({target:next,loading:true});
   const api=createSettlementsApi(client);
   try{
    if(!next.id){
     const result=await api.list(next.listPage||1,signal);
-    if(!signal.aborted)setView({target:next,list:result});
+    if(signal.aborted)return;
+    hold.settle();setView({target:next,list:result});
     return;
    }
    const data=await api.detail(next.id,next.page||1,signal);if(signal.aborted)return;
@@ -214,14 +220,16 @@ export default function PaymentsSettlements({client,access,provider,sources,init
    const selected=current.intentId?await createPaymentsApi(client).detail(current.intentId,signal):null;
    if(signal.aborted)return;
    if(selected)checkMatch(current,selected);
+   hold.settle();
    const notice=saved?verifyReceipt(data,saved):next.changed?'Settlement changed. Showing the latest history.':'';
    setView({target:next,detail:data,source:selected,notice});
   }catch(err){
-   if(!signal.aborted)setView({target:next,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({target:next,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{if(!restore)load({id:initialId});return ()=>flight.current?.abort();},[client,initialId]);
- useEffect(()=>{if(!view.loading)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&!view.loading)focus.current?.focus();},[view,pending]);
  function launch(action){onGuard(true);setDialog(action);}
  function close(command,candidate){
   setDialog(null);setPending(command?{command,candidate}:null);onGuard(Boolean(command));

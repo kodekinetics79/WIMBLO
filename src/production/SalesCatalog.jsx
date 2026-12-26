@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {formatSalesAmount,isSalesCurrency,parseSalesAmount,salesScale,salesScaleFields} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
@@ -54,6 +55,7 @@ export default function SalesCatalog({client,readOnly=false}){
  const [retry,setRetry]=useState(null),[stale,setStale]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const operation=useRef(null),pending=useRef(null),current=useRef(null),allowed=useRef(false);
  const alert=useRef(null),title=useRef(null),returnTo=useRef(null);
+ const hold=useLoadFocus();
  const editable=enabled&&!readOnly,locked=Boolean(busy||retry),draft=editable?editor:null;
  const priceScale=draft?salesScale(draft.currency.trim().toUpperCase()):null;
  const changingStatus=draft?.action==='archive'||draft?.action==='restore';
@@ -71,9 +73,10 @@ export default function SalesCatalog({client,readOnly=false}){
   if(draft)title.current?.focus();
   else if(returnTo.current){returnTo.current.focus();returnTo.current=null;}
  },[draft?.action]);
- useEffect(()=>{if(error||notice)alert.current?.focus();},[error,notice]);
+ useEffect(()=>{const free=hold.claim();if(free&&(error||notice))alert.current?.focus();},[error,notice]);
  async function load(next,success='',reviewStale=false){
   if(!enabled||operation.current||pending.current||(current.current&&!reviewStale))return;
+  hold.start(!success);
   const controller=new AbortController();
   operation.current=controller;
   setBusy('load');setError('');setNotice(success);setPage(null);setFilter(next);setSearch(next.q);setStale(false);edit(null);
@@ -84,7 +87,8 @@ export default function SalesCatalog({client,readOnly=false}){
    if(!validPage(result,next.status))throw new Error('Invalid catalog page');
    setPage(result);
   }catch(e){
-   if(!controller.signal.aborted)setError(signInAgain(e)||(e?.status===403?'You do not have access to the catalog.':'Could not load the catalog. Refresh the catalog to try again.'));
+   if(controller.signal.aborted)return;
+   hold.settle();setError(signInAgain(e)||(e?.status===403?'You do not have access to the catalog.':'Could not load the catalog. Refresh the catalog to try again.'));
   }finally{
    if(operation.current===controller){operation.current=null;setBusy('');}
   }
