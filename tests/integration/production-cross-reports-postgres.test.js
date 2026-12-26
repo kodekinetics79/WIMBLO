@@ -33,7 +33,7 @@ async function login(t,origin,{email,password,secret}){
   return response.headers()['content-type']?.startsWith('text/csv')?text:JSON.parse(text);
  };
 }
-const KEYS=['members_giving','event_then_giving','volunteers_giving','dues_settled'];
+const KEYS=['members_giving','event_then_giving','volunteers_giving','dues_settled','tickets_paid'];
 const day=ago=>new Date(Date.now()-ago*86_400_000).toISOString().slice(0,10);
 const FORMULA='=HYPERLINK(1)';
 const REFUSED={error:'Request was refused.',code:'REQUEST_REFUSED'};
@@ -411,18 +411,21 @@ test('Cross-module reports add each record once and follow each source',{timeout
   // The same person made an administrator, signing in again.
   await privileged("UPDATE wimblo_platform.memberships SET role='admin' WHERE tenant_id=$1 AND identity_id=$2",tenantId,a.staff.identityId);
   await rewindAuthenticator(a.staff.identityId);
-  await matrix('admin',await login(t,origin,a.staff));
+  const asAdmin=await login(t,origin,a.staff);
+  // A sign-in is stamped with real time; the app's clock may already be ahead of it.
+  await privileged('UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3 WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL',tenantId,a.staff.identityId,clock());
+  await matrix('admin',asAdmin);
  });
 
  await t.test('a sign-in that is no longer recent gets the existing answer, only where a source needs one',async()=>{
   const where='WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL';
   await privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=now()-interval '1 hour' ${where}`,tenantId,actor);
   const existing=await owner('/api/crm/reports/execute',{definition:{dataset:'memberships',columns:['status']}},403);
-  for(const key of ['members_giving','dues_settled'])assert.deepEqual(await run(owner,key,{},403),existing,key);
+  for(const key of ['members_giving','dues_settled','tickets_paid'])assert.deepEqual(await run(owner,key,{},403),existing,key);
   for(const key of ['event_then_giving','volunteers_giving'])await run(owner,key);
   for(const key of KEYS)assert.deepEqual(await file(owner,key,{},403),existing,`export ${key}`);
   const {reports}=await owner('/api/crm/cross-reports');
-  assert.deepEqual(reports.map(report=>[report.key,report.signInNeeded]),[['members_giving',true],['event_then_giving',false],['volunteers_giving',false],['dues_settled',true]]);
+  assert.deepEqual(reports.map(report=>[report.key,report.signInNeeded]),[['members_giving',true],['event_then_giving',false],['volunteers_giving',false],['dues_settled',true],['tickets_paid',true]]);
   await privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3 ${where}`,tenantId,actor,clock());
  });
 
@@ -437,7 +440,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
   // The volunteer hours dataset needs its module switched on, so the report does too.
   await change('suspend','volunteer');
   assert.deepEqual(await run(owner,'volunteers_giving',{},403),REFUSED);
-  assert.deepEqual(await listed(owner),['members_giving','event_then_giving','dues_settled']);
+  assert.deepEqual(await listed(owner),['members_giving','event_then_giving','dues_settled','tickets_paid']);
   await change('beginRetirement','events',{dependencyReview:true,exportReview:true});
   await change('disable','events',{dependencyReview:true,exportReview:true});
   assert.deepEqual(await run(owner,'event_then_giving',{},403),REFUSED);
@@ -459,9 +462,9 @@ test('Cross-module reports add each record once and follow each source',{timeout
     `${id('g','n')},${id('p','n')},${on},100+n,'USD','cash','check',${id('actor',1)}`);
    await insert('event_sessions','event_id,name,location,starts_at,ends_at,capacity,created_by_identity_id',
     `${eventKey('n')},'Day '||n,'Hall',now()-interval '365 days',now()-interval '365 days'+interval '2 hours',10000,${id('actor',1)}`,5);
-   await insert('event_ticket_types','event_id,ticket_type_id,name,capacity',`${eventKey('n')},${id('ticket','n')},'General',10000`,5);
-   await insert('event_registrations','event_id,registration_id,ticket_type_id,party_id,status,queue_number,checked_in_at',
-    `${eventKey('n%5+1')},${id('r','n')},${id('ticket','n%5+1')},${id('p','n')},'checked_in',n,now()-interval '365 days'`);
+   await insert('event_ticket_types','event_id,ticket_type_id,name,capacity,price_minor,currency,currency_scale',`${eventKey('n')},${id('ticket','n')},'General',10000,500,'SAR',2`,5);
+   await insert('event_registrations','event_id,registration_id,ticket_type_id,party_id,status,queue_number,checked_in_at,created_at',
+    `${eventKey('n%5+1')},${id('r','n')},${id('ticket','n%5+1')},${id('p','n')},'checked_in',n,now()-interval '365 days',${at}`);
    await insert('volunteer_opportunities','opportunity_id,name,description,location,created_by_identity_id',`${id('o','n')},'Opportunity '||n,'Sort','Hall',${id('actor',1)}`,100);
    await insert('volunteer_shifts','opportunity_id,shift_id,name,starts_at,ends_at,capacity,created_by_identity_id',
     `${id('o','(n-1)%100+1')},${id('s','n')},'Shift '||n,now()-interval '730 days'+n*(interval '730 days'/500),now()-interval '730 days'+n*(interval '730 days'/500)+interval '2 hours',200,${id('actor',1)}`,500);

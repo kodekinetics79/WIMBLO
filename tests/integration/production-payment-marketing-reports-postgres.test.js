@@ -42,7 +42,7 @@ async function login(t,origin,{email,password,secret}){
 const DATASETS={
  payment_records:['recordType','status','partyId','originalAmountText','originalAmountMinor','currency','currencyScale','createdAt'],
  settlements:['recordType','status','grossText','feeText','refundText','lossText','netText','grossMinor','netMinor','currency','currencyScale','createdAt','postedAt'],
- offline_payments:['recordType','status','partyId','termVersion','method','reference','amountText','amountMinor','returnedText','returnedMinor',
+ offline_payments:['recordType','status','paidFor','partyId','eventName','termVersion','method','reference','amountText','amountMinor','returnedText','returnedMinor',
   'netText','netMinor','currency','currencyScale','receivedOn','returnedOn','recordedAt'],
  marketing_campaigns:['emailDelivery','name','status','recipientCount','approvedAt','testRunAt','changedAt']
 };
@@ -178,7 +178,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  for(const item of [cheque,cash,transfer]){
   const [row]=(await owner(`${offline}?kind=dues&sourceId=${item.enrollmentId}&termVersion=1`)).payments;
   const net=row.status==='void'?0:row.amountMinor-row.returnedMinor,text=minor=>money(row.currency,minor,row.currencyScale);
-  moduleOffline.push({recordType:'Recorded by hand',status:row.status==='void'?'Void':'Received',partyId:item.partyId,termVersion:1,
+  moduleOffline.push({recordType:'Recorded by hand',status:row.status==='void'?'Void':'Received',paidFor:'Membership dues',partyId:item.partyId,eventName:null,termVersion:1,
    method:{cash:'Cash',cheque:'Cheque',transfer:'Bank transfer'}[row.method],reference:row.reference,amountText:text(row.amountMinor),amountMinor:row.amountMinor,
    returnedText:text(row.returnedMinor),returnedMinor:row.returnedMinor,netText:text(net),netMinor:net,currency:row.currency,currencyScale:row.currencyScale,
    receivedOn:row.receivedOn,returnedOn:row.returnedOn,recordedAt:row.recordedAt});
@@ -244,9 +244,9 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    }
    if(dataset==='settlements')assert.match(file,/Test only,"Posted, test only, no money moved",KWD 12\.345,KWD 0\.045,KWD 1\.500,KWD 0\.000,KWD 10\.800,12345,10800,KWD,3,/);
    if(dataset==='offline_payments'){
-    assert.match(file,/Recorded by hand,Received,[0-9a-f-]{36},1,Cheque,CHQ-0042,KWD 10\.000,10000,KWD 1\.500,1500,KWD 8\.500,8500,KWD,3,/);
+    assert.match(file,/Recorded by hand,Received,Membership dues,[0-9a-f-]{36},,1,Cheque,CHQ-0042,KWD 10\.000,10000,KWD 1\.500,1500,KWD 8\.500,8500,KWD,3,/);
     assert.match(file,/Bank transfer,'=1\+1,USD 90071992547409\.91,9007199254740991,USD 0\.00,0,/);
-    assert.match(file,/Recorded by hand,Void,[0-9a-f-]{36},1,Cash,,JPY 500,500,JPY 0,0,JPY 0,0,JPY,0,/);
+    assert.match(file,/Recorded by hand,Void,Membership dues,[0-9a-f-]{36},,1,Cash,,JPY 500,500,JPY 0,0,JPY 0,0,JPY,0,/);
     assert.doesNotMatch(file,/test/i);
    }
    if(dataset==='marketing_campaigns'){
