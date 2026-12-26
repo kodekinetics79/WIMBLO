@@ -52,7 +52,7 @@ async function createDeal(page,staff,month){
  return {opportunityId:opportunity.opportunityId,won:pipeline.stages.find(stage=>stage.kind==='won')};
 }
 
-async function exercise(page,viewer,account,mobile){
+async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,staffPage,harness){
  const staff=account.staff.identityId;
  await openPeople(page,mobile);
  await createParty(page,'organization','Harbor Arts');
@@ -133,7 +133,19 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(await button(viewer,'Team targets').count(),0);
  assert.equal(await button(viewer,'Save target').count(),0);
  await noOverflow(viewer);
- return {created:true,reloaded:true,revised:true,exactRetry:true,viewerReadOnly:true,noOverflow:true};
+ // A sign-in older than 15 minutes: the write is refused and the person is told to sign in again, not that access changed.
+ await select.selectOption(team.teamId);
+ await amount.fill('990.00');
+ await harness.ageSignIns(account.owner.identityId);
+ const refused=await write(page,path,button(panel,'Save target'),403);
+ assert.equal(refused.code,'SIGN_IN_AGAIN');
+ const banner=page.locator('p.prod-sign-in-again');
+ await banner.waitFor();
+ assert.equal(await banner.innerText(),refused.error);
+ assert.ok(await banner.isVisible());
+ await panel.getByRole('alert').filter({hasText:refused.error}).waitFor();
+ await noOverflow(page);
+ return {created:true,reloaded:true,revised:true,exactRetry:true,viewerReadOnly:true,staleSignIn:true,noOverflow:true};
 }
 
 export function runSalesTargets(options){

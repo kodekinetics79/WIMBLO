@@ -12,7 +12,7 @@ import {marketingConfigFromEnv} from './mailchimp.js';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const {evaluator,production,clientEvaluation,port,host,built,dbPath:legacyDbPath,platformRoot,evaluationRoot}=resolveRuntimeConfig(process.env,root);
 if(production||clientEvaluation)process.umask(0o077);
-if(built&&!existsSync(resolve(root,'dist/index.html')))throw new Error('Built frontend missing. Run npm run build before starting the built application.');
+if(built&&!existsSync(resolve(root,'dist/index.html')))throw new Error('Built frontend missing. Run npm run build:legacy before starting the built application.');
 if(clientEvaluation){rmSync(evaluationRoot,{recursive:true,force:true});mkdirSync(evaluationRoot,{recursive:true,mode:0o700});}
 const documentStorage=createObjectStorageFromEnv(process.env);
 const hostedGiving=hostedGivingConfigFromEnv(process.env);

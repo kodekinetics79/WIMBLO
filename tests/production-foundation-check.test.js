@@ -122,3 +122,10 @@ test('object storage evidence rejects unknown providers and unconfirmed privacy'
  assert.equal(objectStorageEvidence({objectStorage:ok,backupStorage:{provider:'gcs',privateConfirmed:true}}).valid,false);
  assert.equal(objectStorageEvidence({objectStorage:ok,backupStorage:{provider:'s3',privateConfirmed:false}}).valid,false);
 });
+
+test('object storage evidence allows documents turned off only with private backups',()=>{
+ const off={provider:'none'},backups={provider:'s3',privateConfirmed:true};
+ assert.deepEqual(objectStorageEvidence({objectStorage:off,backupStorage:backups}),{valid:true,privateConfirmed:true});
+ assert.equal(objectStorageEvidence({objectStorage:off,backupStorage:{...backups,privateConfirmed:false}}).valid,false);
+ assert.equal(objectStorageEvidence({objectStorage:off,backupStorage:off}).valid,false);
+});

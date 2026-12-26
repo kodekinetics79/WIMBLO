@@ -19,7 +19,7 @@ const find=(node,predicate)=>{
  }
  return null;
 };
-function harness({readOnly=false,synthetic=false,respond}={}){
+function harness({readOnly=false,synthetic=false,respond,settings={defaultCurrency:'USD'}}={}){
  const code=transformSync(readFileSync(new URL('../src/production/SalesCatalog.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  let index=0,rows=[item];
  const state=[],effects=[],calls=[],module={exports:{}};
@@ -28,7 +28,7 @@ function harness({readOnly=false,synthetic=false,respond}={}){
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='react'?react:name==='./wording.jsx'?{useWording:()=>settings}:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
   const result=await respond?.(path,options);
@@ -242,4 +242,12 @@ test('a stale sign-in on the catalog, loading or saving, asks for a new sign-in 
  const save=harness({respond:async(path,{method})=>{if(method==='PATCH'||method==='POST')throw staleSignIn();}});
  await createDraft(save);await save.click('Create item');
  assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE),save.html());assert.equal(save.field('productPrice').props.value,'4.35');
+});
+
+test('a new product starts in the workspace default currency and never assumes one',async()=>{
+ for(const [defaultCurrency,expected] of [['GBP','GBP'],[undefined,'']]){
+  const h=harness({settings:{defaultCurrency}});
+  await h.click('Products and services');h.click('Add product or service');
+  assert.equal(h.field('productCurrency').props.value,expected);
+ }
 });

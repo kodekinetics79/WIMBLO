@@ -10,7 +10,7 @@ OLLAMA_MODEL=gpt-oss:120b
 OLLAMA_API_KEY=<private Ollama API key>
 ```
 
-Use Render's secret environment fields for the key. Never prefix it with VITE_ or NEXT_PUBLIC_. The existing start command remains `npm start`; these settings do not replace the required application origin, durable storage and production administrator configuration in RENDER-SETUP.md.
+Use Render's secret environment fields for the key. Never prefix it with VITE_ or NEXT_PUBLIC_. These settings belong to the legacy evaluator server, started with `npm run start:legacy`; these settings do not replace the required application origin, durable storage and production administrator configuration in RENDER-SETUP.md.
 
 Ollama's direct API uses HTTPS bearer authentication; its direct model name differs from the local cloud-proxy example. [Official authentication documentation](https://docs.ollama.com/api/authentication), [official cloud documentation](https://docs.ollama.com/cloud).
 

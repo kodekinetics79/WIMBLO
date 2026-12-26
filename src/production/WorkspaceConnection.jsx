@@ -18,6 +18,11 @@ const effects = {
   dispatch:'Attempt up to 10 due notices for the configured local receiver. A processed notice can still fail.',
   retry:'Return this failed notice to the pending queue with the same event ID. Dispatch separately to attempt delivery.',
 };
+// Used while no receiver exists, so these reviews do not mention notices.
+const plainEffects = {
+  rotate:'The current credential stops working immediately.',
+  revoke:'The credential stops working immediately.',
+};
 const statuses = {pending:'Pending', failed:'Failed', sent:'Sent', cancelled:'Cancelled'};
 const id = value => typeof value==='string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 const version = value => Number.isSafeInteger(value) && value>0;
@@ -51,7 +56,7 @@ function failure(cause,writing) {
   if(signInAgain(cause))return signInAgain(cause);
   if([401,403,428].includes(cause?.status))return 'Owners need a recent sign-in. Check your access and sign in again.';
   if(cause?.status===409)return 'The connection or notice changed. Refresh the connection and review it again.';
-  if(cause?.status===503)return 'The service or local receiver is unavailable. Refresh the connection to check the latest status.';
+  if(cause?.status===503)return 'The service is unavailable. Refresh the connection to check the latest status.';
   return writing?'We could not confirm the change. Refresh the connection before trying again.':'Connection details are unavailable. Refresh the connection to try again.';
 }
 
@@ -171,7 +176,7 @@ export default function WorkspaceConnection({client,role}) {
     {notice?<p role="status" {...focus('message')}>{notice}</p>:null}
     {review?<div className="connection-review" role="group" aria-labelledby="connection-review-heading">
       <h3 id="connection-review-heading" {...focus('review')}>{labels[review.action]}?</h3>
-      <p>{effects[review.action]}</p>
+      <p>{(!receiver&&plainEffects[review.action])||effects[review.action]}</p>
       {review.row?<p>Event ID {review.row.eventId} · Relationship ID {review.row.partyId}</p>:null}
       <div className="connection-actions">
         <button type="button" onClick={()=>{if(token.state===state)update(token,{focus:review.row?.eventId||review.action});}}>Cancel</button>
@@ -194,10 +199,9 @@ export default function WorkspaceConnection({client,role}) {
       </dl>:<p>No credential issued.</p>}
       <div className="connection-actions">{connection?.enabled?<>{control('rotate')}{control('revoke')}</>:control('issue')}</div>
     </div>
-    <div className="connection-panel">
+    {receiver?<div className="connection-panel">
       <h3>Local notices</h3>
       <p>Notices contain IDs only. Dispatch sends up to 10 due notices to the local receiver.</p>
-      {!receiver?<p>Local receiver unavailable. Enabling, dispatch and retries require a configured receiver.</p>:null}
       {connection?.enabled?<><p>{connection.noticesEnabled?'Notices enabled':'Notices disabled'}{expired(connection)?' · Rotate the credential and enable notices again to resume delivery.':'.'}</p>
         <div className="connection-actions">
           {control(connection.noticesEnabled?'disableNotices':'enableNotices')}
@@ -217,6 +221,10 @@ export default function WorkspaceConnection({client,role}) {
           {row.status==='failed'?control('retry',row):null}
         </li>)}</ul>:<p>No recent notices for this credential.</p>}
       </>:null}
-    </div></>:null}
+    </div>:connection?.enabled&&connection.noticesEnabled?<div className="connection-panel">
+      <h3>Change notices</h3>
+      <p>Change notices are not available. You can turn them off.</p>
+      <div className="connection-actions">{control('disableNotices')}</div>
+    </div>:null}</>:null}
   </section>;
 }

@@ -1,11 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {intelligenceAccess,intelligenceApi} from './IntelligenceApi.js';
+import {useWording} from './wording.jsx';
 import './Intelligence.css';
 
-const utcDay=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
-const utcTime=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'UTC'});
-function Time({value,precise=false}){
+export function Time({value,precise=false}){
+ const {locale}=useWording();
+ const utcDay=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+ const utcTime=new Intl.DateTimeFormat(locale,{hour:'numeric',minute:'2-digit',timeZone:'UTC'});
  const date=new Date(value),exact=value.slice(0,-1).replace('T',' ')+' UTC';
  const label=utcDay.format(date)+' at '+utcTime.format(date).replaceAll('\u202f',' ')+' UTC';
  return <time dateTime={value} title={exact}>{precise?exact:label}</time>;

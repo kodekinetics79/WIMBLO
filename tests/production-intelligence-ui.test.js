@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {buildSync} from 'esbuild';
+import {buildSync,transformSync} from 'esbuild';
+import {readFileSync} from 'node:fs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {intelligenceApi,intelligenceAccess} from '../src/production/IntelligenceApi.js';
@@ -157,4 +158,15 @@ test('a list timeout during polling removes previously visible tasks and keeps a
  const h=session((p,o,n)=>n===2?list:n===4?new Promise(()=>{}):enabled);
  await h.mount();h.doc.poll();await tick();h.doc.expire();
  assert.doesNotMatch(h.html(),/workshop materials|Verify source/);assert.match(h.html(),/Turn off priorities/);
+});
+
+test('deadline dates and times follow the workspace locale',()=>{
+ const code=transformSync(readFileSync(new URL('../src/production/IntelligenceWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
+ const label=locale=>{
+  const module={exports:{}};
+  new Function('require','module','exports',code)(name=>name==='react'?React:name==='./wording.jsx'?{useWording:()=>({locale})}:{},module,module.exports);
+  return renderToStaticMarkup(React.createElement(module.exports.Time,{value:'2027-03-09T15:05:00.000Z'}));
+ };
+ assert.match(label('en-US'),/>Mar 9, 2027 at 3:05 PM UTC</);
+ assert.match(label('de-DE'),/>9\. März 2027 at 15:05 UTC</);
 });

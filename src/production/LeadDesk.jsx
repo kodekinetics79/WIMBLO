@@ -13,7 +13,8 @@ const transitions={
  new:['working','qualified','disqualified'],working:['qualified','disqualified'],
  qualified:['working','disqualified'],disqualified:['working']
 };
-const initial=stage=>({source:'',amount:'',currency:'USD',probability:String(stage?.probability??''),closeDate:'',stageId:stage?.stageId??''});
+// A null currency follows the workspace default until the person types one.
+const initial=stage=>({source:'',amount:'',currency:null,probability:String(stage?.probability??''),closeDate:'',stageId:stage?.stageId??''});
 const dateOk=value=>/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 const active=party=>party?.status==='active'&&!party.importRetiredAt&&UUID.test(party.partyId)&&typeof party.displayName==='string'&&party.displayName.trim();
 const ownerVersion=row=>row.ownerVersion===undefined?1:row.ownerVersion;
@@ -57,14 +58,14 @@ function createTerms(draft,party,pipeline,stages,partyWords){
 }
 
 export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange,ownerControls,interactionLocked=false}){
- const {terms}=useWording();
+ const {terms,defaultCurrency}=useWording();
  const constituent=lower(terms.constituent.singular),opportunity=lower(terms.opportunity.singular);
  const partyWords=lower(terms.person.singular)+' or '+lower(terms.organization.singular);
  const stages=(pipeline?.stages??[]).filter(stage=>stage.kind==='open').sort((a,b)=>a.position-b.position);
  const pipelineId=pipeline?.pipelineId;
  const enabled=Boolean(client&&!client.synthetic&&UUID.test(pipelineId)&&pipeline.status!=='retired');
  const [edits,setEdits]=useState(null),[party,setParty]=useState(null);
- const defaults=initial(stages[0]),draft=edits??defaults;
+ const defaults=initial(stages[0]),base=edits??defaults,draft={...base,currency:base.currency??defaultCurrency??''};
  const stageAvailable=stages.some(stage=>stage.stageId===draft.stageId);
  const [query,setQuery]=useState(''),[skip,setSkip]=useState(0),[search,setSearch]=useState({});
  const [page,setPage]=useState({status:'new',offset:0,rows:[]}),[names,setNames]=useState({});

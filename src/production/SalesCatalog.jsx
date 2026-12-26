@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {formatSalesAmount,isSalesCurrency,parseSalesAmount,salesScale,salesScaleFields} from '../../shared/salesMoney.js';
+import {useWording} from './wording.jsx';
 import './SalesCatalog.css';
 
 const PAGE=20;
@@ -46,6 +47,7 @@ function confirmed(product,expected){
 const uncertain=e=>!e?.status||e.status>=500||e.status===408||e.code==='UNREADABLE_RESPONSE';
 
 export default function SalesCatalog({client,readOnly=false}){
+ const {defaultCurrency}=useWording();
  const enabled=Boolean(client&&!client.synthetic);
  const [open,setOpen]=useState(false),[filter,setFilter]=useState(first),[search,setSearch]=useState('');
  const [page,setPage]=useState(null),[busy,setBusy]=useState(''),[editor,setEditor]=useState(null);
@@ -99,7 +101,7 @@ export default function SalesCatalog({client,readOnly=false}){
   returnTo.current=event?.currentTarget;
   setError('');setNotice('');
   edit({action,original,name:original?.name??'',sku:original?.sku??'',kind:original?.kind??'product',
-   price:original?formatSalesAmount(original.unitPriceCents,original.currency):'',currency:original?.currency??'USD'});
+   price:original?formatSalesAmount(original.unitPriceCents,original.currency):'',currency:original?.currency??defaultCurrency??''});
  }
  function change(field,value){
   if(!allowed.current||operation.current||pending.current||current.current!==draft||changingStatus||stale)return;

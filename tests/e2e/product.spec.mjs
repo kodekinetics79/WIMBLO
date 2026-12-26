@@ -605,7 +605,7 @@ test('Sales team targets, recovery and quota reports on desktop and mobile',asyn
  assert.equal(proof.cleanup,true);
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of proof.journeys){
-  for(const key of ['created','reloaded','revised','exactRetry','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+  for(const key of ['created','reloaded','revised','exactRetry','viewerReadOnly','staleSignIn','noOverflow'])assert.equal(row[key],true,key);
  }
 });
 

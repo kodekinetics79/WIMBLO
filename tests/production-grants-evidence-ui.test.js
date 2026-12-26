@@ -55,7 +55,7 @@ test('eligible grants display upload and download, while legacy, hidden, archive
   [writer,false,{uploaded:false},true,false],[writer,false,{uploaded:undefined},true,false],[writer,false,{grantId:randomUUID()},true,false],
   [{role:'viewer',writable:false},false,{},false,false],[{...admin,writable:false},false,{},false,false]]){
   const detail={grant,events:[],giftLinks:[],milestones:[],documents:[{...paper,...patch}]};
-  const html=renderToStaticMarkup(React.createElement(Detail,{grantId,client:{synthetic,upload(){},download(){}},seed:{detail},access}));
+  const html=renderToStaticMarkup(React.createElement(Detail,{grantId,client:{synthetic,upload(){},download(){}},seed:{detail,uploads:{uploadAvailable:true}},access}));
   assert.equal(html.includes('Upload evidence'),upload);assert.equal(html.includes('Download evidence Local report'),download);
  }
 });
@@ -163,4 +163,16 @@ const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403
 test('a stale sign-in while uploading evidence shows the shared sentence, not a permission claim',async()=>{
  const h=setup(()=>{throw staleSignIn();});await h.submit();
  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/with permission/);
+});
+
+test('uploads are offered only while the server says so; downloads stay',()=>{
+ const Detail=component('GrantsDetail').default;
+ const detail={grant,events:[],giftLinks:[],milestones:[],documents:[paper]};
+ const render=uploads=>renderToStaticMarkup(React.createElement(Detail,{grantId,client:{upload(){},download(){}},seed:{detail,uploads},access:writer}));
+ const off=render({uploadAvailable:false});
+ assert.doesNotMatch(off,/Upload evidence/);
+ assert.match(off,/<p[^>]*role="status"[^>]*>File uploads are not available yet\./);
+ assert.match(off,/File uploads are not available yet\.[^<]*<button type="button"[^>]*>Retry<\/button>/);
+ assert.ok(off.includes('Download evidence Local report'));assert.ok(off.includes('Register document'));
+ assert.doesNotMatch(render(null),/Upload evidence|not available yet/);
 });

@@ -40,3 +40,18 @@ test('a stale sign-in on private documents is not reported as missing permission
  const h=harness({request:async()=>{throw staleSignIn();}});h.render();await flush();const html=renderToStaticMarkup(h.render());
  assert.ok(html.includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(html,/permission/);h.unmount();
 });
+
+test('an unavailable scanner disables the upload form and says so in plain words',async()=>{
+ const h=harness({request:async()=>({documents:[],hasMore:false,uploadAvailable:false,unavailableReason:'File uploads are not available yet.'})});
+ h.render();await flush();const html=renderToStaticMarkup(h.render());
+ assert.match(html,/<p role="status">File uploads are not available yet\. Saved files can still be downloaded\.<\/p>/);
+ assert.match(html,/<fieldset disabled="">/);h.unmount();
+});
+
+test('the unavailable message has a Retry that checks again',async()=>{
+ let available=false;
+ const h=harness({request:async()=>({documents:[],hasMore:false,uploadAvailable:available,unavailableReason:available?null:'File uploads are not available yet.'})});
+ h.render();await flush();available=true;
+ await button(h.render(),'Retry').props.onClick();await flush();
+ assert.doesNotMatch(renderToStaticMarkup(h.render()),/not available yet|>Retry</);h.unmount();
+});

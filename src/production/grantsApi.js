@@ -55,6 +55,7 @@ export function createGrantsApi(client){
     reopenGrant:async(id,body,options)=>(await send('POST',`/${id}/reopen`,body,options)).grant,
     amendAward:async(id,body,options)=>(await send('POST',`/${id}/award`,body,options)).grant,
 
+    uploadAvailability:(grantId,{signal}={})=>client.request('/grants/'+encodeURIComponent(grantId)+'/evidence',{signal}),
     uploadEvidence:(grantId,bytes,query,{signal}={})=>client.upload('/grants/'+encodeURIComponent(grantId)+'/evidence',{bytes,query,signal}),
     downloadEvidence:(grantId,documentId,{signal}={})=>client.download('/grants/'+encodeURIComponent(grantId)+'/evidence/'+encodeURIComponent(documentId),{signal}),
     addDocument:async(grantId,body,options)=>(await send('POST',`/${grantId}/documents`,body,options)).document,

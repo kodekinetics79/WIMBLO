@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
+import {useWording} from './wording.jsx';
 import './SalesTargets.css';
 
 const path='/crm/sales-targets';
@@ -41,7 +42,9 @@ function Quota({target,currency,active}){
 }
 
 export default function SalesTargets({client,readOnly=false}){
- const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7)),[currency,setCurrency]=useState('USD');
+ const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7)),[chosen,setCurrency]=useState(null);
+ const {defaultCurrency,settingsFailed,reloadSettings}=useWording(),currency=chosen??defaultCurrency??'';
+ const awaiting=chosen===null&&defaultCurrency===undefined;
  const [data,setData]=useState(null),[teamId,setTeamId]=useState(''),[value,setValue]=useState('');
  const [busy,setBusy]=useState(''),[retry,setRetry]=useState(null),[stale,setStale]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -54,12 +57,15 @@ export default function SalesTargets({client,readOnly=false}){
   return ()=>{current.current?.abort();current.current=null;};
  },[client,readOnly]);
  useEffect(()=>{if(open&&error)feedback.current?.focus();},[open,error]);
+ // Loads the report that was waiting for the workspace currency.
+ useEffect(()=>{if(open&&defaultCurrency&&chosen===null&&!data)load();},[defaultCurrency]);
  if(!client||client.synthetic)return null;
 
  async function load(message=''){
   if(current.current||(retry&&!message))return;
   setData(null);setValue('');setTeamId('');setError('');setNotice(message);setStale(false);
   if(!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month))return setError('Choose a target month.');
+  if(awaiting)return;
   if(salesScale(currency)===null)return setError('Enter a supported currency code.');
   const controller=new AbortController();
   current.current=controller;setBusy('Loading targets…');
@@ -123,6 +129,10 @@ export default function SalesTargets({client,readOnly=false}){
     <label>Target currency<input name="targetCurrency" required maxLength={3} value={currency} disabled={locked} onChange={e=>{setCurrency(e.target.value.toUpperCase());setData(null);setNotice('');setError('');}}/></label>
     <button type="submit" disabled={locked}>Load targets</button>
    </form>
+   {awaiting&&!settingsFailed?<p role="status">Reading workspace settings…</p>:null}
+   {awaiting&&settingsFailed?<div role="alert" className="prod-inline-error">Could not read the workspace settings. Retry, or enter a currency.
+    <button type="button" onClick={()=>reloadSettings()}>Retry settings</button>
+   </div>:null}
    {busy||notice?<p role="status">{notice} {busy}</p>:null}
    {error?<div tabIndex={-1} role="alert" ref={feedback} className="prod-inline-error">{error}
     {retry?<button type="button" disabled={Boolean(busy)} onClick={()=>save(retry)}>Retry save</button>:null}

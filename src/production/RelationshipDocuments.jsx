@@ -51,7 +51,8 @@ function Documents({client,subjectId,writable=false,administrator=false}){
   {status==='loading'?<p role="status">Loading private documents…</p>:null}
   {status==='error'?<button type="button" disabled={busy} onClick={()=>load()}>Retry documents</button>:null}
   {status==='ready'?<>
-   {!available?<p role="status">{unavailableReason||'Private document storage or scanning is not configured.'} Existing metadata remains available.</p>:null}
+   {!available?<p role="status">{unavailableReason||'File uploads are not available yet.'} Saved files can still be downloaded.</p>:null}
+   {!available?<button type="button" disabled={busy} onClick={()=>load()}>Retry</button>:null}
    {!writable?<p>Documents are read-only for your role.</p>:null}
    {documents.length?<label>Saved document<select value={selected} disabled={busy} onChange={event=>open(event.target.value)}><option value="">New document</option>{documents.map(row=><option key={row.documentId} value={row.documentId}>{row.fileName} · revision {row.currentRevision}</option>)}</select></label>:<p>No private documents saved.</p>}
    {hasMore?<button type="button" disabled={busy} onClick={()=>load(true)}>Load more documents</button>:null}

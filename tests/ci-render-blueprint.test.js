@@ -30,7 +30,9 @@ test('production storage blueprint requires private native S3 and the document c
  assert.match(blueprint,/key: DOCUMENT_STORAGE_PROVIDER\n\s+value: s3/);
  assert.match(blueprint,/key: BACKUP_STORAGE_PROVIDER\n\s+value: s3/);
  assert.match(blueprint,/key: DOCUMENT_ENCRYPTION_KEY\n\s+sync: false/);
- assert.match(blueprint,/key: DATA_RESIDENCY_CONFIRMED\n\s+value: "true"/);
+ // A person confirms residency in the Render dashboard; the blueprint must not answer for them.
+ assert.match(blueprint,/key: DATA_RESIDENCY_CONFIRMED\n\s+sync: false\n/);
+ assert.doesNotMatch(blueprint,/key: DATA_RESIDENCY_CONFIRMED\n\s+value:/);
  assert.doesNotMatch(blueprint,/value: neon/);
  assert.doesNotMatch(blueprint,/AWS_ENDPOINT_URL_S3/);
 });

@@ -2,7 +2,7 @@
 
 ## Scope and cost boundary
 
-This runbook covers the industry-neutral PostgreSQL SaaS web and worker runtimes. It does not certify the legacy SQLite `npm start` runtime, the synthetic evaluator, a provider deployment, billing, customer UAT, or customer acceptance. Local certification performs no Git push, pull request, merge, deployment, hosting upgrade, paid check, or billable provider activation.
+This runbook covers the industry-neutral PostgreSQL SaaS web and worker runtimes. It does not certify the legacy SQLite `npm run start:legacy` runtime, the synthetic evaluator, a provider deployment, billing, customer UAT, or customer acceptance. Local certification performs no Git push, pull request, merge, deployment, hosting upgrade, paid check, or billable provider activation.
 
 ## Release gates
 
@@ -71,7 +71,7 @@ Inspection and controlled provisioning on 2026-11-12 established these boundarie
 >
 > - the existing Neon Launch project `wimblo` is in `aws-us-east-1`; main is migrated through schema version 18 and has separate migration, tenant-runtime, and control-runtime roles;
 > - Neon main has private `wimblo-production-documents` and `wimblo-production-backups` buckets. Live synthetic write/read/delete plus anonymous-read denial must pass before each promotion;
-- Render terminates TLS, redirects HTTP, keeps the application port off the public internet, and documents the first forwarded address as the real client. `TRUSTED_PROXY_PROVIDER=render` is accepted only when Render's injected hostname exactly matches `APP_ORIGIN`; do not generalize this profile or add wildcard CIDRs.
+- Render terminates TLS, redirects HTTP, keeps the application port off the public internet, and documents the first forwarded address as the real client. `TRUSTED_PROXY_PROVIDER=render` is accepted only when Render attests the platform: `RENDER=true`, and its injected hostname either matches `APP_ORIGIN` or is an `onrender.com` name while `APP_ORIGIN` is a custom domain; do not generalize this profile or add wildcard CIDRs.
 
 > **UNVERIFIED — conflicts with PRODUCTION-FOUNDATION-HANDOVER.md; confirm provider state before relying on this.**
 >
@@ -87,7 +87,7 @@ Schema version note (2026-12-11): the code in the repository working tree define
 
 Follow `server/production/runtimeConfig.js` as the authoritative validator. Keep database URLs, MFA/session keys, object-storage credentials, evidence bindings, and backup keys in provider secret storage. Never paste them into tickets, logs, Git, screenshots, or certification output. Use distinct TLS database URLs for tenant and control roles.
 
-On Render, set `TRUSTED_PROXY_PROVIDER=render`; Render supplies `RENDER=true` and `RENDER_EXTERNAL_HOSTNAME`. Startup rejects the profile unless the injected hostname exactly matches the hostname in `APP_ORIGIN`. The profile uses Render's documented first-address forwarding contract so appended client spoof entries cannot rotate authentication rate limits. Never set wildcard CIDRs or reuse this provider profile elsewhere. The non-HTTP worker does not use ingress trust.
+On Render, set `TRUSTED_PROXY_PROVIDER=render`; Render supplies `RENDER=true` and `RENDER_EXTERNAL_HOSTNAME`. Startup rejects the profile unless `RENDER=true` and the injected hostname matches the hostname in `APP_ORIGIN`, or the injected hostname is an `onrender.com` name and `APP_ORIGIN` is a custom domain. The profile uses Render's documented first-address forwarding contract so appended client spoof entries cannot rotate authentication rate limits. Never set wildcard CIDRs or reuse this provider profile elsewhere. The non-HTTP worker does not use ingress trust.
 
 Provision a third, non-runtime migration owner. It may be `NOSUPERUSER`, but it must hold `BYPASSRLS`; `applyMigrations` refuses before forced-RLS DDL, global backfills, or definer-function creation when the effective migration owner has neither `SUPERUSER` nor `BYPASSRLS`. This credential owns the schema and reviewed definer functions and runs only the explicit migration job and the operator commands below (`bootstrap:saas:production`, `provision:tenant`). The worker must never receive it, and the web runtime code never reads it. Tenant and control runtime roles remain `NOSUPERUSER NOBYPASSRLS`. After every migration, rerun the tenant/control grants because new runtime functions are not granted through `PUBLIC`; `npm run migrate:saas:production` (`server/production/migrate.js`) applies both grant sets itself in the same session and then re-verifies role hardening, so a separate rerun is only needed on a manual migration path.
 
