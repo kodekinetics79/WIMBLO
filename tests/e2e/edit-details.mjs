@@ -82,7 +82,7 @@ export async function runEditDetails({root,chrome}){
     await focusLands(page,form.getByRole('alert'),'the message');
     await first.fill(' ');await form.getByRole('button',{name:'Save changes',exact:true}).press('Enter');
     await focusLands(page,first,'the first invalid field');
-    await accessible(page,'section.relationship-details');await page.screenshot({path:`/private/tmp/claude-501/edit-details-${viewport.name}.png`});await noOverflow(page);await bigEnough(form);
+    await accessible(page,'section.relationship-details');await noOverflow(page);await bigEnough(form);
     await first.fill('Adah');await form.getByLabel('Why are you changing this?',{exact:true}).fill(WHY);
     assert.equal(await form.getByRole('checkbox',{name:/Also change the name shown in lists/}).isChecked(),true);
     const saved=responseFor(page,`/api/crm/parties/${party.partyId}/details`,'PATCH');
