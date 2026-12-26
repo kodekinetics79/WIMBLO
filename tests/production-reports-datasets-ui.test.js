@@ -71,7 +71,7 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
 });
 
@@ -199,6 +199,29 @@ test('payment amounts say they are the original amount and settlements offer num
   assert.ok(textOf(tree).includes(note));
   assert.equal(labels('marketing_campaigns').changedAt,'Latest change');
   assert.equal(labels('marketing_campaigns').emailDelivery,'Email sending');
+});
+
+test('payments recorded by hand are offered like the other payment records and are never called a test',()=>{
+  const offered=(modules,role)=>availableReportDatasets(modules,role).map(item=>item.dataset).includes('offline_payments');
+  const on=[core(),payments()];
+  for(const role of ['owner','admin'])assert.equal(offered(on,role),true,role);
+  for(const role of ['staff','viewer'])assert.equal(offered(on,role),false,role);
+  assert.equal(offered([core(),payments('disabled',off)],'owner'),false);
+  assert.deepEqual(reportAccessForDataset(on,'owner','offline_payments'),{dataset:'offline_payments',canImport:true,canSave:false,canExport:true});
+  const spec=REPORT_DATASETS.offline_payments;
+  assert.equal(spec.label,'Payments recorded by hand');
+  assert.deepEqual(spec.fixedColumns,['recordType']);
+  assert.deepEqual(spec.defaultColumns,['recordType','status','method','receivedOn','netText']);
+  assert.deepEqual([spec.fields.status.choices,spec.fields.method.choices],[['Received','Void'],['Cash','Cheque','Bank transfer']]);
+  assert.equal(spec.fields.netText.label,'Net held (text)');
+  assert.match(spec.dateBasis,/\(UTC\)$/);
+  const words=[spec.label,spec.pulse,spec.noun,spec.dateBasis,spec.note,...Object.values(spec.fields).map(field=>field.label)].join(' | ');
+  assert.doesNotMatch(words,/\btest\b|\bpaid\b|\bsent\b/i);
+  assert.deepEqual(buildReportDefinition({dataset:'offline_payments',columns:['netText']}).definition.columns,['recordType','netText']);
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:on,initialDashboard:{total:1}});
+  let tree=h.render(p);choose(tree,'offline_payments');tree=h.render(p);
+  assert.ok(textOf(tree).includes('Net is what is still held: money returned is taken off, and a void payment has a net of zero.'));
+  assert.equal(named(tree,'column-recordType').props.disabled,true);
 });
 
 test('a status filter offers the wording the report shows',()=>{
