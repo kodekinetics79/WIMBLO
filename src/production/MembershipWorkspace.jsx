@@ -107,8 +107,8 @@ export function MembershipSession({client,access}){
  const history=page=>load({enrollmentId:row.enrollmentId,page,version:row.version});
  function open(action,item=null){setDialog({action,row:item});}
  function close(command){setPending(command||null);setDialog(null);}
- function refuse(status){
-  close();setView({target:row?{enrollmentId:row.enrollmentId}:target,error:failure(status)});
+ function refuse(status,note){
+  close();setView({target:row?{enrollmentId:row.enrollmentId}:target,error:failure(status)+(note?' '+note:'')});
  }
  function saved({command,result}){
   return load(command.isPlan?{plans:true}:{enrollmentId:result.enrollmentId},{command,result});

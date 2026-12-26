@@ -94,7 +94,13 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
   try{result=await createOfflinePaymentsApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
-   if(denied(err)){onRecovery(false);onRefused(err.status);return;}
+   if(denied(err)){
+    // The screen is cleared, so the warning about the first save travels with the refusal.
+    onRecovery(false);
+    onRefused(err.status,retrying&&[403,404].includes(err.status)?
+     'The earlier save is still unconfirmed. Check the payments list once you have access.':undefined);
+    return;
+   }
    // A refused retry says nothing about the first save when the sign-in is old, or when a conflict gives no rule:
    // the first request may still have been finishing. Keep the same request.
    const unsure=retrying&&(err?.code===SIGN_IN_AGAIN||(err?.status===409&&err.code==='REQUEST_REFUSED'));
@@ -147,9 +153,10 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
    {data.currency?<strong>{providerLinked(data)?'Recorded by hand:':'Paid'} {money(data.currency,data.heldMinor)} of {money(data.currency,data.dueMinor)}</strong>:null}
    {providerLinked(data)?<p>A provider payment is linked to this term. It is not included in this amount.</p>:null}
    {data.heldOther.map(other=><p key={other.currency}>Also holding {money(other.currency,other.heldMinor)} from earlier dues in another currency.</p>)}
-   {data.heldOther.length&&data.dueMinor>0&&data.status!=='unavailable'?
+   {data.heldOther.length&&data.dueMinor>0&&data.status!=='unavailable'&&access.writable?
     <p>To record {data.currency}, first record that money as returned, or void it if it was entered by mistake.</p>:null}
    {data.status==='unavailable'?<p>Payments is paused, so these payments can only be read.</p>:null}
+   {access.writable?null:<p>Membership is paused. Turn it on to record a payment.</p>}
    <div className="mb-labels"><span>{paymentStatusWords('dues',data.status)}</span></div>
    {data.canRecord?<div className="fr-actions"><button type="button" onClick={()=>open('record')}>Record payment</button></div>:null}
    {data.payments.length?<ul className="mb-list" aria-label="Payments">{data.payments.map(row=>{

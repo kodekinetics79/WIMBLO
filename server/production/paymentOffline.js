@@ -91,7 +91,7 @@ function elsewhere(rows,due){
 function room(due,others,currency,amount){
  if(due.dueMinor<=0)refuse('Nothing is owed for this term.');
  const other=others.find(row=>row.currency!==currency);
- if(other)refuse(`Earlier payments for this term are in ${other.currency}. Void them before recording ${currency}.`);
+ if(other)refuse(`Earlier payments for this term are in ${other.currency}. Before recording ${currency}, record that money as returned, or void it if it was entered by mistake.`);
  const left=due.dueMinor-sumOf(others,due);
  if(left<=0)refuse('This term is already paid in full.');
  if(amount>left)refuse(`Only ${money(currency,left)} is still owed for this term.`);
