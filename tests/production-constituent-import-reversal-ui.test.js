@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -17,7 +19,7 @@ function harness({respond,permitted=true,synthetic=false}={}){
  let index=0,state=[],cleanups=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){const i=index++;if(!(i in cleanups))cleanups[i]=fn();}};
  const module={exports:{}},source=readFileSync(new URL('../src/production/ConstituentImport.jsx',import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id==='react'?mock:id==='../../shared/peopleCsvMapping.js'?peopleCsv:{__esModule:true,default:()=>null},module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='react'?mock:id==='../../shared/peopleCsvMapping.js'?peopleCsv:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
  const calls=[],applied=[],closed=[];
  const props={permitted,client:{synthetic,request:async(path,options)=>{calls.push([path,options]);return respond?respond(path,options,calls):{review};}},onApplied:r=>applied.push(r),onClose(){closed.push(true);}};
  return {unmount(){for(const cleanup of cleanups)cleanup?.();},render(){index=0;return module.exports.default(props);},calls,applied,closed};
@@ -278,4 +280,24 @@ test('import history searches the current page locally by date, record type or p
  input(h,'importHistorySearch','');
  assert.match(markup(h),new RegExp(batchId));
  assert.equal(h.calls.length,1);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on import history and reversal is not reported as a role problem',async()=>{
+ const h=harness({respond:async()=>{throw staleSignIn();}});
+ await click(h,'Browse imports');assert.ok(markup(h).includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(markup(h),/your role/);
+ await click(h,'Close history');await inspect(h);
+ assert.ok(markup(h).includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(markup(h),/your role/);
+});
+
+test('an unconfirmed reversal that then meets an old sign-in says to check for it before trying again',async()=>{
+ let applies=0,reviews=0;
+ const h=harness({respond:async path=>{if(path.endsWith('/review')){if(++reviews>1)throw staleSignIn();return {review};}if(++applies===1)throw error(0);throw staleSignIn();}});
+ await inspect(h);await apply(h);
+ for(const action of ['Retry reversal','Check reversal status']){
+  await click(h,action);
+  const text=markup(h);
+  assert.match(text,/Could not confirm (the )?reversal (outcome|status)\./,action);assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),action);
+  assert.match(text,/After signing in, check the import history to see whether it was saved before trying again\./,action);
+ }
 });

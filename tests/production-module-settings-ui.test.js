@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -25,7 +27,7 @@ function harness(handle){
   useEffect(fn,next){const i=index++;if(!deps[i]||next.some((value,j)=>value!==deps[i][j]))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});}
  };
  const module={exports:{}};
- new Function('require','module','exports',transformSync(source,{loader:'jsx',format:'cjs'}).code)(id=>id==='react'?react:{},module,module.exports);
+ new Function('require','module','exports',transformSync(source,{loader:'jsx',format:'cjs'}).code)(id=>id==='react'?react:wordingModules[id]??{},module,module.exports);
  const props={client:{async request(path,options={}){calls.push({path,method:options.method||'GET',body:options.body,signal:options.signal});return handle(path,options);}},onChanged:modules=>changes.push(modules)};
  const render=()=>{index=0;effects=[];const tree=module.exports.default(props);for(const effect of effects)effect();return tree;};
  function find(node,match){
@@ -310,4 +312,13 @@ test('a switch refused because the session ended says so',async()=>{
  const app=shell(),before=await app.start();app.refuseSwitch(fail(401));
  await before.onSwitchTenant('b');
  assert.match(app.signIn(),/session expired/);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on modules, loading or saving, is not reported as a role problem',async()=>{
+ const load=await ready(()=>{throw staleSignIn();});
+ assert.ok(load.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(load.html(),/owner or administrator/);
+ const save=await ready((path,options)=>{if(options.method)throw staleSignIn();return {modules:list()};});
+ save.click('Turn on Events');save.type('reason','Spring events');await save.submit();await tick();
+ assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(save.html(),/owner or administrator|or role/);
 });

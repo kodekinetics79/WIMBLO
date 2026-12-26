@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {formatSalesAmount,isSalesCurrency,parseSalesAmount,salesScale,salesScaleFields} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
 import './SalesCatalog.css';
@@ -83,7 +84,7 @@ export default function SalesCatalog({client,readOnly=false}){
    if(!validPage(result,next.status))throw new Error('Invalid catalog page');
    setPage(result);
   }catch(e){
-   if(!controller.signal.aborted)setError(e?.status===403?'You do not have access to the catalog.':'Could not load the catalog. Refresh the catalog to try again.');
+   if(!controller.signal.aborted)setError(signInAgain(e)||(e?.status===403?'You do not have access to the catalog.':'Could not load the catalog. Refresh the catalog to try again.'));
   }finally{
    if(operation.current===controller){operation.current=null;setBusy('');}
   }
@@ -126,7 +127,7 @@ export default function SalesCatalog({client,readOnly=false}){
    if(controller.signal.aborted)return;
    if(method==='POST'&&(uncertain(e)||(replay&&e?.status!==409))){
     pending.current=request;setRetry(request);
-    setError('Creation could not be confirmed. Keep this catalog open and retry the same item.');
+    setError(unconfirmedSignIn(e,'Creation is still unconfirmed.')||'Creation could not be confirmed. Keep this catalog open and retry the same item.');
    }else if(method==='POST'&&e?.status===409&&!replay){
     setError('This SKU is already in use. Check active and archived items or enter a different SKU.');
    }else if(e?.status===409||e?.status===404||uncertain(e)){
@@ -134,7 +135,7 @@ export default function SalesCatalog({client,readOnly=false}){
     setError(replay?'The original item may already exist. Refresh the catalog and verify its SKU before adding another item.':
      'The item changed or the save could not be confirmed. Refresh the catalog to review the current record before editing again.');
    }else{
-    setError(e?.status===401||e?.status===403?'Check your access and sign in again if necessary.':'The item could not be saved. Check the details and try again.');
+    setError(signInAgain(e)||(e?.status===401||e?.status===403?'Check your access and sign in again if necessary.':'The item could not be saved. Check the details and try again.'));
    }
    return;
   }finally{
