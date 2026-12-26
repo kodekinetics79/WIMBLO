@@ -129,6 +129,20 @@ Procedure:
 
 Slug uniqueness is enforced by the application, not by a database constraint: the `tenants` table has no slug column. The command takes advisory locks on the slug and key, then looks the slug and key up in earlier `tenant.provisioned` rows of `wimblo_platform.control_audit`. A tenant created any other way (direct SQL, `bootstrap:saas:production`) is invisible to that check, so provision additional tenants only through this command. The unit tests for the command (`tests/production-tenant-provisioning.test.js`, `tests/production-tenant-provisioning-cli.test.js`) are the only evidence this repository has for it; it has not been run against a real PostgreSQL, and the end-to-end invitation acceptance (sign-up, MFA enrolment, first sign-in) for a provisioned owner is UNVERIFIED.
 
+## Owner invitation links
+
+With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`).
+
+Accepted limit, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
+
+- Using the link while signed out tells the issuer whether the invited email already has a Wimblo account (refused with 409).
+- If it has none, the same step creates that account, with a password and authenticator the issuer chose.
+- Generic refusal messages and the identical creation response do not close this, because both assume that only the invitee has the token.
+
+Closing it needs delivery straight to the invited address, or another proof that the person accepting controls it.
+
+The page removes the code from the address bar before its first request, but the original visit may remain in browser-wide history. If the invitation is unused, that entry works for up to 72 hours. Revoke the invitation if a link may have been seen.
+
 ## Worker polling and database idle cost
 
 The worker (`server/production/worker.js`) never stops polling. Each idle cycle it asks for the runnable tenant list through the control-only function (cached for 5 seconds) and runs one tenant-scoped claim transaction per runnable tenant, then sleeps for the idle poll interval. `JOB_IDLE_POLL_MS` sets that interval: default 1000, accepted range 250 to 60000, not set in `render.yaml` (so 1000 applies). While work is being claimed the worker waits a shorter 50 ms busy interval between passes instead. At the default, an idle worker therefore sends at least one transaction per runnable tenant per second, around the clock (read from `runWorker` and `createTenantIdCache`; not measured).

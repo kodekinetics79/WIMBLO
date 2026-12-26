@@ -56,6 +56,16 @@ Set `DOCUMENT_STORAGE_PROVIDER=none` on both services. There is then no document
 - Stored documents and their records are kept, not deleted, but cannot be downloaded while this is set. To turn documents back on, keep the old document bucket and the same `DOCUMENT_ENCRYPTION_KEY`, then restore the `s3` settings.
 - Grant evidence files are off too: upload and download report that private storage or scanning is unavailable.
 
+## Owner invitation links
+
+| Setting | Value |
+|---|---|
+| `INVITATION_DELIVERY` | Unset or empty: invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. Any other value stops start-up. |
+
+The link is built from `APP_ORIGIN`. Wimblo sends no email: anyone who has the link can use it. It works once and ends after 72 hours. A lost link cannot be shown again; revoke the invitation and create another.
+
+Before turning this on, read the accepted limit under "Owner invitation links" in [the operations runbook](docs/operations/WIMBLO-CRM-RUNBOOK.md): the issuer can learn whether an email already has an account.
+
 ## Your own domain
 
 1. Add the domain to the web service in Render and create the DNS record it asks for.
@@ -86,8 +96,7 @@ The cost: a database outage does not mark the service unhealthy. Point an extern
 
 - **No file scanner.** Uploads stay off. The application only talks to a ClamAV scanner on the same machine (`CLAMAV_SOCKET_PATH`, or `CLAMAV_HOST` with `CLAMAV_PORT`), and the Blueprint provides none.
 - **No scheduled backup.** The backup bucket is checked at start-up, but nothing writes database backups to it on a schedule. Set up backups with your database provider and test a restore.
-- **No email.** Invitations are not sent for you, and there is no self-service password reset.
+- **No email.** Invitations are not sent for you (see "Owner invitation links" above), and there is no self-service password reset.
 - **Payments and marketing sending** have no provider connected.
-- **Optional modules** have no on/off screen.
 - **Workspace connection change notices** have no receiver.
 - **One web instance only.** Request limits are held in memory.

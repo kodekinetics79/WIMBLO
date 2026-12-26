@@ -141,6 +141,14 @@ test('document scanner is optional but configured endpoints must be local and bo
  const configured=resolveSaasRuntimeConfig({...env,CLAMAV_SOCKET_PATH:'/run/clamav/clamd.sock'},'/srv/wimblo');assert.equal(JSON.stringify(configured.publicMetadata()).includes('/run/clamav'),false);
 });
 
+test('SaaS invitation links are an explicit setting, off when unset, and need the exact HTTPS origin',()=>{
+ assert.equal(resolveSaasRuntimeConfig(validEnv(),'/srv/wimblo').invitationDelivery,null);
+ assert.equal(resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY:''},'/srv/wimblo').invitationDelivery,null);
+ assert.equal(resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY:'link'},'/srv/wimblo').invitationDelivery,'link');
+ for(const INVITATION_DELIVERY of ['email','true','LINK'])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY},'/srv/wimblo'),{message:'SaaS production INVITATION_DELIVERY must be unset or link.'});
+ for(const APP_ORIGIN of ['http://app.wimblo.example','http://localhost:3000',undefined])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY:'link',APP_ORIGIN},'/srv/wimblo'),{message:'SaaS production requires APP_ORIGIN to be an exact HTTPS origin.'});
+});
+
 const documentsOff=()=>{
  const env={...validEnv(),DOCUMENT_STORAGE_PROVIDER:'none',BACKUP_STORAGE_PROVIDER:'s3'};
  for(const name of ['DOCUMENT_STORAGE_BUCKET','DOCUMENT_STORAGE_NAMESPACE','DOCUMENT_STORAGE_PRIVATE_CONFIRMED'])delete env[name];
