@@ -25,7 +25,7 @@ function harness(name,props,imports={}){
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
   new Function('require','module','exports',code)(key=>key==='react'?mock:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
-  const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
+  const render=(component=module.exports.default,p=props,element)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(element)tree.props.ref.current=element;if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {props,render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.())};
 }
 const email='recipient@example.test',password='  passphrase of length  ',token='opaque-invitation';
@@ -366,6 +366,26 @@ test('a helper gets the same banner above the open view, which stays where it wa
   notify({type:'sign-in-again'});
   const [banner,view]=h.render().props.children;
   assert.equal(banner.type.name,'SignInBanner');assert.equal(view.type,before[1].type);assert.equal(view.key,before[1].key);
+});
+
+test('a size report that arrives after the banner has left the page is harmless',async()=>{
+  const workspace=()=>null,active={membershipId:'current',tenantId:'org',identityId:'recipient',status:'active'};let notify,report;
+  const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),subscribeSession:listener=>{notify=listener;},
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:[active]}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+  h.render();await flush();notify({type:'sign-in-again'});
+  const banner=find(h.render(),node=>node.type===workspace).props.banner,root={style:{}};
+  const saved={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
+  Object.assign(globalThis,{document:{documentElement:root,querySelectorAll:()=>[],activeElement:null},window:{addEventListener(){},removeEventListener(){}},
+    ResizeObserver:class{constructor(callback){report=callback;}observe(){}disconnect(){}}});
+  try{
+    const shown=h.render(banner.type,banner.props,{closest:()=>null,offsetHeight:40,contains:()=>false});
+    assert.equal(root.style.scrollPaddingTop,'48px');
+    // React clears the ref before it runs the effect's cleanup, and the observer can report in between.
+    shown.props.ref.current=null;
+    assert.doesNotThrow(()=>report());
+    h.unmount();assert.equal(root.style.scrollPaddingTop,'');
+  }finally{Object.assign(globalThis,saved);}
 });
 
 test('setting up an authenticator with a stale sign-in returns to the password form and says why',async()=>{

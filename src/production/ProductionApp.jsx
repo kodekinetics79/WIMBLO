@@ -72,15 +72,16 @@ function SignInBanner({count,onDismiss}){
  },[count]);
  // Scrolling to a focused control must stop below whatever is stuck to the top, or the control is hidden under it.
  useEffect(()=>{
-  if(typeof document==='undefined'||!node.current)return;
-  const root=document.documentElement;
+  // The element is held here: the ref is already empty when the observer reports the banner leaving.
+  const element=node.current,root=globalThis.document?.documentElement;
+  if(!element||!root)return;
   const measure=()=>{
-   const head=node.current.closest('.prod-sticky-head');
-   const covering=head&&getComputedStyle(head).display!=='contents'?head:node.current;
+   const head=element.closest('.prod-sticky-head');
+   const covering=head&&getComputedStyle(head).display!=='contents'?head:element;
    root.style.scrollPaddingTop=covering.offsetHeight+8+'px';
   };
   measure();
-  const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure);observer?.observe(node.current);
+  const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure);observer?.observe(element);
   window.addEventListener('resize',measure);
   return()=>{observer?.disconnect();window.removeEventListener('resize',measure);root.style.scrollPaddingTop='';};
  },[]);
