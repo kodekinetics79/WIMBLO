@@ -1,6 +1,7 @@
 // Display labels, the stage graph and small pure rules for the Grants pack (see docs/superpowers/plans/2026-12-11-grants-pack-v1.md, sections 3 and 8).
 // The server is the authority for every rule here; this module only decides what the screens offer so a person is not led into a refusal.
 import {MONTHS} from './fundraisingLabels.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 const list=pairs=>Object.freeze(pairs.map(([value,label])=>Object.freeze({value,label})));
 
@@ -12,8 +13,14 @@ export const DOCUMENT_STATUSES=list([['draft','Draft'],['final','Final'],['submi
 export const VISIBILITIES=list([['staff','Staff and above'],['admin','Owner and admin only']]);
 export const DOCUMENT_SOURCES=list([['external','External reference'],['object','Stored object (advanced)']]);
 export const INTEGRITY_BASES=list([['object_catalog','Checked against the stored object'],['staff_supplied','Supplied by staff, not independently verified']]);
-export const DRIFT_REASONS=list([['gift_missing','The gift can no longer be found'],['gift_not_posted','The gift was voided or refunded'],['amount_changed','The gift amount changed after it was linked'],
-  ['party_changed','The gift now belongs to a different donor'],['currency_changed','The gift currency changed'],['type_changed','The gift is no longer a grant gift']]);
+// Codes are stored values; only the labels follow the workspace's words.
+const driftPairs=({gift,donor})=>{
+  const one=lower(gift.singular);
+  return [['gift_missing',`The ${one} can no longer be found`],['gift_not_posted',`The ${one} was voided or refunded`],['amount_changed',`The ${one} amount changed after it was linked`],
+    ['party_changed',`The ${one} now belongs to a different ${lower(donor.singular)}`],['currency_changed',`The ${one} currency changed`],['type_changed',`The ${one} is no longer a grant ${one}`]];
+};
+export const DRIFT_REASONS=list(driftPairs(resolveTerms()));
+export const driftLabel=(reason,terms=resolveTerms())=>driftPairs(terms).find(([value])=>value===reason)?.[1]??reason??'—';
 
 // A milestone kind maps to the evidence category that can complete it.
 export const KIND_CATEGORY=Object.freeze({application:'proposal',report:'report',agreement:'agreement'});
@@ -49,10 +56,12 @@ export const isOverdue=(item,today)=>item?.status==='open'&&typeof item.dueDate=
 
 const EVENT_LABELS=Object.freeze({'grant.created':'Grant created','grant.updated':'Grant details changed','grant.stage_changed':'Stage changed','grant.reopened':'Grant reopened',
   'grant.award_amended':'Award amended','document.registered':'Document registered','document.archived':'Document archived','milestone.created':'Milestone added',
-  'milestone.updated':'Milestone changed','milestone.completed':'Milestone completed','milestone.reopened':'Milestone reopened','gift_link.created':'Gift linked','gift_link.unlinked':'Gift unlinked'});
-export function eventLabel(action){
+  'milestone.updated':'Milestone changed','milestone.completed':'Milestone completed','milestone.reopened':'Milestone reopened'});
+const LINK_EVENTS=Object.freeze({'gift_link.created':'linked','gift_link.unlinked':'unlinked'});
+export function eventLabel(action,terms=resolveTerms()){
   if(typeof action!=='string'||!action)return 'Change recorded';
   if(EVENT_LABELS[action])return EVENT_LABELS[action];
+  if(LINK_EVENTS[action])return `${terms.gift.singular} ${LINK_EVENTS[action]}`;
   const text=action.replace(/[._]+/g,' ').trim();
   return text?text[0].toUpperCase()+text.slice(1):'Change recorded';
 }

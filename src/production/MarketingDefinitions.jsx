@@ -4,13 +4,16 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {mayManage} from './MarketingApi.js';
 import {definitionCommand,createDefinitionsApi,savedNotice} from './MarketingDefinitionsApi.js';
 import './MarketingDefinitions.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
-const partyNames={all:'People and organizations',person:'People',organization:'Organizations'};
+const partyNames=({person,organization})=>({all:`${person.plural} and ${lower(organization.plural)}`,person:person.plural,organization:organization.plural});
 const criteria='Only active CRM records matching every filter are included. Enter exact tag and list names without commas. A name that does not exist matches no one. Leave all filters open to include every eligible record.';
 
 function Filters({row}){
+ const {terms}=useWording();
  return <div className="mk-labels">
-  <span>{partyNames[row.partyType]}</span><span>{row.tag?'Tag · '+row.tag:'Any tag'}</span><span>{row.list?'List · '+row.list:'Any list'}</span>
+  <span>{partyNames(terms)[row.partyType]}</span><span>{row.tag?'Tag · '+row.tag:'Any tag'}</span><span>{row.list?'List · '+row.list:'Any list'}</span>
  </div>;
 }
 function Content({row}){
@@ -21,6 +24,7 @@ function Content({row}){
 
 export function DefinitionDialog({client,access,kind,row,approve,recovery,onSaved,onClose,onRefused}){
  const audience=kind==='audiences';
+ const {terms}=useWording();
  const title=approve?'Approve template':(row?'Edit ':'New ')+(audience?'audience':'template');
  const [fields,setFields]=useState(recovery?.body||row||{partyType:'all',tag:null,list:null});
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -67,7 +71,7 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
     {row?<small>Editing version {row.version}</small>:null}
     <label>{audience?'Audience name':'Template name'}<input data-autofocus="" required maxLength={120} {...bind('name')}/></label>
     {audience?<>
-     <label>Party type<select {...bind('partyType')}>{Object.entries(partyNames).map(([value,label])=>
+     <label>Party type<select {...bind('partyType')}>{Object.entries(partyNames(terms)).map(([value,label])=>
       <option key={value} value={value}>{label}</option>)}</select></label>
      <label>Tag<input maxLength={80} placeholder="Any tag" {...bind('tag')}/></label>
      <label>List<input maxLength={80} placeholder="Any list" {...bind('list')}/></label>

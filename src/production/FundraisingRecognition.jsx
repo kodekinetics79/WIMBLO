@@ -4,6 +4,9 @@ import {signInAgain} from '../../shared/signInAgain.js';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import './FundraisingRecognition.css';
+import {useWording} from './wording.jsx';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+
 
 const kinds={soft_credit:'Soft credit',in_honor:'In honor of',in_memory:'In memory of'};
 const statuses={active:'Active',withdrawn:'Withdrawn',ineligible:'Ineligible'};
@@ -66,14 +69,15 @@ function verifyLedger(data,gift,saved){
 }
 
 function Entry({entry,showGift=false}){
+ const {terms}=useWording(),giftWord=terms.gift.singular;
  return <>
   <div><strong>{entry.displayName}</strong> · {kinds[entry.kind]} · <strong>{statuses[entry.status]}</strong></div>
   <div id={'fr-rec-id-'+entry.recognitionId}>Record ID <code>{entry.partyId}</code></div>
-  {showGift?<><div>Gift on {entry.giftDate} · {entry.externalRef||'No external reference'}</div><div>Gift ID <code>{entry.giftId}</code></div></>:null}
+  {showGift?<><div>{giftWord} on {entry.giftDate} · {entry.externalRef||'No external reference'}</div><div>{giftWord} ID <code>{entry.giftId}</code></div></>:null}
   <div>Added <time dateTime={entry.createdAt}>{entry.createdAt.slice(0,10)}</time>
    {entry.withdrawnAt?<> · Withdrawn <time dateTime={entry.withdrawnAt}>{entry.withdrawnAt.slice(0,10)}</time> · {entry.reason}</>:null}
   </div>
-  {entry.status==='ineligible'?<p>This gift or recipient no longer qualifies. The original record remains in history.</p>:null}
+  {entry.status==='ineligible'?<p>This {lower(giftWord)} or recipient no longer qualifies. The original record remains in history.</p>:null}
  </>;
 }
 
@@ -88,6 +92,8 @@ export function GiftRecognition({client,access,gift,onReload}){
  const flight=useRef(null),feedback=useRef(null),reasonField=useRef(null);
  const activeClient=useMemo(()=>recipientSearch(client,true),[client]);
  const hold=useLoadFocus();
+ const {terms}=useWording(),giftWord=lower(terms.gift.singular),donorWord=lower(terms.donor.singular);
+ const person=lower(terms.person.singular),organization=lower(terms.organization.singular);
  useEffect(()=>()=>flight.current?.abort(),[client,gift.giftId,gift.version]);
  useEffect(()=>{const free=hold.claim();if(free&&(error||notice))feedback.current?.focus();},[error,notice]);
  useEffect(()=>{if(withdraw)reasonField.current?.focus();},[withdraw]);
@@ -105,7 +111,7 @@ export function GiftRecognition({client,access,gift,onReload}){
    const data=await api.readRecognition(gift.giftId,{signal});
    if(signal.aborted)return;
    const message=verifyLedger(data,gift,saved);
-   if(data.giftVersion!==gift.version){hold.settle();setStale(true);return setError('The gift changed. Reload the gift to see its current recognition.');}
+   if(data.giftVersion!==gift.version){hold.settle();setStale(true);return setError(`The ${giftWord} changed. Reload the ${giftWord} to see its current recognition.`);}
    setLedger(data);
    if(saved)setNotice(message);
   }catch(e){
@@ -131,10 +137,11 @@ export function GiftRecognition({client,access,gift,onReload}){
    if(signal.aborted)return;
    if([400,401,403,404,409].includes(e.status)){
     setPending(null);setLedger(null);reset();
-    setError(denied(e)||(e.code==='CONFLICT_REFUSED'?e.message:e.status===409?'Recognition or eligibility changed. Reload recognition and check the latest entries.':'Check the gift and recipient. Reload recognition before trying again.'));
+    setError(denied(e)||(e.code==='CONFLICT_REFUSED'?e.message:
+      e.status===409?'Recognition or eligibility changed. Reload recognition and check the latest entries.':`Check the ${giftWord} and recipient. Reload recognition before trying again.`));
    }else{
     setPending(body);
-    setError('Save unconfirmed. Retry the same request before leaving this gift.');
+    setError(`Save unconfirmed. Retry the same request before leaving this ${giftWord}.`);
    }
   }finally{
    if(flight.current===request){flight.current=null;setBusy('');}
@@ -150,9 +157,9 @@ export function GiftRecognition({client,access,gift,onReload}){
    if(!validReason(reason.trim()))return setError('Enter a withdrawal reason of 1 to 500 characters on one line.');
    return save({...base,action:'withdraw',recognitionId:withdraw,reason:reason.trim()});
   }
-  if(!eligible||!id(party?.partyId))return setError('Select an active person or organization.');
-  if(kind==='soft_credit'&&party.partyId===gift.partyId)return setError('Soft credit must go to someone other than the gift donor.');
-  if(ledger.entries.some(e=>e.partyId===party.partyId&&e.kind===kind&&e.status!=='withdrawn'))return setError('This recognition already exists on the gift.');
+  if(!eligible||!id(party?.partyId))return setError(`Select an active ${person} or ${organization}.`);
+  if(kind==='soft_credit'&&party.partyId===gift.partyId)return setError(`Soft credit must go to someone other than the ${giftWord} ${donorWord}.`);
+  if(ledger.entries.some(e=>e.partyId===party.partyId&&e.kind===kind&&e.status!=='withdrawn'))return setError(`This recognition already exists on the ${giftWord}.`);
   return save({...base,action:'grant',kind,partyId:party.partyId});
  }
  function toggle(){
@@ -163,13 +170,13 @@ export function GiftRecognition({client,access,gift,onReload}){
  }
  return <div className="fr-recognition fr-no-print">
   <button type="button" aria-expanded={open} className="prod-secondary" disabled={Boolean(pending||busy==='Saving recognition…')} onClick={toggle}>Manage recognition</button>
-  {open?<section aria-label="Gift recognition">
-   <h3>Gift recognition</h3>
+  {open?<section aria-label={`${terms.gift.singular} recognition`}>
+   <h3>{terms.gift.singular} recognition</h3>
    <p>{privacy}</p>
    {busy?<p role="status">{busy}</p>:null}
    {error?<div ref={feedback} className="prod-inline-error fr-inline-error" role="alert" tabIndex={-1}>{error}
     {pending?<button type="button" disabled={Boolean(busy)} onClick={()=>save(pending)}>Retry recognition</button>:null}
-    {stale?<button type="button" onClick={onReload}>Reload gift</button>:null}
+    {stale?<button type="button" onClick={onReload}>{`Reload ${giftWord}`}</button>:null}
    </div>:null}
    {notice?<p ref={feedback} role="status" tabIndex={-1}>{notice}</p>:null}
    {!busy&&!pending&&!stale?<button type="button" className="prod-secondary" onClick={()=>load()}>{ledger?'Refresh recognition':'Reload recognition'}</button>:null}
@@ -190,11 +197,11 @@ export function GiftRecognition({client,access,gift,onReload}){
       <select id="fr-rec-type" value={kind} onChange={e=>{setKind(e.target.value);setError('');}}>
        {Object.entries(kinds).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></div>
-     <FundraisingDonorPicker client={activeClient} inputId="fr-rec-party" label="Recognize a person or organization" value={party} onChange={p=>{setParty(p);setError('');}}/>
-     <small>Choose another active record for soft credit. A tribute can honor or remember the donor.</small>
+     <FundraisingDonorPicker client={activeClient} inputId="fr-rec-party" label={isBuiltIn(terms.person.singular)&&isBuiltIn(terms.organization.singular)?`Recognize ${an(person)} or ${organization}`:`Recognize from ${lower(terms.person.plural)} or ${lower(terms.organization.plural)}`} value={party} onChange={p=>{setParty(p);setError('');}}/>
+     <small>Choose another active record for soft credit. A tribute can honor or remember the {donorWord}.</small>
      <button type="submit">Add recognition</button>
     </form>:null}
-    {!eligible?<p>{canGrant(gift)?'This gift has reached the recognition limit.':'Only posted gifts other than fees can receive new recognition.'}</p>:null}
+    {!eligible?<p>{canGrant(gift)?`This ${giftWord} has reached the recognition limit.`:`Only posted ${lower(terms.gift.plural)} other than fees can receive new recognition.`}</p>:null}
    </>:null}
   </section>:null}
  </div>;
@@ -206,6 +213,7 @@ export function RecognitionDirectory({client,access,renderGift}){
  const directoryClient=useMemo(()=>recipientSearch(client,false),[client]);
  const [party,setParty]=useState(null),[page,setPage]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null);
+ const {terms}=useWording();
  useEffect(()=>()=>flight.current?.abort(),[client]);
  useEffect(()=>{
   if(!returnTo.current||selectedGift||busy)return;
@@ -242,7 +250,7 @@ export function RecognitionDirectory({client,access,renderGift}){
  });
  return <section className="fr-recognition fr-no-print" aria-label="Recognition by recipient">
   <h2>Recognition</h2>
-  <p>{privacy} To add or withdraw recognition, open the original gift in Gifts.</p>
+  <p>{privacy} To add or withdraw recognition, open the original {lower(terms.gift.singular)} in {terms.gift.plural}.</p>
   <FundraisingDonorPicker client={directoryClient} inputId="fr-rec-search" label="Find recognition for" value={party} onChange={select}/>
   <button type="button" ref={searchButton} disabled={busy||!party} onClick={()=>show(0)}>Show recognition</button>
   {busy?<p role="status">Loading recognition…</p>:null}
@@ -250,7 +258,7 @@ export function RecognitionDirectory({client,access,renderGift}){
   {page?<><p role="status">{page.entries.length?'Showing '+(page.offset+1)+'–'+(page.offset+page.entries.length)+' · Newest first':'No recognition found.'}</p>
    <ol start={page.offset+1}>{page.entries.map(entry=><li key={entry.recognitionId}><Entry entry={entry} showGift/>
     {renderGift?<button id={'fr-rec-open-'+entry.recognitionId} type="button" className="prod-secondary"
-     onClick={()=>onOpenGift(entry.giftId,entry.recognitionId)}>Open gift</button>:null}
+     onClick={()=>onOpenGift(entry.giftId,entry.recognitionId)}>{`Open ${lower(terms.gift.singular)}`}</button>:null}
    </li>)}</ol>
    <div className="fr-actions">
     {page.offset?<button type="button" className="prod-secondary" onClick={()=>show(page.offset-10)}>Previous page</button>:null}

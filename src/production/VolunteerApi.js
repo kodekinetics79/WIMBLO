@@ -1,4 +1,5 @@
 import {repeatOffset,zoneOf} from './workspaceTime.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 const base='/volunteer/opportunities';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const text=v=>typeof v==='string'&&Boolean(v.trim());
@@ -71,8 +72,8 @@ function utc(value){
  check(Number.isFinite(date.getTime())&&!value.startsWith('0000')&&date.toISOString().slice(0,16)===value,'Enter a valid date and time.');
  return date.toISOString();
 }
-export function volunteerCommand({action,access,detail,shift,signup},fields){
- check(access.write,'Volunteer scheduling is read-only.');
+export function volunteerCommand({action,access,detail,shift,signup},fields,terms=resolveTerms()){
+ check(access.write,`${terms.volunteer.singular} scheduling is read-only.`);
  const requestId=crypto.randomUUID();
  if(action==='create')return {action,path:base,body:{requestId,name:label(fields.name,'the opportunity name',160),
   location:label(fields.location,'the location',200),description:label(fields.description,'the description',1000,1,true)}};
@@ -93,7 +94,7 @@ export function volunteerCommand({action,access,detail,shift,signup},fields){
  check(id(shiftId)&&detail.shifts.some(row=>row.shiftId===shiftId));
  const path=root+'/shifts/'+shiftId+'/signups';
  if(action==='signup'){
-  check(id(fields.person?.partyId),'Choose an active person from the results.');
+  check(id(fields.person?.partyId),`Choose an active ${lower(terms.person.singular)} from the results.`);
   return {action,opportunityId,shiftId,path,body:{requestId,partyId:fields.person.partyId}};
  }
  check(action==='cancel'&&id(signup.signupId)&&positive(signup.version)&&signup.shiftId===shiftId&&
@@ -144,7 +145,7 @@ export function createVolunteerApi(client){
  return api;
 }
 
-export function verifyVolunteerSave({opportunity,shifts,signups},{action,body},result){
+export function verifyVolunteerSave({opportunity,shifts,signups},{action,body},result,terms=resolveTerms()){
  check(result.opportunityId===opportunity.opportunityId);
  if(action==='create'){
   check(opportunity.name===body.name&&opportunity.description===body.description&&opportunity.location===body.location);
@@ -167,7 +168,7 @@ export function verifyVolunteerSave({opportunity,shifts,signups},{action,body},r
  if(result.promotedSignupId){
   const next=signups.find(item=>item.signupId===result.promotedSignupId&&item.shiftId===shift.shiftId);
   check(next&&next.signupId!==row.signupId&&next.status!=='waitlisted');
-  return next.status==='confirmed'?'Signup cancelled. '+next.displayName+' was promoted from the waitlist. Check the roster for all confirmed volunteers.':'Signup cancelled. The promoted signup has since been cancelled. Check the current roster.';
+  return next.status==='confirmed'?'Signup cancelled. '+next.displayName+` was promoted from the waitlist. Check the roster for all confirmed ${lower(terms.volunteer.plural)}.`:'Signup cancelled. The promoted signup has since been cancelled. Check the current roster.';
  }
  return 'Signup cancelled.';
 }

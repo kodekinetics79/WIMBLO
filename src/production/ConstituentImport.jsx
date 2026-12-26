@@ -2,16 +2,20 @@ import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv} from '../../shared/peopleCsvMapping.js';
+import {useWording} from './wording.jsx';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
 
 const MAX_BYTES=1024*1024;
-const TYPES=Object.freeze({
- people:{label:'People',columns:'external_key,display_name,first_name,last_name',help:'Use stable person identifiers from the source system. Optional existing_party_id links an exact matching active person in this organization by record ID, without overwriting it.'},
- organizations:{label:'Organizations',columns:'external_key,display_name,legal_name',help:'Use stable organization identifiers from the source system. Optional existing_party_id links an exact matching active organization in this organization by record ID, without overwriting it.'},
- contacts:{label:'Contact points',columns:'external_key,party_type,party_external_key,type,value',help:'Import people and organizations first. Use the same source system and their external keys. party_type: people or organizations. type: email, phone, address or website. Contact preferences, verification and consent are not imported.'},
+const typesFor=({person,organization})=>({
+ people:{label:person.plural,columns:'external_key,display_name,first_name,last_name',help:`Use stable ${lower(person.singular)} identifiers from the source system. Optional existing_party_id links an exact matching active ${lower(person.singular)} in this organization by record ID, without overwriting it.`},
+ organizations:{label:organization.plural,columns:'external_key,display_name,legal_name',help:`Use stable ${lower(organization.singular)} identifiers from the source system. Optional existing_party_id links an exact matching active ${lower(organization.singular)} in this organization by record ID, without overwriting it.`},
+ contacts:{label:'Contact points',columns:'external_key,party_type,party_external_key,type,value',help:`Import ${lower(person.plural)} and ${lower(organization.plural)} first. Use the same source system and their external keys. party_type: people or organizations. type: email, phone, address or website. Contact preferences, verification and consent are not imported.`},
  relationships:{label:'Relationships',columns:'external_key,from_party_type,from_party_external_key,to_party_type,to_party_external_key,type,effective_from',help:'Both parties must already be imported in the same source system. Party types: people or organizations. type: employee, owner, member, parent, partner or other. effective_from: YYYY-MM-DD.'}
 });
+// The kinds of import are fixed; only their words follow the workspace.
+const TYPES=Object.freeze(typesFor(resolveTerms()));
 const SOURCE=/^[\x20-\x7e]{1,120}$/;
 const SHA=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -122,6 +126,7 @@ function headers(item){return {...csvHeaders(item),'Idempotency-Key':item.idempo
 // Raw CSV and its idempotency key live only in the mounted, tenant-bound review.
 // No upload, draft, or session storage is created on the client.
 export default function ConstituentImport({client,permitted=false,onClose,onApplied,initialReversalBatchId=''}){
+ const {terms}=useWording(),types=typesFor(terms);
  const [entityType,setEntityType]=useState('people'),[sourceSystem,setSourceSystem]=useState(''),[selectedFile,setSelectedFile]=useState(null),
   [preview,setPreview]=useState(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(''),
   [error,setError]=useState(''),[completed,setCompleted]=useState(null),[uncertain,setUncertain]=useState(false),
@@ -437,24 +442,24 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
    }
   }}finally{finish(controller);}
  }
- const locked=Boolean(busy)||uncertain||reversalUncertain,ready=canApply(preview),template=TYPES[entityType]||TYPES.people;
+ const locked=Boolean(busy)||uncertain||reversalUncertain,ready=canApply(preview),template=types[entityType]||types.people;
  const mapping=selectedFile?.mapping;
  const canLink=entityType==='people'||entityType==='organizations';
  const ignored=mapping?selectedFile.headers.length-Object.keys(mapping).length:0;
  const choices=mapping?Object.values(mapping).filter(Boolean):[];
  const reused=choices.filter((name,index)=>choices.indexOf(name)!==index);
  const query=historySearch.trim().toLowerCase();
- const matches=historyPage?.batches?.filter(row=>[row.batchId,TYPES[row.entityType].label,
+ const matches=historyPage?.batches?.filter(row=>[row.batchId,types[row.entityType].label,
   row.createdAt,row.committedAt,row.reversedAt,historyTime.format(new Date(row.committedAt))]
   .some(text=>text?.toLowerCase().includes(query)))??[];
  const issues=Array.isArray(preview?.errors)?preview.errors.slice(0,100):[];
  if(!allowed)return <section className="prod-state"><h2>Import unavailable</h2><p>Only an authorized workspace owner or administrator may import production records.</p></section>;
  return <section className="constituent-import" aria-labelledby="constituent-import-heading" aria-busy={Boolean(busy)}>
-  <header className="constituent-import-heading"><div><h2 id="constituent-import-heading" ref={heading} tabIndex={-1}>Import constituent records</h2><p>Review a CSV before adding or updating records in this organization.</p></div><button type="button" className="prod-secondary" disabled={locked} onClick={()=>{if(!operation.current&&!pendingOutcome.current&&!pendingReversal.current)onClose?.();}}>{completed?'Return to directory':'Close import'}</button></header>
+  <header className="constituent-import-heading"><div><h2 id="constituent-import-heading" ref={heading} tabIndex={-1}>Import {lower(terms.constituent.singular)} records</h2><p>Review a CSV before adding or updating records in this organization.</p></div><button type="button" className="prod-secondary" disabled={locked} onClick={()=>{if(!operation.current&&!pendingOutcome.current&&!pendingReversal.current)onClose?.();}}>{completed?'Return to directory':'Close import'}</button></header>
   {completed?<section className="constituent-import-result"><div role="status"><h3>{completed.reversal?'Historical import':'Import complete'}</h3><p>{completed.reversal?<>This import originally added {completed.insertedCount} records and has since been reversed.</>:<>{completed.insertedCount} new, {completed.updatedCount} updated and {completed.unchangedCount} unchanged or linked. The confirmed batch is reconciled.</>}</p></div><p className="constituent-party-id">Batch ID: <code>{completed.batchId}</code></p>{!completed.reversal&&completed.insertedCount>0&&completed.updatedCount===0&&completed.unchangedCount===0?<div className="constituent-import-actions"><button type="button" className="prod-secondary" disabled={locked} onClick={()=>inspectReversal(completed.batchId)}>Review this batch for reversal</button></div>:!completed.reversal?<p>Only batches containing new records without updates or links are eligible for reversal.</p>:null}</section>:null}
-  <form className="constituent-import-form" aria-label="Prepare constituent import" onSubmit={previewFile}>
+  <form className="constituent-import-form" aria-label={`Prepare ${lower(terms.constituent.singular)} import`} onSubmit={previewFile}>
    <div className="constituent-import-fields">
-    <label htmlFor="constituent-type">Record type<select id="constituent-type" name="entityType" value={entityType} onChange={changeEntity} disabled={locked}>{Object.entries(TYPES).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
+    <label htmlFor="constituent-type">Record type<select id="constituent-type" name="entityType" value={entityType} onChange={changeEntity} disabled={locked}>{Object.entries(types).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
     <div><label>Source system<input name="sourceSystem" autoComplete="off" maxLength={120} required placeholder="e.g. legacy-crm" value={sourceSystem} onChange={changeSource} disabled={locked} aria-describedby="import-source-help"/></label><small id="import-source-help">Reuse this identifier for related files and later imports.</small></div>
    </div>
    <div className="constituent-import-template"><h3>CSV template</h3><code>{template.columns}</code><p>{template.help}</p><p>UTF-8 CSV, up to 1 MiB and 1,000 data rows. Do not include other personal data in the file.</p></div>
@@ -538,7 +543,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
        {query?<p role="status">{matches.length?`${matches.length} of ${historyPage.batches.length} imports`:'No matches on this page.'}</p>:null}
        <ol>{matches.map(batch=><li key={batch.batchId}>
         <div>
-         <p id={'history-summary-'+batch.batchId}><strong>{TYPES[batch.entityType].label}</strong> · Committed <time dateTime={batch.committedAt}>{historyTime.format(new Date(batch.committedAt))}</time></p>
+         <p id={'history-summary-'+batch.batchId}><strong>{types[batch.entityType].label}</strong> · Committed <time dateTime={batch.committedAt}>{historyTime.format(new Date(batch.committedAt))}</time></p>
          <p>Previewed <time dateTime={batch.createdAt}>{historyTime.format(new Date(batch.createdAt))}</time></p>
          <p>{batch.insertedCount} new, {batch.updatedCount} updated and {batch.unchangedCount} unchanged or linked</p>
          {batch.reversedAt?<p><strong>Reversed</strong> <time dateTime={batch.reversedAt}>{historyTime.format(new Date(batch.reversedAt))}</time></p>:null}
@@ -561,9 +566,9 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
     <div className="constituent-import-actions"><button type="submit" className="prod-secondary" disabled={locked||!validBatchId(reversalBatchId.trim())}>{busy==='reversal-review'?'Checking batch…':'Review previous import'}</button></div>
    </form>
    {reversalErrorText?<p className="constituent-import-error" role="alert">{reversalErrorText}</p>:null}
-   {reversalReceipt?<div role="status" className="constituent-import-result"><h3>Reversal confirmed</h3><p>{reversalReceipt.reversedCount} records retired ({TYPES[reversalReceipt.entityType].label}). Original import history and source mappings are retained; records were not deleted.</p><p className="constituent-party-id">Batch ID: <code>{reversalReceipt.batchId}</code></p><p>Confirmed at <time dateTime={new Date(reversalReceipt.reversedAt).toISOString()}>{new Date(reversalReceipt.reversedAt).toISOString()}</time></p></div>:null}
+   {reversalReceipt?<div role="status" className="constituent-import-result"><h3>Reversal confirmed</h3><p>{reversalReceipt.reversedCount} records retired ({types[reversalReceipt.entityType].label}). Original import history and source mappings are retained; records were not deleted.</p><p className="constituent-party-id">Batch ID: <code>{reversalReceipt.batchId}</code></p><p>Confirmed at <time dateTime={new Date(reversalReceipt.reversedAt).toISOString()}>{new Date(reversalReceipt.reversedAt).toISOString()}</time></p></div>:null}
    {reversalReview?<>
-    <p role="status"><strong>{reversalReview.reversedCount} records</strong> eligible for retirement ({TYPES[reversalReview.entityType].label}).</p>
+    <p role="status"><strong>{reversalReview.reversedCount} records</strong> eligible for retirement ({types[reversalReview.entityType].label}).</p>
     <p>This action will {reversalReview.entityType==='relationships'?'end the reviewed relationships':reversalReview.entityType==='contacts'?'retire the reviewed contact points':'mark the reviewed records inactive'}. It does not remove records or reverse a later correction.</p>
     <p>Review expires at <time dateTime={new Date(reversalReview.expiresAt).toISOString()}>{new Date(reversalReview.expiresAt).toISOString()}</time></p>
     <label>Reason for reversal<textarea name="reversalReason" value={reversalReason} minLength={10} maxLength={300} rows={3} disabled={locked} onChange={event=>{if(!operation.current&&!pendingReversal.current)setReversalReason(event.target.value);}} aria-describedby="reversal-reason-help"/></label>

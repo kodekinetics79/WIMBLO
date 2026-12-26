@@ -2,6 +2,8 @@ import {signInAgain} from '../../shared/signInAgain.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import './RelationshipProfile.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const types={text:'Text',number:'Number',date:'Date',boolean:'Yes or no'};
 const safeText=text=>typeof text==='string'&&!/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(text);
@@ -60,6 +62,7 @@ const initial={fields:[],profile:null,draft:{},fieldLabel:'',fieldType:'text',bu
 
 export default function RelationshipProfile({client,party,writable=false,administrator=false,disabled=false}){
   const {partyId,status}=party;
+  const {terms}=useWording();
   const path='/crm/parties/'+encodeURIComponent(partyId)+'/profile';
   const editable=writable&&status==='active';
   const [state,setState]=useState(initial);
@@ -188,7 +191,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     {profile&&editable&&administrator?<form aria-label="Create custom field" onSubmit={event=>submit(event,true)} noValidate>
       <fieldset disabled={blocked||fields.length>=50}>
         <legend>Create custom field</legend>
-        <p>{fields.length>=50?'This workspace has reached the limit of 50 custom fields.':'New fields are available on all people and organizations in this workspace.'}</p>
+        <p>{fields.length>=50?'This workspace has reached the limit of 50 custom fields.':`New fields are available on all ${lower(terms.person.plural)} and ${lower(terms.organization.plural)} in this workspace.`}</p>
         <div className="profile-grid">
           <label>Field label<input name="fieldLabel" maxLength={80} value={fieldLabel} onChange={change} aria-invalid={invalid==='fieldLabel'||undefined}
             aria-describedby={invalid==='fieldLabel'?'profile-error':undefined}/></label>

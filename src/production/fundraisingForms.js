@@ -2,6 +2,7 @@
 // Types: text, textarea, date, select, money, number (whole numbers), checkbox, donor.
 // `when(values)` hides a field, and skips its validation, until the other values call for it.
 import {parseMoneyToCents} from './fundraisingMoney.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 export const todayIso=()=>new Date().toISOString().slice(0,10);
 
@@ -17,7 +18,7 @@ export const initialValuesOf=fields=>Object.fromEntries(fields.map(spec=>[
 
 export const shownFields=(fields,values)=>fields.filter(spec=>!spec.when||spec.when(values));
 
-export function validateFields(specs,values){
+export function validateFields(specs,values,terms=resolveTerms()){
   const fields=shownFields(specs,values);
   const errors={},clean={};
   for(const spec of fields){
@@ -28,7 +29,7 @@ export function validateFields(specs,values){
       continue;
     }
     if(spec.type==='donor'){
-      if(!raw?.partyId){if(spec.required)errors[spec.name]='Choose the donor.';clean[spec.name]=null;}else clean[spec.name]=raw;
+      if(!raw?.partyId){if(spec.required)errors[spec.name]=`Choose the ${lower(terms.donor.singular)}.`;clean[spec.name]=null;}else clean[spec.name]=raw;
       continue;
     }
     const text=typeof raw==='string'?raw.trim():typeof raw==='number'?String(raw):'';

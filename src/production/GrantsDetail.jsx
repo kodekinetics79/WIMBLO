@@ -8,9 +8,11 @@ import GrantsStageDialog from './GrantsStageDialog.jsx';
 import {inlineError,statusBadge,useResource} from './FundraisingStates.jsx';
 import {grantsGate} from './GrantsStates.jsx';
 import {createGrantsApi} from './grantsApi.js';
-import {DOCUMENT_CATEGORIES,DOCUMENT_STATUSES,DRIFT_REASONS,GRANT_STAGES,INTEGRITY_BASES,MILESTONE_KINDS,MILESTONE_STATUSES,VISIBILITIES,allowedNextStages,eventLabel,isOverdue} from './grantsLabels.js';
+import {DOCUMENT_CATEGORIES,DOCUMENT_STATUSES,GRANT_STAGES,INTEGRITY_BASES,MILESTONE_KINDS,MILESTONE_STATUSES,VISIBILITIES,allowedNextStages,driftLabel,eventLabel,isOverdue} from './grantsLabels.js';
 import {labelOf} from './fundraisingLabels.js';
 import {formatMoney,sumCents} from './fundraisingMoney.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const fieldLabel=text=><span className="gr-evidence-label" aria-hidden="true">{text}</span>;
 const flag=text=><span className="fr-flag"><span aria-hidden="true">!</span> {text}</span>;
@@ -25,6 +27,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
   const resource=useResource(signal=>api.getGrant(grantId,{signal}),[client,grantId],seed?.detail);
   const [dialog,setDialog]=useState(null),[notice,setNotice]=useState('');
   const [pendingUpload,setPendingUpload]=useState(null);
+  const {terms}=useWording(),giftTerm=terms.gift.singular,giftWord=lower(giftTerm),giftsWord=lower(terms.gift.plural);
   const uploadable=canUploadEvidence(client,access);
   const uploads=useResource(async signal=>uploadable?api.uploadAvailability(grantId,{signal}):null,[client,grantId,uploadable],seed?.uploads);
   // A kept request stays resumable: the server confirms a stored upload without the scanner.
@@ -51,7 +54,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     document:()=><DocumentRegisterDialog {...common} documents={documents}/>,archive:()=><DocumentArchiveDialog {...common} document={target}/>,
     link:()=><GiftLinkDialog {...common} giftLinks={links}/>,unlink:()=><GiftUnlinkDialog {...common} link={target}/>
   };
-  const driftFor=linkId=>(rec?.drift||[]).filter(item=>item.linkId===linkId).map(item=>labelOf(DRIFT_REASONS,item.reason));
+  const driftFor=linkId=>(rec?.drift||[]).filter(item=>item.linkId===linkId).map(item=>driftLabel(item.reason,terms));
   const fact=(label,value)=><div key={label}><dt>{label}</dt><dd>{value??'—'}</dd></div>;
   const period=grant.awardPeriodStart&&grant.awardPeriodEnd?`${grant.awardPeriodStart} to ${grant.awardPeriodEnd}`:null;
 
@@ -134,33 +137,34 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     </section>
 
     <section aria-labelledby="gr-gifts-title">
-      <header className="fr-panel-head"><h3 id="gr-gifts-title">Gifts and reconciliation</h3>{writable&&['awarded','closed'].includes(grant.stage)?<button type="button" onClick={open('link')}>Link gift</button>:null}</header>
-      {!applicable?<p>Gifts can be linked once the grant is awarded.</p>:null}
+      <header className="fr-panel-head"><h3 id="gr-gifts-title">{terms.gift.plural} and reconciliation</h3>
+        {writable&&['awarded','closed'].includes(grant.stage)?<button type="button" onClick={open('link')}>{`Link ${giftWord}`}</button>:null}</header>
+      {!applicable?<p>{terms.gift.plural} can be linked once the grant is awarded.</p>:null}
       {applicable&&reconciliation.status==='loading'&&rec===null?<p role="status">Checking reconciliation…</p>:null}
       {applicable&&reconciliation.status==='error'?inlineError(reconciliation.error,{onReload:reconciliation.reload}):null}
       {rec?<>
         {rec.available===false?<p className="fr-note">Fundraising is not available to your role, so received amounts and drift cannot be checked.</p>:null}
         <dl className="fr-facts">
-          {fact('Requested',money(rec.requestedCents))}{fact('Awarded',rec.awardUnknown||!Number.isSafeInteger(rec.awardedCents)?'Award amount not recorded':money(rec.awardedCents))}{fact('Linked to gifts',money(rec.linkedCents))}
+          {fact('Requested',money(rec.requestedCents))}{fact('Awarded',rec.awardUnknown||!Number.isSafeInteger(rec.awardedCents)?'Award amount not recorded':money(rec.awardedCents))}{fact(`Linked to ${giftsWord}`,money(rec.linkedCents))}
           {rec.available===false?null:<>{fact('Received',money(rec.receivedCents))}{fact('Balance remaining',money(rec.balanceCents))}</>}
         </dl>
         {rec.available===false?null:(rec.drift?.length
-          ?<ul className="gr-drift" aria-label="Drift found">{rec.drift.map(item=><li key={`${item.linkId}-${item.reason}`}>{flag(labelOf(DRIFT_REASONS,item.reason))} Gift {item.giftId}</li>)}</ul>
-          :<p>No drift found: every linked gift still matches what was linked.</p>)}
-        <p className="fr-help">As of {rec.asOf}. Received counts posted grant gifts dated on or before that day.</p></>:null}
+          ?<ul className="gr-drift" aria-label="Drift found">{rec.drift.map(item=><li key={`${item.linkId}-${item.reason}`}>{flag(driftLabel(item.reason,terms))} {giftTerm} {item.giftId}</li>)}</ul>
+          :<p>No drift found: every linked {giftWord} still matches what was linked.</p>)}
+        <p className="fr-help">As of {rec.asOf}. Received counts posted grant {giftsWord} dated on or before that day.</p></>:null}
       {links.length?<table role="table" className="fr-table gr-detail-table">
-        <caption>Linked gifts for {grant.name}</caption>
+        <caption>Linked {giftsWord} for {grant.name}</caption>
         <thead className="sr-only" role="rowgroup"><tr role="row">
-          <th scope="col">Gift</th><th scope="col">Amount when linked</th><th scope="col">Gift date</th><th scope="col">Linked on</th><th scope="col">Status</th><th scope="col">Drift</th>
+          <th scope="col">{giftTerm}</th><th scope="col">Amount when linked</th><th scope="col">{giftTerm} date</th><th scope="col">Linked on</th><th scope="col">Status</th><th scope="col">Drift</th>
           <th scope="col">Actions</th></tr></thead>
         <tbody role="rowgroup">{links.map(item=><tr key={item.linkId} role="row">
-          <th scope="row" role="rowheader" id={'gr-gift-'+item.linkId}>Gift {item.giftId}</th>
+          <th scope="row" role="rowheader" id={'gr-gift-'+item.linkId}>{giftTerm} {item.giftId}</th>
           <td role="cell">{fieldLabel('Amount when linked')}{money(item.amountCentsAtLink)}</td>
-          <td role="cell">{fieldLabel('Gift date')}{item.giftDateAtLink}</td>
+          <td role="cell">{fieldLabel(`${giftTerm} date`)}{item.giftDateAtLink}</td>
           <td role="cell">{fieldLabel('Linked on')}{day(item.linkedAt)}</td>
           <td role="cell">{fieldLabel('Status')}{item.unlinked?`Unlinked ${day(item.unlinked.at)}: ${item.unlinked.reason}`:'Active'}</td>
           <td role="cell">{fieldLabel('Drift')}{item.unlinked?'—':rec&&rec.available!==false?(driftFor(item.linkId).join('; ')||'None'):'Not checked'}</td>
-          <td role="cell">{writable&&!item.unlinked?<button type="button" className="prod-secondary" aria-label={`Unlink gift of ${money(item.amountCentsAtLink)} dated ${item.giftDateAtLink}`}
+          <td role="cell">{writable&&!item.unlinked?<button type="button" className="prod-secondary" aria-label={`Unlink ${giftWord} of ${money(item.amountCentsAtLink)} dated ${item.giftDateAtLink}`}
             aria-describedby={'gr-gift-'+item.linkId} onClick={open('unlink',item)}>Unlink</button>:null}</td></tr>)}</tbody>
       </table>:null}
     </section>
@@ -168,7 +172,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     <section aria-labelledby="gr-history-title">
       <h3 id="gr-history-title">History</h3>
       {events.length?<ol className="fr-history">{events.map(item=><li key={item.eventId}>
-        <strong>{eventLabel(item.action)}</strong> <small>{stamp(item.at)} by {who(item.actorIdentityId)}</small>
+        <strong>{eventLabel(item.action,terms)}</strong> <small>{stamp(item.at)} by {who(item.actorIdentityId)}</small>
         {item.details?.from&&item.details?.to?<p>{labelOf(GRANT_STAGES,item.details.from)} to {labelOf(GRANT_STAGES,item.details.to)}</p>:null}
         {item.details?.reason?<p>Reason: {item.details.reason}</p>:null}</li>)}</ol>:<p>No history yet.</p>}
       {data.eventsTruncated?<p className="fr-help">Showing the latest events only (up to 100).</p>:null}

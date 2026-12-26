@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -22,7 +23,7 @@ const source=path=>readFileSync(new URL(path,root),'utf8');
 
 function transform(path){
   const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?React:id.endsWith('.css')?{}:{__esModule:true,default:()=>null};
+  const require=id=>id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]??{__esModule:true,default:()=>null};
   new Function('require','module','exports',code)(require,module,module.exports);
   return module.exports;
 }

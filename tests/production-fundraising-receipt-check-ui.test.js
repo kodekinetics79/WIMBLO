@@ -29,6 +29,7 @@ function setup(reply){
  let i=0;
  const state=[],calls=[];
  const Check=component('FundraisingReceiptCheck',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(){}});
  const client={request:async(path,options)=>{calls.push({path,...options});return reply(calls.length);}};
@@ -108,6 +109,7 @@ test('a stale sign-in on the receipt comparison shows the shared sentence',async
 test('a stale sign-in on the gift import review shows the shared sentence',async()=>{
  let i=0;const state=[];
  const Import=component('FundraisingImport',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
  const client={request:async()=>{throw staleSignIn();}};

@@ -1,5 +1,7 @@
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import React, {useEffect, useRef, useState} from 'react';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const PAGE_SIZE = 20;
 const SEARCH_LIMIT = 100;
@@ -21,13 +23,14 @@ const empty = party => ({source: party, candidates: {status: 'idle', rows: [], n
 const unavailable = 'Merge unavailable; additional review required.';
 
 function PartyFacts({party, label}) {
+  const {terms} = useWording();
   const fields = party.partyType === 'person'
     ? [['First name', 'firstName'], ['Middle name', 'middleName'], ['Last name', 'lastName'], ['Preferred name', 'preferredName'], ['Birth date', 'birthDate']]
     : [['Legal name', 'legalName'], ['Domain', 'domain'], ['Industry', 'industry'], ['Founded on', 'foundedOn']];
   const details = party.partyType === 'person' ? party.person : party.organization;
   return <div style={{overflowWrap: 'anywhere'}}>
     <p>{label}: <strong>{party.displayName}</strong> · saved version {party.version}</p>
-    <dl><dt>Record ID</dt><dd>{party.partyId}</dd><dt>Record type</dt><dd>{party.partyType}</dd>
+    <dl><dt>Record ID</dt><dd>{party.partyId}</dd><dt>Record type</dt><dd>{terms[party.partyType]?lower(terms[party.partyType].singular):party.partyType}</dd>
       {fields.filter(([, key]) => typeof details?.[key] === 'string' && details[key].length > 0 && details[key].length <= 500)
         .map(([name, key]) => <React.Fragment key={key}><dt>{name}</dt><dd>{details[key]}</dd></React.Fragment>)}
     </dl>
@@ -51,6 +54,7 @@ function validReceipt(result, attempt) {
 }
 
 export default function RelationshipMerge({client, party, writable = false, administrator = false, onMerged, onOpenParty}) {
+  const {terms} = useWording();
   const reasonHintId = React.useId();
   const [state, setState] = useState(() => empty(party));
   const reviewHeading = useRef(null), previewButton = useRef(null), retryButton = useRef(null), resultMessage = useRef(null);
@@ -221,7 +225,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
   const success = state.receipt;
   return <section className="relationship-saved-work" aria-label="Duplicate review and merge">
     <h3>Duplicate review</h3>
-    <p>Name matches are weak suggestions, not proof that two records describe the same person or organization.</p>
+    <p>Name matches are weak suggestions, not proof that two records describe the same {lower(terms.person.singular)} or {lower(terms.organization.singular)}.</p>
     <p>Only active, unreferenced records of the same type can be merged. The survivor’s fields stay unchanged. The source remains readable in its original record; nothing is transferred or deleted.</p>
     {party.status === 'merged' ? <div>
       <p ref={resultMessage} tabIndex={-1}>Retained original: <strong>{party.displayName}</strong>. This record is read-only.</p>
