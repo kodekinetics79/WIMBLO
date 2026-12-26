@@ -25,8 +25,10 @@ export const MEMBERSHIP_SERVICE_DATASETS=Object.freeze({
    endsOn:['ends_on','date',true],cancelledOn:['cancelled_on','date',true]},
   {datePlain:true}),
  // One row per assessed term from its latest decision. A voided row keeps the time it was assessed.
+ // Reads bind no actor, so requireDataset is what protects dues. Binding one would apply the dues row policy and
+ // leave this dataset silently empty while Core is paused.
  membership_dues:dataset('membership','membership_dues','request_id','assessed_at',
-  `SELECT tenant_id,request_id,enrollment_id,status,amount_minor,currency,currency_scale,assessed_at,
+  `SELECT tenant_id,request_id,enrollment_id,status,amount_minor,currency,currency_scale::bigint AS currency_scale,assessed_at,
     currency||' '||(CASE currency_scale WHEN 0 THEN amount_minor::numeric WHEN 2 THEN amount_minor*0.01 WHEN 3 THEN amount_minor*0.001 END)::text AS amount_text
    FROM (SELECT DISTINCT ON (enrollment_id,term_version) tenant_id,request_id,enrollment_id,status,amount_minor,currency,currency_scale,
       max(at) FILTER (WHERE status='assessed') OVER (PARTITION BY enrollment_id,term_version) AS assessed_at

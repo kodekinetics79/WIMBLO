@@ -242,7 +242,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   const display=reportDisplay(locale??config?.locale,displayTimezone??config?.displayTimezone,defaultCurrency??config?.defaultCurrency);
   const enabled=code=>modules.some(item=>item.code===code&&(item.state===undefined||item.state==='enabled'));
   const showPipelineScope=!offline&&spec.pack==='sales';
-  const owner=spec.utc?modules.find(item=>item.code===spec.pack):null,pausedModule=owner?.state&&owner.state!=='enabled'?owner.name:'';
+  const owner=spec.utc?modules.find(item=>item.code===spec.pack):null,pausedModule=(spec.utc?[owner,core]:[]).find(item=>item?.state&&item.state!=='enabled')?.name??'';
   const workReport=['tasks','activities'].includes(dataset);
   const managerWorkExport=role==='staff'&&canExport&&workReport;
   // The same work definition can return different rows as Sales access changes.

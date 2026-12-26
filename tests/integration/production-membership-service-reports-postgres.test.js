@@ -168,6 +168,13 @@ test('Membership, dues and service case reports match the module screens',{timeo
   }
  });
 
+ await t.test('a currency scale beyond smallint filters instead of failing in PostgreSQL',async()=>{
+  const where=(operator,value)=>({filters:[{field:'currencyScale',operator,value}]});
+  assert.deepEqual(await rowsFor('membership_dues',where('eq',40000)),[]);
+  assert.equal((await rowsFor('membership_dues',where('lte',40000))).length,moduleDues.length);
+  assert.deepEqual((await rowsFor('membership_dues',where('eq',3))).map(row=>row.currencyScale),[3,3]);
+ });
+
  await t.test('export, preview and dashboard carry no case text, person name or case identity',async()=>{
   for(const dataset of Object.keys(DATASETS)){
    const file=await exported(owner,dataset);
@@ -250,6 +257,12 @@ test('Membership, dues and service case reports match the module screens',{timeo
   await move('suspend','core',1);
   await readable('paused core');
   same((await execute(owner,'memberships')).rows,moduleMemberships,'paused core over HTTPS');
+  // Over HTTPS the export is recorded by the real audit service.
+  const audits=async()=>(await admin.withAdminSession(db=>db.query(`SELECT count(*)::int AS total FROM wimblo_platform.sensitive_audit
+   WHERE tenant_id=$1 AND actor_identity_id=$2 AND action='export.report.generated' AND target_id='membership_dues'`,[tenantId,a.owner.identityId]))).rows[0].total;
+  const before=await audits();
+  assert.equal((await exported(owner,'membership_dues')).split('\r\n').length,moduleDues.length+2,'paused core dues export');
+  assert.equal(await audits(),before+1);
   for(const code of ['membership','service']){
    await move('beginRetirement',code,2,{dependencyReview:true,exportReview:true});
    await move('disable',code,3);

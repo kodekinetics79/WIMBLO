@@ -109,6 +109,14 @@ test('a paused module says so on screen, in words, and the offline preview leave
   assert.deepEqual(optionsOf(offline).filter(name=>engaged.includes(name)),[]);
 });
 
+test('a paused Core is named on screen too, and a paused owning module is named first',()=>{
+  const screen=modules=>{const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules,initialDashboard:{total:3}});choose(h.render(p),'events');return h.render(p);};
+  const notice=modules=>{const node=find(screen(modules),item=>item.props?.role==='status'&&/paused/.test(textOf(item)));return node?textOf(node):'';};
+  const pausedCore={...core(readOnly),state:'suspended'};
+  assert.equal(notice([pausedCore,events()]),'Core CRM is paused. These figures include only what was recorded before the pause.');
+  assert.match(notice([pausedCore,events('suspended',readOnly)]),/^Events is paused\./);
+});
+
 test('event and volunteer timestamps are shown in UTC and labelled so, whatever the workspace time zone',()=>{
   const clock=new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Auckland',dateStyle:'medium',timeStyle:'short'});
   for(const dataset of engaged){
