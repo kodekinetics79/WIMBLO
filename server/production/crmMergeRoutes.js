@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const uuid=z.string().uuid(),empty=z.object({}).strict();
 const pair=z.object({sourcePartyId:uuid,targetPartyId:uuid,sourceVersion:z.number().int().positive(),targetVersion:z.number().int().positive()}).strict();
@@ -11,7 +12,7 @@ export function installCrmMergeRoutes(app,{mergeService,requireTenantSession,req
  if(!mergeService||['preview','commit','duplicates','lineage'].some(name=>typeof mergeService[name]!=='function'))throw new TypeError('Merge service is required.');
  for(const guard of [requireTenantSession,requireCsrf,requireRecentAuthentication])if(typeof guard!=='function')throw new TypeError('Merge routes require session, CSRF and recent-authentication guards.');
  const context=req=>({tenantId:req.productionSession.tenantId,actorIdentityId:req.productionSession.identityId,actorRole:req.productionSession.membership.role,auditSession:req.productionSession});
- const role=write=>(req,res,next)=>{if(!(write?['owner','admin']:['owner','admin','staff','viewer']).includes(req.productionSession?.membership?.role))return persistenceFail(C.ISOLATION,'This role cannot perform this merge operation.');next();};
+ const role=write=>roleCheck((req,res,next)=>{if(!(write?['owner','admin']:['owner','admin','staff','viewer']).includes(req.productionSession?.membership?.role))return persistenceFail(C.ISOLATION,'This role cannot perform this merge operation.');next();});
  const read=[requireTenantSession,role(false)],write=[requireTenantSession,requireCsrf,requireRecentAuthentication,role(true)];
  app.get('/api/crm/parties/:partyId/duplicates',...read,async(req,res)=>{
   const {partyId}=parse(z.object({partyId:uuid}).strict(),req.params);

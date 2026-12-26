@@ -273,7 +273,7 @@ test('errors classify into conflict, forbidden, re-authentication, network and v
   assert.match(describeFundraisingError(refusal(409,'Gift changed.')).message,/reload/i);
   const forbidden=describeFundraisingError(refusal(403,'An authorized fundraising write role is required.'));
   assert.deepEqual([forbidden.kind,forbidden.message],['forbidden','You do not have access.']);
-  assert.equal(describeFundraisingError(refusal(403,'Recent authentication is required.')).kind,'reauth');
+  assert.equal(describeFundraisingError(refusal(403,'Recent authentication is required.','SIGN_IN_AGAIN')).kind,'reauth');
   assert.equal(describeFundraisingError(refusal(403,'Capability is unavailable.','MODULE_UNAVAILABLE')).kind,'unavailable');
   assert.equal(describeFundraisingError(Object.assign(new Error('The workspace could not be reached.'),{code:'NETWORK_ERROR',status:0})).kind,'network');
   assert.deepEqual([describeFundraisingError(refusal(400,'Amount is invalid.')).kind,describeFundraisingError(refusal(400,'Amount is invalid.')).message],['invalid','Amount is invalid.']);

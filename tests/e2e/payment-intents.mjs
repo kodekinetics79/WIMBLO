@@ -272,7 +272,7 @@ async function cancelWithoutProvider(page,prepared,restartWeb){
  assert.equal(cancelled.intent.status,'cancelled');
 }
 
-async function testOnly(page,viewer,account,mobile,recipient,inbox,worker,helper,staff,restartWeb){
+async function testOnly(page,viewer,account,mobile,recipient,inbox,worker,helper,staff,{restartWeb}){
  const initial=await prepare(page,mobile,'test');
  const {intentId}=initial.intent;
  await denied(viewer,mobile,'viewer',intentId);

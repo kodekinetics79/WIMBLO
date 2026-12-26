@@ -283,7 +283,7 @@ test('errors classify into conflict, forbidden, unavailable, not-found and valid
   assert.match(describeGrantsError(refusal(409,'x')).message,/This record changed; reload/);
   assert.deepEqual([describeGrantsError(refusal(404,'x')).kind,describeGrantsError(refusal(404,'x')).message],['not-found','Not found or not available to your role.']);
   assert.deepEqual([describeGrantsError(refusal(403,'x','MODULE_UNAVAILABLE')).kind,describeGrantsError(refusal(403,'x','MODULE_UNAVAILABLE')).message],['unavailable','Grants is not available for this organization.']);
-  assert.equal(describeGrantsError(refusal(403,'Recent authentication is required.')).kind,'reauth');
+  assert.equal(describeGrantsError(refusal(403,'Recent authentication is required.','SIGN_IN_AGAIN')).kind,'reauth');
   assert.equal(describeGrantsError(refusal(403,'nope')).kind,'forbidden');
   assert.deepEqual([describeGrantsError(refusal(400,'Amount is invalid.')).kind,describeGrantsError(refusal(400,'Amount is invalid.')).message],['invalid','Amount is invalid.']);
   assert.equal(describeGrantsError(Object.assign(new Error('offline'),{code:'NETWORK_ERROR',status:0})).kind,'network');

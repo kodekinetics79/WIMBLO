@@ -8,7 +8,10 @@ import {createMarketingRunService} from '../../server/production/marketingRuns.j
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -244,7 +247,7 @@ test('In-process simulations bind a current campaign to one verified event, with
   const set=at=>privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3::timestamptz
    WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL`,tenantId,b.owner.identityId,at);
   await set(new Date(Date.now()-3600000).toISOString());
-  try{await admin(view,undefined,403);await admin(url,input,403);}finally{await set(original.stamp);}
+  try{await admin(view,undefined,signInAgain);await admin(url,input,signInAgain);}finally{await set(original.stamp);}
   await unchanged(before,length);
  });
 

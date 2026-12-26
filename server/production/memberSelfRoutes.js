@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(1).max(2147483646);
@@ -20,11 +21,11 @@ export function installMemberSelfRoutes(app,{service,requireTenantSession,requir
  const read=[requireTenantSession,requireRecentAuthentication];
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication];
  function allow(...roles){
-  return (req,res,next)=>{
+  return roleCheck((req,res,next)=>{
    if(!roles.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Member access is unavailable.');
    if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected member parameters.');
    next();
-  };
+  });
  }
  const admin=allow('owner','admin'),staff=allow('owner','admin','staff'),privateMember=allow('helper');
  const item='/api/membership/enrollments/:enrollmentId',access=item+'/access';

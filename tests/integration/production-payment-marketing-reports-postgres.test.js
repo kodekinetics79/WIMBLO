@@ -8,8 +8,11 @@ import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createCrmReportingService} from '../../server/production/crmReportingService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
 // The payment, settlement and marketing campaign report datasets against the module screens' own APIs, over HTTPS and PostgreSQL.
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -211,9 +214,9 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
   await set(new Date(Date.now()-3_600_000).toISOString());
   try{
    for(const dataset of Object.keys(DATASETS)){
-    await run(owner,dataset,{},403);
-    await count(owner,dataset,days(-1),days(1),403);
-    await exported(owner,dataset,{},403);
+    for(const refused of [await run(owner,dataset,{},403),await exported(owner,dataset,{},403),
+     await owner(`/api/crm/dashboard?dataset=${dataset}&from=${days(-1)}&to=${days(1)}`,undefined,403)])
+     assert.deepEqual(refused,signInAgain,dataset);
    }
   }finally{await set(original.stamp);}
   assert.equal((await run(owner,'payment_records')).rows.length,4);
@@ -237,9 +240,11 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    await staff('/api/crm/reports',body,dataset==='marketing_campaigns'?400:403);
    await viewer('/api/crm/reports',body,403);
    const stale={...caller(a.owner,tenantId,16*60_000),definition:definition(dataset)};
-   await assert.rejects(()=>service.executeReport(stale),{status:403},dataset);
-   await assert.rejects(()=>service.exportReport(stale),{status:403},dataset);
-   await assert.rejects(()=>service.dashboard({...stale,dataset,from:days(-1),to:days(1)}),{status:403},dataset);
+   // The service marks the refusal; the HTTPS answer built from that mark is asserted above.
+   const old={status:403,detail:{signInAgain:true}};
+   await assert.rejects(()=>service.executeReport(stale),old,dataset);
+   await assert.rejects(()=>service.exportReport(stale),old,dataset);
+   await assert.rejects(()=>service.dashboard({...stale,dataset,from:days(-1),to:days(1)}),old,dataset);
   }
   for(const api of [owner,staff,viewer])assert.deepEqual((await api('/api/crm/reports')).reports,[]);
  });
