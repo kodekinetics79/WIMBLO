@@ -1,3 +1,4 @@
+import {pageQuery} from './VolunteerApi.js';
 const id=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 const reasonValid=reason=>typeof reason==='string'&&reason.trim().length>=3&&reason.length<=500&&!/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(reason);
@@ -33,16 +34,17 @@ export function servicePeriod(shift,fields){
 function equalPeriod(a,b){
  return a.minutes===b.minutes&&Date.parse(a.startsAt)===Date.parse(b.startsAt)&&Date.parse(a.endsAt)===Date.parse(b.endsAt);
 }
-function validate(detail,data){
- const people=new Map(detail.signups.map(row=>[row.signupId,row]));
- const shifts=new Map(detail.shifts.map(row=>[row.shiftId,row]));
+function validate(data,complete){
  const seen=new Set();
  let pending=0,approved=0;
- check(Array.isArray(data.records));
- for(const row of data.records){
-  const person=people.get(row.signupId),shift=shifts.get(row.shiftId);
-  check(person&&shift&&person.shiftId===row.shiftId&&person.status!=='waitlisted'&&!seen.has(row.signupId));
-  seen.add(row.signupId);
+ check(Array.isArray(data.items)&&(data.nextCursor===null||typeof data.nextCursor==='string'&&Boolean(data.nextCursor)));
+ for(const {signup:person,shift,record:row} of data.items){
+  check(id(person?.signupId)&&id(person.partyId)&&typeof person.displayName==='string'&&Boolean(person.displayName.trim())&&
+   positive(person.version)&&typeof person.eligible==='boolean'&&['confirmed','cancelled','waitlisted'].includes(person.status)&&
+   id(shift?.shiftId)&&person.shiftId===shift.shiftId&&!seen.has(person.signupId));
+  seen.add(person.signupId);
+  if(!row){check(row===null&&person.status==='confirmed');continue;}
+  check(row.signupId===person.signupId&&row.shiftId===shift.shiftId&&person.status!=='waitlisted');
   check(positive(row.version)&&Array.isArray(row.history)&&row.history.length===row.version);
   let latest=null,status=null;
   for(const [i,revision] of row.history.entries()){
@@ -66,7 +68,10 @@ function validate(detail,data){
    if(status==='pending')pending+=row.minutes;else approved+=row.minutes;
   }
  }
- check(data.pendingMinutes===pending&&data.approvedMinutes===approved&&Number.isSafeInteger(pending)&&Number.isSafeInteger(approved));
+ // Totals cover the whole opportunity, so one page can only be checked against them as a part.
+ for(const [total,part] of [[data.pendingMinutes,pending],[data.approvedMinutes,approved]]){
+  check(Number.isSafeInteger(total)&&(complete?total===part:total>=part));
+ }
  return data;
 }
 export function canSubmit(signup,record){
@@ -96,7 +101,10 @@ export function hourCommand({access,detail,identityId,shift,signup,record,action
 }
 export function createHourApi(client){
  return {
-  async list(detail,signal){return validate(detail,await client.request(root(detail),{signal}));},
+  async list(detail,{cursor,signupId}={},signal){
+   const path=root(detail)+pageQuery({cursor,signupId}),data=await client.request(path,{signal});
+   return validate(data,!cursor&&!signupId&&data.nextCursor===null);
+  },
   async save({action,signupId,path,body},signal){
    const result=await client.request(path,{method:'POST',body,signal});
    check(result.requestId===body.requestId&&result.signupId===signupId&&result.version===body.expectedVersion+1&&

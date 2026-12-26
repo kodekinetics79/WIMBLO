@@ -170,7 +170,7 @@ async function access(page,intentId,role,expected){
 
 async function denied(page,mobile,role,intentId){
  if(mobile)await enter(page,'Menu, open navigation');
- const nav=page.getByRole('navigation');
+ const nav=page.getByRole('navigation',{name:'Workspace sections'});
  await button(nav,'People & organizations').waitFor();
  assert.equal(await nav.getByRole('button',{name:/^Payments/}).count(),0);
  await access(page,intentId,role,[403,403,403]);

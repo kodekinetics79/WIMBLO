@@ -84,7 +84,7 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,worker,helpe
  const theirs=await create(account.staff.identityId,'Check equipment list','2025-02-01T20:00:03.456Z');
  await create(account.owner.identityId,'Undated work',null);
  if(mobile)await button(viewer,'Menu, open navigation').click();
- assert.equal(await viewer.getByRole('navigation').getByRole('button',{name:/^Intelligence/}).count(),0);
+ assert.equal(await viewer.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:/^Intelligence/}).count(),0);
  assert.equal(await viewer.evaluate(async path=>(await fetch(path)).status,policy),403);
  const before=responseFor(owner,policy,'GET');
  await navigate(owner,mobile,'Intelligence');

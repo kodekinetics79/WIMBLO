@@ -251,8 +251,8 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
   const limit=input.limit===undefined?50:input.limit;if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Report list limit is invalid.');
   const core=await moduleService.authorize({tenantId:input.tenantId,code:'core',action:'read'});if(!core?.allowed)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
   // Saved names and definitions on a dataset closed to this reader, by role, module or sign-in age, are left out.
-  const answers=new Map([['core',true]]),ask=moduleAllows(input.tenantId);
-  const allows=async(code,action)=>{if(!answers.has(code))answers.set(code,await ask(code,action));return answers.get(code);};
+  const answers=new Map([['core:read',true]]),ask=moduleAllows(input.tenantId);
+  const allows=async(code,action)=>{const key=`${code}:${action}`;if(!answers.has(key))answers.set(key,await ask(code,action));return answers.get(key);};
   const hidden=[];
   for(const dataset of Object.keys(datasets)){
    try{await requireDataset(input,dataset,'read',{datasets,clock,allows});}

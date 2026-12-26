@@ -109,6 +109,12 @@ test('a paused module says so on screen, in words, and the offline preview leave
   assert.deepEqual(optionsOf(offline).filter(name=>engaged.includes(name)),[]);
 });
 
+test('volunteer hours are dated by when the service started, sign-ups by when the shift starts',()=>{
+  const {volunteer_hours:hours,volunteer_signups:signups}=REPORT_DATASETS;
+  assert.deepEqual([hours.fields.startsAt.label,hours.dateBasis],['Service starts','Service start date (UTC)']);
+  assert.deepEqual([signups.fields.shiftStartsAt.label,signups.dateBasis],['Shift starts','Shift start date (UTC)']);
+});
+
 test('event and volunteer timestamps are shown in UTC and labelled so, whatever the workspace time zone',()=>{
   const clock=new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Auckland',dateStyle:'medium',timeStyle:'short'});
   for(const dataset of engaged){

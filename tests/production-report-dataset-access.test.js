@@ -300,3 +300,16 @@ test('volunteer hours need the module switched on, as the hours screen does',asy
 test('a timestamp is written to CSV as UTC, whatever the server time zone',()=>{
  assert.equal(csvFromRows([{startsAt:new Date('2026-07-01T23:15:00Z')}],['startsAt']).csv,'startsAt\r\n2026-07-01T23:15:00.000Z\r\n');
 });
+
+test('a saved report list asks each module once per permission, whichever dataset comes first',async()=>{
+ const guarded={...REPORT_DATASETS.volunteer_hours,savable:true},readable=REPORT_DATASETS.volunteer_signups;
+ for(const order of [{guarded,readable},{readable,guarded}]){
+  const calls=[];
+  // A suspended module still reads but refuses writes.
+  const service=createCrmReportingService({datasets:defineReportDatasets(order),clock,
+   tenantPool:{withTenantSession:async(_,run)=>run({query:async(sql,values)=>{calls.push(values);return {rows:[]};}})},
+   moduleService:{authorize:async({code,action})=>({allowed:code!=='volunteer'||action!=='write'})}});
+  await service.listReports(caller('owner'));
+  assert.deepEqual(calls[0][2],['guarded'],Object.keys(order).join(' then '));
+ }
+});

@@ -7,6 +7,7 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {fullRules} from '../e2e/volunteer-reads.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
@@ -100,8 +101,8 @@ test('Volunteer in-app reminders over authenticated HTTPS and PostgreSQL',async 
 
  await t.test('private preferences require an assignment, and scheduling roles cannot consent for someone else',async()=>{
   const before=await snapshot();
-  assert.deepEqual(await staff(rules),expectedRules({}));
-  assert.deepEqual(await owner(rules),expectedRules({}));
+  assert.deepEqual(await fullRules(staff,rules),expectedRules({}));
+  assert.deepEqual(await fullRules(owner,rules),expectedRules({}));
   await helper(pref,optIn,404);
   await foreign(pref,optIn,404);
   for(const actor of [viewer,helper]){
@@ -129,7 +130,7 @@ test('Volunteer in-app reminders over authenticated HTTPS and PostgreSQL',async 
   await owner(first,rule(0,120),409);
   await staff(second,rule(0,1));
   await owner(configure(later.shiftId),rule(0,10080));
-  assert.deepEqual(await staff(rules),expectedRules({
+  assert.deepEqual(await fullRules(staff,rules),expectedRules({
    [early.shiftId]:{version:1,enabled:true,leadMinutes:4320},
    [late.shiftId]:{version:1,enabled:true,leadMinutes:1},
    [later.shiftId]:{version:1,enabled:true,leadMinutes:10080}
@@ -174,7 +175,7 @@ test('Volunteer in-app reminders over authenticated HTTPS and PostgreSQL',async 
  await grant(0,true,bea,b.helper.identityId);
  const enabled={requestId:optIn.requestId,version:1,enabled:true};
  await t.test('concurrent opt-in is private, actor-bound and independent of a second confirmed person',async()=>{
-  const staffView=await staff(rules);
+  const staffView=await fullRules(staff,rules);
   pair(await Promise.all([helper(pref,optIn),helper(pref,optIn)]),enabled);
   const auditView=await owner('/api/operator/audit?limit=100');
   assert.ok(auditView.entries.some(row=>row.action==='volunteer.reminder_configured'&&row.transactionKey===initial.requestId));
@@ -189,7 +190,7 @@ test('Volunteer in-app reminders over authenticated HTTPS and PostgreSQL',async 
   await colleague(pref,optIn,409);
   await verify(helper,1,1,true,[early],[4320,1,10080]);
   await verify(colleague,1,0,false,[],[4320,1,10080]);
-  assert.deepEqual(await staff(rules),staffView);
+  assert.deepEqual(await fullRules(staff,rules),staffView);
   const live=await snapshot();
   await verify(helper,1,1,true,[early],[4320,1,10080]);
   assert.deepEqual(await snapshot(),live);
@@ -289,14 +290,14 @@ test('Volunteer in-app reminders over authenticated HTTPS and PostgreSQL',async 
   await helper(pref,again,404);
   await owner(party,{expectedVersion:2,status:'active'},200,'PATCH');
   await verify(helper,3,1,true,[late],windows);
-  const before=await staff(rules);
+  const before=await fullRules(staff,rules);
   await owner(path+'/close',{...key(),expectedVersion:1});
   assert.deepEqual(await helper(self),{opportunities:[]});
   await helper(view(3),undefined,404);
   await helper(pref,again,404);
   await staff(first,initial,409);
   await staff(first,rule(1,60),409);
-  assert.deepEqual(await staff(rules),before);
+  assert.deepEqual(await fullRules(staff,rules),before);
  });
 
  await t.test('every revision has an actor-bound receipt and minimal audit, with no tasks or delivery jobs',async()=>{

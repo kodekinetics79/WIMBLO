@@ -75,7 +75,7 @@ test('Events and volunteers reports match the module screens',{timeout:600_000},
  const adaSignup=await signup(ada),beaSignup=await signup(bea),calSignup=await signup(cal),diaSignup=await signup(dia);
  await staff(`${signups}/${calSignup}/cancel`,{...key(),expectedVersion:1,reason:'Private schedule change'});
  await signup(cal);
- const signupVersion=async signupId=>(await owner(path)).signups.find(row=>row.signupId===signupId).version;
+ const signupVersion=async signupId=>(await owner(signups)).items.find(row=>row.signupId===signupId).version;
  const hours=async(api,signupId,action,expectedVersion,extra,expected=200)=>api(`${path}/hours/${signupId}/${action}`,{...key(),shiftId,signupVersion:await signupVersion(signupId),expectedVersion,...extra},expected);
  const period=(from,to)=>({startsAt:`2025-07-01T${from}:00.000Z`,endsAt:`2025-07-01T${to}:00.000Z`});
  const reason={reason:'Private correction note'};
@@ -96,12 +96,12 @@ test('Events and volunteers reports match the module screens',{timeout:600_000},
  const ticketName=new Map(eventDetail.ticketTypes.map(type=>[type.ticketTypeId,type.name]));
  const moduleRegistrations=eventDetail.registrations.map(row=>({eventId,eventName:eventDetail.event.name,eventStartsAt:eventDetail.event.startsAt,
   ticketName:ticketName.get(row.ticketTypeId),status:row.status,partyId:row.partyId,createdAt:row.createdAt,checkedInAt:row.checkedInAt??null}));
- const opportunity=await owner(path),shift=opportunity.shifts[0];
- const moduleSignups=opportunity.signups.map(row=>({opportunityName:opportunity.opportunity.name,shiftName:shift.name,shiftStartsAt:shift.startsAt,
+ const {opportunity}=await owner(path),shift=(await owner(path+'/shifts')).items[0],signupRows=(await owner(signups)).items;
+ const moduleSignups=signupRows.map(row=>({opportunityName:opportunity.name,shiftName:shift.name,shiftStartsAt:shift.startsAt,
   status:row.status,partyId:row.partyId,createdAt:row.createdAt}));
  const moduleHours=await owner(path+'/hours');
- const hourRows=moduleHours.records.map(record=>({opportunityName:opportunity.opportunity.name,shiftName:shift.name,
-  partyId:opportunity.signups.find(row=>row.signupId===record.signupId).partyId,status:record.status,minutes:record.minutes,
+ const hourRows=moduleHours.items.flatMap(({record,signup})=>record?[{...record,partyId:signup.partyId}]:[]).map(record=>({opportunityName:opportunity.name,shiftName:shift.name,
+  partyId:record.partyId,status:record.status,minutes:record.minutes,
   startsAt:record.startsAt,decidedAt:record.status==='pending'?null:record.history.at(-1).at}));
 
  // The bulk report routes allow 20 requests a minute per person, so the exhaustive and timed checks call the

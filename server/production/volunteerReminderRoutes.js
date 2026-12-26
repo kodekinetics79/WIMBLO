@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {readPage} from './volunteerPages.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(0).max(2147483646);
@@ -19,7 +20,8 @@ export function installVolunteerReminderRoutes(app,{service,selfService,requireT
  function scope(...roles){
   return (req,res,next)=>{
    if(!roles.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Shift reminders are unavailable.');
-   if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected reminder parameters.');
+   if(req.method==='GET')readPage(req.query,['shiftId']);
+   else if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected reminder parameters.');
    next();
   };
  }
@@ -27,7 +29,7 @@ export function installVolunteerReminderRoutes(app,{service,selfService,requireT
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication];
  const context=req=>({auth:req.productionSession,opportunityId:parse(id,req.params.opportunityId)});
  app.get(staff+'/reminders',requireTenantSession,requireRecentAuthentication,coordinator,async(req,res)=>{
-  res.json(await service.list(context(req)));
+  res.json(await service.list({...context(req),query:req.query}));
  });
  app.post(staff+'/shifts/:shiftId/reminders',...write,coordinator,async(req,res)=>{
   res.json(await service.configure({...context(req),shiftId:parse(id,req.params.shiftId),body:parse(rule,req.body)}));

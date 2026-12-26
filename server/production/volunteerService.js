@@ -30,9 +30,17 @@ function authorize(auth,action){
 }
 
 export function createVolunteerService({repository}){
+ const read=(name,auth,ids={},query)=>{
+  authorize(auth,'read');
+  return repository[name]({auth,...Object.fromEntries(Object.entries(ids).map(([key,value])=>[key,parse(id,value)])),
+   ...(query?{query}:{})});
+ };
  return Object.freeze({
-  list({auth}){authorize(auth,'read');return repository.list({auth});},
-  get({auth,opportunityId}){authorize(auth,'read');return repository.get({auth,opportunityId:parse(id,opportunityId)});},
+  list({auth,query}){return read('list',auth,{},query);},
+  get({auth,opportunityId}){return read('get',auth,{opportunityId});},
+  shifts({auth,opportunityId,query}){return read('shifts',auth,{opportunityId},query);},
+  signups({auth,opportunityId,shiftId,query}){return read('signups',auth,{opportunityId,shiftId},query);},
+  activity({auth,opportunityId,query}){return read('activity',auth,{opportunityId},query);},
   mutate({auth,action,opportunityId,shiftId,signupId,body}){
    if(!Object.hasOwn(commands,action))persistenceFail(C.INVALID,'Unknown volunteer action.');
    authorize(auth,action);
