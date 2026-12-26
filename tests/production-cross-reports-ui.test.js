@@ -179,6 +179,7 @@ test('the dues question also covers payments recorded by hand, and a hand row is
   assert.match(textOf(tree),/Which assessed dues have a posted, linked settlement or a payment recorded by hand\?/);
   assert.match(textOf(tree),/Settlement rows are entered by staff and are test only: no money moved\./);
   assert.match(textOf(tree),/Rows recorded by hand are money staff received and still hold, less money returned; void payments are left out\./);
+ assert.match(textOf(tree),/Money held for dues that are now void, or in another currency, is not listed here; see Payments recorded by hand\./);
   tree=await s.run();
   const table=textOf(find(tree,node=>node.type==='table'));
   assert.match(table,/Assessed dues with a settlement or a recorded payment.*Net settled or held.*Payments recorded by hand.*Recorded by hand/);

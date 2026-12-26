@@ -16,6 +16,8 @@ const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 // Each person may make 20 report requests in five minutes. When the file reaches that, the app's clock moves past the
 // window and the sign-ins move with it, as in the cross-module reports file.
+// One pass over 3,000 rows takes some tens of milliseconds; a join that loops over them takes well over half a second.
+const LIMIT_MS=300;
 const WINDOW_MS=5*60_000+1_000;
 let ahead=0,moveSignIns=async()=>{};
 const clock=()=>new Date(Date.now()+ahead);
@@ -390,4 +392,65 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    assert.ok(file.rowCount>4000,dataset);
   }
  });
+});
+
+// The generic report path leaves the planner as it is, so it must stay quick when a table has grown since its last
+// ANALYZE: the statistics then say the organization has next to nothing there, and a join planned as a loop over the
+// whole table for every row would grow with the square of the rows.
+test('Payment reports stay quick on statistics older than the rows',{timeout:600_000},async t=>{
+ const {accounts,tenantPool,database}=await createProductionHarness(root,cleanup=>t.after(cleanup),
+  {includePayments:true,paymentsTestOnly:true,includeMembership:true});
+ const {desktop:a,mobile:b}=accounts,theirs=b.tenantId,SIZE=3000;
+ const adminUrl=localDatabaseUrl();adminUrl.pathname='/'+database;
+ const admin=createPostgresPool({connectionString:adminUrl.toString(),max:1,statementTimeoutMs:120_000});
+ t.after(()=>admin.end());
+ const tables=['payment_intents','payment_settlements','payment_offline_events','membership_terms'];
+ const analyze=db=>Promise.all(tables.map(table=>db.query('ANALYZE '+table)));
+ const seed=(tenantId,rows,statistics=false)=>admin.withAdminSession(async db=>{
+  await db.query("SET session_replication_role='replica'");
+  const at="now()-interval '300 days'+n*(interval '300 days'/3000)",id=(kind,n)=>`md5('${tenantId}${kind}'||(${n}))::uuid`;
+  const insert=(table,columns,select)=>db.query(`INSERT INTO ${table}(tenant_id,${columns}) SELECT $1,${select} FROM generate_series(1,${rows}) n`,[tenantId]);
+  for(const [version,status] of [[1,'prepared'],[2,'simulated']])
+   await insert('payment_intents','intent_id,version,party_id,party_version,amount_minor,currency,currency_scale,status,actor_identity_id,request_id,at',
+    `${id('i','n')},${version},${id('p','n')},1,n,'USD',2,'${status}',${id('actor',1)},${id('i'+version,'n')},${at}`);
+  for(const [version,action,status,intent] of [[1,'create','unmatched','NULL,NULL,NULL'],[2,'post','posted',`${id('i','n')},2,${id('g','n')}`]])
+   await insert('payment_settlements','settlement_id,version,action,status,intent_id,intent_version,posting_id,currency,currency_scale,gross_minor,fee_minor,refund_minor,loss_minor,net_minor,actor_identity_id,request_id,at',
+    `${id('s','n')},${version},'${action}','${status}',${intent},'USD',2,n+1,1,0,0,n,${id('actor',1)},${id('s'+version,'n')},${at}`);
+  await insert('membership_terms','enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id',
+   `${id('e','n')},1,'enroll',${id('plan',1)},1,${id('p','n')},1,current_date-30,current_date+30,'Seeded',${id('actor',1)},${id('e','n')}`);
+  for(const [version,action,reason] of [[1,'record','NULL'],[2,'correct',"'Seeded correction'"]])
+   await insert('payment_offline_events','payment_id,version,action,status,kind,enrollment_id,term_version,dues_version,amount_minor,currency,currency_scale,method,received_on,reason,actor_identity_id,request_id,at',
+    `${id('h','n')},${version},'${action}','received','dues',${id('e','n')},1,1,n,'USD',2,'cash',current_date-30,${reason},${id('actor',1)},${id('h'+version,'n')},${at}`);
+  if(statistics)await analyze(db);
+ });
+ // A few rows of another organization, analysed, and no automatic analysis from here on.
+ await admin.withAdminSession(async db=>{for(const table of tables)await db.query(`ALTER TABLE ${table} SET (autovacuum_enabled=false)`);});
+ await seed(a.tenantId,3,true);
+
+ const service=createCrmReportingService({tenantPool,moduleService:createModuleService({tenantPool}),auditService:{run:async({tenantId,write})=>({result:await tenantPool.withTransaction(tenantId,write)})}});
+ const caller={tenantId:theirs,actorIdentityId:b.owner.identityId,actorRole:'owner',
+  auditSession:{tenantId:theirs,identityId:b.owner.identityId,membership:{role:'owner'},recentAuthenticatedAt:new Date().toISOString()}};
+ const connection=async()=>(await tenantPool.withTenantSession(theirs,db=>db.query('SELECT pg_backend_pid() AS pid'))).rows[0].pid;
+ const measure=async(stage,size)=>{
+  for(const dataset of PAYMENT){
+   const sort={field:dataset==='offline_payments'?'recordedAt':'createdAt',direction:'desc'};
+   const timed=async(label,work)=>{
+    const start=performance.now(),result=await work(),spent=performance.now()-start;
+    t.diagnostic(`${stage}, ${dataset} ${label}: ${Math.round(spent)} ms`);
+    assert.ok(spent<LIMIT_MS,`${stage}, ${dataset} ${label} took ${Math.round(spent)} ms`);
+    return result;
+   };
+   const preview=await timed('preview',()=>service.executeReport({...caller,definition:definition(dataset,{sort})}));
+   assert.equal(preview.rows.length,Math.min(size,1000),dataset);
+   const {total}=await timed('dashboard',()=>service.dashboard({...caller,dataset,from:days(-365),to:days(0)}));
+   assert.equal(total,size,dataset);
+   const file=await timed('export',()=>service.exportReport({...caller,definition:definition(dataset,{sort})}));
+   assert.equal(file.rowCount,size,dataset);
+  }
+ };
+ const before=await connection();
+ await measure('before the growth',0);
+ await seed(theirs,SIZE);
+ await measure('after the growth, old statistics',SIZE);
+ assert.equal(await connection(),before,'the same connection was used throughout');
 });
