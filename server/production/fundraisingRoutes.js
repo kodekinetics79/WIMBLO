@@ -1,6 +1,7 @@
 import express from 'express';
 import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 import {
   ACKNOWLEDGEMENT_CHANNELS,CAMPAIGN_STATUSES,CAMPAIGN_TYPES,DESIGNATION_STATUSES,GIFT_KINDS,GIFT_STATUSES,GIFT_TYPES,MAX_ALLOCATIONS,MAX_MONEY_CENTS,PAYMENT_METHODS,PLEDGE_FREQUENCIES,PLEDGE_STATUSES
 } from './fundraisingRules.js';
@@ -99,10 +100,10 @@ const requireFunctions=(deps,names,label)=>{for(const name of names)if(typeof de
 export function fundraisingGuards(deps={}){
   requireFunctions(deps,['requireTenantSession','requireCsrf','requireRecentAuthentication','requireModule'],'Fundraising guards');
   const {requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule}=deps;
-  const roleGate=(roles,label)=>(req,res,next)=>{
+  const roleGate=(roles,label)=>roleCheck((req,res,next)=>{
     if(!roles.includes(req.productionSession?.membership?.role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,`An authorized fundraising ${label} role is required.`);
     next();
-  };
+  });
   const read=[requireTenantSession,requireModule('fundraising','read'),roleGate(READ_ROLES,'read')];
   const write=(roles=WRITE_ROLES)=>{
     if(!Array.isArray(roles)||!roles.length||roles.some(role=>!READ_ROLES.includes(role)))throw new TypeError('Fundraising write guards require a list of known roles.');

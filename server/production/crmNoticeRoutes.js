@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const empty=z.object({}).strict();
 const history=z.object({cursor:z.string().uuid().optional()}).strict();
@@ -14,12 +15,12 @@ export function installCrmNoticeRoutes(app,{noticeService,requireTenantSession,r
     ['list','dispatch','retry'].some(name=>typeof noticeService?.[name]!=='function')){
   throw new TypeError('Notice routes require a service, tenant, recent authentication and CSRF guards.');
  }
- const owner=(req,res,next)=>{
+ const owner=roleCheck((req,res,next)=>{
   res.set('Cache-Control','private, no-store');
   if(req.productionSession?.membership?.role!=='owner')persistenceFail(C.ISOLATION,'Only owners can manage notices.');
   if(req.method!=='GET'&&req.method!=='HEAD'&&Object.keys(req.query).length)invalid();
   next();
- };
+ });
  const path='/api/crm/connection/notices';
  app.get(path,...guards,owner,async(req,res)=>{
   const parsed=history.safeParse(req.query);

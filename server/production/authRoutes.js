@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {memberChange,memberPage,passwordRule} from './identityService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
-import {refuseStaleSignIn} from './recentSignIn.js';
+import {refuseForRole,refuseStaleSignIn,roleCheck} from './recentSignIn.js';
 
 const cookieValue=(header,name)=>String(header||'').split(';').map(value=>value.trim()).map(value=>value.split('=')).find(([key])=>key===name)?.slice(1).join('=')||null;
 const forbidden=message=>persistenceFail(PERSISTENCE_CODES.ISOLATION,message);
@@ -16,7 +16,7 @@ export function requireTenantSession(sessionService){return requireIdentitySessi
 export function requireCsrf(sessionService,appOrigin){
  return (req,res,next)=>{try{if(res.locals)res.locals.denial='csrf';if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');if(!sessionService.verifyCsrf(req.productionSession,req.get('X-CSRF-Token')))return forbidden('CSRF verification failed.');if(res.locals)delete res.locals.denial;next();}catch(error){next(error);}};
 }
-export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession))refuseStaleSignIn();next();}catch(error){next(error);}};}
+export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession)){refuseForRole(req);refuseStaleSignIn();}next();}catch(error){next(error);}};}
 
 export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next()}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
@@ -43,10 +43,10 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   res.setHeader('Set-Cookie',issued.cookie);res.json({recoveryCodes:reset.recoveryCodes,recoveryAcknowledgementRequired:true,csrfToken:issued.csrfToken});
  });
  app.post('/api/auth/mfa/recovery/ack',identity,csrf,recent,async(req,res)=>{await mfaService.acknowledgeRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});res.setHeader('Set-Cookie',sessionService.clearCookie());res.json({ok:true,reauthenticationRequired:true,sessionCleanupConfirmed:true});});
- const owner=(req,res,next)=>{
+ const owner=roleCheck((req,res,next)=>{
   if(req.productionSession?.membership?.role!=='owner')return forbidden('Only a workspace owner can manage members.');
   next();
- };
+ });
  const ownerContext=req=>({session:req.productionSession,sessionToken:req.productionSessionToken});
  const pageQuery=memberPage.extend({limit:z.string().regex(/^[1-9]\d{0,2}$/).transform(Number).pipe(z.number().max(100)).optional()});
  const invitations='/api/auth/invitations';
