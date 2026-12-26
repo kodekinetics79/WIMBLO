@@ -189,7 +189,14 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
     await session.query('UPDATE wimblo_platform.mfa_settings SET secret_ciphertext=$2 WHERE identity_id=$1',[identityId,protector.encrypt(JSON.stringify(payload),identityId)]);
    });}finally{await db.end();}
   }
-  return {origin,accounts,mfaKey,rewindAuthenticator,tenantPool,restartWeb,paymentProvider,paymentReceipts,marketingProvider,marketingReceipts,inbox,securityEvents,database,schemaVersion:SCHEMA_VERSION,cleanup,
+  // Make this identity's sign-ins older than the 15 minute step-up window, as waiting would.
+  async function ageSignIns(identityId){
+   const url=localDatabaseUrl();url.pathname='/'+database;
+   const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
+   try{await db.withAdminSession(session=>session.query("UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=recent_authenticated_at-interval '16 minutes' WHERE identity_id=$1",[identityId]));}
+   finally{await db.end();}
+  }
+  return {origin,accounts,mfaKey,rewindAuthenticator,ageSignIns,tenantPool,restartWeb,paymentProvider,paymentReceipts,marketingProvider,marketingReceipts,inbox,securityEvents,database,schemaVersion:SCHEMA_VERSION,cleanup,
    provisionOwner:({email,actorIdentityId})=>provisionTenant({
     adminPool:owner,actor:{identityId:actorIdentityId,label:'Disposable setup fixture'},
     invitationSecret:deriveInvitationSecret(config.sessionSecret),

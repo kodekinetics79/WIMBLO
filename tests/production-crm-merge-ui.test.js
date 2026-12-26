@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -31,7 +33,7 @@ function harness(client,extra={}) {
   const code=transformSync(readFileSync(new URL('../src/production/RelationshipMerge.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
   let index=0,changed=false,effects=[];const slots=[],deps=[],cleanups=[];
   const mock={...React,useId:()=>'reason-hint',useState(initial){const i=index++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],value=>{const next=typeof value==='function'?value(slots[i]):value;if(!Object.is(next,slots[i]))changed=true;slots[i]=next;}];},useRef(initial){return slots[index++]??={current:initial};},useEffect(fn,next){const i=index++;if(!deps[i]||next.some((value,j)=>!Object.is(value,deps[i][j])))effects.push(()=>{cleanups[i]?.();deps[i]=next;cleanups[i]=fn();});}};
-  const module={exports:{}};new Function('require','module','exports',code)(id=>{assert.equal(id,'react');return mock;},module,module.exports);
+  const module={exports:{}};new Function('require','module','exports',code)(id=>{if(wordingModules[id])return wordingModules[id];assert.equal(id,'react');return mock;},module,module.exports);
   const props={client,party:source,writable:true,administrator:true,...extra};
   return {props,unmount(){cleanups.forEach(fn=>fn?.());},render(){for(let pass=0;pass<12;pass++){index=0;changed=false;effects=[];const tree=module.exports.default(props);effects.forEach(fn=>fn());if(!changed)return tree;}throw new Error('Render did not settle');}};
 }
@@ -317,4 +319,16 @@ test('verified lineage can navigate to a survivor that legitimately advanced aft
   const client=api(path=>path.endsWith('/merge')?{merge:receipt().merge,target:evolved,unresolved:false}:undefined);
   const h=await ready(client,{party:{...source,status:'merged',version:3},writable:false,onOpenParty:(...args)=>opened.push(args)});
   await click(h,'Open survivor');assert.deepEqual(opened,[[target.partyId,evolved]]);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('an old sign-in is not reported as refused access, and an unconfirmed merge says to check first',async()=>{
+ const refused=api(path=>{if(path==='/crm/merges')throw staleSignIn();}),first=await ready(refused);
+ await review(first);approve(first);await click(first,'Commit merge');
+ assert.ok(markup(first).includes(SIGN_IN_AGAIN_MESSAGE),markup(first));assert.doesNotMatch(markup(first),/Check your access/);
+ assert.equal(field(first,'reason').props.value,reason);
+ let posts=0;const client=api(path=>{if(path==='/crm/merges'){if(++posts===1)throw failure(503);throw staleSignIn();}}),h=await ready(client);
+ await review(h);approve(h);await click(h,'Commit merge');await click(h,'Check or retry this merge');
+ assert.match(markup(h),/The merge is still unconfirmed\./);assert.ok(markup(h).includes(SIGN_IN_AGAIN_MESSAGE));
+ assert.match(markup(h),/After signing in, check whether it was saved before trying again\./);assert.ok(button(h,'Check or retry this merge'));
 });
