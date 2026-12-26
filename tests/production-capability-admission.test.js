@@ -184,6 +184,7 @@ test('Payments admission includes provider-disabled inspection and signed test e
  assert.ok(impl.tables.includes('payment_source_events'));
  assert.ok(impl.migrations.includes('88'));
  assert.ok(impl.tables.includes('payment_offline_events'));
+ assert.ok(impl.ui.includes('src/production/OfflinePayments.jsx'));
  for(const path of ['/api/payments/offline','/api/payments/offline/:paymentId/void','/api/payment-status'])assert.ok(impl.routes.includes(path));
  for(const path of ['source','candidates'])assert.ok(impl.routes.includes('/api/payments/settlements/:settlementId/'+path));
  assert.ok(read(impl.e2e).includes('--payment-sources'));

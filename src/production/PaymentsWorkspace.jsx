@@ -169,6 +169,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     {!writable?<span>Read-only</span>:null}
    </div>
   </header>
+  <p>Cash, cheques and bank transfers for membership dues are recorded on the membership.</p>
   {provider==='disabled'?<p className="fr-note" role="status">{NO_PAYMENT_PROVIDER}</p>:null}
   {provider&&!pending&&!nothing?<div className="fr-tabs" role="group" aria-label="Payments views">
    <button type="button" disabled={guard||Boolean(dialog)} className={!settlements?'is-active':''} aria-pressed={!settlements} onClick={()=>openIntents()}>Intents</button>

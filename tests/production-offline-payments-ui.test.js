@@ -1,0 +1,261 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {paymentCommand,createOfflinePaymentsApi} from '../src/production/OfflinePaymentsApi.js';
+
+const bundles=new Map();
+function load(source,react){
+ if(!bundles.has(source))bundles.set(source,buildSync({entryPoints:[fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url))],
+  write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']}).outputFiles[0].text);
+ const module={exports:{}};
+ new Function('require','module','exports',bundles.get(source))(id=>{assert.equal(id,'react');return react;},module,module.exports);
+ return module.exports;
+}
+const tick=()=>new Promise(done=>setImmediate(done));
+function find(node,predicate){
+ if(!React.isValidElement(node))return;
+ if(predicate(node))return node;
+ for(const child of React.Children.toArray(node.props.children)){const hit=find(child,predicate);if(hit)return hit;}
+}
+const text=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(text).join(''):
+ React.isValidElement(node)?text(node.props.children):'';
+
+// A small hook runtime: effects run when their dependencies change, the network is a stub.
+function screen(source,name,props,reply){
+ const state=[],effects=[],calls=[];
+ let i=0,queued=[];
+ const react={...React,
+  useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+  useRef(v){return state[i++]??={current:v};},useMemo:fn=>fn(),useCallback:fn=>fn,useId:()=>'id',useContext:context=>context._currentValue,
+  useEffect(fn,deps){queued.push({fn,deps});}};
+ const Component=load(source,react)[name];
+ const client={request:async(path,options={})=>{calls.push({path,...options});return reply(path,options,calls);}};
+ const tree=()=>{i=0;queued=[];return Component({client,...props});};
+ function effectsRun(){
+  tree();
+  queued.forEach(({fn,deps},n)=>{
+   const last=effects[n];
+   if(last&&deps&&last.length===deps.length&&deps.every((value,at)=>Object.is(value,last[at])))return;
+   effects[n]=deps;fn();
+  });
+ }
+ async function settle(){for(let n=0;n<4;n++){await tick();effectsRun();}}
+ const button=label=>find(tree(),node=>node.type==='button'&&text(node)===label);
+ return {calls,tree,settle,button,
+  async mount(){effectsRun();await settle();},
+  html:()=>renderToStaticMarkup(tree()),
+  async click(label){const node=button(label);assert.ok(node,'button "'+label+'"');node.props.onClick({preventDefault(){}});await settle();},
+  async type(field,value){const node=find(tree(),item=>item.props.name===field);assert.ok(node,'field '+field);node.props.onChange({target:{name:field,value}});await settle();},
+  field:field=>find(tree(),item=>item.props.name===field),
+  async submit(){const form=find(tree(),node=>node.type==='form');assert.ok(form,'a form');await form.props.onSubmit({preventDefault(){}});await settle();}};
+}
+const fail=(status,code='REQUEST_REFUSED',message='private diagnostic')=>{throw Object.assign(new Error(message),{status,code});};
+
+const access={role:'owner',admin:true,writable:true};
+const enrollmentId=randomUUID(),paymentId=randomUUID(),actor=randomUUID(),at='2026-12-20T10:00:00.000Z';
+const enrollment={enrollmentId,version:1,status:'active',partyActive:true,startsOn:'2026-01-01',endsOn:'2026-12-31',
+ planName:'Friends',partyName:'Riley',partyId:randomUUID()};
+const term={termVersion:1,planName:'Friends',startsOn:'2026-01-01',endsOn:'2026-12-31',assessment:{version:1,status:'assessed',
+ amountMinor:10000,currency:'USD',currencyScale:2,reason:'Annual dues',actorIdentityId:actor,at}};
+const payment={paymentId,version:1,status:'received',amountMinor:4000,returnedMinor:0,currency:'USD',currencyScale:2,method:'cheque',
+ reference:'1042',receivedOn:'2026-12-20',returnedOn:null,recordedAt:at,changedAt:at};
+const listing=(changes={})=>({kind:'dues',sourceId:enrollmentId,termVersion:1,today:'2026-12-26',status:'part_paid',dueMinor:10000,heldMinor:4000,
+ currency:'USD',currencyScale:2,heldOther:[],duesVersion:1,canRecord:true,payments:[payment],page:1,hasMore:false,...changes});
+const receipt=(body,changes={})=>({requestId:body.requestId,paymentId,version:(body.expectedVersion??0)+1,status:'received',replayed:false,...changes});
+
+const panel=(reply,props={})=>{
+ const events={recovery:[],refused:[],back:0};
+ const h=screen('OfflinePayments','OfflinePayments',{access,enrollment,term,onBack:()=>events.back++,
+  onRecovery:value=>events.recovery.push(value),onRefused:status=>events.refused.push(status),...props},reply);
+ return Object.assign(h,{events});
+};
+
+test('record commands carry exact minor units and the term, currency and assessment the server showed',()=>{
+ const context={enrollmentId,termVersion:1,list:listing()};
+ const command=paymentCommand('record',context,{amount:'60.00',method:'transfer',reference:' BACS 7 ',receivedOn:'2026-12-26'});
+ assert.equal(command.path,'/payments/offline');
+ assert.deepEqual(command.body,{requestId:command.body.requestId,kind:'dues',sourceId:enrollmentId,termVersion:1,duesVersion:1,amountMinor:6000,
+  currency:'USD',currencyScale:2,method:'transfer',reference:'BACS 7',receivedOn:'2026-12-26',confirmDuplicate:false});
+ assert.equal(paymentCommand('record',context,{amount:'1',method:'cash',reference:' ',receivedOn:'2026-12-26'},true).body.reference,null);
+ assert.equal(paymentCommand('record',context,{amount:'1',method:'cash',reference:'',receivedOn:'2026-12-26'},true).body.confirmDuplicate,true);
+ const good={amount:'1.00',method:'cheque',reference:'7',receivedOn:'2026-12-26'};
+ for(const [change,message] of [[{amount:'1.001'},/USD amount/],[{amount:'0'},/USD amount/],[{amount:'-1'},/USD amount/],[{method:''},/how the money was paid/],
+  [{reference:' '},/cheque number/],[{method:'transfer',reference:''},/transfer reference/],[{reference:'a\nb'},/80 characters/],[{reference:'x'.repeat(81)},/80 characters/],
+  [{receivedOn:''},/date the money was received/],[{receivedOn:'2026-02-30'},/date the money was received/],[{receivedOn:'1999-12-31'},/date the money was received/],
+  [{receivedOn:'2026-12-27'},/cannot be after today/]])
+  assert.throws(()=>paymentCommand('record',context,{...good,...change}),message,JSON.stringify(change));
+});
+test('correct, return and void commands name the payment version and need a reason',()=>{
+ const context={enrollmentId,termVersion:1,list:listing(),payment};
+ const fields={amount:'45',method:'cheque',reference:'1043',receivedOn:'2026-12-21',reason:' Typing mistake '};
+ const correct=paymentCommand('correct',context,fields);
+ assert.equal(correct.path,'/payments/offline/'+paymentId+'/correct');
+ assert.deepEqual(correct.body,{requestId:correct.body.requestId,expectedVersion:1,amountMinor:4500,method:'cheque',reference:'1043',
+  receivedOn:'2026-12-21',reason:'Typing mistake',confirmDuplicate:false});
+ const back=paymentCommand('return',context,{amount:'15.50',returnedOn:'2026-12-26',reason:'Cheque bounced'});
+ assert.deepEqual(back.body,{requestId:back.body.requestId,expectedVersion:1,amountMinor:1550,returnedOn:'2026-12-26',reason:'Cheque bounced'});
+ assert.equal(back.path,'/payments/offline/'+paymentId+'/return');
+ const gone=paymentCommand('void',context,{reason:'Entered twice'});
+ assert.deepEqual(gone.body,{requestId:gone.body.requestId,expectedVersion:1,reason:'Entered twice'});
+ for(const returnedOn of ['2026-12-19','2026-12-27',''])
+  assert.throws(()=>paymentCommand('return',context,{amount:'1',returnedOn,reason:'Cheque bounced'}),/between the received date and today/);
+ for(const action of ['correct','return','void'])
+  assert.throws(()=>paymentCommand(action,context,{...fields,returnedOn:'2026-12-26',reason:'no'}),/reason of 3 to 500/);
+});
+test('status codes are read in one call and anything unexpected is refused',async()=>{
+ const paths=[],api=rows=>createOfflinePaymentsApi({request:async path=>{paths.push(path);return rows;}});
+ const row={id:enrollmentId,part:'2',status:'paid'};
+ assert.deepEqual(await api([row]).statuses(enrollmentId,[2,1]),{2:'paid'});
+ assert.equal(paths[0],`/payment-status?kind=dues&ids=${enrollmentId}:2,${enrollmentId}:1`);
+ for(const change of [{id:randomUUID()},{part:'3'},{status:'constructor'}])
+  await assert.rejects(api([{...row,...change}]).statuses(enrollmentId,[2,1]));
+});
+
+// The dues list
+const second={termVersion:2,planName:'Friends',startsOn:'2027-01-01',endsOn:'2027-12-31',assessment:null};
+const duesList={enrollmentId,enrollmentVersion:2,cancelled:false,page:1,hasMore:false,totals:[{currency:'USD',currencyScale:2,assessedMinor:'10000'}],
+ terms:[second,term]};
+const renewed={...enrollment,version:2,endsOn:'2027-12-31'};
+const code=status=>[{id:enrollmentId,part:'1',status}];
+const duesScreen=reply=>screen('MembershipDues','MembershipDues',{access,enrollment:renewed,onRecovery(){},onRefused(){}},reply);
+const isList=path=>path.startsWith('/membership/');
+
+test('each assessed term shows its payment status in words from one call, and opens its payments',async()=>{
+ const h=duesScreen(path=>isList(path)?duesList:code('part_paid'));await h.mount();
+ assert.deepEqual(h.calls.map(call=>call.path).slice(1),[`/payment-status?kind=dues&ids=${enrollmentId}:1`]);
+ assert.match(h.html(),/>Part paid</);assert.doesNotMatch(h.html(),/do not show payment status/);
+ assert.match(h.html(),/Dues you assess, and payments you record by hand\. No payment is collected online, no gift or receipt is created/);
+ const all=[];find(h.tree(),node=>{if(node.type==='button'&&text(node)==='Payments')all.push(node);return false;});
+ assert.equal(all.length,1,'only the assessed term');
+ await h.click('Payments');
+ const child=find(h.tree(),node=>node.type.name==='OfflinePayments');
+ assert.equal(child.props.term.termVersion,1);assert.ok(!h.button('Refresh dues'));assert.ok(!h.button('Payments'));
+});
+test('a failed status call keeps the dues list, says so in words and offers a retry',async()=>{
+ let broken=true;
+ const h=duesScreen(path=>isList(path)?duesList:broken?fail(503):code('paid'));await h.mount();
+ assert.match(h.html(),/Payment status unavailable/);assert.match(h.html(),/Void dues/);assert.ok(!h.button('Payments'));
+ broken=false;await h.click('Retry payment status');
+ assert.match(h.html(),/>Paid</);assert.ok(h.button('Payments'));assert.ok(!h.button('Retry payment status'));
+});
+test('Payments that is off offers no payments request; paused Payments can still be read',async()=>{
+ for(const [state,offered] of [['disabled',false],[null,false],['suspended',true],['retiring',true]]){
+  const h=duesScreen(path=>isList(path)?duesList:path==='/modules'?{modules:state?[{code:'payments',state}]:[]}:code('unavailable'));await h.mount();
+  assert.match(h.html(),/Payment status unavailable/);assert.equal(Boolean(h.button('Payments')),offered,String(state));
+  assert.ok(!h.button('Retry payment status'));assert.ok(!h.calls.some(call=>call.path.startsWith('/payments/')));
+ }
+});
+test('voiding dues that hold money says the payments stay',async()=>{
+ for(const [status,held] of [['unpaid',false],['part_paid',true],['paid',true],['refund_due',true]]){
+  const h=duesScreen(path=>isList(path)?duesList:code(status));await h.mount();await h.click('Void dues');
+  assert.equal(/Payments already recorded stay on this term\./.test(h.html()),held,status);
+ }
+});
+
+// The payments panel
+test('the panel shows what is paid and offers only what the server would accept',async()=>{
+ const voided={...payment,paymentId:randomUUID(),status:'void',version:2,reference:'9'};
+ const returned={...payment,paymentId:randomUUID(),version:2,method:'cash',reference:null,returnedMinor:4000,returnedOn:'2026-12-22'};
+ const h=panel(()=>listing({payments:[payment,voided,returned]}));await h.mount();
+ assert.equal(h.calls[0].path,`/payments/offline?kind=dues&sourceId=${enrollmentId}&termVersion=1&page=1`);
+ const html=h.html();
+ assert.match(html,/Paid USD 40\.00 of USD 100\.00/);assert.match(html,/Part paid/);assert.match(html,/Cheque number 1042/);
+ assert.match(html,/>Void</);assert.match(html,/Returned USD 40\.00 on 2026-12-22/);
+ const count=label=>{let n=0;find(h.tree(),node=>{if(node.type==='button'&&text(node)===label)n++;return false;});return n;};
+ assert.deepEqual(['Record payment','Correct','Record money returned','Void','History'].map(count),[1,1,1,2,3]);
+ const paused=panel(()=>listing({status:'unavailable',canRecord:false}));await paused.mount();
+ for(const label of ['Record payment','Correct','Record money returned','Void'])assert.ok(!paused.button(label),label);
+ assert.ok(paused.button('History'));await paused.click('Back to dues');assert.equal(paused.events.back,1);
+});
+test('money held in another currency is said in words and never added to the dues currency',async()=>{
+ const none=panel(()=>listing());await none.mount();assert.doesNotMatch(none.html(),/Also holding/);
+ const h=panel(()=>listing({heldOther:[{currency:'EUR',currencyScale:2,heldMinor:4000},{currency:'JPY',currencyScale:0,heldMinor:901}]}));await h.mount();
+ assert.match(h.html(),/Paid USD 40\.00 of USD 100\.00/);
+ assert.match(h.html(),/Also holding EUR 40\.00 from earlier dues in another currency\./);
+ assert.match(h.html(),/Also holding JPY 901 from earlier dues in another currency\./);
+});
+test('a list with an unexpected other-currency amount is refused',async()=>{
+ const entry={currency:'EUR',currencyScale:2,heldMinor:4000};
+ for(const heldOther of [undefined,{},[{...entry,currencyScale:3}],[{...entry,currency:'ZZZ'}],[{...entry,heldMinor:0}],[{...entry,heldMinor:1.5}],
+  [{...entry,currency:'USD'}],[entry,entry]]){
+  const api=createOfflinePaymentsApi({request:async()=>listing({heldOther})});
+  await assert.rejects(api.list(enrollmentId,1,1),/Could not verify payments/,JSON.stringify(heldOther));
+ }
+});
+
+test('a duplicate warning keeps the values, then saves under a new request ID',async()=>{
+ const warning='A cheque with reference 1042 was already recorded on 2026-12-20 for USD 40.00. Check that this is not the same payment.';
+ const h=panel((path,{method,body})=>method!=='POST'?listing():body.confirmDuplicate?receipt(body):fail(409,'PAYMENT_DUPLICATE',warning));
+ await h.mount();await h.click('Record payment');
+ assert.equal(h.field('amount').props.value,'60.00');assert.equal(h.field('receivedOn').props.value,'2026-12-26');
+ assert.equal(h.field('receivedOn').props.max,'2026-12-26');
+ assert.match(h.html(),/Never enter card or bank account numbers\./);
+ assert.match(h.html(),/This records money you already received\. It does not collect a payment or create a receipt\./);
+ await h.type('method','cheque');assert.match(h.html(),/Cheque number/);await h.type('reference','1042');await h.submit();
+ assert.ok(h.html().includes(warning));assert.equal(h.field('reference').props.value,'1042');assert.ok(h.button('Go back'));
+ await h.click('Go back');assert.ok(!h.html().includes(warning));assert.equal(h.field('amount').props.value,'60.00');
+ await h.submit();assert.ok(h.button('Record anyway'));await h.submit();
+ const posts=h.calls.filter(call=>call.method==='POST');
+ assert.deepEqual(posts.map(call=>call.body.confirmDuplicate),[false,false,true]);
+ assert.equal(new Set(posts.map(call=>call.body.requestId)).size,3);
+ assert.match(h.html(),/role="status"[^>]*>Payment recorded\./);assert.ok(!find(h.tree(),node=>node.type==='form'));
+});
+test('an unconfirmed save is kept, resumed with the same request and blocks leaving',async()=>{
+ let lost=true;
+ const h=panel((path,{method,body})=>method!=='POST'?listing():lost?fail(503):receipt(body,{replayed:true}));
+ await h.mount();await h.click('Record payment');await h.type('method','cash');await h.submit();
+ assert.match(h.html(),/Save unconfirmed/);await h.click('Keep for retry');
+ assert.equal(h.events.recovery.at(-1),true);assert.ok(!h.button('Back to dues'));assert.ok(!h.button('Record payment'));
+ lost=false;await h.click('Resume save');assert.ok(h.button('Retry save'));await h.submit();
+ const posts=h.calls.filter(call=>call.method==='POST');
+ assert.equal(posts.length,2);assert.equal(posts[0].body,posts[1].body);assert.equal(h.events.recovery.at(-1),false);
+ assert.match(h.html(),/Payment recorded\./);
+});
+test('a refusal stays in the dialog in the server\'s words, and closing reads the payments again',async()=>{
+ const h=panel((path,{method})=>method!=='POST'?listing():fail(409,'CONFLICT_REFUSED','Only USD 60.00 is still owed for this term.'));
+ await h.mount();await h.click('Record payment');await h.type('method','cash');await h.type('amount','61');await h.submit();
+ assert.match(h.html(),/role="alert"[^>]*>Only USD 60\.00 is still owed for this term\./);assert.equal(h.field('amount').props.value,'61');
+ const reads=h.calls.length;await h.click('Go back');assert.equal(h.calls.length,reads+1);assert.equal(h.events.recovery.at(-1),false);
+});
+test('correct, return money and void send their own commands',async()=>{
+ const h=panel((path,{method,body})=>method!=='POST'?listing():receipt(body,path.endsWith('/void')?{status:'void'}:{}));await h.mount();
+ await h.click('Correct');assert.equal(h.field('amount').props.value,'40.00');assert.equal(h.field('reference').props.value,'1042');
+ await h.type('reference','1043');await h.type('reason','Wrong number');await h.submit();assert.match(h.html(),/Payment corrected\./);
+ await h.click('Record money returned');
+ assert.match(h.html(),/This records money you already gave back or a cheque that bounced\. It does not send money\./);
+ assert.equal(h.field('amount').props.value,'40.00');await h.type('reason','Cheque bounced');await h.submit();
+ assert.match(h.html(),/Money returned was recorded\./);
+ await h.click('Void');assert.match(h.html(),/Use this only if the payment was entered by mistake\. If money was given back, record money returned instead\./);
+ await h.type('reason','Entered twice');await h.submit();assert.match(h.html(),/Payment voided\./);
+ assert.deepEqual(h.calls.filter(call=>call.method==='POST').map(call=>call.path.split('/').pop()),['correct','return','void']);
+});
+test('history lists every change with who and why',async()=>{
+ const snapshot={version:2,status:'void',amountMinor:4000,returnedMinor:0,currency:'USD',currencyScale:2,method:'cheque',reference:'1042',
+  receivedOn:'2026-12-20',returnedOn:null,kind:'dues',sourceId:enrollmentId,termVersion:1,duesVersion:1};
+ const events=[{...snapshot,action:'void',reason:'Entered twice',actorIdentityId:actor,at},
+  {...snapshot,version:1,status:'received',action:'record',reason:null,actorIdentityId:actor,at}];
+ const h=panel(path=>path.startsWith('/payments/offline/')?{paymentId,events,page:1,hasMore:false}:listing());await h.mount();
+ await h.click('History');assert.equal(h.calls[1].path,`/payments/offline/${paymentId}?page=1`);
+ for(const word of ['Voided','Recorded','Entered twice',actor])assert.ok(h.html().includes(word),word);
+ await h.click('Back to payments');assert.match(h.html(),/Paid USD 40\.00/);
+});
+test('a stale sign-in keeps the person on the screen; lost access clears it',async()=>{
+ const stale=panel(()=>fail(403,'SIGN_IN_AGAIN','Sign in again to continue.'));await stale.mount();
+ assert.match(stale.html(),/Sign in again/);assert.deepEqual(stale.events.refused,[]);assert.ok(stale.button('Back to dues'));
+ const gone=panel(()=>fail(403));await gone.mount();assert.deepEqual(gone.events.refused,[403]);
+});
+
+test('the Payments screen says where hand-recorded dues go',()=>{
+ const {PaymentsSession}=load('PaymentsWorkspace',React);
+ const html=renderToStaticMarkup(React.createElement(PaymentsSession,{client:{},access,sources:{}}));
+ assert.match(html,/Cash, cheques and bank transfers for membership dues are recorded on the membership\./);
+});
+test('a fee payment gift points dues to the membership',async()=>{
+ const help=/For membership dues, record the payment on the membership instead\./;
+ const h=screen('GiftEntryForm','default',{settings:{baseCurrency:'USD'}},()=>[]);
+ assert.doesNotMatch(h.html(),help);await h.type('giftType','fee_payment');assert.match(h.html(),help);
+});
