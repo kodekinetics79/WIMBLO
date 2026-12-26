@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {duesCommand,createDuesApi,formatDues} from '../src/production/MembershipDuesApi.js';
 
@@ -189,4 +190,12 @@ test('denied access and stale enrollment responses clear private decisions; late
  await stale.mount();await stale.click('Refresh dues');assert.match(stale.html(),/Refresh enrollment/);assert.doesNotMatch(stale.html(),/KWD 12.346/);
  let finish;const late=panel(()=>new Promise(done=>{finish=done;}));const cleanup=await late.mount();cleanup();
  finish(dues(first));await tick();assert.ok(late.calls[0].signal.aborted);assert.doesNotMatch(late.html(),/Internal schedule/);
+});
+
+test('dues times follow the workspace zone and language while term days stay as recorded',async()=>{
+ for(const [timeZone,locale] of [['America/Los_Angeles','de-DE'],['Pacific/Kiritimati','en-GB']]){
+  const h=panel(()=>dues(first),{access:{...access,timeZone,locale}});await h.mount();const html=h.html();
+  assert.ok(html.includes(zonedTime(at,timeZone,locale)),timeZone);assert.doesNotMatch(html,/ UTC/);
+  assert.ok(html.includes(term.startsOn+' through '+term.endsOn+' inclusive'),timeZone);
+ }
 });

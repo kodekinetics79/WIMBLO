@@ -3,7 +3,7 @@ import {useLoadFocus} from './loadFocus.js';
 import {accessFor,caseActions,createServiceApi,states,titles,actionTitle,verifySaved} from './ServiceApi.js';
 import {ServiceDialog} from './ServiceDialog.jsx';
 import {ServiceOverview} from './ServiceOverview.jsx';
-import {zonedStamp} from './workspaceTime.js';
+import {zonedStamp,zonedTime} from './workspaceTime.js';
 import {ServiceTask} from './ServiceTask.jsx';
 import './Service.css';
 import {useWording} from './wording.jsx';
@@ -11,7 +11,6 @@ import {lower} from '../../shared/organizationWording.js';
 
 const events={create:'Created',assign:'Assignment changed',move:'Moved',wait:'Marked waiting',resume:'Resumed',close:'Closed',reopen:'Reopened',deadline:'Deadline changed',
  escalate:'Escalated','resolve-escalation':'Escalation resolved'};
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
 const empty={q:'',queueId:'',status:'',owner:'',attention:''};
 function Owner({row,members}){
  if(!row.ownerIdentityId)return <span>Unassigned</span>;
@@ -21,7 +20,7 @@ function Owner({row,members}){
   <small>Owner ID <code>{row.ownerIdentityId}</code></small>
  </div>;
 }
-function Summary({row,members,timeZone}){
+function Summary({row,members,timeZone,locale}){
  const {terms}=useWording(),item=lower(terms.case.singular);
  return <div className="svc-stack svc-summary">
   <div className="svc-line">
@@ -46,7 +45,7 @@ function Summary({row,members,timeZone}){
    {row.status==='waiting'?<small>Waiting does not pause deadlines.</small>:null}
   </div>
   <Owner row={row} members={members}/>
-  <small>{terms.case.singular} ID <code>{row.caseId}</code> · Updated <time dateTime={row.updatedAt}>{format.format(new Date(row.updatedAt))} UTC</time></small>
+  <small>{terms.case.singular} ID <code>{row.caseId}</code> · Updated <time dateTime={row.updatedAt}>{zonedTime(row.updatedAt,timeZone,locale)}</time></small>
  </div>;
 }
 function failure(status,terms){
@@ -139,7 +138,7 @@ export function ServiceSession({client,access}){
    <button type="button" className={isQueues?'':'prod-secondary'} aria-pressed={isQueues} disabled={Boolean(pending||taskLocked)} onClick={()=>load({queues:true})}>Queues</button>
    <button type="button" className={isOverview?'':'prod-secondary'} aria-pressed={isOverview} disabled={Boolean(pending||taskLocked)} onClick={()=>load({overview:true})}>Overview</button>
   </nav>
-  {view.overview?<ServiceOverview data={view.overview} heading={focus} onRefresh={()=>load({overview:true})}
+  {view.overview?<ServiceOverview data={view.overview} timeZone={access.timeZone} locale={access.locale} heading={focus} onRefresh={()=>load({overview:true})}
    onFilter={query=>load({filters:{...empty,...query},page:1})}/>:null}
   {pending?<div className="fr-note svc-stack" role="alert" ref={focus} tabIndex={-1}>
    Save unconfirmed. Resume the original request before leaving Service.
@@ -211,7 +210,7 @@ export function ServiceSession({client,access}){
     <small>Results reflect when this page was last loaded. Refresh {many} to check for newly overdue work with these filters.</small>
     {list.cases.length?<ul aria-label={Many} className="svc-list">
      {list.cases.map(item=><li key={item.caseId} className="svc-stack">
-      <div id={'svc-'+item.caseId}><Summary row={item} members={members} timeZone={access.timeZone}/></div>
+      <div id={'svc-'+item.caseId}><Summary row={item} members={members} timeZone={access.timeZone} locale={access.locale}/></div>
       <div><button type="button" className="prod-secondary" aria-describedby={'svc-'+item.caseId}
        onClick={()=>load({caseId:item.caseId})}>{`Open ${one}`}</button></div>
      </li>)}
@@ -230,7 +229,7 @@ export function ServiceSession({client,access}){
    <div className="svc-panel svc-stack">
     <h2 tabIndex={-1} ref={view.notice?null:focus}>{terms.case.singular} details</h2>
     <small>Deadline status reflects when this {one} was last loaded. Refresh {one} to check whether it is now overdue.</small>
-    <Summary row={row} members={members} timeZone={access.timeZone}/>
+    <Summary row={row} members={members} timeZone={access.timeZone} locale={access.locale}/>
     {rights.write?<div className="fr-actions">
      {caseActions(row,access).map((action,i)=><button type="button" className={i?'prod-secondary':''} key={action} disabled={taskLocked}
       onClick={()=>open(action,row)}>{actionTitle(action,row,terms)}</button>)}
@@ -240,7 +239,7 @@ export function ServiceSession({client,access}){
    <section className="svc-panel svc-stack" aria-label={`${terms.case.singular} history`}>
     <div className="svc-line"><h3>{terms.case.singular} history</h3><small>Newest first · Page {detail.page}</small></div>
     <ol className="svc-list">{detail.events.map(item=><li className="svc-identity" key={item.version}>
-     <div className="svc-line"><strong>{events[item.action]}</strong><time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time></div>
+     <div className="svc-line"><strong>{events[item.action]}</strong><time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time></div>
      <span>{states[item.status]} · {item.queueName} · Queue version {item.queueVersion}</span>
      <small>Queue ID <code>{item.queueId}</code></small>
      <span>{item.dueAt?<><time dateTime={item.dueAt}>{zonedStamp(item.dueAt,access.timeZone)}</time> deadline</>:'No deadline'} · {item.escalated?'Escalated':'No escalation'}</span>

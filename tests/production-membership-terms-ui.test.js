@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createMembershipApi,memberCommand,nextDay,renewable,accessFor} from '../src/production/MembershipApi.js';
 
@@ -245,4 +246,15 @@ test('an access retry supersedes a pending read and refreshes the badge even fro
  const replay=child();replay.onRecovery(false);await replay.onReset();
  finish({requested:true,version:row.version});await first;
  assert.equal(reads,2);assert.doesNotMatch(h.html(),/Renewal requested/);
+});
+
+test('history times follow the workspace zone and language while calendar days do not shift',async()=>{
+ for(const [timeZone,locale] of [['America/Los_Angeles','de-DE'],['Pacific/Kiritimati','en-GB']]){
+  const h=session(path=>data(path,cancelled),{access:{...access,timeZone,locale}});
+  await h.mount();await h.click('Open enrollment');const html=h.html().replaceAll('<!-- -->','');
+  assert.ok(html.includes(zonedTime(at,timeZone,locale)),timeZone);
+  assert.ok(html.includes(cancelled.startsOn+' through '+cancelled.endsOn+' inclusive'),timeZone);
+  // Program access is decided on UTC calendar days, so these keep their label.
+  assert.ok(html.includes('Cancelled on '+asOf+' UTC'),timeZone);assert.ok(html.includes('As of '+asOf+' UTC'),timeZone);
+ }
 });
