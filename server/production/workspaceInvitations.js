@@ -1,6 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {exactOrigin} from './runtimeConfig.js';
 
 const kind='workspace-invitation-v1';
 const email=z.string().trim().toLowerCase().max(320).email();
@@ -23,32 +24,37 @@ const summary=({invitationId,normalizedEmail,role,status,expiresAt,version,creat
  invitationId,normalizedEmail,role,status,expiresAt,version,createdAt
 });
 
-export function createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,now}){
- const deliveryAvailable=typeof deliverInvitation==='function';
+export function createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,linkOrigin=null,now}){
+ if(linkOrigin!==null&&!exactOrigin(linkOrigin))throw new TypeError('Invitation links require an exact HTTPS origin.');
+ // A deliverer wins: once mail can be sent, the response stops carrying the token.
+ const delivers=typeof deliverInvitation==='function',showsLink=!delivers&&linkOrigin!==null;
+ const deliveryAvailable=delivers||showsLink;
 
- function requireFreshMfa(session){
+ function requireFreshMfa(session,detail){
   const age=now().getTime()-Date.parse(session?.mfaVerifiedAt);
-  if(!Number.isFinite(age)||age<0||age>15*60_000)persistenceFail(C.ISOLATION,'Recent MFA is required.');
+  if(!Number.isFinite(age)||age<0||age>15*60_000)persistenceFail(C.ISOLATION,'Recent MFA is required.',detail);
  }
 
  async function listManagedInvitations({session,sessionToken,page={}}){
   requireFreshMfa(session);
   return withOwner(session,sessionToken,async actor=>{
    const {invitations,nextCursor}=await repository.listManagedInvitations({...actor,limit:page.limit,cursor:page.cursor});
-   return {invitations:invitations.map(summary),nextCursor,deliveryAvailable};
+   return {invitations:invitations.map(summary),nextCursor,deliveryAvailable,...(showsLink&&{linkDelivery:true})};
   });
  }
 
  async function issueManagedInvitation({session,sessionToken,body}){
   requireFreshMfa(session);
   const {email,role}=parse(issue,body);
-  const invitationId=randomUUID(),expiresAt=new Date(now().getTime()+7*86400000).toISOString();
+  const invitationId=randomUUID(),expiresAt=new Date(now().getTime()+72*3600000).toISOString();
   const invitation=await withOwner(session,sessionToken,async actor=>{
    if(!deliveryAvailable)persistenceFail(C.UNAVAILABLE,'Invitation delivery is unavailable.',{delivery:'disabled'});
    const token=issueToken({kind,invitationId,tenantId:actor.tenantId,email,role,expiresAt,nonce:randomBytes(32).toString('base64url')});
    const saved=await repository.createManagedInvitation({...actor,invitationId,email,role,expiresAt,token});
    return {saved,token};
   });
+  // The only copy of the link: the token is not stored, so it cannot be shown again. The fragment is never sent to a server.
+  if(showsLink)return {invitation:summary(invitation.saved),link:linkOrigin+'/#invitation='+invitation.token};
   // The pending row is durable before delivery. A lost acknowledgement must never trigger a resend.
   try{await deliverInvitation({email,token:invitation.token,expiresAt});}
   catch{persistenceFail(C.UNAVAILABLE,'Delivery could not be confirmed. Check pending invitations.',{delivery:'unconfirmed'});}
@@ -66,7 +72,7 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
  }
 
  async function acceptManagedInvitation({session,sessionToken,body}){
-  if(session)requireFreshMfa(session);
+  if(session)requireFreshMfa(session,{signInAgain:true});
   const {email,token,password,displayName}=parse(accept,body);
   if(!session&&(!displayName||!password.trim()||password.length>256||[...password].length<14))invalid();
   const claims=verifyToken(token,kind);

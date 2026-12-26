@@ -36,3 +36,8 @@ test('production storage blueprint requires private native S3 and the document c
  assert.doesNotMatch(blueprint,/value: neon/);
  assert.doesNotMatch(blueprint,/AWS_ENDPOINT_URL_S3/);
 });
+
+test('invitation links are declared for the web service only and carry no committed value, so they stay off until set',()=>{
+ assert.match(web(),/key: INVITATION_DELIVERY\n\s+sync: false/);
+ assert.equal(blueprint.match(/INVITATION_DELIVERY/g).length,1);
+});

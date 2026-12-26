@@ -75,7 +75,10 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
  const recipient=(req,res,next)=>{
   if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
   if(!cookieValue(req.headers.cookie,sessionService.cookieName))return next();
-  return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>denial?next(denial):recent(req,res,next)));
+  return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>{
+   if(denial)return next(denial);
+   try{if(!sessionService.isRecent(req.productionSession))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent authentication is required.',{signInAgain:true});next();}catch(failure){next(failure);}
+  }));
  };
  // Account security acts only on the signed-in identity: no route or body carries an identity ID.
  const account='/api/auth/account';

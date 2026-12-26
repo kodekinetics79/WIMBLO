@@ -82,13 +82,13 @@ test('Core teams, individual Manager grants and revocation across desktop and mo
 test('Core invitation from owner to new member, revocation, enrollment and sign-in across desktop and mobile',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-invitations'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const line=stdout.split('\n').find(line=>line.startsWith('CORE_INVITE_RESULT '));
- assert.ok(line,'Requires delivered test inbox and real browser proof');
+ assert.ok(line,'Requires a real invitation link and browser proof');
  const result=JSON.parse(line.slice('CORE_INVITE_RESULT '.length));
  assert.equal(result.cleanup,true);
  assert.deepEqual(result.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of result.journeys){
-  assert.equal(row.messages,3);
-  for(const key of ['existingMembership','inviterCannotReadCode','revocation','accepted','mfaRequired','memberLogin','singleUse','noOverflow'])assert.equal(row[key],true,key);
+  assert.equal(row.links,3);
+  for(const key of ['existingMembership','linkShownOnce','revocation','accepted','mfaRequired','memberLogin','singleUse','noOverflow'])assert.equal(row[key],true,key);
  }
 });
 
