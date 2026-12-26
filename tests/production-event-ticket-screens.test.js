@@ -311,3 +311,16 @@ test('payments and credits opens for one registration and hands focus back to it
  shown().props.act('check-in',unpaid);await h.settle();
  assert.equal(find(h.tree(),node=>node.props.action==='check-in').props.paymentCode,'unpaid','the dialog gets the loaded code');
 });
+
+test('a saved or reversed credit makes the payments panel read the amount owed again',async()=>{
+ const h=charges((path,{method,body})=>path==='/modules'?{modules:[{code:'payments',state:'enabled'}]}:method!=='POST'?credits():
+  {requestId:body.requestId,eventId,registrationId:part.registrationId,version:2,action:path.endsWith('/reverse')?'reverse':'credit',replayed:false});
+ await h.mount();
+ const panel=()=>find(h.tree(),node=>Boolean(node.props.source)&&Boolean(node.props.onRecovery));
+ const before=panel().key;
+ await h.click('Give a credit');await h.type('amount','2');await h.type('reason','Scholarship');await h.submit();
+ const after=panel().key;assert.notEqual(after,before);
+ await h.click('Reverse');await h.type('reason','Given in error');await h.submit();
+ assert.notEqual(panel().key,after);
+
+});

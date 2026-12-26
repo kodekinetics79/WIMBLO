@@ -330,6 +330,17 @@ test('Dues paid by hand are recorded, corrected, returned and voided',async()=>{
  }
 });
 
+test('Paid event tickets are priced, paid, credited, checked in and cancelled',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--event-tickets'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='EVENT_TICKETS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['priced','booked','paid','credited','staffReadOnly','unpaidWarning','refundDue','freeEvent','accessibility','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
 test('Payment sources compare posted simulations to local records',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--payment-sources'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='PAYMENT_SOURCES_RESULT ';

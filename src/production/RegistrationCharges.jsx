@@ -21,6 +21,8 @@ export function RegistrationCharges({client,access,eventId,registration,ticketNa
  const [view,setView]=useState({loading:true}),[payments,setPayments]=useState(null),[refused,setRefused]=useState('');
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null),[paymentPending,setPaymentPending]=useState(false);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ // Raised after each saved credit, so the payments panel below reads the amount owed again.
+ const [saves,setSaves]=useState(0);
  const read=useRef(null),write=useRef(null),check=useRef(null),heading=useRef(null),focus=useRef(null),alert=useRef(null),refusal=useRef(null);
  const hold=useLoadFocus();
  function refuse(code,extra){
@@ -92,7 +94,7 @@ export function RegistrationCharges({client,access,eventId,registration,ticketNa
    }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;
-  setPending(null);setDialog(null);
+  setPending(null);setDialog(null);setSaves(count=>count+1);
   return load(1,SAVED[command.action]);
  }
  function bind(name){
@@ -122,7 +124,7 @@ export function RegistrationCharges({client,access,eventId,registration,ticketNa
     <div><button type="button" onClick={()=>setDialog(pending.dialog)}>Resume save</button></div>
    </div>:null}
    {data?<dl className="ev-stats">
-    {[['Price',data.priceMinor],['Credits',data.creditMinor],['Amount owed',data.dueMinor]].map(([label,value])=>
+    {[['Price',data.priceMinor],['Credits',data.creditMinor],['Price after credits',data.dueMinor]].map(([label,value])=>
      <div key={label}><dt>{label}</dt><dd>{money(data.currency,value)}</dd></div>)}
    </dl>:null}
    {payments===null?<p role="status">Checking Payments…</p>:null}
@@ -130,7 +132,7 @@ export function RegistrationCharges({client,access,eventId,registration,ticketNa
    {payments==='unknown'?<div className="fr-note" role="status">Payments could not be checked.
     <div><button type="button" className="prod-secondary" onClick={checkPayments}>Check Payments again</button></div>
    </div>:null}
-   {payments==='on'?<OfflinePayments client={client} access={access} source={{kind:'registration',eventId,registrationId}}
+   {payments==='on'?<OfflinePayments key={saves} client={client} access={access} source={{kind:'registration',eventId,registrationId}}
     about={<><strong>{displayName}</strong><span>{ticketName}</span></>} onRecovery={setPaymentPending} onRefused={refuse}/>:null}
    {data?<div className="mb-stack">
     <div className="ev-line">

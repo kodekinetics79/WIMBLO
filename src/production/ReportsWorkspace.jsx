@@ -51,7 +51,7 @@ export const REPORT_DATASETS=Object.freeze({
   event_registrations:Object.freeze({label:'Event registrations',pack:'events',pulse:'Registration pulse',noun:'event registrations',utc:true,savable:false,dateBasis:'Registration date (UTC)',defaultColumns:['eventName','ticketName','status','createdAt'],
     fields:fields([['eventId','Event ID','id'],['eventName','Event','text'],['eventStartsAt','Event starts','date'],['ticketName','Ticket type','text'],['status','Status','text'],['partyId','Person ID','id'],
       ['createdAt','Registered','date'],['checkedInAt','Checked in','date'],['priceText','Ticket price (text)','text'],['priceMinor','Ticket price (smallest currency unit)','integer'],
-      ['creditText','Credits (text)','text'],['creditMinor','Credits (smallest currency unit)','integer'],['dueText','Amount owed (text)','text'],['dueMinor','Amount owed (smallest currency unit)','integer'],
+      ['creditText','Credits (text)','text'],['creditMinor','Credits (smallest currency unit)','integer'],['dueText','Price after credits (text)','text'],['dueMinor','Price after credits (smallest currency unit)','integer'],
       ['currency','Currency','text'],['currencyScale','Currency decimal places','integer']])}),
   volunteer_signups:Object.freeze({label:'Volunteer shift sign-ups',pack:'volunteer',pulse:'Sign-up pulse',noun:'volunteer shift sign-ups',utc:true,savable:false,dateBasis:'Shift start date (UTC)',defaultColumns:['opportunityName','shiftName','shiftStartsAt','status'],
     fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['shiftStartsAt','Shift starts','date'],['status','Status','text'],['partyId','Person ID','id'],['createdAt','Signed up','date']])}),
