@@ -94,3 +94,8 @@ test('split template accepts exact conserved allocations, ordered by ID, and per
   invalid({source:[extended,bad.join(',')].join('\n')});
  invalid({source:[header+',split_allocations,campaign_id',split.join(',')].join('\n')});
 });
+
+test('gift imports refuse every currency without two decimals',()=>{
+ for(const code of ['JPY','KWD','HUF','ZZZ'])
+  assert.throws(()=>parse({source:[header,row.with(4,code).join(',')].join('\n')}),{code:PERSISTENCE_CODES.INVALID,message:/two-decimal/},code);
+});

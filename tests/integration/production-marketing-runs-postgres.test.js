@@ -111,7 +111,7 @@ test('Default production mode refuses every attempt to simulate or send an appro
  const {campaignId}=approval;
  const before={mode:'disabled',sent:0,current:true,eligible:true,run:null};
  assert.deepEqual(await owner(status(campaignId)),before);
- await owner(endpoint(campaignId),runBody(approval),409);
+ await owner(endpoint(campaignId),runBody(approval),{status:409,body:{error:'Not available yet: no email provider is connected.',code:'CONFLICT_REFUSED'}});
  await staff(endpoint(campaignId),runBody(approval),403);
  await owner(endpoint(campaignId),{...runBody(approval),mode:'test_only'},400);
  assert.deepEqual(await staff(status(campaignId)),before);

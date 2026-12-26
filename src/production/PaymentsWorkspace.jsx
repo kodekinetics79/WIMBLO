@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {accessFor,actionsFor,createPaymentsApi,eventNames,formatMoney,labels,titles,verifySaved} from './PaymentsApi.js';
 import {PaymentsDialog} from './PaymentsDialog.jsx';
 import PaymentsSettlements from './PaymentsSettlements.jsx';
+import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 import './Payments.css';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
@@ -34,7 +35,7 @@ function TestBalances({row,balances,provider}){
    <div key={key}><dt>{label}</dt><dd>{formatMoney({...row,amountMinor:balances[key]})}</dd></div>)}
   </dl>
   <p>Simulations leave gifts and receipts unchanged.</p>
-  {provider==='disabled'?<p>The test provider is disabled. Only history is available.</p>:
+  {provider==='disabled'?null:
    balances.disputedMinor?<p>One dispute is open. Release the full amount or record it as lost.{balances.availableMinor?' Refunds can use the available balance.':''}</p>:
    !balances.availableMinor?<p>No test balance remains available.</p>:null}
  </section>;
@@ -119,6 +120,8 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
   if(!view.loading&&!view.idle)focus.current?.focus();
  },[view,pending]);
  const {target={},list,detail,provider}=view,row=detail?.intent;
+ // With no provider and no history, every control here would lead nowhere.
+ const nothing=provider==='disabled'&&!settlements&&!pending&&list?.page===1&&!list.intents.length&&!selection.q;
  function showPage(page){
   // Only retain newer event rows while viewing the same version.
   const previous=target.history?.newer||[];
@@ -146,11 +149,12 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    <div><p>Internal intents and test events</p><h1>Payments</h1></div>
    <div className="pay-provider">
     <span>No money collected.</span>
-    {provider?<span>{provider==='test'?'Test only':'Provider disabled'}</span>:null}
+    {provider==='test'?<span>Test only</span>:null}
     {!writable?<span>Read-only</span>:null}
    </div>
   </header>
-  {provider&&!pending?<div className="fr-tabs" role="group" aria-label="Payments views">
+  {provider==='disabled'?<p className="fr-note" role="status">{NO_PAYMENT_PROVIDER}</p>:null}
+  {provider&&!pending&&!nothing?<div className="fr-tabs" role="group" aria-label="Payments views">
    <button type="button" disabled={guard||Boolean(dialog)} className={!settlements?'is-active':''} aria-pressed={!settlements} onClick={()=>openIntents()}>Intents</button>
    <button type="button" disabled={guard||Boolean(dialog)||Boolean(view.loading)} className={settlements?'is-active':''} aria-pressed={Boolean(settlements)} onClick={()=>openSettlements()}>Settlements</button>
   </div>:null}
@@ -167,10 +171,10 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    Save unconfirmed. Resume this request before leaving Payments.
    <div><button type="button" onClick={()=>setDialog(pending.action)}>Resume save</button></div>
   </div>:null}
-  {!pending&&!view.error&&!target.intentId?<section className="pay-panel pay-stack" aria-label="Payment intents">
+  {!pending&&!view.error&&!target.intentId&&!nothing?<section className="pay-panel pay-stack" aria-label="Payment intents">
    <div className="pay-line">
     <h2>Payment intents</h2>
-    {writable?<button type="button" disabled={!provider||Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New intent</button>:null}
+    {writable&&provider==='test'?<button type="button" disabled={Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New intent</button>:null}
    </div>
    <p className="pay-guidance">Use CRM contacts only. Never enter card or bank details. Preparing an intent does not create a donation or receipt.</p>
    <form role="search" className="pay-search" aria-label="Payment intents" onSubmit={search}>
@@ -208,7 +212,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
      {row.status==='simulated'?<TestBalances row={row} balances={detail.balances} provider={provider}/>:null}
     </Summary>
     {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'A test checkout can record one local simulation. No external account is used.':
-     'Checkout simulation is unavailable. This prepared record can be cancelled.'}</p>:null}
+     'This prepared record can be cancelled.'}</p>:null}
     {detail.settlement?<div className="pay-stack">
      <p>{detail.settlement.status==='posted'?'Posted internally. This test capture is locked.':'Matched to a simulated payout. Unmatch it before adjusting the capture.'}</p>
      <small>Settlement ID <code>{detail.settlement.settlementId}</code> · Version {detail.settlement.version}</small>

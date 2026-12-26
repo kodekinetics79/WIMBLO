@@ -17,6 +17,8 @@ export function isSalesCurrency(code,scale){
  const digits=salesScale(code);
  return digits!==null&&digits===(scale??2);
 }
+// Fundraising and grants store and show hundredths, so only two-decimal currencies can be chosen.
+export const TWO_DECIMAL_CURRENCY='Choose a currency that uses two decimal places.';
 export function salesScaleFields(code){
  const scale=salesScale(code);
  return scale===0||scale===3?{currencyScale:scale}:{};

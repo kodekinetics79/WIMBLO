@@ -238,9 +238,10 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,worker,helper
  await open(page,'Open campaign',approved,recipients);
  assert.deepEqual(await read(checking),{mode:'disabled',sent:0,current:true,eligible:false,run:null});
  const run=region(page,'Test run');
- await show(run,'Delivery disabled');
- await run.locator('dl > div').filter({has:page.getByText('Sent',{exact:true})}).locator('dd').filter({hasText:/^0$/}).waitFor();
- assert.equal(await button(run,'Run simulation').count(),0);
+ await show(run,'Not available yet: no email provider is connected.');
+ assert.equal(await run.locator('dl').count(),0);
+ assert.equal(await run.getByRole('button').count(),0);
+ assert.equal(await page.getByRole('region',{name:'Results',exact:true}).count(),0);
  await noOverflow(page);
  const latest=await draft(page,fields,approved);
  await open(page,'Previous version',approved,recipients,false);

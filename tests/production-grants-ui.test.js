@@ -608,6 +608,15 @@ test('editing a grant sends only changes with the version, clears optional text 
   assert.deepEqual(fieldNames(late),['name','requestedCents','applicationDeadline','externalRef','notes'],'the funder and currency cannot change after preparing');
 });
 
+test('the grant currency field refuses currencies without two decimals but keeps the one a grant already has',()=>{
+  const h=hookHarness('src/production/GrantsEditDialog.jsx'),client=stubClient({});
+  const fresh=h.render(editProps(client));
+  for(const code of ['JPY','kwd'])assert.match(specNamed(fresh,{},'currency').validate(code,{}),/two decimal places/,code);
+  const legacy=h.render(editProps(client,{grant:grant({stage:'preparing',currency:'JPY'})}));
+  assert.ok(!specNamed(legacy,{},'currency').validate('JPY',{}));
+  assert.match(specNamed(legacy,{},'currency').validate('KWD',{}),/two decimal places/);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Pipeline: a table (never drag and drop), filters, cursor paging, text status.
 // ---------------------------------------------------------------------------------------------------------------

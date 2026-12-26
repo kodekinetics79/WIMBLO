@@ -84,35 +84,18 @@ async function fixture(t,paymentsTestOnly){
   ledger,effects,baseline,ada,person};
 }
 
-test('Production default stores an internal intent through restart but cannot run checkout',async t=>{
+test('Production default says no payment provider is connected and stores no new intent, before and after restart',async t=>{
  const {owner,restartWeb,ledger,ada,baseline,effects,envelopes}=await fixture(t,false);
- const input=prepare(ada,jpy),created=await owner(intents,input),{intentId}=created;
- assert.deepEqual(created,receipt(intentId,input,'prepared'));
- const url=item(intentId),simulate=url+'/simulate';
- const before=await owner(url),history=await ledger();
- assert.equal(before.provider,'disabled');
- assert.deepEqual(before.events,[]);
- assert.deepEqual(before.balances,emptyBalances);
- for(const type of ['refund','dispute','release','loss']){
-  const body=action();
-  if(type==='refund'||type==='dispute')body.amountMinor=1;
-  await owner(url+'/'+type,body,409);
- }
- assert.equal(before.intent.status,'prepared');
- assert.equal((await owner(intents)).provider,'disabled');
- await owner(simulate,action(),409);
- await owner(simulate,{...action(),provider:'test'},400);
+ const nothing={provider:'disabled',intents:[],page:1,hasMore:false},history=await ledger();
+ const refused=async()=>{
+  await owner(intents,prepare(ada,jpy),{status:409,body:{error:'Not available yet: no payment provider is connected.',code:'CONFLICT_REFUSED'}});
+  assert.deepEqual(await owner(intents),nothing);
+  assert.deepEqual(await ledger(),history);
+ };
+ await refused();
  await restartWeb();
- assert.deepEqual(await owner(url),before);
- assert.deepEqual(await owner(intents,input),{...created,replayed:true});
- await owner(simulate,action(),409);
- assert.deepEqual(await ledger(),history);
- const cancel=action();
- assert.deepEqual(await owner(url+'/cancel',cancel),receipt(intentId,cancel,'cancelled'));
- assert.deepEqual(await owner(url+'/cancel',cancel),receipt(intentId,cancel,'cancelled',true));
+ await refused();
  assert.deepEqual(envelopes,[]);
- assert.deepEqual((await owner(url)).balances,emptyBalances);
- assert.deepEqual((await ledger()).events,[]);
  assert.deepEqual(await effects(),baseline);
 });
 

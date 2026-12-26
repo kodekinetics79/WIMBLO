@@ -401,3 +401,11 @@ test('the link cap is 120 active links per grant',()=>{
  assert.throws(()=>link({activeLinks:-1}),INVALID);
  assert.throws(()=>link({linkedCents:-1}),INVALID);
 });
+
+test('a new grant or a changed grant currency must use two decimals; a stored one still edits',()=>{
+ for(const currency of ['JPY','KWD','ZZZ']){
+  assert.throws(()=>rules.normalizeGrantInput(grantInput({currency})),INVALID,currency);
+  assert.throws(()=>rules.normalizeGrantPatch(existing(),{currency}),INVALID,currency);
+ }
+ assert.deepEqual(rules.normalizeGrantPatch(existing({currency:'JPY'}),{name:'Renamed',currency:'jpy'}).changedFields,['name']);
+});

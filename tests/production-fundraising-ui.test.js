@@ -767,6 +767,21 @@ test('first-run setup uppercases and validates the currency, then PUTs settings 
   assert.equal(saved[0].version,1);
 });
 
+test('setup does not accept a currency without two decimals; a saved one still loads and saves',async()=>{
+  const client=stubClient({'PUT /fundraising/settings':{settings:{...settings,baseCurrency:'JPY'}}}),h=hookHarness('src/production/FundraisingSettings.jsx');
+  let props={client,settings:unconfigured,firstRun:true,canWrite:true},tree=h.render(props);
+  for(const code of ['jpy','kwd']){
+    change(tree,'baseCurrency',code);tree=h.render(props);await setupForm(tree).props.onSubmit({preventDefault(){}});tree=h.render(props);
+    assert.match(textOf(find(tree,node=>node.props?.id==='fr-settings-baseCurrency-error')),/two decimal places/,code);
+  }
+  assert.equal(client.calls.length,0);
+  const later=hookHarness('src/production/FundraisingSettings.jsx');
+  props={client,settings:{...settings,baseCurrency:'JPY'},canWrite:true,seed:{profile}};tree=later.render(props);
+  const form=find(tree,node=>node.type==='form'&&node.props['aria-labelledby']!=='fr-profile-title');
+  await form.props.onSubmit({preventDefault(){}});await flush();
+  assert.equal(client.calls.length,1);
+});
+
 test('a 409 while saving setup becomes a Reload prompt that re-reads settings',async()=>{
   const reloads=[],client=stubClient({'PUT /fundraising/settings':refusal(409,'Settings changed.','CONFLICT')}),h=hookHarness('src/production/FundraisingSettings.jsx');
   const props={client,settings:unconfigured,firstRun:true,canWrite:true,onReload:()=>reloads.push(1)};
@@ -837,6 +852,9 @@ test('the receipt register lists status as text and the print view is read-only,
   assert.match(prepared,/Northstar Foundation/);assert.match(prepared,/Prepared, not yet issued/);assert.match(prepared,/\$125\.00/);assert.match(prepared,new RegExp('a'.repeat(64)));
   assert.match(prepared,/Tax treatment: Not determined/);assert.match(prepared,/Treasurer/);assert.match(prepared,/Print receipt/);
   assert.doesNotMatch(prepared,/<input|<textarea|<select|contenteditable/);
+  const {taxDeductibility,...withoutLine}=receiptSnapshot;
+  const current=html(ReceiptPrintView,{receipt:{...receipt,snapshot:withoutLine},locale:'en-US'});
+  assert.doesNotMatch(current,/Tax treatment|undefined/);
   assert.match(html(ReceiptPrintView,{receipt:{...receipt,status:'issued',receiptNumber:'R-00000001',issueDate:'2026-11-05'},locale:'en-US'}),/Receipt R-00000001 · issued 2026-11-05/);
   const voided=html(ReceiptPrintView,{receipt:{...receipt,status:'voided',receiptNumber:'R-00000001',voidReason:'Wrong donor'},locale:'en-US'});
   assert.match(voided,/Voided/);assert.match(voided,/must not be used/);assert.match(voided,/Wrong donor/);

@@ -6,6 +6,9 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createPaymentsApi,paymentCommand,actionsFor,verifySaved,accessFor} from '../src/production/PaymentsApi.js';
+import {NO_PAYMENT_PROVIDER} from '../shared/providerNotices.js';
+
+const notice=/Not available yet: no payment provider is connected\./g;
 
 function component(react=React,source='PaymentsWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -77,7 +80,8 @@ test('staff, viewer, helper and demo sessions cannot open Payments; suspension d
 test('preparation contains only a reviewed active party, integer minor units and explicit scale',()=>{
  for(const [currency,amount,amountMinor,currencyScale] of [['KWD','12.346',12346,3],['JPY','1500',1500,0],
   ['USD','0.05',5,2],['USD','90071992547409.91',Number.MAX_SAFE_INTEGER,2]]){
-  const cmd=paymentCommand(access,'disabled','prepare',null,{party,currency,amount,reason:'never submit',secret:'private'});
+  assert.throws(()=>paymentCommand(access,'disabled','prepare',null,{party,currency,amount}));
+  const cmd=paymentCommand(access,'test','prepare',null,{party,currency,amount,reason:'never submit',secret:'private'});
   assert.equal(cmd.path,base);
   assert.deepEqual(cmd.body,{requestId:cmd.body.requestId,partyId:party.partyId,partyVersion:2,amountMinor,currency,currencyScale});
  }
@@ -128,7 +132,7 @@ test('preparing requires a distinct review step with the exact party and amount,
 });
 test('disabled provider still shows exact historical test evidence with no new simulation control',async()=>{
  const h=session((p,o,n)=>n===1?{...list(simulated),provider:'disabled'}:detail(simulated,'disabled'));
- await h.mount();assert.match(h.html(),/Provider disabled/);await h.click('Open intent');const html=h.html();
+ await h.mount();assert.equal(h.html().match(notice)?.length,1);assert.doesNotMatch(h.html(),/New intent|Provider disabled/);await h.click('Open intent');const html=h.html();
  assert.match(html,/Simulated capture/);assert.ok(html.includes(capture.eventId));assert.match(html,/No money collected\./);
  assert.doesNotMatch(html,/Simulate checkout|Cancel intent|>Paid</);
 });
@@ -200,9 +204,17 @@ test('client only exposes whitelisted intent and event fields',async()=>{
 test('administrators must inspect a current detail before simulation, a disabled configuration still supports cancellation',async()=>{
  const h=session((path,o,n)=>n===1?list(prepared):detail(prepared,'disabled'));await h.mount();
  assert.doesNotMatch(h.html(),/Simulate checkout/);await h.click('Open intent');
- assert.match(h.html(),/Provider disabled/);assert.match(h.html(),/Cancel intent/);assert.doesNotMatch(h.html(),/Simulate checkout/);
+ assert.equal(h.html().match(notice)?.length,1);assert.match(h.html(),/Cancel intent/);assert.doesNotMatch(h.html(),/Simulate checkout/);
 });
 
+test('without a payment provider an empty workspace shows one plain sentence and no controls that lead nowhere',async()=>{
+ assert.equal(NO_PAYMENT_PROVIDER,'Not available yet: no payment provider is connected.');
+ const h=session(()=>({...list(),provider:'disabled'}));await h.mount();const html=h.html();
+ assert.equal(html.match(notice)?.length,1);assert.match(html,/<p[^>]*role="status"[^>]*>Not available yet/);
+ assert.doesNotMatch(html,/<button|<input|New intent|Settlements|Provider disabled/);
+ const readOnly=session(()=>({...list(),provider:'disabled'}),{access:{...access,writable:false}});await readOnly.mount();
+ assert.equal(readOnly.html().match(notice)?.length,1);assert.doesNotMatch(readOnly.html(),/<button|<input/);
+});
 test('delayed first directory cannot be interrupted by typing and clearing a search before provider readiness',async()=>{
  for(const provider of ['disabled','test']){
   let release;
@@ -213,10 +225,11 @@ test('delayed first directory cannot be interrupted by typing and clearing a sea
   const blocked=search().props.disabled&&button('Search').props.disabled&&button('Clear search').props.disabled;
   const type=value=>{if(!search().props.disabled)input(h,'q',value);};
   type('A');type('');
-  release({...list(),provider});await tick();
-  assert.equal(button('New intent').props.disabled,false,'empty initial list must unlock preparation after provider check');
+  release({...list(...(provider==='disabled'?[prepared]:[])),provider});await tick();
+  if(provider==='test')assert.equal(button('New intent').props.disabled,false,'empty initial list must unlock preparation after provider check');
+  else assert.ok(!button('New intent'));
   assert.ok(blocked);assert.ok(!h.calls[0].signal.aborted);assert.ok(!search().props.disabled);
-  assert.equal(h.calls.length,1);assert.match(h.html(),provider==='disabled'?/Provider disabled/:/Test only/);
+  assert.equal(h.calls.length,1);assert.match(h.html(),provider==='disabled'?notice:/Test only/);
  }
 });
 test('a failed initial provider check offers retry without enabling preparation or search until verified',async()=>{

@@ -157,14 +157,27 @@ test('provider is disabled unless explicitly injected, and accepts only exact in
  }
 });
 
-test('tracking is independent of simulation, and cancellation remains available after source inactivation',async()=>{
- const {state,get,mutate}=setup(false);
- const input=prepare(),saved=await mutate(input),{intentId}=saved;
+test('without a payment provider no new intent is accepted, and the refusal says why',async()=>{
+ const {state,mutate}=setup(false);
+ await assert.rejects(mutate(prepare()),{status:409,message:'Not available yet: no payment provider is connected.'});
+ assert.equal(state.history.length+state.audits.length,0);
+});
+
+test('earlier intents stay readable, replayable and cancellable after the provider is turned off and the source goes inactive',async()=>{
+ const connected=setup(),{state}=connected;
+ const input=prepare(),saved=await connected.mutate(input),{intentId}=saved;
+ const off=createPaymentService({...connected.options,provider:undefined});
+ const get=off.get,mutate=off.mutate;
  assert.deepEqual(saved,{requestId:input.body.requestId,intentId,version:1,status:'prepared',replayed:false});
  assert.deepEqual(await get({auth:admin,intentId}),{provider:'disabled',events:[],settlement:null,balances:balances(0),page:1,hasMore:false,intent:{
   intentId,partyId,partyName:'Local member',partyActive:true,partyVersionCurrent:true,version:1,status:'prepared',createdAt:at,updatedAt:at,...amount
  }});
  await assert.rejects(mutate(change(intentId)),{status:409});
+ for(const type of ['refund','dispute','release','loss']){
+  const request=change(intentId,type);
+  if(type==='refund'||type==='dispute')request.body.amountMinor=1;
+  await assert.rejects(mutate(request),{status:409},type);
+ }
  state.party.active=false;state.party.version++;
  const cancel=change(intentId,'cancel');
  assert.equal((await mutate(cancel)).status,'cancelled');

@@ -1,4 +1,5 @@
 import {salesScale,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
+import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 
 const base='/payments/intents';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -97,6 +98,7 @@ export function paymentCommand(access,provider,action,row,fields={},balances){
  const requestId=crypto.randomUUID();
  if(action==='prepare'){
   const {party,currency,amount}=fields;
+  check(provider==='test',NO_PAYMENT_PROVIDER);
   check(!row&&activeParty(party),'Choose an active CRM person or organization.');
   const currencyScale=salesScale(currency);
   check(currencyScale!==null,'Choose a supported currency.');

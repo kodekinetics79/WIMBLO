@@ -41,7 +41,7 @@ export default function ReceiptPrintView({receipt,locale}){
     </dl>
     {snapshot.noncashDescription?<p><strong>Donated property:</strong> {snapshot.noncashDescription} <em>No value is assigned by the organization.</em></p>:null}
     {benefits?<p><strong>Goods or services provided:</strong> {benefits.description}{typeof benefits.valueCents==='number'?` Value: ${money(benefits.valueCents)}.`:''}</p>:null}
-    <p>Tax treatment: {snapshot.taxDeductibility}.</p>
+    {snapshot.taxDeductibility?<p>Tax treatment: {snapshot.taxDeductibility}.</p>:null}
     <PolicyWording policy={snapshot.policy} status={receipt.status}/>
     {profile.customFooter?<p className="fr-pre">{profile.customFooter}</p>:null}
     <div className="fr-signature"><span aria-hidden="true"/><p>{profile.signatureLabel}</p></div>

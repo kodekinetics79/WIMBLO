@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {canSimulate,createRunApi,runCommand} from './MarketingRunsApi.js';
+import {NO_EMAIL_PROVIDER} from '../../shared/providerNotices.js';
 
 const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'medium',timeZone:'UTC'});
 const denied=err=>[401,403,404].includes(err?.status);
@@ -19,7 +20,7 @@ function Evidence({run}){
  </div>;
 }
 
-export default function MarketingRuns({client,access,campaign,current,onRecovery,onRefused,onHistorical}){
+export default function MarketingRuns({client,access,campaign,current,onRecovery,onRefused,onHistorical,onUnavailable}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(false);
  const [pending,setPending]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null),focus=useRef(null),alert=useRef(null);
@@ -31,6 +32,7 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
    const status=await createRunApi(client).status(campaign,signal,saved);
    if(signal.aborted)return;
    if(current&&!status.current)onHistorical();
+   onUnavailable?.(status.mode==='disabled'&&!status.run);
    setView({status,saved,manual});
   }catch(err){
    if(signal.aborted)return;
@@ -72,33 +74,33 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
   if(!saved||signal.aborted)return;
   setPending(null);setDialog(false);onRecovery(false);return load(saved);
  }
- const {status}=view,run=status?.run;
+ const {status}=view,run=status?.run,off=status?.mode==='disabled';
  const allowed=canSimulate(access,current,status);
  return <section className="mk-recipient-review mk-stack" aria-label="Test run">
   <div className="mk-line">
    <h3 tabIndex={-1} ref={view.error||pending?null:focus}>Test run</h3>
-   {status?<div className="mk-labels"><span>{status.mode==='test_only'?'Test only':'Delivery disabled'}</span></div>:null}
+   {status&&!off?<div className="mk-labels"><span>Test only</span></div>:null}
   </div>
   {view.loading?<p role="status">Checking test run…</p>:null}
+  {off?<p className="fr-note" role="status">{NO_EMAIL_PROVIDER}</p>:null}
   {view.error?<div role="alert" ref={focus} tabIndex={-1} className="prod-inline-error">{view.error}</div>:null}
   {pending&&!dialog?<div role="alert" ref={focus} tabIndex={-1} className="fr-note mk-stack">
    Save unconfirmed. Resume the original simulation request before leaving Marketing.
    <div><button type="button" onClick={()=>setDialog(true)}>Resume save</button></div>
   </div>:null}
-  {status&&!pending?<>
+  {status&&!pending&&(!off||run)?<>
    <dl className="mk-counts">
     <div><dt>Sent</dt><dd>{status.sent}</dd></div>
     <div><dt>Simulated</dt><dd>{run?.simulatedCount||0}</dd></div>
    </dl>
-   <p>{status.mode==='test_only'?'A local simulation records a count and one test event. No email leaves this workspace.':
-    'Email delivery and new simulations are disabled. Any prior simulation is shown for reference.'}</p>
+   {off?null:<p>A local simulation records a count and one test event. No email leaves this workspace.</p>}
    {run?<Evidence run={run}/>:null}
-   {!status.current||!current?<p>This historical version cannot run again.</p>:!status.eligible?<div className="mk-identity">
+   {off?null:!status.current||!current?<p>This historical version cannot run again.</p>:!status.eligible?<div className="mk-identity">
     <strong>Review required</strong>
     <p>Current permissions or sources no longer match this approval. A new draft and approval are needed to use changed records.</p>
    </div>:null}
   </>:null}
-  {!pending&&!view.loading?<div className="fr-actions">
+  {!pending&&!view.loading&&!off?<div className="fr-actions">
    {allowed?<button type="button" disabled={busy} onClick={()=>setDialog(true)}>Run simulation</button>:null}
    <button type="button" disabled={busy} className="prod-secondary" onClick={()=>load(view.saved)}>Refresh test run</button>
   </div>:null}

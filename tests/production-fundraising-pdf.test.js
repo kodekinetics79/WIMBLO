@@ -51,6 +51,15 @@ function drawnPages(pdf){
   });
 }
 
+test('a receipt prints the fixed tax line only where its stored record carries one',async()=>{
+  const words=async document=>drawnPages(await renderDocumentPdf(document)).flat().join('\n');
+  const earlier=receipt('Riley Morgan');
+  assert.match(await words(earlier),/Tax treatment: Not determined\./);
+  const {taxDeductibility,...snapshot}=earlier.snapshot;
+  const current=await words({...earlier,snapshot});
+  assert.doesNotMatch(current,/Tax treatment|undefined/);assert.match(current,/Approved synthetic words\./);
+});
+
 test('the same snapshot gives the same bytes, here and in another process',async()=>{
   const here=[];
   for(const document of [receipt(),annual,statement()]){
