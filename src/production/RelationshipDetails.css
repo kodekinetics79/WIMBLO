@@ -1,0 +1,34 @@
+.relationship-details { display: grid; gap: .85rem; min-width: 0; overflow-wrap: anywhere }
+.relationship-details :is(h3,h4,p,fieldset) { margin: 0 }
+.relationship-details :is(form,fieldset,.details-field) { display: grid; min-width: 0; gap: .5rem }
+.relationship-details form { gap: .85rem }
+.relationship-details fieldset { padding: 0; border: 0; gap: .85rem }
+.relationship-details ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .85rem }
+.relationship-details li { display: grid; min-width: 0; gap: .5rem; padding-bottom: .85rem; border-bottom: 1px solid var(--line) }
+.relationship-details label { font-weight: 600 }
+.relationship-details .details-check { display: flex; align-items: center; gap: .5rem; min-height: 44px }
+.relationship-details .details-check input { flex: none; width: 1.5rem; height: 1.5rem; margin: 0 }
+.relationship-details :is(input:not([type=checkbox]),textarea,button) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--river);
+  border-radius: 6px;
+  padding: .6rem;
+  font: inherit;
+  font-weight: 400;
+  background: var(--paper);
+  color: var(--ink);
+  scroll-margin-block: 10rem 2rem;
+}
+.relationship-details button { background: var(--river); color: var(--paper); padding-inline: 1rem; justify-self: start }
+.relationship-details button:enabled:hover { background: var(--ink) }
+.relationship-details fieldset:disabled button { opacity: .6; cursor: not-allowed }
+.relationship-details .details-actions { display: flex; flex-wrap: wrap; gap: .5rem }
+.relationship-details [aria-invalid] { border-color: var(--alert) }
+.relationship-details [tabindex] { scroll-margin-block: 10rem 2rem }
+@media (max-width: 480px) {
+  .relationship-details .details-actions { display: grid }
+  .relationship-details button { justify-self: stretch }
+}

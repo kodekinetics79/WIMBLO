@@ -103,7 +103,9 @@ test('authenticated documents persist private bytes, quarantine, policies and hi
   assert.equal((await f.request('',{world:{...b,subjectId:a.subjectId}})).status,404);
  });
  await t.test('two concurrent revision writers publish exactly once and preserve original bytes',async()=>{
-  const responses=await Promise.all([1,2].map(n=>f.upload({path:`/${document.documentId}/revisions`,bytes:Buffer.from(`revision ${n}`),query:{fileName:'revised.txt',contentType:'text/plain;charset=utf-8',expectedVersion:'1'}})));
+  // Both writers pass the early version check before either publishes; a later writer would be refused before its bytes are stored.
+  let arrived=0,release;const both=new Promise(resolve=>{release=resolve;});f.hooks.scan=()=>{if(++arrived===2)release();return both;};
+  const responses=await Promise.all([1,2].map(n=>f.upload({path:`/${document.documentId}/revisions`,bytes:Buffer.from(`revision ${n}`),query:{fileName:'revised.txt',contentType:'text/plain;charset=utf-8',expectedVersion:'1'}})));f.hooks.scan=null;
   assert.deepEqual(responses.map(r=>r.status).sort(),[201,409]);document=responses.find(r=>r.status===201).json.document;assert.equal(document.currentRevision,2);
   assert.deepEqual((await f.request(`/${document.documentId}/revisions/1/content`)).bytes,BYTES);
   assert.equal((await f.request(`/${document.documentId}/revisions`)).json.revisions.length,2);
