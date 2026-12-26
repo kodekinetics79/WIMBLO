@@ -29,7 +29,7 @@ test('each grants dataset declares exactly the planned field types and owning mo
   const fields=Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.type]);
   assert.deepEqual(fields,expected,dataset);
  }
- assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants'});
+ assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer'});
 });
 
 test('plain date fields are flagged plain so they are read as ISO text, never shifted by a time zone',async()=>{
@@ -86,10 +86,10 @@ test('a disabled grants pack refuses execute, dashboard, save and export of gran
 });
 
 test('saved reports of the grants datasets are hidden from the list while the grants pack is unreadable',async()=>{
- const withGrants=reporting({codes:['core','sales','fundraising','grants'],rows:[]}),without=reporting({codes:['core','sales','fundraising'],rows:[]});
+ const withGrants=reporting({codes:['core','sales','fundraising','grants','events','volunteer'],rows:[]}),without=reporting({codes:['core','sales','fundraising','events','volunteer'],rows:[]});
  await withGrants.service.listReports({tenantId,actorRole:'viewer'});await without.service.listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(withGrants.calls[0].values[2],[]);
- assert.deepEqual([...without.calls[0].values[2]].sort(),['grant_milestones','grants']);
+ assert.deepEqual(withGrants.calls[0].values[2],['volunteer_hours']);
+ assert.deepEqual([...without.calls[0].values[2]].sort(),['grant_milestones','grants','volunteer_hours']);
 });
 
 // ---- role row filter ----

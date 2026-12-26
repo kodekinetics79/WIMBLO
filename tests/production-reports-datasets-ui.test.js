@@ -70,8 +70,59 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
+});
+
+const events=(state='enabled',caps={read:true,write:true,export:true})=>({code:'events',name:'Events',state,capabilities:caps});
+const volunteer=(state='enabled',caps={read:true,write:true,export:true})=>({code:'volunteer',name:'Volunteers',state,capabilities:caps});
+const readOnly={read:true,write:false,export:true};
+const engaged=['events','event_registrations','volunteer_signups','volunteer_hours'];
+const engagedOf=(modules,role)=>availableReportDatasets(modules,role).map(item=>item.dataset).filter(name=>engaged.includes(name));
+
+test('events and volunteer datasets follow their module state and the roles of the module screens',()=>{
+  assert.deepEqual(engagedOf([core(),events(),volunteer()],'owner'),engaged);
+  assert.deepEqual(engagedOf([core(),events(),volunteer()],'staff'),engaged);
+  assert.deepEqual(engagedOf([core(),events(),volunteer()],'viewer'),['events','event_registrations','volunteer_signups'],'hours are closed to viewers');
+  assert.deepEqual(engagedOf([core(),events('disabled'),volunteer('disabled')],'owner'),[]);
+  for(const state of ['suspended','retiring'])
+    assert.deepEqual(engagedOf([core(),events(state,readOnly),volunteer(state,readOnly)],'owner'),['events','event_registrations','volunteer_signups'],`${state} packs still read, except hours`);
+  assert.deepEqual(engagedOf([core(readOnly),events(),volunteer()],'owner'),['events','event_registrations','volunteer_signups'],'hours need a writable core');
+});
+
+test('none of the new datasets can be saved yet; export stays with owner and admin',()=>{
+  const modules=[core(),events(),volunteer()];
+  for(const dataset of engaged){
+    assert.deepEqual(reportAccessForDataset(modules,'owner',dataset),{dataset,canImport:true,canSave:false,canExport:true});
+    assert.equal(reportAccessForDataset(modules,'staff',dataset).canExport,false,`staff never exports ${dataset}`);
+  }
+});
+
+test('a paused module says so on screen, in words, and the offline preview leaves these datasets out',()=>{
+  const paused=/Events is paused\. These figures include only what was recorded before the pause\./;
+  const screen=modules=>{const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules,initialDashboard:{total:3}});choose(h.render(p),'events');return h.render(p);};
+  const tree=screen([core(),events('suspended',readOnly)]);
+  assert.match(textOf(find(tree,node=>node.props?.role==='status'&&/paused/.test(textOf(node)))),paused);
+  assert.doesNotMatch(textOf(screen([core(),events()])),/paused/);
+  assert.match(textOf(tree),/cannot be saved yet/);
+  const offline=hookHarness('src/production/ReportsWorkspace.jsx').render(props({synthetic:true},{modules:[core(),sales(),events(),volunteer()]}));
+  assert.deepEqual(optionsOf(offline).filter(name=>engaged.includes(name)),[]);
+});
+
+test('volunteer hours are dated by when the service started, sign-ups by when the shift starts',()=>{
+  const {volunteer_hours:hours,volunteer_signups:signups}=REPORT_DATASETS;
+  assert.deepEqual([hours.fields.startsAt.label,hours.dateBasis],['Service starts','Service start date (UTC)']);
+  assert.deepEqual([signups.fields.shiftStartsAt.label,signups.dateBasis],['Shift starts','Shift start date (UTC)']);
+});
+
+test('event and volunteer timestamps are shown in UTC and labelled so, whatever the workspace time zone',()=>{
+  const clock=new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Auckland',dateStyle:'medium',timeStyle:'short'});
+  for(const dataset of engaged){
+    assert.match(REPORT_DATASETS[dataset].dateBasis,/\(UTC\)$/);
+    const text=formatReportCell(REPORT_DATASETS[dataset],dataset==='events'||dataset==='volunteer_hours'?'startsAt':dataset==='volunteer_signups'?'shiftStartsAt':'createdAt',
+      {startsAt:'2026-07-01T23:15:00.000Z',shiftStartsAt:'2026-07-01T23:15:00.000Z',createdAt:'2026-07-01T23:15:00.000Z'},{locale:'en-US',clock});
+    assert.match(text,/^Jul 1, 2026, 11:15\sPM UTC$/,dataset);
+  }
 });
 
 test('operators per field type follow the server rules',()=>{
