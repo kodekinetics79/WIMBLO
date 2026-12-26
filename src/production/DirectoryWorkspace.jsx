@@ -92,7 +92,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
     return () => {session.current = null; controller.abort();};
   }, [client, role, writable, canBulk, membership?.membershipId]);
   useEffect(() => {
-    if (state.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && state.focus) destination.current?.focus();
   }, [state]);
   const focus = name => state.focus === name ? {ref: destination, tabIndex: -1} : {};
 
