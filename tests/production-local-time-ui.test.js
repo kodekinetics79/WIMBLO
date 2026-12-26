@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {buildSync} from 'esbuild';
+import {readFileSync} from 'node:fs';
+import {buildSync, transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createHelperApi} from '../src/production/EventHelperApi.js';
 import {createSelfApi} from '../src/production/VolunteerSelfApi.js';
+import {volunteerTime} from '../src/production/VolunteerApi.js';
+import {zonedStamp, zonedTime} from '../src/production/workspaceTime.js';
+import {wordingModules} from './wording-test-support.js';
 
 // Every date-and-time field is typed and shown in the workspace zone; commands still carry UTC instants.
 const zone = 'Asia/Riyadh';
@@ -174,4 +178,103 @@ test('helpers receive the workspace zone with their own data and see times in it
     : {opportunities: [{...opportunity, reminderCount: 0, nextReminderAt: null}]}});
   assert.equal((await api.list())[0].timeZone, zone);
   assert.equal((await api.detail(opportunity)).opportunity.timeZone, zone);
+});
+
+const ny = 'America/New_York', secondPass = '2027-11-07T06:30:00.000Z', firstPass = '2027-11-07T05:30:00.000Z';
+const inputTag = (html, name) => html.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))?.[0] ?? '';
+const nyAccess = {role: 'owner', admin: true, writable: true, timeZone: ny};
+const serviceDeadline = dueAt => mount('ServiceDialog', 'ServiceDialog', {access: nyAccess, action: 'deadline', row: {...row, dueAt}, onClose() {}});
+
+test('an untouched second occurrence of a repeated hour is not reported as the first', () => {
+  const h = serviceDeadline(secondPass);
+  assert.doesNotMatch(h.html(), /first one is used/);
+  assert.match(h.html(), /happens twice[^<]*second one, is kept/);
+  const task = {taskId: randomUUID(), title: 'Call', details: null, status: 'open', ownerIdentityId: randomUUID(), dueAt: secondPass, reminderAt: secondPass, version: 1};
+  const editor = markup('TaskDetailsEditor', 'default', {task, members: [], writable: true, timeZone: ny});
+  assert.doesNotMatch(editor, /first one is used/);
+  assert.equal(editor.match(/second one, is kept/g)?.length, 2);
+});
+
+test('an untouched deadline is compared with the saved instant, also in the repeated hour', () => {
+  const h = serviceDeadline(secondPass);
+  h.type('reason', 'Agreed date'); h.submit();
+  assert.equal(h.calls.length, 0);
+  assert.match(h.html(), /Choose a different deadline/);
+});
+
+test('a kept event request is resumed in the zone it was typed in', () => {
+  const fields = {name: 'Open day', location: 'Hall', startsAt: '2027-01-02T09:00', endsAt: '2027-01-02T11:00', capacity: '10',
+    ticketTypes: [{name: 'General', capacity: '10'}], person: null, reason: ''};
+  const h = mount('EventsDialog', 'default', {action: 'create', access: {write: true, admin: true}, recovery: {fields, zone}, timeZone: ny, onClose() {}, onSaved() {}});
+  h.submit();
+  assert.deepEqual([h.calls[0].body.startsAt, h.calls[0].body.endsAt], [startsAt, endsAt]);
+  const html = markup('EventsDialog', 'default', {action: 'create', access: {write: true, admin: true}, recovery: {fields, zone}, timeZone: ny});
+  assert.match(html, /Starts \(Asia\/Riyadh\)/);
+});
+
+test('a repeated time is told apart by its offset and ordinary times are unchanged', () => {
+  for (const show of [value => zonedStamp(value, ny), value => zonedTime(value, ny, 'en-US'), value => volunteerTime(value, 'en-US', ny)]) {
+    assert.match(show(firstPass), /America\/New_York \(UTC-04:00\)$/);
+    assert.match(show(secondPass), /America\/New_York \(UTC-05:00\)$/);
+    assert.match(show('2027-11-07T12:00:00.000Z'), /America\/New_York$/);
+  }
+  const schedule = markup('TaskDetailsEditor', 'default', {members: [], writable: false, timeZone: ny,
+    task: {taskId: randomUUID(), title: 'Call', details: null, status: 'open', ownerIdentityId: randomUUID(), dueAt: secondPass, reminderAt: null, version: 1}});
+  assert.match(schedule, /second one, is kept/);
+  const roster = markup('EventHelpers', 'HelperRoster', {data: {event: {eventId: randomUUID(), name: 'Night', location: 'Hall',
+    startsAt: firstPass, endsAt: secondPass, assignmentVersion: 1, timeZone: ny}, attendees: []}});
+  assert.match(roster, /\(UTC-04:00\)[\s\S]*\(UTC-05:00\)/);
+});
+
+test('a time note is tied to its field and a refused time is marked differently from an advisory', () => {
+  const fields = {name: 'Night', location: 'Hall', startsAt: '2027-03-14T02:30', endsAt: '2027-11-07T01:30', capacity: '10',
+    ticketTypes: [{name: 'General', capacity: '10'}], person: null, reason: ''};
+  const html = markup('EventsDialog', 'default', {action: 'create', access: {write: true, admin: true}, recovery: {fields}, timeZone: ny});
+  const [starts, ends] = html.match(/<input[^>]*type="datetime-local"[^>]*>/g);
+  assert.match(starts, /aria-invalid="true"/); assert.doesNotMatch(ends, /aria-invalid/);
+  for (const [input, words, className] of [[starts, /does not exist/, 'prod-time-note prod-inline-error'], [ends, /happens twice/, 'prod-time-note']]) {
+    const id = input.match(/aria-describedby="([^"]+)"/)?.[1];
+    const note = html.match(new RegExp(`<p id="${id}"[^>]*>[^<]*</p>`))?.[0] ?? '';
+    assert.match(note, words); assert.match(note, new RegExp(`class="${className}"`)); assert.match(note, /role="status"/);
+  }
+  const plain = serviceDeadline('2027-01-02T06:00:00.000Z').html();
+  assert.doesNotMatch(inputTag(plain, 'dueAt'), /aria-invalid|aria-describedby/);
+  const styles = readFileSync(new URL('../src/production/production.css', import.meta.url), 'utf8');
+  assert.match(styles, /\.prod-time-note\{[^}]*font-size:\.8125rem/);
+  assert.match(styles, /input\[type=datetime-local\]\[aria-invalid=true\]\{[^}]*var\(--alert\)/);
+});
+
+test('the relationship timeline shows the workspace zone and names it', () => {
+  const initialData = {items: [{kind: 'activity', id: 'a', version: 1, summary: 'Called', occurredAt: startsAt}]};
+  const html = markup('RecordTimeline', 'default', {subjectId: randomUUID(), initialData, timeZone: zone, locale: 'en-US'});
+  assert.match(html, /Jan 2, 2027, 9:00 AM Asia\/Riyadh/);
+  assert.match(markup('RecordTimeline', 'default', {subjectId: randomUUID(), initialData, locale: 'en-US'}), /6:00 AM UTC/);
+});
+
+test('the workspace hands its configured time zone to every screen with dates and times', () => {
+  const code = transformSync(readFileSync(new URL('../src/production/CrmWorkspace.jsx', import.meta.url), 'utf8'), {loader: 'jsx', format: 'cjs'}).code;
+  const stubs = new Map();
+  const stub = name => {if (!stubs.has(name)) stubs.set(name, Object.assign(() => null, {screen: name})); return stubs.get(name);};
+  const react = {...React, useState: v => [typeof v === 'function' ? v() : v, () => {}], useRef: v => ({current: v}), useEffect() {}, useMemo: fn => fn(),
+    lazy: load => stub(String(load).match(/(\w+)\.jsx/)[1])};
+  const module = {exports: {}};
+  new Function('require', 'module', 'exports', code)(id => id === 'react' ? react : id.endsWith('.css') ? {} : wordingModules[id]
+    || {__esModule: true, default: stub(id.match(/(\w+)\.\w+$/)?.[1] ?? id)}, module, module.exports);
+  const capabilities = {read: true, write: true, export: true};
+  const modules = ['core', 'volunteer', 'events', 'service'].map(code => ({code, name: code, state: 'enabled', capabilities,
+    config: code === 'core' ? {displayTimezone: zone} : {}}));
+  const membership = {membershipId: randomUUID(), tenantId: randomUUID(), role: 'owner', status: 'active', version: 1};
+  const party = {partyId: randomUUID(), partyType: 'person', displayName: 'Avery', status: 'active', version: 1};
+  const screen = (initialRoute, name) => {
+    const tree = module.exports.default({client: {}, session: {identity: {identityId: randomUUID(), displayName: 'A'}, membership}, memberships: [membership],
+      modules, initialRoute, initialParties: [party]});
+    const found = find(tree, node => node.type.screen === name);
+    assert.ok(found, name);
+    return found.props;
+  };
+  assert.equal(screen('volunteer', 'VolunteerWorkspace').timeZone, zone);
+  assert.equal(screen('events', 'EventsWorkspace').timeZone, zone);
+  assert.equal(screen('service', 'ServiceWorkspace').access.timeZone, zone);
+  assert.equal(screen('people', 'RelationshipWorkspace').timeZone, zone);
+  assert.equal(screen('work', 'RecordTimeline').timeZone, zone);
 });

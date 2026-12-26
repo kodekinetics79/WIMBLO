@@ -1,4 +1,4 @@
-import {zoneOf} from './workspaceTime.js';
+import {repeatOffset,zoneOf} from './workspaceTime.js';
 const base='/volunteer/opportunities';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const text=v=>typeof v==='string'&&Boolean(v.trim());
@@ -16,7 +16,7 @@ export function volunteerTime(value,locale,timeZone){
   year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',
   ...(date.getMilliseconds()?{fractionalSecondDigits:3}:{})
  }:{dateStyle:'medium',timeStyle:'short'};
- return new Intl.DateTimeFormat(locale,{...options,timeZone:zoneOf(timeZone)}).format(date)+' '+zoneOf(timeZone);
+ return new Intl.DateTimeFormat(locale,{...options,timeZone:zoneOf(timeZone)}).format(date)+' '+zoneOf(timeZone)+repeatOffset(value,timeZone);
 }
 
 export function volunteerAccess(session,readOnly){

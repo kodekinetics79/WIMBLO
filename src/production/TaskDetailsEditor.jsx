@@ -1,5 +1,5 @@
 import React, {useEffect, useId, useRef, useState} from 'react';
-import {validInstant, localValue, localToIso, timeNote, zoneOf} from './taskDateTime.js';
+import {validInstant, localValue, localToIso, timeField, zoneOf, repeatOffset} from './taskDateTime.js';
 
 const statuses = {open: 'Open', in_progress: 'In progress', completed: 'Completed', cancelled: 'Cancelled'};
 const controlStyle = {width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', fontSize: '1rem', minHeight: 44};
@@ -127,6 +127,9 @@ function TaskDetailsForm({client, task, members = [], writable = false, timeZone
     update({baseline: value.current, current: null, review: null, dirty: true, error: '', saved: ''});
   }
 
+  const saved = value => value ? localValue(value, zone) + repeatOffset(value, zone) : 'Not set';
+  const due = timeField(`${id}-due-note`, model.draft.dueAt, zone, {original: model.origins.dueAt, describedBy: `${id}-zone`});
+  const reminder = timeField(`${id}-reminder-note`, model.draft.reminderAt, zone, {original: model.origins.reminderAt, describedBy: `${id}-zone`});
   const currentTask = model.current;
   const ownerName = identityId => members.find(member => member.identityId === identityId)?.displayName || 'Owner is not in the current member list';
   return <section aria-label="Task details editor" style={{...gridStyle, overflowWrap: 'anywhere'}}>
@@ -148,8 +151,8 @@ function TaskDetailsForm({client, task, members = [], writable = false, timeZone
           <dt>Details</dt><dd style={{whiteSpace: 'pre-wrap'}}>{currentTask.details || 'No details'}</dd>
           <dt>Status</dt><dd>{statuses[currentTask.status]}</dd>
           <dt>Owner</dt><dd>{ownerName(currentTask.ownerIdentityId)}</dd>
-          <dt>Due date ({zone})</dt><dd>{localValue(currentTask.dueAt, zone) || 'Not set'}</dd>
-          <dt>Reminder ({zone})</dt><dd>{localValue(currentTask.reminderAt, zone) || 'Not set'}</dd>
+          <dt>Due date ({zone})</dt><dd>{saved(currentTask.dueAt)}</dd>
+          <dt>Reminder ({zone})</dt><dd>{saved(currentTask.reminderAt)}</dd>
         </dl>
         {writable ? <button type="button" disabled={Boolean(model.busy)} onClick={acceptReview}>I reviewed the current task</button> : null}
       </section> : null}
@@ -164,10 +167,10 @@ function TaskDetailsForm({client, task, members = [], writable = false, timeZone
           {!availableMembers.some(member => member.identityId === model.draft.ownerIdentityId) ? <option value={model.draft.ownerIdentityId} disabled>Choose a current member</option> : null}
           {availableMembers.map(member => <option key={member.identityId} value={member.identityId}>{member.displayName} · {member.role}</option>)}
         </select></label>
-        <label>Due date and time ({zone})<input style={controlStyle} name="dueAt" type="datetime-local" step="0.001" aria-describedby={`${id}-zone`} value={model.draft.dueAt} onChange={change}/></label>
-        {timeNote(model.draft.dueAt, zone)}
-        <label>Reminder date and time ({zone})<input style={controlStyle} name="reminderAt" type="datetime-local" step="0.001" aria-describedby={`${id}-zone`} value={model.draft.reminderAt} onChange={change}/></label>
-        {timeNote(model.draft.reminderAt, zone)}
+        <label>Due date and time ({zone})<input style={controlStyle} name="dueAt" type="datetime-local" step="0.001" {...due.input} value={model.draft.dueAt} onChange={change}/></label>
+        {due.note}
+        <label>Reminder date and time ({zone})<input style={controlStyle} name="reminderAt" type="datetime-local" step="0.001" {...reminder.input} value={model.draft.reminderAt} onChange={change}/></label>
+        {reminder.note}
         {writable ? <button disabled={Boolean(model.review) || !availableMembers.some(member => member.identityId === model.draft.ownerIdentityId)}>Save task details</button> : null}
       </fieldset>
     </form>

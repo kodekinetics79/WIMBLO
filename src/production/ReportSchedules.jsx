@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {timeCheck,timeNote,toLocal,utcWall,zoneOf} from './workspaceTime.js';
+import {repeatOffset,timeCheck,timeField,toLocal,utcWall,zoneOf} from './workspaceTime.js';
 
 const path='/crm/report-schedules';
 const rowActions={display:'flex',flexWrap:'wrap',gap:'.6rem',marginTop:'.6rem'};
@@ -15,7 +15,7 @@ const validSeries=item=>item.seriesId==null
 const validSchedule=item=>item&&typeof item.scheduleId==='string'&&item.scheduleId&&typeof item.reportId==='string'&&item.reportId
   &&validSeries(item)&&positive(item.reportVersion)&&Object.hasOwn(statuses,item.status)&&typeof item.dueAt==='string'&&Number.isFinite(Date.parse(item.dueAt));
 const sameSchedule=(row,expected)=>validSchedule(row)&&row.scheduleId===expected.scheduleId&&row.reportId===expected.reportId&&row.reportVersion===expected.reportVersion;
-const displayIn=(value,zone)=>toLocal(value,zone).slice(0,16).replace('T',' ')+' '+zone;
+const displayIn=(value,zone)=>toLocal(value,zone).slice(0,16).replace('T',' ')+' '+zone+repeatOffset(value,zone);
 function futureMinute(local,zone){
   let value;
   try{value=utcWall(local,zone);}catch{return null;}
@@ -82,6 +82,7 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
   const reviewing=!!review&&!!list&&canWrite&&review.reportId===selected?.reportId&&review.reportVersion===selected.version;
   current.current={review:reviewing?review:null,cancelId:canWrite&&list?cancelId:null};
   const invalidTime=!!error&&!!selected&&!futureMinute(time,zone);
+  const prepare=timeField('schedule-time-note',time,zone,{describedBy:invalidTime?'schedule-error':undefined,invalid:invalidTime});
   const active=()=>scope.current?.client===client&&!scope.current.controller;
   useEffect(()=>{
     const session={client};scope.current=session;
@@ -220,8 +221,8 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
             {writable.map(report=><option key={report.reportId} value={report.reportId}>{report.name} · version {report.version}</option>)}
           </select></div>
         <div className="report-field"><label htmlFor="schedule-time">Preparation time ({zone})</label>
-          <input style={{minWidth:0,width:'100%'}} id="schedule-time" ref={dateInput} aria-invalid={invalidTime||undefined} aria-describedby={invalidTime?'schedule-error':undefined} name="prepareAt" type="datetime-local" required step="60" value={time} disabled={!!busy||!list||!writable.length}
-            onChange={event=>{edit();setTime(event.target.value);}}/>{timeNote(time,zone)}</div>
+          <input style={{minWidth:0,width:'100%'}} id="schedule-time" ref={dateInput} {...prepare.input} name="prepareAt" type="datetime-local" required step="60" value={time} disabled={!!busy||!list||!writable.length}
+            onChange={event=>{edit();setTime(event.target.value);}}/>{prepare.note}</div>
         <div className="report-field"><label htmlFor="schedule-frequency">Repeat</label>
           <select id="schedule-frequency" name="frequency" value={frequency} disabled={!!busy||!list||!writable.length}
             onChange={event=>{edit();setFrequency(event.target.value);}}>
@@ -262,7 +263,7 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
       {list.schedules.map(item=>{
         const description='schedule-'+item.scheduleId;
         return <li key={item.scheduleId} style={{borderTop:'1px solid var(--line)',paddingBlock:'.75rem'}}>
-          <div id={description}><strong>{reportName(item)}</strong> · version {item.reportVersion} · <time dateTime={item.dueAt}>{zone==='UTC'?shown(item.dueAt):`${display.clock.format(new Date(item.dueAt))} (${zone})`}</time> · <strong>{statuses[item.status]}</strong>
+          <div id={description}><strong>{reportName(item)}</strong> · version {item.reportVersion} · <time dateTime={item.dueAt}>{zone==='UTC'?shown(item.dueAt):`${display.clock.format(new Date(item.dueAt))} (${zone})${repeatOffset(item.dueAt,zone)}`}</time> · <strong>{statuses[item.status]}</strong>
             {item.seriesId?<div>{frequencies[item.frequency]} · run {item.seriesIndex} of {item.seriesCount}</div>:null}
           </div>
           {item.status==='pending'&&canWrite?<div style={rowActions}>

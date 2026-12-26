@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createServiceApi} from './ServiceApi.js';
-import {timeNote,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
+import {timeField,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import {createServiceTaskApi,taskCommand,taskStates,canCreateTask} from './ServiceTaskApi.js';
 
 const empty={title:'',ownerIdentityId:'',dueAt:''};
@@ -87,6 +87,7 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
   setDialog(false);setPending(null);setFields(empty);onRecovery(false);return load(result);
  }
  const eligible=canCreateTask(access,row);
+ const due=timeField('svc-task-due-note',fields.dueAt,zone);
  const selected=roster.find(m=>m.identityId===fields.ownerIdentityId);
  return <section className="svc-panel svc-stack" aria-label="Core follow-up">
   <div className="svc-line">
@@ -118,8 +119,8 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
      {roster.map(member=><option key={member.identityId} value={member.identityId}>{member.displayName} · {member.role} · {member.identityId}</option>)}
     </select></label>
     {selected?<small>Owner ID <code>{selected.identityId}</code></small>:null}
-    <label>Due ({zone})<input type="datetime-local" step="0.001" min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')}/></label>
-    {timeNote(fields.dueAt,zone)}
+    <label>Due ({zone})<input type="datetime-local" step="0.001" min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')} {...due.input}/></label>
+    {due.note}
     {busy?<p role="status">Creating the task…</p>:null}
     {error?<div className="prod-inline-error" role="alert" tabIndex={-1} ref={alert}>{error}</div>:null}
     <div className="fr-actions">

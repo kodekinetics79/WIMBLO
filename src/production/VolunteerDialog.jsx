@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {PeopleSearch} from './EventsDialog.jsx';
 import {createVolunteerApi,volunteerCommand,volunteerTime} from './VolunteerApi.js';
-import {timeNote,utcWall,zoneOf} from './workspaceTime.js';
+import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 
 const labels={
  create:['New opportunity','Create opportunity'],shift:['Add shift','Save shift'],signup:['Sign up volunteer','Confirm signup'],
@@ -57,6 +57,7 @@ export function VolunteerDialog(props){
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(saved&&!signal.aborted)onSaved(request.command,saved);
  }
+ const starts=timeField('volunteer-starts-note',fields.startsAt,zone),ends=timeField('volunteer-ends-note',fields.endsAt,zone);
  return <FundraisingDialog title={title} idPrefix="volunteer-dialog" onClose={close}>
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    {detail?<div className="ev-info"><strong>{detail.opportunity.name}</strong>
@@ -73,12 +74,12 @@ export function VolunteerDialog(props){
      <label>Shift name<input data-autofocus="" maxLength={120} {...bind('name')}/></label>
      <div className="ev-split">
       <div>
-       <label>Starts ({zone})<input type="datetime-local" {...bind('startsAt')}/></label>
-       {timeNote(fields.startsAt,zone)}
+       <label>Starts ({zone})<input type="datetime-local" {...bind('startsAt')} {...starts.input}/></label>
+       {starts.note}
       </div>
       <div>
-       <label>Ends ({zone})<input type="datetime-local" {...bind('endsAt')}/></label>
-       {timeNote(fields.endsAt,zone)}
+       <label>Ends ({zone})<input type="datetime-local" {...bind('endsAt')} {...ends.input}/></label>
+       {ends.note}
       </div>
      </div>
      <label>Capacity<input inputMode="numeric" maxLength={5} {...bind('capacity')}/></label>

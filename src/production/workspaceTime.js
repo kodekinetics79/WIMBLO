@@ -58,6 +58,7 @@ export function toLocal(instant, timeZone) {
 }
 
 // `original` is the saved instant of an existing record: an untouched field gives it back exactly.
+// Limit: the second pass of a repeated hour cannot be typed; only an untouched saved value keeps it.
 export function fromLocal(value, timeZone, original) {
   const zone = zoneOf(timeZone);
   if (original && value === toLocal(original, zone)) return new Date(original).toISOString();
@@ -79,26 +80,43 @@ export function utcWall(value, timeZone, original) {
   return instant.slice(0, instant.endsWith(':00.000Z') ? 16 : -1);
 }
 
-// What to say beside a field whose time a clock change skips or repeats.
-export function timeCheck(value, timeZone) {
+// What a clock change means for a field's time. `original` is the saved instant behind an untouched field.
+function clockState(value, timeZone, original) {
   const zone = zoneOf(timeZone), wall = parseWall(value);
-  if (wall === null) return '';
+  if (wall === null) return {message: '', refused: false};
+  const kept = original && value === toLocal(original, zone);
   const found = instants(wall, zone);
-  if (!found.length) return skipped(value, zone);
-  return found.length > 1 ? `${readable(value)} happens twice in ${zone} because the clocks go back. The first one is used.` : '';
+  if (!found.length) return {message: skipped(value, zone), refused: true};
+  if (found.length < 2) return {message: '', refused: false};
+  const use = kept && Date.parse(original) === found[1] ? 'The saved time, the second one, is kept.' : 'The first one is used.';
+  return {message: `${readable(value)} happens twice in ${zone} because the clocks go back. ${use}`, refused: false};
 }
-export function timeNote(value, timeZone) {
-  const message = timeCheck(value, timeZone);
-  return message ? React.createElement('p', {role: 'status', className: 'prod-time-note'}, message) : null;
+export const timeCheck = (value, timeZone, original) => clockState(value, timeZone, original).message;
+
+// The note under a date-and-time field, and the attributes that tie the field to it.
+export function timeField(id, value, timeZone, {original, describedBy, invalid} = {}) {
+  const {message, refused} = clockState(value, timeZone, original);
+  return {
+    input: {'aria-describedby': [describedBy, message && id].filter(Boolean).join(' ') || undefined, 'aria-invalid': invalid || refused || undefined},
+    note: message ? React.createElement('p', {id, role: 'status', className: refused ? 'prod-time-note prod-inline-error' : 'prod-time-note'}, message) : null,
+  };
+}
+
+// Both passes of a repeated hour read the same, so only there the offset is added.
+export function repeatOffset(instant, timeZone) {
+  const zone = zoneOf(timeZone), time = Date.parse(instant), wall = wallAt(time, zone);
+  if (instants(wall, zone).length < 2) return '';
+  const minutes = Math.round((wall - time) / 60000), size = Math.abs(minutes);
+  return ` (UTC${minutes < 0 ? '-' : '+'}${pad(Math.floor(size / 60))}:${pad(size % 60)})`;
 }
 
 // A saved instant as the field would read it, labelled with its zone. UTC keeps every saved digit.
 export function zonedStamp(instant, timeZone) {
   const zone = zoneOf(timeZone);
-  return `${(zone === 'UTC' ? new Date(instant).toISOString().slice(0, -1) : toLocal(instant, zone)).replace('T', ' ')} ${zone}`;
+  return `${(zone === 'UTC' ? new Date(instant).toISOString().slice(0, -1) : toLocal(instant, zone)).replace('T', ' ')} ${zone}${repeatOffset(instant, zone)}`;
 }
 
 export function zonedTime(instant, timeZone, locale) {
   const zone = zoneOf(timeZone);
-  return `${new Intl.DateTimeFormat(locale, {timeZone: zone, dateStyle: 'medium', timeStyle: 'short'}).format(new Date(instant))} ${zone}`;
+  return `${new Intl.DateTimeFormat(locale, {timeZone: zone, dateStyle: 'medium', timeStyle: 'short'}).format(new Date(instant))} ${zone}${repeatOffset(instant, zone)}`;
 }

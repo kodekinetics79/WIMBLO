@@ -11,9 +11,10 @@ import {wordingModules} from './wording-test-support.js';
 
 const root=new URL('../',import.meta.url);
 const source=path=>readFileSync(new URL(path,root),'utf8');
+import * as workspaceTime from '../src/production/workspaceTime.js';
 function component(path){
  const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id.endsWith('salesMoney.js')?{isSalesCurrency}:id==='./fundraisingMoney.js'?{formatMoney}:id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]||{__esModule:true,default:()=>null};
+ const require=id=>id.endsWith('salesMoney.js')?{isSalesCurrency}:id==='./fundraisingMoney.js'?{formatMoney}:id==='./workspaceTime.js'?workspaceTime:id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]||{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  return module.exports;
 }

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {timeNote,toLocal,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
+import {timeField,toLocal,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createServiceApi,serviceCommand,actionTitle} from './ServiceApi.js';
 
@@ -121,6 +121,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
  }
+ const due=timeField('svc-deadline-note',fields.dueAt,zone,{original:row?.dueAt});
  const destructive=action==='retireQueue'||action==='close'||action==='removeDeadline';
  const values=pending?.body||fields;
  const label=create?'Queue':'Destination queue';
@@ -150,8 +151,8 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
     </>:null}
     {action==='deadline'?<>
      <label>Deadline ({zone})<input data-autofocus="" type="datetime-local" step="0.001"
-      min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')}/></label>
-     {timeNote(fields.dueAt,zone)}
+      min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')} {...due.input}/></label>
+     {due.note}
     </>:null}
     {create?<label>Subject<input data-autofocus="" maxLength={160} {...bind('subject')}/></label>:null}
     {options.loading?<p role="status">Checking current choices…</p>:null}

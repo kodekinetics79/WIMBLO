@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createEventsApi,eventCommand} from './EventsApi.js';
-import {timeNote,utcWall,zoneOf} from './workspaceTime.js';
+import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
@@ -12,17 +12,18 @@ function EventFields({fields,set,zone}){
  function update(i,key,value){
   set('ticketTypes',fields.ticketTypes.map((ticket,index)=>index===i?{...ticket,[key]:value}:ticket));
  }
+ const starts=timeField('ev-starts-note',fields.startsAt,zone),ends=timeField('ev-ends-note',fields.endsAt,zone);
  return <>
   <label>Event name<input data-autofocus="" value={fields.name} maxLength={160} required onChange={e=>set('name',e.target.value)}/></label>
   <label>Location<input value={fields.location} maxLength={200} required onChange={e=>set('location',e.target.value)}/></label>
   <div className="ev-split">
    <div>
-    <label>Starts ({zone})<input type="datetime-local" required value={fields.startsAt} onChange={e=>set('startsAt',e.target.value)}/></label>
-    {timeNote(fields.startsAt,zone)}
+    <label>Starts ({zone})<input type="datetime-local" required value={fields.startsAt} onChange={e=>set('startsAt',e.target.value)} {...starts.input}/></label>
+    {starts.note}
    </div>
    <div>
-    <label>Ends ({zone})<input type="datetime-local" required value={fields.endsAt} onChange={e=>set('endsAt',e.target.value)}/></label>
-    {timeNote(fields.endsAt,zone)}
+    <label>Ends ({zone})<input type="datetime-local" required value={fields.endsAt} onChange={e=>set('endsAt',e.target.value)} {...ends.input}/></label>
+    {ends.note}
    </div>
   </div>
   <label>Event capacity<input inputMode="numeric" required maxLength={5} value={fields.capacity} onChange={e=>set('capacity',e.target.value)}/></label>

@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createFollowUpApi,followUpCommand,followUpStatuses} from './EventFollowUpApi.js';
-import {timeNote,toLocal,utcWall,zoneOf,zonedTime} from './workspaceTime.js';
+import {timeField,toLocal,utcWall,zoneOf,zonedTime} from './workspaceTime.js';
 
 export function FollowUpDialog({client,event,person,members,recovery,timeZone,onClose,onSaved,onRefused}){
  const [zone]=useState(()=>zoneOf(timeZone));
@@ -44,6 +44,7 @@ export function FollowUpDialog({client,event,person,members,recovery,timeZone,on
   if(result&&!signal.aborted)onSaved(result);
  }
  const chosen=members.find(m=>m.identityId===draft.ownerIdentityId);
+ const due=timeField('ev-follow-up-due-note',draft.dueAt,zone);
  return <FundraisingDialog title="Create follow-up" idPrefix="ev-follow-up-dialog" onClose={close}>
   <form className="ev-form" aria-label="Create follow-up" onSubmit={submit}>
    <div className="ev-info">
@@ -58,8 +59,8 @@ export function FollowUpDialog({client,event,person,members,recovery,timeZone,on
      {members.map(m=><option value={m.identityId} key={m.identityId}>{m.displayName} · {m.role} · {m.identityId}</option>)}
     </select></label>
     {chosen?<small>{chosen.displayName} · Member ID <code>{chosen.identityId}</code></small>:null}
-    <label>Due ({zone})<input required name="dueAt" type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59" value={draft.dueAt} onChange={edit}/></label>
-    {timeNote(draft.dueAt,zone)}
+    <label>Due ({zone})<input required name="dueAt" type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59" value={draft.dueAt} onChange={edit} {...due.input}/></label>
+    {due.note}
    </fieldset>
    {busy?<p role="status">Saving task…</p>:null}
    {error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{error}</p>:null}

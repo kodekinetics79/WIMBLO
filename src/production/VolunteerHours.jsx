@@ -3,7 +3,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {canDecide,canSubmit,createHourApi,hourCommand,hourDuration,hourLabels,servicePeriod,verifyHourSave} from './VolunteerHourApi.js';
-import {timeNote,utcWall,zoneOf} from './workspaceTime.js';
+import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 import './VolunteerHours.css';
 
 function Interval({row,locale,timeZone}){
@@ -64,6 +64,7 @@ export function HourDialog(props){
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved(request.command,result);
  }
+ const starts=timeField('vol-hour-starts-note',fields.startsAt,zone),ends=timeField('vol-hour-ends-note',fields.endsAt,zone);
  return <FundraisingDialog title={title} idPrefix="vol-hour" onClose={close}>
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <div className="ev-info">
@@ -76,12 +77,12 @@ export function HourDialog(props){
      <p>Enter completed service within the scheduled shift, in whole minutes. A different owner or administrator must review the submission.</p>
      <div className="ev-split">
       <div>
-       <label>Actual start ({zone})<input type="datetime-local" data-autofocus="" {...bind('startsAt')}/></label>
-       {timeNote(fields.startsAt,zone)}
+       <label>Actual start ({zone})<input type="datetime-local" data-autofocus="" {...bind('startsAt')} {...starts.input}/></label>
+       {starts.note}
       </div>
       <div>
-       <label>Actual end ({zone})<input type="datetime-local" {...bind('endsAt')}/></label>
-       {timeNote(fields.endsAt,zone)}
+       <label>Actual end ({zone})<input type="datetime-local" {...bind('endsAt')} {...ends.input}/></label>
+       {ends.note}
       </div>
      </div>
      <span role="status">{duration}</span>
