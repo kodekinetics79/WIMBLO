@@ -14,7 +14,7 @@ This describes `render.yaml`: one web service and one background worker on Node 
 |---|---|
 | PostgreSQL database | Three logins: a migration owner with BYPASSRLS (operator use only), a tenant login and a control login (both without superuser or BYPASSRLS). |
 | Document bucket (not needed with `none`, below) | Private S3 bucket with all public access blocked, default encryption and versioning on. |
-| Backup bucket | A second private S3 bucket with the same controls. |
+| Backup bucket | A second private S3 bucket with the same controls, or a private Backblaze B2 bucket (below). |
 | Storage access keys | Able to read and write objects and to read each bucket's location, access, encryption and versioning settings. |
 | Region | `us-east-1`, `us-east-2`, `us-west-1`, `us-west-2`, `ca-central-1` or `ca-west-1`. The Blueprint says `us-east-1`; change it there if your buckets are elsewhere. |
 | Web address | The `onrender.com` address of the web service, or your own domain. |
@@ -55,6 +55,22 @@ Set `DOCUMENT_STORAGE_PROVIDER=none` on both services. There is then no document
 - Unset, empty or any other value is refused: documents are never off by default.
 - Stored documents and their records are kept, not deleted, but cannot be downloaded while this is set. To turn documents back on, keep the old document bucket and the same `DOCUMENT_ENCRYPTION_KEY`, then restore the `s3` settings.
 - Grant evidence files are off too: upload and download report that private storage or scanning is unavailable.
+
+## Backups on Backblaze B2
+
+Backblaze B2 can hold the backups instead of S3. It cannot hold documents. Create a private bucket with default encryption on and all file versions kept, with a name in lowercase letters, numbers and hyphens, and an application key limited to that bucket with read and write access. Never use the master key. Then set, on both services:
+
+| Setting | Value |
+|---|---|
+| `BACKUP_STORAGE_PROVIDER` | `b2` |
+| `BACKUP_AWS_REGION` | The region in the bucket's endpoint, for example `us-east-005`. Allowed: `us-west-000`, `us-west-001`, `us-west-002`, `us-west-004`, `us-east-005` and `ca-east-006`. |
+| `BACKUP_AWS_ACCESS_KEY_ID` | The keyID. |
+| `BACKUP_AWS_SECRET_ACCESS_KEY` | The applicationKey. |
+
+- Set no endpoint. The address follows from the region, and start-up refuses `BACKUP_AWS_ENDPOINT_URL_S3`.
+- The backup key is required even when documents use S3, so that the AWS key is never sent to Backblaze.
+- The web service checks the bucket's region, access list, versioning and encryption, writes and reads back a small file, and confirms that nobody can read it without the key. Backblaze has no bucket policy or public access block to check, and no refusal of a second write to the same name; every backup gets its own random name and older versions are kept.
+- Change the values in `render.yaml` too if you use the Blueprint, or the next sync puts `s3` back.
 
 ## Owner invitation links
 

@@ -20,8 +20,9 @@ const GATES=Object.freeze([
 export const PRODUCTION_BACKUP_RPO_SECONDS=24*60*60;
 
 // runtimeConfig.js validates the Neon endpoint shape (credential-free HTTPS, br-*.storage.c-*.<region>.aws.neon.tech)
-// and refuses a custom endpoint for native S3. Documents must be `s3` (start-up refuses `neon`); backups may be either.
+// and refuses a custom endpoint for native S3. Documents must be `s3` (start-up refuses `neon`); backups may be either, or Backblaze (`b2`).
 export const ACCEPTED_STORAGE_PROVIDERS=Object.freeze(['s3','neon']);
+export const ACCEPTED_BACKUP_PROVIDERS=Object.freeze([...ACCEPTED_STORAGE_PROVIDERS,'b2']);
 
 // Gates whose evidence is an env string or an operator-written file, not something this script observed.
 // They only become Pass when the evidence carries `probed:true`, which an independent probe would set. No collector does yet.
@@ -37,7 +38,7 @@ export function objectStorageEvidence(web){
  // With documents turned off by name there is no document bucket to check; backups are still required.
  const off=documents?.provider==='none';
  const privateConfirmed=(off||documents?.privateConfirmed===true)&&backups?.privateConfirmed===true;
- return {valid:(off||ACCEPTED_STORAGE_PROVIDERS.includes(documents?.provider))&&ACCEPTED_STORAGE_PROVIDERS.includes(backups?.provider)&&privateConfirmed,privateConfirmed};
+ return {valid:(off||ACCEPTED_STORAGE_PROVIDERS.includes(documents?.provider))&&ACCEPTED_BACKUP_PROVIDERS.includes(backups?.provider)&&privateConfirmed,privateConfirmed};
 }
 
 const pass=(key,value,expectedSchemaVersion)=>{
