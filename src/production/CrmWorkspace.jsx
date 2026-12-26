@@ -191,7 +191,7 @@ function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,se
 function renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources}){
  const access={role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable),timeZone:config?.displayTimezone,locale:config?.locale};
  const admitted=key=>navigation.some(item=>item.key===key);
- if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic}/>;
+ if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic} timeZone={config?.displayTimezone}/>;
  if(route==='service'&&admitted('service'))return <ServiceWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='payments'&&admitted('payments'))return <PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/>;
  if(route==='intelligence'&&admitted('intelligence'))return <IntelligenceWorkspace key={membershipId} client={client} access={access}/>;
