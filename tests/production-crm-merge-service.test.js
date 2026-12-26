@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
+import {mergeBlockers} from '../server/production/crmMergeBlockers.js';
 import {createCrmMergeService,normalizeDuplicateName} from '../server/production/crmMergeService.js';
 
 function fixture(){
@@ -236,4 +237,11 @@ test('earlier records need a reading role and Core switched on',async()=>{
  await refused(fixture(),{actorRole:'helper'});
  const off=fixture();off.deny();await refused(off);
  const paused=fixture();paused.pause();await refused(paused);
+});
+
+test('blocker sentences match the rules: an open event, the source record, and a deceased mark staff can correct',()=>{
+ const said=codes=>mergeBlockers({codes,inventoryOk:true,partyType:'person'}).map(b=>b.message).join(' ');
+ assert.match(said(['EVENT_REGISTRATION_CONFLICT']),/same event, which is still open/);
+ for(const code of ['VOLUNTEER_ACCESS_ACTIVE','MEMBER_ACCESS_ACTIVE']){assert.match(said([code]),/^The source, the record you merge away, has /);assert.doesNotMatch(said([code]),/earlier/);}
+ assert.match(said(['DECEASED_MISMATCH']),/use “Edit details” on the record that is wrong/);assert.doesNotMatch(said(['DECEASED_MISMATCH']),/support/);
 });

@@ -23,7 +23,7 @@ export default function FundraisingDialog({title,description,onClose,children,id
     };
   },[]);
   return <dialog ref={ref} className="fr-dialog" aria-labelledby={titleId} aria-describedby={description?descriptionId:undefined}
-    onCancel={event=>{event.preventDefault();onClose?.();}}>
+    onSubmitCapture={()=>setSurvivor(null)} onCancel={event=>{event.preventDefault();onClose?.();}}>
     <header className="fr-dialog-head"><h2 id={titleId}>{title}</h2><button type="button" className="fr-close" aria-label="Close dialog" onClick={()=>onClose?.()}>Close</button></header>
     {description?<p id={descriptionId}>{description}</p>:null}
     {children}

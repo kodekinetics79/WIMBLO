@@ -267,7 +267,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
   {earlier.status === 'error' ? <div><p role="alert">Earlier records are unavailable.</p><button type="button" onClick={() => loadEarlier(scope.current)}>Retry earlier records</button></div> : null}
   {earlier.status === 'ready' && earlier.rows.length ? <section className="relationship-saved-work" aria-label={earlierTitle} style={{overflowWrap: 'anywhere'}}>
     <h3>{earlierTitle}</h3>
-    <p>Contact details, timeline entries, tasks, notes and documents from before the merge are kept there.</p>
+    <p>Links to other people and organizations, contact details, timeline entries, tasks, notes and documents from before the merge are kept there.</p>
     <ul>{earlier.rows.map(row => {
       const label = `${row.displayName} · merged ${new Date(row.mergedAt).toLocaleDateString()}`;
       return <li key={row.partyId}>{onOpenParty ? <button type="button" data-party={row.partyId} onClick={() => openEarlier(row.partyId)}>{label}</button> : label}</li>;
@@ -278,11 +278,11 @@ export default function RelationshipMerge({client, party, writable = false, admi
   <section className="relationship-saved-work" aria-label="Duplicate review and merge">
     <h3>Duplicate review</h3>
     <p>Name matches are weak suggestions, not proof that two records describe the same {lower(terms.person.singular)} or {lower(terms.organization.singular)}.</p>
-    <p>Only two active records of the same type can be merged. The source, the record you merge away, becomes read-only and stays readable. Its gifts, bookings, memberships and cases show under the survivor. Contact details, timeline entries, tasks, notes and documents stay on the source. The survivor lists it under “{earlierTitle}”.</p>
+    <p>Only two active records of the same type can be merged. The source, the record you merge away, becomes read-only and stays readable. Its gifts, bookings, memberships and cases show under the survivor in Fundraising, Events, Membership and Service. Links to other people and organizations, contact details, timeline entries, tasks, notes and documents stay on the source. The survivor lists it under “{earlierTitle}”.</p>
     <p>The survivor’s own details win: blank custom fields are filled from the source, and tags and lists are combined. Name, {party.partyType === 'person' ? 'birth date' : 'legal name'} and address are not copied.</p>
     {party.status === 'merged' ? <div>
       <p ref={resultMessage} tabIndex={-1}>Retained original: <strong>{party.displayName}</strong>. This record is read-only.</p>
-      {state.lineage.status === 'loading' ? <p role="status">Reading merge history…</p> : state.lineage.status === 'ready' ? <p>Survivor: <strong>{state.lineage.target.displayName}</strong>. Its gifts, bookings, memberships and cases show there. {onOpenParty ? <button type="button" onClick={openSurvivor}>Open survivor</button> : null}</p>
+      {state.lineage.status === 'loading' ? <p role="status">Reading merge history…</p> : state.lineage.status === 'ready' ? <p>Survivor: <strong>{state.lineage.target.displayName}</strong>. Its gifts, bookings, memberships and cases show under that name in their modules. {onOpenParty ? <button type="button" onClick={openSurvivor}>Open survivor</button> : null}</p>
         : state.lineage.status === 'unresolved' ? <p role="status">Merge history is unresolved. No verified survivor is available. The original record is preserved.</p>
           : <div><p role="alert">Merge history is unavailable. The original record is preserved.</p><button type="button" onClick={() => loadLineage(scope.current)}>Retry merge history</button></div>}
     </div> : !canEdit ? <p>This duplicate review is read-only. Merge requires current owner or administrator write access and an active source.</p> : <>

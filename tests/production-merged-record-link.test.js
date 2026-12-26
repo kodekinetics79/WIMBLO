@@ -14,8 +14,8 @@ function load(){
  const slots=[],cleanups=[];let index=0,effects=[];
  const mock={...React,useRef:initial=>slots[index++]??={current:initial},useState(initial){const i=index++;if(!(i in slots))slots[i]=initial;return [slots[i],value=>{slots[i]=value;}];},useEffect(fn){const i=index++;if(!(i in slots)){slots[i]=true;effects.push(()=>{cleanups.push(fn());});}}};
  const module={exports:{}};new Function('require','module','exports',code)(id=>{assert.equal(id,'react');return mock;},module,module.exports);
- const render=()=>{index=0;effects=[];const tree=module.exports.Dialog({title:'Save',onClose(){},children:React.createElement('input',{defaultValue:'typed'})});effects.forEach(fn=>fn());return renderToStaticMarkup(tree);};
- return {render,unmount:()=>cleanups.forEach(fn=>fn?.()),request:module.exports.productionRequest};
+ let tree;const render=()=>{index=0;effects=[];tree=module.exports.Dialog({title:'Save',onClose(){},children:React.createElement('input',{defaultValue:'typed'})});effects.forEach(fn=>fn());return renderToStaticMarkup(tree);};
+ return {render,submit:()=>tree.props.onSubmitCapture?.(),unmount:()=>cleanups.forEach(fn=>fn?.()),request:module.exports.productionRequest};
 }
 async function refused(request,body){
  const original=globalThis.fetch;
@@ -30,6 +30,12 @@ test('an open dialog offers the surviving record in a new tab, keeping what was 
  const html=h.render();
  assert.ok(html.includes(`href="/?view=people&amp;id=${survivor}" target="_blank" rel="noopener"`),html);
  assert.match(html,/Open the current record \(opens in a new tab\)/);assert.match(html,/<input value="typed"\/>/);
+});
+
+test('saving again clears the earlier offer, so a different choice never opens the wrong person',async()=>{
+ const h=load();h.render();
+ await refused(h.request,{error:'Merged.',code:'PARTY_MERGED',survivorPartyId:survivor});
+ assert.match(h.render(),/current record/);h.submit();assert.doesNotMatch(h.render(),/current record/);
 });
 
 test('no link without a survivor the server chose to reveal, or for any other refusal, or after the dialog closed',async()=>{

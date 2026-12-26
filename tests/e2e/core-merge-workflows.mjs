@@ -307,7 +307,7 @@ export async function runCoreMerge({root, chrome}) {
         axe.push(await audit(page, 'survivor-with-history', sections));
         // The survivor leads back to the record that still holds the earlier timeline, by keyboard.
         const earlier = earlierRecords(page);
-        await earlier.getByText('Contact details, timeline entries, tasks, notes and documents from before the merge are kept there.', {exact: true}).waitFor();
+        await earlier.getByText('Links to other people and organizations, contact details, timeline entries, tasks, notes and documents from before the merge are kept there.', {exact: true}).waitFor();
         axe.push(await audit(page, 'earlier-records', earlier));
         await earlierRecord(page, blockedSource).focus(); await page.keyboard.press('Enter');
         await heading(page, blockedSource).waitFor();

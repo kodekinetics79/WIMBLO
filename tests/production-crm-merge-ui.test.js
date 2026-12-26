@@ -122,7 +122,7 @@ test('every blocker is listed in its own words, the list takes focus, and nothin
 test('the screen says what a merge does, and that it cannot be undone before the confirm box',async()=>{
   const h=await ready();await review(h);const html=markup(h);
   assert.doesNotMatch(html,/unreferenced|nothing is transferred|Survivor fields remain unchanged/i);
-  for(const said of [/becomes read-only and stays readable/,/gifts, bookings, memberships and cases show under the survivor/,/Contact details, timeline entries, tasks, notes and documents stay on the source\. The survivor lists it under “Earlier records of this person”\./,/blank custom fields are filled/,/tags and lists are combined/,/Name, birth date and address are not copied/])assert.match(html,said);
+  for(const said of [/becomes read-only and stays readable/,/gifts, bookings, memberships and cases show under the survivor/,/show under the survivor in Fundraising, Events, Membership and Service/,/Links to other people and organizations, contact details, timeline entries, tasks, notes and documents stay on the source\. The survivor lists it under “Earlier records of this person”\./,/blank custom fields are filled/,/tags and lists are combined/,/Name, birth date and address are not copied/])assert.match(html,said);
   assert.ok(html.indexOf('A merge cannot be undone')>0&&html.indexOf('A merge cannot be undone')<html.indexOf('name="confirmed"'));h.unmount();
 });
 
@@ -356,7 +356,7 @@ test('an old sign-in is not reported as refused access, and an unconfirmed merge
  assert.match(markup(h),/After signing in, check whether it was saved before trying again\./);assert.ok(button(h,'Check or retry this merge'));
 });
 
-const EARLIER_SENTENCE='Contact details, timeline entries, tasks, notes and documents from before the merge are kept there.';
+const EARLIER_SENTENCE='Links to other people and organizations, contact details, timeline entries, tasks, notes and documents from before the merge are kept there.';
 const earlierRow=(digit,displayName)=>({partyId:`20000000-0000-4000-8000-00000000001${digit}`,displayName,mergedAt:'2026-12-20T12:00:00.000Z'});
 const earlierPath=`/crm/parties/${source.partyId}/earlier`;
 
