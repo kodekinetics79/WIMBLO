@@ -29,10 +29,11 @@ function backblaze(overrides={}){
   HeadObjectCommand:i=>read(i),GetObjectCommand:i=>({...read(i),Body:Readable.from([objects.get(i.Key).bytes])}),
   ...overrides
  };
+ if(answers.GetObjectCommand===null)answers.GetObjectCommand=i=>({...read(i),ServerSideEncryption:undefined,Body:Readable.from([objects.get(i.Key).bytes])});
  function read(i){const o=objects.get(i.Key);if(!o)throw refuses('NoSuchKey');return {ServerSideEncryption:'AES256',ContentLength:o.bytes.length,VersionId:o.VersionId,Metadata:o.metadata};}
  const client={async send(command){const type=command.constructor.name;calls.push({type,input:command.input});return answers[type](command.input);}};
  const publicFetch=async url=>{fetched.push(String(url));return {status:overrides.anonymousStatus??401,body:{cancel:async()=>{}}};};
- return {objects,calls,fetched,store:createS3BackupStorage({provider:'b2',...BUCKET,client,publicFetch})};
+ return {client,objects,calls,fetched,store:createS3BackupStorage({provider:'b2',...BUCKET,client,publicFetch})};
 }
 
 test('Backblaze recovery stores exact versions and reads them back, using only calls B2 supports',async()=>{
@@ -54,10 +55,12 @@ test('Backblaze readiness fails closed on every control it can observe',async()=
   'public to everyone':{GetBucketAclCommand:grant({Type:'Group',URI:'http://acs.amazonaws.com/groups/global/AllUsers'})},
   'public to any account':{GetBucketAclCommand:grant({Type:'Group',URI:'http://acs.amazonaws.com/groups/global/AuthenticatedUsers'})},
   'shared with another account':{GetBucketAclCommand:grant({Type:'CanonicalUser',ID:'someone-else'})},
+  'one grant that is not an account':{GetBucketAclCommand:()=>({Owner:{ID:'synthetic-owner'},Grants:[{Grantee:{Type:'Group'},Permission:'READ'}]})},
   'no access list':{GetBucketAclCommand:()=>({Owner:{ID:'synthetic-owner'}})},
   'versions off':{GetBucketVersioningCommand:()=>({})},
   'encryption off':{GetBucketEncryptionCommand:()=>({ServerSideEncryptionConfiguration:{Rules:[]}})},
   'write without encryption':{PutObjectCommand:()=>({VersionId:'v1'})},
+  'read without encryption':{GetObjectCommand:null},
   'write without a version':{PutObjectCommand:()=>({ServerSideEncryption:'AES256'})},
   'anonymous read works':{anonymousStatus:200}
  })){
@@ -67,6 +70,16 @@ test('Backblaze readiness fails closed on every control it can observe',async()=
  }
  const ready=await backblaze().store.verifyReadiness();
  assert.deepEqual([ready.private,ready.versioned,ready.locationVerified,ready.encryptionAlgorithm],[true,true,true,'AES256']);
+});
+
+test('S3 readiness still refuses a bucket whose public access block is incomplete',async()=>{
+ for(const flags of [{},{BlockPublicAcls:true,IgnorePublicAcls:true,BlockPublicPolicy:true,RestrictPublicBuckets:false}]){
+  const f=backblaze({GetBucketLocationCommand:()=>({}),GetPublicAccessBlockCommand:()=>({PublicAccessBlockConfiguration:flags}),GetBucketPolicyStatusCommand:()=>({PolicyStatus:{IsPublic:false}})});
+  const client={send:command=>{if(command.constructor.name==='PutObjectCommand')delete command.input.IfNoneMatch;return f.client.send(command);}};
+  const store=createS3BackupStorage({...BUCKET,region:'us-east-1',client});
+  await assert.rejects(store.verifyReadiness(),{status:503});
+  assert.ok(!f.calls.some(call=>call.type==='PutObjectCommand'),'refused before anything is written');
+ }
 });
 
 test('Backblaze holds backups only, in United States or Canada regions, at its own address',()=>{

@@ -62,8 +62,10 @@ export function createS3DocumentStorage({provider='s3',bucket,namespace,region,e
     const acl=await send(new GetBucketAclCommand({Bucket:bucket}));
     if(!Array.isArray(acl.Grants)||!acl.Owner?.ID||acl.Grants.some(g=>g.Grantee?.URI?.includes('AllUsers')||g.Grantee?.URI?.includes('AuthenticatedUsers')))fail('Private bucket access controls are not verified.');
     if(provider==='b2'){
-     // Backblaze has no bucket policy and no public access block. A private bucket lists one account grant, its owner's; the probe below is also read anonymously.
-     if(acl.Grants.length!==1||acl.Grants[0].Grantee?.Type!=='CanonicalUser'||acl.Grants[0].Grantee.URI)fail('Backblaze bucket access list is not limited to its owner.');
+     // Backblaze has no bucket policy and no public access block. A private bucket lists exactly one account grant.
+     // The grant's ID is not compared with the owner's: the live check did not establish that B2 reports both alike. B2 offers only private or public-read,
+     // and the probe below is also read anonymously.
+     if(acl.Grants.length!==1||acl.Grants[0].Grantee?.Type!=='CanonicalUser'||acl.Grants[0].Grantee.URI)fail('Backblaze bucket access list is not a single account grant.');
     }else{
      const block=await send(new GetPublicAccessBlockCommand({Bucket:bucket}));
      if(!['BlockPublicAcls','IgnorePublicAcls','BlockPublicPolicy','RestrictPublicBuckets'].every(k=>block.PublicAccessBlockConfiguration?.[k]===true))fail('Private bucket access controls are not verified.');
