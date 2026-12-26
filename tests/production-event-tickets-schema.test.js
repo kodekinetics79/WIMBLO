@@ -13,7 +13,7 @@ test('89 follows 88, whose checksum is unchanged',()=>{
 test('ticket prices, credits and registration payments are installed tenant isolated and insert only',()=>{
  const sql=(MIGRATIONS[88]?.statements??[]).join('\n');
  for(const fragment of ['wimblo_crm_merge_inventory_ok() IS DISTINCT FROM true','max(version) FROM public.wimblo_schema_migrations)=89',
-  'ADD COLUMN price_minor bigint NOT NULL DEFAULT 0','CREATE TABLE event_registration_credits(',
+  'ADD COLUMN price_minor bigint NOT NULL DEFAULT 0','ADD CONSTRAINT event_ticket_currency_pair','CREATE TABLE event_registration_credits(',
   'ALTER TABLE event_registration_credits ENABLE ROW LEVEL SECURITY','ALTER TABLE event_registration_credits FORCE ROW LEVEL SECURITY',
   'CREATE POLICY event_registration_credits_tenant_isolation',
   'CREATE TRIGGER crm_merge_write_gate BEFORE INSERT OR UPDATE OR DELETE ON event_registration_credits',

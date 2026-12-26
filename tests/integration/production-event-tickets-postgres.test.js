@@ -32,8 +32,15 @@ test('priced event tickets in PostgreSQL',async t=>{
   await w.event([w.free,{priceMinor:1,currency:'JPY',currencyScale:0}]);
  });
 
+ await t.test('only the currency and scale pairs that dues and payments allow are accepted',async()=>{
+  const one=(currency,currencyScale)=>w.event([{priceMinor:100,currency,currencyScale}]);
+  for(const [currency,scale] of [['USD',3],['JPY',2],['KWD',2],['EUR',0],['AAA',2]])
+   await assert.rejects(()=>one(currency,scale),code('23514','event_ticket_currency_pair'),`${currency}/${scale}`);
+  for(const [currency,scale] of [['KWD',3],['JPY',0],['USD',2]])await one(currency,scale);
+ });
+
  await t.test('two currencies on one event are refused in either order; free beside priced is allowed',async()=>{
-  const eur={priceMinor:100,currency:'EUR',currencyScale:2},dinar={priceMinor:100,currency:'USD',currencyScale:3};
+  const eur={priceMinor:100,currency:'EUR',currencyScale:2},dinar={priceMinor:100,currency:'KWD',currencyScale:3};
   for(const tickets of [[w.usd(100),eur],[eur,w.usd(100)],[w.usd(100),w.free,dinar]])await assert.rejects(()=>w.event(tickets),conflict);
   await w.event([w.free,w.usd(100),w.free,w.usd(200)]);
  });
@@ -54,6 +61,23 @@ test('priced event tickets in PostgreSQL',async t=>{
   const late=await w.register(ev);await w.close(ev);await w.credit(late,100);
   await assert.rejects(()=>w.q('UPDATE event_registration_credits SET amount_minor=1 WHERE event_id=$1',[ev.eventId]),denied);
   await assert.rejects(()=>f.owner.withTransaction(w.tenantId,s=>s.query('UPDATE event_registration_credits SET amount_minor=1 WHERE event_id=$1',[ev.eventId])),denied);
+ });
+
+ await t.test('a credit cannot be dated before the previous one, also when the owner loads the rows',async()=>{
+  const ev=await w.event(),reg=await w.register(ev),T=w.tenantId,early='2026-01-01T00:00:00.000Z',late='2026-01-02T00:00:00.000Z';
+  // The runtime role can only write the current time, so dates are chosen on the path a restore takes.
+  const load=dates=>f.owner.withTransaction(T,async s=>{
+   for(const [index,at] of dates.entries()){
+    const request=randomUUID(),version=index+1;
+    await s.query(...insertInto('event_registration_credits',{tenant_id:T,event_id:reg.eventId,registration_id:reg.registrationId,version,action:'credit',
+     amount_minor:100,reason:duesReason,actor_identity_id:w.identityId,request_id:request,at}));
+    await s.query(...insertInto('event_requests',{tenant_id:T,request_id:request,actor_identity_id:w.identityId,request_sha256:'c'.repeat(64),created_at:at,
+     result:JSON.stringify({requestId:request,eventId:reg.eventId,registrationId:reg.registrationId,version,action:'credit',replayed:false})}));
+   }
+  });
+  await assert.rejects(()=>load([late,early]),error=>pgCode(error)==='23514'&&/Invalid event credit revision/.test(error.message));
+  await load([early,late]);
+  assert.equal((await w.owed(reg)).due_minor,4800);
  });
 
  await t.test('a credit is reversed once, for the same amount',async()=>{
@@ -258,6 +282,54 @@ test('every dues status and dues guard result is the same as before 89',async t=
  assert.equal(await w.status(unpaid),'paid');
  await assert.rejects(()=>w.tx(async db=>{await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[staff]);
   return db.query(STATUS,['dues',[unpaid.id],[unpaid.part]]);}),denied);
+});
+
+// One writer holds the CRM write gate while both commands queue for it, in the given order.
+async function race(f,w,first,second){
+ let release,entered;const gate=new Promise(resolve=>{release=resolve;}),ready=new Promise(resolve=>{entered=resolve;});
+ const holder=w.tx(async()=>{entered();await gate;});
+ await ready;
+ const settle=promise=>promise.then(value=>({value:value??true}),error=>({error}));
+ let one,two;
+ try{one=settle(first());await f.waitBlocked(1);two=settle(second());await f.waitBlocked(2);}finally{release();}
+ await holder;
+ return Promise.all([one,two]);
+}
+
+test('two writers at once never take more than is owed or give an event two currencies',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ const priced=async()=>w.register(await w.event([w.usd(5000)]));
+ const money=async reg=>({owed:(await w.owed(reg)).due_minor,held:Number((await w.q(`SELECT coalesce(sum(amount_minor-returned_minor),0) AS held
+   FROM payment_offline_events WHERE event_id=$1 AND registration_id=$2 AND status='received'`,[reg.eventId,reg.registrationId]))[0].held)});
+
+ await t.test('payment against payment',async()=>{
+  const reg=await priced(),[one,two]=await race(f,w,()=>w.payment(reg,3000),()=>w.payment(reg,3000));
+  assert.ok(one.value);assert.ok(payment(two.error),two.error?.message);
+  assert.deepEqual(await money(reg),{owed:5000,held:3000});
+ });
+
+ await t.test('a credit queued before a full payment refuses the payment',async()=>{
+  const reg=await priced(),[one,two]=await race(f,w,()=>w.credit(reg,1000),()=>w.payment(reg,5000));
+  assert.ok(one.value);assert.ok(payment(two.error),two.error?.message);
+  assert.deepEqual(await money(reg),{owed:4000,held:0});
+ });
+
+ // A credit may follow money already taken: the difference is then to be returned.
+ await t.test('a full payment queued before a credit keeps both and shows a refund due',async()=>{
+  const reg=await priced(),[one,two]=await race(f,w,()=>w.payment(reg,5000),()=>w.credit(reg,1000));
+  assert.ok(one.value);assert.ok(two.value,two.error?.message);
+  assert.deepEqual(await money(reg),{owed:4000,held:5000});
+  assert.deepEqual(await w.statuses([reg]),['refund_due']);
+ });
+
+ await t.test('two ticket types in different currencies',async()=>{
+  const ev=await w.event([w.free]);
+  const add=currency=>()=>w.q(`INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity,price_minor,currency,currency_scale)
+    VALUES($1,$2,$3,$4,5,100,$4,2)`,[w.tenantId,ev.eventId,randomUUID(),currency]);
+  const [one,two]=await race(f,w,add('USD'),add('EUR'));
+  assert.ok(one.value);assert.ok(conflict(two.error),two.error?.message);
+  assert.deepEqual(await w.q('SELECT DISTINCT currency FROM event_ticket_types WHERE event_id=$1 AND currency IS NOT NULL',[ev.eventId]),[{currency:'USD'}]);
+ });
 });
 
 // A connection keeps the plan it made while the tables were empty. Autovacuum is off, so nothing tells it they grew.

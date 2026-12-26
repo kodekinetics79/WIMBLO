@@ -13,10 +13,20 @@ const ofRegistration=(tenant,event,registration)=>latest(`e.tenant_id=${tenant} 
 
 const prices=`ALTER TABLE event_ticket_types
   ADD COLUMN price_minor bigint NOT NULL DEFAULT 0 CHECK (price_minor BETWEEN 0 AND 9007199254740991),
-  ADD COLUMN currency text CHECK (currency ~ '^[A-Z]{3}$'),
-  ADD COLUMN currency_scale smallint CHECK (currency_scale IN (0,2,3)),
+  ADD COLUMN currency text,
+  ADD COLUMN currency_scale smallint,
   ADD CONSTRAINT event_ticket_price
     CHECK ((price_minor=0)=(currency IS NULL) AND (currency IS NULL)=(currency_scale IS NULL))`;
+
+// The pairs money may have are the ones dues and payments already allow. The rule is copied from the dues table, so the
+// list is not written out again. It passes a free ticket, whose currency and scale are null.
+const currencyPairs=`DO $do$
+ DECLARE pairs text;
+ BEGIN
+  SELECT pg_get_constraintdef(oid) INTO STRICT pairs FROM pg_constraint
+   WHERE conrelid='public.membership_dues'::regclass AND contype='c' AND pg_get_constraintdef(oid) LIKE '%currency_scale%';
+  EXECUTE format('ALTER TABLE public.event_ticket_types ADD CONSTRAINT event_ticket_currency_pair %s',pairs);
+ END $do$`;
 
 // One currency per event. The rule does not depend on the order rows arrive in, so it also holds on restore.
 const ticketCurrency=`CREATE FUNCTION public.wimblo_crm_event_ticket_currency() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
@@ -246,6 +256,7 @@ export const eventTicketMigrations=migration=>[
  migration(89,'crm-event-ticket-payments',[
   driftCheck('priced event tickets'),
   prices,
+  currencyPairs,
   ticketCurrency,
   `CREATE TRIGGER event_ticket_currency AFTER INSERT ON event_ticket_types FOR EACH ROW WHEN (NEW.currency IS NOT NULL) EXECUTE FUNCTION public.wimblo_crm_event_ticket_currency()`,
   credits,
