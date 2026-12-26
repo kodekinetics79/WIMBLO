@@ -37,8 +37,6 @@ async function fixture(t){
  const owner=createPostgresPool({connectionString:dbUrl(db),max:2}),tenantPool=createPostgresPool({connectionString:dbUrl(db,tenantRole,password),max:6}),controlPool=createPostgresPool({connectionString:dbUrl(db,controlRole,password),max:3});pools.push(owner,tenantPool,controlPool);
  await owner.withAdminSession(async session=>{
   await applyMigrations(session);for(const sql of applicationRoleGrants(tenantRole))await session.query(sql);for(const sql of controlPlaneRoleGrants(controlRole))await session.query(sql);
-  // Merge is switched off for the runtime role; tests grant it as the existing merge tests do.
-  await session.query('GRANT EXECUTE ON FUNCTION public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text) TO '+ident(tenantRole));
  });
  const clock=()=>new Date('2026-11-11T12:00:00.000Z');
  const control=createControlRepository({pool:controlPool,clock}),modules=createModuleService({tenantPool,clock});

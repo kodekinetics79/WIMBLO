@@ -4,6 +4,7 @@ import * as rules from './fundraisingRules.js';
 import {refuse} from './fundraisingRules.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 import {inGroup,recordedColumns,recordedFields} from './partyGroup.js';
+import {money} from './fundraisingPdf.js';
 
 // Fundraising core persistence. Every statement names tenant_id explicitly and binds it as $1: row-level security is
 // the second line of defence, never the only one. Dates are cast to text and bigint money to text in SQL so the driver
@@ -236,6 +237,13 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     allocations:allocations.map(item=>({designationId:item.designation_id,amountCents:safe(item.amount_cents,'Allocation amount')})),acknowledgedOn:row.acknowledged_on??null
   });
 
+  // PostgreSQL refuses removing a fund line of a gift held by a merged record. Say so before writing anything.
+  async function refuseChangingMergedFunds(session,tenant,row,held,wanted){
+    if(held.length===wanted.length&&wanted.every(item=>held.some(old=>old.designationId===item.designationId)))return;
+    const {rows}=await session.query(`/*fr-gift:merged-donor*/ SELECT 1 AS ok FROM parties WHERE tenant_id=$1 AND party_id=$2 AND status='merged'`,[tenant,row.party_id]);
+    if(rows.length)refuse('This gift belongs to a record that was merged, so the funds it is split between cannot be changed.');
+  }
+
   async function correctGift(input){
     const {tenant,actor,auditSession}=ids(input),giftId=assertUuid(input.giftId,'Gift ID'),expected=rules.expectedVersion(input.expectedVersion);
     refuseKeys(input,['currency','status']);
@@ -251,15 +259,20 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       if(changed('campaignId'))await requireCampaign(session,tenant,after.campaignId);
       const before=new Set(current.allocations.map(item=>item.designationId));
       if(changed('allocations'))await requireUsableDesignations(session,tenant,after.allocations.map(item=>item.designationId).filter(id=>!before.has(id)));
-      // A new amount must not undo a refund or move under a link that counts the old one.
+      // A new amount must not undo a refund or move under a link that counts the old one. A typing mistake below
+      // what the refunds left can still be put right. Each refund leaves less than the one before, so the smallest is the
+      // limit; the recorded times come from server clocks and can disagree.
       if(after.amountCents>current.amountCents){
-        const {rows:refunds}=await session.query(`/*fr-gift:refunded*/ SELECT 1 AS ok FROM fundraising_gift_adjustments WHERE tenant_id=$1 AND gift_id=$2 AND kind='refund' LIMIT 1`,[tenant,giftId]);
-        if(refunds.length)refuse('Part of this gift was refunded, so its amount cannot be raised. Record a new gift instead.');
+        const {rows:[refund]}=await session.query(`/*fr-gift:refunded*/ SELECT after_facts->>'amountCents' AS amount_cents FROM fundraising_gift_adjustments
+          WHERE tenant_id=$1 AND gift_id=$2 AND kind='refund' ORDER BY (after_facts->>'amountCents')::bigint LIMIT 1`,[tenant,giftId]);
+        const left=refund?safe(refund.amount_cents,'Refunded gift amount'):null;
+        if(left!==null&&after.amountCents>left)refuse(`Part of this gift was refunded, so its amount cannot be more than ${money(left,current.currency)}. Record a new gift instead.`);
       }
       if(after.amountCents!==current.amountCents)await refuseIfLinked(session,tenant,giftId,'correct the amount');
       // Only a change that adds to the pledge is capacity checked, so a gift on an over-filled pledge can still be reduced.
       if(after.pledgeId&&(changed('pledgeId')||changed('partyId')||after.amountCents>current.amountCents))
         await checkPledgeCapacity(session,tenant,{pledgeId:after.pledgeId,partyId:after.partyId,currency:after.currency,amountCents:after.amountCents,excludeGiftId:giftId});
+      if(changed('allocations'))await refuseChangingMergedFunds(session,tenant,row,current.allocations,after.allocations);
       const {rows:[updated]}=await session.query(
         `/*fr-gift:update*/ UPDATE fundraising_gifts SET party_id=$3,gift_date=$4::date,amount_cents=$5,gift_type=$6,payment_method=$7,gift_kind=$8,campaign_id=$9,pledge_id=$10,
            external_ref=$11,notes=$12,version=version+1,updated_at=$13::timestamptz
@@ -338,7 +351,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
          WHERE tenant_id=$1 AND gift_id=$2 AND version=$7 AND status='posted' RETURNING ${GIFT_COLUMNS}`,
         [tenant,giftId,transition,reason,stamp,refundDate,expected]);
       if(!updated)conflict('Gift version conflict. Reload before retrying.');
-      const adjustment=await appendAdjustment(session,{tenant,giftId,kind:refunding?'refund':'void',effectiveDate:refundDate??today(),amountCents:held.amountCents,
+      const adjustment=await appendAdjustment(session,{tenant,giftId,kind:refunding?'refund':'void',effectiveDate:refundDate??await workspaceToday(session,tenant),amountCents:held.amountCents,
         currency:held.currency,beforeFacts:held,afterFacts:{...held,status:transition},reason,actor});
       await appendEvent(session,{tenant,targetType:'gift',targetId:giftId,action,actor,details:{reason,fromStatus:row.status,toStatus:transition,fromVersion:expected,toVersion:Number(updated.version),
         ...(refunding?{refundDate,refundedCents:held.amountCents,remainingCents:0}:{}),...(requestId?{requestId,requestSha256,adjustmentId:adjustment.adjustmentId}:{})}});
@@ -351,6 +364,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     const plan=rules.planPartialRefund(current,{amountCents,allocations});
     rules.assertRefundDate(refundDate,row.gift_date,await workspaceToday(session,tenant));
     await refuseIfLinked(session,tenant,giftId,'record the refund');
+    await refuseChangingMergedFunds(session,tenant,row,current.allocations,plan.allocations);
     const {rows:[updated]}=await session.query(
       `/*fr-gift:update*/ UPDATE fundraising_gifts SET amount_cents=$3,version=version+1,updated_at=$4::timestamptz
        WHERE tenant_id=$1 AND gift_id=$2 AND version=$5 AND status='posted' RETURNING ${GIFT_COLUMNS}`,[tenant,giftId,plan.remainingCents,now(),expected]);

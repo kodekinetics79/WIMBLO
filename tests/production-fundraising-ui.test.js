@@ -1276,21 +1276,27 @@ test('choosing a full refund says the whole amount goes and nothing stays',()=>{
   assert.match(footerText(dialog,fill(dialog,{})),/Refunding all \$125\.00\. Nothing stays on the gift\./);
 });
 
-test('correcting a refunded gift says on the amount that it cannot be raised, and shows the server refusal',async()=>{
+test('correcting a refunded gift says on the amount how far it can go back up, and shows the server refusal',async()=>{
   const adjustments=[{adjustmentId:ID(91),kind:'refund',amountCents:2500,effectiveDate:'2026-11-05',beforeFacts:{},afterFacts:{amountCents:12500,status:'posted'},reason:'Part back',createdAt:'2026-11-05T10:00:00.000Z'}];
   const detail=hookHarness('src/production/GiftDetail.jsx'),detailOf=detailProps({seed:{detail:{gift,events:[],receipts:[],adjustments}}});
   buttonLabelled(detail.render(detailOf),'Correct gift').props.onClick();
-  assert.equal(find(detail.render(detailOf),node=>node.type?.name==='GiftEntryForm').props.refunded,true);
+  assert.equal(find(detail.render(detailOf),node=>node.type?.name==='GiftEntryForm').props.refundCap,12500);
 
-  const refused='Part of this gift was refunded, so its amount cannot be raised. Record a new gift instead.';
+  const refused='Part of this gift was refunded, so its amount cannot be more than USD 125.00. Record a new gift instead.';
   const client=stubClient({[`POST /fundraising/gifts/${gift.giftId}/corrections`]:refusal(409,refused,'CONFLICT_REFUSED')});
-  const open=(refunded)=>{const h=hookHarness('src/production/GiftEntryForm.jsx'),props=formProps(client,{gift,donor,initialDraft:null,refunded});return {h,props};};
+  const open=(refundCap,current=gift)=>{const h=hookHarness('src/production/GiftEntryForm.jsx'),props=formProps(client,{gift:current,donor,initialDraft:null,refundCap});return {h,props};};
   const raise=async({h,props})=>{let tree=h.render(props);change(tree,'amount','130.00');change(h.render(props),'reason','Keyed wrong');
     tree=h.render(props);find(tree,node=>node.type==='button'&&textOf(node).startsWith('Fill remainder')).props.onClick();
     await formOf(h.render(props),'Correct gift').props.onSubmit({preventDefault(){}});await flush();return h.render(props);};
-  const stopped=await raise(open(true));
+  const stopped=await raise(open(12500));
   assert.equal(client.calls.length,0);
-  assert.match(renderToStaticMarkup(stopped),/refunded, so its amount cannot be raised\. Record a new gift instead\./);
-  const answered=renderToStaticMarkup(await raise(open(false)));
+  assert.match(renderToStaticMarkup(stopped),/refunded, so its amount cannot be more than \$125\.00\. Record a new gift instead\./);
+  const answered=renderToStaticMarkup(await raise(open(null)));
   assert.match(answered,/role="alert"[^>]*>Part of this gift was refunded/);assert.doesNotMatch(answered,/>Reload</);
+  // A gift wrongly corrected below what the refund left can be put back to it.
+  const lowered={...gift,amountCents:10000,allocations:[{...gift.allocations[0],amountCents:10000}]},before=client.calls.length;
+  const back=open(12500,lowered);change(back.h.render(back.props),'amount','125.00');change(back.h.render(back.props),'reason','Keyed wrong');
+  find(back.h.render(back.props),node=>node.type==='button'&&textOf(node).startsWith('Fill remainder')).props.onClick();
+  await formOf(back.h.render(back.props),'Correct gift').props.onSubmit({preventDefault(){}});await flush();
+  assert.equal(client.calls.length,before+1);
 });

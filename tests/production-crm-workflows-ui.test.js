@@ -9,9 +9,10 @@ import * as workspaceTime from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {wordingModules} from './wording-test-support.js';
 import {loadFocusModule} from './load-focus-module.js';
+import * as recordLink from '../src/production/recordLink.js';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0));
-function harness(path){let index=0,state=[],effects=[];const mock={...React,useContext:context=>context._currentValue,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='./loadFocus.js'?loadFocusModule(mock):id==='react'?mock:id==='./taskDateTime.js'?taskDates:id==='./workspaceTime.js'?workspaceTime:wordingModules[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
+function harness(path){let index=0,state=[],effects=[];const mock={...React,useContext:context=>context._currentValue,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id==='./loadFocus.js'?loadFocusModule(mock):id==='react'?mock:id==='./taskDateTime.js'?taskDates:id==='./workspaceTime.js'?workspaceTime:id==='./recordLink.js'?recordLink:wordingModules[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};}
 const find=(node,predicate)=>{if(Array.isArray(node)){for(const child of node){const match=find(child,predicate);if(match)return match;}return null;}if(!node||typeof node!=='object')return null;if(predicate(node))return node;if(typeof node.type==='function'){try{return find(node.type(node.props),predicate);}catch{return null;}}for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
 const html=tree=>renderToStaticMarkup(tree);
 const party={partyId:'20000000-0000-4000-8000-000000000001',partyType:'person',displayName:'Avery & Co',status:'active',version:3,firstName:'Avery',lastName:'Chen'};
@@ -184,4 +185,19 @@ test('global search labels import-reversed results without relabeling ordinary i
   assert.ok(results);
   assertImportReversedLabels(html(results));
  }finally{cleanup?.();}
+});
+
+test('a name or contact save refused because the record was merged offers the current record and keeps the typing',async()=>{
+ const survivorId='20000000-0000-4000-8000-000000000009';let merged=true;
+ const client={request:async()=>{throw merged?Object.assign(new Error('This record was merged into another one.'),{status:409,code:'PARTY_MERGED',survivorPartyId:survivorId}):Object.assign(new Error('down'),{status:503});}};
+ for(const label of ['Edit relationship','Add contact']){
+  const h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client,writable:true});
+  const form=()=>find(h.render(props),node=>node.type==='form'&&node.props['aria-label']===label);
+  const submit=async()=>{await form().props.onSubmit({preventDefault(){}});await flush();return html(h.render(props));};
+  find(form(),node=>node.type==='input'&&(label==='Add contact'?node.props.required:node.props.name==='displayName')).props.onChange({target:{value:'typed draft'}});
+  merged=true;let markup=await submit();
+  assert.match(markup,/This record was merged into another one\./,label);assert.ok(markup.includes(`href="/?view=people&amp;id=${survivorId}" target="_blank" rel="noopener">Open the current record (opens in a new tab)</a>`),label);
+  assert.match(markup,/typed draft/,label);assert.doesNotMatch(markup,/Reload current record|changed elsewhere/,label);
+  merged=false;markup=await submit();assert.doesNotMatch(markup,/Open the current record/,label);assert.match(markup,/typed draft/,label);
+ }
 });

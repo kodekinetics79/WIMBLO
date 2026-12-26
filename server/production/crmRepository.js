@@ -386,7 +386,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
          RETURNING tenant_id,party_id,party_type,display_name,status,version,created_at,updated_at`,
         [tenant,partyId,displayName,status,now(),expected]
       );
-      if(!row)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Party version conflict. Reload before retrying.');
+      if(!row){await requireUnmerged(session,tenant,partyId);persistenceFail(PERSISTENCE_CODES.CONFLICT,'Party version conflict. Reload before retrying.');}
       await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:partyId,action:'party.updated',actorIdentityId:actor,details:{displayName,status}});
       return mapParty(row);
     });
@@ -398,6 +398,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     const actor=uuid(input.actorIdentityId,'Actor identity ID');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor);
+      await requireUnmerged(session,tenant,partyId);
       if(input.isPrimary===true){
         const {rows:demoted=[]}=await session.query(
           `/*contact:demote-primary*/ UPDATE contact_points SET is_primary=false,version=version+1,updated_at=$4::timestamptz
