@@ -1,4 +1,5 @@
 import {signInAgain} from '../../shared/signInAgain.js';
+import {PAYMENT_STATUS_CODES} from '../../shared/paymentStatus.js';
 // Client for /api/fundraising. Every real route wraps its body ({settings}, {gifts,nextCursor,asOf}, {gift}, {summary}...),
 // so this module unwraps in one place and the screens never touch the envelope. It never makes a request itself: it only
 // calls the injected `client.request`, which is the production client or the offline synthetic client.
@@ -90,6 +91,12 @@ export function createFundraisingApi(client){
     createGift:async(body,idempotencyKey,options={})=>(await send('POST','/gifts',body,{...options,headers:{'Idempotency-Key':idempotencyKey}})).gift,
     correctGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/corrections`,body,options)).gift,
     voidGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/void`,body,options)).gift,
+    async paymentStatus(giftId,options){
+      const rows=await client.request(`/payment-status?kind=gift&ids=${giftId}`,options);
+      const row=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+      if(row?.id!==giftId||!PAYMENT_STATUS_CODES.includes(row.status))throw new Error('Could not verify the payment status.');
+      return row.status;
+    },
     refundGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/refund`,body,options)).gift,
     acknowledgeGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/acknowledgement`,body,options)).gift,
     assignGiftFiscalYear:async(id,body,options)=>(await send('POST',`/gifts/${id}/fiscal-assignment`,body,options)),
