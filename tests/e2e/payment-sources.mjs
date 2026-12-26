@@ -138,7 +138,7 @@ async function giftStatus(page,mobile,ctx){
  await fixture(page,payments+'/intents/'+ctx.intentId+'/refund',{expectedVersion:2,amountMinor:1000});
  await enter(page,'Back to gifts');
  const detail=await view();
- await status(detail,'Payment refunded or lost: needs review').waitFor();
+ await status(detail,'Payments holds less than the gift amount: needs review').waitFor();
  await enter(detail,'Confirm gift refund');
  const form=dialog(page,'Confirm gift refund');
  assert.equal(await form.getByLabel(/^How much to refund/).inputValue(),'part');

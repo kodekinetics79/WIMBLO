@@ -192,6 +192,7 @@ test('CrmWorkspace routes to Fundraising only when the nav offers it and wires t
 // ---------------------------------------------------------------------------------------------------------------
 
 import {createFundraisingApi,describeFundraisingError,fundraisingAccess} from '../src/production/fundraisingApi.js';
+import {paymentStatusWords} from '../shared/paymentStatus.js';
 
 function stubClient(routes){
   const calls=[];
@@ -1311,20 +1312,21 @@ const lineOf=tree=>find(tree,node=>node.type==='p'&&node.props.role==='status');
 async function payment(code,extra={}){
   const client=stubClient({[STATUS_ROUTE]:typeof code==='string'?statusOf(code):code}),h=hookHarness('src/production/GiftDetail.jsx'),
     props={client,gift,admin:false,onConfirm:null,arrive:{current:false},...extra};
-  h.render(props,'GiftPayment');await runEffects(h);
+  h.render(props,'GiftPayment');await runEffects(h);await flush();
   return {client,h,props,tree:()=>h.render(props,'GiftPayment')};
 }
 
 test('a gift shows its payment status in words, asked for that gift alone',async()=>{
   for(const [code,words] of [['paid','Payment linked'],['unpaid','No payment linked'],['disputed','Payment disputed'],['nothing_due','Nothing owed'],
-    ['settled_zero','Settled, nothing held'],['review','Payment refunded or lost: needs review'],['refund_due','Refund due']]){
+    ['settled_zero','Settled, nothing held'],['review','Payments holds less than the gift amount: needs review'],
+    ['refund_due','Payments holds more than the gift amount']]){
     const {client,tree}=await payment(code);
     assert.equal(textOf(lineOf(tree())),words,code);
     assert.equal(client.calls[0].path,`/payment-status?kind=gift&ids=${gift.giftId}`);
     assert.equal(buttonLabelled(tree(),'Retry payment status'),null,code);
   }
   const admin=await payment('refund_due',{admin:true});
-  assert.equal(textOf(lineOf(admin.tree())),'Refund due. Record the refund in Payments.');
+  assert.equal(textOf(lineOf(admin.tree())),'Payments holds more than the gift amount. Check the gift, then record any refund due in Payments.');
 });
 
 test('payment status that cannot be read says so and can be retried without losing focus',async()=>{
@@ -1388,8 +1390,102 @@ test('confirming opens the part refund form with no invented amount and saves th
   const {requestId,...body}=client.calls[0].body;
   assert.match(requestId,/^[0-9a-f-]{36}$/);assert.equal(body.amountCents,2500);
   assert.equal(first.props.arrive.current,true);
-  // A reload after a changed record asks for the status again.
-  first.props.onConfirm();
+  // A reload after a changed record asks for the status again on the same line, and moves focus to it.
+  first.props.arrive.current=false;first.props.onConfirm();
   find(h.render(props),node=>node.type?.name==='FundraisingActionDialog').props.onReload();
-  assert.notEqual(paymentOf(h.render(props)).key,first.key);
+  const after=paymentOf(h.render(props));
+  assert.equal(after.key,first.key);assert.notEqual(after.props.checked,first.props.checked);assert.equal(first.props.arrive.current,true);
+});
+
+const confirmDialog=(client,extra={})=>{
+  const h=hookHarness('src/production/GiftDetail.jsx'),props=detailProps({client,access:fundraisingAccess(packs.enabled,'owner'),today:'2026-12-01',...extra});
+  const payment=paymentOf(h.render(props));payment.props.onConfirm();
+  const dialog=()=>find(h.render(props),node=>node.type?.name==='FundraisingActionDialog');
+  return {h,props,payment,dialog};
+};
+
+test('a linked gift corrected upward is not called refunded, and the form says to correct the gift instead',()=>{
+  const {dialog}=confirmDialog(stubClient({}),{seed:{detail:{gift:{...gift,amountCents:15000},events:[],receipts:[]}}});
+  assert.equal(paymentStatusWords('gift','review'),'Payments holds less than the gift amount: needs review');
+  assert.equal(paymentStatusWords('gift','review','donation'),'Payments holds less than the donation amount: needs review');
+  assert.equal(paymentStatusWords('dues','review'),'Payment needs review');
+  assert.match(dialog().props.description,/If the gift amount was corrected by mistake, correct the gift and do not record a refund\./);
+});
+
+test('an over-entered refund is warned against, and the excess it leaves does not ask for a refund as if one were owed',async()=>{
+  const {dialog}=confirmDialog(stubClient({}));
+  assert.match(dialog().props.description,/Check Payments first\. Enter only the amount refunded or lost there\. Too large an amount cannot be put back\./);
+  assert.match(dialog().props.description,/does not send money/);
+  for(const admin of [false,true]){
+    const words=textOf(lineOf((await payment('refund_due',{admin})).tree()));
+    assert.match(words,/^Payments holds more than the gift amount/);assert.doesNotMatch(words,/^Refund due|Record the refund/);
+  }
+});
+
+test('the status line stays through a changed gift or a reload, never showing the older answer',async()=>{
+  const {client,h,props,tree}=await payment('review',{admin:true,onConfirm(){},checked:0});
+  for(const change of [{gift:{...gift,version:4}},{checked:1}]){
+    Object.assign(props,change);
+    const before=tree();
+    assert.equal(textOf(lineOf(before)),'Checking payment status…');
+    assert.equal(buttonLabelled(before,'Confirm gift refund'),null);
+    await h.effects()[0].fn();await flush();
+    assert.equal(textOf(lineOf(tree())),'Payments holds less than the gift amount: needs review');
+  }
+  assert.equal(client.calls.length,3);
+});
+
+test('focus waits for the status read after a reload, then moves to the line',async()=>{
+  const {h,props,tree}=await payment('paid',{checked:0});
+  let focused=0;lineOf(tree()).props.ref.current={focus:()=>focused++};
+  props.arrive.current=true;props.checked=1;tree();
+  await runEffects({effects:()=>h.effects().slice(-1)});
+  assert.equal(focused,0,'not on the older answer');
+  await h.effects()[0].fn();await flush();tree();
+  await runEffects({effects:()=>h.effects().slice(-1)});
+  assert.equal(focused,1);assert.equal(props.arrive.current,false);
+});
+
+test('a retry while Payments is paused says the status is being read',async()=>{
+  const {tree}=await payment('unavailable');
+  lineOf(tree()).props.ref.current={focus(){}};
+  const pending=buttonLabelled(tree(),'Retry payment status').props.onClick();
+  assert.equal(textOf(lineOf(tree())),'Checking payment status…');
+  await pending;await flush();
+  assert.equal(textOf(lineOf(tree())),'Payment status unavailable');
+});
+
+test('a gift that cannot be read again after a refund says so, retries and offers no refund on old data',async()=>{
+  let down=true;
+  const client=stubClient({[`POST /fundraising/gifts/${gift.giftId}/refund`]:{gift},[`GET /fundraising/gifts/${gift.giftId}`]:()=>{if(down)throw refusal(503,'down');return {gift:{...gift,version:4},events:[],receipts:[]};}});
+  const {h,props,payment:first,dialog}=confirmDialog(client),open=dialog().props;
+  await open.onSubmit(validateFields(open.fields,fill(open,{amount:'25'})).values);await flush();
+  const stale=h.render(props),failure=find(stale,node=>node.props?.tabIndex===-1&&node.type==='div');
+  const markup=renderToStaticMarkup(failure);
+  assert.match(markup,/role="alert"/);assert.match(markup,/This gift could not be reloaded/);assert.match(markup,/may be out of date/);
+  assert.equal(paymentOf(stale).props.onConfirm,null);
+  for(const label of ['Refund gift','Correct gift','Void gift'])assert.equal(buttonLabelled(stale,label),null,label);
+  let focused=0;failure.props.ref.current={focus:()=>focused++};
+  await runEffects({effects:()=>h.effects().slice(-1)});
+  assert.equal(focused,1);assert.equal(first.props.arrive.current,false);
+  down=false;
+  find(failure,node=>node.type==='section').props.children.find(child=>child?.type==='button').props.onClick();
+  assert.equal(buttonLabelled(h.render(props),'Refund gift'),null,'still old while it is read again');
+  await flush();
+  const again=h.render(props);
+  assert.ok(paymentOf(again).props.onConfirm);assert.ok(buttonLabelled(again,'Refund gift'));
+  assert.equal(first.props.arrive.current,true);
+});
+
+test('an unconfirmed refund stays unconfirmed when the sign-in turns out to be old',async()=>{
+  let lost=true;
+  const {dialog}=refundDialog(gift,{[`POST /fundraising/gifts/${gift.giftId}/refund`]:()=>{if(lost){lost=false;throw refusal(0,'offline','NETWORK_ERROR');}throw refusal(403,'private','SIGN_IN_AGAIN');}});
+  const values=validateFields(dialog.fields,fill(dialog,{...part,amount:'25'})).values;
+  await assert.rejects(dialog.onSubmit(values),/not confirmed/);
+  await assert.rejects(dialog.onSubmit(values),error=>{
+    const described=describeFundraisingError(error);
+    assert.match(described.message,/^The refund is still unconfirmed\. Your sign-in is more than 15 minutes old\..*check whether it was recorded/);return true;
+  });
+  const fresh=refundDialog(gift,{[`POST /fundraising/gifts/${gift.giftId}/refund`]:refusal(403,'private','SIGN_IN_AGAIN')}).dialog;
+  await assert.rejects(fresh.onSubmit(values),error=>describeFundraisingError(error).kind==='reauth');
 });
