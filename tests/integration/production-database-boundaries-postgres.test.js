@@ -1207,7 +1207,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       await race(staff,()=>write(actor,async s=>{
        const settlementId=randomUUID();
        await recordSourcePosting(s,{tenantId:activeTenant,actor,partyId:person,settlementId,amount:1,currency:'JPY',scale:0});
-       await recordSourceComparison(s,{tenantId:activeTenant,actor,settlementId,enrollmentId,termVersion:1});
+       await recordSourceComparison(s,{tenantId:activeTenant,actor,settlementId,enrollmentId,termVersion:1,intentVersion:2,heldMinor:1});
       }),cancel,/Membership changed during comparison/);
       await write(staff,cancel);
     });
@@ -1447,12 +1447,12 @@ async function recordSourcePosting(s,{tenantId,actor,partyId,settlementId,amount
 }
 
 async function recordSourceComparison(s,{tenantId,actor,settlementId,giftId=null,enrollmentId=null,
- termVersion=null,sourceVersion=1,version=1,linked=true,at=null,wrongReceipt=false}){
+ termVersion=null,sourceVersion=1,version=1,linked=true,at=null,wrongReceipt=false,intentVersion=null,heldMinor=null}){
  const requestId=randomUUID(),result={requestId,settlementId,version,linked,replayed:false};
  await s.query(`INSERT INTO payment_source_events(tenant_id,settlement_id,version,kind,gift_id,enrollment_id,
-    term_version,source_version,linked,actor_identity_id,request_id,at)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::timestamptz,now()))`,
-   [tenantId,settlementId,version,giftId?'gift':'dues',giftId,enrollmentId,termVersion,sourceVersion,linked,actor,requestId,at]);
+    term_version,source_version,linked,actor_identity_id,request_id,at,intent_version,held_minor)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::timestamptz,now()),$13,$14)`,
+   [tenantId,settlementId,version,giftId?'gift':'dues',giftId,enrollmentId,termVersion,sourceVersion,linked,actor,requestId,at,intentVersion,heldMinor]);
  if(wrongReceipt)result.linked=!linked;
  await s.query(`INSERT INTO payment_requests(tenant_id,request_id,actor_identity_id,request_sha256,result,at)
    VALUES($1,$2,$3,repeat('e',64),$4,coalesce($5::timestamptz,now()))`,[tenantId,requestId,actor,JSON.stringify(result),at]);
@@ -2305,7 +2305,7 @@ test('tenant logical backup restores and verifies every production CRM and found
   const duesPosting=randomUUID(),giftPosting=randomUUID(),legacyPosting=randomUUID();
   const comparisonPostings=[
    {settlementId:duesPosting,partyId,amount:9007199254740991,currency:'KWD',scale:3,at:'2024-01-14T10:00:00Z'},
-   {settlementId:giftPosting,partyId,amount:501,currency:'CAD',scale:2,at:'2026-01-01T10:00:00Z'},
+   {settlementId:giftPosting,partyId,amount:501,currency:'CAD',scale:2,at:'2025-12-30T10:00:00Z'},
    {settlementId:legacyPosting,partyId:funderId,amount:2200,currency:'CAD',scale:2,at:'2026-02-03T10:00:00Z'}
   ];
   await source.owner.withTransaction(tenantId,async s=>{
@@ -2326,7 +2326,8 @@ test('tenant logical backup restores and verifies every production CRM and found
   const [duesLink,giftLink,giftUnlink,sponsorLink]=comparisonHistory;
   await assert.rejects(()=>restoreComparisons([{...duesLink,at:'2024-04-10T10:00:00Z'}]),/eligible matching assessment/);
   await assert.rejects(()=>restoreComparisons([{...duesLink,sourceVersion:2,at:'2024-06-10T10:00:00Z'}]),/eligible matching assessment/);
-  await assert.rejects(()=>restoreComparisons([{...giftLink,at:'2026-01-01T11:00:00Z'}]),/eligible matching gift/);
+  // Dated 2 January: a workspace ahead of UTC may be one day on, never two.
+  await assert.rejects(()=>restoreComparisons([{...giftLink,at:'2025-12-31T11:00:00Z'}]),/eligible matching gift/);
   await assert.rejects(()=>restoreComparisons([{...giftLink,settlementId:finalSettlement}]),/eligible posting and payer/);
   await assert.rejects(()=>restoreComparisons([{...giftLink,wrongReceipt:true}]),/matching receipt/);
   await assert.rejects(()=>restoreComparisons([giftLink,{...giftUnlink,sourceVersion:2}]),/Invalid payment source revision/);
