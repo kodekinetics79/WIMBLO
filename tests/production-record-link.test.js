@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -24,7 +25,7 @@ function workspace(dependencies){
   useEffect(fn,deps){const i=index++;if(changed(state[i],deps)){const old=state[i];state[i]={deps:deps||[],cleanup:null};queued.push(()=>{old?.cleanup?.();state[i].cleanup=fn()||null;});}},
   lazy(){return()=>null;}};
  const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/CrmWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='react'?mock:id==='./recordLink.js'?recordLink:dependencies[id]||{__esModule:true,default:()=>null};
+ const require=id=>id==='react'?mock:id==='./recordLink.js'?recordLink:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  return props=>{index=0;queued=[];const tree=module.exports.default(props);for(const run of queued)run();return tree;};
 }

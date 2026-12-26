@@ -1,3 +1,4 @@
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 const planBase='/membership/plans',base='/membership/enrollments';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const version=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647;
@@ -7,8 +8,9 @@ const line=(v,min,max)=>typeof v==='string'&&v.isWellFormed()&&!/[\x00-\x1f\x7f-
  [...v.trim()].length>=min&&v.trim().length<=max;
 const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&!s.startsWith('0000')&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 const actions=['enroll','renew','cancel'];
-export const titles={create:'New plan',edit:'Edit plan',retire:'Retire plan',reopen:'Reopen plan',
- enroll:'Enroll member',renew:'Renew membership',cancel:'Cancel membership'};
+export const actionTitles=(terms=resolveTerms())=>({create:'New plan',edit:'Edit plan',retire:'Retire plan',reopen:'Reopen plan',
+ enroll:`Enroll ${lower(terms.member.singular)}`,renew:'Renew membership',cancel:'Cancel membership'});
+export const titles=actionTitles();
 function check(ok,message='Could not verify membership data.'){if(!ok)throw new Error(message);}
 export function nextDay(s){
  if(!date(s)||s==='9999-12-31')return null;
@@ -56,7 +58,7 @@ export function renewable(row,asOf,plan){
  const start=nextDay(row.endsOn);
  return Boolean(row.partyActive&&row.status!=='cancelled'&&start&&asOf<=start&&plan?.planId===row.planId&&plan.active&&plan.version>=row.planVersion);
 }
-export function memberCommand(access,action,row,fields){
+export function memberCommand(access,action,row,fields,terms=resolveTerms()){
  const rights=accessFor(access);
  check(rights.write&&Object.hasOwn(titles,action),'This action is unavailable.');
  const requestId=crypto.randomUUID(),isPlan=!actions.includes(action);
@@ -73,7 +75,7 @@ export function memberCommand(access,action,row,fields){
  check(line(fields.reason,3,500),'Enter a reason of 3 to 500 characters on one line.');
  const {party,plan,startsOn,endsOn}=fields,reason=fields.reason.trim();
  if(action==='enroll'){
-  check(activeParty(party),'Choose an active CRM person or organization.');
+  check(activeParty(party),`Choose an active CRM ${lower(terms.person.singular)} or ${lower(terms.organization.singular)}.`);
   check(plan?.active,'Choose an active plan.');planValid(plan);
   check(date(startsOn)&&date(endsOn)&&startsOn<=endsOn,'Choose real dates. The end date must be on or after the start date.');
   return {isPlan,action,path:base,party,plan,body:{requestId,planId:plan.planId,planVersion:plan.version,

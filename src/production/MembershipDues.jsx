@@ -5,6 +5,8 @@ import {accessFor} from './MembershipApi.js';
 import {currencies,formatDues,duesCommand,createDuesApi,verifyDuesSaved} from './MembershipDuesApi.js';
 import {salesScale} from '../../shared/salesMoney.js';
 import './MembershipDues.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const amount=row=>row.currency+' '+formatDues(row.amountMinor,row.currency);
 const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
@@ -26,6 +28,7 @@ function Term({term}){
  </div>;
 }
 export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
+ const {terms}=useWording(),gift=lower(terms.gift.singular);
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [fields,setFields]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
@@ -109,7 +112,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    <h3 ref={view.notice||view.error||pending||trail?null:focus} tabIndex={-1}>Membership dues</h3>
    {!pending&&!view.loading&&!trail?<button type="button" className="prod-secondary" onClick={()=>load(page,view.saved)}>Refresh dues</button>:null}
   </div>
-  <p>Internal assessments only. No payment is collected, no gift or receipt is created, and program access stays unchanged.</p>
+  <p>Internal assessments only. No payment is collected, {gift==='payment'?'no receipt':`no ${gift} or receipt`} is created, and program access stays unchanged.</p>
   {view.loading?<p role="status">Checking dues…</p>:null}
   {view.error?<p role="alert" className="prod-inline-error" ref={focus} tabIndex={-1}>{view.error}</p>:null}
   {view.notice&&!pending?<p role="status" className="fr-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}

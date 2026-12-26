@@ -37,3 +37,5 @@ export const sameWording=(a,b)=>canonical(a)===canonical(b);
 // Mid-sentence form. Only the built-in words are lower-cased; a word the workspace typed keeps its case.
 const BUILT_IN=new Set(Object.values(PRESETS).flatMap(preset=>Object.values(preset).flatMap(({singular,plural})=>[singular,plural])));
 export const lower=value=>BUILT_IN.has(value)?value[0].toLowerCase()+value.slice(1):value;
+// English article for a workspace word.
+export const withArticle=word=>(/^[aeiou]/i.test(word)?'an ':'a ')+word;

@@ -6,6 +6,8 @@ import PaymentsSettlements from './PaymentsSettlements.jsx';
 import {createSettlementsApi} from './PaymentsSettlementApi.js';
 import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 import './Payments.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
 function Summary({row,children,showPrepared=false}){
@@ -31,12 +33,13 @@ function Summary({row,children,showPrepared=false}){
 }
 const balanceLabels={availableMinor:'Available',capturedMinor:'Captured',refundedMinor:'Refunded',disputedMinor:'In dispute',lostMinor:'Lost'};
 function TestBalances({row,balances,provider}){
+ const {terms}=useWording();
  return <section className="pay-balances pay-stack" aria-label="Test balances">
   <h3>Test balances</h3>
   <dl className={formatMoney(row).length>12?'pay-totals pay-wide':'pay-totals'}>{Object.entries(balanceLabels).map(([key,label])=>
    <div key={key}><dt>{label}</dt><dd>{formatMoney({...row,amountMinor:balances[key]})}</dd></div>)}
   </dl>
-  <p>Simulations leave gifts and receipts unchanged.</p>
+  <p>Simulations leave {lower(terms.gift.plural)} and receipts unchanged.</p>
   {provider==='disabled'?null:
    balances.disputedMinor?<p>One dispute is open. Release the full amount or record it as lost.{balances.availableMinor?' Refunds can use the available balance.':''}</p>:
    !balances.availableMinor?<p>No test balance remains available.</p>:null}

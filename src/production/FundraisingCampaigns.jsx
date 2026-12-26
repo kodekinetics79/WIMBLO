@@ -5,6 +5,8 @@ import {createFundraisingApi} from './fundraisingApi.js';
 import {changedOnly} from './fundraisingForms.js';
 import {CAMPAIGN_STATUSES,CAMPAIGN_TYPES,labelOf} from './fundraisingLabels.js';
 import {centsToDecimal,formatMoney} from './fundraisingMoney.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 export const campaignFields=(campaign=null)=>[
   {name:'name',label:'Campaign name',type:'text',required:true,maxLength:250,value:campaign?.name},
@@ -19,11 +21,12 @@ export const campaignFields=(campaign=null)=>[
 // Campaign list and editor. The list comes from the workspace's shared reference data; `onChanged` reloads it.
 export default function FundraisingCampaigns({client,access,currency,reference,locale,onChanged}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),[dialog,setDialog]=useState(null),campaigns=reference?.campaigns||[];
+  const {terms}=useWording();
   const close=()=>setDialog(null),saved=()=>{setDialog(null);onChanged?.();};
   const editing=dialog?.campaign;
   return <section className="fr-campaigns" aria-labelledby="fr-campaigns-title">
     <header className="fr-panel-head"><h2 id="fr-campaigns-title">Campaigns</h2>{access.canWrite?<button type="button" onClick={()=>setDialog({name:'create'})}>Add campaign</button>:null}</header>
-    {!campaigns.length?emptyState('No campaigns yet','Campaigns group gifts for reporting. Gifts can also be recorded without one.')
+    {!campaigns.length?emptyState('No campaigns yet',`Campaigns group ${lower(terms.gift.plural)} for reporting. ${terms.gift.plural} can also be recorded without one.`)
       :<div className="fr-table-wrap"><table className="fr-table"><caption>Campaigns</caption>
         <thead><tr>
         <th scope="col">Campaign</th>

@@ -1,5 +1,6 @@
 import {salesScale,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 const base='/payments/intents';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -93,13 +94,13 @@ function positiveAmount(amount,currency){
  check(amountMinor&&amountMinor>0,'Enter a positive '+currency+' amount '+(scale?'with up to '+scale+' decimal places.':'in whole units.'));
  return amountMinor;
 }
-export function paymentCommand(access,provider,action,row,fields={},balances){
+export function paymentCommand(access,provider,action,row,fields={},balances,terms=resolveTerms()){
  check(accessFor(access).write&&known(provider)&&Object.hasOwn(titles,action),'Check your access to Payments.');
  const requestId=crypto.randomUUID();
  if(action==='prepare'){
   const {party,currency,amount}=fields;
   check(provider==='test',NO_PAYMENT_PROVIDER);
-  check(!row&&activeParty(party),'Choose an active CRM person or organization.');
+  check(!row&&activeParty(party),`Choose an active CRM ${lower(terms.person.singular)} or ${lower(terms.organization.singular)}.`);
   const currencyScale=salesScale(currency);
   check(currencyScale!==null,'Choose a supported currency.');
   const amountMinor=positiveAmount(amount,currency);

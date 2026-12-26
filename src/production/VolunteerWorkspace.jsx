@@ -9,8 +9,11 @@ import {HistoryList,ShiftList,Status} from './VolunteerSchedule.jsx';
 import {createVolunteerApi,verifyVolunteerSave,volunteerAccess} from './VolunteerApi.js';
 import './Events.css';
 import './Volunteer.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 export function OpportunityDetail({client,identityId,detail,pinned,access,act,refresh,back,heading,locale,timeZone}){
+ const {terms}=useWording();
  const {opportunity}=detail,{opportunityId}=opportunity;
  const [hoursRecovery,setHoursRecovery]=useState(false),[accessRecovery,setAccessRecovery]=useState(false);
  const [reminderRecovery,setReminderRecovery]=useState(false),[revision,setRevision]=useState(0);
@@ -22,13 +25,13 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
    <button type="button" className="prod-secondary" disabled={recovering} onClick={back}>Back to opportunities</button>
    <button type="button" className="prod-secondary" disabled={recovering} onClick={refresh}>Refresh opportunity</button>
   </div>
-  {recovering?<p className="fr-note">Resume the unconfirmed save in {hoursRecovery?'Service hours':accessRecovery?'Volunteer access':'Shift reminders'} to unlock the schedule.</p>:null}
+  {recovering?<p className="fr-note">Resume the unconfirmed save in {hoursRecovery?'Service hours':accessRecovery?`${terms.volunteer.singular} access`:'Shift reminders'} to unlock the schedule.</p>:null}
   <div className="ev-panel">
    <div className="ev-title"><h2 ref={heading} tabIndex={-1}>{opportunity.name}</h2><Status status={opportunity.status}/></div>
    <p>{opportunity.location}</p><p className="vol-description">{opportunity.description}</p>
    <span>{opportunity.shiftCount} {opportunity.shiftCount===1?'shift':'shifts'} · {opportunity.confirmedCount} confirmed · {opportunity.waitlistedCount} waitlisted</span>
    <small>Opportunity ID <code>{opportunityId}</code></small>
-   {!open?<p className="fr-note">This opportunity is closed. Existing assignments remain on the schedule. Cancellations do not promote waitlisted volunteers.</p>:null}
+   {!open?<p className="fr-note">This opportunity is closed. Existing assignments remain on the schedule. Cancellations do not promote waitlisted {lower(terms.volunteer.plural)}.</p>:null}
   </div>
   <div className="ev-line">
    <h3>Shifts</h3>
@@ -49,6 +52,7 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
 }
 
 export function VolunteerSession({client,locale,timeZone,access,identityId}){
+ const {terms}=useWording(),volunteer=terms.volunteer.singular;
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),title=useRef(null),heading=useRef(null),feedback=useRef(null);
  const hold=useLoadFocus();
@@ -70,7 +74,7 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
    let notice='',pinned=null;
    if(saved){
     const proof=await api.evidence(opportunity,saved.result,signal);
-    notice=verifyVolunteerSave(proof,saved.command,saved.result);
+    notice=verifyVolunteerSave(proof,saved.command,saved.result,terms);
     pinned=proof.shifts[0]??null;
    }
    // A verified save is reported once: only an error view keeps it, to check again.
@@ -79,8 +83,8 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
   }catch(err){
    if(signal.aborted)return;
    hold.settle();
-   const reason=[401,403].includes(err?.status)?'Sign out and sign in again, then check your access to Volunteer.':
-    err?.status===404?'This opportunity is unavailable.':'Could not verify the volunteer schedule. Reload to try again.';
+   const reason=[401,403].includes(err?.status)?'Sign out and sign in again, then check your access to '+volunteer+'.':
+    err?.status===404?'This opportunity is unavailable.':`Could not verify the ${lower(volunteer)} schedule. Reload to try again.`;
    setView({key,saved,error:(saved?'Change accepted. Reload to verify the latest schedule. ':'')+reason});
   }finally{if(flight.current===controller)flight.current=null;}
  }
@@ -94,17 +98,17 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
  function close(request){setPending(request?{...dialog,recovery:request}:null);setDialog(null);}
  const reload=()=>load(view.key,view.saved);
  const listed=Boolean(view.list&&pages.loaded);
- return <section className="fr-workspace ev-workspace vol-workspace" aria-label="Volunteer">
+ return <section className="fr-workspace ev-workspace vol-workspace" aria-label={volunteer}>
   <header className="ev-line">
-   <div><span className="prod-eyebrow">Opportunities & shifts</span><h1 ref={title} tabIndex={-1}>Volunteer</h1></div>
+   <div><span className="prod-eyebrow">Opportunities & shifts</span><h1 ref={title} tabIndex={-1}>{volunteer}</h1></div>
    {!access.write?<span className="prod-readonly">Read-only</span>:listed&&!pending?
     <button type="button" onClick={()=>setDialog({action:'create'})}>New opportunity</button>:null}
   </header>
   {pending?<div className="ev-info fr-note" role="alert" ref={feedback} tabIndex={-1}>
-   Save unconfirmed. Resume this request before leaving Volunteer.
+   Save unconfirmed. Resume this request before leaving {volunteer}.
    <button type="button" onClick={()=>setDialog(pending)}>Resume save</button>
   </div>:null}
-  {view.loading?<p role="status">Loading volunteer schedule…</p>:null}
+  {view.loading?<p role="status">Loading {lower(volunteer)} schedule…</p>:null}
   {view.error?<div className="prod-inline-error fr-inline-error" role="alert" ref={feedback} tabIndex={-1}>{view.error}
    <button type="button" onClick={reload}>Reload</button>
    {view.key?<button type="button" className="prod-secondary" onClick={()=>load()}>Back to opportunities</button>:null}
@@ -117,8 +121,8 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
    </div>
    {!listed?null:!pages.items.length?<div className="ev-empty">
     <h3>No opportunities yet</h3>
-    {access.write?<p>Create an opportunity, then add shifts and sign up volunteers.</p>:null}
-   </div>:<ul className="ev-panel ev-list" aria-label="Volunteer opportunities">{pages.items.map(item=>
+    {access.write?<p>Create an opportunity, then add shifts and sign up {lower(terms.volunteer.plural)}.</p>:null}
+   </div>:<ul className="ev-panel ev-list" aria-label={`${volunteer} opportunities`}>{pages.items.map(item=>
     <li key={item.opportunityId} className="ev-line">
      <div className="ev-info">
       <div className="ev-title"><h3>{item.name}</h3><Status status={item.status}/></div>
@@ -138,7 +142,8 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
 }
 
 export default function VolunteerWorkspace({client,session,readOnly,locale,timeZone}){
+ const {terms}=useWording(),volunteer=terms.volunteer.singular;
  const access=volunteerAccess(session,readOnly);
- if(!access.read||client.synthetic)return <section aria-label="Volunteer"><h1>Volunteer</h1><p role="alert">Volunteer scheduling is unavailable in this workspace.</p></section>;
+ if(!access.read||client.synthetic)return <section aria-label={volunteer}><h1>{volunteer}</h1><p role="alert">{volunteer} scheduling is unavailable in this workspace.</p></section>;
  return <VolunteerSession key={session.membership.membershipId+':'+session.membership.role+':'+access.write} {...{access,client,locale,timeZone}} identityId={session.identity?.identityId}/>;
 }

@@ -39,17 +39,17 @@ test('report names are unchanged for a charity and follow saved words otherwise'
 test('the reports screen shows the saved words',()=>{
  const out=html(app.Reports,{client,modules,role:'owner'},words);
  assert.match(out,/>Orders<\/option>/);assert.match(out,/>Payments<\/option>/);assert.match(out,/People and companies/);
- assert.doesNotMatch(out,/orders/);// Only the menu name, which the menu does not yet reword, keeps the old word.
- assert.doesNotMatch(out.replaceAll('People &amp; organizations',''),/organizations|Gifts|Opportunities/);
+ assert.doesNotMatch(out,/orders/);
+ assert.doesNotMatch(out,/organizations|Gifts|Opportunities/);
  assert.match(html(app.Reports,{client,modules,role:'owner'},null),/>Opportunities<\/option>/);
 });
 test('the reports screen counts rows with the workspace word and keeps a saved word\'s capitals',()=>{
  const deals={organizationType:'small_business',wording:{},version:4};
  const count=(settings)=>html(app.Reports,{client,modules:[core,{...core,code:'fundraising'}],role:'owner',initialDashboard:{total:0}},settings);
  const out=html(app.Reports,{client,modules,role:'owner',initialDashboard:{total:0}},words);
- assert.match(out,/open People &amp; organizations and select Import CSV/);
+ assert.match(out,/open People &amp; companies and select Import CSV/);
  assert.match(out,/To import companies, contact details or links/);
- assert.match(count(deals),/open People &amp; organizations/);
+ assert.match(count(deals),/open People &amp; companies/);
  const ngos=html(app.Reports,{client,modules,role:'owner'},{organizationType:'charity',wording:{organization:{singular:'NGO',plural:'NGOs'},person:{singular:'Patron',plural:'Patrons'}},version:4});
  assert.match(ngos,/Patrons and NGOs/);assert.match(ngos,/Preview Patrons import/);
 });
@@ -60,7 +60,7 @@ test('the lead screen and funder search use the saved words and keep charity tex
  assert.match(lead(null),/Person or organization/);assert.match(lead(null),/find an active constituent/);
  const funder=settings=>html(app.FunderPicker,{client,onChange(){}},settings);
  assert.match(funder(words),/Search companies by name/);assert.match(funder(words),/Funders come from existing company records/);
- assert.match(funder(words),/People &amp; organizations<\/a>/);
+ assert.match(funder(words),/People &amp; companies<\/a>/);
  assert.match(funder(null),/Funders come from existing organization records\. Find or add one in <a href="\?view=people">People &amp; organizations<\/a>/);
 });
 

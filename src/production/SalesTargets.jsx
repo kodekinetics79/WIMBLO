@@ -4,6 +4,7 @@ import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
 import './SalesTargets.css';
+import {lower} from '../../shared/organizationWording.js';
 
 const path='/crm/sales-targets';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,7 +45,7 @@ function Quota({target,currency,active}){
 
 export default function SalesTargets({client,readOnly=false}){
  const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7)),[chosen,setCurrency]=useState(null);
- const {defaultCurrency,settingsFailed,reloadSettings}=useWording(),currency=chosen??defaultCurrency??'';
+ const {terms,defaultCurrency,settingsFailed,reloadSettings}=useWording(),currency=chosen??defaultCurrency??'';
  const awaiting=chosen===null&&defaultCurrency===undefined;
  const [data,setData]=useState(null),[teamId,setTeamId]=useState(''),[value,setValue]=useState('');
  const [busy,setBusy]=useState(''),[retry,setRetry]=useState(null),[stale,setStale]=useState(false);
@@ -154,7 +155,7 @@ export default function SalesTargets({client,readOnly=false}){
     </form>:null}
     {!readOnly&&!report.teams.some(t=>t.memberCount)?<p>To set a new target, add active staff or administrators to a team in workspace settings.</p>:null}
     {team?<p>{prior?'This revision keeps the original roster of '+prior.memberCount+'.':'Saving fixes the roster at '+team.memberCount+' eligible members for this month and currency.'}</p>:null}
-    <p>Snapshot of all sales pipelines. Select Load targets after moving or assigning opportunities to refresh the figures.</p>
+    <p>Snapshot of all sales pipelines. Select Load targets after moving or assigning {lower(terms.opportunity.plural)} to refresh the figures.</p>
     <p>Deals count toward their current owner’s teams using the roster saved with each target. Teams can overlap. Do not add their totals.</p>
     <p>Won deals use the latest move to won in UTC. Open deals use the expected close month. The forecast weights each open deal by its probability. These figures do not show payments.</p>
     {!report.targets.length?<p role="status">No targets for {month} in {currency}.</p>:null}

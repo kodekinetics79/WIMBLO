@@ -1,10 +1,13 @@
 import React,{useRef,useState} from 'react';
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const newStage=(name,probability,kind='open')=>({stageId:crypto.randomUUID(),name,kind,probability:String(probability)});
 const initialStages=()=>[newStage('Discovery',20),newStage('Proposal',60),newStage('Won',100,'won'),newStage('Lost',0,'lost')];
 
 export default function PipelineSetup({client,pipeline=null,additional=false,onReady,onCancel,onReload,onVerify}){
+ const {terms}=useWording();
  const editing=Boolean(pipeline),title=editing?'Edit sales pipeline':additional?'Add sales pipeline':'Set up sales pipeline';
  const [name,setName]=useState(pipeline?.name??(additional?'':'Sales pipeline'));
  const [stages,setStages]=useState(()=>editing?pipeline.stages.map(s=>({...s,probability:String(s.probability)})):initialStages());
@@ -93,7 +96,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
  }
  return <section className="pipeline-workspace pipeline-setup">
   {editing||additional?<h2>{title}</h2>:<h1>{title}</h1>}
-  <p>{editing?'Stages with history keep their names. Changing a default probability leaves current opportunity values unchanged.':'Choose how leads move through your sales process.'}</p>
+  <p>{editing?`Stages with history keep their names. Changing a default probability leaves current ${lower(terms.opportunity.singular)} values unchanged.`:'Choose how leads move through your sales process.'}</p>
   <form aria-label={title} onSubmit={submit}>
    <label>Pipeline name<input aria-label="Pipeline name" autoFocus={editing||additional} maxLength={200} value={name} onChange={e=>setName(e.target.value)} required disabled={locked}/></label>
    {editing||additional?<h3>Stages</h3>:<h2>Stages</h2>}

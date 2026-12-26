@@ -10,22 +10,28 @@ import {todayIso} from './fundraisingForms.js';
 import {useDonorNames} from './fundraisingDonors.js';
 import {ACK_CHANNELS,GIFT_KINDS,GIFT_STATUSES,GIFT_TYPES,PAYMENT_METHODS,designationPath,labelOf,RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
+import {useWording} from './wording.jsx';
+import {lower,withArticle as an} from '../../shared/organizationWording.js';
 
-const EVENT_LABELS={'gift.imported':'Historical gift imported','gift.created':'Gift recorded','gift.corrected':'Gift corrected','gift.voided':'Gift voided','gift.refunded':'Gift refunded','gift.acknowledged':'Gift acknowledged',
-  'gift.fiscal_year_reassigned':'Fiscal year reassigned','receipt.prepared':'Receipt prepared','receipt.issued':'Receipt issued','receipt.voided':'Receipt voided','receipt.reissue_prepared':'Replacement receipt prepared'};
-const REASON={name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Recorded in the gift history.'};
+
+const eventLabels=gift=>({'gift.imported':`Historical ${lower(gift)} imported`,'gift.created':`${gift} recorded`,'gift.corrected':`${gift} corrected`,'gift.voided':`${gift} voided`,
+  'gift.refunded':`${gift} refunded`,'gift.acknowledged':`${gift} acknowledged`,
+  'gift.fiscal_year_reassigned':'Fiscal year reassigned','receipt.prepared':'Receipt prepared','receipt.issued':'Receipt issued','receipt.voided':'Receipt voided','receipt.reissue_prepared':'Replacement receipt prepared'});
+const reasonField=gift=>({name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:`Recorded in the ${gift} history.`});
 function fiscalStartYear(gift){const label=gift.fiscalAssignment?.fiscalYearLabel,start=label?.split('–')[0]??gift.giftDate.slice(0,4);return String(Number(start));}
 
 // One gift: facts, allocations, history and the actions the signed-in role may take. Every change carries the saved version;
 // a 409 from the server becomes a Reload prompt rather than a silent overwrite.
 export default function GiftDetail({client,access,giftId,reference,donors,locale,seed=null,today=todayIso(),onClose,onChanged,fromRecognition=false}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
+  const {terms}=useWording(),giftTerm=terms.gift.singular,giftWord=lower(giftTerm),donorWord=lower(terms.donor.singular);
+  const REASON=reasonField(giftWord),EVENT_LABELS=eventLabels(giftTerm),aGift=an(giftWord);
   const resource=useResource(signal=>api.getGift(giftId,{signal}),[client,giftId],seed?.detail);
   const [dialog,setDialog]=useState(null);
-  const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.partyId]:[]);
-  const gate=resourceGate(resource,{loading:'Opening the gift…'});
-  const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':'Back to gifts'}</button>:null;
-  if(gate)return <section aria-label="Gift">{back}{gate}</section>;
+  const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.partyId]:[],terms);
+  const gate=resourceGate(resource,{loading:`Opening the ${giftWord}…`});
+  const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':`Back to ${lower(terms.gift.plural)}`}</button>:null;
+  if(gate)return <section aria-label={giftTerm}>{back}{gate}</section>;
   const {events,receipts,adjustments}=resource.data,money=cents=>formatMoney(cents,gift.currency,locale),campaigns=reference?.campaigns||[],designations=reference?.designations||[];
   const posted=gift.status==='posted',hasReceipt=Boolean(gift.activeReceipt),isFee=gift.giftType==='fee_payment';
   // Receipted gifts keep these buttons focusable (aria-disabled), so keyboard and screen-reader users meet the reason.
@@ -35,16 +41,19 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const donorName=names(gift.partyId);
   const pathOf=id=>{const found=designations.find(item=>item.designationId===id);return found?designationPath(found,designations):'Unknown designation';};
   const dialogs={
-    void:<FundraisingActionDialog title="Void gift" idPrefix="fr-void" description="Voiding takes this gift out of every total. It cannot be undone." fields={[REASON]} submitLabel="Void gift" onClose={close} onReload={reload}
+    void:<FundraisingActionDialog title={`Void ${giftWord}`} idPrefix="fr-void" description={`Voiding takes this ${giftWord} out of every total. It cannot be undone.`}
+       fields={[REASON]} submitLabel={`Void ${giftWord}`} onClose={close} onReload={reload}
       onSubmit={async values=>done(await api.voidGift(gift.giftId,{expectedVersion:gift.version,reason:values.reason}))}/>,
-    refund:<FundraisingActionDialog title="Refund gift" idPrefix="fr-refund" description="A refund takes this gift out of every total. It cannot be undone." submitLabel="Refund gift" onClose={close} onReload={reload}
-      fields={[REASON,{name:'refundDate',label:'Refund date',type:'date',required:true,min:gift.giftDate,max:today,help:'On or after the gift date and not in the future.'}]}
+    refund:<FundraisingActionDialog title={`Refund ${giftWord}`} idPrefix="fr-refund" description={`A refund takes this ${giftWord} out of every total. It cannot be undone.`}
+       submitLabel={`Refund ${giftWord}`} onClose={close} onReload={reload}
+      fields={[REASON,{name:'refundDate',label:'Refund date',type:'date',required:true,min:gift.giftDate,max:today,help:`On or after the ${giftWord} date and not in the future.`}]}
       onSubmit={async values=>done(await api.refundGift(gift.giftId,{expectedVersion:gift.version,reason:values.reason,refundDate:values.refundDate}))}/>,
-    ack:<FundraisingActionDialog title="Acknowledge gift" idPrefix="fr-ack" description="Record that the donor was thanked. A gift is acknowledged once." submitLabel="Record acknowledgement" onClose={close} onReload={reload}
+    ack:<FundraisingActionDialog title={`Acknowledge ${giftWord}`} idPrefix="fr-ack" description={`Record that the ${donorWord} was thanked. ${aGift[0].toUpperCase()+aGift.slice(1)} is acknowledged once.`}
+       submitLabel="Record acknowledgement" onClose={close} onReload={reload}
       fields={[{name:'acknowledgedOn',label:'Acknowledged on',type:'date',required:true,defaultToday:true,min:gift.giftDate,max:today},
         {name:'channel',label:'Channel',type:'select',required:true,options:ACK_CHANNELS,placeholder:'Choose a channel'},{name:'notes',label:'Notes',type:'textarea',maxLength:2000}]}
       onSubmit={async values=>done(await api.acknowledgeGift(gift.giftId,{expectedVersion:gift.version,acknowledgedOn:values.acknowledgedOn,channel:values.channel,...(values.notes?{notes:values.notes}:{})}))}/>,
-    correct:<FundraisingDialog title="Correct gift" onClose={close} idPrefix="fr-correct">
+    correct:<FundraisingDialog title={`Correct ${giftWord}`} onClose={close} idPrefix="fr-correct">
       <GiftEntryForm client={client} gift={gift} donor={{partyId:gift.partyId,displayName:donorName}} designations={designations} campaigns={campaigns} locale={locale} today={today} heading={false}
         onSaved={updated=>{resource.reload();onChanged?.(updated);}} onCancel={close} onReload={reload}/></FundraisingDialog>,
     fiscal:<FundraisingActionDialog title="Reassign reporting fiscal year" idPrefix="fr-fiscal"
@@ -52,32 +61,33 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       submitLabel="Reassign fiscal year" onClose={close} onReload={reload}
       fields={[
         {name:'fiscalStartYear',label:'Fiscal start year',type:'number',required:true,min:1900,max:9998,value:fiscalStartYear(gift),help:'The year in which the fiscal period starts. The server uses the saved start month.'},
-        {...REASON,help:'Recorded with the assignment and retained in gift history.'}
+        {...REASON,help:`Recorded with the assignment and retained in ${giftWord} history.`}
       ]}
       onSubmit={async values=>done((await api.assignGiftFiscalYear(gift.giftId,{expectedVersion:gift.version,fiscalStartYear:values.fiscalStartYear,reason:values.reason})).gift)}/>,
     receipt:<ReceiptPrepareDialog client={client} gift={gift} locale={locale} onClose={close} onReload={reload} onDone={done}/>
   };
   return <article className="fr-detail" aria-labelledby="fr-gift-title">
     <header className="fr-panel-head"><div>{back}
-      <h2 id="fr-gift-title">Gift of {money(gift.amountCents)}</h2></div>{statusBadge(gift.status,GIFT_STATUSES)}</header>
-    {gift.status!=='posted'?<p className="fr-note">This gift is {gift.status}{gift.statusReason?`: ${gift.statusReason}`:''}{gift.refundDate?` (refunded ${gift.refundDate})`:''}. It no longer counts toward totals.</p>:null}
+      <h2 id="fr-gift-title">{giftTerm} of {money(gift.amountCents)}</h2></div>{statusBadge(gift.status,GIFT_STATUSES)}</header>
+    {gift.status!=='posted'?<p className="fr-note">This {giftWord} is {gift.status}{gift.statusReason?`: ${gift.statusReason}`:''}{gift.refundDate?` (refunded ${gift.refundDate})`:''}. It no longer counts toward totals.</p>:null}
     <dl className="fr-facts">
-      <div><dt>Donor</dt><dd>{donorName}</dd></div><div><dt>Transaction date</dt><dd>{gift.giftDate}</dd></div><div><dt>Reporting fiscal year</dt><dd>{gift.fiscalAssignment?.fiscalYearLabel||'From transaction date'}</dd></div>
+      <div><dt>{terms.donor.singular}</dt><dd>{donorName}</dd></div>
+       <div><dt>Transaction date</dt><dd>{gift.giftDate}</dd></div><div><dt>Reporting fiscal year</dt><dd>{gift.fiscalAssignment?.fiscalYearLabel||'From transaction date'}</dd></div>
       <div><dt>Type</dt><dd>{labelOf(GIFT_TYPES,gift.giftType)}</dd></div><div><dt>Payment method</dt><dd>{labelOf(PAYMENT_METHODS,gift.paymentMethod)}</dd></div>
       <div><dt>Kind</dt><dd>{labelOf(GIFT_KINDS,gift.giftKind)}</dd></div><div><dt>Campaign</dt><dd>{campaigns.find(item=>item.campaignId===gift.campaignId)?.name||'No campaign'}</dd></div>
       <div><dt>External reference</dt><dd>{gift.externalRef||'None'}</dd></div><div><dt>Notes</dt><dd>{gift.notes||'None'}</dd></div>
       <div><dt>Acknowledgement</dt><dd>{gift.acknowledgement?`${gift.acknowledgement.acknowledgedOn} by ${labelOf(ACK_CHANNELS,gift.acknowledgement.channel)}`:'Not acknowledged'}</dd></div>
       <div><dt>Receipt</dt><dd>{gift.activeReceipt?.receiptNumber||(hasReceipt?'Issued':'None')}</dd></div>
     </dl>
-    {posted&&(access.canWrite||access.canAdmin)?<div className="fr-actions" role="group" aria-label="Gift actions">
-      {access.canWrite&&posted?<button type="button" {...blocked} onClick={()=>hasReceipt||setDialog('correct')}>Correct gift</button>:null}
-      {access.canWrite&&posted&&!gift.acknowledgement&&!isFee?<button type="button" onClick={()=>setDialog('ack')}>Acknowledge gift</button>:null}
+    {posted&&(access.canWrite||access.canAdmin)?<div className="fr-actions" role="group" aria-label={`${giftTerm} actions`}>
+      {access.canWrite&&posted?<button type="button" {...blocked} onClick={()=>hasReceipt||setDialog('correct')}>{`Correct ${giftWord}`}</button>:null}
+      {access.canWrite&&posted&&!gift.acknowledgement&&!isFee?<button type="button" onClick={()=>setDialog('ack')}>{`Acknowledge ${giftWord}`}</button>:null}
       {access.canWrite&&posted&&!hasReceipt&&!isFee?<button type="button" onClick={()=>setDialog('receipt')}>Prepare receipt</button>:null}
-      {access.canWrite&&posted?<button type="button" className="prod-danger" {...blocked} onClick={()=>hasReceipt||setDialog('void')}>Void gift</button>:null}
+      {access.canWrite&&posted?<button type="button" className="prod-danger" {...blocked} onClick={()=>hasReceipt||setDialog('void')}>{`Void ${giftWord}`}</button>:null}
       {access.canAdmin&&posted?<button type="button" onClick={()=>setDialog('fiscal')}>Reassign fiscal year</button>:null}
-      {access.canAdmin&&posted?<button type="button" className="prod-danger" {...blocked} onClick={()=>hasReceipt||setDialog('refund')}>Refund gift</button>:null}
+      {access.canAdmin&&posted?<button type="button" className="prod-danger" {...blocked} onClick={()=>hasReceipt||setDialog('refund')}>{`Refund ${giftWord}`}</button>:null}
     </div>:null}
-    {(access.canWrite||access.canAdmin)&&posted&&hasReceipt?<p id="fr-receipt-block" className="fr-note">A receipt has been issued for this gift. Void the receipt before correcting, voiding or refunding it.</p>:null}
+    {(access.canWrite||access.canAdmin)&&posted&&hasReceipt?<p id="fr-receipt-block" className="fr-note">A receipt has been issued for this {giftWord}. Void the receipt before correcting, voiding or refunding it.</p>:null}
     {access.canWrite&&access.canRecognize!==false&&!client.synthetic?<GiftRecognition key={gift.giftId+':'+gift.version} client={client} access={access} gift={gift} onReload={reload}/>:null}
     <h3>Allocations</h3>
     <div className="fr-table-wrap"><table className="fr-table"><thead><tr><th scope="col">Designation</th><th scope="col">Amount</th></tr></thead>
@@ -89,16 +99,16 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       <tbody>{adjustments.map(item=><tr key={item.adjustmentId}><th scope="row">{item.kind==='correction'?'Correction':item.kind==='void'?'Void':'Refund'}</th><td>{item.effectiveDate}</td>
         <td>{formatMoney(item.beforeFacts?.amountCents,gift.currency,locale)} on {item.beforeFacts?.giftDate||'unknown date'}</td>
         <td>{formatMoney(item.afterFacts?.amountCents,gift.currency,locale)} · {item.afterFacts?.status||'corrected'}</td><td>{item.reason}</td></tr>)}</tbody></table></div>
-      :<p>No financial adjustments. The posted gift remains the current effective fact.</p>}
+      :<p>No financial adjustments. The posted {giftWord} remains the current effective fact.</p>}
     <h3>History</h3>
     {events.length?<ol className="fr-history">{events.map(event=><li key={event.eventId}><strong>{EVENT_LABELS[event.action]||event.action}</strong> <time dateTime={event.at}>{String(event.at).slice(0,16).replace('T',' ')}</time>
       {event.action==='gift.imported'&&access.canAdmin&&event.details?.batchId?
-        <p>Find this batch under Import gifts → Review earlier batches. Batch ID <code style={{overflowWrap:'anywhere'}}>{event.details.batchId}</code></p>:null}
+        <p>Find this batch under Import {lower(terms.gift.plural)} → Review earlier batches. Batch ID <code style={{overflowWrap:'anywhere'}}>{event.details.batchId}</code></p>:null}
       {event.details?.reason?<p>Reason: {event.details.reason}</p>:null}{event.details?.changedFields?.length?<p>Changed: {event.details.changedFields.join(', ')}</p>:null}</li>)}</ol>:<p>No history recorded.</p>}
     <h3>Receipts</h3>
     {receipts.length?<ul className="fr-receipt-list">{receipts.map(item=>
       <li key={item.receiptId}>{item.receiptNumber||'Not issued'} · {labelOf(RECEIPT_STATUSES,item.status)} · {formatMoney(item.monetaryCents,item.currency,locale)}</li>)}</ul>
-      :<p>No receipts for this gift.</p>}
+      :<p>No receipts for this {giftWord}.</p>}
     {dialog?dialogs[dialog]:null}
   </article>;
 }

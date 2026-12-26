@@ -5,6 +5,8 @@ import {accessFor} from './MembershipApi.js';
 import {accessCommand,createMemberSelfApi,requestCommand,sameGrant,verifyRequest} from './MemberSelfApi.js';
 import './Membership.css';
 import './MemberSelf.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 function failure(status){
  if(status===401||status===403)return 'Sign out and sign in again, then check your access to Membership.';
@@ -16,6 +18,8 @@ const uncertain='Save unconfirmed. Retry the original request to verify the resu
 const denied=status=>[401,403,404].includes(status);
 
 export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,onReset}){
+ const {terms}=useWording();
+ const member=lower(terms.member.singular);
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
@@ -33,14 +37,14 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
     const account=data.helpers.find(item=>item.identityId===saved.identityId);
     if(account&&account.version<saved.version)throw new Error('Unavailable revision');
     notice=!account||account.version!==saved.version||account.assigned!==saved.assigned?'The account has since changed. Check the current access list.':
-     account.assigned?'Member access granted.':'Member access revoked.';
+     account.assigned?`${terms.member.singular} access granted.`:`${terms.member.singular} access revoked.`;
     onReset();
    }
    setView({data,notice});
   }catch(err){
    if(signal.aborted)return;
    if(denied(err?.status)){onRefused(err.status);return;}
-   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+'Could not verify helper accounts. Refresh member access.'});
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+`Could not verify helper accounts. Refresh ${member} access.`});
   }
  }
  useEffect(()=>{
@@ -71,15 +75,15 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
    if(denied(err?.status)){onRecovery(false);onRefused(err.status);return;}
    if([400,409].includes(err?.status)){
     onRecovery(false);setPending(null);setChosen(null);
-    setView({error:'Access was not changed. Refresh the enrollment and verify the account. Revoke any existing access to another person before assigning this account.'});
+    setView({error:`Access was not changed. Refresh the enrollment and verify the account. Revoke any existing access to another ${lower(terms.person.singular)} before assigning this account.`});
    }else{setPending({command,helper:chosen});setError(uncertain);}
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;
   setChosen(null);setPending(null);onRecovery(false);setReason('');return load(result);
  }
  const data=view.data,occupied=data?.helpers.some(item=>item.assigned);
- return <section className="mb-panel mb-stack" aria-label="Member access">
-  <h3>Member access</h3>
+ return <section className="mb-panel mb-stack" aria-label={`${terms.member.singular} access`}>
+  <h3>{terms.member.singular} access</h3>
   <p>Link one existing helper account to this individual enrollment. Verify the account holder first. This grants no staff or CRM access.</p>
   {view.loading?<p role="status">Checking helper accounts…</p>:null}
   {view.error?<div role="alert" ref={focus} tabIndex={-1} className="prod-inline-error">{view.error}</div>:null}
@@ -100,14 +104,14 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
       aria-describedby={'mb-helper-'+helper.identityId} onClick={()=>open(helper)}>{helper.assigned?'Revoke access':'Grant access'}</button>:null}
     </li>)}</ul>:<p>No active helper accounts.</p>}
   </>:null}
-  {!pending&&!view.loading?<div><button type="button" className="prod-secondary" onClick={()=>load(view.saved)}>Refresh member access</button></div>:null}
+  {!pending&&!view.loading?<div><button type="button" className="prod-secondary" onClick={()=>load(view.saved)}>{`Refresh ${member} access`}</button></div>:null}
   {chosen?<FundraisingDialog title={chosen.assigned?'Revoke access':'Grant access'} idPrefix="mb-access" onClose={close}>
    <form className="mb-form" onSubmit={submit}>
     <strong>{chosen.displayName}</strong><small>Account ID <code>{chosen.identityId}</code></small>
     <strong>{enrollment.partyName} · {enrollment.planName}</strong><small>CRM record ID <code>{enrollment.partyId}</code></small>
     <small>Enrollment ID <code>{enrollment.enrollmentId}</code> · Version {enrollment.version}</small>
     <p>{chosen.assigned?'Remove private access to this enrollment. Membership dates stay unchanged.':
-     'Confirm this account belongs to the member. They can see their active term and ask staff for a renewal.'}</p>
+     `Confirm this account belongs to the ${member}. They can see their active term and ask staff for a renewal.`}</p>
     <label>Reason<input required name="reason" data-autofocus="" minLength={3} maxLength={500}
      disabled={Boolean(busy||pending)} value={reason} onChange={e=>{setReason(e.target.value);setError('');}}/></label>
     {error?<div role="alert" ref={alert} tabIndex={-1} className="prod-inline-error">{error}</div>:null}

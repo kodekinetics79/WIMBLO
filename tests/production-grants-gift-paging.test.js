@@ -24,6 +24,7 @@ function fixture(pages,{award=100000,grantVersion=6,conflict=false}={}){
  const calls=[],done=[],picker=[],form=[];
  let index,state,firstEffect;
  const react={...React,
+  useContext:context=>context._currentValue,
   useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;
    const owner=state;return [owner[i],next=>{owner[i]=typeof next==='function'?next(owner[i]):next;}];},
   useEffect(fn){if(state===picker)firstEffect??=fn;},
