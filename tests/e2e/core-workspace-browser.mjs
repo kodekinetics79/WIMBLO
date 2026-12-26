@@ -52,11 +52,11 @@ async function createParty(page, type, displayName) {
   await page.getByRole('heading', {name: party.displayName, exact: true}).waitFor();
   return party;
 }
-export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,configureDocuments=null,viewports=['desktop','mobile']}={}){
+export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,invitationDelivery=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,configureDocuments=null,viewports=['desktop','mobile']}={}){
  let browser,cleanup,schemaVersion;
  const journeys=[];
  try{
-  const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{deliverInvitation,includeStaff,localInbox,includeSales,includeFundraising,includeGrants,includeEvents,includePayments,paymentsTestOnly,includeIntelligence,includeMembership,includeService,includeMarketing,marketingTestOnly,includeVolunteer,includeHelper,configureDocuments});
+  const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{deliverInvitation,invitationDelivery,includeStaff,localInbox,includeSales,includeFundraising,includeGrants,includeEvents,includePayments,paymentsTestOnly,includeIntelligence,includeMembership,includeService,includeMarketing,marketingTestOnly,includeVolunteer,includeHelper,configureDocuments});
   schemaVersion=harness.schemaVersion;
   browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of viewports){

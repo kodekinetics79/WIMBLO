@@ -87,6 +87,9 @@ services:
       - fromGroup: wimblo-saas-production
       - key: PROCESS_ROLE
         value: web
+      # Owner invitation links. Unset keeps them off; set it to `link` to show each link once to the owner who creates it.
+      - key: INVITATION_DELIVERY
+        sync: false
       # The application validates Render's injected hostname before enabling its
       # provider-specific edge profile. No wildcard CIDR or guessed hop count.
 

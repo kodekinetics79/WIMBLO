@@ -4,13 +4,14 @@ const path = '/auth/invitations';
 const roles = {viewer: 'Viewer', staff: 'Staff', admin: 'Admin'};
 const statuses = {pending: 'Pending', expired: 'Expired', revoked: 'Revoked', consumed: 'Accepted'};
 const empty = {rows: [], cursor: null, available: false, loaded: false, email: '', role: 'viewer',
-  review: null, busy: '', error: '', notice: '', focus: ''};
+  review: null, link: null, linked: false, copy: '', busy: '', error: '', notice: '', focus: ''};
 const uuid = value => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 const address = value => typeof value === 'string' && value.length <= 320
   && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/u.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const instant = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const pending = row => row.status === 'pending' && Date.parse(row.expiresAt) > Date.now();
 const denied = 'Invitations require owner access and a recent sign-in. Check your access or sign in again.';
+const inviteLink = value => typeof value === 'string' && /^https:\/\/[^\s#?]+\/#invitation=[\w.~-]+$/.test(value);
 const refused = error => [401, 403, 428].includes(error?.status);
 
 function invitation(row) {
@@ -32,18 +33,19 @@ export default function WorkspaceInvitations({client, role}) {
   }
 
   async function load(token, cursor = null, warning = '', focus = true) {
-    if (!current(token) || token.state.busy || token.state.review || (cursor && token.state.cursor !== cursor)) return;
+    if (!current(token) || token.state.busy || token.state.review || token.state.link || (cursor && token.state.cursor !== cursor)) return;
     const previous = cursor ? token.state.rows : [];
     update(token, {...empty, rows: previous, busy: 'Loading invitations…'});
     try {
       const result = await client.request(path + '?limit=25' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), {signal: token.signal});
       if (!current(token)) return;
-      const {invitations, nextCursor, deliveryAvailable} = result;
+      const {invitations, nextCursor, deliveryAvailable, linkDelivery = false} = result;
       if (!Array.isArray(invitations) || invitations.length > 25 || typeof deliveryAvailable !== 'boolean'
+        || typeof linkDelivery !== 'boolean'
         || !(nextCursor === null || (uuid(nextCursor) && nextCursor !== cursor && invitations.length))) throw new Error();
       const rows = previous.concat(invitations.map(invitation));
       if (new Set(rows.map(row => row.invitationId)).size !== rows.length) throw new Error();
-      update(token, {rows, cursor: nextCursor, available: deliveryAvailable, loaded: true, busy: '',
+      update(token, {rows, cursor: nextCursor, available: deliveryAvailable, linked: linkDelivery, loaded: true, busy: '',
         error: warning, focus: warning ? 'message' : !focus ? '' : cursor ? 'row-' + previous.length : 'history'});
     } catch (cause) {
       const error = refused(cause) ? denied : 'Invitation history is unavailable. Refresh invitations to try again.';
@@ -57,7 +59,8 @@ export default function WorkspaceInvitations({client, role}) {
     const token = {client, signal: controller.signal, state: empty};
     session.current = token;
     load(token, null, '', false);
-    return () => {controller.abort(); session.current = null;};
+    // Leaving the screen drops the only copy of a link.
+    return () => {controller.abort(); token.state = empty; session.current = null;};
   }, [client, role]);
   useEffect(() => {
     if (state.focus) destination.current?.focus();
@@ -66,9 +69,10 @@ export default function WorkspaceInvitations({client, role}) {
   if (role !== 'owner') return null;
   const token = session.current;
   if (token?.client !== client || token.state !== state) return <p role="status">Loading invitations…</p>;
-  const idle = () => current(token) && !token.state.busy && !token.state.review && token.state.loaded;
-  const {rows, available, busy, loaded, review, error, notice, cursor} = state;
-  const locked = Boolean(busy || review);
+  const idle = () => current(token) && !token.state.busy && !token.state.review && !token.state.link && token.state.loaded;
+  const {rows, available, busy, loaded, review, error, notice, cursor, link, linked, copy} = state;
+  // While a link is on screen nothing else may replace it: it cannot be shown again.
+  const locked = Boolean(busy || review || link);
   const focus = name => state.focus === name ? {ref: destination, tabIndex: -1} : {};
   const focusButton = name => state.focus === name ? destination : undefined;
 
@@ -112,8 +116,10 @@ export default function WorkspaceInvitations({client, role}) {
       if (saved.normalizedEmail !== email || saved.role !== invitedRole || (row
         ? saved.invitationId !== row.invitationId || saved.status !== 'revoked' || saved.version !== row.version + 1
         : !pending(saved) || token.state.rows.some(item => item.invitationId === saved.invitationId))) throw new Error();
+      if (!row && linked && !inviteLink(result.link)) throw new Error();
+      const shown = !row && linked ? {url: result.link, email} : null;
       const updated = row ? token.state.rows.map(item => item === row ? saved : item) : [saved, ...token.state.rows];
-      update(token, {rows: updated, busy: '', review: null, focus: 'message',
+      update(token, {rows: updated, busy: '', review: null, link: shown, focus: shown ? 'link' : 'message',
         ...(!row && {email: '', role: 'viewer'}), notice: row ? 'Invitation revoked.' : 'Invitation created.'});
     } catch (cause) {
       if (!current(token)) return;
@@ -123,6 +129,18 @@ export default function WorkspaceInvitations({client, role}) {
       update(token, {busy: '', review: null});
       await load(token, null, warning);
     }
+  }
+
+  async function copyLink() {
+    const shown = current(token) && token.state.link;
+    if (!shown) return;
+    let outcome = 'Link copied.';
+    try { await navigator.clipboard.writeText(shown.url); }
+    catch { outcome = 'Copy failed. Select the link and copy it.'; }
+    if (current(token) && token.state.link === shown) update(token, {copy: outcome});
+  }
+  function closeLink() {
+    if (current(token) && token.state.link) update(token, {link: null, copy: '', focus: 'send'});
   }
 
   return <section className="workspace-invitations" aria-labelledby="invitations-title">
@@ -147,10 +165,22 @@ export default function WorkspaceInvitations({client, role}) {
       <h3 id="invitation-review" {...focus('review')}>{review.row ? 'Revoke this invitation?' : 'Review invitation'}</h3>
       <p><strong>{review.email}</strong> · {roles[review.role]}</p>
       <p id="invitation-impact">{review.row ? 'The recipient will no longer be able to use this invitation.'
-        : 'The recipient can join this workspace with the selected role when they accept.'}</p>
+        : linked ? 'You get a link to send to this person yourself. They join this workspace with the selected role when they accept.'
+          : 'The recipient can join this workspace with the selected role when they accept.'}</p>
       <div className="invitation-actions">
         <button type="button" disabled={Boolean(busy)} onClick={cancel}>{review.row ? 'Cancel revocation' : 'Cancel invitation'}</button>
-        <button type="button" disabled={Boolean(busy)} onClick={confirm} aria-describedby="invitation-impact">{review.row ? 'Confirm revocation' : 'Send invitation'}</button>
+        <button type="button" disabled={Boolean(busy)} onClick={confirm} aria-describedby="invitation-impact">{review.row ? 'Confirm revocation' : linked ? 'Create link' : 'Send invitation'}</button>
+      </div>
+    </div>}
+    {link && <div role="group" aria-labelledby="invitation-link-title" className="invitation-review">
+      <h3 id="invitation-link-title" {...focus('link')}>Invitation link for {link.email}</h3>
+      <p id="invitation-link-limit">Anyone who has this link can use it, so send it only to that person. It works once and ends after 72 hours. It is not shown again after you close this.</p>
+      <label>Invitation link<input name="invitation-link" readOnly value={link.url} autoComplete="off" spellCheck={false}
+        aria-describedby="invitation-link-limit" onFocus={event => event.target.select()}/></label>
+      <p role="status">{copy}</p>
+      <div className="invitation-actions">
+        <button type="button" onClick={closeLink}>Close link</button>
+        <button type="button" onClick={copyLink}>Copy link</button>
       </div>
     </div>}
     {loaded && <h3 {...focus('history')}>Invitation history</h3>}

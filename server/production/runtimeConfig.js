@@ -14,7 +14,7 @@ function neonStorageEndpoint(value){
  return url.origin;
 }
 
-function exactOrigin(value){
+export function exactOrigin(value){
  try{
   const url=new URL(value);
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.origin!==value)return null;
@@ -83,6 +83,9 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  if(!['web','worker'].includes(env.PROCESS_ROLE))fail('SaaS production requires PROCESS_ROLE=web or worker.');
  const appOrigin=exactOrigin(env.APP_ORIGIN);
  if(!appOrigin)fail('SaaS production requires APP_ORIGIN to be an exact HTTPS origin.');
+ // Owner invitation links are off unless set. The link is built from APP_ORIGIN, never from a request header.
+ if(env.INVITATION_DELIVERY&&env.INVITATION_DELIVERY!=='link')fail('SaaS production INVITATION_DELIVERY must be unset or link.');
+ const invitationDelivery=env.INVITATION_DELIVERY||null;
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');
  const tenantUrl=databaseUrl(env.DATABASE_URL),controlUrl=databaseUrl(env.CONTROL_DATABASE_URL);
  if(!tenantUrl||!controlUrl)fail('SaaS production database URLs must authenticate certificates and hostnames with sslmode=verify-full and cannot override authority host or port.');
@@ -134,7 +137,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  }
  const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze({provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
-  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,cookieName,
+  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,

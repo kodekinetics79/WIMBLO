@@ -43,8 +43,8 @@ function client(origin){
 }
 
 
-async function fixture(t,deliverInvitation=null){
- const {origin,accounts,database,securityEvents}=await createProductionHarness(root,cleanup=>t.after(cleanup),{deliverInvitation});
+async function fixture(t,deliverInvitation=null,invitationDelivery=null){
+ const {origin,accounts,database,securityEvents}=await createProductionHarness(root,cleanup=>t.after(cleanup),{deliverInvitation,invitationDelivery});
  const url=localDatabaseUrl();
  url.pathname='/'+database;
  const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
@@ -61,7 +61,7 @@ async function fixture(t,deliverInvitation=null){
   FROM wimblo_platform.invitations WHERE normalized_email=$1 ORDER BY created_at`,[email]);
  const memberships=email=>rows(`SELECT m.identity_id,m.tenant_id,m.role,m.status FROM wimblo_platform.memberships m
   JOIN wimblo_platform.global_identities i USING(identity_id) WHERE i.normalized_email=$1 ORDER BY m.created_at`,[email]);
- return {owner,accounts,responses,securityEvents,call,login,list,issue,revoke,accept,me,invitations,memberships,rows};
+ return {origin,owner,accounts,responses,securityEvents,call,login,list,issue,revoke,accept,me,invitations,memberships,rows};
 }
 
 test('invitation delivery defaults to unavailable without creating a pending record',async t=>{
@@ -121,7 +121,7 @@ test('tenant-bound invitations with a synthetic recipient inbox, real MFA and Po
   assert.equal(invitation.role,role);
   const message=recipient(email);
   assert.equal(Date.parse(message.expiresAt),Date.parse(invitation.expiresAt));
-  assert.ok(Math.abs(Date.parse(invitation.expiresAt)-Date.parse(invitation.createdAt)-7*86400000)<60000);
+  assert.ok(Math.abs(Date.parse(invitation.expiresAt)-Date.parse(invitation.createdAt)-72*3600000)<60000);
   return {invitation,token:message.token};
  };
 
@@ -347,4 +347,39 @@ test('tenant-bound invitations with a synthetic recipient inbox, real MFA and Po
   for(const {token_hash} of stored)assert.ok(!serialized.includes(token_hash),'stored digest appeared in a response or log');
   assert.ok(!/"(?:password|passwordHash|token|tokenHash|token_hash|secret)"\s*:/.test(serialized));
  });
+});
+
+test('link mode: one link from creation, two simultaneous acceptances give one membership, and a demoted issuer is refused',async t=>{
+ const {origin,accounts,securityEvents,list,issue,accept,invitations,memberships,rows}=await fixture(t,null,'link');
+ const codeOf=link=>new URLSearchParams(new URL(link).hash.slice(1)).get('invitation');
+ const invite=async email=>{
+  const reply=await issue(email);
+  assert.equal(reply.status,201);
+  assert.deepEqual(Object.keys(reply.data).sort(),['invitation','link']);
+  const token=codeOf(reply.data.link);
+  assert.equal(reply.data.link,origin+'/#invitation='+token);
+  return {token,payload:{email,token,displayName:'New colleague',password:password()}};
+ };
+ const first=await invite('link@example.test');
+ const attempts=await Promise.all([accept(first.payload),accept(first.payload)]);
+ assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+ assert.equal((await memberships('link@example.test')).length,1);
+ const refusal=attempts.find(r=>r.status===409).data;
+
+ const second=await invite('demoted@example.test');
+ const page=await list();
+ assert.equal(page.data.linkDelivery,true);
+ const demoted=await rows(`UPDATE wimblo_platform.memberships SET role='admin' WHERE identity_id=$1 AND tenant_id=$2 RETURNING role`,
+  [accounts.desktop.owner.identityId,accounts.desktop.tenantId]);
+ assert.equal(demoted.length,1);
+ const refused=await accept(second.payload);
+ assert.equal(refused.status,409);
+ assert.deepEqual(refused.data,refusal);
+ assert.deepEqual(await memberships('demoted@example.test'),[]);
+ assert.equal((await invitations('demoted@example.test'))[0].status,'pending');
+
+ const audit=await rows('SELECT * FROM wimblo_platform.control_audit');
+ const stored=await rows('SELECT * FROM wimblo_platform.invitations');
+ const serialized=JSON.stringify([page.data,audit,stored,securityEvents,refused.data]);
+ for(const token of [first.token,second.token])assert.ok(!serialized.includes(token),'the link code is in the creation response only');
 });

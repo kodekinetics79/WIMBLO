@@ -4,7 +4,7 @@ import './InvitationAcceptance.css';
 const refusal='We couldn’t accept this invitation. Check your email, password and code. If you already have a Wimblo account, sign in first.';
 const normalize=value=>value.trim().toLowerCase();
 
-export default function InvitationAcceptance({client,signedIn=false,firstOwner=false,email='',onAccepted,onBack}){
+export default function InvitationAcceptance({client,signedIn=false,firstOwner=false,email='',code='',onAccepted,onBack}){
   const title=firstOwner?'Set up first owner':'Accept invitation';
   const [status,setStatus]=useState('idle'),[error,setError]=useState('');
   const scope=useRef(null),heading=useRef(null),message=useRef(null);
@@ -21,7 +21,7 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
     const session=scope.current;
     if(!session||session.locked||session.firstOwner!==firstOwner||(firstOwner&&signedIn)||session.client!==client||session.signedIn!==signedIn||session.email!==email)return;
     const fields=event.currentTarget.elements;
-    const address=normalize(fields.email.value),password=fields.password.value,token=fields.token.value.trim();
+    const address=normalize(fields.email.value),password=fields.password.value,token=code||fields.token.value.trim();
     const displayName=signedIn?'':fields.displayName.value.trim();
     if(address.length>320||!/^\S+@[^@\s]+\.[^@\s]+$/.test(address)||address.split('@').length!==2||!token||token.length>4096
       ||(signedIn?address!==normalize(email)||!password||password.length>4096
@@ -30,7 +30,7 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
     }
     session.locked=true;setStatus('pending');setError('');
     const body={email:address,token,password,...(signedIn?{}:{displayName})};
-    fields.password.value='';fields.token.value='';
+    fields.password.value='';if(fields.token)fields.token.value='';
     const {signal}=session.controller;
     let result;
     try{
@@ -65,6 +65,7 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
     <h1 tabIndex={-1} ref={heading}>{title}</h1>
     <p>{firstOwner?'Use the email and one-time code issued for your workspace’s first owner. You’ll set up your authenticator next.'
       :signedIn?'Enter the email for your signed-in account and confirm your password. Your current workspace will stay open.'
+      :code?'Create an account with the email on your invitation. Already have an account? Choose Back to sign in and sign in first; your invitation then opens.'
       :'Create an account with the email on your invitation. Already have an account? Sign in first, then choose Accept invitation.'}</p>
     {error?<p role="alert" ref={message} tabIndex={-1} className="prod-inline-error">{error}</p>:null}
     <label>{firstOwner?'Owner email':'Invitation email'}<input type="email" name="email" required maxLength={320} autoComplete="off" disabled={busy}/></label>
@@ -73,7 +74,8 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
       autoComplete={signedIn?'current-password':'new-password'} aria-describedby={signedIn?undefined:'invite-password-hint'}
       minLength={signedIn?1:14} maxLength={signedIn?4096:256} disabled={busy}/></label>
     {!signedIn?<small id="invite-password-hint">Use at least 14 characters.</small>:null}
-    <label>{firstOwner?'Owner setup code':'Invitation code'}<input type="password" name="token" required maxLength={4096} autoComplete="off" spellCheck={false} disabled={busy}/></label>
+    {code?<p>Your invitation code came with your link.</p>
+      :<label>{firstOwner?'Owner setup code':'Invitation code'}<input type="password" name="token" required maxLength={4096} autoComplete="off" spellCheck={false} disabled={busy}/></label>}
     <button type="submit" disabled={busy}>{firstOwner?'Create owner account':'Join workspace'}</button>
     {busy?<p role="status">{firstOwner?'Checking owner setup code…':'Checking invitation…'}</p>:null}
     {!signedIn?<button type="button" className="prod-text" disabled={busy} onClick={()=>{if(!scope.current?.locked)onBack();}}>Back to sign in</button>:null}

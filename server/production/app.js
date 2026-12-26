@@ -124,7 +124,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
  const moduleService=createModuleService({tenantPool,auditService,clock:()=>new Date(nowMs(clock))});
- const identityService=createIdentityService({repository,tenantPool,moduleService,deliverInvitation,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
+ const identityService=createIdentityService({repository,tenantPool,moduleService,deliverInvitation,invitationLinkOrigin:config.invitationDelivery==='link'?config.appOrigin:null,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
  const jobRepository=createJobRepository({tenantPool,clock:()=>new Date(nowMs(clock))});
  const crmRepository=createCrmRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingRepository=createFundraisingRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});

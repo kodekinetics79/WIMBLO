@@ -187,3 +187,71 @@ test('lost first-owner response and replay direct owners to resume MFA without r
     assert.equal(h.requests.length,1);assert.equal(h.accepted.length,0);
   }
 });
+
+const linkCode='eyJraW5kIjoi.c2lnbmF0dXJl';
+test('a code from the link is submitted from memory and never written into the page',async()=>{
+  const h=recipient();h.props.code=linkCode;delete h.fields.token;
+  assert.doesNotMatch(h.html(),/Invitation code<|name="token"|c2lnbmF0dXJl/);
+  assert.match(h.html(),/came with your link/);assert.match(h.html(),/sign in first/i);
+  await h.submit();
+  assert.deepEqual(h.requests[0].body,{email,displayName:'Avery Chen',password,token:linkCode});
+});
+
+function browser(hash){
+  const events=[],listeners={};
+  const window={location:{pathname:'/',search:'',hash},
+    history:{state:null,replaceState(_,__,url){events.push('replace '+url);window.location.hash='';}},
+    addEventListener(name,fn){listeners[name]=fn;},removeEventListener(name){delete listeners[name];},
+    dispatchEvent(event){events.push(event.type);}};
+  return {window,events,listeners};
+}
+async function withWindow(window,run){
+  const before=Object.getOwnPropertyDescriptor(globalThis,'window');
+  Object.defineProperty(globalThis,'window',{configurable:true,value:window});
+  try{await run();}finally{before?Object.defineProperty(globalThis,'window',before):delete globalThis.window;}
+}
+const signedOutClient=(events,calls=[])=>({restore:async()=>{events.push('request');throw Object.assign(new Error(),{status:401});},
+  request:async path=>calls.push(path),setCsrf(){}});
+
+test('the link fragment leaves the address bar before the first request and opens acceptance signed out',async()=>{
+  const {window,events}=browser('#invitation='+linkCode);
+  await withWindow(window,async()=>{
+    const Invite=()=>null,h=harness('ProductionApp',{client:signedOutClient(events)},{'./InvitationAcceptance.jsx':Invite});
+    h.render();await flush();
+    assert.deepEqual(events,['replace /?view=accept-invitation','request']);
+    const signIn=h.render(),screen=()=>h.render(signIn.type,signIn.props);
+    const panel=find(screen(),node=>node.type===Invite);assert.equal(panel.props.code,linkCode);
+    // Someone with an account signs in first; the code is still held for them.
+    panel.props.onBack();assert.match(renderToStaticMarkup(screen()),/sign in first.*invitation/i);
+    assert.doesNotMatch(renderToStaticMarkup(screen()),/c2lnbmF0dXJl/);
+    find(screen(),node=>node.type==='button'&&node.props.children==='Accept invitation').props.onClick();
+    const again=find(screen(),node=>node.type===Invite);assert.equal(again.props.code,linkCode);
+    await again.props.onAccepted('csrf');
+    assert.equal(events.at(-1),'replace /');
+    assert.equal(h.render().props.invitation,'');
+  });
+});
+
+test('a signed-in recipient gets the code in the workspace, a pasted link is cleared at once, and acceptance forgets it',async()=>{
+  const {window,events,listeners}=browser('#invitation='+linkCode);
+  const workspace=()=>null,active={membershipId:'current',identityId:'recipient',tenantId:'one',status:'active'};
+  let list=[active];
+  const client={restore:async()=>({identity:{identityId:'recipient',normalizedEmail:email},membership:active}),
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:list}};
+  await withWindow(window,async()=>{
+    const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+    h.render();await flush();
+    const inner=()=>h.render().props.children;
+    assert.equal(inner().props.invitationCode,linkCode);
+    list=[active,{...active,membershipId:'new',tenantId:'two'}];
+    await inner().props.onInvitationAccepted();
+    assert.equal(inner().props.invitationCode,'');
+    window.location.hash='#invitation=second.code';listeners.hashchange();
+    assert.equal(window.location.hash,'');assert.equal(inner().props.invitationCode,'second.code');
+    assert.deepEqual(events.slice(-2),['replace /?view=accept-invitation','popstate']);
+  });
+});
+
+test('the workspace hands the code to the acceptance screen only',()=>{
+  assert.match(source('CrmWorkspace'),/<InvitationAcceptance[^>]*code=\{invitationCode\}/);
+});

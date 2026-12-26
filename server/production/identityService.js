@@ -35,7 +35,7 @@ const cleanMembership=membership=>membership&&({...membership});
 const encode=value=>Buffer.from(value,'utf8').toString('base64url');
 const decode=value=>Buffer.from(value,'base64url').toString('utf8');
 
-export function createIdentityService({repository,tenantPool,moduleService,deliverInvitation=null,passwordHash,verifyPassword,invitationSecret,clock=()=>new Date()}={}){
+export function createIdentityService({repository,tenantPool,moduleService,deliverInvitation=null,invitationLinkOrigin=null,passwordHash,verifyPassword,invitationSecret,clock=()=>new Date()}={}){
  if(!repository||typeof repository!=='object')persistenceFail(PERSISTENCE_CODES.INVALID,'An identity repository is required.');
  for(const method of ['findIdentityByEmail','getIdentity','getMembership','listMemberships','listTenantMemberships','changeMembership','createInvitation','getInvitation','acceptInvitationMembership','revokeInvitation','changeIdentity'])
   if(typeof repository[method]!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,`Identity repository is missing ${method}.`);
@@ -252,6 +252,6 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   listCoreTeams:teamOperation('listCoreTeams'),createCoreTeam:teamOperation('createCoreTeam'),
   updateCoreTeam:teamOperation('updateCoreTeam'),changeCoreAccess:teamOperation('changeCoreAccess')
  };
- const managedInvitations=createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,now});
+ const managedInvitations=createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,linkOrigin:invitationLinkOrigin,now});
  return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,changeOwnPassword,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
 }

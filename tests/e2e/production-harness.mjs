@@ -39,7 +39,7 @@ export function localDatabaseUrl(value=process.env.WIMBLO_FOUNDATION_VERIFY_PG_U
 }
 
 // Only identities, memberships and requested module entitlements are provisioned. All business records start empty.
-export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false}={}){
+export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false}={}){
  const base=localDatabaseUrl();
  const stamp=`${process.pid}_${randomBytes(8).toString('hex')}`;
  const database=`wimblo_browser_${stamp}`,tenantRole=`wimblo_browser_t_${stamp}`,controlRole=`wimblo_browser_c_${stamp}`;
@@ -130,7 +130,7 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
   server=createServer({key:await readFile(join(directory,'key.pem')),cert:await readFile(join(directory,'cert.pem'))});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin=`https://127.0.0.1:${server.address().port}`;
-  const config={processRole:'web',root:directory,appOrigin:origin,cookieName:'wimblo_session',mfaEncryptionKey:mfaKey,
+  const config={processRole:'web',root:directory,appOrigin:origin,invitationDelivery,cookieName:'wimblo_session',mfaEncryptionKey:mfaKey,
    sessionSecret:randomBytes(48).toString('hex'),network:{trustedProxyCidrs:['127.0.0.1/32']},
    limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000},http:{host:'127.0.0.1',port:server.address().port}};
   const securityEvents=[];

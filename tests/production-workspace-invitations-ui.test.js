@@ -134,3 +134,49 @@ test('pagination keeps prior invitations and aborts pending reads on workspace c
   const late=await ready(()=>pending.promise);late.props.client={request:async()=>page()};late.html();await tick();
   pending.resolve(page([row]));await tick();assert.ok(late.calls[0].signal.aborted);assert.doesNotMatch(late.html(),/alice@example.org/);
 });
+
+const link='https://workspace.example/#invitation=eyJraW5kIjoi.c2lnbmF0dXJl';
+const linkPage=(invitations=[])=>({...page(invitations),linkDelivery:true});
+async function linked(reply=()=>({invitation:row,link})){
+  const h=await ready((path,options)=>options.method?reply():linkPage());
+  review(h);
+  return h;
+}
+
+test('link mode shows the link once with its limit and a copy button, and closing forgets it',async()=>{
+  const copied=[];
+  const before=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async value=>copied.push(value)}}});
+  try{
+    const h=await linked();
+    assert.equal(h.field('Send invitation'),null);
+    await h.click('Create link');
+    assert.equal(h.field('invitation-link').props.value,link);assert.equal(h.field('invitation-link').props.readOnly,true);
+    for(const words of ['Anyone who has this link can use it','send it only to that person','works once','72 hours','not shown again'])
+      assert.ok(h.html().includes(words),words);
+    assert.ok(h.html().includes(row.normalizedEmail));
+    // Nothing else may replace the only copy of the link.
+    assert.equal(h.field('Revoke invitation').props.disabled,true);assert.equal(h.field('Refresh invitations').props.disabled,true);
+    await h.click('Copy link');assert.deepEqual(copied,[link]);assert.match(h.html(),/role="status"[^>]*>Link copied\./);
+    h.click('Close link');
+    assert.equal(h.field('invitation-link'),null);assert.doesNotMatch(h.html(),/#invitation=|c2lnbmF0dXJl/);
+    assert.equal(h.field('Refresh invitations').props.disabled,false);assert.match(h.html(),/Invitation created\./);
+  }finally{before?Object.defineProperty(globalThis,'navigator',before):delete globalThis.navigator;}
+  assert.doesNotMatch(source('WorkspaceInvitations.jsx'),/localStorage|sessionStorage|console\./);
+});
+
+test('a refused clipboard says how to copy by hand, and leaving the screen drops the link',async()=>{
+  const h=await linked();await h.click('Create link');
+  await h.click('Copy link');assert.match(h.html(),/Copy failed\. Select the link and copy it\./);
+  const close=h.field('Close link').props.onClick;
+  h.unmount();close();
+  assert.doesNotMatch(h.html(),/c2lnbmF0dXJl/);
+});
+
+test('link mode treats a reply without a usable link as unconfirmed and never repeats the request',async()=>{
+  for(const reply of [()=>({invitation:row}),()=>({invitation:row,link:'https://workspace.example/?invitation=abc'})]){
+    const h=await linked(reply);await h.click('Create link');await tick();
+    assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
+    assert.equal(h.field('invitation-link'),null);assert.match(h.html(),/role="alert"/);assert.match(h.html(),/revoke/i);
+  }
+});

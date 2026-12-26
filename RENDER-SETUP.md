@@ -95,3 +95,13 @@ node scripts/backup.mjs restore --archive /var/data/private-backups/workspace.wb
 Supply `BACKUP_ENCRYPTION_KEY` privately through the operator process environment. The destination parent directory must already exist and be private/nonpublic. Prefer protected ignored server/data storage for local drills; never include databases, keys or archives in the distributable evaluator ZIP or static site. Outputs are atomic 0600 and refuse existing files/symlinks. Restore is offline to a **new absent path**, not a live HTTP/API restore, replacement of the running DB_PATH or automatic platform-registry repointing. Stop/isolate and reconcile the hosted deployment through an approved recovery procedure before an operator changes any live mapping.
 
 Full installed SQLite tables/BLOBs are encrypted with AES-256-GCM; source SHA-256/schema/record counts/row digests are checked. Restore clears old sessions/MFA challenges/pending enrollment while preserving business/audit/immutable histories and enabled MFA/recovery state. Limits: 128 MiB encrypted archive including metadata, 200 tables, 500,000 rows, 1 MiB manifest. Independent local fixtures and offline CLI round trips passed; this is not a performed Render drill, remote/cloud copy durability, automatic schedule/alerting or an RPO/RTO SLA. Render's corrected free service still lacks a durable disk; local backup code does not remedy that service configuration.
+
+## SaaS runtime: owner invitation links (`render.yaml`)
+
+This setting belongs to the PostgreSQL SaaS web service, not the SQLite service above.
+
+| Key | Value | Meaning |
+|---|---|---|
+| `INVITATION_DELIVERY` | Unset, or `link` | Unset (or empty): invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. Any other value stops startup. |
+
+The link is built from `APP_ORIGIN`, which must be an exact HTTPS origin. Wimblo sends no email: anyone who has the link can use it, it works once and ends after 72 hours. A lost link cannot be shown again; revoke the invitation and create another.
