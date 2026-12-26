@@ -29,13 +29,18 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  await w.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,true)",[w.tenantId,contactId,a,`${contactId}@example.invalid`]);
  const contact=()=>call(auth=>consent.get({auth,contactId})).then(r=>r.contact);
  const decide=async action=>{const current=await contact();return call(auth=>consent.decide({auth,contactId,body:body({expectedVersion:current.version,contactVersion:current.contactVersion,partyVersion:current.partyVersion,action,reason})}));};
- await decide('grant');
+ // Written directly, event and receipt together: the current Marketing service needs migration 86.
+ const requestId=randomUUID();
+ await w.tx(async db=>{
+  await db.query("INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id) VALUES($1,$2,$3,1,1,$4,'grant','granted',false,$5,$6,$7)",[w.tenantId,contactId,a,version,reason,w.identityId,requestId]);
+  await db.query('INSERT INTO marketing_requests(tenant_id,request_id,actor_identity_id,request_sha256,result) VALUES($1,$2,$3,$4,$5::jsonb)',[w.tenantId,requestId,w.identityId,'a'.repeat(64),JSON.stringify({requestId,contactId,version:1,action:'grant',replayed:false})]);
+ });
 
  const rows=async()=>Object.fromEntries(await Promise.all(TABLES.map(async table=>[table,(await w.q(`SELECT to_jsonb(x) r FROM ${table} x ORDER BY to_jsonb(x)::text`)).map(row=>row.r)])));
  const before=await rows();
  // Before the upgrade these modules hold the merge back.
  assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86]);
  assert.deepEqual((await f.migrate()).applied,[]);
  assert.deepEqual(await rows(),before);
  assert.equal((await f.owner.withAdminSession(s=>s.query('SELECT public.wimblo_crm_merge_inventory_ok() ok'))).rows[0].ok,true);
@@ -46,5 +51,5 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  await call(auth=>membership.mutate({auth,enrollmentId,action:'cancel',body:body({expectedVersion:term.version,reason})}));
  await call(async auth=>desk.mutate({auth,caseId,action:'close',body:body({expectedVersion:(await desk.get({auth,caseId})).case.version,reason})}));
  await decide('withdraw');
- await restoresEqual(await backup(f,w.tenantId));
+ await t.test('the upgraded workspace restores from its backup',async()=>{await restoresEqual(await backup(f,w.tenantId));});
 });

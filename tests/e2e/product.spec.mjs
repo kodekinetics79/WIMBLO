@@ -205,6 +205,13 @@ test('Staff correct a person\'s details and contacts at desktop and mobile',asyn
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
 });
 
+test('Staff and owners record contact permissions at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--contact-permissions'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='CONTACT_PERMISSIONS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+});
+
 test('private documents: actual encrypted MinIO revisions, policy, downloads and quarantine at desktop/mobile',async()=>{
  const {stdout,stderr}=await run(process.execPath,['scripts/product-e2e.mjs','--core-documents'],{...options,timeout:360_000,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const line=stdout.split('\n').find(line=>line.startsWith('CORE_DOCUMENTS_RESULT '));assert.ok(line,'Private documents require executed browser evidence');

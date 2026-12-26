@@ -40,6 +40,7 @@ function harness(name,props,handler){
       if(dependency.endsWith('signInAgain.js'))return signInAgainModule;
       if(dependency.endsWith('staleRecord.js'))return staleRecord;
       if(dependency==='./RelationshipDetails.jsx')return load('RelationshipDetails.jsx');
+      if(dependency==='./recordLink.js')return load('recordLink.js');
       assert.equal(dependency,'react');return mock;
     },module.exports,module);
     return module.exports;
@@ -129,7 +130,7 @@ test('correcting a contact with an earlier yes says to ask again, then shows the
   h.change('value','new@example.invalid');await h.submit();
   assert.deepEqual(h.calls[0],{url:'/crm/contacts/'+contactId,method:'PATCH',body:{expectedVersion:2,reason:why,action:'correct',value:'new@example.invalid'}});
   assert.equal(h.calls[1].url,'/crm/parties/'+partyId+'/contacts?limit=100');assert.deepEqual(h.saved[0],next);
-  assert.match(h.html(),/Changes saved\. They agreed for the old address\. Ask again for the new one\./);
+  assert.match(h.html(),/Changes saved\. They agreed for the old one\. Ask again for the new one\./);
 });
 
 test('retire asks for a reason only, and a taken address is shown without losing the input',async()=>{
@@ -227,4 +228,21 @@ test('the demo list keeps its original rows without the new labels',()=>{
   const real=workspace(()=>({}),{initialContacts:rows}),demo=workspace(()=>({}),{initialContacts:rows,synthetic:true});
   assert.match(real.list(),/· Main/);assert.match(real.list(),/· Retired/);
   assert.doesNotMatch(demo.list(),/· Main|· Retired/);
+});
+
+const survivorId='30000000-0000-4000-8000-000000000009';
+const merged=()=>Object.assign(apiError(409,'This record was merged into another one.','PARTY_MERGED'),{survivorPartyId:survivorId});
+const survivorAnchor=new RegExp(`<a href="/\\?view=people&amp;id=${survivorId}" target="_blank" rel="noopener">Open the current record \\(opens in a new tab\\)</a>`);
+
+test('a save refused because the record was merged offers the current record, keeps the typing and clears on the next save',async()=>{
+  for(const [name,props,open,field,typed] of [
+    ['details',{party:person},h=>h.press('Edit details'),'firstName','Adah'],
+    ['contacts',{partyId,contact},h=>h.press('Correct ada@example.invalid'),'value','new@example.invalid']]){
+    let tries=0;const h=harness(name,props,()=>{throw ++tries===1?merged():apiError(503,'down');});
+    await open(h);h.change(field,typed);h.change('reason',why);await h.submit();
+    assert.match(h.html(),/This record was merged into another one\./,name);assert.match(h.html(),survivorAnchor,name);
+    h.change('reason',why+'!');assert.match(h.html(),survivorAnchor,name+' stays while typing');
+    assert.equal(h.field(field).props.value,typed,name);
+    await h.submit();assert.doesNotMatch(h.html(),/Open the current record/,name);assert.equal(h.field(field).props.value,typed,name);
+  }
 });

@@ -40,8 +40,9 @@ const fr='/api/fundraising';
 const today=()=>new Date().toISOString().slice(0,10);
 
 test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL',async t=>{
+ let skew=0;
  const {origin,accounts,tenantPool,grantMembership,database}=await createProductionHarness(root,cleanup=>t.after(cleanup),
-  {includeStaff:true,includeFundraising:true,includeGrants:true,includeEvents:true});
+  {includeStaff:true,includeFundraising:true,includeGrants:true,includeEvents:true,clock:()=>new Date(Date.now()+skew)});
  const {desktop:a,mobile:b}=accounts,{tenantId}=a;
  const [owner,staff,viewer,other]=await Promise.all([a.owner,a.staff,a.viewer,b.owner].map(user=>login(t,origin,user)));
  const admin=await login(t,origin,b.viewer,()=>grantMembership({tenantId,identityId:b.viewer.identityId,role:'admin'}));
@@ -169,11 +170,23 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   assert.equal(reply.code,'CONFLICT_REFUSED');assert.match(reply.error,pattern);assert.deepEqual(await stored(gift),before);
  };
 
- await t.test('a refunded gift cannot be corrected upwards, but can be lowered or re-dated',async()=>{
+ await t.test('a refunded gift can be corrected back up to what the refund left, never above it',async()=>{
   const gift=await post(),refunded=(await refund(gift,part(gift,4000,[[d1,6000]]))).gift;
-  await refusedCorrection(refunded,10000,/refunded.*cannot be raised.*new gift/i);
+  const above=/^Part of this gift was refunded, so its amount cannot be more than USD 60\.00\. Record a new gift instead\.$/;
+  await refusedCorrection(refunded,6001,above);
   const dated=(await owner(path(gift)+'/corrections',{expectedVersion:refunded.version,reason:'Wrong day',giftDate:'2025-07-04'})).gift;
-  assert.equal((await owner(path(gift)+'/corrections',raise(dated,5000))).gift.amountCents,5000);
+  const lowered=(await owner(path(gift)+'/corrections',raise(dated,5000))).gift;
+  assert.equal(lowered.amountCents,5000);
+  await refusedCorrection(lowered,10000,above);
+  assert.equal((await owner(path(gift)+'/corrections',raise(lowered,6000))).gift.amountCents,6000);
+ });
+
+ await t.test('the limit follows the smallest amount a refund left, even when a server clock runs behind',async()=>{
+  const gift=await post(),first=(await refund(gift,part(gift,4000,[[d1,6000]]))).gift;
+  skew=-2000;
+  let second;try{second=(await refund(first,part(first,1000,[[d1,5000]]))).gift;}finally{skew=0;}
+  assert.deepEqual((await stored(gift)).adjustments.map(row=>row.amount),[1000,4000],'the second refund carries the earlier time');
+  await refusedCorrection(second,6000,/cannot be more than USD 50\.00\./);
  });
 
  await t.test('a sponsorship-linked gift says to remove the sponsorship link first',async()=>{
@@ -253,8 +266,10 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   const trimmed=(await refund(split,part(split,200,[[d1,500],[d2,300]]))).gift;
   assert.equal(trimmed.amountCents,800);
   assert.equal(await lifetime(),10300);
-  // Known limit: PostgreSQL does not let a merged record's gift lose a whole designation line.
-  await refusedAndUnchanged(trimmed,part(trimmed,300,[[d1,500]]),409);
+  // PostgreSQL does not let a merged record's gift lose or gain a fund line, so both are refused before writing.
+  const funds=/^This gift belongs to a record that was merged, so the funds it is split between cannot be changed\.$/;
+  await refusedAndUnchanged(trimmed,part(trimmed,300,[[d1,500]]),409,funds);
+  await refusedCorrection(trimmed,800,funds);
   const full=await refund(all,{expectedVersion:all.version,reason:'All of it',refundDate:today()});
   assert.equal(full.gift.status,'refunded');
   assert.equal(await lifetime(),7300);

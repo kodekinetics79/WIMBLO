@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {subscribeProductionSession} from './productionApi.js';
-import {linkPath,readLink} from './recordLink.js';
+import {readLink,survivorLink} from './recordLink.js';
 
 // Accessible modal built on the native <dialog>: showModal() makes the rest of the page inert (focus is trapped),
 // Escape raises `cancel` which we route to onClose, and focus returns to whatever opened it. No blocking browser prompts.
@@ -27,6 +27,6 @@ export default function FundraisingDialog({title,description,onClose,children,id
     <header className="fr-dialog-head"><h2 id={titleId}>{title}</h2><button type="button" className="fr-close" aria-label="Close dialog" onClick={()=>onClose?.()}>Close</button></header>
     {description?<p id={descriptionId}>{description}</p>:null}
     {children}
-    {survivor?<p><a href={linkPath(globalThis.location?.href??'/','people',survivor)} target="_blank" rel="noopener">Open the current record (opens in a new tab)</a></p>:null}
+    {survivorLink(survivor)}
   </dialog>;
 }

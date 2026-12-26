@@ -39,7 +39,7 @@ export const TENANT_TABLES=Object.freeze([
  ,'intelligence_requests','intelligence_policy_events'
  ,'crm_party_merges','crm_report_schedules'
  ,'crm_field_definitions','crm_party_profiles','crm_directory_views'
- ,'crm_connections','crm_notices'
+ ,'crm_connections','crm_notices','party_contact_holds'
 ]);
 // The tenant role may read these but never write them. `tenants` carries the lifecycle (status, retention,
 // scheduled deletion) and residency of the tenant itself; a role that serves tenant traffic must not be able to
@@ -63,7 +63,7 @@ const MEMBERSHIP_TABLES=['membership_requests','membership_plans','membership_te
 const MARKETING_TABLES=['marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'];
 const EVENT_TABLES=['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions'];
 const PROTECTED_TABLE_GRANTS=Object.freeze([...EVENT_TABLES,...VOLUNTEER_TABLES,...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...INTELLIGENCE_TABLES,'sales_products','crm_notices','crm_report_schedules','crm_party_merges','tenants','wimblo_platform.sensitive_audit','object_metadata']);
-const APPEND_ONLY_TENANT_TABLES=Object.freeze(['grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','fundraising_receipt_policies','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_document_files']);
+const APPEND_ONLY_TENANT_TABLES=Object.freeze(['grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','fundraising_receipt_policies','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_document_files','party_contact_holds']);
 const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_connections','crm_party_profiles','crm_directory_views','crm_documents','crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
  'fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts',
  'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments','fundraising_giving_statements']);
@@ -98,7 +98,7 @@ const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)
 // That check also refuses the _v2 pair, so going back means running the previous version's migrate step as well.
 const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
 export const SENSITIVE_AUDIT_TABLES=Object.freeze(['wimblo_platform.sensitive_audit']);
-export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_party_group(uuid)','public.wimblo_crm_same_person(uuid,uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_current_tenant()','public.wimblo_crm_write_gate()',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
+export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_party_group(uuid)','public.wimblo_crm_held_parties()','public.wimblo_crm_same_person(uuid,uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_current_tenant()','public.wimblo_crm_write_gate()',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_payment_dues_chronology()','public.wimblo_crm_queue_notice()',...CONTROL_PLANE_FUNCTIONS,...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit']);
 
@@ -302,6 +302,7 @@ export async function assertRowLevelSecurityEffective(session){
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'fundraising_recognition_events',privilege})),
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'fundraising_gift_imports',privilege})),
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'sales_team_targets',privilege})),
+  ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'party_contact_holds',privilege})),
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'crm_import_reversals',privilege})),
   ...['DELETE','TRUNCATE'].map(privilege=>({target:'crm_connections',privilege})),
   ...['INSERT','DELETE','TRUNCATE'].map(privilege=>({target:'crm_notices',privilege})),

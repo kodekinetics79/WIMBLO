@@ -182,6 +182,16 @@ test('stale changes and access refusal drop old addresses and never echo private
  }
 });
 
+test('a refusal written for the reader stays on the form with the typed reason',async()=>{
+ const sentence='This person is marked do not contact. Allow contact again on their record before recording a yes.';
+ const h=setup('MarketingSession',(path,options,n)=>n===1?listing(contact):detail());
+ await h.mount();await h.click('Review permission');h.click('Record consent');
+ const {client,...props}=find(h.tree(),n=>n.type.name==='DecisionDialog').props,refused=[];
+ const dialog=setup('DecisionDialog',()=>{throw Object.assign(new Error(sentence),{status:409,code:'CONFLICT_REFUSED'});},{...props,onRefused:status=>refused.push(status)});
+ find(dialog.tree(),n=>n.props.name==='reason').props.onChange({target:{value:reason}});await dialog.submit();
+ assert.ok(dialog.html().includes(sentence));assert.ok(dialog.html().includes('value="'+reason+'"'));assert.deepEqual(refused,[]);
+});
+
 test('a grant for an earlier CRM contact version cannot be presented as current permission',async()=>{
  const revised={...contact,version:1,email:'current@example.test',contactVersion:3};
  const prior={...history[2],email:'previous@example.test'};

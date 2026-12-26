@@ -191,6 +191,9 @@ try{
  }else if(process.argv.includes('--edit-details')){
   const {runEditDetails}=await import('../tests/e2e/edit-details.mjs');
   console.log(`EDIT_DETAILS_RESULT ${JSON.stringify(await runEditDetails({root,chrome}))}`);
+ }else if(process.argv.includes('--contact-permissions')){
+  const {runContactPermissions}=await import('../tests/e2e/contact-permissions.mjs');
+  console.log(`CONTACT_PERMISSIONS_RESULT ${JSON.stringify(await runContactPermissions({root,chrome}))}`);
  }else if(process.argv.includes('--core-links')){
   const {runCoreLinks}=await import('../tests/e2e/core-links-workflows.mjs');
   console.log(`CORE_LINKS_RESULT ${JSON.stringify(await runCoreLinks({root,chrome}))}`);

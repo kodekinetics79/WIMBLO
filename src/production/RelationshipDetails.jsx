@@ -1,6 +1,7 @@
 import {signInAgain} from '../../shared/signInAgain.js';
 import {STALE_RECORD} from '../../shared/staleRecord.js';
 import React,{useEffect,useRef,useState} from 'react';
+import {survivorLink} from './recordLink.js';
 import './RelationshipDetails.css';
 
 // Correcting saved details and contacts. The server keeps only the names of changed fields and the reason,
@@ -68,9 +69,9 @@ export default function RelationshipDetails({client,party,writable=false,onSaved
   const [root,focus]=useFocus();
   const saved=party.person||party.organization;
   if(!writable||party.status==='merged'||!saved||!FIELDS[party.partyType])return null;
-  const {draft,errors,message,conflict,busy,notice}=state;
+  const {draft,errors,message,conflict,busy,notice,survivor}=state;
   const update=patch=>setState(current=>({...current,...patch}));
-  const closed={draft:null,errors:{},message:'',conflict:false,busy:false};
+  const closed={draft:null,errors:{},message:'',conflict:false,busy:false,survivor:null};
   const id='details-'+party.partyId;
 
   function open(){update({draft:draftOf(party),notice:''});focus('input');}
@@ -100,14 +101,14 @@ export default function RelationshipDetails({client,party,writable=false,onSaved
       focus(Object.keys(found).length?`[name="${Object.keys(found)[0]}"]`:'[role="alert"]');
       return;
     }
-    update({busy:true,errors:{},message:'',conflict:false});
+    update({busy:true,errors:{},message:'',conflict:false,survivor:null});
     try{
       const result=await client.request(`/crm/parties/${party.partyId}/details`,{method:'PATCH',body:{
         expectedVersion:party.version,reason:draft.reason.trim(),changes,...(offerName&&draft.alsoName?{displayName:newName}:{})}});
       update({...closed,notice:'Changes saved.'});focus('[data-notice]');
       onSaved?.(result.party);
     }catch(error){
-      update({busy:false,message:failure(error),conflict:isStale(error)});focus('[role="alert"]');
+      update({busy:false,message:failure(error),conflict:isStale(error),survivor:error.survivorPartyId});focus('[role="alert"]');
     }
   }
   async function reload(){
@@ -125,6 +126,7 @@ export default function RelationshipDetails({client,party,writable=false,onSaved
     <form aria-label="Edit details" onSubmit={submit} noValidate>
       <h3>Edit details</h3>
       {problems({errors,message,onReload:conflict?reload:null})}
+      {survivorLink(survivor)}
       <fieldset disabled={busy}>
         <legend className="sr-only">Saved details</legend>
         {FIELDS[party.partyType].map(([name,label,max])=>name==='deceased'

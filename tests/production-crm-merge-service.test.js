@@ -107,9 +107,10 @@ test('a database whose inventory cannot be confirmed blocks with its own code',a
 test('a review signed under the old policy is stale; a merge saved under it still replays and shows its lineage',async()=>{
  const f=fixture(),p=await f.service.preview(f.pair),input={...f.base,reviewedToken:p.reviewedToken,reason:'Reviewed both original parties.',idempotencyKey:'old-1'};
  const payload=JSON.parse(Buffer.from(p.reviewedToken.split('.')[0],'base64url'));
- const encoded=Buffer.from(JSON.stringify({...payload,policy:'unreferenced-v1'})).toString('base64url');
- const oldToken=`${encoded}.${createHmac('sha256','a'.repeat(48)).update(encoded).digest('base64url')}`;
- await assert.rejects(()=>f.service.commit({...input,reviewedToken:oldToken}),error=>error.status===409&&/stale or invalid/.test(error.message));
+ const signed=change=>{const encoded=Buffer.from(JSON.stringify({...payload,...change})).toString('base64url');return `${encoded}.${createHmac('sha256','a'.repeat(48)).update(encoded).digest('base64url')}`;};
+ await assert.rejects(()=>f.service.commit({...input,reviewedToken:signed({policy:'unreferenced-v1'})}),error=>error.status===409&&/stale or invalid/.test(error.message)&&error.detail?.mergeNotSaved===true);
+ // Another workspace's review is refused without claiming that nothing was saved: only this workspace was looked at.
+ await assert.rejects(()=>f.service.commit({...input,reviewedToken:signed({tenantId:'99999999-9999-4999-8999-999999999999'})}),error=>error.status===409&&/stale or invalid/.test(error.message)&&!error.detail?.mergeNotSaved);
  assert.equal(f.effects.commits,0);
  await f.service.commit(input);
  // The saved row is read back as it is, whatever policy made it.

@@ -22,30 +22,38 @@ export const hidden=error=>error.status===409&&error.detail?.survivorPartyId===u
 export const day=(offset,hour)=>new Date(Date.UTC(2026,11,1+offset,hour)).toISOString();
 export const PAST=-200,FUTURE=200;
 
-// upTo leaves the databases on an earlier version; migrate() then brings the source forward.
+// Grants on objects an earlier version does not have yet; migrate() applies them.
+const SINCE_86=/party_contact_holds|wimblo_crm_held_parties/;
+// upTo leaves the source on an earlier version; migrate() then brings it forward. The second database exists only once a
+// restore check calls restoreTarget(). Push onto closing whatever must stop before the databases are dropped.
 export async function mergeFixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`mergerest_o_${stamp}`,runtimeRole=`mergerest_t_${stamp}`;
- const databases=[`mergerest_source_${stamp}`,`mergerest_restore_${stamp}`],password=randomBytes(24).toString('hex');
- const admin=createPostgresPool({connectionString:base.toString(),max:1,acquireAttempts:1}),pools=[],roles=[],created=[];
+ const source=`mergerest_source_${stamp}`,password=randomBytes(24).toString('hex');
+ const admin=createPostgresPool({connectionString:base.toString(),max:1,acquireAttempts:1}),pools=[],roles=[],created=[],closing=[];
  t.after(async()=>{
   const errors=[],attempt=async fn=>{try{await fn();}catch(error){errors.push(error);}};
+  for(const close of closing)await attempt(close);
   for(const pool of pools.reverse())await attempt(()=>pool.end());
   for(const database of created.reverse())await attempt(()=>admin.withAdminSession(s=>s.query(`DROP DATABASE ${identifier(database)} WITH (FORCE)`)));
   for(const role of roles.reverse())await attempt(()=>admin.withAdminSession(s=>s.query(`DROP ROLE ${identifier(role)}`)));
   await attempt(()=>admin.end());if(errors.length)throw new AggregateError(errors,'Merge modules fixture cleanup failed');
  });
+ const createDatabase=database=>admin.withAdminSession(async s=>{await s.query(`CREATE DATABASE ${identifier(database)} OWNER ${identifier(ownerRole)}`);created.push(database);});
  await admin.withAdminSession(async s=>{
   for(const [role,rls] of [[ownerRole,'BYPASSRLS'],[runtimeRole,'NOBYPASSRLS']]){
    await s.query(`CREATE ROLE ${identifier(role)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE ${rls} PASSWORD '${password}'`);roles.push(role);
   }
-  for(const database of databases){await s.query(`CREATE DATABASE ${identifier(database)} OWNER ${identifier(ownerRole)}`);created.push(database);}
  });
+ await createDatabase(source);
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
- const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
- const tenantPool=poolFor(databases[0],runtimeRole);
+ const grant=async(s,version)=>{for(const sql of applicationRoleGrants(runtimeRole))if(!version||version>=86||!SINCE_86.test(sql))await s.query(sql);};
+ const migrated=async(database,version)=>{const pool=poolFor(database,ownerRole);
+  await pool.withAdminSession(async s=>{await applyMigrations(s,version?{list:MIGRATIONS.filter(m=>m.version<=version)}:{});await grant(s,version);});return pool;};
+ const owner=await migrated(source,upTo);
+ let restoring;const restoreTarget=()=>restoring??=createDatabase(`mergerest_restore_${stamp}`).then(()=>migrated(`mergerest_restore_${stamp}`));
+ const tenantPool=poolFor(source,runtimeRole);
  const clock=()=>new Date(),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
  const deps={tenantPool,moduleService,auditService,clock};
@@ -80,21 +88,22 @@ export async function mergeFixture(t,{upTo}={}){
  const waitBlocked=async writers=>{
   const until=Date.now()+5000;
   while(Date.now()<until){
-   const {rows:[row]}=await admin.withAdminSession(s=>s.query("SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname=$1 AND usename=$2 AND position('tenant:write-gate' in query)>0 AND cardinality(pg_blocking_pids(pid))>0",[databases[0],runtimeRole]));
+   const {rows:[row]}=await admin.withAdminSession(s=>s.query("SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname=$1 AND usename=$2 AND position('tenant:write-gate' in query)>0 AND cardinality(pg_blocking_pids(pid))>0",[source,runtimeRole]));
    if(row.waiting>=writers)return;await new Promise(resolve=>setTimeout(resolve,20));
   }
   assert.fail(`No actual PostgreSQL lock wait observed for ${writers} writers`);
  };
- const migrate=()=>Promise.all([owner,restoreOwner].map(pool=>pool.withAdminSession(applyMigrations))).then(([source])=>source);
- return {migrate,owner,restoreOwner,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
+ const migrate=()=>owner.withAdminSession(async s=>{const applied=await applyMigrations(s);await grant(s);return applied;});
+ return {migrate,owner,restoreTarget,closing,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
 }
 
 export async function backup(f,tenantId){
  const source=await createPostgresRepository({pool:f.tenantPool,tenantId,ensureTenant:false}),key=randomBytes(32).toString('hex');
  const {dump}=readBackupManifest({archive:(await createTenantBackup({repository:source,encryptionKey:key})).archive,encryptionKey:key});
  const control=await f.owner.withAdminSession(async s=>({tenants:(await s.query('SELECT * FROM tenants WHERE tenant_id=$1',[tenantId])).rows,m:(await s.query('SELECT * FROM wimblo_platform.memberships WHERE tenant_id=$1',[tenantId])).rows,i:(await s.query('SELECT * FROM wimblo_platform.global_identities WHERE identity_id IN (SELECT identity_id FROM wimblo_platform.memberships WHERE tenant_id=$1)',[tenantId])).rows}));
- await f.restoreOwner.withAdminSession(async s=>{for(const [table,rows] of [['tenants',control.tenants],['wimblo_platform.global_identities',control.i],['wimblo_platform.memberships',control.m]])for(const row of rows){const k=Object.keys(row);await s.query(`INSERT INTO ${table}(${k.map(identifier).join(',')}) VALUES(${k.map((_,i)=>`$${i+1}`).join(',')})`,k.map(n=>row[n]));}});
- const target=await createPostgresRepository({pool:f.restoreOwner,tenantId,ensureTenant:false,requireRowLevelSecurity:false,allowOwnerRestore:true});
+ const restoreOwner=await f.restoreTarget();
+ await restoreOwner.withAdminSession(async s=>{for(const [table,rows] of [['tenants',control.tenants],['wimblo_platform.global_identities',control.i],['wimblo_platform.memberships',control.m]])for(const row of rows){const k=Object.keys(row);await s.query(`INSERT INTO ${table}(${k.map(identifier).join(',')}) VALUES(${k.map((_,i)=>`$${i+1}`).join(',')})`,k.map(n=>row[n]));}});
+ const target=await createPostgresRepository({pool:restoreOwner,tenantId,ensureTenant:false,requireRowLevelSecurity:false,allowOwnerRestore:true});
  return {dump,target};
 }
 export const restoresEqual=async({dump,target})=>{await target.importTenant(dump);const out=await target.exportTenant();for(const x of Object.keys(dump.tenantData))assert.deepEqual(out.tenantData[x],dump.tenantData[x],x);};

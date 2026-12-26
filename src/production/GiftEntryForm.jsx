@@ -18,7 +18,7 @@ const PREFIX='fr-gift';
 // Money is typed as decimal text and parsed to integer cents; the currency is the tenant's and cannot be edited.
 // The Idempotency-Key is minted once per form instance. A retry of the same body reuses it; if the gift is edited after a
 // failed attempt a new key is minted, because the server rejects the same key with a different body.
-export default function GiftEntryForm({client,settings,designations=[],campaigns=[],gift=null,refunded=false,donor=null,onSaved,onCancel,onReload,heading=true,initialDraft=null,newKey=defaultKey,today=defaultToday(),locale}){
+export default function GiftEntryForm({client,settings,designations=[],campaigns=[],gift=null,refundCap=null,donor=null,onSaved,onCancel,onReload,heading=true,initialDraft=null,newKey=defaultKey,today=defaultToday(),locale}){
   const correcting=Boolean(gift),donorLocked=correcting&&Boolean(gift.acknowledgement),currency=gift?.currency||settings?.baseCurrency,api=useMemo(()=>createFundraisingApi(client),[client]);
   const [draft,setDraft]=useState(()=>({...(correcting?draftFromGift(gift,donor):blankDraft({today})),...(initialDraft||{})}));
   const [errors,setErrors]=useState({}),[failure,setFailure]=useState(null),[phase,setPhase]=useState('idle'),[saved,setSaved]=useState(null),[tick,setTick]=useState(0),[pledges,setPledges]=useState([]);
@@ -56,7 +56,7 @@ export default function GiftEntryForm({client,settings,designations=[],campaigns
   async function submit(event){
     event?.preventDefault?.();
     if(busy.current||phase==='saved')return;
-    const result=validateGiftDraft(draft,{currency,locale,gift,refunded,terms});
+    const result=validateGiftDraft(draft,{currency,locale,gift,refundCap,terms});
     setErrors(result.errors);setFailure(null);
     if(!result.ok){setTick(count=>count+1);return;}
     if(unbalanced)return;

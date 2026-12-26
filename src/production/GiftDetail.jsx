@@ -11,6 +11,10 @@ import {todayIn} from './fundraisingForms.js';
 import {useDonorNames} from './fundraisingDonors.js';
 import {ACK_CHANNELS,GIFT_KINDS,GIFT_STATUSES,GIFT_TYPES,PAYMENT_METHODS,designationPath,labelOf,RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
+
+// What the latest refund left, the most a correction may go back up to. Refunds only lower it, so it is the smallest.
+const refundCap=adjustments=>{const left=(adjustments||[]).filter(item=>item.kind==='refund').map(item=>item.afterFacts?.amountCents).filter(Number.isSafeInteger);
+  return left.length?Math.min(...left):null;};
 import {useWording} from './wording.jsx';
 import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
@@ -70,7 +74,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
         {name:'channel',label:'Channel',type:'select',required:true,options:ACK_CHANNELS,placeholder:'Choose a channel'},{name:'notes',label:'Notes',type:'textarea',maxLength:2000}]}
       onSubmit={async values=>done(await api.acknowledgeGift(gift.giftId,{expectedVersion:gift.version,acknowledgedOn:values.acknowledgedOn,channel:values.channel,...(values.notes?{notes:values.notes}:{})}))}/>,
     correct:<FundraisingDialog title={`Correct ${giftWord}`} onClose={close} idPrefix="fr-correct">
-      <GiftEntryForm client={client} gift={gift} refunded={adjustments?.some(item=>item.kind==='refund')}
+      <GiftEntryForm client={client} gift={gift} refundCap={refundCap(adjustments)}
         donor={{partyId:gift.partyId,displayName:donorName}} designations={designations} campaigns={campaigns} locale={locale} today={today} heading={false}
         onSaved={updated=>{resource.reload();onChanged?.(updated);}} onCancel={close} onReload={reload}/></FundraisingDialog>,
     fiscal:<FundraisingActionDialog title="Reassign reporting fiscal year" idPrefix="fr-fiscal"
