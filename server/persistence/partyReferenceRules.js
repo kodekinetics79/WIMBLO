@@ -43,5 +43,23 @@ export const PARTY_IDS_IN_JSON=Object.freeze([
  json('fundraising_gift_imports',['summary']),json('durable_jobs',['payload'],'wimblo_platform'),json('crm_party_profiles',['field_values']),
  json('fundraising_receipts',['snapshot']),json('fundraising_annual_receipts',['snapshot']),json('fundraising_giving_statements',['snapshot']),
  json('fundraising_gift_adjustments',['before_facts','after_facts']),json('crm_party_merges',['source_snapshot','target_snapshot']),
- json('party_events',['details']),json('fundraising_events',['details']),json('grant_events',['details'])
+ json('party_events',['details']),json('fundraising_events',['details']),json('grant_events',['details']),
+ // The audit of a merge names both IDs.
+ json('sensitive_audit',['details'],'wimblo_platform'),
+ // Saved responses, replayed when the same request is sent again.
+ ...['event','intelligence','marketing','membership','payment','service','volunteer'].map(area=>json(`${area}_requests`,['result']))
 ].flat());
+
+// Every other JSON or uuid array column of a tenant table, and why it holds no person or organization ID.
+const without=(reason,table,column,schema)=>Object.freeze(schema?{schema,table,column,reason}:{table,column,reason});
+export const WITHOUT_PARTY_IDS=Object.freeze([
+ without('type, search text, tag and list only','crm_directory_views','definition'),
+ without('task status, reminder time and job ID','crm_task_events','details'),
+ without('lead ID, status and probability','opportunity_stage_events','details'),
+ without('benefit names','event_sponsorships','benefits'),
+ without('quote lines: products and prices','sales_quote_drafts','lines'),
+ without('staff identity IDs','sales_team_targets','member_ids'),
+ without('staff and module administration','control_audit','details','wimblo_platform'),
+ without('module setup history','module_events','details','wimblo_platform'),
+ without('module settings','tenant_modules','config','wimblo_platform')
+]);

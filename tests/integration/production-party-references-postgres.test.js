@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {applyMigrations,applicationRoleGrants,createPostgresPool} from '../../server/persistence/index.js';
-import {PARTY_REFERENCE_RULES,PARTY_IDS_IN_JSON} from '../../server/persistence/partyReferenceRules.js';
+import {PARTY_REFERENCE_RULES,PARTY_IDS_IN_JSON,WITHOUT_PARTY_IDS} from '../../server/persistence/partyReferenceRules.js';
 
 const baseValue=process.env.WIMBLO_FOUNDATION_VERIFY_PG_URL||'postgres://wimblo_admin:wimblo-foundation@127.0.0.1:57733/wimblo_foundation';
 const identifier=value=>{assert.match(value,/^[a-z_][a-z0-9_]{0,62}$/);return `"${value}"`;};
@@ -17,6 +17,17 @@ const name=row=>`${row.schema&&row.schema!=='public'?`${row.schema}.`:''}${row.t
 async function compare(session){
  const found=new Set((await session.query(REFERENCES)).rows.map(name));
  const declared=new Set(PARTY_REFERENCE_RULES.map(name));
+ return {missing:[...found].filter(x=>!declared.has(x)).sort(),stale:[...declared].filter(x=>!found.has(x)).sort()};
+}
+
+// Columns that could hide an ID from the catalog query above: JSON and uuid arrays on any table that belongs to a tenant.
+const OPAQUE=`SELECT n.nspname AS schema,c.relname AS table,a.attname AS column FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid AND c.relkind IN('r','p') JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname IN('public','wimblo_platform') AND a.attnum>0 AND NOT a.attisdropped AND a.atttypid IN('json'::regtype,'jsonb'::regtype,'uuid[]'::regtype)
+  AND EXISTS(SELECT 1 FROM pg_attribute t WHERE t.attrelid=c.oid AND t.attname='tenant_id' AND NOT t.attisdropped)`;
+async function compareOpaque(session){
+ const found=new Set((await session.query(OPAQUE)).rows.map(name));
+ const listed=[...PARTY_IDS_IN_JSON,...WITHOUT_PARTY_IDS].map(name),declared=new Set(listed);
+ assert.equal(listed.length,declared.size,'no column is listed twice');
  return {missing:[...found].filter(x=>!declared.has(x)).sort(),stale:[...declared].filter(x=>!found.has(x)).sort()};
 }
 
@@ -71,11 +82,20 @@ test('every column that holds a person, organization or contact ID is declared',
   });
   assert.deepEqual(reported,{missing:['probe_keyed.owner_ref','probe_loose.sponsor_party_id'],stale:[]});
  });
- await t.test('every listed JSON column that can hold an ID exists',async()=>{
-  const missing=await f.owner.withAdminSession(async s=>(await s.query(`SELECT w.value AS listed FROM unnest($1::text[]) w(value) WHERE NOT EXISTS(
-    SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(split_part(w.value,'|',1)) AND a.attname=split_part(w.value,'|',2) AND a.attnum>0 AND NOT a.attisdropped AND a.atttypid='jsonb'::regtype)`,
-   [PARTY_IDS_IN_JSON.map(entry=>`${entry.schema??'public'}.${entry.table}|${entry.column}`)])).rows.map(row=>row.listed));
-  assert.deepEqual(missing,[]);assert.ok(PARTY_IDS_IN_JSON.length>=13);
+ await t.test('every JSON and uuid array column of a tenant table is declared, with or without IDs',async()=>{
+  assert.deepEqual(await f.owner.withAdminSession(compareOpaque),{missing:[],stale:[]});
+  assert.ok(PARTY_IDS_IN_JSON.some(entry=>name(entry)==='wimblo_platform.sensitive_audit.details'));
+  for(const entry of WITHOUT_PARTY_IDS)assert.ok(entry.reason?.length>5,name(entry));
+ });
+ await t.test('a new JSON, jsonb or uuid array column is reported',async()=>{
+  const reported=await f.owner.withAdminSession(async s=>{
+   await s.query('BEGIN');
+   try{
+    await s.query('CREATE TABLE probe_opaque(tenant_id uuid,a json,b jsonb,members uuid[])');
+    return await compareOpaque(s);
+   }finally{await s.query('ROLLBACK');}
+  });
+  assert.deepEqual(reported,{missing:['probe_opaque.a','probe_opaque.b','probe_opaque.members'],stale:[]});
  });
 });
 

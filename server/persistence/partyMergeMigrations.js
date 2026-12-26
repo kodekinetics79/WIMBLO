@@ -50,6 +50,13 @@ export const partyMergeMigrations=migration=>[
  patchFunction('public.wimblo_crm_recognition_guard()',"(NEW.kind='soft_credit' AND NEW.party_id=gift.party_id) OR","(NEW.kind='soft_credit' AND public.wimblo_crm_same_person(NEW.party_id,gift.party_id)) OR"),
  patchFunction('public.wimblo_crm_recognition_guard()',"AND p.status='active' AND p.import_retired_at IS NULL FOR SHARE)","AND p.status<>'merged' AND p.import_retired_at IS NULL FOR SHARE)"),
  patchFunction('public.wimblo_crm_recognition_guard()','AND e.gift_id=NEW.gift_id AND e.party_id=NEW.party_id AND e.kind=NEW.kind\n         AND','AND e.gift_id=NEW.gift_id AND (e.party_id=NEW.party_id OR (NOT restoring AND public.wimblo_crm_same_person(e.party_id,NEW.party_id))) AND e.kind=NEW.kind\n         AND'),
+ patchFunction('public.wimblo_crm_recognition_guard()','Recognition requires an eligible gift and active party','Recognition requires an eligible gift and party'),
+ // The dropped key tied every gift to its pledge's donor, whatever the gift's status; the guard must check before it skips unposted gifts.
+ patchFunction('public.wimblo_pledge_linked_gift_guard()',"IF NEW.pledge_id IS NULL OR NEW.status<>'posted' THEN RETURN NEW; END IF;",`IF NEW.pledge_id IS NULL THEN RETURN NEW; END IF;
+   SELECT party_id INTO v_pledge FROM public.fundraising_pledges WHERE tenant_id=NEW.tenant_id AND pledge_id=NEW.pledge_id;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Pledge was not found' USING ERRCODE='23503'; END IF;
+   IF NOT public.wimblo_crm_same_person(NEW.party_id,v_pledge.party_id) THEN RAISE EXCEPTION 'A pledge gift must match donor and currency' USING ERRCODE='23514',CONSTRAINT='fundraising_gift_pledge_capacity'; END IF;
+   IF NEW.status<>'posted' THEN RETURN NEW; END IF;`),
  // A survivor statement lists the whole group, so an earlier record's issued statement must be voided first.
  `CREATE FUNCTION public.wimblo_giving_statement_group_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $function$
    BEGIN
@@ -94,7 +101,7 @@ AS $function$
     frozen:=TG_TABLE_NAME IN ('people','organizations','crm_party_profiles');
     IF TG_TABLE_NAME='crm_subjects' AND TG_OP<>'INSERT' THEN frozen:=OLD.party_id IS NOT NULL; END IF;
     -- These rows continue a record that already exists. Everything else inserted for a merged person starts something new.
-    continues:=TG_OP='INSERT' AND TG_TABLE_NAME IN ('opportunity_stage_events','crm_task_events','crm_note_revisions','crm_document_revisions','crm_document_scans',
+    continues:=TG_OP='INSERT' AND TG_TABLE_NAME IN ('opportunity_stage_events','crm_task_events','crm_note_revisions','crm_document_revisions',
       'fundraising_gift_allocations','fundraising_gift_adjustments','fundraising_fiscal_assignments','fundraising_receipts','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_events',
       'grant_documents','grant_milestones','grant_gift_links','grant_events');
     FOR r IN SELECT value FROM jsonb_array_elements(CASE WHEN TG_OP='INSERT' THEN jsonb_build_array(to_jsonb(NEW)) WHEN TG_OP='DELETE' THEN jsonb_build_array(to_jsonb(OLD)) ELSE jsonb_build_array(to_jsonb(OLD),to_jsonb(NEW)) END) LOOP
@@ -113,7 +120,7 @@ AS $function$
      END IF;
      ids:=ids||ARRAY(SELECT COALESCE(s.party_id,l.party_id,o.party_id) FROM public.crm_subjects s LEFT JOIN public.leads l ON l.tenant_id=s.tenant_id AND l.lead_id=s.lead_id LEFT JOIN public.opportunities o ON o.tenant_id=s.tenant_id AND o.opportunity_id=s.opportunity_id WHERE s.tenant_id=tenant AND s.subject_id=ANY(subject_ids)
       -- Work on a retained lead or opportunity continues; new work on the retained person's own page does not.
-      AND (TG_OP<>'INSERT' OR s.party_id IS NOT NULL OR TG_TABLE_NAME='crm_import_source_mappings' OR NOT EXISTS(SELECT 1 FROM public.crm_party_merges m WHERE m.tenant_id=tenant AND m.source_party_id=COALESCE(l.party_id,o.party_id))));
+      AND (TG_OP<>'INSERT' OR s.party_id IS NOT NULL OR TG_TABLE_NAME='crm_import_source_mappings' OR NOT EXISTS(SELECT 1 FROM public.crm_party_merges m WHERE m.tenant_id=tenant AND m.policy_version='history-v2' AND m.source_party_id=COALESCE(l.party_id,o.party_id))));
      IF r ? 'gift_id' THEN ids:=ids||ARRAY(SELECT party_id FROM public.fundraising_gifts WHERE tenant_id=tenant AND gift_id=(r->>'gift_id')::uuid); END IF;
      IF r ? 'annual_receipt_id' THEN ids:=ids||ARRAY(SELECT party_id FROM public.fundraising_annual_receipts WHERE tenant_id=tenant AND annual_receipt_id=(r->>'annual_receipt_id')::uuid); END IF;
      IF r ? 'grant_id' THEN ids:=ids||ARRAY(SELECT funder_party_id FROM public.grant_applications WHERE tenant_id=tenant AND grant_id=(r->>'grant_id')::uuid); END IF;
@@ -133,7 +140,7 @@ AS $function$
      END IF;
      FOR id IN SELECT DISTINCT value FROM unnest(ids) value WHERE value IS NOT NULL ORDER BY value LOOP
       IF EXISTS(SELECT 1 FROM public.parties WHERE tenant_id=tenant AND party_id=id AND status='merged')
-        AND NOT (NOT frozen AND EXISTS(SELECT 1 FROM public.crm_party_merges WHERE tenant_id=tenant AND source_party_id=id)
+        AND NOT (NOT frozen AND EXISTS(SELECT 1 FROM public.crm_party_merges WHERE tenant_id=tenant AND source_party_id=id AND policy_version='history-v2')
          AND (continues OR TG_OP='UPDATE' AND (r=to_jsonb(OLD) OR id=ANY(before_ids)))) THEN
        RAISE EXCEPTION 'Retained merged identity cannot receive changes' USING ERRCODE='23505',CONSTRAINT='crm_merge_terminal_reference';
       END IF;
@@ -141,6 +148,12 @@ AS $function$
      END LOOP;
      before_ids:=array_remove(ids,NULL); -- a NULL here would turn the refusal below into "unknown", which passes
     END LOOP;
+    -- A retained record keeps every merged ID it names; moving it to someone else changes the retained history.
+    IF TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM unnest(ARRAY['party_id','from_party_id','to_party_id','funder_party_id','subject_id','target_subject_id']) k
+      JOIN public.parties p ON p.tenant_id=tenant AND p.party_id=(to_jsonb(OLD)->>k)::uuid AND p.status='merged'
+      WHERE to_jsonb(NEW)->>k IS DISTINCT FROM to_jsonb(OLD)->>k) THEN
+     RAISE EXCEPTION 'Retained merged identity cannot receive changes' USING ERRCODE='23505',CONSTRAINT='crm_merge_terminal_reference';
+    END IF;
     -- Reopening an ended relationship starts it again.
     IF TG_TABLE_NAME='relationships' AND TG_OP='UPDATE' THEN
      IF NEW.status='active' AND OLD.status<>'active' AND EXISTS(SELECT 1 FROM public.crm_party_merges WHERE tenant_id=tenant AND source_party_id IN(NEW.from_party_id,NEW.to_party_id)) THEN
@@ -169,6 +182,11 @@ AS $function$
      OR EXISTS(SELECT 1 FROM wimblo_platform.sensitive_audit a WHERE a.tenant_id=tenant AND a.action='party.merge.committed'
       AND NOT EXISTS(SELECT 1 FROM public.crm_party_merges m WHERE m.tenant_id=a.tenant_id AND m.merge_id=a.transaction_key AND m.source_party_id::text=a.target_id)) THEN
      RAISE EXCEPTION 'Restored merge history has no matching receipt' USING ERRCODE='23514',CONSTRAINT='crm_merge_restore_invalid';
+    END IF;
+    -- Only a merge with history keeps the source's profile; the older merge refused a source that had one.
+    IF EXISTS(SELECT 1 FROM public.crm_party_profiles f JOIN public.parties p ON p.tenant_id=f.tenant_id AND p.party_id=f.party_id WHERE f.tenant_id=tenant AND p.status='merged'
+      AND NOT EXISTS(SELECT 1 FROM public.crm_party_merges m WHERE m.tenant_id=tenant AND m.source_party_id=f.party_id AND m.policy_version='history-v2')) THEN
+     RAISE EXCEPTION 'Restored merged person cannot have a profile' USING ERRCODE='23514',CONSTRAINT='crm_merge_restore_invalid';
     END IF;
     FOR entry IN SELECT * FROM public.crm_party_merges WHERE tenant_id=tenant ORDER BY merge_id LOOP
      IF NOT EXISTS(SELECT 1 FROM wimblo_platform.memberships WHERE tenant_id=tenant AND identity_id=entry.actor_identity_id) THEN RAISE EXCEPTION 'Restored merge actor is missing' USING ERRCODE='23514',CONSTRAINT='crm_merge_restore_invalid'; END IF;
@@ -265,7 +283,7 @@ AS $function$
    END $function$`,
  `CREATE FUNCTION public.wimblo_crm_merge_commit_v2(p_merge uuid,p_review jsonb,p_reason text,p_key text,p_request_sha text,p_review_sha text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $function$
    DECLARE tenant uuid:=public.wimblo_current_tenant(); actor uuid:=NULLIF(current_setting('wimblo.actor_identity_id',true),'')::uuid; auth jsonb; fresh jsonb; saved public.crm_party_merges%ROWTYPE; source uuid; target uuid; stamp timestamptz:=clock_timestamp(); n integer;
-    s public.crm_party_profiles%ROWTYPE; t public.crm_party_profiles%ROWTYPE; new_tags text[]; new_lists text[]; new_fields jsonb;
+    s public.crm_party_profiles%ROWTYPE; t public.crm_party_profiles%ROWTYPE; audit wimblo_platform.sensitive_audit; intended jsonb; new_tags text[]; new_lists text[]; new_fields jsonb;
    BEGIN
     auth:=public.wimblo_crm_merge_authorize(actor,true);
     IF p_merge IS NULL OR p_review IS NULL OR p_reason IS NULL OR char_length(btrim(p_reason)) NOT BETWEEN 10 AND 1000 OR p_key IS NULL OR char_length(p_key) NOT BETWEEN 1 AND 200 OR p_request_sha IS NULL OR p_request_sha !~ '^[a-f0-9]{64}$' OR p_review_sha IS NULL OR p_review_sha !~ '^[a-f0-9]{64}$' THEN RAISE EXCEPTION 'Reviewed merge input is invalid' USING ERRCODE='23514'; END IF;
@@ -302,7 +320,12 @@ AS $function$
     INSERT INTO public.party_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at) VALUES
      (tenant,gen_random_uuid(),'party',source,'party.merged',actor,jsonb_build_object('mergeId',p_merge,'targetPartyId',target,'reason',btrim(p_reason)),stamp),
      (tenant,gen_random_uuid(),'party',target,'party.merge_received',actor,jsonb_build_object('mergeId',p_merge,'sourcePartyId',source,'reason',btrim(p_reason)),stamp);
-    PERFORM wimblo_platform.append_sensitive_audit(p_merge,'party.merge.committed','party',source::text,jsonb_build_object('mergeId',p_merge,'sourcePartyId',source,'targetPartyId',target,'reason',btrim(p_reason),'policy','history-v2'));
+    -- The append keeps whatever is already under this key, so compare what it returns with what was meant.
+    intended:=jsonb_build_object('mergeId',p_merge,'sourcePartyId',source,'targetPartyId',target,'reason',btrim(p_reason),'policy','history-v2');
+    audit:=wimblo_platform.append_sensitive_audit(p_merge,'party.merge.committed','party',source::text,intended);
+    IF audit.actor_identity_id IS DISTINCT FROM actor OR audit.details IS DISTINCT FROM intended THEN
+     RAISE EXCEPTION 'Merge audit record does not match' USING ERRCODE='23505',CONSTRAINT='crm_merge_audit_conflict';
+    END IF;
     RETURN to_jsonb(saved);
    END $function$`,
  `REVOKE ALL ON FUNCTION public.wimblo_crm_merge_unready(uuid[]),public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text) FROM PUBLIC`,

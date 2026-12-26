@@ -25,7 +25,8 @@ test('the new pledge key is added and validated before the old keys are removed'
 
 test('the runtime role may read groups and may not run the new merge',()=>{
  const grants=applicationRoleGrants('wimblo_app').join('\n');
- for(const signature of ['wimblo_crm_party_group(uuid)','wimblo_crm_same_person(uuid,uuid)','wimblo_crm_party_survivors()'])
+ assert.equal(grants.includes('wimblo_crm_party_survivors'),false,'no server code calls it');
+ for(const signature of ['wimblo_crm_party_group(uuid)','wimblo_crm_same_person(uuid,uuid)'])
   assert.ok(grants.includes(`GRANT EXECUTE ON FUNCTION public.${signature} TO wimblo_app`),signature);
  for(const name of ['wimblo_crm_merge_unready','wimblo_crm_merge_review_v2','wimblo_crm_merge_commit_v2']){
   assert.equal(grants.includes(name),false,name);
