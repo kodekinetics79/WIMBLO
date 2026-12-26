@@ -37,6 +37,8 @@ export function GiftPayment({client,gift,admin,onConfirm,blocked={},arrive,check
   useEffect(()=>{if(arrive.current&&(code||failed)){arrive.current=false;line.current?.focus();}},[resource.status,resource.data]);
   const text=failed?`Payment status unavailable${resource.error.kind==='reauth'?`. ${resource.error.message}`:''}`
     :!code?'Checking payment status…'
+    // A voided or refunded gift still shows its first amount above, so the money held is not compared with it.
+    :code==='refund_due'&&gift.status!=='posted'?`Payments still holds money for this ${giftWord}.${admin?' Record any refund due in Payments.':''}`
     :code==='refund_due'&&admin?`Payments holds more than the ${giftWord} amount. Check the ${giftWord}, then record any refund due in Payments.`
     :paymentStatusWords('gift',code,giftWord);
   // The retry button goes while the status is read again, so focus moves to the line first.
@@ -65,7 +67,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const stale=resource.status==='error'&&resource.data!==null,stalled=useRef(null),behind=useRef(false);
   if(resource.status!=='loading')behind.current=stale;
   const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.personPartyId??gift.partyId]:[],terms);
-  useEffect(()=>{if(stale){arrive.current=false;stalled.current?.focus();}},[resource.status]);
+  // An open dialog blocks the page, so the warning takes focus again when the dialog closes.
+  useEffect(()=>{if(stale){arrive.current=false;stalled.current?.focus();}},[resource.status,dialog]);
   const gate=resourceGate(resource,{loading:`Opening the ${giftWord}…`});
   const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':`Back to ${lower(terms.gift.plural)}`}</button>:null;
   if(gate)return <section aria-label={giftTerm}>{back}{gate}</section>;
@@ -82,7 +85,9 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const refund=refundForm({gift,giftWord,today,locale,pathOf,reason:REASON});
   // The server does not say how much is missing, so the amount starts empty.
   const part=refundForm({gift,giftWord,today,locale,pathOf,reason:REASON,kind:'part'});
-  const confirm={...part,description:['Check Payments first. Enter only the amount refunded or lost there. Too large an amount cannot be put back.',
+  // Payments shows running totals, so the form asks only for what has not been taken off the gift yet.
+  const confirm={...part,description:[`Check Payments first. Enter only what has not yet been taken off this ${giftWord}.`,
+    `What stays on the ${giftWord} must equal what Payments still holds. Too large an amount cannot be put back.`,
     `If the ${giftWord} amount was corrected by mistake, correct the ${giftWord} and do not record a refund.`,part.description].join(' ')};
   async function sendRefund(values){
     const body=refund.body(values),key=JSON.stringify(body),{ids}=refunds.current;

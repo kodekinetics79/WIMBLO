@@ -1414,7 +1414,7 @@ test('a linked gift corrected upward is not called refunded, and the form says t
 
 test('an over-entered refund is warned against, and the excess it leaves does not ask for a refund as if one were owed',async()=>{
   const {dialog}=confirmDialog(stubClient({}));
-  assert.match(dialog().props.description,/Check Payments first\. Enter only the amount refunded or lost there\. Too large an amount cannot be put back\./);
+  assert.match(dialog().props.description,/Check Payments first\. Enter only what has not yet been taken off this gift\./);
   assert.match(dialog().props.description,/does not send money/);
   for(const admin of [false,true]){
     const words=textOf(lineOf((await payment('refund_due',{admin})).tree()));
@@ -1488,4 +1488,39 @@ test('an unconfirmed refund stays unconfirmed when the sign-in turns out to be o
   });
   const fresh=refundDialog(gift,{[`POST /fundraising/gifts/${gift.giftId}/refund`]:refusal(403,'private','SIGN_IN_AGAIN')}).dialog;
   await assert.rejects(fresh.onSubmit(values),error=>describeFundraisingError(error).kind==='reauth');
+});
+
+test('after an earlier confirmed refund the form asks only for what has not been taken off yet',()=>{
+  const adjustments=[{adjustmentId:ID(91),kind:'refund',amountCents:1000,effectiveDate:'2026-11-05',beforeFacts:{},afterFacts:{amountCents:9000,status:'posted'},reason:'Part back',createdAt:'2026-11-05T10:00:00.000Z'}];
+  const {dialog}=confirmDialog(stubClient({}),{seed:{detail:{gift:{...gift,amountCents:9000},events:[],receipts:[],adjustments}}});
+  assert.ok(dialog().props.description.startsWith('Check Payments first. Enter only what has not yet been taken off this gift. '
+    +'What stays on the gift must equal what Payments still holds. Too large an amount cannot be put back. '
+    +'If the gift amount was corrected by mistake, correct the gift and do not record a refund. '),dialog().props.description);
+  assert.doesNotMatch(dialog().props.description,/refunded or lost there/);
+});
+
+test('money still held for a voided or fully refunded gift is not compared with the amount in the heading',async()=>{
+  for(const status of ['voided','refunded']){
+    const staff=await payment('refund_due',{gift:{...gift,status}}),admin=await payment('refund_due',{gift:{...gift,status},admin:true});
+    assert.equal(textOf(lineOf(staff.tree())),'Payments still holds money for this gift.',status);
+    assert.equal(textOf(lineOf(admin.tree())),'Payments still holds money for this gift. Record any refund due in Payments.',status);
+    const other=await payment('paid',{gift:{...gift,status}});
+    assert.equal(textOf(lineOf(other.tree())),'Payment linked',status);
+  }
+});
+
+test('a warning raised behind the correction dialog takes focus once it is closed',async()=>{
+  const client=stubClient({[`GET /fundraising/gifts/${gift.giftId}`]:()=>{throw refusal(503,'down');}}),h=hookHarness('src/production/GiftDetail.jsx'),
+    props=detailProps({client,access:fundraisingAccess(packs.enabled,'owner')}),formOf=tree=>find(tree,node=>node.type?.name==='GiftEntryForm').props;
+  buttonLabelled(h.render(props),'Correct gift').props.onClick();
+  formOf(h.render(props)).onSaved({...gift,version:4});await flush();
+  const open=h.render(props),warning=find(open,node=>node.type==='div'&&node.props.tabIndex===-1),behind=h.effects().at(-1);
+  assert.ok(warning);
+  formOf(open).onCancel();
+  const closed=h.render(props),after=h.effects().at(-1);
+  assert.ok(!find(closed,node=>node.type?.name==='GiftEntryForm'));assert.equal(buttonLabelled(closed,'Correct gift'),null);
+  assert.ok(after.deps.some((value,index)=>!Object.is(value,behind.deps[index])),'closing the dialog runs the focus step again');
+  let focused=0;warning.props.ref.current={focus:()=>focused++};
+  await runEffects({effects:()=>[after]});
+  assert.equal(focused,1);
 });
