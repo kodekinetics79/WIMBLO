@@ -1,10 +1,13 @@
 // Validation for declarative field specs. A spec is {name,label,type,required,options,help,maxLength,min,max,value,mustBeTrue,validate}.
 // Types: text, textarea, date, select, money, number (whole numbers), checkbox, donor.
 // `when(values)` hides a field, and skips its validation, until the other values call for it.
+import {toLocal} from './workspaceTime.js';
 import {parseMoneyToCents} from './fundraisingMoney.js';
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 export const todayIso=()=>new Date().toISOString().slice(0,10);
+// The calendar day in the workspace time zone, which the server uses for its "not in the future" checks.
+export const todayIn=timeZone=>toLocal(new Date().toISOString(),timeZone).slice(0,10);
 
 const realDate=text=>{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(text))return false;

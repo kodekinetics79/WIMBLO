@@ -221,6 +221,24 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
 
  await enter(tab(page,'Gifts'));
  await enter(page.getByRole('button',{name:/^View gift of \$10\.00/}));
+ // Part of the gift first: it stays posted at the lower amount, and the history says what was refunded and what remains.
+ await enter(button(page,'Refund gift'));
+ const part=dialog('Refund gift');
+ await part.getByText(/does not send money/).waitFor();
+ await part.getByLabel(/How much to refund/).selectOption('part');
+ await part.getByLabel(/^Reason/).fill('Synthetic part refund');
+ await part.getByLabel(/Refund date/).fill(new Date().toISOString().slice(0,10));
+ await part.getByLabel(/Amount refunded/).fill('4.00');
+ await part.getByText('Refunding $4.00. $6.00 stays on the gift. It stays in Education fund.').waitFor();
+ await checkPanel(page,part);
+ const lowered=(await send(page,`${root}/gifts/${extra.giftId}/refund`,click(button(part,'Refund gift')))).gift;
+ assert.deepEqual([lowered.status,lowered.amountCents],['posted',600]);
+ await part.waitFor({state:'detached'});
+ await page.getByText('$4.00 refunded · $6.00 remains').waitFor();
+ await page.getByText('Refunded $4.00. $6.00 remained.').waitFor();
+ await focusKept(page,'after a part refund');
+ await noOverflow(page);
+
  await enter(button(page,'Refund gift'));
  await dialog('Refund gift').getByLabel(/^Reason/).fill('Synthetic refund');
  await dialog('Refund gift').getByLabel(/Refund date/).fill(new Date().toISOString().slice(0,10));

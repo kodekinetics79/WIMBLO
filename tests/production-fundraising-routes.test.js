@@ -146,6 +146,15 @@ test('write bodies are strict: unknown keys, wrong types and a client-supplied a
   assert.equal(calls.length,0);
 });
 
+test('a part refund body reaches the service with its amount, remaining allocations and request id',async()=>{
+  const {calls,service}=stubService(),{app}=buildApp({service,role:'admin'});
+  const body={expectedVersion:1,reason:'part back',refundDate:'2026-06-10',requestId:randomUUID(),amountCents:100,allocations:[{designationId,amountCents:9900}]};
+  assert.equal((await request(app,`/gifts/${giftId}/refund`,{method:'POST',body})).status,200);
+  for(const [key,value] of Object.entries(body))assert.deepEqual(calls[0][1][key],value,key);
+  for(const bad of [{amountCents:1.5},{amountCents:'100'},{requestId:'nope'},{allocations:[]}])assert.equal((await request(app,`/gifts/${giftId}/refund`,{method:'POST',body:{...body,...bad}})).status,400,JSON.stringify(bad));
+  assert.equal(calls.length,1);
+});
+
 test('POST /gifts requires an Idempotency-Key and answers 201 for a new gift and 200 for a replay',async()=>{
   const {calls,service}=stubService(),{app}=buildApp({service});
   assert.equal((await request(app,'/gifts',{method:'POST',body:giftBody})).status,400);
