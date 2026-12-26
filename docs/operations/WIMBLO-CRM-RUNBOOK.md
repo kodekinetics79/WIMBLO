@@ -161,7 +161,7 @@ Wimblo sends no reset email and has no "forgot password" form that takes an addr
 
 ### Identity check (proposal)
 
-This rule is a proposal. The owner still has to decide it, together with who the operators are and the 30-minute limit.
+This rule is a proposal. The owner still has to decide it, together with who the operators are and the 30-minute limit. Do not run a reset for a real person until the owner has decided.
 
 Before running the command, and in writing:
 
@@ -171,9 +171,9 @@ Before running the command, and in writing:
 
 If any step cannot be done, stop and escalate. Do not run the command.
 
-- The person is the only owner of their workspace: a second named approver for the Wimblo service confirms instead of the owner.
+- The person is the only owner of their workspace: a second named approver for the Wimblo service confirms instead of the owner. The approver must not be the operator who runs the command.
 - No number held for the person or the owner: stop and escalate. Do not take one from the request.
-- The person belongs to several workspaces: a reset reaches all of them, so confirm with an owner of each one.
+- The person belongs to several workspaces: a reset reaches all of them, so confirm with an owner of each one. The command does not list them. Find them with a read-only query on `wimblo_platform.memberships` by the person's `identity_id`, and count suspended memberships too.
 
 ### Running it
 
@@ -195,7 +195,7 @@ Anywhere else, read `CONTROL_DATABASE_URL` and `SESSION_SECRET` with the silent 
 - A refused link is logged as `password_reset_failed`, without the link, its ID or an email address.
 - Running the command again cancels the earlier link. `RESET_PASSWORD_ACTION=cancel` cancels without issuing another. Any password or security change also voids an open link.
 - The command refuses a suspended or closed account.
-- It refuses an account without two-step verification, because whoever holds the link could then enrol their own authenticator. After the identity check, and only then, add `RESET_PASSWORD_WITHOUT_TWO_STEP=ALLOW_ACCOUNT_WITHOUT_TWO_STEP`.
+- It refuses an account without two-step verification, because whoever holds the link could then enrol their own authenticator. After the identity check, and only then, add `RESET_PASSWORD_WITHOUT_TWO_STEP=ALLOW_ACCOUNT_WITHOUT_TWO_STEP`. Give that link in person or by phone, never by email: anyone who can read the mailbox could take over the account.
 - The audit rows are `identity.password_reset.issued`, `.cancelled` and `.completed` in `wimblo_platform.control_audit`.
 
 The person opens the link, sets a new password, then signs in and passes two-step verification with their authenticator or a recovery code. A lost authenticator with no recovery code is not handled by this command, and no command handles it yet. Do not edit the database by hand.
