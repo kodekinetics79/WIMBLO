@@ -52,6 +52,15 @@ function drawnPages(pdf){
   });
 }
 
+test('a receipt prints the fixed tax line only where its stored record carries one',async()=>{
+  const words=async document=>drawnPages(await renderDocumentPdf(document)).flat().join('\n');
+  const earlier=receipt('Riley Morgan');
+  assert.match(await words(earlier),/Tax treatment: Not determined\./);
+  const {taxDeductibility,...snapshot}=earlier.snapshot;
+  const current=await words({...earlier,snapshot});
+  assert.doesNotMatch(current,/Tax treatment|undefined/);assert.match(current,/Approved synthetic words\./);
+});
+
 test('the same snapshot gives the same bytes, here and in another process',async()=>{
   const here=[];
   for(const document of [receipt(),annual,statement()]){
@@ -126,4 +135,12 @@ test('an annual receipt states what was received and infers nothing about deduct
   const text=drawnPages(await renderDocumentPdf({kind:'annual_receipt',receiptNumber:'R-000002',issuedOn:'2026-01-10T00:00:00.000Z',snapshotSha256:'b'.repeat(64),snapshot})).flat();
   assert.doesNotMatch(text.join(' '),/deductib|tax treatment/i);
   assert.deepEqual(text.filter(run=>/USD/.test(run)),['USD 100.01','USD 100.02','USD 200.03'],'the only amounts are the gifts received and their total');
+});
+
+test('HUF and PKR documents print two decimals, as the amounts are stored',async()=>{
+  for(const currency of ['HUF','PKR']){
+    const base=receipt('Riley Morgan');
+    const words=drawnPages(await renderDocumentPdf({...base,snapshot:{...base.snapshot,currency}})).flat().join('\n');
+    assert.match(words,new RegExp(`${currency} 1,234\\.56|1,234\\.56 ${currency}`),currency);
+  }
 });

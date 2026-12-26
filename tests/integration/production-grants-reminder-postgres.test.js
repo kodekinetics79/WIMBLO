@@ -29,7 +29,7 @@ async function login(t,origin,{email,password,secret}){
 
 test('Grants reminders use the real queue, worker, CRM task API and tenant audit',async t=>{
  const root=fileURLToPath(new URL('../../',import.meta.url));
- const {tenantPool,origin,accounts}=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeGrants:true,includeStaff:true});
+ const {tenantPool,origin,accounts}=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeFundraising:true,includeGrants:true,includeStaff:true});
  const {tenantId,owner,staff,viewer}=accounts.desktop;
  const [write,read,foreign]=await Promise.all([owner,viewer,accounts.mobile.owner].map(user=>login(t,origin,user)));
  const {party}=await write('/api/crm/organizations',{displayName:'Local foundation',legalName:'Local foundation'});
@@ -222,5 +222,17 @@ test('Grants reminders use the real queue, worker, CRM task API and tenant audit
   const id=await add('Race with demotion');
   await interrupt(()=>write('/api/auth/members/'+staff.identityId,{expectedVersion:3,role:'viewer'},200,'PATCH'));
   checkSuppressed((await jobs(id))[0]);
+ });
+
+ await t.test('a grant may use the saved base currency even when it has no two decimals',async()=>{
+  // A currency saved before the two-decimal rule.
+  await rows(`INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'JPY')
+   ON CONFLICT (tenant_id) DO UPDATE SET base_currency='JPY'`);
+  assert.equal((await read('/api/grants')).baseCurrency,'JPY');
+  const input={funderPartyId:party.partyId,name:'Saved currency',currency:'JPY',requestedCents:10000,applicationDeadline:'2026-01-31'};
+  const {grant:saved}=await write('/api/grants',input);
+  assert.equal(saved.currency,'JPY');
+  assert.equal((await read('/api/grants/'+saved.grantId)).baseCurrency,'JPY');
+  await write('/api/grants',{...input,currency:'KWD'},400);
  });
 });
