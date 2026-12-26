@@ -75,8 +75,9 @@ const CASES=[
  {name:'withdrawn before the survivor grant',steps:[['old','withdraw'],['kept','grant']],eligible:true},
  {name:'withdrawn after the survivor grant',steps:[['kept','grant'],['old','withdraw']],eligible:false},
  {name:'withdrawn at the same instant',steps:[['kept','grant','same'],['old','withdraw','same']],eligible:false},
- {name:'suppressed only',steps:[['kept','grant'],['old','suppress']],eligible:true},
- {name:'suppressed then released',steps:[['kept','grant'],['old','suppress'],['old','release']],eligible:true},
+ {name:'suppressed only',steps:[['kept','grant'],['old','suppress']],eligible:false},
+ {name:'suppressed then released',steps:[['kept','grant'],['old','suppress'],['old','release']],eligible:false},
+ {name:'suppressed, then the survivor agrees again',steps:[['kept','grant'],['old','suppress'],['kept','withdraw'],['kept','grant']],eligible:true},
  {name:'withdrawn then granted again',steps:[['kept','grant'],['old','withdraw'],['old','grant']],eligible:true},
  {name:'allowed again by staff',steps:[['kept','grant'],['old','withdraw'],['kept','withdraw'],['kept','grant']],eligible:true}
 ];
