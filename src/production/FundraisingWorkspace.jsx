@@ -29,7 +29,7 @@ export default function FundraisingWorkspace(props){
 
 // Everything behind the capability check. Settings load first: until they exist every gift, campaign and pledge route
 // answers CONFLICT, so an unconfigured organization sees setup (owner/admin) or a plain explanation (everyone else).
-function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today}){
+function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),donors=useMemo(()=>createDonorDirectory(client,seed?.donors),[client]);
   const settings=useResource(signal=>api.getSettings({signal}),[client],seed?.settings);
   const configured=settings.data?.configured===true;
@@ -52,7 +52,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
     {access.canAdmin?<FundraisingSettings client={client} settings={settings.data} firstRun canWrite onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>
       :<section className="prod-empty fr-state"><h2>Fundraising is not set up yet</h2><p>An owner or admin must finish fundraising setup before {lower(terms.gift.plural)} can be recorded.</p></section>}</section>;
 
-  const shared={client,access:{...access,canRecognize},currency:settings.data.baseCurrency,locale,today,seed,reference:reference.data||NO_REFERENCE,donors};
+  const shared={client,access:{...access,canRecognize},currency:settings.data.baseCurrency,locale,today,timeZone,seed,reference:reference.data||NO_REFERENCE,donors};
   const move=(key,event)=>{
     const index=tabs.findIndex(([name])=>name===active),next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index-1+tabs.length)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:null;
     if(next===null)return;

@@ -7,7 +7,7 @@ import {ReceiptPrepareDialog} from './FundraisingReceiptDialogs.jsx';
 import GiftEntryForm from './GiftEntryForm.jsx';
 import {resourceGate,statusBadge,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
-import {todayIso} from './fundraisingForms.js';
+import {todayIn} from './fundraisingForms.js';
 import {useDonorNames} from './fundraisingDonors.js';
 import {ACK_CHANNELS,GIFT_KINDS,GIFT_STATUSES,GIFT_TYPES,PAYMENT_METHODS,designationPath,labelOf,RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
@@ -23,7 +23,7 @@ function fiscalStartYear(gift){const label=gift.fiscalAssignment?.fiscalYearLabe
 
 // One gift: facts, allocations, history and the actions the signed-in role may take. Every change carries the saved version;
 // a 409 from the server becomes a Reload prompt rather than a silent overwrite.
-export default function GiftDetail({client,access,giftId,reference,donors,locale,seed=null,today=todayIso(),onClose,onChanged,fromRecognition=false}){
+export default function GiftDetail({client,access,giftId,reference,donors,locale,seed=null,timeZone,today=todayIn(timeZone),onClose,onChanged,fromRecognition=false}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const {terms}=useWording(),giftTerm=terms.gift.singular,giftWord=lower(giftTerm),donorWord=lower(terms.donor.singular);
   const REASON=reasonField(giftWord),EVENT_LABELS=eventLabels(giftTerm),aGift=an(giftWord);
@@ -66,11 +66,12 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
        submitLabel={`Refund ${giftWord}`} onClose={closeRefund} onReload={reload} fields={refund.fields} footer={refund.footer} onSubmit={sendRefund}/>,
     ack:<FundraisingActionDialog title={`Acknowledge ${giftWord}`} idPrefix="fr-ack" description={`Record that the ${donorWord} was thanked. ${acknowledgedOnce}.`}
        submitLabel="Record acknowledgement" onClose={close} onReload={reload}
-      fields={[{name:'acknowledgedOn',label:'Acknowledged on',type:'date',required:true,defaultToday:true,min:gift.giftDate,max:today},
+      fields={[{name:'acknowledgedOn',label:'Acknowledged on',type:'date',required:true,value:today,min:gift.giftDate,max:today},
         {name:'channel',label:'Channel',type:'select',required:true,options:ACK_CHANNELS,placeholder:'Choose a channel'},{name:'notes',label:'Notes',type:'textarea',maxLength:2000}]}
       onSubmit={async values=>done(await api.acknowledgeGift(gift.giftId,{expectedVersion:gift.version,acknowledgedOn:values.acknowledgedOn,channel:values.channel,...(values.notes?{notes:values.notes}:{})}))}/>,
     correct:<FundraisingDialog title={`Correct ${giftWord}`} onClose={close} idPrefix="fr-correct">
-      <GiftEntryForm client={client} gift={gift} donor={{partyId:gift.partyId,displayName:donorName}} designations={designations} campaigns={campaigns} locale={locale} today={today} heading={false}
+      <GiftEntryForm client={client} gift={gift} refunded={adjustments?.some(item=>item.kind==='refund')}
+        donor={{partyId:gift.partyId,displayName:donorName}} designations={designations} campaigns={campaigns} locale={locale} today={today} heading={false}
         onSaved={updated=>{resource.reload();onChanged?.(updated);}} onCancel={close} onReload={reload}/></FundraisingDialog>,
     fiscal:<FundraisingActionDialog title="Reassign reporting fiscal year" idPrefix="fr-fiscal"
       description="The transaction date stays unchanged. This changes only the fiscal year used by reports and preserves the previous assignment in history."

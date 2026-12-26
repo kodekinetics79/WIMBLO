@@ -1244,3 +1244,53 @@ test('gift history shows how much was refunded and what remains',()=>{
   assert.match(markup,/\$100\.00 refunded · \$0\.00 remains/);
   assert.match(markup,/Refunded \$25\.00\. \$100\.00 remained\./);
 });
+
+// Los Angeles at 18:00 is already the next day in UTC; Karachi at 02:00 is still the day before.
+const zoneDays=[['America/Los_Angeles','2026-06-16T01:00:00.000Z','2026-06-15'],['Asia/Karachi','2026-06-15T21:00:00.000Z','2026-06-16']];
+const at=(t,instant)=>{t.mock.timers.reset();t.mock.timers.enable({apis:['Date'],now:new Date(instant)});};
+
+test('refund and acknowledgement date limits and defaults use the workspace day, not UTC',t=>{
+  for(const [timeZone,instant,day] of zoneDays){
+    at(t,instant);
+    const dialogOf=name=>{const h=hookHarness('src/production/GiftDetail.jsx'),props=detailProps({access:fundraisingAccess(packs.enabled,'owner'),timeZone});
+      buttonLabelled(h.render(props),name).props.onClick();return find(h.render(props),node=>node.type?.name==='FundraisingActionDialog');};
+    assert.equal(dialogOf('Refund gift').props.fields.find(spec=>spec.name==='refundDate').max,day,timeZone);
+    const thanked=dialogOf('Acknowledge gift').props.fields.find(spec=>spec.name==='acknowledgedOn');
+    assert.deepEqual([thanked.max,thanked.value],[day,day],timeZone);
+  }
+});
+
+test('a new gift and an opened gift are dated by the workspace zone',t=>{
+  for(const [timeZone,instant,day] of zoneDays){
+    at(t,instant);
+    const h=hookHarness('src/production/FundraisingGifts.jsx'),props={...giftsProps(stubClient({})),timeZone,seed:seedAll};
+    buttonLabelled(h.render(props),'Record gift').props.onClick();
+    assert.equal(find(h.render(props),node=>node.type?.name==='GiftEntryForm').props.today,day,timeZone);
+  }
+  assert.match(source('src/production/CrmWorkspace.jsx'),/<FundraisingWorkspace [^>]*timeZone=\{config\?\.displayTimezone\}/);
+  assert.match(source('src/production/FundraisingWorkspace.jsx'),/const shared=\{.*timeZone/);
+});
+
+test('choosing a full refund says the whole amount goes and nothing stays',()=>{
+  const {dialog}=refundDialog();
+  assert.match(footerText(dialog,fill(dialog,{})),/Refunding all \$125\.00\. Nothing stays on the gift\./);
+});
+
+test('correcting a refunded gift says on the amount that it cannot be raised, and shows the server refusal',async()=>{
+  const adjustments=[{adjustmentId:ID(91),kind:'refund',amountCents:2500,effectiveDate:'2026-11-05',beforeFacts:{},afterFacts:{amountCents:12500,status:'posted'},reason:'Part back',createdAt:'2026-11-05T10:00:00.000Z'}];
+  const detail=hookHarness('src/production/GiftDetail.jsx'),detailOf=detailProps({seed:{detail:{gift,events:[],receipts:[],adjustments}}});
+  buttonLabelled(detail.render(detailOf),'Correct gift').props.onClick();
+  assert.equal(find(detail.render(detailOf),node=>node.type?.name==='GiftEntryForm').props.refunded,true);
+
+  const refused='Part of this gift was refunded, so its amount cannot be raised. Record a new gift instead.';
+  const client=stubClient({[`POST /fundraising/gifts/${gift.giftId}/corrections`]:refusal(409,refused,'CONFLICT_REFUSED')});
+  const open=(refunded)=>{const h=hookHarness('src/production/GiftEntryForm.jsx'),props=formProps(client,{gift,donor,initialDraft:null,refunded});return {h,props};};
+  const raise=async({h,props})=>{let tree=h.render(props);change(tree,'amount','130.00');change(h.render(props),'reason','Keyed wrong');
+    tree=h.render(props);find(tree,node=>node.type==='button'&&textOf(node).startsWith('Fill remainder')).props.onClick();
+    await formOf(h.render(props),'Correct gift').props.onSubmit({preventDefault(){}});await flush();return h.render(props);};
+  const stopped=await raise(open(true));
+  assert.equal(client.calls.length,0);
+  assert.match(renderToStaticMarkup(stopped),/refunded, so its amount cannot be raised\. Record a new gift instead\./);
+  const answered=renderToStaticMarkup(await raise(open(false)));
+  assert.match(answered,/role="alert"[^>]*>Part of this gift was refunded/);assert.doesNotMatch(answered,/>Reload</);
+});

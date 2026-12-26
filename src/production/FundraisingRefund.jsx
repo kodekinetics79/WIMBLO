@@ -20,7 +20,7 @@ export function refundForm({gift,giftWord,today,locale,pathOf,reason}){
         validate:(value,clean)=>value>row.amountCents?`Use ${money(row.amountCents)} or less.`:index===0?sumError(clean):null})):[])
     ]:[])];
   function difference(values){
-    if(!isPart(values))return '';
+    if(!isPart(values))return `Refunding all ${money(gift.amountCents)}. Nothing stays on the ${giftWord}.`;
     const amount=parseMoneyToCents(values.amount);
     if(!amount.ok||amount.cents>=gift.amountCents)return `Enter the amount refunded. The ${giftWord} is ${money(gift.amountCents)}.`;
     const kept=gift.amountCents-amount.cents,start=`Refunding ${money(amount.cents)}. ${money(kept)} stays on the ${giftWord}.`;

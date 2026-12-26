@@ -8,6 +8,7 @@ import {createPostgresPool,PERSISTENCE_CODES} from '../../server/persistence/ind
 import {createJobRepository} from '../../server/production/jobRepository.js';
 import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
 import {createGrantsRepository} from '../../server/production/grantsRepository.js';
+import {runWithAuditSession} from '../../server/production/auditContext.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
 
 // Partial gift refunds over the real HTTPS routes and PostgreSQL. No schema change: the existing tables,
@@ -162,6 +163,19 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   assert.equal((await refund(gift,part(gift,1000,[[d1,9000]]))).gift.amountCents,9000);
  });
 
+ const raise=(gift,amountCents)=>({expectedVersion:gift.version,reason:'Keyed wrong',amountCents,allocations:[{designationId:d1,amountCents}]});
+ const refusedCorrection=async(gift,amountCents,pattern)=>{
+  const before=await stored(gift),reply=await owner(path(gift)+'/corrections',raise(gift,amountCents),409);
+  assert.equal(reply.code,'CONFLICT_REFUSED');assert.match(reply.error,pattern);assert.deepEqual(await stored(gift),before);
+ };
+
+ await t.test('a refunded gift cannot be corrected upwards, but can be lowered or re-dated',async()=>{
+  const gift=await post(),refunded=(await refund(gift,part(gift,4000,[[d1,6000]]))).gift;
+  await refusedCorrection(refunded,10000,/refunded.*cannot be raised.*new gift/i);
+  const dated=(await owner(path(gift)+'/corrections',{expectedVersion:refunded.version,reason:'Wrong day',giftDate:'2025-07-04'})).gift;
+  assert.equal((await owner(path(gift)+'/corrections',raise(dated,5000))).gift.amountCents,5000);
+ });
+
  await t.test('a sponsorship-linked gift says to remove the sponsorship link first',async()=>{
   const {eventId}=await owner('/api/events',{requestId:randomUUID(),name:'Workshop',location:'Hall',startsAt:'2027-05-02T13:00:00.000Z',endsAt:'2027-05-02T14:00:00.000Z',capacity:10,ticketTypes:[{name:'General',capacity:10}]},201);
   const base='/api/events/'+eventId+'/sponsorships';
@@ -169,6 +183,8 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   const gift=await post({giftType:'sponsorship'});
   await owner(base+'/'+sponsorshipId+'/links',{requestId:randomUUID(),giftId:gift.giftId,giftVersion:gift.version,expectedVersion:1});
   await refusedAndUnchanged(gift,part(gift,1000,[[d1,9000]]),409,/sponsorship.*first/i);
+  const held=(await owner(path(gift))).gift;
+  for(const cents of [9000,11000])await refusedCorrection(held,cents,/sponsorship.*first/i);
   await owner(base+'/'+sponsorshipId+'/unlink',{requestId:randomUUID(),giftId:gift.giftId,giftVersion:gift.version,expectedVersion:2,reason:'Part refunded'});
   assert.equal((await refund(gift,part(gift,1000,[[d1,9000]]))).gift.amountCents,9000);
  });
@@ -182,6 +198,7 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   const gift=await post({partyId:funderPartyId,giftType:'grant'});
   const link=await grants.createGiftLink({...ctx,grantId:grant.grantId,gift});
   await refusedAndUnchanged(gift,part(gift,1000,[[d1,9000]]),409,/grant.*first/i);
+  for(const cents of [9000,11000])await refusedCorrection(gift,cents,/grant.*first/i);
   await grants.unlinkGift({...ctx,linkId:link.linkId,expectedVersion:1,reason:'Part refunded'});
   assert.equal((await refund(gift,part(gift,1000,[[d1,9000]]))).gift.amountCents,9000);
  });
@@ -208,6 +225,39 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   assert.deepEqual([current.postedCount,current.postedCents,current.rows[0].amountCents,current.rows[0].status,current.rows[0].changed],[1,2000,2000,'posted',true]);
   assert.deepEqual(await owner(fr+'/gift-imports/commit',{...input,reviewToken:review.reviewToken}),{...posted,replayed:true});
   assert.equal((await stored(gift)).gift.amount,2000);
+ });
+
+ await t.test('gifts recorded on a record that was later merged can still be refunded, and the survivor total falls once',async()=>{
+  const person=async name=>(await owner('/api/crm/people',{displayName:name,firstName:'Merge',lastName:'Person',status:'active'},201)).party.partyId;
+  const earlier=await person('Anne Earlier'),survivor=await person('Anne Now');
+  const some=await post({partyId:earlier}),all=await post({partyId:earlier},[[d1,3000]]);
+  const split=await post({partyId:earlier},[[d1,600],[d2,400]]);
+  await post({partyId:survivor},[[d1,500]]);
+  const url=localDatabaseUrl();url.pathname='/'+database;
+  const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
+  const [{role}]=(await tenantPool.withTenantSession(tenantId,session=>session.query('SELECT current_user AS role'))).rows;
+  assert.match(role,/^[a-z_][a-z0-9_]*$/);
+  try{await db.withAdminSession(session=>session.query(`GRANT EXECUTE ON FUNCTION public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text) TO "${role}"`));}
+  finally{await db.end();}
+  const context={tenantId,identityId:a.owner.identityId,tenant:{status:'active'},membership:{status:'active',role:'owner',version:1}};
+  await runWithAuditSession(context,()=>tenantPool.withTransaction(tenantId,async session=>{
+   await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[a.owner.identityId]);
+   const {rows:[{review}]}=await session.query('SELECT public.wimblo_crm_merge_review_v2($1,$2) AS review',[earlier,survivor]);
+   assert.deepEqual(review.blockers,[]);
+   await session.query('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6)',[randomUUID(),JSON.stringify(review),'Reviewed these duplicate records and confirmed the survivor',randomUUID(),'a'.repeat(64),'b'.repeat(64)]);
+  }));
+  const lifetime=async()=>(await owner(fr+'/parties/'+survivor+'/summary')).summary.lifetimeCents;
+  assert.equal(await lifetime(),14500);
+  assert.equal((await refund(some,part(some,4000,[[d1,6000]]))).gift.amountCents,6000);
+  assert.equal(await lifetime(),10500);
+  const trimmed=(await refund(split,part(split,200,[[d1,500],[d2,300]]))).gift;
+  assert.equal(trimmed.amountCents,800);
+  assert.equal(await lifetime(),10300);
+  // Known limit: PostgreSQL does not let a merged record's gift lose a whole designation line.
+  await refusedAndUnchanged(trimmed,part(trimmed,300,[[d1,500]]),409);
+  const full=await refund(all,{expectedVersion:all.version,reason:'All of it',refundDate:today()});
+  assert.equal(full.gift.status,'refunded');
+  assert.equal(await lifetime(),7300);
  });
 
  await t.test('"today" is the workspace time zone, not the server\'s',async()=>{

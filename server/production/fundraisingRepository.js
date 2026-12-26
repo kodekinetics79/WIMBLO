@@ -251,6 +251,12 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       if(changed('campaignId'))await requireCampaign(session,tenant,after.campaignId);
       const before=new Set(current.allocations.map(item=>item.designationId));
       if(changed('allocations'))await requireUsableDesignations(session,tenant,after.allocations.map(item=>item.designationId).filter(id=>!before.has(id)));
+      // A new amount must not undo a refund or move under a link that counts the old one.
+      if(after.amountCents>current.amountCents){
+        const {rows:refunds}=await session.query(`/*fr-gift:refunded*/ SELECT 1 AS ok FROM fundraising_gift_adjustments WHERE tenant_id=$1 AND gift_id=$2 AND kind='refund' LIMIT 1`,[tenant,giftId]);
+        if(refunds.length)refuse('Part of this gift was refunded, so its amount cannot be raised. Record a new gift instead.');
+      }
+      if(after.amountCents!==current.amountCents)await refuseIfLinked(session,tenant,giftId,'correct the amount');
       // Only a change that adds to the pledge is capacity checked, so a gift on an over-filled pledge can still be reduced.
       if(after.pledgeId&&(changed('pledgeId')||changed('partyId')||after.amountCents>current.amountCents))
         await checkPledgeCapacity(session,tenant,{pledgeId:after.pledgeId,partyId:after.partyId,currency:after.currency,amountCents:after.amountCents,excludeGiftId:giftId});
@@ -283,17 +289,17 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       [tenant,giftId]);
     if(annual.length)refuse('This gift is part of an issued annual receipt. Void the annual receipt first.');
   }
-  // "Today" for a part refund is the workspace's calendar day.
+  // "Today" for refunds and acknowledgements is the workspace's calendar day.
   async function workspaceToday(session,tenant){
     const {rows:[core]}=await session.query(`/*fr-workspace:zone*/ SELECT config->>'displayTimezone' AS zone FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'`,[tenant]);
     return new Intl.DateTimeFormat('en-CA',{timeZone:core?.zone||'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now()));
   }
   // A linked grant or sponsorship counts the amount it was linked at, so the gift cannot shrink under it.
-  async function refuseIfLinked(session,tenant,giftId){
+  async function refuseIfLinked(session,tenant,giftId,then){
     const {rows:grant}=await session.query('/*fr-gift:grant-link*/ SELECT 1 AS ok FROM grant_gift_links WHERE tenant_id=$1 AND gift_id=$2 AND unlinked_at IS NULL LIMIT 1',[tenant,giftId]);
-    if(grant.length)refuse('This gift is linked to a grant. Remove the grant link first, then record the refund.');
+    if(grant.length)refuse(`This gift is linked to a grant. Remove the grant link first, then ${then}.`);
     const {rows:[sponsorship]}=await session.query('/*fr-gift:sponsorship-link*/ SELECT public.wimblo_crm_event_gift_in_use(gift_id) AS used FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2',[tenant,giftId]);
-    if(sponsorship?.used)refuse('This gift is linked to an event sponsorship. Remove the sponsorship link first, then record the refund.');
+    if(sponsorship?.used)refuse(`This gift is linked to an event sponsorship. Remove the sponsorship link first, then ${then}.`);
   }
   // The same request from the same person returns what it saved the first time. The gift row is already locked,
   // so a twin request waits here until the first one has committed its event.
@@ -326,7 +332,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       if(amountCents!==undefined&&amountCents!==held.amountCents)
         return partialRefund(session,{tenant,actor,giftId,expected,row,current:held,reason,refundDate,requestId,requestSha256,amountCents,allocations});
       if(allocations!==undefined)fail('A full refund leaves no allocations. Enter the amount for a part refund.');
-      if(refunding)rules.assertRefundDate(refundDate,row.gift_date,today());
+      if(refunding)rules.assertRefundDate(refundDate,row.gift_date,await workspaceToday(session,tenant));
       const stamp=now(),{rows:[updated]}=await session.query(
         `/*fr-gift:status*/ UPDATE fundraising_gifts SET status=$3,status_reason=$4,status_changed_at=$5::timestamptz,refund_date=$6::date,version=version+1,updated_at=$5::timestamptz
          WHERE tenant_id=$1 AND gift_id=$2 AND version=$7 AND status='posted' RETURNING ${GIFT_COLUMNS}`,
@@ -344,13 +350,21 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     if(!requestId)fail('A part refund requires a request ID.');
     const plan=rules.planPartialRefund(current,{amountCents,allocations});
     rules.assertRefundDate(refundDate,row.gift_date,await workspaceToday(session,tenant));
-    await refuseIfLinked(session,tenant,giftId);
+    await refuseIfLinked(session,tenant,giftId,'record the refund');
     const {rows:[updated]}=await session.query(
       `/*fr-gift:update*/ UPDATE fundraising_gifts SET amount_cents=$3,version=version+1,updated_at=$4::timestamptz
        WHERE tenant_id=$1 AND gift_id=$2 AND version=$5 AND status='posted' RETURNING ${GIFT_COLUMNS}`,[tenant,giftId,plan.remainingCents,now(),expected]);
     if(!updated)conflict('Gift version conflict. Reload before retrying.');
-    await session.query('/*fr-allocation:delete*/ DELETE FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2',[tenant,giftId]);
-    await insertAllocations(session,tenant,giftId,current.currency,plan.allocations);
+    // PostgreSQL refuses removing a line of a gift held by a merged record, so lines are changed in place unless one drops to nothing.
+    if(plan.allocations.length===current.allocations.length){
+      for(const {designationId,amountCents:kept} of plan.allocations){
+        if(current.allocations.some(item=>item.designationId===designationId&&item.amountCents===kept))continue;
+        await session.query('/*fr-allocation:update*/ UPDATE fundraising_gift_allocations SET amount_cents=$4 WHERE tenant_id=$1 AND gift_id=$2 AND designation_id=$3',[tenant,giftId,designationId,kept]);
+      }
+    }else{
+      await session.query('/*fr-allocation:delete*/ DELETE FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2',[tenant,giftId]);
+      await insertAllocations(session,tenant,giftId,current.currency,plan.allocations);
+    }
     await settleDeferredChecks(session);
     const adjustment=await appendAdjustment(session,{tenant,giftId,kind:'refund',effectiveDate:refundDate,amountCents:plan.refundedCents,currency:current.currency,
       beforeFacts:current,afterFacts:{...current,amountCents:plan.remainingCents,allocations:plan.allocations,status:'posted'},reason,actor});
@@ -369,7 +383,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     return tenantPool.withTransaction(tenant,async session=>{
       if(audit)await audit.assertActor(session,tenant,actor,auditSession);else await requireActiveMembership(session,tenant,actor,auditSession);
       const row=await lockGift(session,tenant,giftId,expected);
-      rules.assertAcknowledgeable({status:row.status,giftType:row.gift_type,giftDate:row.gift_date,acknowledgedOn:row.acknowledged_on??null},acknowledgedOn,today());
+      rules.assertAcknowledgeable({status:row.status,giftType:row.gift_type,giftDate:row.gift_date,acknowledgedOn:row.acknowledged_on??null},acknowledgedOn,await workspaceToday(session,tenant));
       const {rows:[updated]}=await session.query(
         `/*fr-gift:status*/ UPDATE fundraising_gifts SET acknowledged_on=$3::date,acknowledgement_channel=$4,acknowledgement_notes=$5,version=version+1,updated_at=$6::timestamptz
          WHERE tenant_id=$1 AND gift_id=$2 AND version=$7 AND acknowledged_on IS NULL RETURNING ${GIFT_COLUMNS}`,[tenant,giftId,acknowledgedOn,input.channel,notes,now(),expected]);
