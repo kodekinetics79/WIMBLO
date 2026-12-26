@@ -16,8 +16,8 @@ const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 // Each person may make 20 report requests in five minutes. When the file reaches that, the app's clock moves past the
 // window and the sign-ins move with it, as in the cross-module reports file.
-// One pass over 3,000 rows takes some tens of milliseconds; a join that loops over them takes well over half a second.
-const LIMIT_MS=300;
+// One pass over 6,000 rows takes under a tenth of a second; a join that loops over them takes seconds.
+const LIMIT_MS=600;
 const WINDOW_MS=5*60_000+1_000;
 let ahead=0,moveSignIns=async()=>{};
 const clock=()=>new Date(Date.now()+ahead);
@@ -400,7 +400,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
 test('Payment reports stay quick on statistics older than the rows',{timeout:600_000},async t=>{
  const {accounts,tenantPool,database}=await createProductionHarness(root,cleanup=>t.after(cleanup),
   {includePayments:true,paymentsTestOnly:true,includeMembership:true});
- const {desktop:a,mobile:b}=accounts,theirs=b.tenantId,SIZE=3000;
+ const {desktop:a,mobile:b}=accounts,theirs=b.tenantId,SIZE=6000;
  const adminUrl=localDatabaseUrl();adminUrl.pathname='/'+database;
  const admin=createPostgresPool({connectionString:adminUrl.toString(),max:1,statementTimeoutMs:120_000});
  t.after(()=>admin.end());
@@ -408,7 +408,7 @@ test('Payment reports stay quick on statistics older than the rows',{timeout:600
  const analyze=db=>Promise.all(tables.map(table=>db.query('ANALYZE '+table)));
  const seed=(tenantId,rows,statistics=false)=>admin.withAdminSession(async db=>{
   await db.query("SET session_replication_role='replica'");
-  const at="now()-interval '300 days'+n*(interval '300 days'/3000)",id=(kind,n)=>`md5('${tenantId}${kind}'||(${n}))::uuid`;
+  const at=`now()-interval '300 days'+n*(interval '300 days'/${SIZE})`,id=(kind,n)=>`md5('${tenantId}${kind}'||(${n}))::uuid`;
   const insert=(table,columns,select)=>db.query(`INSERT INTO ${table}(tenant_id,${columns}) SELECT $1,${select} FROM generate_series(1,${rows}) n`,[tenantId]);
   for(const [version,status] of [[1,'prepared'],[2,'simulated']])
    await insert('payment_intents','intent_id,version,party_id,party_version,amount_minor,currency,currency_scale,status,actor_identity_id,request_id,at',
@@ -431,13 +431,15 @@ test('Payment reports stay quick on statistics older than the rows',{timeout:600
  const caller={tenantId:theirs,actorIdentityId:b.owner.identityId,actorRole:'owner',
   auditSession:{tenantId:theirs,identityId:b.owner.identityId,membership:{role:'owner'},recentAuthenticatedAt:new Date().toISOString()}};
  const connection=async()=>(await tenantPool.withTenantSession(theirs,db=>db.query('SELECT pg_backend_pid() AS pid'))).rows[0].pid;
- const measure=async(stage,size)=>{
+ // Every slow call is collected, so that one run names them all.
+ const slow=[];
+ const measure=async(stage,size,limited)=>{
   for(const dataset of PAYMENT){
    const sort={field:dataset==='offline_payments'?'recordedAt':'createdAt',direction:'desc'};
    const timed=async(label,work)=>{
     const start=performance.now(),result=await work(),spent=performance.now()-start;
     t.diagnostic(`${stage}, ${dataset} ${label}: ${Math.round(spent)} ms`);
-    assert.ok(spent<LIMIT_MS,`${stage}, ${dataset} ${label} took ${Math.round(spent)} ms`);
+    if(limited&&spent>=LIMIT_MS)slow.push(`${dataset} ${label} took ${Math.round(spent)} ms`);
     return result;
    };
    const preview=await timed('preview',()=>service.executeReport({...caller,definition:definition(dataset,{sort})}));
@@ -449,8 +451,10 @@ test('Payment reports stay quick on statistics older than the rows',{timeout:600
   }
  };
  const before=await connection();
- await measure('before the growth',0);
+ // Warm-up, with its row checks: no time limit.
+ await measure('before the growth',0,false);
  await seed(theirs,SIZE);
- await measure('after the growth, old statistics',SIZE);
+ await measure('after the growth, old statistics',SIZE,true);
+ assert.deepEqual(slow,[],`each call takes less than ${LIMIT_MS} ms`);
  assert.equal(await connection(),before,'the same connection was used throughout');
 });

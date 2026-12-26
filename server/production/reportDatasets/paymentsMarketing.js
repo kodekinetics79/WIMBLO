@@ -55,8 +55,8 @@ export const PAYMENT_MARKETING_DATASETS=Object.freeze({
  // One row per payment, at its latest version, dated by when it was first recorded. The person is the one on the term.
  // The dues_settled cross report reads this source too.
  offline_payments:dataset('payments','offline_payments','payment_id','recorded_at',
-  // The term is joined with FULL JOIN, behind OFFSET 0, because it can only be hashed or merged: row security keeps the
-  // term's index from being searched by enrollment, so on old statistics a looping join reads every term for every payment.
+  // On old statistics the planner expects one row on each side, so it may find the term by organization alone and loop
+  // over every term for every payment. FULL JOIN behind OFFSET 0 can only be hashed or merged.
   `SELECT x.tenant_id,x.payment_id,'Recorded by hand' AS record_type,initcap(x.status) AS status,x.party_id,
     x.enrollment_id,x.term_version::bigint AS term_version,
     CASE x.method WHEN 'cash' THEN 'Cash' WHEN 'cheque' THEN 'Cheque' WHEN 'transfer' THEN 'Bank transfer' END AS method,x.reference,
