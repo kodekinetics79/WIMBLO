@@ -38,7 +38,7 @@ function setup(name,reply,props={},source){
   assert.ok(el,label);assert.ok(!el.props.disabled);return el.props.onClick();
  };
  const mount=async()=>{tree();const cleanup=effects[0]();await tick();return cleanup;};
- return {calls,tree,click,mount,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
+ return {calls,tree,click,mount,effect:n=>{tree();return effects[n]();},html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
 }
 
 
@@ -137,6 +137,15 @@ test('history verifies the complete decision chain without rewriting retired or 
   await assert.rejects(createServiceApi({request:async()=>value}).detail(record.caseId,1));
  }
 });
+test('case deadlines read in the workspace zone on the list, the case and its history',async()=>{
+ const dueAt='2027-01-02T06:00:00.000Z',row={...record,version:2,dueAt},items=[event(row,'deadline'),event(record,'create')];
+ const h=session(path=>path.startsWith(casesBase+'/')?detail(row,items):data(path,row),{access:{...access,timeZone:'Asia/Riyadh'}});
+ await h.mount();assert.ok(h.html().includes('2027-01-02 09:00:00 Asia/Riyadh')||h.html().includes('2027-01-02 09:00 Asia/Riyadh'));
+ await h.click('Open case');
+ const shown=h.html().match(/2027-01-02 09:00(:00)? Asia\/Riyadh/g);assert.equal(shown?.length,2);
+ assert.doesNotMatch(h.html(),/06:00(:00)?(\.000)? UTC/);
+});
+
 test('one-character search retains same-name CRM IDs, excluding deceased and unavailable parties',async()=>{
  const org={...party,partyType:'organization',partyId:randomUUID()};let url;
  const api=createServiceApi({request:async path=>{url=path;return {parties:[party,org,{...party,status:'inactive'},{...party,person:{isDeceased:true}}]};}});
@@ -269,4 +278,28 @@ test('the browser queue journey waits for the completed queues panel before keyb
  assert.match(create,/button\(queuesPanel,'New queue'\).*\.waitFor\(\)/);
  assert.ok(create.indexOf('.waitFor()')<create.indexOf("enter(queuesPanel,'New queue')"),'readiness is awaited before Enter');
  assert.match(prepare,/const queuesPanel=await openQueues\(page\);\n const intake=await createQueue/);
+});
+test('a finished load moves focus to its result unless the person has already moved to another Service control',async()=>{
+ const control=(name,inService=true)=>({name,matches:()=>false,closest:selector=>inService&&selector.startsWith('.svc-workspace ')?{}:null});
+ const menu=control('menu',false),tab=control('Queues'),opener=control('New case'),heading=control('page',false);
+ const previous=globalThis.document;
+ // Runs the focus effect as React would after a render, against the element that render marks as its result.
+ const settle=h=>{
+  h.tree();const refs=[];
+  (function visit(node){if(!React.isValidElement(node))return;if(node.props.ref)refs.push(node.props.ref);React.Children.toArray(node.props.children).forEach(visit);})(h.tree());
+  let moved=0;for(const ref of refs)ref.current={focus(){moved++;}};
+  h.effect(1);return moved>0;
+ };
+ const start=async active=>{globalThis.document={activeElement:active};const h=session(p=>data(p));await h.mount();return h;};
+ try{
+  let h=await start(menu);
+  assert.equal(settle(h),true,'focus still on what started the load');
+  h=await start(menu);globalThis.document.activeElement=heading;
+  assert.equal(settle(h),true,'focus outside Service keeps the existing hand-off');
+  h=await start(menu);globalThis.document.activeElement=tab;
+  assert.equal(settle(h),false,'focus reached the Queues tab while cases were loading');
+  // The remembered starting point belongs to one load: a later result or alert must still take focus.
+  globalThis.document.activeElement=opener;
+  assert.equal(settle(h),true,'a later change is not suppressed by an earlier load');
+ }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });

@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {accessFor,caseActions,createServiceApi,states,titles,actionTitle,verifySaved} from './ServiceApi.js';
 import {ServiceDialog} from './ServiceDialog.jsx';
 import {ServiceOverview} from './ServiceOverview.jsx';
-import {utcLabel} from './ServiceAttention.js';
+import {zonedStamp} from './workspaceTime.js';
 import {ServiceTask} from './ServiceTask.jsx';
 import './Service.css';
 
@@ -18,7 +18,7 @@ function Owner({row,members}){
   <small>Owner ID <code>{row.ownerIdentityId}</code></small>
  </div>;
 }
-function Summary({row,members}){
+function Summary({row,members,timeZone}){
  return <div className="svc-stack svc-summary">
   <div className="svc-line">
    <h3>{row.subject}</h3>
@@ -38,7 +38,7 @@ function Summary({row,members}){
    {!row.partyActive?<p>The CRM record is unavailable. A closed case cannot be reopened for this contact.</p>:null}
   </div>
   <div className="svc-identity">
-   {row.dueAt?<span>{row.status==='closed'?'Deadline at closure':'Deadline'} · <time dateTime={row.dueAt}>{utcLabel(row.dueAt)}</time></span>:<span>No deadline</span>}
+   {row.dueAt?<span>{row.status==='closed'?'Deadline at closure':'Deadline'} · <time dateTime={row.dueAt}>{zonedStamp(row.dueAt,timeZone)}</time></span>:<span>No deadline</span>}
    {row.status==='waiting'?<small>Waiting does not pause deadlines.</small>:null}
   </div>
   <Owner row={row} members={members}/>
@@ -57,9 +57,11 @@ export function ServiceSession({client,access}){
  const [taskLocked,setTaskLocked]=useState(false);
  const [view,setView]=useState({loading:true}),[filters,setFilters]=useState(empty),[selection,setSelection]=useState({});
  const [choices,setChoices]=useState(null),[pending,setPending]=useState(null),[dialog,setDialog]=useState(null);
- const flight=useRef(null),focus=useRef(null);
+ const flight=useRef(null),focus=useRef(null),origin=useRef(null);
  async function load(target={},saved=null){
   flight.current?.abort();setDialog(null);setPending(null);
+  // After a save the closing dialog moves focus itself, so there is no starting point to compare.
+  origin.current=saved?null:globalThis.document?.activeElement;
   const controller=new AbortController(),{signal}=controller;flight.current=controller;
   setView({target,loading:true});
   const {queues,caseId,page=1,version}=target;
@@ -97,7 +99,11 @@ export function ServiceSession({client,access}){
  useEffect(()=>{
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading&&!view.idle)focus.current?.focus();
+  if(view.loading||view.idle)return;
+  // Do not pull focus from a Service control the person reached while this load was running.
+  const started=origin.current,active=globalThis.document?.activeElement;origin.current=null;
+  if(started&&active!==started&&active?.closest?.('.svc-workspace :is(button,a[href],input,select,textarea)'))return;
+  focus.current?.focus();
  },[view,pending]);
  const {target={},list,queues,detail,members}=view;
  const row=detail?.case,isQueues=Boolean(target.queues),isOverview=Boolean(target.overview);
@@ -199,7 +205,7 @@ export function ServiceSession({client,access}){
     <small>Results reflect when this page was last loaded. Refresh cases to check for newly overdue work with these filters.</small>
     {list.cases.length?<ul aria-label="Cases" className="svc-list">
      {list.cases.map(item=><li key={item.caseId} className="svc-stack">
-      <div id={'svc-'+item.caseId}><Summary row={item} members={members}/></div>
+      <div id={'svc-'+item.caseId}><Summary row={item} members={members} timeZone={access.timeZone}/></div>
       <div><button type="button" className="prod-secondary" aria-describedby={'svc-'+item.caseId}
        onClick={()=>load({caseId:item.caseId})}>Open case</button></div>
      </li>)}
@@ -218,7 +224,7 @@ export function ServiceSession({client,access}){
    <div className="svc-panel svc-stack">
     <h2 tabIndex={-1} ref={view.notice?null:focus}>Case details</h2>
     <small>Deadline status reflects when this case was last loaded. Refresh case to check whether it is now overdue.</small>
-    <Summary row={row} members={members}/>
+    <Summary row={row} members={members} timeZone={access.timeZone}/>
     {rights.write?<div className="fr-actions">
      {caseActions(row,access).map((action,i)=><button type="button" className={i?'prod-secondary':''} key={action} disabled={taskLocked}
       onClick={()=>open(action,row)}>{actionTitle(action,row)}</button>)}
@@ -231,7 +237,7 @@ export function ServiceSession({client,access}){
      <div className="svc-line"><strong>{events[item.action]}</strong><time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time></div>
      <span>{states[item.status]} · {item.queueName} · Queue version {item.queueVersion}</span>
      <small>Queue ID <code>{item.queueId}</code></small>
-     <span>{item.dueAt?<><time dateTime={item.dueAt}>{utcLabel(item.dueAt)}</time> deadline</>:'No deadline'} · {item.escalated?'Escalated':'No escalation'}</span>
+     <span>{item.dueAt?<><time dateTime={item.dueAt}>{zonedStamp(item.dueAt,access.timeZone)}</time> deadline</>:'No deadline'} · {item.escalated?'Escalated':'No escalation'}</span>
      <Owner row={item} members={members}/>
      <p>{item.reason}</p>
      <small>Revision {item.version} · Recorded by <code>{item.actorIdentityId}</code></small>

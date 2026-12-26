@@ -729,13 +729,16 @@ async function main(){
       assert(prepared.status==='prepared'&&prepared.receiptNumber===null,'a prepared receipt must not carry a number');
       return receipts.issueReceipt({tenantId:tenantA,actorRole:'staff',actorIdentityId:identityId,receiptId:prepared.receiptId,expectedVersion:prepared.version,snapshotSha256:prepared.snapshotSha256,issueDate:'2026-01-20',channel:'print',printed:true,handSigned:true});
     };
+    const early=await issue(gift.giftId).then(()=>null,error=>error);
+    assert(/receipt policy that is in force/.test(early?.message??''),'a receipt was prepared before an owner approved a receipt policy');
+    await receipts.approveReceiptPolicy({tenantId:tenantA,actorRole:'owner',actorIdentityId:identityId,jurisdictionCode:'US-CA',receiptWording:'Synthetic receipt wording for verification only.',statementWording:'Synthetic statement wording for verification only.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'SYNTHETIC-VERIFICATION-1',approved:true,expectedVersion:0});
     const first=await issue(gift.giftId),next=await issue(second.gift.giftId);
     assert(first.receiptNumber==='R-00000001','the first issued receipt was not R-00000001');
     assert(next.receiptNumber==='R-00000002','the second issued receipt was not R-00000002');
     const view=await fundraisingRepository.getGift(tenantA,gift.giftId);
     assert(view.gift.activeReceipt?.receiptNumber==='R-00000001','the gift does not report its issued receipt');
     fundraising.secondGift=second.gift;
-    return 'profile=v1, numbers=R-00000001,R-00000002';
+    return 'profile=v1, no-policy=refused, policy=v1, numbers=R-00000001,R-00000002';
   });
 
   await runStep('fundraising pack: the acknowledgement job creates one task and reports replayed on the second run',async()=>{

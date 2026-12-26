@@ -1,9 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createFollowUpApi,followUpCommand,followUpStatuses} from './EventFollowUpApi.js';
+import {timeField,toLocal,utcWall,zoneOf,zonedTime} from './workspaceTime.js';
 
-export function FollowUpDialog({client,event,person,members,recovery,onClose,onSaved,onRefused}){
- const [draft,setDraft]=useState(()=>recovery?{title:recovery.body.title,ownerIdentityId:recovery.body.ownerIdentityId,dueAt:recovery.body.dueAt.slice(0,16)}:
+export function FollowUpDialog({client,event,person,members,recovery,timeZone,onClose,onSaved,onRefused}){
+ const [zone]=useState(()=>zoneOf(timeZone));
+ const [draft,setDraft]=useState(()=>recovery?{title:recovery.body.title,ownerIdentityId:recovery.body.ownerIdentityId,dueAt:toLocal(recovery.body.dueAt,zone)}:
   {title:'',ownerIdentityId:'',dueAt:''});
  const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null),feedback=useRef(null);
@@ -21,7 +23,7 @@ export function FollowUpDialog({client,event,person,members,recovery,onClose,onS
   e.preventDefault();
   if(flight.current)return;
   let command;
-  try{command=pending||followUpCommand(event,person,members,draft);}
+  try{command=pending||followUpCommand(event,person,members,{...draft,dueAt:utcWall(draft.dueAt,zone)});}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={controller,command};setBusy(true);setError('');
@@ -42,6 +44,7 @@ export function FollowUpDialog({client,event,person,members,recovery,onClose,onS
   if(result&&!signal.aborted)onSaved(result);
  }
  const chosen=members.find(m=>m.identityId===draft.ownerIdentityId);
+ const due=timeField('ev-follow-up-due-note',draft.dueAt,zone);
  return <FundraisingDialog title="Create follow-up" idPrefix="ev-follow-up-dialog" onClose={close}>
   <form className="ev-form" aria-label="Create follow-up" onSubmit={submit}>
    <div className="ev-info">
@@ -56,7 +59,8 @@ export function FollowUpDialog({client,event,person,members,recovery,onClose,onS
      {members.map(m=><option value={m.identityId} key={m.identityId}>{m.displayName} · {m.role} · {m.identityId}</option>)}
     </select></label>
     {chosen?<small>{chosen.displayName} · Member ID <code>{chosen.identityId}</code></small>:null}
-    <label>Due (UTC)<input required name="dueAt" type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59" value={draft.dueAt} onChange={edit}/></label>
+    <label>Due ({zone})<input required name="dueAt" type="datetime-local" min="0001-01-01T00:00" max="9999-12-31T23:59" value={draft.dueAt} onChange={edit} {...due.input}/></label>
+    {due.note}
    </fieldset>
    {busy?<p role="status">Saving task…</p>:null}
    {error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{error}</p>:null}
@@ -68,11 +72,10 @@ export function FollowUpDialog({client,event,person,members,recovery,onClose,onS
  </FundraisingDialog>;
 }
 
-function TaskSummary({task,owner,locale}){
- const format=new Intl.DateTimeFormat(locale,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'});
+function TaskSummary({task,owner,locale,timeZone}){
  return <div className="ev-info">
   <div className="ev-title"><strong>{task.title}</strong><span className="ev-badge">{followUpStatuses[task.status]}</span></div>
-  <span>{task.dueAt?<>Due <time dateTime={task.dueAt}>{format.format(new Date(task.dueAt))} UTC</time></>:'No due date'}</span>
+  <span>{task.dueAt?<>Due <time dateTime={task.dueAt}>{zonedTime(task.dueAt,timeZone,locale)}</time></>:'No due date'}</span>
   {owner?<span>Assigned to {owner.displayName}</span>:null}
   <small>Member ID <code>{task.ownerIdentityId}</code></small>
   <small>Task ID <code>{task.taskId}</code></small>
@@ -85,7 +88,7 @@ function accessMessage(status){
  return 'Could not verify follow-ups. Refresh the event to check the latest registrations and tasks.';
 }
 
-export function EventFollowUps({client,event,rows,access,locale}){
+export function EventFollowUps({client,event,rows,access,locale,timeZone}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [query,setQuery]=useState('');
  const flight=useRef(null),feedback=useRef(null);
@@ -141,12 +144,12 @@ export function EventFollowUps({client,event,rows,access,locale}){
      <div className="ev-info" id={'ev-follow-'+key}>
       <strong>{person.displayName}</strong><small>Registration ID <code>{key}</code></small>
      </div>
-     {task?<TaskSummary task={task} owner={owners.get(task.ownerIdentityId)} locale={locale}/>:view.ineligible.has(key)?
+     {task?<TaskSummary task={task} owner={owners.get(task.ownerIdentityId)} {...{locale,timeZone}}/>:view.ineligible.has(key)?
       <span>Follow-up unavailable. This attendee is not eligible for a new task.</span>:view.members.length?
       <button type="button" className="prod-secondary" aria-describedby={'ev-follow-'+key} onClick={()=>setDialog({person})}>Create follow-up</button>:null}
     </li>;
    })}</ul>
   </div>:null}
-  {dialog?<FollowUpDialog {...dialog} {...{client,event}} members={view.members} onClose={close} onSaved={load} onRefused={refuse}/>:null}
+  {dialog?<FollowUpDialog {...dialog} {...{client,event,timeZone}} members={view.members} onClose={close} onSaved={load} onRefused={refuse}/>:null}
  </section>;
 }

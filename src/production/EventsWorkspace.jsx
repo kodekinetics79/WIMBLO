@@ -4,22 +4,23 @@ import {EventSponsorships} from './EventSponsorships.jsx';
 import {EventHelperAccess} from './EventHelpers.jsx';
 import EventsDialog from './EventsDialog.jsx';
 import {activityLabels,createEventsApi,eventAccess,registrationLabels,saveMessage} from './EventsApi.js';
+import {zonedTime} from './workspaceTime.js';
 import './Events.css';
 
-function Time({value,locale}){
- const format=new Intl.DateTimeFormat(locale,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'});
- return <time dateTime={value}>{format.format(new Date(value))} UTC</time>;
+// Scheduled times pass the workspace zone; recorded activity stamps pass none and stay UTC.
+function Time({value,locale,timeZone}){
+ return <time dateTime={value}>{zonedTime(value,timeZone,locale)}</time>;
 }
 function Badge({status}){
  return <span className={'ev-badge is-'+status}>{status==='open'?'Open':status==='closed'?'Closed':registrationLabels[status]}</span>;
 }
-function EventList({events,locale,open,write}){
+function EventList({events,locale,timeZone,open,write}){
  if(!events.length)return <div className="ev-empty"><h2>No events yet</h2>
   <p>{write?'Create an event to start registering attendees.':'Scheduled events will appear here.'}</p></div>;
  return <ul className="ev-list" aria-label="Event schedule">{events.map(event=><li key={event.eventId} className="ev-line">
   <div className="ev-info">
    <div className="ev-title"><h2>{event.name}</h2><Badge status={event.status}/></div>
-   <span><Time value={event.startsAt} locale={locale}/> · {event.location}</span>
+   <span><Time value={event.startsAt} {...{locale,timeZone}}/> · {event.location}</span>
    <small>{event.confirmedCount} of {event.capacity} confirmed · {event.waitlistedCount} waitlisted · {event.checkedInCount} checked in</small>
   </div>
   <button type="button" aria-label={'Open '+event.name} onClick={()=>open(event.eventId)}>Open event</button>
@@ -64,7 +65,7 @@ function Attendees({detail,write,act,locale}){
  </section>;
 }
 
-export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh,back,locale,heading}){
+export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh,back,locale,timeZone,heading}){
  const {event,ticketTypes,history,registrations}=detail;
  const write=access.write&&event.status==='open';
  const people=new Map(registrations.map(r=>[r.registrationId,r]));
@@ -76,7 +77,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
   <div className="ev-panel">
    <div className="ev-title"><h2 ref={heading} tabIndex={-1}>{event.name}</h2><Badge status={event.status}/></div>
    <p>{event.location}</p>
-   <p><Time value={event.startsAt} locale={locale}/> – <Time value={event.endsAt} locale={locale}/></p>
+   <p><Time value={event.startsAt} {...{locale,timeZone}}/> – <Time value={event.endsAt} {...{locale,timeZone}}/></p>
    <dl className="ev-stats">{[['Capacity',event.capacity],['Confirmed',event.confirmedCount],['Waitlisted',event.waitlistedCount],['Checked in',event.checkedInCount]].map(([label,value])=>
     <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
    <p>Confirmed totals include checked-in attendees.</p>
@@ -87,7 +88,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
    {event.status==='closed'?<p className="fr-note">Registration and check-in have ended.</p>:null}
   </div>
   <Attendees {...{detail,write,act,locale}}/>
-  {access.write&&event.checkedInCount>0?<EventFollowUps key={event.eventId} {...{client,event,access,locale}}
+  {access.write&&event.checkedInCount>0?<EventFollowUps key={event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
   {access.write&&fundraisingEnabled?<EventSponsorships key={event.eventId} {...{client,event,access}}/>:null}
   {access.admin?<EventHelperAccess key={event.eventId} client={client} event={event} access={access}/>:null}
@@ -106,7 +107,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
  </section>;
 }
 
-export function EventsSession({access,client,locale,fundraisingEnabled}){
+export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[recovery,setRecovery]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null),title=useRef(null);
  async function load(eventId=null,saved=null){
@@ -158,15 +159,15 @@ export function EventsSession({access,client,locale,fundraisingEnabled}){
     {view.eventId?<button type="button" className="prod-secondary" onClick={()=>load()}>Back to events</button>:null}
    </div>:null}
   {view.notice&&!recovery?<p className="ev-notice" ref={feedback} role="status" tabIndex={-1}>{view.notice}</p>:null}
-  {!recovery&&view.events?<EventList events={view.events} locale={locale} open={load} write={access.write}/>:null}
-  {!recovery&&view.detail?<EventDetail client={client} detail={view.detail} {...{access,act,locale,heading,fundraisingEnabled}} refresh={reload} back={()=>load()}/>:null}
-  {dialog?<EventsDialog {...dialog} client={client} access={access} detail={view.detail} onClose={close} onReload={reload}
+  {!recovery&&view.events?<EventList events={view.events} {...{locale,timeZone}} open={load} write={access.write}/>:null}
+  {!recovery&&view.detail?<EventDetail client={client} detail={view.detail} {...{access,act,locale,timeZone,heading,fundraisingEnabled}} refresh={reload} back={()=>load()}/>:null}
+  {dialog?<EventsDialog {...dialog} client={client} access={access} timeZone={timeZone} detail={view.detail} onClose={close} onReload={reload}
    onSaved={(command,result)=>load(result.eventId,{command,result})}/>:null}
  </section>;
 }
 
-export default function EventsWorkspace({client,session,readOnly,locale,fundraisingEnabled=false}){
+export default function EventsWorkspace({client,session,readOnly,locale,timeZone,fundraisingEnabled=false}){
  const access=eventAccess(session,readOnly);
  if(!access.read||client.synthetic)return <section aria-label="Events"><h1>Events</h1><p role="alert">Events are unavailable in this workspace.</p></section>;
- return <EventsSession key={session.membership.membershipId+':'+session.membership.role+':'+access.write} {...{access,client,locale,fundraisingEnabled}}/>;
+ return <EventsSession key={session.membership.membershipId+':'+session.membership.role+':'+access.write} {...{access,client,locale,timeZone,fundraisingEnabled}}/>;
 }

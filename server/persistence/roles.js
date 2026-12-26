@@ -25,10 +25,11 @@ export const TENANT_TABLES=Object.freeze([
  ,'crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events'
  ,'crm_saved_reports','crm_import_batches','crm_import_source_mappings','crm_import_reversals'
  ,'crm_documents','crm_document_scans','crm_document_revisions'
- ,'fundraising_settings','fundraising_receipt_profiles','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations'
+ ,'fundraising_settings','fundraising_receipt_profiles','fundraising_receipt_policies','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations'
  ,'fundraising_pledges','fundraising_gifts','fundraising_gift_adjustments','fundraising_gift_allocations','fundraising_receipts','fundraising_events','fundraising_gift_imports','fundraising_recognition_events'
  ,'grant_applications','grant_documents','grant_evidence_files','grant_milestones','grant_gift_links','grant_events'
  ,'fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments'
+ ,'fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_document_files'
  ,'event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions'
  ,'volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'
  ,'marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'
@@ -62,10 +63,10 @@ const MEMBERSHIP_TABLES=['membership_requests','membership_plans','membership_te
 const MARKETING_TABLES=['marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'];
 const EVENT_TABLES=['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions'];
 const PROTECTED_TABLE_GRANTS=Object.freeze([...EVENT_TABLES,...VOLUNTEER_TABLES,...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...INTELLIGENCE_TABLES,'sales_products','crm_notices','crm_report_schedules','crm_party_merges','tenants','wimblo_platform.sensitive_audit','object_metadata']);
-const APPEND_ONLY_TENANT_TABLES=Object.freeze(['grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_gift_adjustments']);
+const APPEND_ONLY_TENANT_TABLES=Object.freeze(['grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','fundraising_receipt_policies','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_document_files']);
 const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_connections','crm_party_profiles','crm_directory_views','crm_documents','crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
  'fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts',
- 'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments']);
+ 'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments','fundraising_giving_statements']);
 // fundraising_gift_allocations keeps full CRUD on purpose: a gift correction replaces its allocation lines.
 // fundraising_events and fundraising_receipt_profiles are append-only (SELECT, INSERT) and also guarded by triggers.
 // Annual employee receipts: fundraising_annual_receipt_gifts is append-only (also trigger-guarded); fundraising_annual_receipts is mutable but never deleted (void instead).

@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import {STALE_POLICY_MESSAGE,POLICY_COLUMNS,mapPolicy,normalizePolicyInput,policyInForce,requirePolicyInForce,receiptPolicyFacts,takeTenantGate,policyPdfWarnings} from './fundraisingReceiptPolicy.js';
+import {PDF_SIZES,pdfWarnings} from './fundraisingPdf.js';
 import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
@@ -10,6 +12,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
 const PROFILE_ROLES=new Set(['owner','admin']);
+const POLICY_ROLES=new Set(['owner']);
 const RECEIPT_STATUSES=new Set(['prepared','issued','voided']);
 const BENEFIT_ASSESSMENTS=new Set(['None provided','Provided']);
 const REVENUE_CLASSIFICATIONS=new Set(['Contribution','Exchange payment']);
@@ -112,7 +115,7 @@ function classify(gift,request){
 }
 
 // Pure and deterministic: identical inputs give identical canonical JSON and therefore an identical SHA-256.
-export function buildReceiptSnapshot({profile,party,gift,allocations,request}){
+export function buildReceiptSnapshot({profile,party,gift,allocations,request,policy=null}){
   const normalized=normalizeRequest(request);
   if(gift.giftType==='fee_payment')refuse('Receipts require posted non-fee source gifts. Voids and fees are excluded.');
   if(!Number.isSafeInteger(gift.amountCents)||gift.amountCents<=0)invalid('Gift value must be positive safe integer cents.');
@@ -137,7 +140,8 @@ export function buildReceiptSnapshot({profile,party,gift,allocations,request}){
     benefits:outcome.benefits,
     request:normalized,
     semantics:outcome.semantics,
-    taxDeductibility:'Not determined'
+    taxDeductibility:'Not determined',
+    ...(policy?{policy:receiptPolicyFacts(policy)}:{})
   };
   if(Buffer.byteLength(JSON.stringify(snapshot),'utf8')>SNAPSHOT_LIMIT_BYTES)persistenceFail(PERSISTENCE_CODES.INVALID,'Receipt exceeds the storage limit.');
   return snapshot;
@@ -232,7 +236,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     if(covered)refuse('This gift is part of an annual receipt. Void that annual receipt before receipting the gift individually.');
   }
   // Everything after the profile and gift lock: eligibility and the deterministic snapshot.
-  async function deriveSnapshot(session,tenant,{request,gift,profile}){
+  async function deriveSnapshot(session,tenant,{request,gift,profile,policy}){
     if(gift.status!=='posted'||gift.giftType==='fee_payment')refuse('Receipts require posted non-fee source gifts. Voids and fees are excluded.');
     const {rows:allocationRows}=await session.query(
       `/*allocation:list*/ SELECT designation_id,amount_cents FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2 ORDER BY designation_id`,
@@ -245,7 +249,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     if(!partyRow)notFound('Party was not found.');
     if(partyRow.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
     const allocations=allocationRows.map(r=>({designationId:r.designation_id,amountCents:dbCents(r.amount_cents,'Allocation amount')}));
-    return buildReceiptSnapshot({profile,party:{partyId:partyRow.party_id,displayName:partyRow.display_name,partyType:partyRow.party_type},gift,allocations,request});
+    return buildReceiptSnapshot({profile,party:{partyId:partyRow.party_id,displayName:partyRow.display_name,partyType:partyRow.party_type},gift,allocations,request,policy});
   }
   async function insertPrepared(session,tenant,{snapshot,gift,actor,priorReceiptId=null,reissueReason=null}){
     const hash=receiptSnapshotSha256(snapshot);
@@ -295,7 +299,35 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
         throw error;
       }
       await appendEvent(session,{tenant,targetType:'settings',targetId:tenant,action:'receipt_profile.approved',actor,details:{profileVersion:version}});
-      return mapProfile(row);
+      // Every profile field the PDF draws, as it draws it.
+      return {...mapProfile(row),warnings:pdfWarnings([['Organization name',organizationName,PDF_SIZES.heading],['Address',address],['Tax identifier',`Tax identifier: ${taxIdentifier}`],
+        ['Signature label',signatureLabel],['Receipt footer',customFooter]])};
+    });
+  }
+
+  async function getReceiptPolicy(input){
+    const tenant=await authorize(input,{action:'read',roles:READ_ROLES});
+    return tenantPool.withTenantSession(tenant,async session=>{
+      const {rows}=await session.query(`/*policy:history*/ SELECT ${POLICY_COLUMNS} FROM fundraising_receipt_policies WHERE tenant_id=$1 ORDER BY policy_version DESC LIMIT 50`,[tenant]);
+      return {policy:await policyInForce(session,tenant),history:rows.map(mapPolicy)};
+    });
+  }
+
+  async function approveReceiptPolicy(input){
+    const tenant=await authorize(input,{action:'write',roles:POLICY_ROLES}),actor=writeActor(input);
+    const policy=normalizePolicyInput(input);
+    return tenantPool.withTransaction(tenant,async session=>{
+      await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
+      const {rows:[latest]}=await session.query(`/*policy:latest*/ SELECT COALESCE(max(policy_version),0)::int AS version FROM fundraising_receipt_policies WHERE tenant_id=$1`,[tenant]);
+      if(Number(latest.version)!==policy.expectedVersion)conflict('Receipt policy changed. Reload before saving.');
+      const version=policy.expectedVersion+1;
+      const {rows:[row]}=await session.query(
+        `/*policy:insert*/ INSERT INTO fundraising_receipt_policies(tenant_id,policy_version,jurisdiction_code,receipt_wording,statement_wording,statement_title,include_receipted_gifts,effective_from,approval_reference,approved_by_identity_id,approved_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8::date,$9,$10,$11::timestamptz) RETURNING ${POLICY_COLUMNS}`,
+        [tenant,version,policy.jurisdictionCode,policy.receiptWording,policy.statementWording,policy.statementTitle,policy.includeReceiptedGifts,policy.effectiveFrom,policy.approvalReference,actor,now()]);
+      await appendEvent(session,{tenant,targetType:'receipt_policy',targetId:tenant,action:'receipt_policy.approved',actor,details:{policyVersion:version}});
+      return {...mapPolicy(row),warnings:policyPdfWarnings(policy)};
     });
   }
 
@@ -326,10 +358,12 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     const request=normalizeRequest(input);
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       const profile=await requireCurrentProfile(session,tenant,request.profileVersion);
+      const policy=await requirePolicyInForce(session,tenant);
       const gift=await lockGift(session,tenant,request.giftId,'share');
       await refuseIfInAnnualReceipt(session,tenant,gift.giftId);
-      const snapshot=await deriveSnapshot(session,tenant,{request,gift,profile});
+      const snapshot=await deriveSnapshot(session,tenant,{request,gift,profile,policy});
       const receipt=await insertPrepared(session,tenant,{snapshot,gift,actor});
       await appendEvent(session,{tenant,targetId:receipt.receiptId,action:'receipt.prepared',actor,details:{giftId:gift.giftId,profileVersion:profile.profileVersion,monetaryCents:snapshot.monetaryCents,snapshotSha256:receipt.snapshotSha256}});
       return receipt;
@@ -347,6 +381,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     if(input.printed!==true||input.handSigned!==true)invalid('Printing and hand-signing must both be confirmed by staff.');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       // Lock order gift then receipt, matching gift-side code that locks the gift first.
       const unlocked=await readReceiptRow(session,tenant,receiptId);
       const gift=await lockGift(session,tenant,unlocked.gift_id,'update');
@@ -357,7 +392,9 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       const stored=verifiedSnapshot(row);
       if(issueDate<gift.giftDate)invalid('Issue date must be on or after the source gift date.');
       const profile=await requireCurrentProfile(session,tenant,Number(row.profile_version));
-      const current=await deriveSnapshot(session,tenant,{request:stored.request,gift,profile});
+      const policy=await requirePolicyInForce(session,tenant);
+      if(stored.policy?.version!==policy.policyVersion)refuse(STALE_POLICY_MESSAGE);
+      const current=await deriveSnapshot(session,tenant,{request:stored.request,gift,profile,policy});
       if(receiptSnapshotSha256(current)!==row.snapshot_sha256)refuse('Profile or source records changed. Prepare and review a new receipt.');
       if(row.prior_receipt_id){
         const prior=await readReceiptRow(session,tenant,row.prior_receipt_id,{tag:'receipt:lock-prior',lock:true});
@@ -413,6 +450,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     const receiptId=uuid(input.receiptId,'Receipt ID'),expected=positiveInt(input.expectedVersion,'Expected version'),reason=text(input.reason,'Void reason',2000);
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'receipt:lock',lock:true});
       if(row.status!=='issued')refuse('Only an active issued receipt can be voided.');
       if(Number(row.version)!==expected)conflict('Receipt changed. Refresh before voiding.');
@@ -434,6 +472,7 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     normalizeRequest({...input,giftId:receiptId});
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       // Lock order gift then receipt, the same as issue, so reissue and issue never deadlock.
       const unlocked=await readReceiptRow(session,tenant,receiptId);
       const gift=await lockGift(session,tenant,unlocked.gift_id,'share');
@@ -448,12 +487,12 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       // The replacement is re-reviewed: only the gift is carried over, benefit and classification inputs must be supplied again.
       const request=normalizeRequest({...input,giftId:prior.gift_id});
       const profile=await requireCurrentProfile(session,tenant,request.profileVersion);
-      const snapshot=await deriveSnapshot(session,tenant,{request,gift,profile});
+      const snapshot=await deriveSnapshot(session,tenant,{request,gift,profile,policy:await requirePolicyInForce(session,tenant)});
       const receipt=await insertPrepared(session,tenant,{snapshot,gift,actor,priorReceiptId:receiptId,reissueReason:reason});
       await appendEvent(session,{tenant,targetId:receipt.receiptId,action:'receipt.reissue_prepared',actor,details:{giftId:gift.giftId,priorReceiptId:receiptId,reason,profileVersion:profile.profileVersion,snapshotSha256:receipt.snapshotSha256}});
       return receipt;
     });
   }
 
-  return Object.freeze({getReceiptProfile,approveReceiptProfile,listReceipts,getReceipt,prepareReceipt,issueReceipt,voidReceipt,reissueReceipt});
+  return Object.freeze({getReceiptProfile,approveReceiptProfile,getReceiptPolicy,approveReceiptPolicy,listReceipts,getReceipt,prepareReceipt,issueReceipt,voidReceipt,reissueReceipt});
 }

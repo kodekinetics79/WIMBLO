@@ -58,7 +58,7 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
      </>}
     </div>:<>
      <div className="ev-info"><strong>{shift.name}</strong>
-      <span>{volunteerTime(shift.startsAt)} – {volunteerTime(shift.endsAt)}</span>
+      <span>{volunteerTime(shift.startsAt,undefined,opportunity.timeZone)} – {volunteerTime(shift.endsAt,undefined,opportunity.timeZone)}</span>
       <span>{opportunity.location}</span>
      </div>
      {shift.signup?<p>Cancel your {shift.signup.status==='confirmed'?'confirmed place':'waitlist place'} for this shift?</p>:

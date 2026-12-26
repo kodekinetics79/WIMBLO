@@ -33,7 +33,8 @@ function setup(){
    case 'actor':{
     assert.match(sql,/module_key='volunteer' AND state='enabled'/);
     const role=args[1]===admin.identityId?'admin':'helper';
-    return one({role,verified_role:role,membership_version:state.membershipVersion});
+    assert.match(sql,/module_key='core'/);
+    return one({role,verified_role:role,membership_version:state.membershipVersion,display_timezone:state.zone});
    }
    case 'opportunity':
     assert.match(sql,/FOR (UPDATE|SHARE)/);
@@ -144,6 +145,14 @@ test('limited portal only returns authorized opportunity, future shift and own a
  state.shift.signup_id=null;
  assert.equal((await get(view)).shifts[0].signup,null);
  state.party.eligible=false;await assert.rejects(get(view),{status:404});
+});
+
+test('helpers get the workspace time zone with their own opportunities only',async()=>{
+ const {state,assign:save,list,get}=setup();await save(assign());
+ assert.equal('timeZone' in (await list({auth:helper})).opportunities[0],false);
+ state.zone='Asia/Riyadh';
+ assert.equal((await list({auth:helper})).opportunities[0].timeZone,'Asia/Riyadh');
+ assert.equal((await get(view)).opportunity.timeZone,'Asia/Riyadh');
 });
 
 test('same scheduling queue promotes eligible people before signup and never leaks their details even on replay',async()=>{
