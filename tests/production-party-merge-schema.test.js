@@ -44,3 +44,8 @@ test('a restore loads merge lineage before the records that are compared through
  assert.match(source,/const RESTORE_MERGE_GUARDS=[\s\S]*?'crm_party_profiles'[\s\S]*?crm_merge_reference_guard/);
  assert.ok(TENANT_TABLES.indexOf('organizations')<TENANT_TABLES.indexOf('crm_party_profiles'));
 });
+
+test('the email guards look up earlier records one recipient at a time',()=>{
+ // Without OFFSET 0 PostgreSQL turns the check into a join: approving 1,000 recipients took 13.5 s instead of 0.3 s.
+ assert.equal(sqlOf(85).split("AND w.action<>'grant' AND w.at>=d.at OFFSET 0)").length-1,2);
+});
