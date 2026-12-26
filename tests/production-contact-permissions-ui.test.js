@@ -122,6 +122,8 @@ test('failed and refused loads say not to contact; no contacts and a merged reco
  fail=false;await h.press('Try again');assert.match(h.html(),/There is no email, phone or address yet\./);
  const denied=await open(()=>{throw apiError(403,'x');});
  assert.match(denied.html(),/You do not have access to contact permissions\. Do not contact this person\./);assert.equal(denied.button('Try again'),undefined);
+ const viewer=await open(()=>{throw new Error('asked');},{allowed:false,writable:false,administrator:false});
+ assert.equal(viewer.calls.length,0);assert.match(viewer.html(),/You do not have access to contact permissions\. Do not contact this person\./);
  const opened=[];
  const merged=await open(()=>data([contact('11','unknown')],{survivorPartyId:otherId}),{onOpenParty:id=>opened.push(id)});
  assert.equal(merged.button('They said no: unknown@example.org'),undefined);

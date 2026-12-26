@@ -19,7 +19,7 @@ const events={grant:'They said yes',withdraw:'They said no',suppress:'Blocked in
 const saved={grant:'Recorded that they said yes.',withdraw:'Recorded that they said no.',hold:'Recorded: do not contact at all.',unhold:'Contact is allowed again. Each answer below still applies.'};
 const initial={data:null,loading:true,failed:false,denied:false,form:null,reason:'',busy:false,error:'',invalid:false,conflict:false,notice:''};
 
-export default function ContactPermissions({client,party,contacts=[],writable=false,administrator=false,onOpenParty}){
+export default function ContactPermissions({client,party,contacts=[],allowed=true,writable=false,administrator=false,onOpenParty}){
   const {partyId,status,version}=party;
   const listed=contacts.map(row=>row.contactId+':'+row.version+':'+row.displayValue+':'+row.primary).join();
   const path='/crm/parties/'+encodeURIComponent(partyId);
@@ -33,6 +33,8 @@ export default function ContactPermissions({client,party,contacts=[],writable=fa
   }
   async function load(token,asked=false){
     if(!current(token))return;
+    // The server refuses a read-only user, so it is not asked.
+    if(!allowed)return update(token,{loading:false,denied:true});
     if(asked)hold.start();
     update(token,{loading:true,failed:false,error:'',conflict:false});
     try{
@@ -50,7 +52,7 @@ export default function ContactPermissions({client,party,contacts=[],writable=fa
     const token={state:initial,controller:new AbortController()};
     scope.current=token;setState(token.state);load(token);
     return()=>{scope.current=null;token.controller.abort();};
-  },[client,partyId,status,version,listed,writable,administrator]);
+  },[client,partyId,status,version,listed,allowed,writable,administrator]);
 
   const token=scope.current;
   const visible=current(token)&&token.state===state?state:initial;
