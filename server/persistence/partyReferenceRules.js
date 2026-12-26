@@ -79,7 +79,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   grant_applications.grant_id grant_documents.document_id grant_events.event_id grant_gift_links.gift_id grant_gift_links.link_id
   grant_milestones.milestone_id leads.lead_id marketing_audiences.audience_id marketing_campaigns.campaign_id marketing_templates.template_id
   marketing_test_events.event_id marketing_test_runs.run_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
-  opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_postings.posting_id
+  opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
   payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
   sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
   volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),

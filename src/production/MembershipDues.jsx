@@ -3,6 +3,9 @@ import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor} from './MembershipApi.js';
 import {currencies,formatDues,duesCommand,createDuesApi,verifyDuesSaved} from './MembershipDuesApi.js';
+import OfflinePayments from './OfflinePayments.jsx';
+import {createOfflinePaymentsApi} from './OfflinePaymentsApi.js';
+import {paymentStatusWords} from '../../shared/paymentStatus.js';
 import {salesScale} from '../../shared/salesMoney.js';
 import './MembershipDues.css';
 import {useWording} from './wording.jsx';
@@ -11,6 +14,8 @@ import {zonedTime} from './workspaceTime.js';
 
 const amount=row=>row.currency+' '+formatDues(row.amountMinor,row.currency);
 const denied=err=>[401,403,404].includes(err?.status);
+// Money that stays on a term when its dues are voided.
+const HOLDING=['part_paid','paid','refund_due','review'];
 function Decision({item,access}){
  return <div className="mb-identity">
   <div className="mb-line">
@@ -34,6 +39,16 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
  const hold=useLoadFocus();
  const allowed=Boolean(access?.admin&&['owner','admin'].includes(access.role)),writable=accessFor(access).plans;
+ // The dues list stays usable if this fails. Payments is offered only when its requests will not be refused.
+ async function paymentState(terms,signal){
+  const asked=terms.filter(term=>term.assessment).map(term=>term.termVersion);
+  if(!asked.length)return {codes:{},offered:false};
+  try{
+   const api=createOfflinePaymentsApi(client);
+   const codes=await api.statuses(enrollment.enrollmentId,asked,signal);
+   return {codes,offered:asked.some(version=>codes[version]&&codes[version]!=='unavailable')||await api.readable(signal)};
+  }catch{return {codes:null,offered:false};}
+ }
  async function load(page=1,saved=null,history=null,manual=true){
   read.current?.abort();hold.start(!saved||saved===view.saved);const controller=new AbortController(),{signal}=controller;
   read.current=controller;setView({loading:true});
@@ -47,9 +62,11 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    }
    const data=await api.list(enrollment,page,signal);
    if(signal.aborted)return;
+   const payments=await paymentState(data.terms,signal);
+   if(signal.aborted)return;
    hold.settle();
    const notice=saved?verifyDuesSaved(data,saved):'';
-   setView({data,page,notice,manual});
+   setView({data,page,notice,manual,payments});
   }catch(err){
    if(signal.aborted)return;
    if(denied(err)){onRefused(err.status);return;}
@@ -66,7 +83,9 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  if(!allowed)return null;
  function open(term){
-  setFields({currency:'',amount:'',reason:''});setError('');setChosen(term);
+  setFields({currency:'',amount:'',reason:''});setError('');
+  const code=view.payments?.codes?.[term.termVersion];
+  setChosen({...term,held:!code||code==='unavailable'?'unknown':HOLDING.includes(code)?'yes':'no'});
  }
  function close(){
   const command=write.current?.command||pending?.command;
@@ -103,16 +122,16 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
   return {name,required:true,value:fields[name],disabled:Boolean(busy||pending),
    onChange:e=>{setFields({...fields,[name]:e.target.value});setError('');}};
  }
- const {data,page,term,trail}=view;
+ const {data,page,term,trail,payments,paying}=view;
  const scale=salesScale(fields.currency);
  const assess=enrollment.partyActive&&enrollment.status!=='cancelled';
  const history=(term,n=1)=>load(page,null,{term,page:n});
  return <section className="mb-panel mb-stack mb-dues" aria-label="Membership dues">
   <div className="mb-line">
-   <h3 ref={view.notice||view.error||pending||trail?null:focus} tabIndex={-1}>Membership dues</h3>
-   {!pending&&!view.loading&&!trail?<button type="button" className="prod-secondary" onClick={()=>load(page,view.saved)}>Refresh dues</button>:null}
+   <h3 ref={view.notice||view.error||pending||trail||paying?null:focus} tabIndex={-1}>Membership dues</h3>
+   {!pending&&!view.loading&&!trail&&!paying?<button type="button" className="prod-secondary" onClick={()=>load(page,view.saved)}>Refresh dues</button>:null}
   </div>
-  <p>Internal assessments only. No payment is collected, {gift==='payment'?'no receipt':`no ${gift} or receipt`} is created, and program access stays unchanged.</p>
+  <p>Dues you assess, and payments you record by hand. No payment is collected online, {gift==='payment'?'no receipt':`no ${gift} or receipt`} is created, and program access stays unchanged.</p>
   {view.loading?<p role="status">Checking dues…</p>:null}
   {view.error?<p role="alert" className="prod-inline-error" ref={focus} tabIndex={-1}>{view.error}</p>:null}
   {view.notice&&!pending?<p role="status" className="fr-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
@@ -125,7 +144,10 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    {data.totals.length?<dl className="mb-dues-totals" aria-label="Assessed totals">
     {data.totals.map(total=><div key={total.currency}><dt>{total.currency}</dt><dd>{formatDues(total.assessedMinor,total.currency)}</dd></div>)}
    </dl>:<p>No current assessments.</p>}
-   <small>All terms, excluding voids. Currencies are kept separate. These amounts do not show payment status.</small>
+   <small>All terms, excluding voids. Currencies are kept separate.</small>
+   {!payments.codes?<div className="fr-note mb-stack" role="status">Payment status unavailable
+    <div><button type="button" className="prod-secondary" onClick={()=>load(page,view.saved)}>Retry payment status</button></div>
+   </div>:null}
    {!assess?<p className="fr-note">New assessments are unavailable on this enrollment. Prior assessments remain in place until explicitly voided.</p>:null}
    <div className="mb-line"><h4>Dues by term</h4><small>Page {page} · Newest first</small></div>
    <ul className="mb-list" aria-label="Dues by term">{data.terms.map(item=>{
@@ -133,11 +155,14 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     return <li key={item.termVersion} className="mb-stack">
      <Term term={item}/>
      {item.assessment?<Decision item={item.assessment} access={access}/>:<span>Not assessed</span>}
+     {item.assessment&&payments.codes?<div className="mb-labels"><span>{paymentStatusWords('dues',payments.codes[item.termVersion]||'unavailable')}</span></div>:null}
      <div className="fr-actions">
       {writable&&(assessed||assess)?<button type="button" className={assessed?'prod-secondary':''} aria-describedby={'mb-dues-'+item.termVersion}
        onClick={()=>open(item)}>{assessed?'Void dues':'Assess dues'}</button>:null}
       {item.assessment?<button type="button" className="prod-secondary" aria-describedby={'mb-dues-'+item.termVersion}
        onClick={()=>history(item)}>Dues history</button>:null}
+      {item.assessment&&payments.offered?<button type="button" className="prod-secondary" aria-describedby={'mb-dues-'+item.termVersion}
+       onClick={()=>{read.current?.abort();setView({paying:item,page});}}>Payments</button>:null}
      </div>
     </li>;
    })}</ul>
@@ -146,6 +171,8 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     {data.hasMore?<button type="button" onClick={()=>load(page+1)}>Older dues terms</button>:null}
    </div>
   </>:null}
+  {paying?<OfflinePayments key={paying.termVersion} client={client} access={access} enrollment={enrollment} term={paying}
+   onBack={()=>load(page)} onRecovery={onRecovery} onRefused={onRefused}><Term term={paying}/></OfflinePayments>:null}
   {trail?<section className="mb-stack" aria-label="Dues history">
    <div className="mb-line">
     <h4 ref={focus} tabIndex={-1}>Dues history</h4>
@@ -168,6 +195,8 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     {voiding?<>
      <strong>{amount(chosen.assessment)}</strong>
      <p>Void this exact assessment. Its history remains. This does not issue a refund.</p>
+     {chosen.held==='yes'?<p>Payments already recorded stay on this term.</p>:null}
+     {chosen.held==='unknown'?<p>Any payments already recorded stay on this term.</p>:null}
     </>:<>
      <p>Record an internal amount for this term. No collection or payment will occur.</p>
      <label>Currency<select data-autofocus="" aria-label="Currency" {...bind('currency')}>

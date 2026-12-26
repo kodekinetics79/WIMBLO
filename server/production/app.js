@@ -58,6 +58,10 @@ import {createPaymentSettlementService} from './paymentSettlements.js';
 import {installPaymentSettlementRoutes} from './paymentSettlementRoutes.js';
 import {createPaymentSourceService} from './paymentSources.js';
 import {installPaymentSourceRoutes} from './paymentSourceRoutes.js';
+import {createOfflinePaymentService} from './paymentOffline.js';
+import {installPaymentOfflineRoutes} from './paymentOfflineRoutes.js';
+import {createPaymentStatusService} from './paymentStatus.js';
+import {installPaymentStatusRoutes} from './paymentStatusRoutes.js';
 import {createIntelligenceService} from './intelligenceService.js';
 import {installIntelligenceRoutes} from './intelligenceRoutes.js';
 import {createPaymentService} from './paymentService.js';
@@ -175,6 +179,8 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   serviceDesk:createServiceDesk({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   membershipService:createMembershipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   paymentSettlementService:createPaymentSettlementService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
+  paymentOfflineService:createOfflinePaymentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  paymentStatusService:createPaymentStatusService({tenantPool,auditService}),
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
@@ -341,6 +347,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.membershipService)installMembershipRoutes(app,{...connectionGuards,service:resolved.membershipService,requireModule});
  if(resolved.paymentSettlementService)installPaymentSettlementRoutes(app,{...connectionGuards,service:resolved.paymentSettlementService,requireModule});
  if(resolved.paymentSourceService)installPaymentSourceRoutes(app,{...connectionGuards,service:resolved.paymentSourceService,requireModule});
+ if(resolved.paymentOfflineService)installPaymentOfflineRoutes(app,{...connectionGuards,service:resolved.paymentOfflineService,requireModule});
+ if(resolved.paymentStatusService)installPaymentStatusRoutes(app,{...connectionGuards,service:resolved.paymentStatusService,requireModule});
  if(resolved.intelligenceService)installIntelligenceRoutes(app,{...connectionGuards,service:resolved.intelligenceService,requireModule});
  if(resolved.paymentService)installPaymentRoutes(app,{...connectionGuards,service:resolved.paymentService,requireModule});
  if(resolved.marketingRunService)installMarketingRunRoutes(app,{...connectionGuards,service:resolved.marketingRunService,requireModule});
@@ -376,7 +384,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(tenantPool&&resolved.moduleService&&resolved.auditService)installCrmCrossReportRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,clock:()=>new Date(nowMs(clock))});
  if(typeof config.root==='string')app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));
- app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.survivorPartyId==='string'?{error:MERGED_MESSAGE,code:'PARTY_MERGED',survivorPartyId:error.detail.survivorPartyId}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status===409&&error.detail?.mergeNotSaved===true?{error:'Request was refused.',code:'MERGE_NOT_SAVED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:SIGN_IN_AGAIN_MESSAGE,code:SIGN_IN_AGAIN}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':route==='/api/auth/password-reset/complete'?'password_reset_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
+ app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.survivorPartyId==='string'?{error:MERGED_MESSAGE,code:'PARTY_MERGED',survivorPartyId:error.detail.survivorPartyId}:status===409&&typeof error.detail?.paymentDuplicate==='string'?{error:error.detail.paymentDuplicate,code:'PAYMENT_DUPLICATE'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status===409&&error.detail?.mergeNotSaved===true?{error:'Request was refused.',code:'MERGE_NOT_SAVED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:SIGN_IN_AGAIN_MESSAGE,code:SIGN_IN_AGAIN}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':route==='/api/auth/password-reset/complete'?'password_reset_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
   if(event)emit(req,res,event,status,SAFE_CODE.test(error?.code)?error.code:safe.code);
   res.status(status).json(safe);});
  return app;
