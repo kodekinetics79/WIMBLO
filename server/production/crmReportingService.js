@@ -5,6 +5,7 @@ import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 import {CAPABILITY_CATALOG} from './moduleService.js';
 import {ENGAGEMENT_DATASETS} from './reportDatasets/engagement.js';
+import {PAYMENT_MARKETING_DATASETS} from './reportDatasets/paymentsMarketing.js';
 
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
@@ -48,7 +49,10 @@ const DECLARATIONS={table:name,id:name,date:name,fields:validFields,
  readRoles:value=>roleList(value,ROLES)&&value.length>0,exportRoles:(value,spec)=>roleList(value,spec.readRoles),recentAuth:flag,savable:flag,
  // A stored schedule result is a lasting copy that is prepared with nobody signed in.
  schedulable:(value,spec)=>flag(value)&&!(value&&spec.recentAuth),
- requiresEnabled:value=>value===undefined||flag(value),
+ requiresEnabled:value=>value===undefined||flag(value),datePlain:value=>value===undefined||flag(value),
+ adminOnlyColumn:value=>value===undefined||name(value),
+ // Columns, such as a test-only marker, that every result and file carries.
+ fixedColumns:(value,spec)=>value===undefined||(Array.isArray(value)&&new Set(value).size===value.length&&value.every(field=>Object.hasOwn(spec.fields,field))),
  module:value=>value===null||CAPABILITY_CATALOG.some(pack=>pack.code===value),source:value=>name(value)||typeof value==='function'};
 // Takes one group of specs per dataset file, so a key declared twice stops start-up instead of replacing the first.
 export function defineReportDatasets(...groups){
@@ -57,11 +61,13 @@ export function defineReportDatasets(...groups){
   const invalid=declaration=>new TypeError(`Report dataset ${key} has a missing or invalid ${declaration} declaration.`);
   if(Object.hasOwn(datasets,key))throw new TypeError(`Report dataset ${key} is declared twice.`);
   for(const [declaration,valid] of Object.entries(DECLARATIONS))if(!valid(spec[declaration],spec))throw invalid(declaration);
+  // A misspelled declaration would otherwise be dropped without a word.
+  for(const declaration of Object.keys(spec))if(!Object.hasOwn(DECLARATIONS,declaration))throw new TypeError(`Report dataset ${key} has an unknown ${declaration} declaration.`);
   const source=typeof spec.source==='function'?spec.source(spec):spec.source;
   if(!name(source))throw invalid('source');
   // Copies, so nothing that still holds the declared objects can widen a dataset later.
   const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false}])=>[field,Object.freeze({column,type,plainDate})]));
-  datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fields:Object.freeze(fields)});
+  datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fixedColumns:Object.freeze([...spec.fixedColumns??[]]),fields:Object.freeze(fields)});
  }
  return Object.freeze(datasets);
 }
@@ -77,7 +83,7 @@ export const REPORT_DATASETS=defineReportDatasets({
  pledges:{table:'fundraising_pledges',id:'pledge_id',date:'start_date',datePlain:true,...open('fundraising_pledges','fundraising'),fields:{name:field('name','text'),status:field('status','text'),frequency:field('frequency','text'),amountCents:field('amount_cents','integer'),installments:field('installments','integer'),currency:field('currency','text'),startDate:field('start_date','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),designationId:field('designation_id','id'),createdAt:field('created_at','date')}},
  grants:{table:'grant_applications',id:'grant_id',date:'application_deadline',datePlain:true,...open('grant_applications','grants'),fields:{name:field('name','text'),stage:field('stage','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),requestedCents:field('requested_cents','integer'),awardedCents:field('awarded_cents','integer'),applicationDeadline:field('application_deadline','date',true),submittedOn:field('submitted_on','date',true),decisionDate:field('decision_date','date',true),awardPeriodStart:field('award_period_start','date',true),awardPeriodEnd:field('award_period_end','date',true),funderPartyId:field('funder_party_id','id'),createdAt:field('created_at','date')}},
  grant_milestones:{table:'grant_milestones',id:'milestone_id',date:'due_date',datePlain:true,adminOnlyColumn:'admin_only',...open('grant_milestones','grants'),fields:{name:field('name','text'),kind:field('kind','text'),status:field('status','text'),dueDate:field('due_date','date',true),completedOn:field('completed_on','date',true),grantId:field('grant_id','id'),ownerIdentityId:field('owner_identity_id','id'),createdAt:field('created_at','date')}}
-},ENGAGEMENT_DATASETS);
+},ENGAGEMENT_DATASETS,PAYMENT_MARKETING_DATASETS);
 export const DATASET_MODULE=Object.freeze(Object.fromEntries(Object.entries(REPORT_DATASETS).flatMap(([key,{module}])=>module?[[key,module]]:[])));
 const OPERATORS=new Set(['eq','neq','contains','gte','lte']);
 // int4 columns. The other integer fields are bigint, where any safe integer fits.
@@ -118,7 +124,9 @@ export function validateReportDefinition(input,datasets=REPORT_DATASETS){
  });
  let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!knownKey(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
  let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');const from=Date.parse(`${range.from}T00:00:00Z`),to=Date.parse(`${range.to}T00:00:00Z`);if(to<from||(to-from)/86400000>366)fail('Report date range exceeds 366 days.');dateRange={from:range.from,to:range.to};}
- return {dataset:input.dataset,columns:[...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
+ // A dataset's fixed columns go into every result and file, whether or not the caller asked for them.
+ const fixed=spec.fixedColumns.filter(field=>!input.columns.includes(field));
+ return {dataset:input.dataset,columns:[...fixed,...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
 }
 
 // Report and dashboard day boundaries are UTC days, independent of the DB session TimeZone.
