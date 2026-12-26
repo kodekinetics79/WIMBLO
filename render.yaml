@@ -110,8 +110,3 @@ services:
       - fromGroup: wimblo-saas-production
       - key: PROCESS_ROLE
         value: worker
-      # Daily encrypted workspace backups. Off until set to true in the dashboard; see the runbook before turning it on.
-      - key: TENANT_BACKUP_ENABLED
-        sync: false
-      - key: TENANT_BACKUP_MAX_BYTES
-        value: "5242880"
