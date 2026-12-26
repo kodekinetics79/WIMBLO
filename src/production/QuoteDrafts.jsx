@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {createPortal} from 'react-dom';
 import {formatSalesAmount,isSalesCurrency,salesScaleFields} from '../../shared/salesMoney.js';
 import './QuoteDrafts.css';
@@ -164,9 +164,9 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
     setError('The opportunity, catalog or draft changed. Reload drafts and check current catalog prices. If the opportunity changed, close this dialog and refresh the pipeline.');
    }else if(replay||!e?.status||e.status===408||e.status>=500||e.code==='UNREADABLE_RESPONSE'){
     pending.current=request;setRetry(request);
-    setError(signInAgain(e)?'The save is still unconfirmed. '+signInAgain(e):e?.status===401||e?.status===403?
+    setError(unconfirmedSignIn(e)||(e?.status===401||e?.status===403?
      'The save is still unconfirmed. Check your access before retrying. You can close this dialog and reopen Quote drafts on this page.':
-     'Could not confirm this save. Retry the same request or close this dialog and reopen Quote drafts on this page.');
+     'Could not confirm this save. Retry the same request or close this dialog and reopen Quote drafts on this page.'));
    }else setError(signInAgain(e)||(e.status===401||e.status===403?'Check your access before saving a draft.':'Could not save the draft. Review the items and quantities.'));
   }finally{finish(controller);}
  }

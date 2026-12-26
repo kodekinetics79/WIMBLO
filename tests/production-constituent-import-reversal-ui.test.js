@@ -289,3 +289,15 @@ test('a stale sign-in on import history and reversal is not reported as a role p
  await click(h,'Close history');await inspect(h);
  assert.ok(markup(h).includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(markup(h),/your role/);
 });
+
+test('an unconfirmed reversal that then meets an old sign-in says to check for it before trying again',async()=>{
+ let applies=0,reviews=0;
+ const h=harness({respond:async path=>{if(path.endsWith('/review')){if(++reviews>1)throw staleSignIn();return {review};}if(++applies===1)throw error(0);throw staleSignIn();}});
+ await inspect(h);await apply(h);
+ for(const action of ['Retry reversal','Check reversal status']){
+  await click(h,action);
+  const text=markup(h);
+  assert.match(text,/Could not confirm (the )?reversal (outcome|status)\./,action);assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),action);
+  assert.match(text,/After signing in, check the import history to see whether it was saved before trying again\./,action);
+ }
+});

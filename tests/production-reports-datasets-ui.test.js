@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -1151,4 +1152,12 @@ test('membership and service datasets are offered only to the roles of those scr
   }
   assert.deepEqual(offered('owner','disabled'),[]);
   for(const dataset of ['memberships','membership_dues','service_cases'])assert.equal(REPORT_DATASETS[dataset].savable,false,dataset);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on a schedule change is not reported as an access problem',async()=>{
+ const client=clientFor({['GET '+schedulesPath]:fixtureList(schedule),['POST '+schedulesPath+'/'+schedule.scheduleId+'/cancel']:staleSignIn()});
+ const h=await scheduleHarness(client);await h.click('Cancel preparation');
+ const text=textOf(find(h.render(),node=>node.props?.role==='alert'));
+ assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),text);assert.doesNotMatch(text,/access/i);h.unmount();
 });

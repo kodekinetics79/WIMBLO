@@ -586,3 +586,13 @@ test('a stale sign-in during pipeline setup or editing is not reported as lost p
   assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/no longer have permission/);
  }
 });
+
+test('an unconfirmed pipeline setup met by an old sign-in says to check before trying again',async()=>{
+ for(const additional of [false,true]){
+  let writes=0;
+  const h=harness('PipelineSetup',{additional,client:{request:async()=>{if(++writes===1)throw new Error('Offline');throw staleSignIn();}},onVerify:async()=>{}});
+  change(h.input('Pipeline name'),'Renewals');await h.submit();await h.submit();
+  assert.match(h.html(),/Setup is still unconfirmed\./,'additional '+additional);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+  assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+ }
+});

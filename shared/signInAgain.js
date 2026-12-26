@@ -4,3 +4,7 @@ export const SIGN_IN_AGAIN='SIGN_IN_AGAIN';
 export const SIGN_IN_AGAIN_MESSAGE='Your sign-in is more than 15 minutes old. Sign out and sign in again to continue.';
 // The sentence for a stale sign-in, or '' for any other error: `signInAgain(error)||'…'`.
 export const signInAgain=error=>error?.code===SIGN_IN_AGAIN?SIGN_IN_AGAIN_MESSAGE:'';
+// A save whose outcome is unknown, refused only because the sign-in is old. `lead` names what is unconfirmed and
+// `check` says where to look. Returns '' for every other refusal.
+export const unconfirmedSignIn=(error,lead='The save is still unconfirmed.',check='check whether it was saved')=>
+ signInAgain(error)&&`${lead} ${SIGN_IN_AGAIN_MESSAGE} After signing in, ${check} before trying again.`;

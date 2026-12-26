@@ -1,3 +1,4 @@
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import React, {useEffect, useRef, useState} from 'react';
 
 const PAGE_SIZE = 20;
@@ -185,10 +186,10 @@ export default function RelationshipMerge({client, party, writable = false, admi
         pendingFocus.current = previewButton;
         update({attempt: null, preview: null, confirmed: false, error: error.status === 409
           ? 'The saved records or review changed. Your reason is preserved. A new review and confirmation are required.'
-          : 'Merge was refused. Your reason is preserved. Check your access and request a new review.'});
+          : signInAgain(error)||'Merge was refused. Your reason is preserved. Check your access and request a new review.'});
       } else {
         pendingFocus.current = retryButton;
-        update({error: 'We could not confirm this merge. Keep this record open and check or retry the exact request. No new merge request has been created.'});
+        update({error: unconfirmedSignIn(error,'The merge is still unconfirmed.')||'We could not confirm this merge. Keep this record open and check or retry the exact request. No new merge request has been created.'});
       }
     } finally {if (current(token)) update({busy: ''});}
     if (saved && permitted(token)) {

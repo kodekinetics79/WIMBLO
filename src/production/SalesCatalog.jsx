@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {formatSalesAmount,isSalesCurrency,parseSalesAmount,salesScale,salesScaleFields} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
 import './SalesCatalog.css';
@@ -127,7 +127,7 @@ export default function SalesCatalog({client,readOnly=false}){
    if(controller.signal.aborted)return;
    if(method==='POST'&&(uncertain(e)||(replay&&e?.status!==409))){
     pending.current=request;setRetry(request);
-    setError('Creation could not be confirmed. Keep this catalog open and retry the same item.');
+    setError(unconfirmedSignIn(e,'Creation is still unconfirmed.')||'Creation could not be confirmed. Keep this catalog open and retry the same item.');
    }else if(method==='POST'&&e?.status===409&&!replay){
     setError('This SKU is already in use. Check active and archived items or enter a different SKU.');
    }else if(e?.status===409||e?.status===404||uncertain(e)){

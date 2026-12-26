@@ -200,3 +200,11 @@ test('targets wait for the workspace settings and offer a retry instead of askin
  assert.equal(h.calls.length,1);
  assert.match(h.calls[0].path,/currency=GBP/);
 });
+
+test('an unconfirmed target met by an old sign-in says to check before trying again',async()=>{
+ let posts=0;
+ const h=harness({respond:async(path,{method})=>{if(method!=='POST')return report(path);if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw staleSignIn();}});
+ await edit(h);await h.click('Save target');await h.click('Retry save');
+ assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+ assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+});

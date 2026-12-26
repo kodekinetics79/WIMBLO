@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
@@ -323,7 +323,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
      // The transaction may have committed even without a response. Never allocate
      // a second key until its outcome is known; replay this exact prepared batch.
      pendingOutcome.current=true;setUncertain(true);
-     setError('Could not confirm the import outcome. Retry apply with the same reviewed file to check the result. Do not import it again with a different key.'+(signInAgain(e)?' '+signInAgain(e):errorStatus(e)===403?' Your import is not authorized; verify your role or recent sign-in.':''));
+     setError(unconfirmedSignIn(e,'Could not confirm the import outcome.','check the import history to see whether it was saved')||'Could not confirm the import outcome. Retry apply with the same reviewed file to check the result. Do not import it again with a different key.'+(errorStatus(e)===403?' Your import is not authorized; verify your role or recent sign-in.':''));
     }else{
      if(errorStatus(e)===409){
       item.batch=null;item.confirmed=false;item.idempotencyKey=newKey();setPreview(null);setConfirmed(false);item.reviewable=['people','organizations'].includes(item.entityType);setReviewable(item.reviewable);
@@ -399,7 +399,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
    reversalHeading.current?.focus();
   }catch(e){if(isCurrent(controller)){
    reversalHeading.current?.focus();
-   setReversalErrorText(checking?'Could not confirm reversal status. Keep the exact request and retry when access is restored.':reversalError(e,'review'));
+   setReversalErrorText(checking?unconfirmedSignIn(e,'Could not confirm reversal status.','check the import history to see whether it was saved')||'Could not confirm reversal status. Keep the exact request and retry when access is restored.':reversalError(e,'review'));
   }}
   finally{finish(controller);}
  }
@@ -424,7 +424,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
     prepared.rejected=true;
     setReversalUncertain(true);setReversalErrorText('The retry was rejected. Check reversal status to retrieve a receipt or review the batch again.');
    }else if(existing||uncertainError(e)){
-    setReversalUncertain(true);setReversalErrorText('Could not confirm the reversal outcome. Retry the same request or check the saved receipt. Do not start a new reversal.'+(signInAgain(e)?' '+signInAgain(e):errorStatus(e)===403?' Verify your role or recent sign-in.':''));
+    setReversalUncertain(true);setReversalErrorText(unconfirmedSignIn(e,'Could not confirm the reversal outcome.','check the import history to see whether it was saved')||'Could not confirm the reversal outcome. Retry the same request or check the saved receipt. Do not start a new reversal.'+(errorStatus(e)===403?' Verify your role or recent sign-in.':''));
    }else{
     pendingReversal.current=null;setReversalConfirmed(false);
     if([400,404,409,422].includes(errorStatus(e)))resetReversalReview();

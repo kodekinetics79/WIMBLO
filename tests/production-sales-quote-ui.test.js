@@ -267,3 +267,11 @@ test('a stale sign-in on quote drafts is not reported as missing access and keep
   assert.equal(h.field('quoteQuantity').props.value,'17');
  }
 });
+
+test('an unconfirmed quote save met by an old sign-in says to check before trying again',async()=>{
+ let attempts=0;
+ const h=harness({respond:async(url,{method})=>{if(method!=='POST')return;if(++attempts===1)throw failure(503);throw staleSignIn();}});
+ await start(h);h.change('quoteQuantity','17');await h.click('Save draft');await h.click('Retry save');
+ assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));
+ assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+});
