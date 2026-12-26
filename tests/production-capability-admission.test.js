@@ -80,7 +80,8 @@ test('Events admits the registration workspace with ticket and attendance histor
  assert.ok(impl.ui.includes('src/production/EventFollowUps.jsx'));
  assert.ok(read(impl.e2e).includes('--event-follow-ups'));
  assert.ok(impl.migrations.includes('54'));
- for(const table of ['event_sponsorships','event_sponsorship_actions'])assert.ok(impl.tables.includes(table));
+ for(const table of ['event_sponsorships','event_sponsorship_actions','event_registration_credits'])assert.ok(impl.tables.includes(table));
+ assert.ok(impl.migrations.includes('89'));
  for(const path of ['','/:sponsorshipId/eligible-gifts','/:sponsorshipId/links','/:sponsorshipId/unlink','/:sponsorshipId/benefits'])
   assert.ok(impl.routes.includes('/api/events/:eventId/sponsorships'+path));
  assert.ok(impl.ui.includes('src/production/EventSponsorships.jsx'));
@@ -183,6 +184,7 @@ test('Payments admission includes provider-disabled inspection and signed test e
  assert.ok(impl.migrations.includes('72'));
  assert.ok(impl.tables.includes('payment_source_events'));
  assert.ok(impl.migrations.includes('88'));
+ assert.ok(impl.migrations.includes('89'));
  assert.ok(impl.tables.includes('payment_offline_events'));
  assert.ok(impl.ui.includes('src/production/OfflinePayments.jsx'));
  for(const path of ['/api/payments/offline','/api/payments/offline/:paymentId/void','/api/payment-status'])assert.ok(impl.routes.includes(path));

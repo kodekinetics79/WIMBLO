@@ -50,14 +50,14 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/service/cases/:caseId/resume','/api/service/cases/:caseId/close','/api/service/cases/:caseId/reopen'],
   tables:['service_queues','service_cases','service_requests','service_case_tasks'],ui:['src/production/ServiceWorkspace.jsx','src/production/ServiceOverview.jsx','src/production/ServiceTask.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('events','Events',['core'],implementation.available({
-  migrations:['51','52','53','54'],routes:[
+  migrations:['51','52','53','54','89'],routes:[
    '/api/events/:eventId/sponsorships','/api/events/:eventId/sponsorships/:sponsorshipId/eligible-gifts',
    '/api/events/:eventId/sponsorships/:sponsorshipId/benefits','/api/events/:eventId/sponsorships/:sponsorshipId/links','/api/events/:eventId/sponsorships/:sponsorshipId/unlink',
    '/api/events/:eventId/follow-ups','/api/events/:eventId/registrations/:registrationId/follow-up',
    '/api/events/:eventId/helpers','/api/event-checkin/events','/api/event-checkin/events/:eventId',
    '/api/event-checkin/events/:eventId/registrations/:registrationId/check-in','/api/events','/api/events/:eventId','/api/events/:eventId/registrations','/api/events/:eventId/registrations/:registrationId/cancel',
    '/api/events/:eventId/registrations/:registrationId/check-in','/api/events/:eventId/close'],
-  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions'],
+  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits'],
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({
@@ -92,7 +92,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
   tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
   ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
-  migrations:['69','70','71','72','87','88'],routes:[
+  migrations:['69','70','71','72','87','88','89'],routes:[
    '/api/payments/offline','/api/payments/offline/:paymentId','/api/payments/offline/:paymentId/correct',
    '/api/payments/offline/:paymentId/return','/api/payments/offline/:paymentId/void','/api/payment-status',
    '/api/payments/settlements/:settlementId/source','/api/payments/settlements/:settlementId/candidates',
