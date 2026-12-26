@@ -130,7 +130,7 @@ test('correcting a contact with an earlier yes says to ask again, then shows the
   h.change('value','new@example.invalid');await h.submit();
   assert.deepEqual(h.calls[0],{url:'/crm/contacts/'+contactId,method:'PATCH',body:{expectedVersion:2,reason:why,action:'correct',value:'new@example.invalid'}});
   assert.equal(h.calls[1].url,'/crm/parties/'+partyId+'/contacts?limit=100');assert.deepEqual(h.saved[0],next);
-  assert.match(h.html(),/Changes saved\. They agreed for the old address\. Ask again for the new one\./);
+  assert.match(h.html(),/Changes saved\. They agreed for the old one\. Ask again for the new one\./);
 });
 
 test('retire asks for a reason only, and a taken address is shown without losing the input',async()=>{

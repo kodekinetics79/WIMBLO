@@ -158,7 +158,7 @@ test('the protected-privilege probe covers table-level and column-level grants f
 });
 
 test('startup refuses a role that can change or delete the contact hold history',async()=>{
- for(const privilege of ['UPDATE','DELETE'])
+ for(const privilege of ['UPDATE','DELETE','TRUNCATE'])
   assert.match((await isolationFailure(tenantSession({privileges:[{target:'party_contact_holds',privilege}]}))).message,new RegExp('party_contact_holds '+privilege));
 });
 
