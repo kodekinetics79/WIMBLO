@@ -32,7 +32,7 @@ function Attendees({detail,write,act,locale}){
  const [query,setQuery]=useState(''),[filter,setFilter]=useState('');
  const tickets=new Map(detail.ticketTypes.map(t=>[t.ticketTypeId,t.name]));
  const needle=query.trim().toLowerCase();
- const rows=detail.registrations.filter(row=>(!filter||filter===row.status)&&(!needle||row.displayName.toLowerCase().includes(needle)||row.partyId.includes(needle)));
+ const rows=detail.registrations.filter(row=>(!filter||filter===row.status)&&(!needle||row.displayName.toLowerCase().includes(needle)||row.recordedName?.toLowerCase().includes(needle)||row.partyId.includes(needle)));
  return <section className="ev-panel" aria-label="Attendees">
   <div className="ev-line"><h3>Attendees</h3>
    {write?<button type="button" onClick={()=>act('register')}>Register attendee</button>:null}
@@ -52,6 +52,7 @@ function Attendees({detail,write,act,locale}){
     return <li key={row.registrationId} className="ev-line">
      <div className="ev-info" id={rowId}>
       <div className="ev-title"><strong>{row.displayName}</strong><Badge status={row.status}/></div>
+      {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
       <span>{tickets.get(row.ticketTypeId)} · <Time value={row.checkedInAt||row.cancelledAt||row.createdAt} locale={locale}/></span>
       <small>Record ID <code>{row.partyId}</code></small>
       <small>Registration ID <code>{row.registrationId}</code></small>
@@ -100,6 +101,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
     return <li key={item.activityId} className="ev-line"><div className="ev-info">
      <strong>{activityLabels[item.action]}{row?' · '+row.displayName:''}</strong>
      {row?<small>Registration ID <code>{row.registrationId}</code></small>:null}
+     {row?.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     </div><Time value={item.at} locale={locale}/></li>;
    })}</ol>
   </section>

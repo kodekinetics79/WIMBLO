@@ -23,6 +23,7 @@ function fixture(){
  const db={async query(sql,args=[]){
   if(sql.includes('wimblo_crm_write_gate()')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
+  if(sql.includes('/*party:unmerged*/'))return {rows:[]};
   const op=sql.match(/\/\*volunteer:([a-z-]+)\*\//)?.[1];
   state.queries.push(op);
   switch(op){

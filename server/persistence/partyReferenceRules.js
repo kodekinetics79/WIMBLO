@@ -18,9 +18,11 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('fundraising_gifts',['party_id']),map('fundraising_pledges',['party_id']),map('fundraising_receipts',['party_id']),
  map('fundraising_annual_receipts',['party_id']),map('fundraising_giving_statements',['party_id']),map('fundraising_recognition_events',['party_id']),
  map('grant_applications',['funder_party_id']),
+ map('event_registrations',['party_id']),map('event_sponsorships',['party_id']),
+ map('volunteer_signups',['party_id']),map('volunteer_self_access',['party_id']),
 
- waits('events','event_registrations',['party_id']),waits('events','event_sponsorships',['party_id']),
- waits('volunteering','volunteer_signups',['party_id']),waits('volunteering','volunteer_self_access',['party_id']),
+
+
  waits('membership','membership_terms',['party_id']),waits('service','service_cases',['party_id']),
  waits('payments','payment_intents',['party_id']),
  waits('marketing','marketing_recipients',['party_id']),waits('marketing','marketing_contact_events',['contact_id']),
@@ -33,7 +35,9 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  child('people','crm_import_source_mappings',['person_target_id']),child('crm_subjects','crm_import_source_mappings',['party_subject_id','target_subject_id']),
  child('relationships','crm_import_source_mappings',['relationship_target_id']),
 
- log('crm_notices',['party_id']),log('party_events',['target_id']),log('fundraising_events',['target_id']),log('grant_events',['target_id'])
+ log('crm_notices',['party_id']),log('party_events',['target_id']),log('fundraising_events',['target_id']),log('grant_events',['target_id']),
+ // Text, so no query for person IDs by type or name finds it: a merge's own audit row names the retained person here.
+ log('sensitive_audit',['target_id'],{schema:'wimblo_platform'})
 ].flat());
 
 // JSON that can hold one of these IDs. The catalog cannot find these, so a reader of the group must know them.
@@ -62,4 +66,41 @@ export const WITHOUT_PARTY_IDS=Object.freeze([
  without('staff and module administration','control_audit','details','wimblo_platform'),
  without('module setup history','module_events','details','wimblo_platform'),
  without('module settings','tenant_modules','config','wimblo_platform')
+]);
+
+// uuid columns with no foreign key, and text columns named like an ID, that hold no person or organization ID.
+const holdsNone=(reason,names)=>names.trim().split(/\s+/).map(column=>{const parts=column.split('.'),name=parts.pop(),table=parts.pop();return without(reason,table,name,parts[0]);});
+export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
+ ...holdsNone('the ID of this row, or of another row of the same module',`
+  crm_activities.activity_id crm_attachment_links.link_id crm_directory_views.view_id crm_document_scans.scan_id crm_field_definitions.field_id
+  crm_import_batches.batch_id crm_notes.note_id crm_notices.event_id crm_ownership_events.event_id crm_party_merges.merge_id
+  crm_report_schedules.schedule_id crm_report_schedules.series_id crm_saved_reports.report_id crm_task_events.event_id crm_tasks.task_id
+  event_activities.activity_id event_registrations.registration_id event_sessions.event_id event_sponsorships.sponsorship_id
+  event_ticket_types.ticket_type_id fundraising_annual_receipts.annual_receipt_id fundraising_campaigns.campaign_id
+  fundraising_designations.designation_id fundraising_document_files.document_id fundraising_events.event_id
+  fundraising_fiscal_assignments.assignment_id fundraising_gift_adjustments.adjustment_id fundraising_gift_imports.batch_id fundraising_gifts.gift_id
+  fundraising_giving_statements.statement_id fundraising_pledges.pledge_id fundraising_receipts.receipt_id fundraising_recognition_events.recognition_id
+  grant_applications.grant_id grant_documents.document_id grant_events.event_id grant_gift_links.gift_id grant_gift_links.link_id
+  grant_milestones.milestone_id leads.lead_id marketing_audiences.audience_id marketing_campaigns.campaign_id marketing_templates.template_id
+  marketing_test_events.event_id marketing_test_runs.run_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
+  opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_postings.posting_id
+  payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
+  sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
+  volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
+ ...holdsNone('a client request, import or transaction key',`
+  crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
+  event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
+  fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id
+  membership_requests.request_id payment_requests.request_id sales_quote_drafts.request_id sales_team_targets.request_id service_requests.request_id
+  volunteer_requests.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
+ ...holdsNone('a stored file or its storage key',`
+  crm_attachment_links.object_id crm_document_revisions.object_id crm_document_scans.object_id grant_documents.object_id grant_evidence_files.object_id
+  object_metadata.encryption_key_id object_metadata.object_id object_metadata.object_key`),
+ ...holdsNone('a staff account, role, team, worker or module',`
+  crm_connections.credential_id crm_notices.credential_id users.user_id wimblo_platform.control_audit.target_id wimblo_platform.core_roles.role_id
+  wimblo_platform.core_teams.team_id wimblo_platform.durable_job_attempts.worker_id wimblo_platform.invitations.invitation_id
+  wimblo_platform.memberships.membership_id wimblo_platform.module_events.module_key wimblo_platform.tenant_modules.module_key`),
+ ...holdsNone('the old record store, whose IDs are not party IDs',`
+  audit_entries.record_id gift_allocations.designation_id gift_allocations.gift_id gift_ledger.campaign_id gift_ledger.constituent_id
+  gift_ledger.gift_id records.record_id`)
 ]);

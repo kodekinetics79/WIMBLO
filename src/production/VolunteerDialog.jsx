@@ -53,7 +53,8 @@ export function VolunteerDialog(props){
   }catch(err){
    if(signal.aborted)return;
    const status=err?.status;
-   if([400,401,403,404,409].includes(status)){
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([400,401,403,404,409].includes(status)){
     setPending(null);setConflict(status!==400);setError(refusal(action,status,terms));
    }else{
     setPending(request);setError('Save unconfirmed. Retry this exact request to check the result.');
@@ -98,6 +99,7 @@ export function VolunteerDialog(props){
     {action==='cancel'?<>
      <div className="ev-info">
       <strong>{signup.displayName}</strong>
+      {signup.recordedName?<div>Recorded under {signup.recordedName}</div>:null}
       <small>Record ID <code>{signup.partyId}</code></small>
       <small>Signup ID <code>{signup.signupId}</code></small>
      </div>

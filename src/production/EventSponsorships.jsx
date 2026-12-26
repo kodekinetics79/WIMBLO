@@ -17,6 +17,7 @@ function SponsorCard({sponsor,currency,admin,open}){
   <div className="ev-info">
    <h4 id={'es-'+sponsorshipId}>{title}</h4>
    <strong>{displayName}</strong><small>{terms.organization.singular} ID <code>{sponsor.partyId}</code></small>
+   {sponsor.recordedName?<div>Recorded under {sponsor.recordedName}</div>:null}
   </div>
   {!organizationActive?<p className="fr-note">This {organization} is inactive. Benefit updates and new {gift} links are unavailable.</p>:null}
   <dl className="ev-stats">

@@ -104,7 +104,7 @@ test('migration 41 keeps legacy scope unknown and freezes scope with ready work 
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,41)})).applied.map(m=>m.version),[41]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,42)})).applied.map(m=>m.version),[42]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,43)})).applied.map(m=>m.version),[43]);
-  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83]);
+  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84]);
   for(const sql of applicationRoleGrants(fixture.tenantRole))await s.query(sql);
  });
  const pool=fixture.makeTenantPool();
@@ -734,7 +734,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       assert.equal((await session.query("SELECT to_regclass('public.intelligence_policy_events') AS policy")).rows[0].policy,null);
       await session.query('DROP TABLE unexpected_intelligence_link');
       assert.deepEqual((await applyMigrations(session,{list:MIGRATIONS.slice(0,73)})).applied.map(entry=>entry.version),[73]);
-      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75,76,77,78,79,80,81,82,83]);
+      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75,76,77,78,79,80,81,82,83,84]);
       assert.equal((await session.query('SELECT count(*)::int AS n FROM intelligence_policy_events')).rows[0].n,0);
       assert.deepEqual(await existingPayment(),v69);
       const oldCase=await session.query('SELECT version,action,status,due_at,escalated FROM service_cases WHERE tenant_id=$1 AND case_id=$2',[activeTenant,legacyCase.caseId]);
@@ -752,7 +752,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       const inventory=await session.query('SELECT public.wimblo_crm_merge_inventory_ok() AS valid');
       assert.equal(inventory.rows[0].valid,true);
     });
-    assert.equal(SCHEMA_VERSION,83);
+    assert.equal(SCHEMA_VERSION,84);
     const lifecycle=await fixture.owner.withAdminSession(session=>session.query('SELECT status,lifecycle_version FROM tenants WHERE tenant_id=$1',[closedTenant]));
     assert.deepEqual(lifecycle.rows[0],{status:'closed',lifecycle_version:2});
     const backfill=await fixture.owner.withAdminSession(session=>session.query('SELECT subject_type,party_id::text FROM crm_subjects WHERE tenant_id=$1 AND subject_id=$2',[activeTenant,partyId]));
@@ -762,7 +762,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
     for(const sql of controlPlaneRoleGrants(fixture.controlRole))await fixture.owner.withAdminSession(session=>session.query(sql));
     const tenantPool=fixture.makeTenantPool(),controlPool=fixture.makeControlPool();
     const certified=await certifyProductionPools({tenantPool,controlPool});
-    assert.equal(certified.schemaVersion,83);
+    assert.equal(certified.schemaVersion,84);
     for(const table of ['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events',
      'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues',
      'service_requests','service_queues','service_cases','service_case_tasks',

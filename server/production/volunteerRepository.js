@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {currentName,recordedColumns,recordedFields,requireUnmerged} from './partyGroup.js';
 import {cursorScope,decodeCursor,pageOf,readPage} from './volunteerPages.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Volunteer access is unavailable.');
@@ -78,34 +79,33 @@ async function signups(db,tenantId,opportunityId,shiftId,query,hoursVisible){
   WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3`,[tenantId,opportunityId,shiftId]);
  if(!found.length)missing();
  const {rows}=await db.query(`/*volunteer:signups*/ SELECT v.signup_id,v.shift_id,v.party_id,p.display_name,v.status,v.version,v.created_at,
-  v.queue_number::text AS queue_number,(${active}) IS TRUE AS eligible,
+  v.queue_number::text AS queue_number,(${active}) IS TRUE AS eligible,${recordedColumns('v')},
   $7::boolean AND coalesce((SELECT e.action IN ('submitted','approved') FROM volunteer_hour_events e
    WHERE e.tenant_id=v.tenant_id AND e.opportunity_id=v.opportunity_id AND e.shift_id=v.shift_id AND e.signup_id=v.signup_id
    ORDER BY e.version DESC LIMIT 1),false) AS hours_locked
-  FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
+  FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=(public.wimblo_crm_party_group(v.party_id))[1]
   LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND v.shift_id=$3 AND ($4::text IS NULL OR v.status=$4)
-   AND ($5::text IS NULL OR strpos(lower(p.display_name),lower($5))>0 OR v.party_id::text=lower($5) OR v.signup_id::text=lower($5))
+   AND ($5::text IS NULL OR strpos(lower(p.display_name),lower($5))>0 OR v.party_id::text=lower($5) OR p.party_id::text=lower($5) OR v.signup_id::text=lower($5))
    AND ($6::bigint IS NULL OR v.queue_number>$6::bigint)
   ORDER BY v.queue_number LIMIT $8`,
  [tenantId,opportunityId,shiftId,filters.status??null,filters.q??null,queue,hoursVisible,limit+1]);
  return page(rows,v=>[v.queue_number],v=>({signupId:v.signup_id,shiftId:v.shift_id,partyId:v.party_id,displayName:v.display_name,
-  status:v.status,eligible:v.eligible,version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked}));
+  status:v.status,eligible:v.eligible,version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked,...recordedFields(v)}));
 }
 
 async function activity(db,tenantId,opportunityId,query){
  const {limit,after:[at,id],page}=paged({list:'history',tenantId,opportunityId,query,kinds:['time','id']});
  await requireOpportunity(db,tenantId,opportunityId);
- const {rows}=await db.query(`/*volunteer:history*/ SELECT a.*,s.name AS shift_name,p.display_name,${pageAt('a.at')}
+ const {rows}=await db.query(`/*volunteer:history*/ SELECT a.*,s.name AS shift_name,${currentName('v.party_id','display_name')},${recordedColumns('v')},${pageAt('a.at')}
   FROM (SELECT tenant_id,opportunity_id,activity_id,action,shift_id,signup_id,actor_identity_id,at FROM volunteer_activities
    WHERE tenant_id=$1 AND opportunity_id=$2 AND ($3::timestamptz IS NULL OR (at<=$3 AND (at<$3 OR activity_id>$4::uuid)))
    ORDER BY at DESC,activity_id LIMIT $5) a
   LEFT JOIN volunteer_shifts s ON s.tenant_id=a.tenant_id AND s.opportunity_id=a.opportunity_id AND s.shift_id=a.shift_id
   LEFT JOIN volunteer_signups v ON v.tenant_id=a.tenant_id AND v.opportunity_id=a.opportunity_id AND v.shift_id=a.shift_id AND v.signup_id=a.signup_id
-  LEFT JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
   ORDER BY a.at DESC,a.activity_id`,[tenantId,opportunityId,at,id,limit+1]);
  return page(rows,h=>[h.page_at,h.activity_id],h=>({activityId:h.activity_id,action:h.action,shiftId:h.shift_id,signupId:h.signup_id,
-  shiftName:h.shift_name??null,displayName:h.display_name??null,actorIdentityId:h.actor_identity_id,at:iso(h.at)}));
+  shiftName:h.shift_name??null,displayName:h.display_name??null,actorIdentityId:h.actor_identity_id,at:iso(h.at),...recordedFields(h)}));
 }
 
 async function write(db,sql,args){
@@ -125,7 +125,7 @@ async function record(ctx,action,shiftId=null,signupId=null){
 const overlap=`EXISTS (
  SELECT 1 FROM volunteer_signups existing JOIN volunteer_shifts other
   ON other.tenant_id=existing.tenant_id AND other.opportunity_id=existing.opportunity_id AND other.shift_id=existing.shift_id
- WHERE existing.tenant_id=p.tenant_id AND existing.party_id=p.party_id AND existing.status IN ('confirmed','waitlisted')`;
+ WHERE existing.tenant_id=p.tenant_id AND existing.party_id=ANY(public.wimblo_crm_party_group(p.party_id)) AND existing.status IN ('confirmed','waitlisted')`;
 
 async function requireAvailable(ctx,partyId,shift){
  const {rows:[party]}=await ctx.db.query(`/*volunteer:person*/ SELECT (${active}) AS eligible,
@@ -148,7 +148,7 @@ async function promote(ctx,shift,limit){
  if(limit<=0)return [];
  const {db,tenantId,opportunityId}=ctx,shiftId=shift.shift_id;
  const {rows}=await db.query(`/*volunteer:waiting*/ SELECT v.signup_id,v.version
-  FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
+  FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=(public.wimblo_crm_party_group(v.party_id))[1]
   JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND v.shift_id=$3 AND v.status='waitlisted' AND ${active}
    AND NOT ${overlap} AND (existing.opportunity_id,existing.shift_id)<>(v.opportunity_id,v.shift_id)
@@ -166,6 +166,7 @@ async function promote(ctx,shift,limit){
 
 async function allocate(ctx,shift,partyId){
  const {db,tenantId,opportunityId,actor,at}=ctx,shiftId=shift.shift_id;
+ await requireUnmerged(db,tenantId,partyId,{reveal:!ctx.selfPartyId});
  await requireAvailable(ctx,partyId,shift);
  const seats=await remainingSeats(ctx,shift);
  // Previously skipped waiters may have become eligible again. Assign their
@@ -184,7 +185,7 @@ async function cancel(ctx,shift,signupId,body){
  const {db,tenantId,opportunityId,opportunity,at}=ctx,shiftId=shift.shift_id;
  const scope=[tenantId,opportunityId,shiftId,signupId];
  const {rows:[entry]}=await db.query(`/*volunteer:entry*/ SELECT status,version FROM volunteer_signups
-  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND ($5::uuid IS NULL OR party_id=$5) FOR UPDATE`,[...scope,ctx.selfPartyId??null]);
+  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND ($5::uuid IS NULL OR public.wimblo_crm_same_person(party_id,$5)) FOR UPDATE`,[...scope,ctx.selfPartyId??null]);
  if(!entry)missing();
  if(entry.version!==body.expectedVersion||!['confirmed','waitlisted'].includes(entry.status))stale();
  await write(db,`/*volunteer:cancel*/ UPDATE volunteer_signups SET status='cancelled',version=version+1,cancelled_at=$6::timestamptz,cancellation_reason=$7

@@ -38,6 +38,7 @@ function verifyDetail(detail,eventId){
  for(const row of registrations){
   check(id(row.registrationId)&&!ids.has(row.registrationId)&&id(row.partyId)&&text(row.displayName)&&positive(row.version)&&instant(row.createdAt));
   check(typeof row.status==='string'&&Object.hasOwn(registrationLabels,row.status)&&tickets.has(row.ticketTypeId));
+  check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
   ids.add(row.registrationId);
   check(row.status==='checked_in'?instant(row.checkedInAt):row.checkedInAt===null);
   check(row.status==='cancelled'?instant(row.cancelledAt):row.cancelledAt===null);
@@ -103,7 +104,7 @@ export function eventCommand(action,detail,registration,fields,terms=resolveTerm
   const partyId=fields.person?.partyId,ticketTypeId=fields.ticketTypeId;
   check(id(partyId),isBuiltIn(terms.person.singular)?`Select ${withArticle(lower(terms.person.singular))} from the results.`:`Select one of the ${lower(terms.person.plural)} from the results.`);
   check(detail.ticketTypes.some(t=>t.ticketTypeId===ticketTypeId),'Select a ticket type.');
-  check(!detail.registrations.some(r=>r.partyId===partyId&&r.status!=='cancelled'),`This ${lower(terms.person.singular)} is already registered or waitlisted.`);
+  check(!detail.registrations.some(r=>(r.personPartyId??r.partyId)===partyId&&r.status!=='cancelled'),`This ${lower(terms.person.singular)} is already registered or waitlisted.`);
   return command('/registrations',{partyId,ticketTypeId});
  }
  const entry=detail.registrations.find(r=>r.registrationId===registrationId);
@@ -130,7 +131,7 @@ export function createEventsApi(client){
   },
   async people(search,offset,signal){
    if(!search.trim())return {people:[],next:false};
-   const query=new URLSearchParams({search:search.trim(),type:'person',limit:'8',offset:String(offset)});
+   const query=new URLSearchParams({search:search.trim(),type:'person',limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+query,{signal});
    check(Array.isArray(parties));
    const people=parties.filter(p=>p.status==='active'&&p.partyType==='person'&&!p.importRetiredAt&&!p.person?.isDeceased&&text(p.displayName)&&id(p.partyId))

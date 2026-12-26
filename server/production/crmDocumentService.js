@@ -1,4 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto';
+import {MERGED_MESSAGE} from './partyGroup.js';
 import {z} from 'zod';
 import {OBJECT_CONTENT_TYPES,OBJECT_MAX_BYTES,ENCRYPTION_ALGORITHM} from '../persistence/objectStore.js';
 import {PERSISTENCE_CODES as C,persistenceFail as fail} from '../persistence/contract.js';
@@ -27,6 +28,7 @@ export function validateDocumentUpload(input){
  return metadata;
 }
 const administrator=role=>role==='owner'||role==='admin';
+const unmerged=subject=>{if(subject.survivorPartyId)fail(C.CONFLICT,MERGED_MESSAGE,{survivorPartyId:subject.survivorPartyId});return subject;};
 const publicDocument=row=>({documentId:row.documentId,subjectId:row.subjectId,accessScope:row.accessScope,version:row.version,currentRevision:row.currentRevision,legalHold:row.legalHold,retainUntil:row.retainUntil,createdAt:row.createdAt,updatedAt:row.updatedAt,...(row.fileName?{fileName:row.fileName,contentType:row.contentType,sizeBytes:row.sizeBytes}:{})});
 const publicRevision=row=>({revision:row.revision,fileName:row.fileName,contentType:row.contentType,sizeBytes:row.sizeBytes,createdAt:row.revisionCreatedAt??row.createdAt,accessScope:row.revisionAccessScope??row.accessScope,legalHold:row.objectLegalHold,retainUntil:row.objectRetainUntil});
 
@@ -61,6 +63,8 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
   async revisions(input){await authorize(input);await get(input);const page=await repository.revisions({...input,...parseDocumentInput(documentPageSchema,{limit:input.limit,offset:input.offset})});return {...page,revisions:page.revisions.map(publicRevision)};},
   async upload(input){
    const metadata=validateDocumentUpload(input),subject=await authorize(input,'write');
+   // Refused before anything is scanned or stored: a merged person's page takes no new files.
+   unmerged(subject);
    if(input.documentId&&input.accessScope!==undefined)fail(C.INVALID,'Revision uploads cannot change access scope.');
    if(!administrator(input.actorRole)&&metadata.accessScope&&metadata.accessScope!=='tenant')fail(C.ISOLATION,'Only administrators can choose restricted access.');
    if(!await scanner.available())fail(C.UNAVAILABLE,UPLOADS_UNAVAILABLE);
@@ -87,7 +91,8 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
    };
    const scanned=await allowed();
    const previous=await current(scanned);
-   if((await repository.subject(scanned)).version!==subject.version)fail(C.CONFLICT,'The subject changed during upload. Reload before retrying.');
+   const latest=unmerged(await repository.subject(scanned));
+   if(latest.version!==subject.version)fail(C.CONFLICT,'The subject changed during upload. Reload before retrying.');
    const documentId=previous?.documentId??randomUUID(),revision=(previous?.currentRevision??0)+1;
    const object=await objectWork(async()=>{
     const meta=await store.put({tenantId:input.tenantId,objectId,revision:1,bytes,contentType:metadata.contentType,legalHold:previous?.legalHold??false,retainUntil:previous?.retainUntil??null});
@@ -97,9 +102,8 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
    });
    const fresh=await allowed();
    if(previous)await get(fresh);
-   await repository.recordScan({...fresh,object,fileName:metadata.fileName,status:'pending',engine:null});
    const finalContext=await refresh(fresh,'write');
-   const scan=await repository.recordScan({...finalContext,object,fileName:metadata.fileName,status:receipt.status,engine:receipt.engine});
+   const scan=await repository.recordScan({...finalContext,object,fileName:metadata.fileName,status:receipt.status,engine:receipt.engine,withPending:true});
    if(receipt.status!=='clean')throw Object.assign(new Error('The file was quarantined by the document scanner.'),{status:422,code:'DOCUMENT_QUARANTINED'});
    // Do not delete on a failed/ambiguous commit: the retained exact object catalogue is the reconciliation authority.
    const saved=await repository.publish({...finalContext,...metadata,scanId:scan.scanId,documentId,revision,subjectVersion:subject.version,object,accessScope:previous?.accessScope??metadata.accessScope??'tenant'});

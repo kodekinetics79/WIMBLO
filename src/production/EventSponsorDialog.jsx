@@ -136,8 +136,9 @@ export function SponsorDialog(props){
    saved=await createSponsorApi(client).save(request.command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400){
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400){
     setPending(null);setError('Check the agreement details and amounts before trying again.');
    }else{
     setPending(request);setError('Save unconfirmed. Retry this exact request to verify the change.');
@@ -152,6 +153,7 @@ export function SponsorDialog(props){
    <strong>{event.name}</strong>
    {sponsor?<div className="ev-info">
     <strong>{sponsor.title} · {sponsor.displayName}</strong><small>{terms.organization.singular} ID <code>{sponsor.partyId}</code></small>
+    {sponsor.recordedName?<div>Recorded under {sponsor.recordedName}</div>:null}
    </div>:null}
    <fieldset disabled={Boolean(pending||busy)}>
     {action==='create'?<Agreement {...{client,currency,fields,change}}/>:null}
