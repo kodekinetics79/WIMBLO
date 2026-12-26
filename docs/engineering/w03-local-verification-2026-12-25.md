@@ -1,15 +1,17 @@
-# W03 local verification, 25 December 2026
+# W03 local verification, 25 December 2026, re-run 26 December
 
-Product code under test is what `main` holds: base `4f97e9f` (merge of pull request 38). W03 itself came in with merge `79d7476` (pull request 28), and no W03 product file has changed since. This verification adds tests and evidence only. **The added tests are not integrated yet.**
+Candidate: commit `0c4d3e0` on branch `docs/w03-close` (`main` at `fc006b6`, pull request 37, merged in) plus the review fixes to tests and documents, uncommitted when run. Re-run on 26 December 2026 from about 00:00 EST on a heavily loaded machine (load average 120 to 230).
+
+W03 itself came in with merge `79d7476` (pull request 28). Later work on `main` has changed files W03 uses, among them `server/production/app.js`, `fundraisingRoutes.js`, `crmReportingService.js` (the CSV writer of the export), `src/production/fundraisingApi.js` and some fundraising screens (owner invitation link, cross-module reports, stale sign-in messages). The checks below ran with those changes. This verification itself adds tests and evidence only. **The added tests are not integrated yet.**
 
 ## Acceptance
 
 | Requirement | Proof | Result |
 |---|---|---|
-| Statement and export totals reconcile to posted gifts and valid receipt history | `tests/integration/production-fundraising-receipts-postgres.test.js`: "a mixed year reconciles to the cent across gifts, both kinds of receipt, the statement and the giving summary" (split, in-kind, fee, refund, fiscal override, voided and replaced receipt, annual receipt); "reconciliation matches the giving summary to the cent, repeats byte for byte and reports every mismatch"; "a gift committed while the export is being read never splits its rows from its totals" | Proved |
-| Approved policy and jurisdiction are used | Same file: "without an approved policy nothing is prepared or issued, not even by direct SQL, and a future-dated policy is not in force"; "the policy in force is bound into the receipt, an older policy no longer issues, and older issued receipts stay readable". `tests/production-fundraising-receipt-policy.test.js`: "only an owner approves a policy; an admin is refused before any database work" | Proved |
+| Statement and export totals reconcile to posted gifts and valid receipt history | `tests/integration/production-fundraising-receipts-postgres.test.js`: "a mixed year reconciles to the cent across gifts, both kinds of receipt, the statement and the giving summary" (split, in-kind, fee, refunded gift, voided gift, fiscal override, voided and replaced receipt, annual receipt); "reconciliation matches the giving summary to the cent, repeats byte for byte and reports a receipt on an unposted gift, a differing receipt amount and an out-of-date statement"; "a gift committed while the export is being read never splits its rows from its totals". `tests/production-fundraising-reconciliation.test.js` (unit, canned rows, because the database will not produce them): `gift_receipted_twice` and `totals_do_not_match` | Proved |
+| Approved policy and jurisdiction are used | PostgreSQL receipts file: "without an approved policy nothing is prepared or issued, not even by direct SQL, and a future-dated policy is not in force"; "the policy in force is bound into the receipt, an older policy no longer issues, and older issued receipts stay readable". `tests/production-fundraising-receipt-policy.test.js`: "only an owner approves a policy; an admin is refused before any database work" | Proved |
 | Consent where applicable | Receipts, statements and exports contact nobody, and there is no consent store before W04 | Not applicable |
-| Deductibility is never inferred | Snapshots carry `Not determined`; statement and receipt unit tests in `tests/production-fundraising-*.test.js` | Proved |
+| Deductibility is never inferred | Individual receipt and statement snapshots carry `Not determined` (receipt and statement unit tests). An annual receipt snapshot has no deductibility field: `tests/production-fundraising-pdf.test.js`, "an annual receipt states what was received and infers nothing about deductibility", checks that neither snapshot nor PDF names one and that the only amounts drawn are the gifts and their total | Proved |
 | Exact PDF access and repeatability | `tests/production-fundraising-pdf.test.js`: "the same snapshot gives the same bytes, here and in another process". PostgreSQL: "the first PDF of an issued receipt is stored once and every later download returns those bytes"; "annual receipts and statements have their own files; a stale or voided statement has none to give". Browser: downloaded hash equals the response header and the stored hash for all three kinds | Proved |
 | Exact export access and repeatability | PostgreSQL reconciliation test (owner and admin only, other tenant sees nothing, same CSV hash on repeat). Browser: file hash equals the manifest and the audit record; viewer refused | Proved |
 
@@ -22,10 +24,10 @@ Product code under test is what `main` holds: base `4f97e9f` (merge of pull requ
 | Roles: view all; issue, void, PDF for staff; export for owner and admin; policy for owner | Proved | route tests; policy test; PostgreSQL role tests |
 | Preview: cash, in-kind without value, fees left out and counted, fiscal and calendar, split | Proved | `production-fundraising-statements.test.js`; mixed year (added) |
 | Blockers NO_POLICY, NO_PROFILE, ALREADY_ISSUED | Proved | PostgreSQL statement tests |
-| Blockers NO_ELIGIBLE_GIFTS, PARTY_MERGED, TOO_MANY_GIFTS for statements | Proved, added | "a statement is refused for a donor with nothing to list, a merged donor or too many gifts" |
+| Blockers NO_ELIGIBLE_GIFTS, PARTY_MERGED, TOO_MANY_GIFTS for statements | Proved, added | "a statement is refused for a donor with nothing to list, a merged donor or too many gifts" (issue attempted in all three with a real preview hash, matched by message) |
 | One transaction, preview hash, replay, reused request id, reissue | Proved | "concurrent issues leave one statement..."; "a changed gift blocks the issue..." |
 | Out of date after refund, backdated gift or fiscal move | Proved | "a changed gift blocks the issue..."; "a fiscal statement follows..."; statement unit tests |
-| Events: policy approved, statement issued, voided, reissued, PDF downloaded | Proved, added assertions | PostgreSQL receipts file |
+| Events: policy approved, statement issued, voided, reissued (assertions added); PDF downloaded (already asserted) | Proved | PostgreSQL receipts file |
 | Export audit event | Different on purpose: recorded as `export.reconciliation.generated`, not `reconciliation.exported` | browser journey (added) |
 | Statement routes: strict bodies, CSRF guard, 201 and replay 200, viewer refused | Proved, added | "statement routes: viewers preview and read, staff write..." |
 | Receipt policy, PDF and export routes; large-response paths | Proved | `production-fundraising-receipt-routes.test.js`; browser journey downloads through the real app |
@@ -39,24 +41,25 @@ Product code under test is what `main` holds: base `4f97e9f` (merge of pull requ
 
 Keyboard means each control in the journey is focused and worked with Enter or Space. Tab order is not walked. Shared helpers that open People and create the two parties still use the pointer.
 
-The concurrent-export test was checked by removing the repeatable-read isolation in `server/persistence/pool.js`: it failed with `totals_do_not_match`, and passed again when restored. The earlier assertion compared rows and totals built from the same list, so it could not fail for this reason.
+The concurrent-export test was checked by removing the repeatable-read isolation in `server/persistence/pool.js`: it failed with `totals_do_not_match`, and passed again when restored.
+
+With `status='posted'` turned into `status<>'refunded'`, the mixed-year test fails for the statement (the database refuses the voided line), the export total (`totals_do_not_match`), the export rows (the voided gift is listed) and the giving summary (cash 16,194 instead of 7,306 cents). Removing either unit-tested reconciliation exception fails its test, and drawing a deductible line on the annual receipt fails the PDF test. Each edit was restored.
 
 ## Checks
 
 Node 24.15.0, PostgreSQL 17 on a disposable local database, synthetic data only.
 
-| Command | Result |
+| Command, on the candidate above | Result |
 |---|---|
-| `npm run build` | exit 0 |
-| `npm test`, first run, before this file existed | exit 1: 4,543 tests, 4,541 pass, 2 fail. One was the ledger naming this file before it existed; the other was `tests/typed-export.test.js` "size limits refuse a typed export outright..." with `ECONNRESET` under load |
-| `node --test tests/typed-export.test.js` | 11 pass |
-| `node --test --test-concurrency=2` on the receipts and annual receipts PostgreSQL files | 30 pass, 0 fail |
-| `node scripts/product-e2e.mjs --fundraising-receipts` | exit 0, desktop 1440 px and mobile 320 px, axe clean, no horizontal overflow |
-| `node scripts/check-repository-payload.mjs` | passed, 1,358 indexed files, 18.10 MiB |
+| `node --test` on the receipts PostgreSQL file | last run, 00:16 EST: exit 0, 20 pass, 34 s. In the two runs before it all 20 tests passed but removing the disposable database in the clean-up hook passed the 15 s statement timeout under load |
+| `node --test` on the annual receipts PostgreSQL file | 10 pass, 0 fail |
+| `node --test tests/production-fundraising-pdf.test.js` | 9 pass |
+| `node --test tests/production-fundraising-reconciliation.test.js` | 2 pass |
+| `node scripts/product-e2e.mjs --fundraising-receipts` | exit 0 in 124 s for both viewports, desktop 1440 px and mobile 320 px, axe clean, no horizontal overflow. Hosted limit is 240 s per journey |
+| `node scripts/check-repository-payload.mjs` | passed, 1,364 indexed files, 18.18 MiB |
 | `npm run test:discipline` | 0 focused, 0 skipped, 0 without assertions |
-| `npm test`, final, with this file present | exit 0: 4,543 pass, 0 fail, 0 skipped; serial suite 1 pass |
-| `npm run check:delivery-order` | exit 0: 17 milestones, next `C1-person-merge` |
-| `npm run check:delivery-order -- --start C1-person-merge` | exit 0: ELIGIBLE |
+| `npm run check:delivery-order` and `-- --start C1-person-merge` | 17 milestones, next `C1-person-merge`, ELIGIBLE; `tests/delivery-order.test.js` 6 pass |
+| `npm test`, full | Not run after the review fixes; the reviewer runs it. Before them, on `0c4d3e0`: 4,586 tests, 4,585 pass, 1 fail (`tests/typed-export.test.js`, dropped connection; this branch does not touch it). Build, journey, receipts PostgreSQL and payload passed in that run |
 
 ## Known gaps
 

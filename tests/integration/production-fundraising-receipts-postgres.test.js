@@ -424,7 +424,7 @@ const reconcile=(extra={})=>createFundraisingReconciliationService({tenantPool,m
 const csvRows=csv=>{const [header,...lines]=csv.trimEnd().split('\r\n'),names=header.split(',');return lines.map(line=>Object.fromEntries(line.split(',').map((value,index)=>[names[index],value])));};
 const sum=(rows,test)=>rows.filter(test).reduce((total,row)=>total+Number(row.amount_cents),0);
 
-test('reconciliation matches the giving summary to the cent, repeats byte for byte and reports every mismatch',async()=>{
+test('reconciliation matches the giving summary to the cent, repeats byte for byte and reports a receipt on an unposted gift, a differing receipt amount and an out-of-date statement',async()=>{
   const partyId=await newDonor(tenantA),old={giftDate:'2019-03-15'};
   const receipted=await gift(partyId,{...old,amountCents:1001});
   await gift(partyId,{...old,amountCents:2002,giftType:'employee_giving',method:'payroll'});
@@ -492,7 +492,8 @@ test('reconciliation matches the giving summary to the cent, repeats byte for by
   assert.equal(otherTenant.manifest.rowCount,0);
 });
 
-// One donor's year with every kind of money the module has to keep apart (W03 acceptance rule 1). Only this test uses 2018.
+// One donor's year with every kind of money the module has to keep apart (W03 acceptance rule 1). Its gifts are dated 2018; one is
+// moved into fiscal 2016-2017 (July to June), so no other test may date a gift between July 2016 and June 2017.
 test('a mixed year reconciles to the cent across gifts, both kinds of receipt, the statement and the giving summary',async()=>{
   const partyId=await newDonor(tenantA),old={giftDate:'2018-03-15'},second=randomUUID();
   await fixture.owner.withTransaction(tenantA,session=>session.query(
@@ -505,6 +506,9 @@ test('a mixed year reconciles to the cent across gifts, both kinds of receipt, t
   const refunded=await gift(partyId,{...old,amountCents:9999});
   await fixture.owner.withTransaction(tenantA,session=>session.query(
     "UPDATE fundraising_gifts SET status='refunded',refund_date='2018-04-01',status_changed_at=now(),status_reason='Synthetic refund',version=2 WHERE tenant_id=$1 AND gift_id=$2",[tenantA,refunded]));
+  const voided=await gift(partyId,{...old,amountCents:8888});
+  await fixture.owner.withTransaction(tenantA,session=>session.query(
+    "UPDATE fundraising_gifts SET status='voided',status_changed_at=now(),status_reason='Synthetic void',version=2 WHERE tenant_id=$1 AND gift_id=$2",[tenantA,voided]));
   const moved=await gift(partyId,{giftDate:'2018-09-01',amountCents:303});
   await fixture.owner.withTransaction(tenantA,session=>session.query(
     `INSERT INTO fundraising_fiscal_assignments(tenant_id,assignment_id,gift_id,assignment_version,fiscal_start_year,fiscal_start_month,reason,assigned_by_identity_id)
@@ -527,7 +531,9 @@ test('a mixed year reconciles to the cent across gifts, both kinds of receipt, t
   const rows=csvRows(calendar.csv);
   assert.deepEqual(rows.filter(row=>row.gift_id===split).map(row=>row.amount_cents),['4000'],'a split gift is one row, counted once');
   assert.equal(rows.find(row=>row.gift_id===receipted).receipt_number,replacement.receiptNumber,'the replacement, not the voided receipt');
+  assert.equal(rows.filter(row=>row.gift_id===voided||row.gift_id===refunded).length,0,'voided and refunded gifts are not listed');
   assert.equal(statement.cashCents,calendar.manifest.totals.postedCashCents,'statement cash');
+  assert.equal(statement.snapshot.lines.filter(line=>line.giftId===voided||line.giftId===refunded).length,0,'nor on the statement');
   assert.equal(statement.snapshot.lines.filter(line=>line.giftId===split).length,1);
   assert.equal(statement.snapshot.lines.find(line=>line.giftId===split).allocations.length,2);
 
@@ -547,44 +553,63 @@ test('a mixed year reconciles to the cent across gifts, both kinds of receipt, t
 
 test('a gift committed while the export is being read never splits its rows from its totals',async()=>{
   const partyId=await newDonor(tenantA);
-  await gift(partyId,{giftDate:'2017-05-01',amountCents:500});
+  await gift(partyId,{giftDate:'2012-05-01',amountCents:500});
   let posted=0;
   // Posts a gift, committed, right after the export has read its gift rows and before it asks for the database total.
   const interrupting={...tenantPool,withTransaction:(tenant,work,options)=>tenantPool.withTransaction(tenant,session=>work({...session,query:async(sql,values)=>{
     const result=await session.query(sql,values);
-    if(!posted&&sql.includes('own.receipt_number AS own_number')){posted++;await gift(partyId,{giftDate:'2017-05-02',amountCents:11});}
+    if(!posted&&sql.includes('own.receipt_number AS own_number')){posted++;await gift(partyId,{giftDate:'2012-05-02',amountCents:11});}
     return result;
   }}),options)};
-  const during=await createFundraisingReconciliationService({tenantPool:interrupting,moduleService:allow}).exportReconciliation({...caller(tenantA,actorA,'owner'),basis:'calendar',year:2017});
+  const during=await createFundraisingReconciliationService({tenantPool:interrupting,moduleService:allow}).exportReconciliation({...caller(tenantA,actorA,'owner'),basis:'calendar',year:2012});
   assert.equal(posted,1);
   assert.equal(during.manifest.status,'matched',JSON.stringify(during.manifest.exceptions));
   assert.equal(during.manifest.totals.postedCashCents,500);
   assert.equal(sum(csvRows(during.csv),row=>row.counted_as==='posted_cash'),500);
-  assert.equal((await reconcile({year:2017})).manifest.totals.postedCashCents,511);
+  assert.equal((await reconcile({year:2012})).manifest.totals.postedCashCents,511);
 });
 
 test('a statement is refused for a donor with nothing to list, a merged donor or too many gifts',async()=>{
-  const codes=async partyId=>(await statements().previewStatement(wantedFor(partyId,{year:2014}))).blockers.map(blocker=>blocker.code);
+  const wanted=partyId=>wantedFor(partyId,{year:2014});
+  const preview=partyId=>statements().previewStatement(wanted(partyId));
+  const codes=async partyId=>(await preview(partyId)).blockers.map(blocker=>blocker.code);
+  // Each attempt sends the hash of a real preview, so only the named blocker can be what refuses it.
+  const refused=(partyId,previewSha256,message)=>{
+    assert.match(previewSha256,/^[0-9a-f]{64}$/);
+    return assert.rejects(()=>issueStatement(wanted(partyId),previewSha256),conflictSaying(message));
+  };
   const empty=await newDonor(tenantA);
   assert.deepEqual(await codes(empty),['NO_ELIGIBLE_GIFTS']);
-  await assert.rejects(()=>issueStatement(wantedFor(empty,{year:2014}),'0'.repeat(64)),{code:PERSISTENCE_CODES.CONFLICT});
+  await refused(empty,(await preview(empty)).previewSha256,'There are no posted gifts to list for this year.');
+
+  const merged=await newDonor(tenantA);
+  await gift(merged,{giftDate:'2014-03-01',amountCents:100});
+  const beforeMerge=(await preview(merged)).previewSha256;
   // A real merge needs a reviewed lineage; the disposable database forces the status the statement service reads.
   await fixture.owner.withTransaction(tenantA,async session=>{
     await session.query('ALTER TABLE parties DISABLE TRIGGER USER');
-    await session.query("UPDATE parties SET status='merged' WHERE tenant_id=$1 AND party_id=$2",[tenantA,empty]);
+    await session.query("UPDATE parties SET status='merged' WHERE tenant_id=$1 AND party_id=$2",[tenantA,merged]);
     await session.query('ALTER TABLE parties ENABLE TRIGGER USER');
   });
-  assert.deepEqual(await codes(empty),['PARTY_MERGED','NO_ELIGIBLE_GIFTS']);
+  assert.deepEqual(await codes(merged),['PARTY_MERGED']);
+  await refused(merged,beforeMerge,'This donor record was merged. Select the surviving record.');
+
   const busy=await newDonor(tenantA);
-  await fixture.owner.withTransaction(tenantA,async session=>{
-    await session.query(
+  const many=(from,to)=>fixture.owner.withTransaction(tenantA,async session=>{
+    const {rows}=await session.query(
       `INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id,idempotency_key,request_sha256)
-       SELECT $1,gen_random_uuid(),$2,'2014-03-01',1,'USD','cash','check',$3,'receipt-it-many-'||n,repeat('0',64) FROM generate_series(1,2001) n`,[tenantA,busy,actorA]);
+       SELECT $1,gen_random_uuid(),$2,'2014-03-01',1,'USD','cash','check',$3,'receipt-it-many-'||n,repeat('0',64) FROM generate_series($4::int,$5::int) n RETURNING gift_id`,[tenantA,busy,actorA,from,to]);
     await session.query(
       `INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency)
-       SELECT tenant_id,gift_id,$3,1,'USD' FROM fundraising_gifts WHERE tenant_id=$1 AND party_id=$2`,[tenantA,busy,designationA]);
+       SELECT $1,gift_id,$2,1,'USD' FROM unnest($3::uuid[]) AS added(gift_id)`,[tenantA,designationA,rows.map(row=>row.gift_id)]);
   });
+  await many(1,2000);
+  const atTheLimit=await preview(busy);
+  assert.deepEqual(atTheLimit.blockers,[]);
+  await many(2001,2001);
   assert.deepEqual(await codes(busy),['TOO_MANY_GIFTS']);
+  await refused(busy,atTheLimit.previewSha256,'This donor has too many gifts in this year for one statement.');
+  assert.equal((await ownerRows('SELECT count(*)::int AS n FROM fundraising_giving_statements WHERE party_id=ANY($1::uuid[])',[[empty,merged,busy]]))[0].n,0);
 });
 
 test('the statement list gives 25 at a time and continues from its cursor',async()=>{
@@ -619,8 +644,6 @@ test('the first PDF of an issued receipt is stored once and every later download
   assert.equal(first[0].filename,`receipt-${issued.receiptNumber}.pdf`);
   const [stored,...others]=await storedFiles(issued.receiptId);
   assert.deepEqual([others.length,stored.content_sha256,Number(stored.size_bytes),stored.snapshot_sha256],[0,first[0].contentSha256,first[0].content.length,issued.snapshotSha256]);
-  const [downloads]=await ownerRows("SELECT count(*)::int AS n FROM fundraising_events WHERE target_id=$1 AND action='document.pdf_downloaded'",[issued.receiptId]);
-  assert.equal(downloads.n,6,'every download is recorded');
   const events=await ownerRows("SELECT action,target_type,details FROM fundraising_events WHERE target_id=$1 AND action='document.pdf_downloaded'",[issued.receiptId]);
   assert.equal(events.length,6);
   assert.deepEqual(events[0].details,{documentKind:'receipt',contentSha256:first[0].contentSha256,rendererVersion:stored.renderer_version});

@@ -77,7 +77,8 @@
       "acceptance": [
         "Merge two people who both have history: the survivor's lists and totals equal the sum over both, and gifts, receipts, annual receipts, statements, audit records and stored hashes are never rewritten.",
         "Refuse a merge that needs a decision first (clashing memberships, registrations or volunteer places, an active relationship between the two, a live self-service login on the merged record, a living/deceased mismatch, too many combined tags or lists), name the reason, and apply the most restrictive consent without copying consent between addresses.",
-        "Let only an owner or administrator merge after a preview and a typed reason, keep every check inside the tenant, and afterwards refuse new work naming the merged person while work already in progress can be finished."
+        "Let only an owner or administrator merge after a preview and a typed reason, keep every check inside the tenant, and afterwards refuse new work naming the merged person while work already in progress can be finished.",
+        "Declare the merge behaviour of every table that references a person, with a test against the real database that fails when such a table has no declaration."
       ]
     },
     {

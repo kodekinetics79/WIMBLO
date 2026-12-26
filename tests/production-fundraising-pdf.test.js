@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {inflateSync} from 'node:zlib';
 import {renderDocumentPdf} from '../server/production/fundraisingPdf.js';
+import {buildAnnualReceiptSnapshot} from '../server/production/fundraisingAnnualReceipts.js';
 
 const ID=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const profile={profileVersion:1,organizationName:'Synthetic Trust',address:'1 Example Road\nTestville',taxIdentifier:'SYN-1',signatureLabel:'Treasurer',customFooter:null};
@@ -116,4 +117,13 @@ test('a Persian name keeps its zero-width non-joiner; elsewhere invisible charac
   // The non-joiner takes effect: the letters around it are drawn differently than when they run together.
   assert.notEqual(sha(await renderDocumentPdf(receipt('می\u200cروم'))),sha(await renderDocumentPdf(receipt('میروم'))));
   for(const name of ['Ri\u200cley','رضا\u200dزاده','رضا\u200fزاده'])await assert.rejects(()=>renderDocumentPdf(receipt(name)),refused,JSON.stringify(name));
+});
+
+test('an annual receipt states what was received and infers nothing about deductibility',async()=>{
+  const snapshot=buildAnnualReceiptSnapshot({profile,policy,party:{partyId:ID(3),displayName:'Riley Morgan'},calendarYear:2025,currency:'USD',preparedAt:'2026-01-09T00:00:00.000Z',
+    gifts:[{giftId:ID(1),giftDate:'2025-03-01',amountCents:10001},{giftId:ID(2),giftDate:'2025-04-01',amountCents:10002}]});
+  assert.doesNotMatch(JSON.stringify(snapshot),/deductib/i);
+  const text=drawnPages(await renderDocumentPdf({kind:'annual_receipt',receiptNumber:'R-000002',issuedOn:'2026-01-10T00:00:00.000Z',snapshotSha256:'b'.repeat(64),snapshot})).flat();
+  assert.doesNotMatch(text.join(' '),/deductib|tax treatment/i);
+  assert.deepEqual(text.filter(run=>/USD/.test(run)),['USD 100.01','USD 100.02','USD 200.03'],'the only amounts are the gifts received and their total');
 });
