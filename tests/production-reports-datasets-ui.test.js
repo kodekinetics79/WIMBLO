@@ -70,7 +70,7 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
 });
 
@@ -113,6 +113,14 @@ test('volunteer hours are dated by when the service started, sign-ups by when th
   const {volunteer_hours:hours,volunteer_signups:signups}=REPORT_DATASETS;
   assert.deepEqual([hours.fields.startsAt.label,hours.dateBasis],['Service starts','Service start date (UTC)']);
   assert.deepEqual([signups.fields.shiftStartsAt.label,signups.dateBasis],['Shift starts','Shift start date (UTC)']);
+});
+
+test('a paused Core is named on screen too, and a paused owning module is named first',()=>{
+  const screen=modules=>{const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules,initialDashboard:{total:3}});choose(h.render(p),'events');return h.render(p);};
+  const notice=modules=>{const node=find(screen(modules),item=>item.props?.role==='status'&&/paused/.test(textOf(item)));return node?textOf(node):'';};
+  const pausedCore={...core(readOnly),state:'suspended'};
+  assert.equal(notice([pausedCore,events()]),'Core CRM is paused. These figures include only what was recorded before the pause.');
+  assert.match(notice([pausedCore,events('suspended',readOnly)]),/^Events is paused\./);
 });
 
 test('event and volunteer timestamps are shown in UTC and labelled so, whatever the workspace time zone',()=>{
@@ -1129,4 +1137,18 @@ test('Sales offers currency text with explicit units without converting old JPY 
   assert.equal(formatReportCell(spec,raw,{[raw]:120,currency:'JPY'},{columns:[raw,'currency']}),'—');
   assert.equal(formatReportCell(spec,raw,{[raw]:120},{columns:[raw]}),'120');
  }
+});
+
+test('membership and service datasets are offered only to the roles of those screens, and never while the module is off',()=>{
+  const pack=(code,state='enabled')=>({code,name:code,state,capabilities:state==='disabled'?off:{read:true,write:state==='enabled',export:true}});
+  const offered=(role,state)=>availableReportDatasets([core(),pack('membership',state),pack('service',state)],role).map(item=>item.dataset)
+    .filter(dataset=>['memberships','membership_dues','service_cases'].includes(dataset));
+  for(const state of ['enabled','suspended','retiring']){
+    assert.deepEqual(offered('owner',state),['memberships','membership_dues','service_cases'],state);
+    assert.deepEqual(offered('admin',state),['memberships','membership_dues','service_cases'],state);
+    assert.deepEqual(offered('staff',state),['memberships','service_cases'],state);
+    assert.deepEqual(offered('viewer',state),[],state);
+  }
+  assert.deepEqual(offered('owner','disabled'),[]);
+  for(const dataset of ['memberships','membership_dues','service_cases'])assert.equal(REPORT_DATASETS[dataset].savable,false,dataset);
 });
