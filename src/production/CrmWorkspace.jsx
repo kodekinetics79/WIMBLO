@@ -12,6 +12,7 @@ const WorkspaceAccess=lazy(()=>import('./WorkspaceAccess.jsx'));
 const WorkspaceTeams=lazy(()=>import('./WorkspaceTeams.jsx'));
 const WorkspaceConnection=lazy(()=>import('./WorkspaceConnection.jsx'));
 const WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.jsx'));
+const WorkspaceModules=lazy(()=>import('./WorkspaceModules.jsx'));
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 const AuditWorkspace=lazy(()=>import('./AuditWorkspace.jsx'));
 const SalesTargets=lazy(()=>import('./SalesTargets.jsx'));
@@ -351,6 +352,10 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
  </section>;
 }
 
+const UNAVAILABLE='This capability is unavailable for this organization.';
+const NOT_FOR_YOU='This area is not available to you.';
+const ALL_ON=['core','sales','marketing','service','events','membership','fundraising','grants','volunteer','intelligence','payments']
+ .map(code=>({code,state:'enabled',capabilities:{read:true,write:true}}));
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
 // One screen for a missing record, another workspace's record and a record this role may not open, so it never says which.
@@ -360,21 +365,23 @@ function RecordUnavailable({onHome}){
  return <section className="prod-state"><h1 ref={heading} tabIndex={-1}>Record not available</h1><p>This record is not available to you, or it no longer exists.</p><button type="button" onClick={onHome}>Go to Home</button></section>;
 }
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
- const navigation=useMemo(()=>{
-  const items=navigationForModules(modules,session.membership.role);
-  const core=modules.find(item=>item.code==='core');
-  if(['owner','admin','staff','viewer'].includes(session.membership.role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
-   items.splice(items.findIndex(item=>item.key==='people')+1,0,{key:'directory',label:'Lists & views',writable:moduleAllows(core,'write')});
-  }
-  if(['owner','admin'].includes(session.membership.role)&&core?.state!=='disabled'&&moduleAllows(core,'read')){
-   items.push({key:'audit',label:'Audit log',writable:false});
-   items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
-  }
-  if(!synthetic)items.push({key:'security',label:'Account security',writable:false});
-  items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
-  return items;
- },[modules,session.membership.role,synthetic]);
+function workspaceNavigation(modules,role,synthetic){
+ const items=navigationForModules(modules,role);
+ const core=modules.find(item=>item.code==='core');
+ if(['owner','admin','staff','viewer'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
+  items.splice(items.findIndex(item=>item.key==='people')+1,0,{key:'directory',label:'Lists & views',writable:moduleAllows(core,'write')});
+ }
+ if(['owner','admin'].includes(role)&&core?.state!=='disabled'&&moduleAllows(core,'read')){
+  items.push({key:'audit',label:'Audit log',writable:false});
+  items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
+ }
+ if(!synthetic)items.push({key:'security',label:'Account security',writable:false});
+ items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
+ return items;
+}
+
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
+ const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic),[modules,session.membership.role,synthetic]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
@@ -458,16 +465,20 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   closeDrawer();setTimeout(()=>leaveGuard.current?.(move),0);
  }
  function pushRoute(next,id){if(typeof window!=='undefined')window.history.pushState({},'',linkPath(window.location.href,next,id));}
- function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}const move=()=>{pushRoute(next);showRoute(next,focus);};next==='security'?move():guarded(move);}
+ function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice(UNAVAILABLE);return;}const move=()=>{pushRoute(next);showRoute(next,focus);};next==='security'?move():guarded(move);}
  useEffect(()=>{
   if(typeof window==='undefined'||initialRoute)return;
   function restore(traversal=false){
    const link=readLink(window.location.href),target=linkTarget(link),next=target.view;
+   // A link to a record gets the record screen. Any other refused link says why on Home: the module is off, or the
+   // address is unknown or closed to this role.
+   const refused=next===link.view||link.id?'':workspaceNavigation(ALL_ON,session.membership.role,synthetic).some(item=>item.key===link.view)?UNAVAILABLE:NOT_FOR_YOU;
    // A refused record keeps its address, so reload and Back show the same screen.
    if(target.linked?.status!=='unavailable'&&(next!==link.view||link.invalid||link.id&&!target.id))window.history.replaceState({},'',linkPath(window.location.href,next,target.id));
    const show=()=>{
     traversal?showRoute(next):setRoute(next);
     setLinked(target.linked);
+    if(refused)setNotice(refused);
     if(target.unsupported)setNotice('A link cannot open a single record in this area yet. Find the record in the list.');
    };
    if(traversal&&leaveGuard.current&&next!=='security'){
@@ -494,7 +505,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   const request={choice:selected};
   pendingDirectory.current=request;
   setPartyStatus('loading');
-  setNotice('');
+  // The first load runs right after an old link is refused, so it keeps that notice.
+  setNotice(current=>current===UNAVAILABLE||current===NOT_FOR_YOU?current:'');
   try{
    const result=await client.request(`/crm/parties?limit=${PARTY_PAGE_SIZE}&offset=0`);
    if(pendingDirectory.current!==request)return;
@@ -602,6 +614,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
  <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} locale={config?.locale} focusAfterCreate={focusName===selected.partyId||creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>{setFocusName(null);setCreation(current=>current?{...current,focus:false}:null);}} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
+ {!synthetic?<WorkspaceModules key={'modules-'+membershipId} client={client} onChanged={onModulesChanged}/>:null}
  {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role}/>:null}
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}

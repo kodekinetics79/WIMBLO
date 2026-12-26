@@ -15,7 +15,7 @@ const find=(node,predicate)=>{
  }
  return null;
 };
-function harness({readOnly=false,synthetic=false,respond}={}){
+function harness({readOnly=false,synthetic=false,respond,settings={defaultCurrency:'USD'}}={}){
  const code=transformSync(readFileSync(new URL('../src/production/SalesTargets.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  let index=0;
  const state=[],effects=[],calls=[],module={exports:{}};
@@ -24,7 +24,7 @@ function harness({readOnly=false,synthetic=false,respond}={}){
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='react'?react:name==='./wording.jsx'?{useWording:()=>settings}:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
 
@@ -162,4 +162,30 @@ test('team selector has an explicit label and reports explain when to refresh',a
  await h.click('Team targets');
  assert.equal(h.field('targetTeam').props['aria-label'],'Team');
  assert.match(h.html(),/Snapshot.*Load targets.*moving.*assigning/);
+});
+
+test('sales targets start in the workspace default currency and follow it until the person chooses another',()=>{
+ const settings={defaultCurrency:undefined},h=harness({settings,respond:async path=>report(path)});
+ h.click('Team targets');
+ assert.equal(h.field('targetCurrency').props.value,'');
+ settings.defaultCurrency='GBP';assert.equal(h.field('targetCurrency').props.value,'GBP');
+ h.change('targetCurrency','cad');settings.defaultCurrency='EUR';
+ assert.equal(h.field('targetCurrency').props.value,'CAD');
+});
+
+test('targets wait for the workspace settings and offer a retry instead of asking for a currency code',async()=>{
+ let retried=0;
+ const settings={defaultCurrency:undefined,settingsFailed:false,reloadSettings:()=>retried++},h=harness({settings,respond:path=>report(path)});
+ await h.click('Team targets');
+ assert.doesNotMatch(h.html(),/supported currency code|role="alert"/);
+ assert.match(h.html(),/role="status">Reading workspace settings/);
+ settings.settingsFailed=true;
+ assert.match(h.html(),/Could not read the workspace settings/);
+ await h.click('Retry settings');
+ assert.equal(retried,1);
+ assert.equal(h.calls.length,0);
+ settings.settingsFailed=false;settings.defaultCurrency='GBP';h.html();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.calls.length,1);
+ assert.match(h.calls[0].path,/currency=GBP/);
 });

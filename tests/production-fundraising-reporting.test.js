@@ -79,14 +79,14 @@ test('a saved fundraising report cannot be updated when the pack is not writable
 test('listReports hides fundraising reports unless the pack is readable, independently of sales',async()=>{
  const asked=[],calls=[];
  const make=allowed=>createCrmReportingService({tenantPool:poolFor(()=>({rows:[]}),calls),moduleService:{authorize:async({code,action})=>{asked.push([code,action]);return {allowed:allowed.includes(code)};}}});
- await make(['core','sales','grants']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['gifts','pledges']);
- await make(['core','fundraising','grants']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['leads','opportunities']);
+ await make(['core','sales','grants','events','volunteer']).listReports({tenantId,actorRole:'viewer'});
+ assert.deepEqual(calls.at(-1).values[2],['gifts','pledges','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+ await make(['core','fundraising','grants','events','volunteer']).listReports({tenantId,actorRole:'viewer'});
+ assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
  await make(['core']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','gifts','pledges','grants','grant_milestones']);
- await make(['core','sales','fundraising','grants']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],[]);
+ assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+ await make(['core','sales','fundraising','grants','events','volunteer']).listReports({tenantId,actorRole:'viewer'});
+ assert.deepEqual(calls.at(-1).values[2],['volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
  assert.deepEqual(asked.slice(0,3),[['core','read'],['sales','read'],['fundraising','read']]);
  assert.match(calls.at(-1).sql,/tenant_id=\$1 AND state='active' AND dataset<>ALL\(\$3::text\[\]\)/);
 });

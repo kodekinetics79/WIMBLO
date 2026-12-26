@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createMembershipService} from '../server/production/membershipService.js';
+import {MEMBERSHIP_STATUS_SQL} from '../server/production/membershipRepository.js';
 
 const tenantId=randomUUID(),partyId=randomUUID(),at='2028-03-01T00:00:00.000Z',today='2028-03-01';
 const session=role=>({tenantId,identityId:randomUUID(),tenant:{status:'active'},membership:{role,status:'active'}});
@@ -17,8 +18,10 @@ const cancel=(enrollmentId,expectedVersion)=>({auth:staff,action:'cancel',enroll
 function setup(){
  const state={plans:[],terms:[],receipts:new Map(),audits:[],party:{party_id:partyId,display_name:'Ada Local',version:1,active:true}};
  const one=row=>({rows:row?[row]:[]});
+ // Stands in for the status column that MEMBERSHIP_STATUS_SQL selects.
+ const withStatus=r=>({...r,status:r.cancelled_on?'cancelled':r.initial_start>today?'scheduled':r.ends_on<today?'expired':'active'});
  const latestPlans=()=>Array.from(new Map(state.plans.map(p=>[p.plan_id,p])).values());
- const map=t=>({...t,plan_name:state.plans.find(p=>p.plan_id===t.plan_id&&p.version===t.plan_version).name,
+ const map=t=>withStatus({...t,plan_name:state.plans.find(p=>p.plan_id===t.plan_id&&p.version===t.plan_version).name,
   party_name:state.party.display_name,current_party_version:state.party.version,party_active:state.party.active,
   initial_start:state.terms.find(item=>item.enrollment_id===t.enrollment_id).starts_on,
   cancelled_on:t.action==='cancel'?today:null});
@@ -26,6 +29,7 @@ function setup(){
  const db={async query(sql,args=[]){
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
+  if(/\/\*membership:(list|enrollment)\*\//.test(sql))assert.ok(sql.includes(MEMBERSHIP_STATUS_SQL+' AS status'));
   const op=sql.match(/\/\*membership:([a-z-]+)\*\//)?.[1];
   switch(op){
    case 'actor':

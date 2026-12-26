@@ -1,23 +1,25 @@
 import React,{useState} from 'react';
 import {openForecast,stageForecast,formatForecastAmount} from '../../shared/salesForecast.js';
+import {useWording} from './wording.jsx';
 import './SalesForecast.css';
 
-const monthLabel=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
-
 function ForecastRows({rows,stage=false}){
+ const {locale}=useWording();
  const currencyTag=currency=>stage?{'data-stage-currency':currency}:{'data-forecast-currency':currency};
  const totalTag=key=>stage?{'data-stage-total':key}:{'data-forecast-total':key};
  return rows.map(({currency,count,gross,weighted})=>
   <dl key={currency} {...currencyTag(currency)}>
    <div><dt>Open opportunities</dt><dd {...totalTag('count')}>{count}</dd></div>
-   <div><dt>Full value</dt><dd {...totalTag('gross')}>{currency+' '+formatForecastAmount(gross,currency)}</dd></div>
-   <div><dt>Weighted value</dt><dd {...totalTag('weighted')}>{currency+' '+formatForecastAmount(weighted,currency)}</dd></div>
+   <div><dt>Full value</dt><dd {...totalTag('gross')}>{currency+' '+formatForecastAmount(gross,currency,locale)}</dd></div>
+   <div><dt>Weighted value</dt><dd {...totalTag('weighted')}>{currency+' '+formatForecastAmount(weighted,currency,locale)}</dd></div>
   </dl>
  );
 }
 
 export default function SalesForecast({opportunities,stages}){
  const [month,setMonth]=useState('');
+ const {locale}=useWording();
+ const monthLabel=new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:'UTC'});
  const result=openForecast(opportunities,month);
  const groups=stages===undefined?[]:stageForecast(opportunities,stages,month);
  if(!result||!groups)return <p role="status" className="prod-notice">Forecast unavailable. Reload the board to check the opportunity details.</p>;

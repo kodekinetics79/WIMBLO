@@ -1,0 +1,25 @@
+.workspace-modules{max-width:56rem;min-width:0;overflow-wrap:anywhere;display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;margin-block:1.75rem;padding-top:1.75rem;border-top:1px solid var(--line)}
+.workspace-modules :is(h2,h3){margin:0}
+.workspace-modules h3{font-size:1rem}
+.workspace-modules p{margin:.4rem 0;line-height:1.45}
+.workspace-modules ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.workspace-modules>ul>li{min-width:0;padding:clamp(1rem,2vw,1.65rem);background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.workspace-modules .module-heading,.workspace-modules .module-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem}
+.workspace-modules .module-heading{justify-content:space-between}
+.workspace-modules .module-actions{margin-top:.8rem}
+.workspace-modules .module-testing{font-weight:600}
+.workspace-modules .module-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem;margin-top:1rem;padding:1rem;background:var(--mineral);border:1px solid var(--line);border-radius:8px}
+.workspace-modules label{font-weight:600;min-width:0}
+.workspace-modules .module-check{display:flex;align-items:center;gap:.65rem;font-weight:400;min-height:44px}
+.workspace-modules :is(input,button){font:inherit;max-width:100%;min-width:0;min-height:44px;border:1px solid var(--river);border-radius:6px;padding:.65rem .85rem;background:var(--paper);color:var(--ink)}
+.workspace-modules input{width:100%}
+.workspace-modules input[aria-invalid]{border-color:var(--alert)}
+.workspace-modules input[type=checkbox]{width:1.2rem;flex:0 0 1.2rem;min-height:1.2rem;margin:0;accent-color:var(--river)}
+.workspace-modules button{color:var(--river);font-weight:600}
+.workspace-modules button[type=submit]{color:var(--paper);background:var(--river)}
+.workspace-modules button:enabled:hover{color:var(--paper);background:var(--ink)}
+.workspace-modules button:disabled{background:var(--mineral);border-color:var(--line);color:var(--ink);cursor:wait}
+.workspace-modules .prod-inline-error ul{list-style:disc;padding-left:1.2rem;display:block}
+.workspace-modules :is(button,input,[tabindex]){scroll-margin-block:12rem 1.5rem}
+.workspace-modules :focus-visible{outline:3px solid var(--river);outline-offset:3px}
+@media(max-width:700px){.workspace-modules button{flex:1 1 auto}.workspace-modules :is(button,input,[tabindex]){scroll-margin-block-start:1rem}}

@@ -95,7 +95,8 @@ test('platform process labels authenticated workspace routes by template and gat
  const text=await (await fetch(`${base}/metrics`,{headers:auth})).text();
  assert.doesNotMatch(text,/route="\/api\/api/,'the workspace mount prefix is not doubled');
  assert.match(text,/route="\/api\/auth\/me",status="200"/);
- assert.doesNotMatch(text,/2e0f1e6a|7731|8842/,'raw ids and paths never become labels');
+ // Labels only: a memory or time value can contain the same digits by chance.
+ assert.doesNotMatch(text,/\{[^}]*(?:2e0f1e6a|7731|8842)[^}]*\}/,'raw ids and paths never become labels');
  assert.match(text,/route="api_gate",status="401"/);
  assert.match(text,/route="unmatched",status="404"/);
 });

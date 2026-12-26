@@ -49,10 +49,10 @@ test('listReports hides sales and fundraising dataset definitions when their cap
  const tenantId=randomUUID(),calls=[],asked=[];
  const service=createCrmReportingService({tenantPool:poolFor(()=>({rows:[]}),calls),moduleService:{authorize:async({code,action})=>{asked.push([code,action]);return {allowed:code==='core'};}}});
  await service.listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(asked,[['core','read'],['sales','read'],['fundraising','read'],['grants','read']]);
- assert.match(calls[0].sql,/dataset<>ALL\(\$3::text\[\]\)/);assert.deepEqual(calls[0].values[2],['leads','opportunities','gifts','pledges','grants','grant_milestones']);
+ assert.deepEqual(asked,[['core','read'],['sales','read'],['fundraising','read'],['grants','read'],['events','read'],['volunteer','read']]);
+ assert.match(calls[0].sql,/dataset<>ALL\(\$3::text\[\]\)/);assert.deepEqual(calls[0].values[2],['leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
  const withSales=createCrmReportingService({tenantPool:poolFor(()=>({rows:[]}),calls),moduleService:allow()});
- await withSales.listReports({tenantId,actorRole:'viewer'});assert.deepEqual(calls.at(-1).values[2],[]);
+ await withSales.listReports({tenantId,actorRole:'viewer'});assert.deepEqual(calls.at(-1).values[2],['volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases'],'viewers never see volunteer hours');
 });
 
 test('export and its capability check are owner/admin only while execute stays read-role',async()=>{

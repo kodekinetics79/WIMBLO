@@ -26,6 +26,9 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
   const [dialog,setDialog]=useState(null),[notice,setNotice]=useState('');
   const [pendingUpload,setPendingUpload]=useState(null);
   const uploadable=canUploadEvidence(client,access);
+  const uploads=useResource(async signal=>uploadable?api.uploadAvailability(grantId,{signal}):null,[client,grantId,uploadable],seed?.uploads);
+  // A kept request stays resumable: the server confirms a stored upload without the scanner.
+  const offerUpload=uploadable&&(Boolean(pendingUpload)||uploads.data?.uploadAvailable===true);
   const data=resource.data,grant=data?.grant,links=data?.giftLinks||[],active=links.filter(item=>!item.unlinked);
   const applicable=Boolean(grant)&&(['awarded','closed'].includes(grant.stage)||links.length>0);
   const reconciliation=useResource(async signal=>applicable?api.getReconciliation(grantId,{asOf:today},{signal}):null,[client,grantId,applicable,grant?.version,active.map(item=>item.linkId).join(',')],seed?.reconciliation);
@@ -96,10 +99,13 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     <section aria-labelledby="gr-documents-title">
       <header className="fr-panel-head"><h3 id="gr-documents-title">Evidence documents</h3>
         {writable?<div className="fr-actions">
-          {uploadable?<button type="button" onClick={open('upload')}>{pendingUpload?'Resume upload':'Upload evidence'}</button>:null}
+          {offerUpload?<button type="button" onClick={open('upload')}>{pendingUpload?'Resume upload':'Upload evidence'}</button>:null}
           <button type="button" className="prod-secondary" onClick={open('document')}>Register document</button>
         </div>:null}
       </header>
+      {uploadable&&uploads.data?.uploadAvailable===false?<p className="fr-note" role="status">File uploads are not available yet. Saved files can still be downloaded. <button
+        type="button" className="prod-secondary" onClick={uploads.reload}>Retry</button></p>:null}
+      {uploadable&&uploads.status==='error'?<p className="fr-note" role="status">Could not check file uploads. <button type="button" className="prod-secondary" onClick={uploads.reload}>Retry</button></p>:null}
       {uploadable&&pendingUpload&&dialog?.name!=='upload'?<p className="fr-note" role="status">Upload unconfirmed. Resume the original request before leaving this grant.</p>:null}
       {documents.length?<table role="table" className="fr-table gr-detail-table">
         <caption>Documents for {grant.name}</caption>
