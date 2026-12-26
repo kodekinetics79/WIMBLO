@@ -16,7 +16,9 @@ async function journey(owner,viewer,account,mobile){
  await card('Events').getByText('Off',{exact:true}).waitFor();
  await card('Payments').getByText('For testing only: no money moves.',{exact:true}).waitFor();
  await card('Marketing').getByText('For testing only: no email is sent.',{exact:true}).waitFor();
- assert.equal(await button(modules,'Pause CRM Core').count(),0);
+ // With Core alone it can be paused, and is never offered for retirement.
+ await button(modules,'Pause CRM Core').waitFor();
+ assert.equal(await button(modules,'Retire CRM Core').count(),0);
  // Audit card by card: a list taller than the screen always has rows under the sticky bar.
  for(const name of ['CRM Core','Events','Payments'])await checkPanel(owner,card(name),{alignStart:true});
 
@@ -32,6 +34,7 @@ async function journey(owner,viewer,account,mobile){
  assert.equal((await enabling).status(),200);
  await focused(modules.getByRole('status').filter({hasText:'Events is on.'}));
  await card('Events').getByText('On',{exact:true}).waitFor();
+ assert.equal(await button(modules,'Pause CRM Core').count(),0,'Events now relies on Core');
  await noOverflow(owner);
 
  await navigate(owner,mobile,'Events');

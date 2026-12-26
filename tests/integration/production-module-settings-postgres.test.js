@@ -79,7 +79,26 @@ test('module settings over HTTP: lifecycle, roles, stale version, dependency, re
  const paused=await events(owners.a);
  assert.equal(paused.state,'suspended');assert.equal(paused.version,2);assert.deepEqual(paused.actions,['enable','retire']);
 
+ // Retire, then turn off, one module all the way through the database.
+ assert.equal((await change(owners.a,'events','retire',2,{dependencyReview:true,exportReview:true})).status,200);
+ assert.equal((await change(owners.a,'events','disable',3)).status,200);
+ const off=await events(owners.a);assert.equal(off.state,'disabled');assert.equal(off.version,4);assert.deepEqual(off.actions,['enable']);
+
+ // Core is never retired or turned off, and is not offered either.
+ const core=async()=>(await call(owners.a,'/modules')).body.modules.find(item=>item.code==='core');
+ const refusal={status:409,body:{error:'CRM Core cannot be retired or turned off. You can pause it instead.',code:'CONFLICT_REFUSED'}};
+ assert.deepEqual((await core()).actions,['suspend']);
+ assert.deepEqual(await change(owners.a,'core','retire',1,{dependencyReview:true,exportReview:true}),refusal);
+ assert.deepEqual(await change(owners.a,'core','disable',1),refusal);
+ assert.equal((await core()).state,'enabled');assert.equal((await core()).version,1);
+
+ // Two admins act on the same version at once: exactly one wins.
+ assert.equal((await change(owners.a,'events','enable',4)).status,200);
+ const race=await Promise.all([change(owners.a,'events','suspend',5),change(others.admin,'events','suspend',5)]);
+ assert.deepEqual(race.map(result=>result.status).sort(),[200,409]);
+ const after=await events(owners.a);assert.equal(after.state,'suspended');assert.equal(after.version,6);
+
  time+=60*60*1000;
- assert.equal((await change(owners.a,'events','enable',2)).status,403,'an old sign-in cannot change modules');
+ assert.equal((await change(owners.a,'events','enable',6)).status,403,'an old sign-in cannot change modules');
  assert.equal((await events(owners.a)).state,'suspended');
 });

@@ -20,14 +20,20 @@ function pool(){
 test('the module list states which lifecycle actions the server will accept',async()=>{
  const service=createModuleService({tenantPool:pool()}),tenantId=randomUUID(),input={tenantId,code:'events',reason:'Lifecycle check'};
  const actions=async code=>(await service.list(tenantId)).find(item=>item.code===code).actions;
+ assert.deepEqual(await actions('events'),[],'Core is not on yet');
+ const core=await service.enable({...input,code:'core',expectedVersion:0});
  assert.deepEqual(await actions('events'),['enable']);
- await service.enable({...input,code:'core',expectedVersion:0});
+ assert.deepEqual(await actions('core'),['suspend']);
  let row=await service.enable({...input,expectedVersion:0});
  assert.deepEqual(await actions('events'),['suspend','retire']);
+ assert.deepEqual(await actions('core'),[],'Events relies on Core');
  row=await service.suspend({...input,expectedVersion:row.version});
  assert.deepEqual(await actions('events'),['enable','retire']);
  row=await service.beginRetirement({...input,expectedVersion:row.version,dependencyReview:true,exportReview:true});
  assert.deepEqual(await actions('events'),['enable','disable']);
+ await service.suspend({...input,code:'core',expectedVersion:core.version});
+ assert.deepEqual(await actions('events'),['disable'],'it cannot be turned back on while Core is paused');
+ assert.deepEqual(await actions('core'),['enable']);
  const gated=createModuleService({tenantPool:pool(),catalog:[{code:'later',name:'Later',version:1,dependencies:[],implementation:{status:'unavailable'}}]});
  assert.deepEqual((await gated.list(tenantId))[0].actions,[]);
 });
@@ -38,6 +44,16 @@ test('a dependency refusal names the blocking module in plain words',async()=>{
  const core=await service.enable({tenantId,code:'core',expectedVersion:0,reason});
  await service.enable({tenantId,code:'events',expectedVersion:0,reason});
  await assert.rejects(service.suspend({tenantId,code:'core',expectedVersion:core.version,reason}),error=>error.detail.refusal==='Pause or turn off Events first.');
+});
+
+test('Core is never retired or turned off, whatever its state',async()=>{
+ const service=createModuleService({tenantPool:pool()}),input={tenantId:randomUUID(),code:'core',reason:'Core stays'};
+ const core=await service.enable({...input,expectedVersion:0});
+ for(const expectedVersion of [core.version,(await service.suspend({...input,expectedVersion:core.version})).version]){
+  await assert.rejects(service.beginRetirement({...input,expectedVersion,dependencyReview:true,exportReview:true}),error=>error.detail.refusal==='CRM Core cannot be retired or turned off. You can pause it instead.');
+  await assert.rejects(service.disable({...input,expectedVersion}),error=>error.detail.refusal==='CRM Core cannot be retired or turned off. You can pause it instead.');
+ }
+ assert.equal((await service.list(input.tenantId)).find(item=>item.code==='core').state,'suspended');
 });
 
 test('staff, viewers, helpers and unknown roles cannot call any lifecycle route',async t=>{

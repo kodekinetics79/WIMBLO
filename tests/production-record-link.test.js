@@ -154,6 +154,16 @@ test('a link to a record in an area that cannot open one says so and drops the i
  }finally{app.close();modules.pop();}
 });
 
+test('an old link to an area that is off says it is unavailable instead of silently opening Home',async()=>{
+ const app=await open('/?view=events',directory);
+ try{
+  assert.equal(app.page.current(),'/');
+  assert.match(app.html(),/role="alert">This capability is unavailable for this organization\./);
+ }finally{app.close();}
+ const home=await open('/',directory);
+ try{assert.doesNotMatch(home.html(),/capability is unavailable/);}finally{home.close();}
+});
+
 test('a link to a merged person opens the surviving record, replaces the id and says so',async()=>{
  const OLD='20000000-0000-4000-8000-00000000000c';
  const view=await open(`/?view=people&id=${OLD}`,url=>{

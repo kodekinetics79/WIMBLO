@@ -352,6 +352,7 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
  </section>;
 }
 
+const UNAVAILABLE='This capability is unavailable for this organization.';
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
 // One screen for a missing record, another workspace's record and a record this role may not open, so it never says which.
@@ -459,16 +460,19 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   closeDrawer();setTimeout(()=>leaveGuard.current?.(move),0);
  }
  function pushRoute(next,id){if(typeof window!=='undefined')window.history.pushState({},'',linkPath(window.location.href,next,id));}
- function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}const move=()=>{pushRoute(next);showRoute(next,focus);};next==='security'?move():guarded(move);}
+ function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice(UNAVAILABLE);return;}const move=()=>{pushRoute(next);showRoute(next,focus);};next==='security'?move():guarded(move);}
  useEffect(()=>{
   if(typeof window==='undefined'||initialRoute)return;
   function restore(traversal=false){
    const link=readLink(window.location.href),target=linkTarget(link),next=target.view;
+   // A link to a record gets the record screen; a link to an area that is off says so on Home.
+   const off=next!==link.view&&!link.id;
    // A refused record keeps its address, so reload and Back show the same screen.
    if(target.linked?.status!=='unavailable'&&(next!==link.view||link.invalid||link.id&&!target.id))window.history.replaceState({},'',linkPath(window.location.href,next,target.id));
    const show=()=>{
     traversal?showRoute(next):setRoute(next);
     setLinked(target.linked);
+    if(off)setNotice(UNAVAILABLE);
     if(target.unsupported)setNotice('A link cannot open a single record in this area yet. Find the record in the list.');
    };
    if(traversal&&leaveGuard.current&&next!=='security'){
@@ -495,7 +499,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   const request={choice:selected};
   pendingDirectory.current=request;
   setPartyStatus('loading');
-  setNotice('');
+  // The first load runs right after an old link is refused, so it keeps that notice.
+  setNotice(current=>current===UNAVAILABLE?current:'');
   try{
    const result=await client.request(`/crm/parties?limit=${PARTY_PAGE_SIZE}&offset=0`);
    if(pendingDirectory.current!==request)return;

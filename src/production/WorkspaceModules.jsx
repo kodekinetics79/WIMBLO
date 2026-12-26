@@ -20,21 +20,37 @@ const TESTING = {
   marketing: 'For testing only: no email is sent.',
 };
 const STATES = {disabled: 'Off', enabled: 'On', suspended: 'Paused', retiring: 'Retiring'};
-const STATE_NOTE = {
-  suspended: 'Records can be viewed and exported, not added or changed.',
-  retiring: 'Read-only until it is turned off.',
-};
 const AFTER = {enable: 'on', suspend: 'paused', retire: 'retiring', disable: 'off'};
 const CONFIRM = {enable: 'Turn on module', suspend: 'Pause module', retire: 'Start retiring', disable: 'Turn off module'};
 const verb = (action, state) => action === 'enable' ? {suspended: 'Resume', retiring: 'Turn back on'}[state] ?? 'Turn on'
   : {suspend: 'Pause', retire: 'Retire', disable: 'Turn off'}[action];
 const history = 'Your reason is kept permanently in the change history.';
-const effect = (action, name) => ({
-  enable: `${name} appears in the menu for people whose role allows it. ${history}`,
-  suspend: `Your team can view and export ${name} records but cannot add or change them until you resume it. ${history}`,
-  retire: `${name} becomes read-only, ready to be turned off. Records are kept and you can turn it back on. ${history}`,
-  disable: `${name} leaves the menu and its records cannot be opened until it is turned on again. Records are kept. ${history}`,
-})[action];
+// Say only what still works. Reports & data exports these modules' records; Intelligence leaves the menu when not on.
+const EXPORTS = new Set(['core', 'sales', 'fundraising', 'grants']);
+const STOPS = {events: 'Helper check-in', volunteer: 'Volunteer self-service'};
+const CORE_PAUSE = ' Paused areas that need it are hidden from the menu.';
+const note = ({code, state}) => {
+  if (state !== 'suspended' && state !== 'retiring') return null;
+  if (code === 'intelligence') return state === 'suspended' ? 'Hidden from the menu until resumed.' : 'Hidden from the menu.';
+  const off = STOPS[code] ? ` ${STOPS[code]} is off.` : '';
+  if (state === 'retiring') return (code === 'core' ? 'Read-only. Turn it back on to make changes.' : 'Read-only until it is turned off.') + off;
+  return `Records can be viewed${EXPORTS.has(code) ? ' and exported' : ''}, not added or changed.${off}${code === 'core' ? CORE_PAUSE : ''}`;
+};
+function effect(action, {code, name}) {
+  const stops = STOPS[code] ? ` ${STOPS[code]} stops.` : '';
+  const text = {
+    enable: () => `${name} appears in the menu for people whose role allows it.`,
+    suspend: () => code === 'intelligence' ? `${name} leaves the menu and its suggestions cannot be opened until you resume it.`
+      : `People whose role allows it can view ${name} records but cannot add or change them until you resume it.`
+        + (EXPORTS.has(code) ? ' Owners and administrators can still export them from Reports & data.' : '')
+        + stops + (code === 'core' ? CORE_PAUSE : ''),
+    retire: () => (code === 'intelligence' ? `${name} leaves the menu, ready to be turned off.` : `${name} becomes read-only, ready to be turned off.`)
+      + ` Records are kept and you can turn it back on.${stops}`,
+    disable: () => `${name} leaves the menu and its records cannot be opened until it is turned on again. Records are kept. `
+      + 'Waiting background work for this module, such as reminders or acknowledgements, will not be sent and does not restart when the module is turned on again.',
+  }[action]();
+  return `${text} ${history}`;
+}
 
 const denied = 'Changing modules needs owner or administrator access and a recent sign-in. Check your access or sign in again.';
 const validList = items => Array.isArray(items) && items.every(item => typeof item?.code === 'string' && typeof item.name === 'string'
@@ -54,24 +70,26 @@ export default function WorkspaceModules({client, onChanged}) {
 
   async function load(token, after = {}) {
     try {
-      const result = await client.request('/modules', {signal: token.signal});
-      if (token.signal.aborted) return;
+      // After a save the menu must follow even if this screen has been left, so that read is not tied to it.
+      const result = await client.request('/modules', after.notice ? {} : {signal: token.signal});
+      if (token.signal.aborted && !after.notice) return;
       if (!validList(result?.modules)) throw new Error();
-      setState({status: 'ready', modules: result.modules, ...after});
+      if (!token.signal.aborted) setState({status: 'ready', modules: result.modules, ...after});
       onChanged?.(result.modules);
     } catch (cause) {
       if (token.signal.aborted) return;
-      setState({status: 'failed', focus: after.notice ? {to: 'message'} : null,
+      setState({status: 'failed', focus: after.focus ? {to: 'message'} : null,
         error: [401, 403].includes(cause?.status) ? denied
           : (after.notice ? 'The change was saved. ' : '') + 'We couldn’t load modules.'});
     }
   }
-  function start() {
+  function start(after) {
     scope.current?.abort();
     scope.current = new AbortController();
     setState({status: 'loading'});
-    load(scope.current);
+    load(scope.current, after);
   }
+  const retry = () => start({focus: {to: 'workspace-modules-title'}});
   useEffect(() => {
     start();
     return () => scope.current?.abort();
@@ -110,7 +128,8 @@ export default function WorkspaceModules({client, onChanged}) {
     if (Object.keys(found).length) return setState({...state, errors: found, error: '', focus: {to: 'message'}});
     setState({status, modules, open, saving: true});
     try {
-      await client.request(`/modules/${item.code}/${open.action}`, {method: 'POST', signal: token.signal, body: {
+      // Not abortable: leaving the screen must not lose the result.
+      await client.request(`/modules/${item.code}/${open.action}`, {method: 'POST', body: {
         version: item.version, reason: text, ...(open.action === 'retire' ? {dependencyReview: true, exportReview: true} : {}),
       }});
     } catch (cause) {
@@ -118,15 +137,15 @@ export default function WorkspaceModules({client, onChanged}) {
       if (cause?.status === 400) return setState({status, modules, open, error: 'The change wasn’t accepted. Check the reason.', focus: {to: 'message'}});
       return setState({status, modules, stale: true, error: failure(cause), focus: {to: 'message'}});
     }
-    if (!token.signal.aborted) await load(token, {notice: `${item.name} is ${AFTER[open.action]}.`, focus: {to: 'message'}});
+    await load(token, {notice: `${item.name} is ${AFTER[open.action]}.`, focus: {to: 'message'}});
   }
 
   function panel(item) {
     const found = Object.entries(errors).filter(([, text]) => text);
     const field = name => ({id: `module-field-${name}`, name, onChange: change, disabled: saving,
-      'aria-invalid': errors[name] ? 'true' : undefined});
+      'aria-invalid': errors[name] ? 'true' : undefined, 'aria-describedby': errors[name] ? `module-error-${name}` : undefined});
     return <form className="module-panel" aria-label={`${verb(open.action, item.state)} ${item.name}`} onSubmit={save} noValidate>
-      <p>{effect(open.action, item.name)}</p>
+      <p>{effect(open.action, item)}</p>
       {TESTING[item.code] && <p>{TESTING[item.code]}</p>}
       <label htmlFor="module-field-reason">Reason for this change</label>
       <input {...field('reason')} ref={reason} value={open.reason} maxLength={500} autoComplete="off"/>
@@ -135,7 +154,7 @@ export default function WorkspaceModules({client, onChanged}) {
         <label className="module-check" key={name}><input {...field(name)} type="checkbox" checked={open[name]}/>{label}</label>)}
       {(found.length > 0 || error) && <div className="prod-inline-error" role="alert" tabIndex={-1} ref={message}>
         {error && <p>{error}</p>}
-        {found.length > 0 && <ul>{found.map(([name, text]) => <li key={name}><a href={`#module-field-${name}`} onClick={event => {
+        {found.length > 0 && <ul>{found.map(([name, text]) => <li key={name} id={`module-error-${name}`}><a href={`#module-field-${name}`} onClick={event => {
           event.preventDefault(); document.getElementById(`module-field-${name}`)?.focus();
         }}>{text}</a></li>)}</ul>}
       </div>}
@@ -147,32 +166,32 @@ export default function WorkspaceModules({client, onChanged}) {
   }
 
   return <section className="workspace-modules" aria-labelledby="workspace-modules-title">
-    <h2 id="workspace-modules-title">Modules</h2>
+    <h2 id="workspace-modules-title" tabIndex={-1}>Modules</h2>
     <p>Choose which areas this workspace uses. Each change needs a recent sign-in.</p>
     {status === 'loading' ? <p role="status">Loading modules…</p> : status === 'failed' ? <>
       <p className="prod-inline-error" role="alert" tabIndex={-1} ref={message}>{error}</p>
-      <button type="button" onClick={start}>Try again</button>
+      <button type="button" onClick={retry}>Try again</button>
     </> : modules.length === 0 ? <p>No modules are available.</p> : <>
       {notice && <p className="prod-notice" role="status" tabIndex={-1} ref={message}>{notice}</p>}
       {stale && <div className="prod-inline-error" role="alert" tabIndex={-1} ref={message}>
         <p>{error}</p>
-        <button type="button" onClick={start}>Reload modules</button>
+        <button type="button" onClick={retry}>Reload modules</button>
       </div>}
       <ul>{modules.map(item => {
         const missing = item.dependencies.filter(code => stateOf(code) !== 'enabled').map(code => names.get(code) ?? code);
-        // Core is never offered for pause or retirement: retiring it would remove this screen.
-        const actions = item.actions.filter(action => (item.code !== 'core' || action === 'enable') && !(action === 'enable' && missing.length));
+        const dependants = modules.filter(other => other.state === 'enabled' && other.dependencies.includes(item.code)).map(other => other.name);
         return <li key={item.code}>
           <div className="module-heading"><h3>{item.name}</h3><strong>{STATES[item.state]}</strong></div>
           <p>{ABOUT[item.code]}</p>
           {TESTING[item.code] && <p className="module-testing">{TESTING[item.code]}</p>}
-          {STATE_NOTE[item.state] && <p>{STATE_NOTE[item.state]}</p>}
+          {note(item) && <p>{note(item)}</p>}
           <p>{item.dependencies.length ? `Needs: ${item.dependencies.map(code => names.get(code) ?? code).join(', ')}`
-            : 'Needs nothing else. Other modules need it, so it stays on.'}</p>
+            : 'Needs nothing else. Other modules need it, so it cannot be retired or turned off.'}</p>
+          {item.state === 'enabled' && dependants.length > 0 && <p>To pause {item.name}, first pause or turn off: {dependants.join(', ')}.</p>}
           {item.implementationStatus !== 'available' ? <p>Not available yet.</p>
             : missing.length > 0 && item.state !== 'enabled' && <p>Turn on {missing.join(', ')} first.</p>}
-          {!stale && actions.length > 0 && <div className="module-actions">
-            {actions.map(action => <button type="button" key={action} id={id(item, action)} disabled={saving}
+          {!stale && item.actions.length > 0 && <div className="module-actions">
+            {item.actions.map(action => <button type="button" key={action} id={id(item, action)} disabled={saving}
               aria-label={`${verb(action, item.state)} ${item.name}`} aria-expanded={open?.code === item.code && open.action === action}
               onClick={() => choose(item, action)}>{verb(action, item.state)}</button>)}
           </div>}
