@@ -58,7 +58,7 @@ function indexesOf(list){
 const functionBody=name=>statements().find(sql=>sql.startsWith(`CREATE FUNCTION ${name}(`));
 
 test('migration 24 is appended after 23, history 1-23 is checksum-pinned except migration 20, and SCHEMA_VERSION follows',()=>{
- assert.equal(SCHEMA_VERSION,89);
+ assert.equal(SCHEMA_VERSION,90);
  assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:SCHEMA_VERSION},(_,index)=>index+1));
  assert.equal(MIGRATIONS.find(entry=>entry.version===VERSION).name,NAME);
  assert.equal(MIGRATIONS.filter(entry=>entry.name===NAME).length,1);
@@ -67,8 +67,8 @@ test('migration 24 is appended after 23, history 1-23 is checksum-pinned except 
  const history=MIGRATIONS.filter(entry=>entry.version<=23&&entry.version!==20).map(entry=>entry.checksum);
  assert.equal(history.length,22);
  assert.equal(createHash('sha256').update(history.join('\n')).digest('hex'),'c6e888e68888f689f95b7fe629cc7c36eea8b3b7b2a457194f12301d6d8ef112');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,23))).pending.map(entry=>entry.version),[VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89],'a v23 database upgrades by applying this migration and later forward migrations');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[22,23,VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89]);
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,23))).pending.map(entry=>entry.version),[VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90],'a v23 database upgrades by applying this migration and later forward migrations');
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[22,23,VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90]);
 });
 
 test('exactly two tables are created with the contracted column names, tenant_id first, referencing tenants',()=>{
@@ -268,7 +268,7 @@ test('upgrading from version 23 requires a bypassing owner, bounds the lock wait
   return {rows:[],rowCount:0};
  }};
  const result=await applyMigrations(session);
- const expected=[VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89];
+ const expected=[VERSION,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90];
  assert.deepEqual(result.applied.map(entry=>entry.version),expected);
  const begin=log.indexOf('BEGIN');
  assert.equal(log[begin+1],"SET LOCAL lock_timeout = '3s'");

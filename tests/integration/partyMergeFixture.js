@@ -27,6 +27,7 @@ const SINCE_86=/party_contact_holds|wimblo_crm_held_parties/;
 const SINCE_87=/wimblo_crm_payment_(due|status)/;
 const SINCE_88=/payment_offline_events|wimblo_crm_workspace_today/;
 const SINCE_89=/event_registration_credits/;
+const SINCE_90=/event_gift_links/;
 // upTo leaves the source on an earlier version; migrate() then brings it forward. The second database exists only once a
 // restore check calls restoreTarget(). Push onto closing whatever must stop before the databases are dropped.
 export async function mergeFixture(t,{upTo}={}){
@@ -51,7 +52,7 @@ export async function mergeFixture(t,{upTo}={}){
  await createDatabase(source);
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
- const grant=async(s,version)=>{for(const sql of applicationRoleGrants(runtimeRole))if((!version||version>=86||!SINCE_86.test(sql))&&(!version||version>=87||!SINCE_87.test(sql))&&(!version||version>=88||!SINCE_88.test(sql))&&(!version||version>=89||!SINCE_89.test(sql)))await s.query(sql);};
+ const grant=async(s,version)=>{for(const sql of applicationRoleGrants(runtimeRole))if((!version||version>=86||!SINCE_86.test(sql))&&(!version||version>=87||!SINCE_87.test(sql))&&(!version||version>=88||!SINCE_88.test(sql))&&(!version||version>=89||!SINCE_89.test(sql))&&(!version||version>=90||!SINCE_90.test(sql)))await s.query(sql);};
  const migrated=async(database,version)=>{const pool=poolFor(database,ownerRole);
   await pool.withAdminSession(async s=>{await applyMigrations(s,version?{list:MIGRATIONS.filter(m=>m.version<=version)}:{});await grant(s,version);});return pool;};
  const owner=await migrated(source,upTo);
