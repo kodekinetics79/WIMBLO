@@ -27,7 +27,9 @@ export const marketingContactColumns=`c.contact_id,c.party_id,p.display_name AS 
   AND c.normalized_value !~ U&'[[:cntrl:]\\0080-\\009F\\00AD\\061C\\180E\\200B-\\200F\\2028-\\202E\\2060-\\206F\\FEFF]'
   AND c.normalized_value ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$') IS TRUE AS active,
  d.version,d.consent,d.suppressed,d.contact_version AS decision_contact_version,d.party_id AS decision_party_id,
- ${earlierWithdrawal} AS earlier_withdrawal`;
+ ${earlierWithdrawal} AS earlier_withdrawal,
+ CASE WHEN p.status='merged' THEN (public.wimblo_crm_party_group(p.party_id))[1] ELSE p.party_id END
+  IN (SELECT public.wimblo_crm_held_parties()) AS held`;
 
 export const marketingDecisionJoin=`LEFT JOIN LATERAL (
   SELECT version,consent,suppressed,contact_version,party_id,at FROM marketing_contact_events
@@ -54,8 +56,8 @@ export function marketingContact(row){
  return {
   contactId:row.contact_id,partyId:row.party_id,partyName:row.recorded_name?row.current_name:row.party_name,email:row.normalized_value,
   contactVersion:row.contact_version,partyVersion:row.party_version,primary:row.is_primary,active:row.active,
-  version:row.version??0,consent,suppressed,eligible:row.active&&row.is_primary&&!suppressed&&consent==='granted'&&!row.earlier_withdrawal,
-  ...(row.earlier_withdrawal?{earlierWithdrawal:true}:{}),...recordedFields(row)
+  version:row.version??0,consent,suppressed,eligible:row.active&&row.is_primary&&!suppressed&&consent==='granted'&&!row.earlier_withdrawal&&!row.held,
+  ...(row.earlier_withdrawal?{earlierWithdrawal:true}:{}),...(row.held?{held:true}:{}),...recordedFields(row)
  };
 }
 
@@ -116,11 +118,12 @@ export async function marketingOnce(ctx,input,work){
  return result;
 }
 
-export function createMarketingAccess({tenantPool,moduleService,auditService,clock=()=>new Date()}){
- return async function access(auth,write,run){
+// Contact permissions reuse this under core, where staff may also send the commands `staffMay` accepts.
+export function createMarketingAccess({tenantPool,moduleService,auditService,clock=()=>new Date(),module='marketing',staffMay=()=>false}){
+ return async function access(auth,write,run,command){
   const role=auth?.membership?.role;
   if(!auth?.tenantId||!auth.identityId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
-    !['owner','admin','staff'].includes(role)||(write&&role==='staff'))denied();
+    !['owner','admin','staff'].includes(role)||(write&&role==='staff'&&!staffMay(command)))denied();
   const {tenantId,identityId:actor}=auth;
   return tenantPool.withTransaction(tenantId,async db=>{
    // Serialize with contact edits, membership changes and pack lifecycle.
@@ -131,11 +134,11 @@ export function createMarketingAccess({tenantPool,moduleService,auditService,clo
    await auditService.assertActor(db,tenantId,actor,auth);
    const mode=write?'write':'read';
    const {rows:[current]}=await db.query(`/*marketing:actor*/ SELECT public.wimblo_crm_customization_role($2::uuid) AS role
-    FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='marketing'
-    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring'))) FOR SHARE`,[tenantId,actor,mode]);
+    FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key=$4
+    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring'))) FOR SHARE`,[tenantId,actor,mode,module]);
    if(current?.role!==role)denied();
    if(!(await moduleService.authorize({tenantId,code:'core',action:'write'},db))?.allowed||
-      !(await moduleService.authorize({tenantId,code:'marketing',action:mode},db))?.allowed)denied();
+      !(await moduleService.authorize({tenantId,code:module,action:mode},db))?.allowed)denied();
    const audit=(transactionKey,action,targetType,targetId,details)=>auditService.recordInTransaction(db,{
     tenantId,actorIdentityId:actor,auditSession:auth,transactionKey,action,targetType,targetId,details
    });

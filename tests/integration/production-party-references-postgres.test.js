@@ -173,7 +173,11 @@ function fixtures(w){
   add:async p=>{const id=uid();await raw(...row(id,p));return id;},prepare:async p=>()=>q(...row(uid(),p)),
   control:control&&(p=>assert.rejects(()=>tx(async s=>{await s.query(...row(uid(),p));throw new Error('rolled back');}),/rolled back/))});
  const grant=(contact,party)=>["INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id) VALUES($1,$2,$3,(SELECT coalesce(max(version),0)+1 FROM marketing_contact_events WHERE tenant_id=$1 AND contact_id=$2),1,1,'grant','granted',false,'Consent for a test',$4,$5)",[T,contact,party,A,uid()]];
+ const hold=(request,party)=>["INSERT INTO party_contact_holds(tenant_id,party_id,version,held,reason,actor_identity_id,request_id,request_sha256) VALUES($1,$2,(SELECT coalesce(max(version),0)+1 FROM party_contact_holds WHERE tenant_id=$1 AND party_id=$2),true,'Asked us to stop',$3,$4,$5)",[T,party,A,request,H]];
  return {
+  // A new hold belongs on the current record; the retained one keeps its history.
+  'party_contact_holds.party_id':{key:'request_id',refusal:refused('23514','party_contact_hold_conflict'),
+   add:async p=>{const id=uid();await q(...hold(id,p));return id;},prepare:async p=>()=>q(...hold(uid(),p))},
   'contact_points.party_id':simple('contact_id',async p=>{const id=uid();await q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[T,id,p,`${id}@example.invalid`]);return id;}),
   'relationships.from_party_id':simple('relationship_id',async p=>relationship(p,await w.party())),
   'relationships.to_party_id':simple('relationship_id',async p=>relationship(await w.party(),p)),

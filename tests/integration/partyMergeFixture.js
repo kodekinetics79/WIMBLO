@@ -22,6 +22,8 @@ export const hidden=error=>error.status===409&&error.detail?.survivorPartyId===u
 export const day=(offset,hour)=>new Date(Date.UTC(2026,11,1+offset,hour)).toISOString();
 export const PAST=-200,FUTURE=200;
 
+// Grants on objects an earlier version does not have yet; migrate() applies them.
+const SINCE_86=/party_contact_holds|wimblo_crm_held_parties/;
 // upTo leaves the databases on an earlier version; migrate() then brings the source forward.
 export async function mergeFixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
@@ -44,7 +46,7 @@ export async function mergeFixture(t,{upTo}={}){
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
+ for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||upTo>=86||!SINCE_86.test(grant))await s.query(grant);});
  const tenantPool=poolFor(databases[0],runtimeRole);
  const clock=()=>new Date(),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
@@ -85,7 +87,7 @@ export async function mergeFixture(t,{upTo}={}){
   }
   assert.fail(`No actual PostgreSQL lock wait observed for ${writers} writers`);
  };
- const migrate=()=>Promise.all([owner,restoreOwner].map(pool=>pool.withAdminSession(applyMigrations))).then(([source])=>source);
+ const migrate=()=>Promise.all([owner,restoreOwner].map(pool=>pool.withAdminSession(async s=>{const applied=await applyMigrations(s);for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);return applied;}))).then(([source])=>source);
  return {migrate,owner,restoreOwner,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
 }
 

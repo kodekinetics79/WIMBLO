@@ -82,6 +82,8 @@ import {installMarketingCampaignRoutes} from './marketingCampaignRoutes.js';
 import {createMarketingDefinitionService} from './marketingDefinitions.js';
 import {installMarketingDefinitionRoutes} from './marketingDefinitionRoutes.js';
 import {createMarketingService} from './marketingService.js';
+import {createContactPermissionService} from './contactPermissionService.js';
+import {installContactPermissionRoutes} from './contactPermissionRoutes.js';
 import {installMarketingRoutes} from './marketingRoutes.js';
 import {createVolunteerReminderService} from './volunteerReminders.js';
 import {installVolunteerReminderRoutes} from './volunteerReminderRoutes.js';
@@ -182,6 +184,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   marketingCampaignService:createMarketingCampaignService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingDefinitionService:createMarketingDefinitionService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingService:createMarketingService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  contactPermissionService:createContactPermissionService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerReminderService:createVolunteerReminderService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -345,6 +348,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.marketingCampaignService)installMarketingCampaignRoutes(app,{...connectionGuards,service:resolved.marketingCampaignService,requireModule});
  if(resolved.marketingDefinitionService)installMarketingDefinitionRoutes(app,{...connectionGuards,service:resolved.marketingDefinitionService,requireModule});
  if(resolved.marketingService)installMarketingRoutes(app,{...connectionGuards,service:resolved.marketingService,requireModule});
+ if(resolved.contactPermissionService)installContactPermissionRoutes(app,{...connectionGuards,service:resolved.contactPermissionService});
  if(resolved.volunteerHoursService)installVolunteerHourRoutes(app,{...connectionGuards,service:resolved.volunteerHoursService});
  if(resolved.volunteerService)installVolunteerRoutes(app,{...connectionGuards,service:resolved.volunteerService,requireModule});
  if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,requireModule});

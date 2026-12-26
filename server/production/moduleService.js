@@ -18,11 +18,11 @@ const entry=(code,name,dependencies=[],evidence=implementation.unavailable('Oper
 };
 export const CAPABILITY_CATALOG=Object.freeze([
  entry('core','CRM Core',[],implementation.available({
-  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41'],
+  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86'],
   routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships'],
-  tables:['parties','people','organizations','contact_points','relationships','crm_*',
+  tables:['parties','people','organizations','contact_points','relationships','crm_*','marketing_contact_events','party_contact_holds',
    'wimblo_platform.core_teams','wimblo_platform.core_team_members','wimblo_platform.core_roles'],
-  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx',
+  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx',
    'src/production/RelationshipProfile.jsx','src/production/DirectoryWorkspace.jsx','src/production/ReportsWorkspace.jsx','src/production/ReportSchedules.jsx',
    'src/production/AuditWorkspace.jsx','src/production/WorkspaceSettings.jsx','src/production/WorkspaceModules.jsx','src/production/WorkspaceAccess.jsx',
    'src/production/ConstituentImport.jsx','src/production/InvitationAcceptance.jsx','src/production/WorkspaceConnection.jsx',
@@ -40,7 +40,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/marketing/audiences','/api/marketing/audiences/:audienceId','/api/marketing/audiences/:audienceId/preview',
    '/api/marketing/templates','/api/marketing/templates/:templateId','/api/marketing/templates/:templateId/approve',
    '/api/marketing/contacts','/api/marketing/contacts/:contactId','/api/marketing/contacts/:contactId/decisions'],
-  tables:['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('service','Service',['core'],implementation.available({
   migrations:['66','67','68'],routes:[
    '/api/service/cases/:caseId/task',

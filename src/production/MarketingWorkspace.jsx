@@ -32,6 +32,7 @@ function Identity({contact}){
 
 function Status({contact}){
  return <div className="mk-labels">
+  {contact.held?<span className="mk-block">Do not contact</span>:null}
   <span>{contact.primary?'Primary':'Secondary'}</span>
   <span>{contact.active?'Active':'Inactive'}</span>
   <span>{statuses[contact.consent]}</span>
@@ -93,6 +94,7 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
 }
 
 function permissionsNote(row){
+ if(row.held)return 'This person is marked do not contact. They are left out of every audience. A yes cannot be recorded until contact is allowed again on their record.';
  if(row.recordedName)return 'This address belongs to an earlier record. It is not used for email. You can withdraw or suppress it here; record new permission on the current record.';
  if(row.earlierWithdrawal)return 'Email permission was withdrawn or blocked on an earlier record of this person.';
  if(!row.active)return 'This record or address is unavailable for a new grant or release.';

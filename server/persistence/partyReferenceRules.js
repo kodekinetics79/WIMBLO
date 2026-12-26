@@ -21,6 +21,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('volunteer_signups',['party_id']),map('volunteer_self_access',['party_id']),
  map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
  map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
+ map('party_contact_holds',['party_id']),
 
  ...['crm_activities','crm_attachment_links','crm_document_scans','crm_documents','crm_notes','crm_ownership_events','crm_tasks']
   .map(table=>child('crm_subjects',table,['subject_id'])),
@@ -85,7 +86,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('a client request, import or transaction key',`
   crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
   event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
-  fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id
+  fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id party_contact_holds.request_id
   membership_requests.request_id payment_requests.request_id sales_quote_drafts.request_id sales_team_targets.request_id service_requests.request_id
   volunteer_requests.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
  ...holdsNone('a stored file or its storage key',`
