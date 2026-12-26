@@ -149,7 +149,7 @@ test('Event registration, capacity, waitlists and attendance over authenticated 
    ['confirmed','waitlisted','confirmed','waitlisted','waitlisted','waitlisted']);
   const entry=getRegistration(detail,adaId);
   assert.deepEqual(entry,{registrationId:adaId,ticketTypeId:studio,partyId:ada,displayName:'Ada Local',status:'confirmed',version:1,
-   createdAt:new Date(entry.createdAt).toISOString(),checkedInAt:null,cancelledAt:null});
+   createdAt:new Date(entry.createdAt).toISOString(),checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:0});
   assert.equal(JSON.stringify(detail).includes(email),false);
   for(const type of detail.ticketTypes)assert.deepEqual([type.confirmedCount,type.waitlistedCount],type.ticketTypeId===studio?[1,1]:[1,3]);
   await viewer(route(calId,'cancel'),cancel(),403);
@@ -368,4 +368,63 @@ test('Event registration, capacity, waitlists and attendance over authenticated 
   assert.deepEqual(await audit(),priorAudit);
   assert.deepEqual(await rows('SELECT * FROM event_registrations WHERE tenant_id=$1 ORDER BY registration_id'),before);
  });
+});
+
+test('Priced tickets, credits and payment codes over authenticated HTTPS and PostgreSQL',async t=>{
+ const {origin,accounts,tenantPool,grantMembership}=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeStaff:true,includeEvents:true,includePayments:true});
+ const {desktop:a,mobile:b}=accounts,{tenantId}=a;
+ const [owner,staff,viewer,other]=await Promise.all([a.owner,a.staff,a.viewer,b.owner].map(user=>login(t,origin,user)));
+ const admin=await login(t,origin,b.viewer,()=>grantMembership({tenantId,identityId:b.viewer.identityId,role:'admin'}));
+ const person=async name=>(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
+ const [ada,bea,cal]=await Promise.all(['Ada','Bea','Cal'].map(person));
+ const paid={name:'Table',capacity:1,priceMinor:5000,currency:'USD',currencyScale:2};
+ await owner(base,create({ticketTypes:[{...paid,priceMinor:50.5}]}),400);
+ await owner(base,create({ticketTypes:[{...paid,currencyScale:0}]}),400);
+ await owner(base,create({ticketTypes:[paid,{...paid,name:'Box',currency:'EUR'}]}),400);
+ const {eventId}=await staff(base,create({ticketTypes:[paid,{name:'Free',capacity:1}]}),201),path=base+'/'+eventId;
+ const types=(await viewer(path)).ticketTypes;
+ assert.deepEqual(types.map(type=>[type.name,type.priceMinor,type.currency,type.currencyScale]),[['Free',0,null,null],['Table',5000,'USD',2]]);
+ const [freeType,paidType]=types.map(type=>type.ticketTypeId);
+ const enroll=async(partyId,type)=>(await owner(path+'/registrations',registration(partyId,type),201)).registrationId;
+ const adaId=await enroll(ada,paidType),beaId=await enroll(bea,paidType),calId=await enroll(cal,freeType);
+ const owes=async()=>{const detail=await viewer(path);
+  return [adaId,beaId,calId].map(id=>{const r=getRegistration(detail,id);return [r.status,r.creditMinor,r.creditVersion,r.dueMinor];});};
+ assert.deepEqual(await owes(),[['confirmed',0,0,5000],['waitlisted',0,0,0],['confirmed',0,0,0]]);
+ const credits=id=>path+'/registrations/'+id+'/credits';
+ const refusal=message=>({status:409,body:{error:message,code:'CONFLICT_REFUSED'}});
+ const give=(expectedVersion,amountMinor)=>({...key(),expectedVersion,amountMinor,reason:'Hardship agreed privately'});
+ await staff(credits(adaId),give(0,100),403);
+ await viewer(credits(adaId),undefined,403);
+ await other(credits(adaId),undefined,404);
+ await other(credits(adaId),give(0,100),404);
+ await owner(credits(calId),give(0,100),refusal('This ticket is free, so there is nothing to credit.'));
+ await owner(credits(beaId),give(0,100),refusal('Only a confirmed or checked-in registration can be credited.'));
+ const first=give(0,2000),saved=await admin(credits(adaId),first);
+ assert.deepEqual(saved,{requestId:first.requestId,eventId,registrationId:adaId,version:1,action:'credit',replayed:false});
+ await owner(credits(adaId),give(1,3001),refusal('Only USD 30.00 of this ticket is left to credit.'));
+ await owner(credits(adaId),give(0,1),refusal('The credits changed. Refresh and check them before trying again.'));
+ await owner(credits(adaId),give(1,3000));
+ const undo={...key(),expectedVersion:2,reason:'Entered by mistake'};
+ assert.equal((await owner(credits(adaId)+'/1/reverse',undo)).version,3);
+ await owner(credits(adaId)+'/1/reverse',{...key(),expectedVersion:3,reason:'Again'},refusal('This credit was already reversed.'));
+ await owner(credits(adaId)+'/1.0/reverse',{...key(),expectedVersion:3,reason:'Again'},400);
+ const listed=await owner(credits(adaId));
+ assert.deepEqual([listed.creditMinor,listed.dueMinor,listed.creditVersion,listed.canCredit,listed.hasMore],[3000,2000,3,true,false]);
+ assert.deepEqual(listed.credits.map(c=>[c.version,c.action,c.reversesVersion,c.reversed,c.amountMinor]),
+  [[3,'reverse',1,false,2000],[2,'credit',null,false,3000],[1,'credit',null,true,2000]]);
+ assert.equal(JSON.stringify([await viewer(path),await staff(path)]).includes('Hardship'),false);
+ assert.deepEqual(await viewer(path+'/payment-status'),{eventId,codes:{[adaId]:'unpaid'}});
+ await other(path+'/payment-status',undefined,404);
+ await owner(path+'/registrations/'+adaId+'/cancel',cancel());
+ assert.deepEqual(await owes(),[['cancelled',3000,3,0],['confirmed',0,0,5000],['confirmed',0,0,0]]);
+ assert.deepEqual((await staff(path+'/payment-status')).codes,{[adaId]:'nothing_due',[beaId]:'unpaid'});
+ await owner(path+'/close',change());
+ assert.deepEqual(await admin(credits(adaId),first),{...saved,replayed:true});
+ await owner(credits(beaId),give(0,5000));
+ assert.equal((await viewer(path+'/payment-status')).codes[beaId],'nothing_due');
+ const {rows:audit}=await tenantPool.withTenantSession(tenantId,db=>db.query(
+  "SELECT action,details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action LIKE 'events.credit%' ORDER BY audit_id",[tenantId]));
+ assert.deepEqual(audit.map(e=>e.action),['events.credit_added','events.credit_added','events.credit_reversed','events.credit_added']);
+ assert.deepEqual(audit[0].details,{eventId,registrationId:adaId,version:1,amountMinor:2000,currency:'USD'});
+ assert.equal(JSON.stringify(audit).includes('Hardship'),false);
 });

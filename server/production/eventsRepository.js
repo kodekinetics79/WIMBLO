@@ -27,20 +27,50 @@ async function detail(db,tenantId,eventId){
  const [event]=await summaries(db,tenantId,eventId);
  if(!event)missing();
  const scope=[tenantId,eventId];
- const {rows:tickets}=await db.query(`/*events:tickets*/ SELECT t.ticket_type_id,t.name,t.capacity,${totals}
+ const {rows:tickets}=await db.query(`/*events:tickets*/ SELECT t.ticket_type_id,t.name,t.capacity,t.price_minor,t.currency,t.currency_scale,${totals}
   FROM event_ticket_types t LEFT JOIN event_registrations r ON r.tenant_id=t.tenant_id AND r.event_id=t.event_id AND r.ticket_type_id=t.ticket_type_id
-  WHERE t.tenant_id=$1 AND t.event_id=$2 GROUP BY t.ticket_type_id,t.name,t.capacity ORDER BY t.name,t.ticket_type_id`,scope);
+  WHERE t.tenant_id=$1 AND t.event_id=$2 GROUP BY t.ticket_type_id,t.name,t.capacity,t.price_minor,t.currency,t.currency_scale ORDER BY t.name,t.ticket_type_id`,scope);
  const {rows:registrations}=await db.query(`/*events:registrations*/ SELECT r.registration_id,r.ticket_type_id,r.party_id,${currentName('r.party_id','display_name')},
   r.status,r.version,r.created_at,r.checked_in_at,r.cancelled_at,${recordedColumns('r')} FROM event_registrations r
   WHERE r.tenant_id=$1 AND r.event_id=$2 ORDER BY r.queue_number`,scope);
+ // One grouped read for the whole event. Reasons are never read here: staff and viewers see amounts only.
+ const {rows:credits}=await db.query(`/*events:credits*/ SELECT registration_id,max(version) AS version,
+  sum(CASE action WHEN 'credit' THEN amount_minor ELSE -amount_minor END) AS credited
+  FROM event_registration_credits WHERE tenant_id=$1 AND event_id=$2 GROUP BY registration_id`,scope);
+ const credited=new Map(credits.map(c=>[c.registration_id,c]));
+ const price=new Map(tickets.map(t=>[t.ticket_type_id,Number(t.price_minor)]));
+ const owed=r=>{
+  const creditMinor=Number(credited.get(r.registration_id)?.credited??0),cost=price.get(r.ticket_type_id);
+  return {creditMinor,creditVersion:Number(credited.get(r.registration_id)?.version??0),
+   dueMinor:['confirmed','checked_in'].includes(r.status)?cost-creditMinor:0};
+ };
  const {rows:activities}=await db.query(`/*events:history*/ SELECT activity_id,action,registration_id,actor_identity_id,at
   FROM event_activities WHERE tenant_id=$1 AND event_id=$2 ORDER BY at DESC,(action='promoted') DESC,activity_id`,scope);
  return {event,
-  ticketTypes:tickets.map(t=>({ticketTypeId:t.ticket_type_id,name:t.name,capacity:t.capacity,...counts(t)})),
+  ticketTypes:tickets.map(t=>({ticketTypeId:t.ticket_type_id,name:t.name,capacity:t.capacity,priceMinor:Number(t.price_minor),
+   currency:t.currency,currencyScale:t.currency_scale==null?null:Number(t.currency_scale),...counts(t)})),
   registrations:registrations.map(r=>({registrationId:r.registration_id,ticketTypeId:r.ticket_type_id,partyId:r.party_id,
-   displayName:r.display_name,status:r.status,version:r.version,createdAt:iso(r.created_at),checkedInAt:iso(r.checked_in_at),cancelledAt:iso(r.cancelled_at),...recordedFields(r)})),
+   displayName:r.display_name,status:r.status,version:r.version,createdAt:iso(r.created_at),checkedInAt:iso(r.checked_in_at),cancelledAt:iso(r.cancelled_at),...owed(r),...recordedFields(r)})),
   history:activities.map(a=>({activityId:a.activity_id,action:a.action,registrationId:a.registration_id,actorIdentityId:a.actor_identity_id,at:iso(a.at)}))
  };
+}
+
+// Codes only, from the database function, for the registrations that can have money: priced and not waitlisted. The
+// function takes 100 at a time.
+async function paymentStatus(db,tenantId,eventId){
+ const {rows:[event]}=await db.query(`/*events:event-exists*/ SELECT event_id FROM event_sessions WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId]);
+ if(!event)missing();
+ const {rows}=await db.query(`/*events:payable*/ SELECT r.registration_id FROM event_registrations r
+  JOIN event_ticket_types t ON t.tenant_id=r.tenant_id AND t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
+  WHERE r.tenant_id=$1 AND r.event_id=$2 AND t.price_minor>0 AND r.status<>'waitlisted' ORDER BY r.queue_number`,[tenantId,eventId]);
+ const codes={};
+ for(let start=0;start<rows.length;start+=100){
+  const parts=rows.slice(start,start+100).map(row=>row.registration_id);
+  const {rows:found}=await db.query(`/*payment-status:read*/ SELECT id,part,status
+   FROM public.wimblo_crm_payment_status($1,$2::uuid[],$3::text[])`,['registration',parts.map(()=>eventId),parts]);
+  for(const row of found)codes[row.part]=row.status;
+ }
+ return {eventId,codes};
 }
 
 async function write(db,sql,values){
@@ -55,8 +85,10 @@ async function create(ctx,body){
   VALUES ($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7,'open',1,$8,$9::timestamptz)`,
  [tenantId,eventId,body.name,body.location,body.startsAt,body.endsAt,body.capacity,actor,at]);
  for(const ticket of body.ticketTypes){
-  await write(db,`/*events:create-ticket*/ INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity)
-   VALUES ($1,$2,$3,$4,$5)`,[tenantId,eventId,randomUUID(),ticket.name,ticket.capacity]);
+  // Defaulted here, not when parsed, so that a retry of a request in the old shape still matches its receipt.
+  await write(db,`/*events:create-ticket*/ INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity,price_minor,currency,currency_scale)
+   VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+  [tenantId,eventId,randomUUID(),ticket.name,ticket.capacity,ticket.priceMinor??0,ticket.currency??null,ticket.currencyScale??null]);
  }
  await activity('created');
 }
@@ -236,6 +268,7 @@ export function createEventsRepository({tenantPool,moduleService,auditService,cl
  return Object.freeze({
   list:({auth})=>run(auth,'read',async(db,tenantId)=>({events:await summaries(db,tenantId,null)})),
   get:({auth,eventId})=>run(auth,'read',(db,tenantId)=>detail(db,tenantId,eventId)),
+  paymentStatus:({auth,eventId})=>run(auth,'read',(db,tenantId)=>paymentStatus(db,tenantId,eventId)),
   mutate
  });
 }
