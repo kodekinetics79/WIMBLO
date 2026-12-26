@@ -10,17 +10,25 @@ import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harnes
 
 // The four cross-module reports over HTTPS and PostgreSQL. Records are seeded as the database owner with triggers and
 // foreign keys off (table checks still apply); what is proved here is what the reports add up and who may read it.
+// Each person may make 20 report requests in five minutes. When a check reaches that, the app's clock moves past the
+// window and the sign-ins move with it, so the limit stays on and no sign-in becomes stale by accident.
+const WINDOW_MS=5*60_000+1_000;
+let ahead=0,moveSignIns=async()=>{};
+const clock=()=>new Date(Date.now()+ahead);
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
  const client=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,extraHTTPHeaders:{Origin:origin},maxRedirects:0});
  t.after(()=>client.dispose());
  const {challengeToken}=await (await client.post('/api/auth/login',{data:{email,password}})).json();
- const verified=await client.post('/api/auth/mfa/verify',{data:{challengeToken,code:totp(secret)}});
+ const verified=await client.post('/api/auth/mfa/verify',{data:{challengeToken,code:totp(secret,clock().getTime())}});
  assert.equal(verified.status(),200);
  const {csrfToken}=await verified.json();
  return async(url,data,expected=200,method=data?'POST':'GET')=>{
-  const response=await client.fetch(url,{method,data,headers:{'X-CSRF-Token':csrfToken},timeout:60_000}),text=await response.text();
+  const send=()=>client.fetch(url,{method,data,headers:{'X-CSRF-Token':csrfToken},timeout:60_000});
+  let response=await send();
+  if(response.status()===429){ahead+=WINDOW_MS;await moveSignIns();response=await send();}
+  const text=await response.text();
   assert.equal(response.status(),expected,url+' '+text.slice(0,400));
   return response.headers()['content-type']?.startsWith('text/csv')?text:JSON.parse(text);
  };
@@ -32,7 +40,7 @@ const REFUSED={error:'Request was refused.',code:'REQUEST_REFUSED'};
 
 test('Cross-module reports add each record once and follow each source',{timeout:900_000},async t=>{
  const {origin,accounts,tenantPool,database,rewindAuthenticator}=await createProductionHarness(root,cleanup=>t.after(cleanup),
-  {includeEvents:true,includeFundraising:true,includeMembership:true,includeVolunteer:true,includePayments:true,includeStaff:true});
+  {includeEvents:true,includeFundraising:true,includeMembership:true,includeVolunteer:true,includePayments:true,includeStaff:true,clock});
  const {desktop:a,mobile:b}=accounts,{tenantId}=a,actor=a.owner.identityId;
  const [owner,staff,viewer,other]=await Promise.all([a.owner,a.staff,a.viewer,b.owner].map(user=>login(t,origin,user)));
  const adminUrl=localDatabaseUrl();adminUrl.pathname='/'+database;
@@ -44,6 +52,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
  });
  // Fixture changes and reads made as the database owner, outside any tenant session.
  const privileged=(sql,...params)=>seed(db=>db.query(sql,params));
+ moveSignIns=()=>privileged("UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=recent_authenticated_at+$1*interval '1 millisecond' WHERE revoked_at IS NULL",WINDOW_MS);
  const put=(db,table,row)=>db.query(`INSERT INTO ${table}(${Object.keys(row)}) VALUES(${Object.keys(row).map((_,index)=>'$'+(index+1))})`,Object.values(row));
 
  const eventId=randomUUID(),otherEvent=randomUUID(),opportunityId=randomUUID(),planId=randomUUID(),secondPlan=randomUUID();
@@ -239,7 +248,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
   for(const key of KEYS)assert.deepEqual(await file(owner,key,{},403),existing,`export ${key}`);
   const {reports}=await owner('/api/crm/cross-reports');
   assert.deepEqual(reports.map(report=>[report.key,report.signInNeeded]),[['members_giving',true],['event_then_giving',false],['volunteers_giving',false],['dues_settled',true]]);
-  await privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=now() ${where}`,tenantId,actor);
+  await privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3 ${where}`,tenantId,actor,clock());
  });
 
  await t.test('a paused module is read and named; a disabled one closes every report that uses it',async()=>{
