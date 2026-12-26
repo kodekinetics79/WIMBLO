@@ -96,7 +96,7 @@ test('recording refuses with a sentence the person can act on',async()=>{
  await w.record({amountMinor:6000,reference:'2'});
  await refused(w.record({amountMinor:1,reference:'3'}),'This term is already paid in full.');
  w.state.due={due_minor:'10000',currency:'EUR',currency_scale:2,source_version:3};
- await refused(w.record({currency:'EUR',duesVersion:3,reference:'4'}),'Earlier payments for this term are in USD. Void them before recording EUR.');
+ await refused(w.record({currency:'EUR',duesVersion:3,reference:'4'}),'Earlier payments for this term are in USD. Before recording EUR, record that money as returned, or void it if it was entered by mistake.');
  w.state.due={due_minor:'0',currency:'USD',currency_scale:2,source_version:4};
  await refused(w.record({reference:'5'}),'Nothing is owed for this term.');
  w.state.due=null;await refused(w.record({reference:'6'}),'Nothing is owed for this term.');

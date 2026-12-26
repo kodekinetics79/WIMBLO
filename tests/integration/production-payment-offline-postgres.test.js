@@ -215,7 +215,7 @@ test('hand-recorded payments in PostgreSQL',async t=>{
   const other=await w.list(swapped.item);
   assert.deepEqual([other.currency,other.heldMinor,other.heldOther],['EUR',0,[{currency:'USD',currencyScale:2,heldMinor:5000}]]);
   await assert.rejects(()=>w.record(swapped.item,{duesVersion:3,currency:'EUR'}),
-   refused(409,'Earlier payments for this term are in USD. Void them before recording EUR.'));
+   refused(409,'Earlier payments for this term are in USD. Before recording EUR, record that money as returned, or void it if it was entered by mistake.'));
   const ended=await paidTerm('Cancelled');await w.cancel(ended.item);
   assert.equal(await w.status(ended.item),'refund_due');
   for(const {paid} of [gone,less,more,swapped,ended]){

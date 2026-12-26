@@ -223,7 +223,37 @@ test('going back from a duplicate warning focuses the submit button',async()=>{
  await h.submit();assert.equal(focused,0);await h.click('Go back');assert.equal(focused,1);
 });
 
+const stillUnconfirmed='The earlier save is still unconfirmed. Check the payments list once you have access.';
+test('a retry refused for lost access or a missing record says the earlier save is still unconfirmed',async()=>{
+ for(const [status,retried,note] of [[403,true,stillUnconfirmed],[404,true,stillUnconfirmed],[403,false,undefined],[404,false,undefined]]){
+  const seen=[];let n=0;
+  const h=panel((path,{method})=>method!=='POST'?listing():retried&&++n===1?fail(503):fail(status),{onRefused:(...args)=>seen.push(args)});
+  await recordCash(h);if(retried)await h.submit();
+  assert.deepEqual(seen.map(([code,extra])=>[code,extra]),[[status,note]],status+' '+retried);
+ }
+});
+test('the Membership screen shows what the panel adds to an access refusal',async()=>{
+ const row={...enrollment,renewalRequested:false,planId:randomUUID(),planVersion:1,partyVersion:1,access:true,cancelledOn:null};
+ const events=[{version:1,planVersion:1,planName:row.planName,startsOn:row.startsOn,endsOn:row.endsOn,action:'enroll',
+  reason:'Joined at the desk',actorIdentityId:actor,at}];
+ const h=screen('MembershipWorkspace','MembershipSession',{access},path=>path.startsWith('/membership/enrollments?')?
+  {enrollments:[row],asOf:'2026-12-26',page:1,hasMore:false}:path.startsWith('/membership/enrollments/')?
+  {enrollment:row,events,asOf:'2026-12-26',page:1,hasMore:false}:fail(500));
+ await h.mount();await h.click('Open enrollment');
+ const dues=find(h.tree(),node=>node.type.name==='MembershipDues');assert.ok(dues,'the dues list');
+ dues.props.onRefused(403,stillUnconfirmed);await h.settle();
+ assert.ok(h.html().includes('check your access to Membership. '+stillUnconfirmed));
+});
+
 // The payments panel
+test('a paused Membership says why recording is off, in place of the other-currency advice',async()=>{
+ const heldOther=[{currency:'EUR',currencyScale:2,heldMinor:4000}];
+ const paused=/Membership is paused\. Turn it on to record a payment\./,advice=/To record USD, first record/;
+ const h=panel(()=>listing({canRecord:false,heldOther}),{access:{...access,writable:false}});await h.mount();
+ assert.match(h.html(),paused);assert.doesNotMatch(h.html(),advice);assert.match(h.html(),/Also holding EUR 40\.00/);
+ const on=panel(()=>listing({canRecord:false,heldOther}));await on.mount();
+ assert.doesNotMatch(on.html(),paused);assert.match(on.html(),advice);
+});
 test('a linked provider payment is named only when the status proves one, and the amount is marked as recorded by hand',async()=>{
  const sentence=/A provider payment is linked to this term\. It is not included in this amount\./;
  const other=[{currency:'EUR',currencyScale:2,heldMinor:100}];
