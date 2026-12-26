@@ -1,5 +1,6 @@
 import {isAbsolute,resolve} from 'node:path';
 import {isIP} from 'node:net';
+import {BACKBLAZE_STORAGE_REGIONS,backblazeEndpoint} from '../objectStorage.js';
 import {parsePostgresConnectionUrl} from '../persistence/databaseUrl.js';
 
 // Messages here are fixed text that names settings. Never interpolate a setting's value: startup prints them.
@@ -113,16 +114,19 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(['CLAMAV_SOCKET_PATH','CLAMAV_HOST','CLAMAV_PORT','CLAMAV_TIMEOUT_MS'].some(name=>env[name]!==undefined))fail('SaaS production DOCUMENT_STORAGE_PROVIDER=none cannot be combined with CLAMAV settings.');
   if(!env.BACKUP_STORAGE_PROVIDER)fail('SaaS production requires BACKUP_STORAGE_PROVIDER when DOCUMENT_STORAGE_PROVIDER=none.');
  }else if(!bucket(env.DOCUMENT_STORAGE_BUCKET)||!safeName(env.DOCUMENT_STORAGE_NAMESPACE)||env.DOCUMENT_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.AWS_REGION))fail('SaaS production requires verified private document storage in an approved region.');
- if(!bucket(env.BACKUP_STORAGE_BUCKET)||!safeName(env.BACKUP_STORAGE_NAMESPACE)||env.BACKUP_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.BACKUP_AWS_REGION||env.AWS_REGION))fail('SaaS production requires verified private backup storage in an approved region.');
+ const storageProvider=env.DOCUMENT_STORAGE_PROVIDER,backupProvider=env.BACKUP_STORAGE_PROVIDER||storageProvider,backblaze=backupProvider==='b2';
+ // Backblaze has its own region names, which must be given as the backup's own region.
+ const backupRegion=backblaze?env.BACKUP_AWS_REGION:env.BACKUP_AWS_REGION||env.AWS_REGION;
+ if(!bucket(env.BACKUP_STORAGE_BUCKET)||!safeName(env.BACKUP_STORAGE_NAMESPACE)||env.BACKUP_STORAGE_PRIVATE_CONFIRMED!=='true'||!(backblaze?BACKBLAZE_STORAGE_REGIONS.includes(backupRegion):REGIONS.has(backupRegion)))fail('SaaS production requires verified private backup storage in an approved region.');
  // Backup credentials are one complete pair from one source; half a pair must not borrow the other half.
  if(Boolean(env.BACKUP_AWS_ACCESS_KEY_ID)!==Boolean(env.BACKUP_AWS_SECRET_ACCESS_KEY))fail('SaaS production requires BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY together, or neither.');
+ if(backblaze&&!env.BACKUP_AWS_ACCESS_KEY_ID)fail('SaaS production Backblaze backups require their own BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY.');
  // With documents off only backups use storage, so their own pair is enough.
  if(!(documentsOff&&env.BACKUP_AWS_ACCESS_KEY_ID)&&!(env.AWS_ACCESS_KEY_ID&&env.AWS_SECRET_ACCESS_KEY))fail('SaaS production requires server-only object storage credentials.');
  if(env.AWS_ENDPOINT_URL||env.BACKUP_AWS_ENDPOINT_URL)fail('SaaS production object storage cannot use a generic custom endpoint.');
- const storageProvider=env.DOCUMENT_STORAGE_PROVIDER,backupProvider=env.BACKUP_STORAGE_PROVIDER||storageProvider;
- if(!['s3','neon'].includes(backupProvider))fail('SaaS production backup storage provider is invalid.');
- const backupEndpoint=backupProvider==='neon'?neonStorageEndpoint(env.BACKUP_AWS_ENDPOINT_URL_S3):null;
- if(env.AWS_ENDPOINT_URL_S3||backupProvider==='s3'&&env.BACKUP_AWS_ENDPOINT_URL_S3)fail('Native S3 production storage cannot use a custom endpoint.');
+ if(!['s3','neon','b2'].includes(backupProvider))fail('SaaS production backup storage provider is invalid.');
+ const backupEndpoint=backupProvider==='neon'?neonStorageEndpoint(env.BACKUP_AWS_ENDPOINT_URL_S3):backblaze?backblazeEndpoint(backupRegion):null;
+ if(env.AWS_ENDPOINT_URL_S3||backupProvider!=='neon'&&env.BACKUP_AWS_ENDPOINT_URL_S3)fail('Native S3 or Backblaze production storage cannot use a custom endpoint.');
  if(typeof root!=='string'||!isAbsolute(resolve(root)))fail('SaaS production requires an absolute application root.');
  const cookieName=env.SESSION_COOKIE_NAME||'wimblo_session';
  if(!/^[A-Za-z][A-Za-z0-9_]{2,63}$/.test(cookieName))fail('SaaS production session cookie name is invalid.');
@@ -156,7 +160,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,
-  objectStorage,backupStorage:Object.freeze({provider:backupProvider,bucket:env.BACKUP_STORAGE_BUCKET,namespace:env.BACKUP_STORAGE_NAMESPACE,region:env.BACKUP_AWS_REGION||env.AWS_REGION,endpoint:backupEndpoint,privateConfirmed:true}),network,
+  objectStorage,backupStorage:Object.freeze({provider:backupProvider,bucket:env.BACKUP_STORAGE_BUCKET,namespace:env.BACKUP_STORAGE_NAMESPACE,region:backupRegion,endpoint:backupEndpoint,privateConfirmed:true}),network,
   http,limits,publicMetadata
  });
 }
