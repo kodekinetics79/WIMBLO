@@ -21,8 +21,6 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('event_registrations',['party_id']),map('event_sponsorships',['party_id']),
  map('volunteer_signups',['party_id']),map('volunteer_self_access',['party_id']),
 
-
-
  waits('membership','membership_terms',['party_id']),waits('service','service_cases',['party_id']),
  waits('payments','payment_intents',['party_id']),
  waits('marketing','marketing_recipients',['party_id']),waits('marketing','marketing_contact_events',['contact_id']),
