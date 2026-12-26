@@ -25,7 +25,7 @@ const csvFor=rows=>headers+rows.map(row=>[row.externalKey,row.displayName,row.fi
 const sha=value=>createHash('sha256').update(value).digest('hex');
 async function navigate(page,mobile,label,heading){
  if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
- await page.getByRole('navigation').getByRole('button',{name:label,exact:true}).click();
+ await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:label,exact:true}).click();
  await page.getByRole('heading',{name:heading,exact:true}).waitFor();
 }
 const openReports=(page,mobile)=>navigate(page,mobile,'Reports & data','Reports & data exchange');

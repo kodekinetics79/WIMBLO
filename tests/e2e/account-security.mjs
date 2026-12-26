@@ -36,7 +36,7 @@ async function signIn(harness,page,user,password,heading='Today’s operating br
 const me=page=>page.evaluate(async()=>(await fetch('/api/auth/me')).status);
 async function openSecurity(page,mobile){
  if(mobile)await button(page,'Menu, open navigation').press('Enter');
- await button(page.getByRole('navigation'),'Account security').press('Enter');
+ await button(page.getByRole('navigation',{name:'Workspace sections'}),'Account security').press('Enter');
  await page.getByRole('heading',{name:'Account security',exact:true}).waitFor();
 }
 // Type with the keyboard only and submit with Enter from the last field.

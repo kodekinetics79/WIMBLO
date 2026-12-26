@@ -1,3 +1,4 @@
+import {installMetrics} from '../prometheusMetrics.js';
 import {createCrmDirectoryService} from './crmDirectoryService.js';
 import {installCrmDirectoryRoutes} from './crmDirectoryRoutes.js';
 import {createCrmCustomizationService} from './crmCustomizationService.js';
@@ -11,6 +12,7 @@ import {installCrmReportScheduleRoutes} from './crmReportScheduleRoutes.js';
 import {createCrmDocumentRepository} from './crmDocumentRepository.js';
 import {createCrmMergeService} from './crmMergeService.js';
 import {installCrmMergeRoutes} from './crmMergeRoutes.js';
+import {installPersonSectionRoutes} from './personSections.js';
 import {createCrmDocumentService} from './crmDocumentService.js';
 import {installCrmDocumentRoutes} from './crmDocumentRoutes.js';
 import express from 'express';
@@ -188,7 +190,7 @@ const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
 const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,noticeReceiver=null,log=stderrSink}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,noticeReceiver=null,log=stderrSink,metrics=null}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
@@ -197,6 +199,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
+ // Prometheus metrics: measured before every gate so /health and /ready are counted, scraped over the private network with a bearer token, and off unless METRICS_TOKEN is set.
+ const registry=installMetrics(app,{service:'wimblo-web',token:metrics?metrics.token:process.env.METRICS_TOKEN});
+ const probeSeconds=registry.histogram('dependency_probe_duration_seconds','Readiness dependency probe duration in seconds',['dependency','outcome']);
+ const timedProbe=async(dependency,pool)=>{const started=process.hrtime.bigint();let outcome='error';try{const healthy=await pool.healthy();outcome=healthy?'ok':'unhealthy';return healthy;}finally{probeSeconds.observe({dependency,outcome},Number(process.hrtime.bigint()-started)/1e9);}};
  const emit=(req,res,event,status,code,extra={})=>{
   if(res.locals.securityLogged)return;res.locals.securityLogged=true;const route=req.route?.path;
   try{
@@ -258,7 +264,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  let readyResult=null,readyUntil=0,readyProbe=null;
  const probeReady=()=>{
   if(readyResult!==null&&nowMs(clock)<readyUntil)return Promise.resolve(readyResult);
-  const probe=async()=>{try{const [control,tenant]=await Promise.all([controlPool.healthy(),tenantPool.healthy()]);return Boolean(control&&tenant);}catch{return false;}};
+  const probe=async()=>{try{const [control,tenant]=await Promise.all([timedProbe('control_database',controlPool),timedProbe('tenant_database',tenantPool)]);return Boolean(control&&tenant);}catch{return false;}};
   readyProbe??=probe().then(ok=>{readyResult=ok;readyUntil=nowMs(clock)+READY_CACHE_MS;return ok;}).finally(()=>{readyProbe=null;});
   return readyProbe;
  };
@@ -290,6 +296,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.grantsService)installGrantsRoutes(app,{grantsService:resolved.grantsService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule});
  if(resolved.crmDocumentService)installCrmDocumentRoutes(app,{documentService:resolved.crmDocumentService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmMergeService)installCrmMergeRoutes(app,{mergeService:resolved.crmMergeService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(resolved.crmService&&resolved.moduleService)installPersonSectionRoutes(app,{tenantPool,moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession});
  if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmCustomizationService)installCrmCustomizationRoutes(app,{customizationService:resolved.crmCustomizationService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};

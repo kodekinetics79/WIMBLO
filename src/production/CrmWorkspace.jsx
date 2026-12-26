@@ -3,6 +3,7 @@ import WorkspaceIcon from './WorkspaceIcon.jsx';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
 import RelationshipCreate from './RelationshipCreate.jsx';
 import RelationshipWorkspace from './RelationshipWorkspace.jsx';
+import {linkPath,readLink} from './recordLink.js';
 
 const ConstituentImport=lazy(()=>import('./ConstituentImport.jsx'));
 const DirectoryWorkspace=lazy(()=>import('./DirectoryWorkspace.jsx'));
@@ -353,6 +354,13 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
 
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
+// One screen for a missing record, another workspace's record and a record this role may not open, so it never says which.
+function RecordUnavailable({onHome}){
+ const heading=useRef(null);
+ useEffect(()=>{heading.current?.focus();},[]);
+ return <section className="prod-state"><h1 ref={heading} tabIndex={-1}>Record not available</h1><p>This record is not available to you, or it no longer exists.</p><button type="button" onClick={onHome}>Go to Home</button></section>;
+}
+
 export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
  const navigation=useMemo(()=>{
   const items=navigationForModules(modules,session.membership.role);
@@ -371,6 +379,14 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
+ // The record named by the address, until it is shown: null, or {id,status:'loading'|'unavailable'|'error'}.
+ const [linked,setLinked]=useState(()=>initialRoute||typeof window==='undefined'?null:linkTarget(readLink(window.location.href)).linked);
+ // Only the people view can open one record so far; see linkTarget.
+ function linkTarget(link){
+  const view=navigation.some(item=>item.key===link.view)?link.view:'home';
+  if(link.id&&view!==link.view)return {view,linked:{status:'unavailable'}};
+  return {view,id:view==='people'?link.id:null,linked:link.id&&view==='people'?{id:link.id,status:'loading'}:null,unsupported:Boolean(link.id)&&view!=='people'&&view!=='home'};
+ }
  const [railCollapsed,setRailCollapsed]=useState(Boolean(initialRailCollapsed)),[railMoving,setRailMoving]=useState(false),railTimer=useRef(null);
  function toggleRail(){
   const next=!railCollapsed;
@@ -425,7 +441,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   searchController.current?.abort();
   setQuery('');setSearchResults([]);setSearchState('idle');
  }
- function showRoute(next,focus=true){clearSearch();setGuided(null);setImportBatch(null);setRoute(next);setDrawer(false);setNotice('');setCreating(false);setCreation(null);if(focus&&typeof document!=='undefined'){
+ function showRoute(next,focus=true){setLinked(null);setFocusName(null);clearSearch();setGuided(null);setImportBatch(null);setRoute(next);setDrawer(false);setNotice('');setCreating(false);setCreation(null);if(focus&&typeof document!=='undefined'){
    // Let the mobile drawer release inert. A user may already have moved
    // into the search field or another control by the time it does.
    const origin=document.activeElement;
@@ -442,16 +458,23 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   // The page behind an open mobile drawer is inert, so close it and let focus reach the menu button before asking.
   closeDrawer();setTimeout(()=>leaveGuard.current?.(move),0);
  }
- function pushRoute(next){if(typeof window!=='undefined'){const url=new URL(window.location.href);next==='home'?url.searchParams.delete('view'):url.searchParams.set('view',next);window.history.pushState({},'',url.pathname+url.search);}}
+ function pushRoute(next,id){if(typeof window!=='undefined')window.history.pushState({},'',linkPath(window.location.href,next,id));}
  function navigate(next,focus=true){if(!navigation.some(item=>item.key===next)){setNotice('This capability is unavailable for this organization.');return;}const move=()=>{pushRoute(next);showRoute(next,focus);};next==='security'?move():guarded(move);}
  useEffect(()=>{
   if(typeof window==='undefined'||initialRoute)return;
   function restore(traversal=false){
-   const url=new URL(window.location.href),requested=url.searchParams.get('view')||'home',next=navigation.some(item=>item.key===requested)?requested:'home';
-   if(next!==requested){url.searchParams.delete('view');window.history.replaceState({},'',url.pathname+url.search);}
-   if(!traversal)setRoute(next);
-   else if(leaveGuard.current&&next!=='security'){pushRoute('security');guarded(()=>{pushRoute(next);showRoute(next);});}
-   else showRoute(next);
+   const link=readLink(window.location.href),target=linkTarget(link),next=target.view;
+   // A refused record keeps its address, so reload and Back show the same screen.
+   if(target.linked?.status!=='unavailable'&&(next!==link.view||link.invalid||link.id&&!target.id))window.history.replaceState({},'',linkPath(window.location.href,next,target.id));
+   const show=()=>{
+    traversal?showRoute(next):setRoute(next);
+    setLinked(target.linked);
+    if(target.unsupported)setNotice('A link cannot open a single record in this area yet. Find the record in the list.');
+   };
+   if(traversal&&leaveGuard.current&&next!=='security'){
+    const address=window.location.pathname+window.location.search;
+    pushRoute('security');guarded(()=>{window.history.pushState({},'',address);show();});
+   }else show();
   }
   const onPopState=()=>restore(true);restore();window.addEventListener('popstate',onPopState);
   return()=>window.removeEventListener('popstate',onPopState);
@@ -461,8 +484,15 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   if(pendingDirectory.current)pendingDirectory.current.choice=party;
   setSelected(party);
  }
+ // A person the user picked, as opposed to one the page selected for them: it gets its own history entry.
+ function choosePerson(party){
+  if(typeof window!=='undefined'&&!initialRoute&&party.partyId!==selected?.partyId)pushRoute('people',party.partyId);
+  setCreation(current=>current?.partyId===party.partyId?current:null);setFocusName(null);
+  setLinked(null);selectParty(party);
+ }
  async function loadParties(){
-  const request={choice:null};
+  // A retry or an import keeps the person already on screen; a first load has nobody to keep.
+  const request={choice:selected};
   pendingDirectory.current=request;
   setPartyStatus('loading');
   setNotice('');
@@ -490,6 +520,37 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  useEffect(()=>{const needle=query.trim();searchGeneration.current++;const generation=searchGeneration.current;searchController.current?.abort();if(needle.length<2){setSearchResults([]);setSearchState('idle');return;}const controller=new AbortController();searchController.current=controller;setSearchResults([]);setSearchState('loading');const timer=setTimeout(async()=>{try{const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8`,{signal:controller.signal});if(generation===searchGeneration.current){setSearchResults(result.parties||[]);setSearchState('ready');}}catch(error){if(error.name!=='AbortError'&&generation===searchGeneration.current){setSearchState('error');setNotice(error.message);}}},250);return()=>{clearTimeout(timer);controller.abort();};},[client,query]);
  useEffect(()=>{const media=typeof window!=='undefined'?window.matchMedia?.('(max-width: 700px)'):null;if(!media||initialMobile!==undefined)return;const change=()=>{setMobile(media.matches);if(!media.matches)setDrawer(false);};media.addEventListener?.('change',change);return()=>media.removeEventListener?.('change',change);},[initialMobile]);
  useEffect(()=>{if(!mobile||!drawer)return;const rail=navRef.current;const first=rail?.querySelector(FOCUSABLE);if(first)first.focus();else rail?.focus();},[mobile,drawer]);
+ useEffect(()=>{
+  if(linked?.status!=='loading')return;
+  const {id}=linked;
+  if(selected?.partyId===id){setFocusName(id);setLinked(null);return;}
+  const controller=new AbortController();
+  (async()=>{
+   try{
+    let {party}=await client.request(`/crm/parties/${id}`,{signal:controller.signal});
+    // A merged record's link opens the record that survived it.
+    let merged=null;
+    if(party.status==='merged'){
+     const survivor=(await client.request(`/crm/parties/${id}/sections`,{signal:controller.signal})).party;
+     if(survivor?.merged){merged=party;party=(await client.request(`/crm/parties/${survivor.partyId}`,{signal:controller.signal})).party;}
+    }
+    if(controller.signal.aborted)return;
+    if(merged)setCreation({partyId:party.partyId,message:`You opened ${merged.displayName} (merged). Showing the current record.`,focus:true});
+    setParties(current=>current.some(item=>item.partyId===party.partyId)?current.map(item=>item.partyId===party.partyId?party:item):[party,...current]);
+    setFocusName(party.partyId);selectParty(party);setLinked(null);
+   }catch(error){
+    if(!controller.signal.aborted)setLinked({id,status:[400,403,404].includes(error.status)?'unavailable':'error'});
+   }
+  })();
+  return()=>controller.abort();
+ },[client,linked]);
+ useEffect(()=>{
+  if(typeof window==='undefined'||initialRoute||route!=='people'||linked||creating||!selected)return;
+  const link=readLink(window.location.href),id=selected.partyId.toLowerCase();
+  if(link.view==='people'&&link.id!==id)window.history.replaceState({},'',linkPath(window.location.href,'people',id));
+ },[route,selected,linked,creating,initialRoute]);
+ // A person opened from an address, whose name should take focus once it has loaded.
+ const [focusName,setFocusName]=useState(null);
  useEffect(()=>()=>clearTimeout(railTimer.current),[]);
  function closeDrawer(){setDrawer(false);setTimeout(()=>menuRef.current?.focus(),0);}
  function trapDrawerFocus(event){
@@ -505,6 +566,9 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const managerLabel=title&&title.length<=60&&!/[\u0000-\u001f\u007f]/.test(title)?'Manager · '+title:'Manager';
  const roleLabel=viewer?'Viewer · read-only':role==='staff'?(coreProfile==='manager'?managerLabel:'Member'):role;
  const suspended=sales&&['suspended','retiring'].includes(sales.state);
+ // The record already on screen needs no loading state, which would discard anything typed into it.
+ const pendingLink=linked&&!(linked.status==='loading'&&selected?.partyId===linked.id)?linked.status:null;
+ const recordsUnavailable=<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>;
  const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
  const compactRail=railCollapsed&&!mobile;
  return <div className={['production-shell',compactRail&&'prod-nav-collapsed',railMoving&&'prod-rail-animating'].filter(Boolean).join(' ')}><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
@@ -516,7 +580,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={id=>guarded(()=>onSwitchTenant?.(id))} synthetic={synthetic} onReset={onReset}
    routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>
   <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
- <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{route==='home'?<section className="operating-brief">
+ <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
  <header className="brief-hero">
   <div className="brief-hero-title"><h1>Today’s operating brief</h1>
    <p>{viewer?'Read-only access. Browse records and reports.':'Find a contact or choose a task.'}</p>
@@ -535,9 +599,9 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
 </section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
   {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}
   <button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button></div>:null}</header>
- {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);selectParty(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'?<Loading/>:partyStatus==='error'?<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>:!parties.length?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>setSelected(party)}><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
+ {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'&&!selected?<Loading/>:partyStatus==='error'&&!selected?recordsUnavailable:!parties.length&&!selected?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{partyStatus==='loading'?<Loading/>:partyStatus==='error'?recordsUnavailable:null}{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
  {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
- <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} focusAfterCreate={creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>setCreation(current=>current?{...current,focus:false}:null)} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;setSelected(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
+ <RelationshipWorkspace key={selected.partyId} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} locale={config?.locale} focusAfterCreate={focusName===selected.partyId||creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>{setFocusName(null);setCreation(current=>current?{...current,focus:false}:null);}} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
  {!synthetic?<WorkspaceModules key={'modules-'+membershipId} client={client} onChanged={onModulesChanged}/>:null}
  {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role}/>:null}

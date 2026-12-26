@@ -27,6 +27,8 @@ async function read(pending){
 
 async function openQueues(page){
  const service=region(page,'Service'),tab=button(service,'Queues'),panel=region(page,'Queues');
+ // A background load that finishes moves focus to the results, so a key press before then is lost.
+ await service.getByText('Loading service records…',{exact:true}).waitFor({state:'hidden'});
  await tab.and(service.locator('button:enabled')).first().press('Enter');
  await Promise.race([
   panel.getByRole('heading',{name:'Queues',exact:true}).waitFor(),
@@ -255,7 +257,7 @@ async function persisted(staff,latest){
 
 async function denied(viewer,mobile,latest){
  if(mobile)await enter(viewer,'Menu, open navigation');
- const nav=viewer.getByRole('navigation');
+ const nav=viewer.getByRole('navigation',{name:'Workspace sections'});
  await button(nav,'People & organizations').waitFor();
  assert.equal(await nav.getByRole('button',{name:/^Service/}).count(),0);
  const result=await viewer.evaluate(async({queues,cases,endpoint,version})=>{
