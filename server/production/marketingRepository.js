@@ -8,15 +8,15 @@ const pageSize=25;
 export const activeMarketingParty=`p.status='active' AND p.import_retired_at IS NULL
  AND ((p.party_type='organization' AND org.party_id IS NOT NULL) OR (p.party_type='person' AND person.is_deceased=false))`;
 
-// After a merge the survivor's grant does not stand when an earlier record of the same person withdrew at or after it.
-// Only that record's latest grant or withdrawal counts: a suppression or release stays with its own address. The
+// After a merge the survivor's grant does not stand when an earlier record of the same person withdrew or was suppressed
+// at or after it. A release does not count: it lifts the block but leaves consent withdrawn. The
 // campaign and run guards (migration 85) apply the same rule. Preview, snapshot, run check and contact view read it here.
 const earlierWithdrawal=`CASE WHEN d.consent='granted' AND p.status<>'merged' THEN EXISTS(
   SELECT 1 FROM contact_points other
   JOIN LATERAL (SELECT e.action,e.at FROM marketing_contact_events e WHERE e.tenant_id=other.tenant_id
-    AND e.contact_id=other.contact_id AND e.action IN ('grant','withdraw') ORDER BY e.version DESC LIMIT 1) w ON true
+    AND e.contact_id=other.contact_id AND e.action IN ('grant','withdraw','suppress') ORDER BY e.version DESC LIMIT 1) w ON true
   WHERE other.tenant_id=p.tenant_id AND other.type='email' AND other.party_id<>p.party_id
-   AND other.party_id=ANY(public.wimblo_crm_party_group(p.party_id)) AND w.action='withdraw' AND w.at>=d.at
+   AND other.party_id=ANY(public.wimblo_crm_party_group(p.party_id)) AND w.action<>'grant' AND w.at>=d.at
  ) ELSE false END`;
 
 // One current CRM source and one latest decision per contact. Do not filter

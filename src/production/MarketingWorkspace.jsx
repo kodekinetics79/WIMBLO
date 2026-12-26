@@ -94,7 +94,7 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
 
 function permissionsNote(row){
  if(row.recordedName)return 'This address belongs to an earlier record. It is not used for email. You can withdraw or suppress it here; record new permission on the current record.';
- if(row.earlierWithdrawal)return 'An earlier record of this person withdrew email permission.';
+ if(row.earlierWithdrawal)return 'Email permission was withdrawn or blocked on an earlier record of this person.';
  if(!row.active)return 'This record or address is unavailable for a new grant or release.';
  if(row.suppressed)return 'Suppression blocks this address. Releasing it leaves consent withdrawn.';
  if(!row.primary)return 'Only a primary address can receive a new grant.';
