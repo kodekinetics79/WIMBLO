@@ -2,6 +2,12 @@
 // from provider payments: no intent, settlement or posting. Every change adds a full snapshot; nothing is rewritten.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
+// The newest version of each of a term's payments, in one sorted pass. A subquery that looks each row up again plans
+// well on a small table and takes minutes once a reused plan meets a large one. OFFSET 0 keeps the pass fenced.
+const latestOfTerm=(tenant,enrollment,version)=>`SELECT DISTINCT ON (e.payment_id) e.payment_id,e.status,e.amount_minor,e.returned_minor,e.currency,e.currency_scale
+  FROM public.payment_offline_events e WHERE e.tenant_id=${tenant} AND e.enrollment_id=${enrollment} AND e.term_version=${version}
+  ORDER BY e.payment_id,e.version DESC OFFSET 0`;
+
 const table=`CREATE TABLE payment_offline_events(
   tenant_id uuid NOT NULL,
   payment_id uuid NOT NULL,
@@ -119,10 +125,8 @@ const guard=`CREATE FUNCTION public.wimblo_crm_payment_offline_guard() RETURNS t
   IF NOT restoring AND (NEW.action='record' OR (NEW.action='correct' AND NEW.amount_minor>prior.amount_minor)) THEN
    SELECT * INTO owed FROM public.wimblo_crm_payment_due('dues',NEW.enrollment_id,NEW.term_version::text);
    SELECT coalesce(sum(o.amount_minor-o.returned_minor),0),coalesce(bool_or((o.currency,o.currency_scale) IS DISTINCT FROM (NEW.currency,NEW.currency_scale)),false)
-    INTO held,mixed FROM public.payment_offline_events o
-    WHERE o.tenant_id=NEW.tenant_id AND o.enrollment_id=NEW.enrollment_id AND o.term_version=NEW.term_version AND o.payment_id<>NEW.payment_id
-     AND o.status='received' AND o.amount_minor>o.returned_minor
-     AND NOT EXISTS(SELECT 1 FROM public.payment_offline_events n WHERE n.tenant_id=o.tenant_id AND n.payment_id=o.payment_id AND n.version>o.version);
+    INTO held,mixed FROM (${latestOfTerm('NEW.tenant_id','NEW.enrollment_id','NEW.term_version')}) o
+    WHERE o.payment_id<>NEW.payment_id AND o.status='received' AND o.amount_minor>o.returned_minor;
    IF owed.party_id IS NULL OR owed.currency IS DISTINCT FROM NEW.currency OR owed.currency_scale IS DISTINCT FROM NEW.currency_scale
      OR (NEW.action='record' AND owed.source_version IS DISTINCT FROM NEW.dues_version) OR mixed OR held+NEW.amount_minor>owed.due_minor
      OR EXISTS(SELECT 1 FROM public.payment_source_events l WHERE l.tenant_id=NEW.tenant_id AND l.kind='dues' AND l.linked
@@ -144,9 +148,8 @@ const sourceGuard=patchFunction('public.wimblo_crm_payment_source_guard()',
 const paymentDue=patchFunction('public.wimblo_crm_payment_due(text,uuid,text)',
  `(d.status='assessed' AND t.action IN ('enroll','renew') AND NOT c.cancelled)`,
  `(d.status='assessed' AND t.action IN ('enroll','renew') AND NOT c.cancelled
-      AND NOT EXISTS(SELECT 1 FROM public.payment_offline_events o WHERE o.tenant_id=tenant AND o.enrollment_id=t.enrollment_id
-        AND o.term_version=t.version AND o.status='received' AND o.amount_minor>o.returned_minor
-        AND NOT EXISTS(SELECT 1 FROM public.payment_offline_events n WHERE n.tenant_id=o.tenant_id AND n.payment_id=o.payment_id AND n.version>o.version)))`);
+      AND NOT EXISTS(SELECT 1 FROM (${latestOfTerm('tenant','t.enrollment_id','t.version')}) o
+        WHERE o.status='received' AND o.amount_minor>o.returned_minor))`);
 
 // Codes only, for the people who can already read the source module. No amounts, payer or settlement leave here.
 const paymentStatus=`CREATE OR REPLACE FUNCTION public.wimblo_crm_payment_status(p_kind text,p_ids uuid[],p_parts text[])
@@ -202,10 +205,8 @@ const paymentStatus=`CREATE OR REPLACE FUNCTION public.wimblo_crm_payment_status
    LEFT JOIN LATERAL (
      SELECT sum(h.amount_minor-h.returned_minor) AS held,count(DISTINCT (h.currency,h.currency_scale)) AS currencies,
        min(h.currency) AS currency,min(h.currency_scale) AS currency_scale
-     FROM public.payment_offline_events h WHERE p_kind='dues' AND h.tenant_id=tenant AND h.enrollment_id=asked.id
-       AND h.term_version=(CASE WHEN asked.part ~ '^[1-9][0-9]{0,8}$' THEN asked.part::integer END)
-       AND h.status='received' AND h.amount_minor>h.returned_minor
-       AND NOT EXISTS(SELECT 1 FROM public.payment_offline_events n WHERE n.tenant_id=h.tenant_id AND n.payment_id=h.payment_id AND n.version>h.version)
+     FROM (${latestOfTerm('tenant','asked.id',"(CASE WHEN asked.part ~ '^[1-9][0-9]{0,8}$' THEN asked.part::integer END)")}) h
+     WHERE p_kind='dues' AND h.status='received' AND h.amount_minor>h.returned_minor
      OFFSET 0) offline ON true;
  END $fn$`;
 

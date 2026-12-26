@@ -158,3 +158,14 @@ test('module states and roles are checked before anything is written',async()=>{
  await denied(w.service.record({auth:{...auth,membership:{status:'active',role:'staff'}},body:w.body()}));
  assert.equal(w.state.events.length,1);
 });
+
+test('money held in another currency is listed apart from the assessed currency',async()=>{
+ const w=world(),view=()=>w.service.list({auth,sourceId:enrollmentId,termVersion:1,page:1});
+ await w.record();
+ assert.deepEqual((await view()).heldOther,[]);
+ w.state.events.push({...w.state.events[0],payment_id:randomUUID(),currency:'KWD',currency_scale:3,amount_minor:500,returned_minor:100});
+ w.state.due={due_minor:'10000',currency:'EUR',currency_scale:2,source_version:3};
+ const after=await view();
+ assert.deepEqual([after.currency,after.heldMinor],['EUR',0]);
+ assert.deepEqual(after.heldOther,[{currency:'KWD',currencyScale:3,heldMinor:400},{currency:'USD',currencyScale:2,heldMinor:4000}]);
+});

@@ -42,9 +42,10 @@ const money=(currency,minor)=>`${currency} ${formatSalesAmount(minor,currency)}`
 const methodWords={cash:'cash payment',cheque:'cheque',transfer:'bank transfer'};
 const columns=`payment_id,version,action,status,kind,enrollment_id,term_version,dues_version,amount_minor,returned_minor,
  currency,currency_scale,method,reference,received_on::text AS received_on,returned_on::text AS returned_on,reason,actor_identity_id,at`;
-// The newest version of each payment is its current state.
-const current=alias=>`NOT EXISTS(SELECT 1 FROM payment_offline_events n
- WHERE n.tenant_id=${alias}.tenant_id AND n.payment_id=${alias}.payment_id AND n.version>${alias}.version)`;
+// The newest version of each payment is its current state: one sorted pass over the rows `where` selects, fenced so that
+// the plan holds at any size. Filters on the current state belong outside it.
+const latest=(where,select=columns)=>`(SELECT DISTINCT ON (payment_id) ${select} FROM payment_offline_events
+ WHERE ${where} ORDER BY payment_id,version DESC OFFSET 0)`;
 const state=row=>({version:Number(row.version),status:row.status,amountMinor:Number(row.amount_minor),returnedMinor:Number(row.returned_minor),
  currency:row.currency,currencyScale:Number(row.currency_scale),method:row.method,reference:row.reference,
  receivedOn:row.received_on,returnedOn:row.returned_on??null});
@@ -68,12 +69,23 @@ async function today({db}){
 }
 // What the term's other payments still hold.
 async function held({db,tenantId},enrollmentId,version,except=null){
- const {rows}=await db.query(`/*offline:held*/ SELECT p.currency,p.currency_scale,p.amount_minor,p.returned_minor FROM payment_offline_events p
-  WHERE p.tenant_id=$1 AND p.enrollment_id=$2 AND p.term_version=$3 AND p.payment_id IS DISTINCT FROM $4::uuid
-   AND p.status='received' AND p.amount_minor>p.returned_minor AND ${current('p')}`,[tenantId,enrollmentId,version,except]);
+ const {rows}=await db.query(`/*offline:held*/ SELECT p.currency,p.currency_scale,p.amount_minor,p.returned_minor
+  FROM ${latest('tenant_id=$1 AND enrollment_id=$2 AND term_version=$3')} p
+  WHERE p.payment_id IS DISTINCT FROM $4::uuid AND p.status='received' AND p.amount_minor>p.returned_minor`,
+  [tenantId,enrollmentId,version,except]);
  return rows.map(row=>({currency:row.currency,currencyScale:Number(row.currency_scale),minor:Number(row.amount_minor)-Number(row.returned_minor)}));
 }
-const sumOf=(rows,due)=>rows.filter(row=>row.currency===due.currency&&row.currencyScale===due.currencyScale).reduce((sum,row)=>sum+row.minor,0);
+const assessed=(row,due)=>row.currency===due.currency&&row.currencyScale===due.currencyScale;
+const sumOf=(rows,due)=>rows.filter(row=>assessed(row,due)).reduce((sum,row)=>sum+row.minor,0);
+// What is held in a currency the term is no longer assessed in, one total for each.
+function elsewhere(rows,due){
+ const totals=new Map();
+ for(const {currency,currencyScale,minor} of rows.filter(row=>!assessed(row,due))){
+  const key=`${currency} ${currencyScale}`;
+  totals.set(key,{currency,currencyScale,heldMinor:(totals.get(key)?.heldMinor??0)+minor});
+ }
+ return [...totals.keys()].sort().map(key=>totals.get(key));
+}
 
 // May `amount` more (of the term's total) be held? Refuses with the sentence the person can act on.
 function room(due,others,currency,amount){
@@ -89,8 +101,8 @@ async function unlikeEarlier(ctx,moduleService,{self,enrollmentId,version,partyI
  const {db,tenantId}=ctx,warn=message=>persistenceFail(C.CONFLICT,message,{paymentDuplicate:message});
  const same=`(p.method=$3 AND lower(regexp_replace(p.reference,'\\s','','g'))=lower(regexp_replace($4::text,'\\s','','g')))`;
  const {rows:[prior]}=await db.query(`/*offline:duplicate*/ SELECT p.method,p.reference,p.received_on::text AS received_on,p.amount_minor,p.currency
-  FROM payment_offline_events p WHERE p.tenant_id=$1 AND p.payment_id<>$2 AND p.status='received' AND ${current('p')}
-   AND (${same} OR (p.enrollment_id=$5 AND p.term_version=$6 AND p.amount_minor=$7 AND p.received_on=$8::date))
+  FROM ${latest('tenant_id=$1')} p WHERE p.payment_id<>$2 AND p.status='received'
+   AND (${same} OR (p.enrollment_id=$5 AND p.term_version=$6 AND p.amount_minor=$7 AND p.received_on=$8))
   ORDER BY ${same} DESC NULLS LAST,p.at DESC,p.payment_id LIMIT 1`,[tenantId,self,how,ref,enrollmentId,version,amount,receivedOn]);
  if(prior)warn(`A ${methodWords[prior.method]}${prior.reference?` with reference ${prior.reference}`:''} was already recorded on ${prior.received_on} for ${money(prior.currency,Number(prior.amount_minor))}. Check that this is not the same payment.`);
  if(!ref||!(await moduleService.authorize({tenantId,code:'fundraising',action:'read'},db))?.allowed)return;
@@ -204,17 +216,16 @@ export function createOfflinePaymentService(options){
    const due=await owed(ctx,sourceId,version),others=await held(ctx,sourceId,version);
    const {rows:[status]}=await ctx.db.query(`/*offline:status*/ SELECT status FROM public.wimblo_crm_payment_status('dues',$1::uuid[],$2::text[])`,
     [[sourceId],[String(version)]]);
-   const {rows}=await ctx.db.query(`/*offline:list*/ SELECT ${columns.split(',').map(name=>'p.'+name.trim()).join(',')},first.at AS recorded_at
-    FROM payment_offline_events p JOIN payment_offline_events first
-     ON first.tenant_id=p.tenant_id AND first.payment_id=p.payment_id AND first.version=1
-    WHERE p.tenant_id=$1 AND p.enrollment_id=$2 AND p.term_version=$3 AND ${current('p')}
-    ORDER BY first.at DESC,p.payment_id DESC LIMIT 26 OFFSET $4`,[ctx.tenantId,sourceId,version,(page-1)*25]);
+   // Times never go back within a payment, so its earliest is when it was recorded.
+   const {rows}=await ctx.db.query(`/*offline:list*/ SELECT * FROM ${latest('tenant_id=$1 AND enrollment_id=$2 AND term_version=$3',
+     `${columns},min(at) OVER (PARTITION BY payment_id) AS recorded_at`)} p
+    ORDER BY recorded_at DESC,payment_id DESC LIMIT 26 OFFSET $4`,[ctx.tenantId,sourceId,version,(page-1)*25]);
    const paymentsOn=(await moduleService.authorize({tenantId:ctx.tenantId,code:'payments',action:'write'},ctx.db))?.allowed===true;
    const canRecord=paymentsOn&&await membershipWrite(ctx)&&due.dueMinor>0&&others.every(row=>row.currency===due.currency)
     &&sumOf(others,due)<due.dueMinor&&!await paymentSourceInUse(ctx,{kind:'dues',sourceId,termVersion:version});
    return {kind:'dues',sourceId,termVersion:version,today:await today(ctx),
     // The status function leaves out a term that was never assessed.
-    status:status?.status??(paymentsOn?'nothing_due':'unavailable'),dueMinor:due.dueMinor,heldMinor:sumOf(others,due),
+    status:status?.status??(paymentsOn?'nothing_due':'unavailable'),dueMinor:due.dueMinor,heldMinor:sumOf(others,due),heldOther:elsewhere(others,due),
     currency:due.currency,currencyScale:due.currencyScale,duesVersion:due.duesVersion,canRecord,
     payments:rows.slice(0,25).map(row=>({paymentId:row.payment_id,...state(row),recordedAt:time(row.recorded_at),changedAt:time(row.at)})),
     page,hasMore:rows.length>25};

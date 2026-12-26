@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createOfflinePaymentService} from '../../server/production/paymentOffline.js';
 import {mergeFixture,code,pgCode} from './partyMergeFixture.js';
-import {offlineWorkspace,today,date,reason} from './paymentOfflineFixture.js';
+import {offlineWorkspace,today,date,reason,STATUS} from './paymentOfflineFixture.js';
 
 const refused=(status,text)=>error=>error.status===status&&(!text||error.message===text);
 const duplicate=error=>error.status===409&&typeof error.detail?.paymentDuplicate==='string';
@@ -17,15 +17,25 @@ const NOW="SELECT date_trunc('milliseconds',transaction_timestamp()) AS at";
 const counts=async w=>(await w.q('SELECT (SELECT count(*)::int FROM payment_offline_events) AS events,(SELECT count(*)::int FROM payment_requests) AS requests'))[0];
 
 // A version written straight to the database as the runtime role, with the receipt the service would write.
-const raw=(w,base,changes,{at,receipt=true}={})=>w.tx(async db=>{
+const raw=(w,base,changes,{at,receipt=true,actor}={})=>w.tx(async db=>{
+ if(actor)await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);
  const {rows:[now]}=await db.query(NOW);
- const row={...base,version:base.version+1,action:'correct',reason,request_id:randomUUID(),actor_identity_id:w.identityId,tenant_id:w.tenantId,at:at??now.at,...changes};
+ const row={...base,version:base.version+1,action:'correct',reason,request_id:randomUUID(),actor_identity_id:actor??w.identityId,tenant_id:w.tenantId,at:at??now.at,...changes};
  await db.query(INSERT,COLUMNS.map(name=>row[name]));
  if(receipt)await db.query('INSERT INTO payment_requests(tenant_id,request_id,actor_identity_id,request_sha256,result,at) VALUES($1,$2,$3,$4,$5::jsonb,$6)',
-  [w.tenantId,row.request_id,w.identityId,'d'.repeat(64),JSON.stringify({requestId:row.request_id,paymentId:row.payment_id,version:row.version,status:row.status,replayed:false}),row.at]);
+  [w.tenantId,row.request_id,row.actor_identity_id,'d'.repeat(64),JSON.stringify({requestId:row.request_id,paymentId:row.payment_id,version:row.version,status:row.status,replayed:false}),row.at]);
  return row;
 });
 const latest=(w,paid)=>w.q(LATEST,[paid.paymentId]).then(rows=>rows[0]);
+const said=(pg,text)=>error=>pgCode(error)===pg&&text.test(`${error.message} ${error.cause?.message??''}`);
+const member=async(f,w,role)=>{
+ const id=randomUUID();
+ await f.owner.withAdminSession(async s=>{
+  await s.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Second actor','fixture')",[id,`${id}@example.invalid`]);
+  await s.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,$4,'active')",[randomUUID(),w.tenantId,id,role]);
+ });
+ return id;
+};
 const first=extra=>({payment_id:randomUUID(),version:1,action:'record',reason:null,...extra});
 
 test('hand-recorded payments in PostgreSQL',async t=>{
@@ -117,6 +127,51 @@ test('hand-recorded payments in PostgreSQL',async t=>{
   await assert.rejects(()=>raw(w,gone,{status:'received',amount_minor:2100}),locked,'un-voids');
  });
 
+ await t.test('the database alone refuses money the rules do not allow, and the wrong person or module',async()=>{
+  const owedNot=said('23514',/requires an amount still owed/),denied=said('42501',/requires administrator and module access/);
+  const partyId=await w.person('Guarded'),item=await w.owing(partyId);
+  const seed=await w.record(await w.owing(await w.person('Template')),{amountMinor:100});
+  const base=await latest(w,seed);
+  const write=(term,extra={},options)=>raw(w,base,first({enrollment_id:term.id,term_version:term.termVersion,amount_minor:100,...extra}),options);
+
+  // A live provider link.
+  const settlementId=await w.paidByProvider(partyId);
+  await w.link(settlementId,item);
+  await assert.rejects(()=>write(item),owedNot,'live provider link');
+  await w.link(settlementId,item,false);
+  await write(item);
+
+  // Money already held in another currency.
+  const mixed=await w.owing(await w.person('Mixed'));
+  const usd=await w.record(mixed,{amountMinor:100});
+  await w.decide(mixed,'void',1,5000);await w.decide(mixed,'assess',2,5000,'EUR',2);
+  const euro={dues_version:3,currency:'EUR'};
+  await assert.rejects(()=>write(mixed,euro),owedNot,'mixed currency');
+  await w.voided(usd,1);
+  await write(mixed,euro);
+
+  // An assessment that is no longer the current one.
+  const stale=await w.owing(await w.person('Stale'));
+  await w.decide(stale,'void',1,5000);await w.decide(stale,'assess',2,5000);
+  await assert.rejects(()=>write(stale,{dues_version:1}),owedNot,'stale dues version');
+  await write(stale,{dues_version:3});
+
+  const kept=await write(stale,{dues_version:3});
+  const admin=await member(f,w,'admin'),staff=await member(f,w,'staff');
+  await assert.rejects(()=>write(stale,{dues_version:3},{actor:staff}),denied,'staff role');
+  await assert.rejects(()=>write(stale,{dues_version:3,actor_identity_id:admin}),denied,'spoofed actor');
+  await write(stale,{dues_version:3},{actor:admin});
+
+  await w.moduleState('payments','suspended');
+  await assert.rejects(()=>write(stale,{dues_version:3}),denied,'record with Payments paused');
+  await assert.rejects(()=>raw(w,kept,{amount_minor:101}),denied,'correct with Payments paused');
+  await w.moduleState('payments','enabled');
+  await w.moduleState('membership','suspended');
+  await assert.rejects(()=>write(stale,{dues_version:3}),denied,'record with Membership paused');
+  await raw(w,kept,{amount_minor:101});
+  await w.moduleState('membership','enabled');
+ });
+
  await t.test('the received date is judged in the workspace time zone',async()=>{
   const item=await w.owing(await w.person('Zones'),100000);
   const zone=name=>w.asOwner(s=>s.query("UPDATE wimblo_platform.tenant_modules SET config=config||jsonb_build_object('displayTimezone',$2::text) WHERE tenant_id=$1 AND module_key='core'",[w.tenantId,name]));
@@ -157,6 +212,8 @@ test('hand-recorded payments in PostgreSQL',async t=>{
   await assert.rejects(()=>w.record(more.item,{amountMinor:100}),refused(409,'The dues for this term changed. Refresh and check the amount.'));
   const swapped=await paidTerm('Swapped');await w.decide(swapped.item,'void',1,5000);await w.decide(swapped.item,'assess',2,5000,'EUR',2);
   assert.equal(await w.status(swapped.item),'review');
+  const other=await w.list(swapped.item);
+  assert.deepEqual([other.currency,other.heldMinor,other.heldOther],['EUR',0,[{currency:'USD',currencyScale:2,heldMinor:5000}]]);
   await assert.rejects(()=>w.record(swapped.item,{duesVersion:3,currency:'EUR'}),
    refused(409,'Earlier payments for this term are in USD. Void them before recording EUR.'));
   const ended=await paidTerm('Cancelled');await w.cancel(ended.item);
@@ -262,23 +319,60 @@ test('hand-recorded payments in PostgreSQL',async t=>{
   assert.deepEqual(await counts(w),before);
  });
 
- await t.test('status for 100 terms stays fast on old statistics',async()=>{
-  const many=await offlineWorkspace(f);
-  await f.owner.withAdminSession(async s=>{
-   for(const table of ['payment_offline_events','payment_source_events','membership_terms','membership_dues']){
-    await s.query(`ALTER TABLE ${table} SET (autovacuum_enabled=false)`);await s.query(`ANALYZE ${table}`);
-   }
+});
+
+// A connection keeps the plan it made while the tables were small. Autovacuum is off, so nothing tells it they grew.
+test('status, record and list stay fast on one connection as payments grow',async t=>{
+ const f=await mergeFixture(t),w=await offlineWorkspace(f);
+ await f.owner.withAdminSession(async s=>{
+  for(const table of ['payment_offline_events','payment_requests','payment_source_events','membership_terms','membership_dues'])
+   await s.query(`ALTER TABLE ${table} SET (autovacuum_enabled=false)`);
+ });
+ const planId=await w.newPlan(),items=[];
+ for(let index=0;index<100;index+=1)items.push(await w.owing(await w.person(`Member ${index}`),5000,{planId}));
+ for(const item of items.slice(0,3))await w.record(item,{amountMinor:1});
+ await f.owner.withAdminSession(async s=>{for(const table of ['payment_offline_events','payment_requests','payment_source_events','membership_terms','membership_dues'])await s.query(`ANALYZE ${table}`);});
+
+ await f.tenantPool.withTenantSession(w.tenantId,async session=>{
+  // The service on this one connection.
+  const pinned={async withTransaction(_tenant,work){
+   await session.query('BEGIN');
+   try{
+    await session.query('SELECT public.wimblo_crm_write_gate()');
+    const result=await work(session);await session.query('COMMIT');return result;
+   }finally{await session.query('ROLLBACK');}
+  }};
+  const offline=createOfflinePaymentService({...w.deps,tenantPool:pinned});
+  const status=async()=>{
+   await session.query("SELECT set_config('wimblo.actor_identity_id',$1,false)",[w.identityId]);
+   try{return (await session.query(STATUS,['dues',items.map(i=>i.id),items.map(i=>i.part)])).rows.map(row=>row.status);}
+   finally{await session.query("SELECT set_config('wimblo.actor_identity_id','',false)");}
+  };
+  const record=item=>w.call(auth=>offline.record({auth,body:w.fields(item,{amountMinor:1,method:'cheque',reference:randomUUID(),confirmDuplicate:false,receivedOn:date(-2)})}));
+  const list=item=>w.call(auth=>offline.list({auth,sourceId:item.id,termVersion:item.termVersion}));
+  const timed=async(name,work)=>{
+   const started=performance.now(),result=await work(),elapsed=performance.now()-started;
+   t.diagnostic(`${name} took ${Math.round(elapsed)} ms`);
+   assert.ok(elapsed<1000,`${name} took ${Math.round(elapsed)} ms`);
+   return result;
+  };
+  // PostgreSQL keeps one general plan after a few runs.
+  for(let run=0;run<7;run+=1){await status();await record(items[10+run]);await list(items[10+run]);}
+  // 3000 payments, 30 to a term, as a restore would load them.
+  await f.owner.withTransaction(w.tenantId,async s=>{
+   await s.query(`WITH made AS (SELECT gen_random_uuid() AS payment_id,gen_random_uuid() AS request_id,($2::uuid[])[1+g%100] AS enrollment_id,
+       date_trunc('milliseconds',transaction_timestamp()) AS at FROM generate_series(1,3000) g),
+     rows AS (INSERT INTO payment_offline_events(tenant_id,payment_id,version,action,status,kind,enrollment_id,term_version,dues_version,
+       amount_minor,currency,currency_scale,method,received_on,actor_identity_id,request_id,at)
+      SELECT $1,payment_id,1,'record','received','dues',enrollment_id,1,1,1,'USD',2,'cash',current_date-1,$3,request_id,at FROM made)
+    INSERT INTO payment_requests(tenant_id,request_id,actor_identity_id,request_sha256,result,at)
+     SELECT $1,request_id,$3,repeat('d',64),jsonb_build_object('requestId',request_id,'paymentId',payment_id,'version',1,'status','received','replayed',false),at FROM made`,
+    [w.tenantId,items.map(i=>i.id),w.identityId]);
   });
-  const planId=await many.newPlan(),items=[];
-  for(let index=0;index<100;index+=1){
-   const item=await many.owing(await many.person(`Member ${index}`),5000,{planId});
-   await many.record(item,{amountMinor:1000});items.push(item);
-  }
-  const started=performance.now();
-  const answers=await many.statuses(items);
-  const elapsed=performance.now()-started;
-  t.diagnostic(`100 statuses took ${Math.round(elapsed)} ms`);
+  const answers=await timed('100 statuses',status);
   assert.deepEqual(answers,Array(100).fill('part_paid'));
-  assert.ok(elapsed<2000,`${elapsed} ms`);
+  await timed('one record',()=>record(items[50]));
+  const view=await timed('one list',()=>list(items[50]));
+  assert.deepEqual([view.heldMinor,view.payments.length,view.hasMore],[31,25,true]);
  });
 });
