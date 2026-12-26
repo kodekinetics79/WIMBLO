@@ -102,6 +102,7 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
    });
    const fresh=await allowed();
    if(previous)await get(fresh);
+   // Access lost between these two checks leaves the stored object with no scan row: accepted; the object catalogue still records it.
    const finalContext=await refresh(fresh,'write');
    const scan=await repository.recordScan({...finalContext,object,fileName:metadata.fileName,status:receipt.status,engine:receipt.engine,withPending:true});
    if(receipt.status!=='clean')throw Object.assign(new Error('The file was quarantined by the document scanner.'),{status:422,code:'DOCUMENT_QUARANTINED'});

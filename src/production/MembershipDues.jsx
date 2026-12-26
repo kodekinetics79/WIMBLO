@@ -7,18 +7,18 @@ import {salesScale} from '../../shared/salesMoney.js';
 import './MembershipDues.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 const amount=row=>row.currency+' '+formatDues(row.amountMinor,row.currency);
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
 const denied=err=>[401,403,404].includes(err?.status);
-function Decision({item}){
+function Decision({item,access}){
  return <div className="mb-identity">
   <div className="mb-line">
    <strong>{amount(item)}</strong>
    <div className="mb-labels"><span>{item.status==='void'?'Void':'Assessed'}</span><span>Decision {item.version}</span></div>
   </div>
   <p>{item.reason}</p>
-  <small>Recorded by <code>{item.actorIdentityId}</code> · <time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time></small>
+  <small>Recorded by <code>{item.actorIdentityId}</code> · <time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time></small>
  </div>;
 }
 function Term({term}){
@@ -132,7 +132,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     const assessed=item.assessment?.status==='assessed';
     return <li key={item.termVersion} className="mb-stack">
      <Term term={item}/>
-     {item.assessment?<Decision item={item.assessment}/>:<span>Not assessed</span>}
+     {item.assessment?<Decision item={item.assessment} access={access}/>:<span>Not assessed</span>}
      <div className="fr-actions">
       {writable&&(assessed||assess)?<button type="button" className={assessed?'prod-secondary':''} aria-describedby={'mb-dues-'+item.termVersion}
        onClick={()=>open(item)}>{assessed?'Void dues':'Assess dues'}</button>:null}
@@ -153,7 +153,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    </div>
    <Term term={term}/>
    <small>Page {trail.page} · Newest decision first</small>
-   <ol className="mb-list">{trail.events.map(item=><li key={item.version}><Decision item={item}/></li>)}</ol>
+   <ol className="mb-list">{trail.events.map(item=><li key={item.version}><Decision item={item} access={access}/></li>)}</ol>
    <div className="fr-actions">
     {trail.page>1?<button type="button" className="prod-secondary" onClick={()=>history(term,trail.page-1)}>Newer decisions</button>:null}
     {trail.hasMore?<button type="button" onClick={()=>history(term,trail.page+1)}>Older decisions</button>:null}

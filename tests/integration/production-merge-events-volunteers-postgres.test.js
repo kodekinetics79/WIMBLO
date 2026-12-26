@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {applyMigrations,applicationRoleGrants,createPostgresPool,createPostgresRepository,createTenantBackup,readBackupManifest} from '../../server/persistence/index.js';
+import {MIGRATIONS,applyMigrations,applicationRoleGrants,createPostgresPool,createPostgresRepository,createTenantBackup,readBackupManifest} from '../../server/persistence/index.js';
 import {createPrivateObjectStore,createMemoryObjectBackend,createPostgresObjectCatalog} from '../../server/persistence/objectStore.js';
 import {createCrmRepository} from '../../server/production/crmRepository.js';
 import {createCrmDocumentRepository} from '../../server/production/crmDocumentRepository.js';
@@ -29,15 +29,15 @@ const COMMIT='SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6)
 const pgCode=error=>error.detail?.pgCode??error.code;
 const code=(expected,constraint)=>error=>pgCode(error)===expected&&(!constraint||error.detail?.constraint===constraint);
 const TERMINAL=code('23505','crm_merge_terminal_reference');
-// A new row for a retained person is refused by the module guard or by the merge reference guard.
-const REFUSED=error=>['23505','23514'].includes(pgCode(error));
+// Refused by one named rule, never by another one that happens to fire first.
+const refusal=(sqlState,message)=>error=>pgCode(error)===sqlState&&message.test(error.message);
 const merged=survivorPartyId=>error=>error.status===409&&error.detail?.survivorPartyId===survivorPartyId;
 // Refused with no hint of the other record.
 const hidden=error=>error.status===409&&error.detail?.survivorPartyId===undefined;
 const day=(offset,hour)=>new Date(Date.UTC(2026,11,1+offset,hour)).toISOString();
 const PAST=-200,FUTURE=200;
 
-async function fixture(t){
+async function fixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`mergeev_o_${stamp}`,runtimeRole=`mergeev_t_${stamp}`;
  const databases=[`mergeev_source_${stamp}`,`mergeev_restore_${stamp}`],password=randomBytes(24).toString('hex');
@@ -58,7 +58,7 @@ async function fixture(t){
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s);for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
+ for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
  // The merge stays switched off in the product; only this test's runtime role gets it.
  await owner.withAdminSession(s=>s.query(`GRANT EXECUTE ON FUNCTION ${MERGE_V2} TO ${identifier(runtimeRole)}`));
  const tenantPool=poolFor(databases[0],runtimeRole);
@@ -132,7 +132,7 @@ async function fixture(t){
  };
  // Startup refuses a runtime role that may run the merge, so the grant is lifted while a backup opens.
  const mergeGrant=verb=>owner.withAdminSession(s=>s.query(`${verb} EXECUTE ON FUNCTION ${MERGE_V2} ${verb==='GRANT'?'TO':'FROM'} ${identifier(runtimeRole)}`));
- return {mergeGrant,owner,restoreOwner,tenantPool,auditService,moduleService,repository,events,sponsorships,followUps,volunteers,hours,storeFor,world,waitBlocked};
+ return {mergeGrant,runtimeRole,owner,restoreOwner,tenantPool,auditService,moduleService,repository,events,sponsorships,followUps,volunteers,hours,storeFor,world,waitBlocked};
 }
 
 async function backup(f,tenantId){
@@ -203,8 +203,8 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   // A new row for the retained record is refused, by the application and by the database.
   const fresh=await w.openEvent();
   await assert.rejects(()=>w.register(fresh,a),merged(b));
-  await assert.rejects(()=>w.q("INSERT INTO event_registrations(tenant_id,event_id,registration_id,ticket_type_id,party_id,status,version,queue_number,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,1,now())",[w.tenantId,fresh.eventId,randomUUID(),fresh.ticketTypeId,a]),REFUSED);
-  await assert.rejects(()=>w.q("INSERT INTO event_registrations(tenant_id,event_id,registration_id,ticket_type_id,party_id,status,version,queue_number,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,2,now())",[w.tenantId,attend.eventId,randomUUID(),attend.ticketTypeId,b]),error=>pgCode(error)==='23505');
+  await assert.rejects(()=>w.q("INSERT INTO event_registrations(tenant_id,event_id,registration_id,ticket_type_id,party_id,status,version,queue_number,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,1,now())",[w.tenantId,fresh.eventId,randomUUID(),fresh.ticketTypeId,a]),refusal('23514',/Registration requires an active person/));
+  await assert.rejects(()=>w.q("INSERT INTO event_registrations(tenant_id,event_id,registration_id,ticket_type_id,party_id,status,version,queue_number,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,2,now())",[w.tenantId,attend.eventId,randomUUID(),attend.ticketTypeId,b]),refusal('23505',/already registered under an earlier record/));
  });
 
  await t.test('a follow-up made before the merge stays listed',async()=>{
@@ -232,7 +232,7 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   await change('unlink',mine,{reason:'Wrong event'});item=await list();assert.equal(item.receivedCents,0);
   await assert.rejects(()=>sponsor(b,'Gold'),error=>error.status===409&&/already has a sponsorship/.test(error.message));
   await assert.rejects(()=>sponsor(a,'Bronze'),merged(b));
-  await assert.rejects(()=>w.q("INSERT INTO event_sponsorships(tenant_id,event_id,sponsorship_id,party_id,title,amount_cents,currency,benefits,actor_identity_id,request_id,at) VALUES($1,$2,$3,$4,'Raw',1,'USD','[]',$5,$6,now())",[w.tenantId,e.eventId,randomUUID(),a,w.identityId,randomUUID()]),REFUSED);
+  await assert.rejects(()=>w.q("INSERT INTO event_sponsorships(tenant_id,event_id,sponsorship_id,party_id,title,amount_cents,currency,benefits,actor_identity_id,request_id,at) VALUES($1,$2,$3,$4,'Raw',1,'USD','[]',$5,$6,now())",[w.tenantId,e.eventId,randomUUID(),a,w.identityId,randomUUID()]),refusal('23514',/Sponsor organization is unavailable/));
  });
 
  await t.test('clashing live shifts block until one signup is cancelled; past clashes and recorded hours merge',async()=>{
@@ -275,7 +275,7 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   assert.deepEqual(signups.map(row=>[row.partyId,row.displayName,row.recordedName,row.eligible]),[[a,'Surviving volunteer','Retained volunteer',true]]);
   const fresh=await w.shift(o);
   await assert.rejects(()=>w.signup(fresh,a),merged(b));
-  await assert.rejects(()=>w.q("INSERT INTO volunteer_signups(tenant_id,opportunity_id,shift_id,signup_id,party_id,status,version,created_by_identity_id,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,$6,now())",[w.tenantId,o,fresh.shiftId,randomUUID(),a,w.identityId]),REFUSED);
+  await assert.rejects(()=>w.q("INSERT INTO volunteer_signups(tenant_id,opportunity_id,shift_id,signup_id,party_id,status,version,created_by_identity_id,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,$6,now())",[w.tenantId,o,fresh.shiftId,randomUUID(),a,w.identityId]),refusal('23514',/Volunteer or opportunity is unavailable/));
  });
 
  await t.test('volunteer access blocks the merged-away record; the survivor\'s access covers earlier signups',async()=>{
@@ -286,7 +286,7 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   assert.deepEqual(await w.blockers(a,b),ACCESS_BLOCK);
   await w.access(o,a,false,1);await w.merge(a,b);
   await assert.rejects(()=>w.access(o,a,true,2),merged(b));
-  await assert.rejects(()=>w.q("INSERT INTO volunteer_self_access(tenant_id,opportunity_id,identity_id,party_id,version,membership_version,assigned,reason,actor_identity_id,request_id,at) VALUES($1,$2,$3,$4,3,$5,true,'Raw insert for the retained record',$6,$7,now())",[w.tenantId,o,w.helperId,a,w.helperAuth.membership.version,w.identityId,randomUUID()]),REFUSED);
+  await assert.rejects(()=>w.q("INSERT INTO volunteer_self_access(tenant_id,opportunity_id,identity_id,party_id,version,membership_version,assigned,reason,actor_identity_id,request_id,at) VALUES($1,$2,$3,$4,3,$5,true,'Raw insert for the retained record',$6,$7,now())",[w.tenantId,o,w.helperId,a,w.helperAuth.membership.version,w.identityId,randomUUID()]),refusal('23514',/Person is unavailable/));
   await w.access(o,b,true,2);
   const asHelper=fn=>w.run(()=>fn(w.helperAuth),w.helperAuth);
   const view=await asHelper(auth=>w.self.get({auth,opportunityId:o,assignmentVersion:3}));
@@ -324,6 +324,68 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   assert.deepEqual((await other.q('SELECT public.wimblo_crm_party_group($1) g',[a]))[0].g,[a]);
  });
 
+ // Raw volunteer writes: the database holds these rules without the application's help.
+ const sql=(s,text,values)=>s.query(text,values);
+ const logged=(s,shift,signupId,actor,action)=>sql(s,'INSERT INTO volunteer_activities(tenant_id,opportunity_id,activity_id,shift_id,signup_id,actor_identity_id,action,at) VALUES($1,$2,$3,$4,$5,$6,$7,now())',[w.tenantId,shift.opportunityId,randomUUID(),shift.shiftId,signupId,actor,action]);
+ const cancelRaw=async(s,shift,signupId)=>{await sql(s,"UPDATE volunteer_signups SET status='cancelled',version=version+1,cancelled_at=now(),cancellation_reason='Raw cancel' WHERE signup_id=$1",[signupId]);await logged(s,shift,signupId,w.identityId,'cancelled');};
+ const promoteRaw=async(s,shift,signupId)=>{await sql(s,"UPDATE volunteer_signups SET status='confirmed',version=version+1 WHERE signup_id=$1",[signupId]);await logged(s,shift,signupId,w.identityId,'promoted');};
+
+ await t.test('raw SQL cannot give the survivor a shift that overlaps one held under an earlier record',async()=>{
+  const [a,b]=[await w.person('Held from'),await w.person('Held to')],o=await w.opportunity();
+  const held=await w.shift(o,{offset:FUTURE+300}),clash=await w.shift(o,{offset:FUTURE+300,start:10,end:11});
+  await w.signup(held,a);await w.merge(a,b);
+  await assert.rejects(()=>w.tx(async s=>{
+   const id=randomUUID();
+   await sql(s,"INSERT INTO volunteer_signups(tenant_id,opportunity_id,shift_id,signup_id,party_id,status,version,created_by_identity_id,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,$6,now())",[w.tenantId,o,clash.shiftId,id,b,w.identityId]);
+   await logged(s,clash,id,w.identityId,'confirmed');
+  }),refusal('23514',/already has an overlapping shift/));
+ });
+
+ await t.test('an earlier record\'s volunteer keeps first place in the waiting list',async()=>{
+  const [a,b,x,y]=[await w.person('Waiting from'),await w.person('Waiting to'),await w.person('Seated'),await w.person('Second in line')],o=await w.opportunity();
+  const only=await w.shift(o,{capacity:1}),queue=await w.shift(o,{capacity:1});
+  const seat=await w.signup(only,x);await w.signup(only,a);
+  const taken=await w.signup(queue,x);await w.signup(queue,a);const second=await w.signup(queue,y);
+  await w.merge(a,b);
+  await assert.rejects(()=>w.tx(s=>cancelRaw(s,only,seat)),refusal('23514',/Promote eligible waiting volunteers/));
+  await assert.rejects(()=>w.tx(async s=>{await cancelRaw(s,queue,taken);await promoteRaw(s,queue,second);}),refusal('23514',/Promote the first eligible waiting volunteer/));
+ });
+
+ await t.test('self-service cannot count an earlier record\'s signup as somebody else\'s promotion',async()=>{
+  const [a,b,x]=[await w.person('Own from'),await w.person('Own to'),await w.person('In the seat')],o=await w.opportunity(),only=await w.shift(o,{capacity:1});
+  const seat=await w.signup(only,x),mine=await w.signup(only,a);
+  await w.merge(a,b);await w.access(o,b,true,0);
+  const asSelf=async s=>{for(const [key,value] of [['actor_identity_id',w.helperId],['volunteer_request_id',randomUUID()],['volunteer_assignment_version','1']])await sql(s,'SELECT set_config($1,$2,true)',[`wimblo.${key}`,value]);};
+  await assert.rejects(()=>w.tx(async s=>{
+   await cancelRaw(s,only,seat);await asSelf(s);
+   await sql(s,"UPDATE volunteer_signups SET status='confirmed',version=version+1 WHERE signup_id=$1",[mine]);
+  }),refusal('42501',/Own cancellation or queue promotion required/));
+  await assert.rejects(()=>w.tx(async s=>{
+   await cancelRaw(s,only,seat);
+   // Staff promote it in the same transaction, leaving only the activity for self-service to write.
+   await sql(s,"UPDATE volunteer_signups SET status='confirmed',version=version+1 WHERE signup_id=$1",[mine]);await asSelf(s);
+   await logged(s,only,mine,w.helperId,'promoted');
+  }),refusal('42501',/Invalid volunteer activity/));
+ });
+
+ await t.test('raw SQL cannot give a second helper access to a person who already has it under an earlier record',async()=>{
+  const [a,b]=[await w.person('Held access from'),await w.person('Held access to')],o=await w.opportunity(),second=randomUUID();
+  await f.owner.withAdminSession(async s=>{
+   await s.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Second helper','fixture')",[second,`${second}@example.invalid`]);
+   await s.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'helper','active')",[randomUUID(),w.tenantId,second]);
+  });
+  await w.access(o,a,true,0);
+  const membership=async status=>f.owner.withAdminSession(s=>s.query('UPDATE wimblo_platform.memberships SET status=$3,version=$4 WHERE tenant_id=$1 AND identity_id=$2',[w.tenantId,w.helperId,status,w.helperAuth.membership.version]));
+  // The first helper is suspended while the records are merged, so the grant does not block, then comes back.
+  await membership('suspended');await w.merge(a,b);await membership('active');
+  const requestId=randomUUID();
+  await assert.rejects(()=>w.tx(async s=>{
+   const version=(await sql(s,'SELECT public.wimblo_crm_event_helper_version($1) v',[second])).rows[0].v;
+   await sql(s,"INSERT INTO volunteer_requests(tenant_id,request_id,actor_identity_id,request_sha256,result,created_at) VALUES($1,$2,$3,$4,jsonb_build_object('requestId',$2::uuid,'identityId',$5::uuid,'opportunityId',$6::uuid,'assigned',true,'version',1,'replayed',false),now())",[w.tenantId,requestId,w.identityId,H,second,o]);
+   await sql(s,"INSERT INTO volunteer_self_access(tenant_id,opportunity_id,identity_id,party_id,version,membership_version,assigned,reason,actor_identity_id,request_id,at) VALUES($1,$2,$3,$4,1,$5,true,'Raw second helper',$6,$7,now())",[w.tenantId,o,second,b,version,w.identityId,requestId]);
+  }),refusal('23514',/Person already has personal access/));
+ });
+
  // Hold the write gate, queue both writers in a known order, then release.
  const race=async(first,second)=>{
   let release;const held=new Promise(resolve=>{release=resolve;});let ready;const locked=new Promise(resolve=>{ready=resolve;});
@@ -358,7 +420,11 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   const served=await v.signup(past,a);await v.signup(past,b);await v.submitHours(past,served);
   await v.cancelSignup(later,await v.signup(later,a));await v.signup(later,b);
   await v.access(o,a,true,0);await v.access(o,a,false,1);
-  await v.merge(a,b);
+  const money=await funds(f,v),[club,kept]=[await v.organization('Sponsor before'),await v.organization('Sponsor after')];
+  const {sponsorshipId}=await v.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,action:'create',body:{requestId:randomUUID(),partyId:club,title:'Gold',amountCents:1000,currency:'USD',benefits:['Logo']}}));
+  await v.merge(a,b);await v.merge(club,kept);
+  const gift=await money.gift(kept,100,'sponsorship');
+  await v.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,sponsorshipId,action:'link',body:{requestId:randomUUID(),expectedVersion:1,giftId:gift,giftVersion:1}}));
   await v.run(auth=>f.followUps.assign({auth,eventId:e.eventId,registrationId:followed,body:{requestId:randomUUID(),expectedVersion:2,ownerIdentityId:v.identityId,title:'After',dueAt:DUE}}));
   await restoresEqual(await backup(f,v.tenantId));
  });
@@ -368,6 +434,10 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   const gift=await money.gift(donor,500),PERSON=code('23514','fundraising_receipt_person');
   await assert.rejects(()=>money.receipt(gift,stranger,500),PERSON);
   const receipt=await money.receipt(gift,donor,500);
+  // The gift's donor is corrected while the receipt is still prepared: it can no longer be issued.
+  await v.q('UPDATE fundraising_gifts SET party_id=$2,version=version+1 WHERE gift_id=$1',[gift,stranger]);
+  await assert.rejects(()=>v.q("UPDATE fundraising_receipts SET status='issued',receipt_number='R-0',issue_date='2025-03-02',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$2,version=version+1 WHERE receipt_id=$1",[receipt,v.identityId]),PERSON);
+  await v.q('UPDATE fundraising_gifts SET party_id=$2,version=version+1 WHERE gift_id=$1',[gift,donor]);
   await v.q("UPDATE fundraising_receipts SET status='issued',receipt_number='R-1',issue_date='2025-03-02',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$2,version=version+1 WHERE receipt_id=$1",[receipt,v.identityId]);
   // A voided receipt keeps the earlier donor after the gift is corrected, and restores.
   await v.q("UPDATE fundraising_receipts SET status='voided',void_reason='wrong donor',voided_by_identity_id=$2,version=version+1 WHERE receipt_id=$1",[receipt,v.identityId]);
@@ -436,4 +506,42 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
   assert.deepEqual(rows.map(row=>row.status),['clean','pending']);
   assert.deepEqual(await w.q('SELECT document_id FROM crm_documents WHERE subject_id=$1',[a]),[]);
  });
+});
+
+test('a version 83 database with events, volunteering, receipts, documents and tasks upgrades without rewriting a row',async t=>{
+ const f=await fixture(t,{upTo:83}),w=await f.world(),money=await funds(f,w);
+ const [person,waiting,donor]=[await w.person('Upgrade volunteer'),await w.person('Upgrade waiting'),await w.person('Upgrade donor')],club=await w.organization('Upgrade sponsor');
+ const e=await w.openEvent(),registered=await w.register(e,person);await w.checkIn(e,registered);
+ await w.run(auth=>f.followUps.assign({auth,eventId:e.eventId,registrationId:registered,body:{requestId:randomUUID(),expectedVersion:2,ownerIdentityId:w.identityId,title:'Task',dueAt:DUE}}));
+ const {sponsorshipId}=await w.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,action:'create',body:{requestId:randomUUID(),partyId:club,title:'Gold',amountCents:1000,currency:'USD',benefits:['Logo']}}));
+ const sponsored=await money.gift(club,100,'sponsorship');
+ await w.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,sponsorshipId,action:'link',body:{requestId:randomUUID(),expectedVersion:1,giftId:sponsored,giftVersion:1}}));
+ const o=await w.opportunity(),past=await w.shift(o,{offset:PAST}),full=await w.shift(o,{capacity:1});
+ await w.submitHours(past,await w.signup(past,person));await w.signup(full,person);await w.signup(full,waiting);
+ await w.access(o,person,true,0);
+ const issue="UPDATE fundraising_receipts SET status='issued',receipt_number=$3,issue_date='2025-03-02',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$2,version=version+1 WHERE receipt_id=$1";
+ for(const status of ['prepared','issued','voided']){
+  const receipt=await money.receipt(await money.gift(donor,500),donor,500);
+  if(status!=='prepared')await w.q(issue,[receipt,w.identityId,`R-${status}`]);
+  if(status==='voided')await w.q("UPDATE fundraising_receipts SET status='voided',void_reason='wrong amount',voided_by_identity_id=$2,version=version+1 WHERE receipt_id=$1",[receipt,w.identityId]);
+ }
+ const repository=createCrmDocumentRepository({tenantPool:f.tenantPool,auditService:f.auditService});
+ const documents=createCrmDocumentService({repository,moduleService:f.moduleService,objectStoreForTenant:async tenantId=>f.storeFor(tenantId),
+  scanDocument:Object.assign(async({sha256})=>({status:'clean',sha256,engine:'synthetic-byte-contract-only'}),{probe:async()=>({status:'ready'})})});
+ await w.run(()=>documents.upload({...w.input(),subjectId:person,fileName:'note.txt',contentType:'text/plain;charset=utf-8',bytes:Buffer.from('Before the upgrade\n')}));
+ const snapshot=()=>f.owner.withAdminSession(async s=>{
+  const result={},{rows}=await s.query("SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name) WHERE c.table_schema='public' AND c.column_name='tenant_id' AND t.table_type='BASE TABLE' ORDER BY 1");
+  for(const {table_name} of rows)result[table_name]=(await s.query(`SELECT to_jsonb(r) AS row FROM ${identifier(table_name)} r WHERE tenant_id=$1 ORDER BY to_jsonb(r)::text`,[w.tenantId])).rows.map(r=>r.row);
+  return result;
+ });
+ const before=await snapshot();
+ for(const table of ['event_sessions','event_registrations','event_sponsorships','event_sponsorship_actions','event_follow_ups','volunteer_signups','volunteer_hour_events','volunteer_self_access','fundraising_receipts','crm_document_scans','crm_documents','crm_tasks'])assert.ok(before[table]?.length,`${table} has data before the upgrade`);
+ await f.owner.withAdminSession(async s=>{
+  const upgrade=await applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)});assert.deepEqual(upgrade.applied.map(m=>m.version),[84]);
+  for(const grant of applicationRoleGrants(f.runtimeRole))await s.query(grant);
+ });
+ assert.deepEqual(await snapshot(),before);
+ const again=await f.owner.withAdminSession(s=>applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)}));
+ assert.deepEqual(again.applied,[]);assert.equal(again.currentVersion,84);
+ assert.deepEqual(await snapshot(),before);
 });

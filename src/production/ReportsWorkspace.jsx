@@ -90,7 +90,7 @@ export function reportDatasets({person,organization,donor,gift,opportunity,volun
   // A renamed dataset carries its own mid-sentence form, so a saved word such as NGOs keeps its capitals.
   const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
   const personId={partyId:`${person.singular} ID`};
-  const steward=volunteer.singular==='Volunteer'?null:lower(volunteer.singular),matters=cases.singular==='Case'?null:`service ${lower(cases.plural)}`;
+  const steward=volunteer.singular==='Volunteer'?null:lower(volunteer.singular),matters=cases.singular==='Case'&&cases.plural==='Cases'?null:`service ${lower(cases.plural)}`;
   const signups=steward&&`${steward} shift sign-ups`,hours=steward&&`${steward} hour entries`;
   return {...base,
     event_registrations:worded(base.event_registrations,{},personId),memberships:worded(base.memberships,{},personId),payment_records:worded(base.payment_records,{},personId),

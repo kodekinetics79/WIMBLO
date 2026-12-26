@@ -8,10 +8,10 @@ import {MembershipDues} from './MembershipDues.jsx';
 import './Membership.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 const statuses={active:'Active',scheduled:'Scheduled',cancelled:'Cancelled',expired:'Expired'};
 const eventNames={enroll:'Enrolled',renew:'Renewed',cancel:'Cancelled'};
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
 function Member({row}){
  return <div className="mb-stack">
   <div className="mb-identity">
@@ -230,7 +230,7 @@ export function MembershipSession({client,access}){
    <section className="mb-panel mb-stack" aria-label="Term history">
     <div className="mb-line"><h3>Term history</h3><small>Newest first · Page {detail.page}</small></div>
     <ol className="mb-list">{detail.events.map(item=><li className="mb-identity" key={item.version}>
-     <div className="mb-line"><strong>{eventNames[item.action]}</strong><time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time></div>
+     <div className="mb-line"><strong>{eventNames[item.action]}</strong><time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time></div>
      <span>{item.planName} · Plan version {item.planVersion}</span>
      <span>{item.startsOn} through {item.endsOn} inclusive</span>
      <p>{item.reason}</p>
