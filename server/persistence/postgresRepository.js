@@ -35,7 +35,8 @@ const auditChecksum=entry=>sha256(canonicalJson({actor:entry.actor,action:entry.
 // The legacy gift record is single-currency cents; naming it here keeps the USD assumption in one visible place.
 const LEGACY_GIFT_CURRENCY='USD';
 const LEGACY_DUMP_TABLES=new Set(['tenants','records','users','settings','audit_entries','gift_ledger','gift_allocations']);
-const TENANT_DATA_TABLES=Object.freeze([...TENANT_TABLES.filter(table=>!LEGACY_DUMP_TABLES.has(table)),...TENANT_FOUNDATION_TABLES,...SENSITIVE_AUDIT_TABLES]);
+// Merge lineage loads before the records whose guards compare people through it.
+const TENANT_DATA_TABLES=Object.freeze([...TENANT_TABLES.filter(table=>!LEGACY_DUMP_TABLES.has(table)&&table!=='crm_party_merges').flatMap(table=>table==='organizations'?[table,'crm_party_merges']:[table]),...TENANT_FOUNDATION_TABLES,...SENSITIVE_AUDIT_TABLES]);
 const TENANT_JSONB_COLUMNS=Object.freeze({
  intelligence_requests:['result'],payment_requests:['result'],service_requests:['result'],membership_requests:['result'],marketing_requests:['result'],volunteer_requests:['result'],event_requests:['result'],event_sponsorships:['benefits'],
  'wimblo_platform.tenant_modules':['config'],
@@ -68,7 +69,7 @@ const RESTORE_MIRRORS=Object.freeze([
 // commit. The write gate, immutable ledger, all FK/check/RLS and financial guards stay enabled.
 const RESTORE_MERGE_GUARDS=Object.freeze([
  ['parties','crm_merge_party_guard'],
- ...['people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
+ ...['people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','crm_party_profiles','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
 ]);
 const RESTORE_SUSPENDED_GUARDS=Object.freeze([['parties','crm_party_notice'],...RESTORE_MIRRORS,...RESTORE_MERGE_GUARDS]);
 const sqlIdentifier=value=>{if(!/^[a-z_][a-z0-9_]{0,62}$/.test(value))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'Tenant backup contains an unsafe SQL identifier.');return `"${value}"`;};
