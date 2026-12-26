@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import './FundraisingRecognition.css';
@@ -77,7 +78,7 @@ function Entry({entry,showGift=false}){
 }
 
 function denied(e){
- return [401,403].includes(e.status)?'Sign in again with staff, administrator or owner access.':'';
+ return signInAgain(e)||([401,403].includes(e.status)?'Sign in again with staff, administrator or owner access.':'');
 }
 
 export function GiftRecognition({client,access,gift,onReload}){

@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
 import './SalesTargets.css';
@@ -78,7 +79,7 @@ export default function SalesTargets({client,readOnly=false}){
    setData({...result,client});
   }catch(e){
    if(controller.signal.aborted)return;
-   hold.settle();setError([401,403].includes(e.status)?'Check your access to Sales targets.':'Could not verify the report. Load targets again.');
+   hold.settle();setError(signInAgain(e)||([401,403].includes(e.status)?'Check your access to Sales targets.':'Could not verify the report. Load targets again.'));
   }finally{
    if(current.current===controller){current.current=null;setBusy('');}
   }
@@ -108,7 +109,7 @@ export default function SalesTargets({client,readOnly=false}){
    if(e.status===409){
     setRetry(null);setStale(true);setError('This target or team changed. Reload targets and review the latest values.');
    }else if(e.status===401||e.status===403){
-    setData(null);setRetry(null);setError('Access changed. Verify your access and reload the report before trying again.');
+    setData(null);setRetry(null);setError(replay&&unconfirmedSignIn(e)||signInAgain(e)||'Access changed. Verify your access and reload the report before trying again.');
    }else if(replay||!e.status||e.status>=500||e.status===408||e.code==='UNREADABLE_RESPONSE'){
     setRetry(body);setError('Save unconfirmed. Retry the same request before changing the target.');
    }else setError('Could not save the target. Check the team and amount.');

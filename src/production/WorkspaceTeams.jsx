@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceTeams.css';
 
 const path = '/auth/teams';
@@ -51,6 +52,7 @@ function validTeam(row, members) {
     && unique(row.identityIds) && row.identityIds.every(identity => members.has(identity));
 }
 function failure(cause, writing) {
+  if (signInAgain(cause)) return signInAgain(cause);
   if ([401, 403, 428].includes(cause?.status)) return 'Only owners with a recent sign-in can manage teams. Check your access and sign in again.';
   if (cause?.code === 'CORE_MEMBER_LIMIT') return 'This workspace exceeds the limit of 500 active members for team management.';
   if (cause?.code === 'CORE_TEAM_LIMIT') return 'This workspace has reached the limit of 100 teams, including archived teams.';

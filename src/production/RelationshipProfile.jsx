@@ -1,3 +1,4 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import './RelationshipProfile.css';
@@ -145,7 +146,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     }catch(e){
       const rejected=e?.status===400;
       const error=e?.status===409?(creating?'The workspace field list changed. Check available labels and the 50-field limit.':'This profile changed elsewhere.')
-        :[401,403].includes(e?.status)?'Check your access and sign in again before editing.'
+        :signInAgain(e)?signInAgain(e):[401,403].includes(e?.status)?'Check your access and sign in again before editing.'
           :rejected?'Check your entries and try again.':'We could not confirm the change.';
       update(token,{busy:'',locked:!rejected,error:error+(rejected?'':' Your draft is shown below. Reloading discards unsaved changes.')});
     }

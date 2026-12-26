@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const names = new Map([
   ['sales.pipeline.updated', 'Sales pipeline updated'],
@@ -82,7 +83,7 @@ export default function AuditWorkspace({client}) {
       } catch (error) {
         if (signal.aborted) return;
         hold.settle();
-        setResult({request, error: problem(error?.status), denied: [401, 403].includes(error?.status)});
+        setResult({request, error: signInAgain(error) || problem(error?.status), denied: [401, 403].includes(error?.status)});
       }
     }
     fetchPage();

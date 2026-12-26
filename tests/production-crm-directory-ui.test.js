@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -10,7 +12,7 @@ const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.ur
 function component(file,react=React){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
@@ -207,4 +209,15 @@ test('bulk preview rejects unsupported changed fields or operations before sendi
   const h=await ready();select(h);h.change('field','role');await h.submit('Bulk changes');
   h.change('field','tags');h.change('operation','replace');await h.submit('Bulk changes');
   assert.equal(h.calls.some(item=>item.path.includes('/bulk/')),false);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in in the directory is not reported as lost access, on read, preview or confirm',async()=>{
+  const read=await ready(path=>{if(path.includes('?'))throw staleSignIn();});
+  assert.ok(read.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(read.html(),/no longer have access/);
+  for(const stage of ['/preview','/confirm']){
+    const h=await ready(path=>{if(path.endsWith(stage))throw staleSignIn();});
+    select(h);await h.submit('Bulk changes');if(stage==='/confirm')await h.click('Confirm changes');
+    assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Check your access/);
+  }
 });

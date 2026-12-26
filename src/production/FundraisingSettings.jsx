@@ -5,6 +5,7 @@ import {approvalWarnings,errorState,inlineError,loadingState,useFocusFirstError,
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
 import {validateFields} from './fundraisingForms.js';
 import {MONTHS} from './fundraisingLabels.js';
+import {hasNoTwoDecimals,isTwoDecimalCurrency,TWO_DECIMAL_CURRENCY} from '../../shared/fundraisingCurrency.js';
 
 const knownCurrency=code=>{
   try{return typeof Intl.supportedValuesOf!=='function'||Intl.supportedValuesOf('currency').includes(code);}catch{return true;}
@@ -33,7 +34,7 @@ export default function FundraisingSettings({client,settings,firstRun=false,canW
   const settingsFields=[
     {name:'baseCurrency',label:'Organization currency',type:'text',required:true,maxLength:3,readOnly:!firstRun,
       help:firstRun?'Three-letter code such as USD. Every gift is recorded in this currency.':'Fixed once fundraising is set up.',
-      validate:value=>!/^[A-Za-z]{3}$/.test(value)?'Use a three-letter currency code.':!knownCurrency(value.toUpperCase())?'That is not a known currency code.':null},
+      validate:value=>!/^[A-Za-z]{3}$/.test(value)?'Use a three-letter currency code.':!knownCurrency(value.toUpperCase())?'That is not a known currency code.':firstRun&&!isTwoDecimalCurrency(value.toUpperCase())?TWO_DECIMAL_CURRENCY:null},
     {name:'fiscalYearStartMonth',label:'Fiscal year starts in',type:'select',required:true,options:monthOptions,help:'Drives fiscal-year totals. July is the default.'},
     {name:'acknowledgementTaskEnabled',label:'Create a follow-up task for each new gift',type:'checkbox'}
   ];
@@ -71,6 +72,7 @@ export default function FundraisingSettings({client,settings,firstRun=false,canW
 
   return <section className="fr-settings" aria-labelledby="fr-settings-title">
     <h2 id="fr-settings-title">{firstRun?'Set up fundraising':'Fundraising settings'}</h2>
+    {!firstRun&&hasNoTwoDecimals(settings?.baseCurrency)?<p className="fr-note">Amounts in {settings.baseCurrency} are kept and shown to two decimal places.</p>:null}
     {firstRun?<p>Choose the currency gifts are recorded in and the month your fiscal year starts. This is done once, by an owner or admin.</p>:null}
     <form ref={formRef} className="fr-form" aria-label={firstRun?'Fundraising setup':'Fundraising settings'} noValidate onSubmit={save}>
       {inlineError(failure,{onReload:reload})}

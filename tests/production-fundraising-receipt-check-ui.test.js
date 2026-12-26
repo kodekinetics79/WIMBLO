@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -97,4 +98,23 @@ test('changing input or collapsing the disclosure cancels a delayed comparison',
 test('reauthentication failure clears previously visible results and hides server details',async()=>{
  const h=setup(n=>n===1?result:refused(403));await h.submit();assert.match(h.html(),/Receipt comparison results/);
  await h.submit();assert.match(h.html(),/Sign in again/);assert.doesNotMatch(h.html(),/private server|Gift-1|Receipt comparison results/);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on the receipt comparison shows the shared sentence',async()=>{
+ const h=setup(()=>{throw staleSignIn();});await h.submit();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/owner or administrator/);
+});
+test('a stale sign-in on the gift import review shows the shared sentence',async()=>{
+ let i=0;const state=[];
+ const Import=component('FundraisingImport',{...React,
+  useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+  useRef(v){return state[i++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
+ const client={request:async()=>{throw staleSignIn();}};
+ const render=()=>{i=0;return Import({client,currency:'USD',access:{canAdmin:true}});};
+ const change=(name,target)=>find(render(),node=>node.props.name===name).props.onChange({target});
+ change('giftFile',{files:[new File(['external_ref\nA'],'gifts.csv')]});change('giftCount',{value:'1'});change('giftTotal',{value:'100'});
+ await find(render(),n=>n.type==='form'&&n.props['aria-label']==='Gift import').props.onSubmit({preventDefault(){}});
+ const html=renderToStaticMarkup(render());
+ assert.ok(html.includes(SIGN_IN_AGAIN_MESSAGE),html);assert.doesNotMatch(html,/owner or administrator/);
 });

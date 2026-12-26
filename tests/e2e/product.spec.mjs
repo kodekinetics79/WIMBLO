@@ -92,6 +92,16 @@ test('Core invitation from owner to new member, revocation, enrollment and sign-
  }
 });
 
+test('Reports across modules run, export and refuse a closed source on desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--cross-reports'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='CROSS_REPORTS_RESULT ',line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated cross-module report evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys)for(const key of ['ownerRunAndExport','formError','keyboard','viewerRefused','accessibility'])assert.equal(row[key],true,key);
+});
+
 function evidence(stdout){
  const line=stdout.split('\n').find(line=>line.startsWith(marker));
  assert.ok(line,'Browser launch/preflight alone is not product journey evidence');
@@ -605,7 +615,7 @@ test('Sales team targets, recovery and quota reports on desktop and mobile',asyn
  assert.equal(proof.cleanup,true);
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of proof.journeys){
-  for(const key of ['created','reloaded','revised','exactRetry','viewerReadOnly','noOverflow'])assert.equal(row[key],true,key);
+  for(const key of ['created','reloaded','revised','exactRetry','viewerReadOnly','staleSignIn','noOverflow'])assert.equal(row[key],true,key);
  }
 });
 
@@ -688,4 +698,13 @@ test('Core provisioned first owner must enroll before accessing a new workspace'
   assert.equal(record.recoveryLogin,true);
   assert.equal(record.replay,401);
  }
+});
+
+test('Operator password reset by one-time link at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--password-reset'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('PASSWORD_RESET_RESULT '));
+ assert.ok(line,'Requires an executed reset journey');
+ const proof=JSON.parse(line.slice('PASSWORD_RESET_RESULT '.length));
+ assert.deepEqual(proof.viewports,[1440,320]);
+ for(const key of ['reset','sessionsEnded','secondFactor','reuseRefused','codesGuarded','otherSessionNamed','keyboard','axe'])assert.equal(proof[key],true,key);
 });

@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceModules.css';
 
 // Plain descriptions only. Names, states, dependencies and allowed actions come from the server.
@@ -62,6 +63,7 @@ const validList = items => Array.isArray(items) && items.every(item => typeof it
   && Object.hasOwn(STATES, item.state) && Number.isSafeInteger(item.version) && Array.isArray(item.dependencies) && Array.isArray(item.actions));
 
 function failure(cause) {
+  if (signInAgain(cause)) return signInAgain(cause);
   if (cause?.status === 401 || cause?.status === 403) return denied;
   if (cause?.code === 'CONFLICT_REFUSED') return cause.message;
   if (cause?.status === 409) return 'Modules changed since you opened this page.';
@@ -90,8 +92,8 @@ export default function WorkspaceModules({client, onChanged}) {
       if (token.signal.aborted) return;
       const free = after.focus && (after.notice || hold.settle());
       setState({status: 'failed', focus: free ? {to: 'message'} : null,
-        error: [401, 403].includes(cause?.status) ? denied
-          : (after.notice ? 'The change was saved. ' : '') + 'We couldn’t load modules.'});
+        error: signInAgain(cause) || ([401, 403].includes(cause?.status) ? denied
+          : (after.notice ? 'The change was saved. ' : '') + 'We couldn’t load modules.')});
     }
   }
   function start(after) {

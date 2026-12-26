@@ -283,7 +283,7 @@ test('errors classify into conflict, forbidden, unavailable, not-found and valid
   assert.match(describeGrantsError(refusal(409,'x')).message,/This record changed; reload/);
   assert.deepEqual([describeGrantsError(refusal(404,'x')).kind,describeGrantsError(refusal(404,'x')).message],['not-found','Not found or not available to your role.']);
   assert.deepEqual([describeGrantsError(refusal(403,'x','MODULE_UNAVAILABLE')).kind,describeGrantsError(refusal(403,'x','MODULE_UNAVAILABLE')).message],['unavailable','Grants is not available for this organization.']);
-  assert.equal(describeGrantsError(refusal(403,'Recent authentication is required.')).kind,'reauth');
+  assert.equal(describeGrantsError(refusal(403,'Recent authentication is required.','SIGN_IN_AGAIN')).kind,'reauth');
   assert.equal(describeGrantsError(refusal(403,'nope')).kind,'forbidden');
   assert.deepEqual([describeGrantsError(refusal(400,'Amount is invalid.')).kind,describeGrantsError(refusal(400,'Amount is invalid.')).message],['invalid','Amount is invalid.']);
   assert.equal(describeGrantsError(Object.assign(new Error('offline'),{code:'NETWORK_ERROR',status:0})).kind,'network');
@@ -608,7 +608,31 @@ test('editing a grant sends only changes with the version, clears optional text 
   assert.deepEqual(fieldNames(late),['name','requestedCents','applicationDeadline','externalRef','notes'],'the funder and currency cannot change after preparing');
 });
 
+test('the grant currency field refuses currencies without two decimals but keeps the one a grant already has',()=>{
+  const h=hookHarness('src/production/GrantsEditDialog.jsx'),client=stubClient({});
+  const fresh=h.render(editProps(client));
+  for(const code of ['HUF','PKR','IDR','COP'])assert.ok(!specNamed(fresh,{},'currency').validate(code,{}),code);
+  for(const code of ['JPY','KRW','kwd','BHD','TND'])assert.match(specNamed(fresh,{},'currency').validate(code,{}),/two decimal places/,code);
+  const legacy=h.render(editProps(client,{grant:grant({stage:'preparing',currency:'JPY'})}));
+  assert.ok(!specNamed(legacy,{},'currency').validate('JPY',{}));
+  assert.match(specNamed(legacy,{},'currency').validate('KWD',{}),/two decimal places/);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
+// The saved base currency of the workspace.
+test('the grant form always accepts the workspace base currency, and both places that open it pass it on',async()=>{
+  const form=hookHarness('src/production/GrantsEditDialog.jsx').render(editProps(stubClient({}),{baseCurrency:'JPY'})),spec=specNamed(form,{},'currency');
+  assert.ok(!spec.validate('JPY',{}));assert.equal(spec.value,'JPY');
+  assert.match(spec.validate('KWD',{}),/two decimal places/);
+  const client=stubClient({'GET /grants':{grants:[],nextCursor:null,baseCurrency:'JPY'},[`GET /grants/${ID(100)}`]:{grant:grant(),baseCurrency:'JPY'}}),api=createGrantsApi(client);
+  assert.equal((await api.listGrants({})).baseCurrency,'JPY');
+  assert.equal((await api.getGrant(ID(100))).baseCurrency,'JPY');
+  const pipeline=hookHarness('src/production/GrantsPipeline.jsx'),props=pipelineProps(client,{seed:{pipeline:{grants:[grant()],nextCursor:null,baseCurrency:'JPY'}}});
+  let tree=pipeline.render(props);buttonLabelled(tree,'New grant').props.onClick();tree=pipeline.render(props);
+  assert.equal(find(tree,node=>node.type?.name==='GrantsEditDialog').props.baseCurrency,'JPY');
+  assert.match(source('src/production/GrantsDetail.jsx'),/<GrantsEditDialog \{\.\.\.common\} baseCurrency=\{data\.baseCurrency\}\/>/);
+});
+
 // Pipeline: a table (never drag and drop), filters, cursor paging, text status.
 // ---------------------------------------------------------------------------------------------------------------
 

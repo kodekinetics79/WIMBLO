@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createGrantsApi} from './grantsApi.js';
 import {DOCUMENT_CATEGORIES,DOCUMENT_STATUSES,VISIBILITIES} from './grantsLabels.js';
@@ -88,11 +89,11 @@ export function EvidenceUploadDialog({client,access,grant,today,pending,onPendin
     // A definitive refusal lets the user start a new upload. Never reuse the failed request ID.
     onPending(null);
     if(pending)setFile(null);
-    setError(refusal(e.status));
-   }else if(!pending&&[401,403].includes(e.status))setError(refusal(e.status));
+    setError(signInAgain(e)||refusal(e.status));
+   }else if(!pending&&[401,403].includes(e.status))setError(signInAgain(e)||refusal(e.status));
    else{
     onPending(attempt);
-    setError((refusal(e.status)||'Upload unconfirmed.')+' Retry with the same file before leaving this grant.');
+    setError(unconfirmedSignIn(e,'The upload is still unconfirmed.')||(refusal(e.status)||'Upload unconfirmed.')+' Retry with the same file before leaving this grant.');
    }
   }finally{
    if(flight.current===controller){flight.current=null;setBusy(false);}
@@ -158,7 +159,7 @@ export function EvidenceDownload({client,access,grantId,item}){
     anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
    }
   }catch(e){
-   if(!signal.aborted)setError(refusal(e.status)||'Could not verify this file. Refresh the grant and try again.');
+   if(!signal.aborted)setError(signInAgain(e)||refusal(e.status)||'Could not verify this file. Refresh the grant and try again.');
   }finally{if(flight.current===request){flight.current=null;setBusy(false);}}
  }
  return <div className="gr-evidence-file">

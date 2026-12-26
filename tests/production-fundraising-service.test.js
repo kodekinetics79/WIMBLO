@@ -396,6 +396,24 @@ test('getGiftForJob returns exactly the job contract shape or null',async()=>{
 
 // ---- repository: settings, campaigns, designations, pledges, donor summary ---
 
+test('settings refuse a currency that does not use two decimals, and keep one saved before that rule',async()=>{
+  for(const code of ['HUF','PKR','IDR','COP']){
+    const first=scripted({'fr-settings:lock':[],'fr-settings:insert':[settingsRow({base_currency:code})],'fr-event:insert':{rows:[],rowCount:1}});
+    await createFundraisingRepository({tenantPool:first.pool,clock}).updateSettings({...base,baseCurrency:code,fiscalYearStartMonth:7,acknowledgementTaskEnabled:false});
+    assert.ok(first.names().includes('fr-settings:insert'),code);
+  }
+  for(const code of ['JPY','KRW','KWD','BHD','TND','ZZZ']){
+    const first=scripted({'fr-settings:lock':[]});
+    await assert.rejects(createFundraisingRepository({tenantPool:first.pool,clock}).updateSettings({...base,baseCurrency:code,fiscalYearStartMonth:7,acknowledgementTaskEnabled:false}),INVALID,code);
+    assert.ok(!first.names().includes('fr-settings:insert'),code);
+    const change=scripted({'fr-settings:lock':[settingsRow()],'fr-settings:usage':[{used:false}]});
+    await assert.rejects(createFundraisingRepository({tenantPool:change.pool,clock}).updateSettings({...base,baseCurrency:code,fiscalYearStartMonth:7,acknowledgementTaskEnabled:false,expectedVersion:3}),INVALID,code);
+    assert.ok(!change.names().includes('fr-settings:update'),code);
+  }
+  const legacy=scripted({'fr-settings:lock':[settingsRow({base_currency:'JPY'})],'fr-settings:update':[settingsRow({version:4,base_currency:'JPY',fiscal_year_start_month:1})],'fr-event:insert':{rows:[],rowCount:1}});
+  assert.equal((await createFundraisingRepository({tenantPool:legacy.pool,clock}).updateSettings({...base,baseCurrency:'JPY',fiscalYearStartMonth:1,acknowledgementTaskEnabled:false,expectedVersion:3})).baseCurrency,'JPY');
+});
+
 test('settings: first save needs no version, later saves are version-guarded, and the currency is frozen once records exist',async()=>{
   const first=scripted({'fr-settings:lock':[],'fr-settings:insert':[settingsRow({version:1})],'fr-event:insert':{rows:[],rowCount:1}});
   const created=await createFundraisingRepository({tenantPool:first.pool,clock}).updateSettings({...base,actorRole:'owner',baseCurrency:'usd',fiscalYearStartMonth:7,acknowledgementTaskEnabled:false});

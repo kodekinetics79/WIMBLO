@@ -404,6 +404,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,auditSession);
       const existing=await readSettings(session,tenant,'update');
+      if(next.baseCurrency!==existing?.baseCurrency)rules.twoDecimalCurrency(next.baseCurrency);
       let saved;
       if(!existing){
         if(next.expectedVersion!==null&&next.expectedVersion!==0)conflict('Settings version conflict. Reload before retrying.');

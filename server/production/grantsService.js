@@ -23,10 +23,11 @@ const safeAmount=(value,label)=>{if(!Number.isSafeInteger(value)||value<0)persis
 const sum=(total,value,label)=>safeAmount(total+safeAmount(value,label),label);
 
 // The fundraising pack stays the only reader of its tables: gifts are read through its service, which authorizes fundraising itself.
-// Its getGift answers {gift,events,receipts}; grants only needs the gift. A missing fundraising service means no reader (links forbidden, reconciliation unavailable).
+// Its getGift answers {gift,events,receipts}; grants only needs the gift, and from getSettings only the base currency. A missing fundraising service means no reader (links forbidden, reconciliation unavailable).
 export function giftReaderFor(fundraisingService){
   if(!fundraisingService||typeof fundraisingService.getGift!=='function')return null;
-  return Object.freeze({getGift:async input=>(await fundraisingService.getGift(input))?.gift??null});
+  return Object.freeze({getGift:async input=>(await fundraisingService.getGift(input))?.gift??null,
+    getBaseCurrency:async input=>(await fundraisingService.getSettings?.(input))?.baseCurrency??null});
 }
 
 export function createGrantsService({repository,moduleService,giftReader=null,summary=null,clock=()=>new Date()}={}){
@@ -51,6 +52,19 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     const detail=found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:false}),'Grant was not found.');
     return detail.grant;
   }
+
+  // {baseCurrency} when fundraising has saved one and this caller may read it; otherwise nothing.
+  async function workspaceCurrency({tenantId,actorRole,actorIdentityId}){
+    try{
+      const baseCurrency=await giftReader?.getBaseCurrency?.({tenantId,actorRole,actorIdentityId});
+      return baseCurrency?{baseCurrency}:{};
+    }catch(error){
+      if(error?.code===PERSISTENCE_CODES.ISOLATION)return {};
+      throw error;
+    }
+  }
+  // Only this service may say what the base currency is, so a supplied value is dropped.
+  const withCurrency=async({baseCurrency,...input})=>({...input,...(input.currency===undefined?{}:await workspaceCurrency(input))});
 
   async function reconciliation(input){
     if(!isUuid(input.grantId))invalid('Grant ID is invalid.');
@@ -111,10 +125,10 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
   }
 
   return Object.freeze({
-    listGrants:read(input=>repository.listGrants(input.tenantId,{stage:input.stage,funderPartyId:input.funderPartyId,deadlineFrom:input.deadlineFrom,deadlineTo:input.deadlineTo,limit:input.limit,cursor:input.cursor,includeAdmin:includeAdmin(input)})),
-    getGrant:read(async input=>found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:includeAdmin(input)}),'Grant was not found.')),
-    createGrant:write(input=>repository.createGrant(input)),
-    updateGrant:write(input=>repository.updateGrant(input)),
+    listGrants:read(async input=>({...await repository.listGrants(input.tenantId,{stage:input.stage,funderPartyId:input.funderPartyId,deadlineFrom:input.deadlineFrom,deadlineTo:input.deadlineTo,limit:input.limit,cursor:input.cursor,includeAdmin:includeAdmin(input)}),...await workspaceCurrency(input)})),
+    getGrant:read(async input=>({...found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:includeAdmin(input)}),'Grant was not found.'),...await workspaceCurrency(input)})),
+    createGrant:write(async input=>repository.createGrant(await withCurrency(input))),
+    updateGrant:write(async input=>repository.updateGrant(await withCurrency(input))),
     changeStage:write(input=>repository.transitionStage({...input,route:'stage'})),
     reopenGrant:write(input=>repository.transitionStage({...input,route:'reopen'}),ADMIN_ROLES),
     amendAward:write(input=>repository.amendAward(input)),

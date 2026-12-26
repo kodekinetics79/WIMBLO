@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import * as taskDates from '../src/production/taskDateTime.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -502,3 +503,14 @@ for(const [label,wrong] of [['missing',{}],['different',{mappingSha256:'b'.repea
   assert.match(markup(h.render()),/role="alert"/);assert.equal(h.calls.length,2);
  });
 }
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('an unconfirmed apply that then meets an old sign-in says to check the import history before trying again',async()=>{
+ let commits=0;
+ const h=await make({respond:async path=>{if(!path.endsWith('/commit'))return {batch};if(++commits===1)throw Object.assign(new Error('No response'),{code:'NETWORK_ERROR',status:0});throw staleSignIn();}});
+ await h.preview();h.confirm();await click(h.render(),'Apply reviewed import');await click(h.render(),'Retry apply');
+ const text=markup(h.render());
+ assert.match(text,/Could not confirm the import outcome\./);assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),text);
+ assert.match(text,/After signing in, check the import history to see whether it was saved before trying again\./);
+ assert.doesNotMatch(text,/Retry apply with the same reviewed file/);
+});

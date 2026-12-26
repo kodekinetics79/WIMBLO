@@ -160,7 +160,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
  // ---- grants: create and update -----------------------------------------------
 
  async function createGrant(input){
-  const {tenant,actor,includeAdmin}=actorOf(input),grantId=assertUuid(input.grantId??randomUUID(),'Grant ID'),grant=rules.normalizeGrantInput(input);
+  const {tenant,actor,includeAdmin}=actorOf(input),grantId=assertUuid(input.grantId??randomUUID(),'Grant ID'),grant=rules.normalizeGrantInput(input,{baseCurrency:input.baseCurrency});
   return tenantPool.withTransaction(tenant,async session=>{
    await requireActiveMembership(session,tenant,actor);
    await requireOrganization(session,tenant,grant.funderPartyId);
@@ -182,7 +182,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   return tenantPool.withTransaction(tenant,async session=>{
    await requireActiveMembership(session,tenant,actor);
    const existing=await lockGrant(session,tenant,grantId,'update',expected);
-   const {next,changedFields}=rules.normalizeGrantPatch(existing,patch);
+   const {next,changedFields}=rules.normalizeGrantPatch(existing,patch,{baseCurrency:input.baseCurrency});
    if(changedFields.includes('funderPartyId'))await requireOrganization(session,tenant,next.funderPartyId);
    // Unlinked gift links stay as rows and their composite FK pins the currency, so any link row blocks a currency change.
    if(changedFields.includes('currency')&&(await session.query('/*gr-grant:links-any*/ SELECT 1 AS one FROM grant_gift_links WHERE tenant_id=$1 AND grant_id=$2 LIMIT 1',[tenant,grantId])).rows.length)conflict('This grant has gift link history, so its currency can no longer change.');

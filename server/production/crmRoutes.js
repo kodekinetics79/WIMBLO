@@ -6,6 +6,7 @@ import {MIMEType,TextDecoder} from 'node:util';
 import {createCrmAuditService} from './crmAuditService.js';
 import {createCrmSettingsService} from './crmSettingsService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const uuid=z.string().uuid();
 const partySchema=z.object({
@@ -129,32 +130,32 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
   if(!app||typeof app.get!=='function')throw new TypeError('CRM routes require an Express app.');
   if(!crmService||typeof crmService!=='object')throw new TypeError('CRM routes require crmService.');
   for(const [name,value] of [['requireTenantSession',requireTenantSession],['requireCsrf',requireCsrf],['requireRecentAuthentication',requireRecentAuthentication]])if(typeof value!=='function')throw new TypeError(`CRM routes require ${name}.`);
-  const readRole=(req,res,next)=>{
+  const readRole=roleCheck((req,res,next)=>{
     const role=req.productionSession?.membership?.role;
     if(!['owner','admin','staff','viewer'].includes(role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM read role is required.');
     next();
-  };
-  const writeRole=(req,res,next)=>{
+  });
+  const writeRole=roleCheck((req,res,next)=>{
     const role=req.productionSession?.membership?.role;
     if(!['owner','admin','staff'].includes(role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM write role is required.');
     next();
-  };
-  const exportRole=(req,res,next)=>{
+  });
+  const exportRole=roleCheck((req,res,next)=>{
     if(!['owner','admin'].includes(req.productionSession?.membership?.role)&&
        !hasManagerGrant(req.productionSession,'export',req.body?.definition?.dataset)){
       return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM export role is required.');
     }
     next();
-  };
-  const importRole=(req,res,next)=>{
+  });
+  const importRole=roleCheck((req,res,next)=>{
     if(!['owner','admin'].includes(req.productionSession?.membership?.role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM import role is required.');
     next();
-  };
+  });
   const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,writeRole];
-  const pipelineAdmin=(req,res,next)=>{
+  const pipelineAdmin=roleCheck((req,res,next)=>{
     if(!['owner','admin'].includes(req.productionSession?.membership?.role))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Pipeline administration is unavailable.');
     next();
-  };
+  });
   const exporter=[requireTenantSession,requireCsrf,requireRecentAuthentication,exportRole];
   const importer=[requireTenantSession,requireCsrf,requireRecentAuthentication,importRole];
   const read=[requireTenantSession,readRole];

@@ -8,7 +8,10 @@ import {createMarketingRunService} from '../../server/production/marketingRuns.j
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -111,7 +114,7 @@ test('Default production mode refuses every attempt to simulate or send an appro
  const {campaignId}=approval;
  const before={mode:'disabled',sent:0,current:true,eligible:true,run:null};
  assert.deepEqual(await owner(status(campaignId)),before);
- await owner(endpoint(campaignId),runBody(approval),409);
+ await owner(endpoint(campaignId),runBody(approval),{status:409,body:{error:'Not available yet: no email provider is connected.',code:'CONFLICT_REFUSED'}});
  await staff(endpoint(campaignId),runBody(approval),403);
  await owner(endpoint(campaignId),{...runBody(approval),mode:'test_only'},400);
  assert.deepEqual(await staff(status(campaignId)),before);
@@ -244,7 +247,7 @@ test('In-process simulations bind a current campaign to one verified event, with
   const set=at=>privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3::timestamptz
    WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL`,tenantId,b.owner.identityId,at);
   await set(new Date(Date.now()-3600000).toISOString());
-  try{await admin(view,undefined,403);await admin(url,input,403);}finally{await set(original.stamp);}
+  try{await admin(view,undefined,signInAgain);await admin(url,input,signInAgain);}finally{await set(original.stamp);}
   await unchanged(before,length);
  });
 

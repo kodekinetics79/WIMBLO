@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
@@ -77,6 +78,7 @@ function usableHistory(result,trail){
  return true;
 }
 function historyError(error){
+ if(signInAgain(error))return signInAgain(error);
  switch(errorStatus(error)){
   case 401:return 'Your session expired. Sign in again to browse imports.';
   case 403:return 'Import history is unavailable. Check your role and sign in again.';
@@ -87,8 +89,8 @@ function historyError(error){
 function requestError(error,stage){
  const status=errorStatus(error);
  if(status===401)return 'Your session expired. Sign in again before starting an import review.';
- if(status===403&&/recent authentication/i.test(error?.message??''))return 'Confirm your identity by signing in again, then retry.';
- if(status===403)return 'The import was not authorized. Check your role, or sign in again if your recent authentication expired.';
+ if(signInAgain(error))return signInAgain(error);
+ if(status===403)return 'The import was not authorized. Check your role, or confirm your identity by signing in again.';
  if(status===409)return stage==='apply'?'The import review is stale. Preview the exact file again before applying.':'The import conflicts with saved source mappings or existing records. Review the source and its external keys before trying again.';
  if(status===400||status===422)return 'The file was not accepted. Verify the required columns, values, row limit and source system.';
  if(status===413)return 'The file exceeds the allowed size of 1 MiB.';
@@ -96,6 +98,7 @@ function requestError(error,stage){
  return stage==='apply'?'The import was not confirmed. Retry the same reviewed file.':'Could not complete the preview. Retry the same file.';
 }
 function reversalError(error,stage){
+ if(signInAgain(error))return signInAgain(error);
  const status=errorStatus(error);
  if(status===401)return 'Your session expired. Sign in again, then review the batch.';
  if(status===403)return 'The reversal was not authorized. Verify your role or recent sign-in before retrying.';
@@ -324,7 +327,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
      // The transaction may have committed even without a response. Never allocate
      // a second key until its outcome is known; replay this exact prepared batch.
      pendingOutcome.current=true;setUncertain(true);
-     setError('Could not confirm the import outcome. Retry apply with the same reviewed file to check the result. Do not import it again with a different key.'+(errorStatus(e)===403?' Your import is not authorized; verify your role or recent sign-in.':''));
+     setError(unconfirmedSignIn(e,'Could not confirm the import outcome.','check the import history to see whether it was saved')||'Could not confirm the import outcome. Retry apply with the same reviewed file to check the result. Do not import it again with a different key.'+(errorStatus(e)===403?' Your import is not authorized; verify your role or recent sign-in.':''));
     }else{
      if(errorStatus(e)===409){
       item.batch=null;item.confirmed=false;item.idempotencyKey=newKey();setPreview(null);setConfirmed(false);item.reviewable=['people','organizations'].includes(item.entityType);setReviewable(item.reviewable);
@@ -401,7 +404,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
    reversalHeading.current?.focus();
   }catch(e){if(isCurrent(controller)){
    reversalHeading.current?.focus();
-   setReversalErrorText(checking?'Could not confirm reversal status. Keep the exact request and retry when access is restored.':reversalError(e,'review'));
+   setReversalErrorText(checking?unconfirmedSignIn(e,'Could not confirm reversal status.','check the import history to see whether it was saved')||'Could not confirm reversal status. Keep the exact request and retry when access is restored.':reversalError(e,'review'));
   }}
   finally{finish(controller);}
  }
@@ -426,7 +429,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
     prepared.rejected=true;
     setReversalUncertain(true);setReversalErrorText('The retry was rejected. Check reversal status to retrieve a receipt or review the batch again.');
    }else if(existing||uncertainError(e)){
-    setReversalUncertain(true);setReversalErrorText('Could not confirm the reversal outcome. Retry the same request or check the saved receipt. Do not start a new reversal.'+(errorStatus(e)===403?' Verify your role or recent sign-in.':''));
+    setReversalUncertain(true);setReversalErrorText(unconfirmedSignIn(e,'Could not confirm the reversal outcome.','check the import history to see whether it was saved')||'Could not confirm the reversal outcome. Retry the same request or check the saved receipt. Do not start a new reversal.'+(errorStatus(e)===403?' Verify your role or recent sign-in.':''));
    }else{
     pendingReversal.current=null;setReversalConfirmed(false);
     if([400,404,409,422].includes(errorStatus(e)))resetReversalReview();

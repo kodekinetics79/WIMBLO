@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceConnection.css';
 
 const path = '/crm/connection';
@@ -53,6 +54,7 @@ function verifyChange(before,action,result) {
     ||row.noticesEnabled!==(action==='enableNotices')||result.credential!==undefined)throw new Error();
 }
 function failure(cause,writing) {
+  if(signInAgain(cause))return signInAgain(cause);
   if([401,403,428].includes(cause?.status))return 'Owners need a recent sign-in. Check your access and sign in again.';
   if(cause?.status===409)return 'The connection or notice changed. Refresh the connection and review it again.';
   if(cause?.status===503)return 'The service is unavailable. Refresh the connection to check the latest status.';

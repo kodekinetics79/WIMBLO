@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -10,7 +12,7 @@ const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.ur
 function component(file,react=React){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
@@ -180,4 +182,11 @@ test('link mode treats a reply without a usable link as unconfirmed and never re
     assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
     assert.equal(h.field('invitation-link'),null);assert.match(h.html(),/role="alert"/);assert.match(h.html(),/revoke/i);
   }
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on invitations, loading or sending, shows the shared sentence',async()=>{
+  const load=await ready(()=>{throw staleSignIn();});assert.ok(load.html().includes(SIGN_IN_AGAIN_MESSAGE));
+  const send=await ready((path,options)=>{if(options.method)throw staleSignIn();return page();});
+  review(send);await send.click('Send invitation');assert.ok(send.html().includes(SIGN_IN_AGAIN_MESSAGE));
 });

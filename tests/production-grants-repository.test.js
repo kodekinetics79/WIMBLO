@@ -162,6 +162,15 @@ test('createGrant refuses a funder that is not an organization, an inactive acto
   await assert.rejects(()=>make({}).repo.createGrant(createInput(over)),INVALID,JSON.stringify(over));
 });
 
+test('a grant write may use the workspace base currency the service supplies, and no other',async()=>{
+ const f=make({'gr-org:exists':[{ok:1}],'gr-grant:insert':[grantRow()],'gr-grant:get':[viewRow()],'gr-event:insert':{rows:[],rowCount:1}});
+ await f.repo.createGrant(createInput({currency:'jpy',baseCurrency:'JPY'}));
+ assert.ok(f.calls.find(call=>call.sql.includes('/*gr-grant:insert*/')).values.includes('JPY'));
+ await assert.rejects(()=>make({}).repo.createGrant(createInput({currency:'KWD',baseCurrency:'JPY'})),INVALID);
+ const change=make({'gr-grant:lock':[grantRow()],'gr-grant:links-any':[],'gr-grant:update':[grantRow({currency:'JPY',version:2})],'gr-grant:get':[viewRow({currency:'JPY',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
+ assert.equal((await change.repo.updateGrant({...ctx,grantId,expectedVersion:1,currency:'JPY',baseCurrency:'JPY'})).currency,'JPY');
+});
+
 test('updateGrant locks the grant, checks the version, validates the patch and writes with a version guard',async()=>{
  const f=make({'gr-grant:lock':[grantRow()],'gr-grant:update':[grantRow({name:'Renamed',version:2})],'gr-grant:get':[viewRow({name:'Renamed',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
  const grant=await f.repo.updateGrant({...ctx,grantId,expectedVersion:1,name:'Renamed',notes:'x'});

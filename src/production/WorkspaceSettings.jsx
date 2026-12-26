@@ -1,3 +1,4 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERMS, isTerm, resolveTerms, sameWording} from '../../shared/organizationWording.js';
@@ -95,7 +96,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
       } catch (cause) {
         if (controller.signal.aborted) return;
         hold.settle();
-        setState({status: 'failed', error: cause?.status === 403 ? denied : 'We couldn’t load workspace settings.'});
+        setState({status: 'failed', error: signInAgain(cause) || (cause?.status === 403 ? denied : 'We couldn’t load workspace settings.')});
       }
     }
     load();
@@ -148,6 +149,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
       if (scope.current !== token) return;
       const status = cause?.status;
       const error = status === 409 ? 'Workspace settings changed since you opened this page.'
+        : signInAgain(cause) ? signInAgain(cause)
         : status === 403 || status === 401 ? denied
         : status === 400 ? 'The settings weren’t accepted. Check the name, locale, currency, time zone and words.'
         : 'We couldn’t confirm whether the changes were saved.';

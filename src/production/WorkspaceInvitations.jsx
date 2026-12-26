@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const path = '/auth/invitations';
 const roles = {viewer: 'Viewer', staff: 'Staff', admin: 'Admin'};
@@ -55,7 +56,7 @@ export default function WorkspaceInvitations({client, role}) {
         error: warning, focus: warning ? 'message' : !focus ? '' : cursor ? 'row-' + previous.length : 'history'});
     } catch (cause) {
       if (compare) focus = hold.settle();
-      const error = refused(cause) ? denied : 'Invitation history is unavailable. Refresh invitations to try again.';
+      const error = signInAgain(cause) || (refused(cause) ? denied : 'Invitation history is unavailable. Refresh invitations to try again.');
       update(token, {...empty, error: warning ? warning + ' ' + error : error, focus: focus ? 'message' : ''});
     }
   }
@@ -130,7 +131,7 @@ export default function WorkspaceInvitations({client, role}) {
         ...(!row && {email: '', role: 'viewer'}), notice: row ? 'Invitation revoked.' : 'Invitation created.'});
     } catch (cause) {
       if (!current(token)) return;
-      if (refused(cause)) return update(token, {...empty, error: denied, focus: 'message'});
+      if (refused(cause)) return update(token, {...empty, error: signInAgain(cause) || denied, focus: 'message'});
       const warning = row ? 'Revocation was not confirmed. Check the invitation status before trying again.'
         : 'We couldn’t confirm this invitation. Check the history and revoke any pending invitation for this address before sending another.';
       update(token, {busy: '', review: null});
