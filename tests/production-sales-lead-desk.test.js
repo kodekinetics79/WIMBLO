@@ -30,8 +30,8 @@ const find=(node,predicate)=>{
 };
 const requestError=status=>Object.assign(new Error('Private server details'),{status});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function harness({rows=[],parties=[party],respond,synthetic=false,onConverted,words}={}){
- const wording=words&&{useWording:()=>({terms:resolveTerms('charity',words),apply(){}})};
+function harness({rows=[],parties=[party],respond,synthetic=false,onConverted,words,settings}={}){
+ const wording=(words||settings)&&{useWording:()=>({terms:resolveTerms('charity',words),apply(){},defaultCurrency:'USD',...settings})};
  const code=transformSync(readFileSync(new URL('../src/production/LeadDesk.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  const state=[],effects=[],calls=[],converted=[],draftStates=[];
  let index=0;
@@ -626,4 +626,15 @@ test('search results and the missing-name message use the workspace words, witho
  assert.match(renderToStaticMarkup(h.render()),/<strong>Elena Good<\/strong> · contact · /);
  await h.click('Convert lead');
  assert.match(renderToStaticMarkup(h.render()),/Enter a name of up to 200 characters for the Order\./);
+});
+
+test('a new lead starts in the workspace default currency, keeps a typed one, and never assumes a currency',async()=>{
+ const settings={defaultCurrency:'GBP'},h=harness({settings});await h.flush();
+ assert.equal(h.field('leadCurrency').props.value,'GBP');
+ await prepare(h);assert.equal(h.field('leadCurrency').props.value,'cad');
+
+ const unread={defaultCurrency:undefined},late=harness({settings:unread});await late.flush();
+ assert.equal(late.field('leadCurrency').props.value,'');
+ late.change('leadSource','Referral');unread.defaultCurrency='EUR';
+ assert.equal(late.field('leadCurrency').props.value,'EUR','the default still arrives after typing elsewhere');
 });

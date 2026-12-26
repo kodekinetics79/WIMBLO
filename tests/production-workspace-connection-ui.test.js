@@ -106,18 +106,32 @@ test('rotation and revocation check the saved version and turn notices off',asyn
   assert.match(h.html(),/Revoked/);assert.ok(h.field('Issue credential'));assert.equal(h.field('Rotate credential'),null);
 });
 
-test('a missing receiver or expiry prevents notice delivery but allows disabling and revocation',async()=>{
-  const noReceiver=await ready(api(active,{receiver:false}));assert.ok(noReceiver.field('Enable notices')?.props.disabled);
-  assert.match(noReceiver.html(),/receiver.*unavailable/i);
-  for(const options of [{receiver:false},{receiver:true}]){
-    const h=await ready(api(options.receiver?{...enabled,expiresAt:'2026-01-01T00:00:00Z'}:enabled,{...options,notices:[failed]}));
-    assert.ok(h.field('Disable notices'));assert.ok(h.field('Revoke credential'));assert.ok(h.field('Rotate credential'));
-    for(const name of ['Dispatch notices','Retry notice']){
-      const button=h.field(name);if(button){assert.ok(button.props.disabled);h.click(name);}
-      assert.equal(h.field('Confirm change'),null);
-    }
-    assert.equal(h.calls.filter(call=>call.method).length,0);
+test('without a receiver the notices part and its developer wording are hidden',async()=>{
+  const off=await ready(api(active,{receiver:false,notices:[failed]}));
+  assert.doesNotMatch(off.html(),/receiver|notice|dispatch/i);
+  for(const name of ['Enable notices','Disable notices','Dispatch notices','Retry notice'])assert.equal(off.field(name),null,name);
+  assert.ok(off.field('Rotate credential'));
+  off.click('Revoke credential');assert.doesNotMatch(off.html(),/receiver|notice/i);
+
+  // Notices left on can still be turned off, in plain words.
+  const on=await ready(api(enabled,{receiver:false,notices:[failed],write:()=>({connection:{...active,version:3}})}));
+  assert.match(on.html(),/Change notices are not available/);
+  assert.doesNotMatch(on.html(),/receiver|dispatch|Retry notice|Recent notices/i);
+  await confirm(on,'Disable notices');
+  assert.deepEqual(on.calls.filter(call=>call.method).at(-1).body,{action:'disableNotices',expectedVersion:2});
+  assert.doesNotMatch(on.html(),/receiver|dispatch/i);
+
+  const failing=await ready(()=>{throw refusal(503);});assert.doesNotMatch(failing.html(),/receiver/i);
+});
+
+test('expiry prevents notice delivery but allows disabling and revocation',async()=>{
+  const h=await ready(api({...enabled,expiresAt:'2026-01-01T00:00:00Z'},{notices:[failed]}));
+  assert.ok(h.field('Disable notices'));assert.ok(h.field('Revoke credential'));assert.ok(h.field('Rotate credential'));
+  for(const name of ['Dispatch notices','Retry notice']){
+    const button=h.field(name);if(button){assert.ok(button.props.disabled);h.click(name);}
+    assert.equal(h.field('Confirm change'),null);
   }
+  assert.equal(h.calls.filter(call=>call.method).length,0);
 });
 
 test('notice changes are reviewed separately and only failed events can be retried',async()=>{

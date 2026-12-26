@@ -74,7 +74,11 @@ export function stageForecast(opportunities,stages,month=''){
   .map(({stageId,name})=>({stageId,name,rows:currencyRows(result.groups.get(stageId))}));
 }
 
-export function formatForecastAmount(units,currency='USD'){
+// Groups the exact decimal text in the given locale without passing it through a floating-point number.
+export function formatForecastAmount(units,currency,locale){
  const [whole,fraction]=formatSalesAmount(units,currency).split('.');
- return BigInt(whole).toLocaleString('en-US')+(fraction?'.'+fraction:'');
+ const grouped=BigInt(whole).toLocaleString(locale);
+ if(!fraction)return grouped;
+ const point=new Intl.NumberFormat(locale).formatToParts(1.5).find(part=>part.type==='decimal').value;
+ return grouped+point+new Intl.NumberFormat(locale,{minimumIntegerDigits:fraction.length,useGrouping:false}).format(Number(fraction));
 }

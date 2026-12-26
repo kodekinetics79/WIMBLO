@@ -29,7 +29,7 @@ test('weighted cents are rounded half up once per currency, even above Number.MA
  const [total]=forecast.openForecast(large).rows;
  assert.equal(total.gross,27021597764222973n);
  assert.equal(total.weighted,13510798882111487n);
- assert.equal(forecast.formatForecastAmount(total.weighted),'135,107,988,821,114.87');
+ assert.equal(forecast.formatForecastAmount(total.weighted,'USD','en-US'),'135,107,988,821,114.87');
 });
 
 test('a missing, duplicate or invalid opportunity suppresses all totals, even outside the selected month',()=>{
@@ -42,12 +42,12 @@ test('a missing, duplicate or invalid opportunity suppresses all totals, even ou
  assert.equal(forecast.openForecast(sample,'2027-13'),null);
 });
 
-function render(opportunities,stages,month){
+function render(opportunities,stages,month,locale='en-US'){
  const module={exports:{}};
  const source=readFileSync(new URL('../src/production/SalesForecast.jsx',import.meta.url),'utf8');
  const code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
  const react=month?{...React,useState:()=>[month,()=>{}]}:React;
- const require=id=>({'react':react,'../../shared/salesForecast.js':forecast,'./SalesForecast.css':{}})[id];
+ const require=id=>({'react':react,'../../shared/salesForecast.js':forecast,'./SalesForecast.css':{},'./wording.jsx':{useWording:()=>({locale})}})[id];
  new Function('require','module','exports',code)(require,module,module.exports);
  return renderToStaticMarkup(React.createElement(module.exports.default,{opportunities,stages}));
 }
@@ -122,3 +122,11 @@ test('forecast formats explicit monetary scales and rejects a mismatched scale',
  for(const amount of ['JPY 1,234','JPY 617','KWD 1.001','KWD 0.501'])assert.ok(html.includes(amount),amount);
  assert.equal(forecast.openForecast([{...dinar,currencyScale:2}]),null);
 });
+
+test('forecast months and amounts follow the workspace locale without losing exactness',()=>{
+ const markup=render(sample,undefined,undefined,'de-DE');
+ assert.match(markup,/>Januar 2027</);
+ assert.match(markup,/USD 10,99/);
+ assert.equal(forecast.formatForecastAmount('13510798882111488737','KWD','de-DE'),'13.510.798.882.111.488,737');
+ assert.equal(forecast.formatForecastAmount('1234567','JPY','en-IN'),'12,34,567');
+ });
