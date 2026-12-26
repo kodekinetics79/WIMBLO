@@ -31,6 +31,7 @@ function setup(respond,{access=writer,download=false,initial=null,item=paper}={}
  let index=0,pending=initial;
  const state=[],calls=[],done=[];
  const {EvidenceUploadDialog,EvidenceDownload}=component('GrantsEvidence',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=index++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[index++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
  const request=async(path,options)=>{calls.push({path,...options});return respond(calls.length,options);};

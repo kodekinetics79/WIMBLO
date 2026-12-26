@@ -4,6 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {intelligenceAccess,intelligenceApi} from './IntelligenceApi.js';
 import {useWording} from './wording.jsx';
 import './Intelligence.css';
+import {lower} from '../../shared/organizationWording.js';
 
 export function Time({value,precise=false}){
  const {locale}=useWording();
@@ -28,6 +29,7 @@ export function IntelligenceSession({client,access}){
  const hold=useLoadFocus();
  const {write}=intelligenceAccess(access),api=intelligenceApi(client);
  const {policy,list,verified}=view;
+ const {terms}=useWording();
 
  function cancel(){
   const op=active.current;
@@ -185,7 +187,7 @@ export function IntelligenceSession({client,access}){
     <button type="button" className="prod-secondary" onClick={()=>refresh(list.page)}>Refresh priorities</button>
    </div>
    <small>Updated <Time value={list.asOf}/>{list.hasMore||list.page>1?' · Page '+list.page:null}</small>
-   {list.items.length?<><p>To edit a task, open its record in People &amp; organizations or Sales.</p>
+   {list.items.length?<><p>To edit a task, open its record in {terms.person.plural} &amp; {lower(terms.organization.plural)} or Sales.</p>
     <ol className="intel-list" aria-label="Tasks in due order">
      {list.items.map(item=>{
       const checked=matches(verified?.item,item);

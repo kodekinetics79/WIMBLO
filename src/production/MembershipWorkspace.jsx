@@ -6,6 +6,8 @@ import {MemberSelfAccess} from './MemberSelf.jsx';
 import {createMemberSelfApi} from './MemberSelfApi.js';
 import {MembershipDues} from './MembershipDues.jsx';
 import './Membership.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const statuses={active:'Active',scheduled:'Scheduled',cancelled:'Cancelled',expired:'Expired'};
 const eventNames={enroll:'Enrolled',renew:'Renewed',cancel:'Cancelled'};
@@ -45,6 +47,8 @@ function guidance(row,plan,asOf){
  return 'A renewal starts '+nextDay(row.endsOn)+' and uses '+plan.name+' (plan version '+plan.version+').';
 }
 export function MembershipSession({client,access}){
+ const {terms}=useWording();
+ const member=lower(terms.member.singular);
  const rights=accessFor(access);
  const [recoveringPanel,setRecoveringPanel]=useState(null);
  const locked=Boolean(recoveringPanel);
@@ -120,7 +124,7 @@ export function MembershipSession({client,access}){
    const renewalRequested=await createMemberSelfApi(client).pending(row,signal);
    if(signal.aborted)return;
    setView(old=>({...old,detail:{...old.detail,enrollment:{...row,renewalRequested}},
-    notice:renewalRequested?'The member is awaiting a renewal decision.':'No pending renewal request.'}));
+    notice:renewalRequested?`The ${member} is awaiting a renewal decision.`:'No pending renewal request.'}));
   }catch(err){
    if(!signal.aborted)refuse(err?.status);
   }finally{if(!signal.aborted)setChecking(false);}
@@ -129,7 +133,7 @@ export function MembershipSession({client,access}){
  function search(e){e.preventDefault();return load({q:query.trim(),page:1,search:true});}
  return <section className="fr-workspace mb-workspace" aria-label="Membership">
   <header className="fr-header">
-   <div><h1>Membership</h1><p>Manage program terms for people and organizations. These records do not change login access.</p></div>
+   <div><h1>Membership</h1><p>Manage program terms for {lower(terms.person.plural)} and {lower(terms.organization.plural)}. These records do not change login access.</p></div>
    <div className="mb-labels"><span>Collection is disabled.</span>{!rights.write?<span>Read-only</span>:null}</div>
   </header>
   <nav className="fr-actions" aria-label="Membership sections">
@@ -180,10 +184,10 @@ export function MembershipSession({client,access}){
   {!pending&&!isPlans&&!target.enrollmentId&&!view.error?<section aria-label="Enrollments" className="mb-panel mb-stack">
    <div className="mb-line">
     <h2>Enrollments</h2>
-    {rights.write?<button type="button" onClick={()=>open('enroll')}>Enroll member</button>:null}
+    {rights.write?<button type="button" onClick={()=>open('enroll')}>{`Enroll ${member}`}</button>:null}
    </div>
    <form className="mb-search" role="search" aria-label="Enrollments" onSubmit={search}>
-    <label>Member or plan name<input type="search" autoComplete="off" maxLength={200} value={query} onChange={change}/></label>
+    <label>{terms.member.singular} or plan name<input type="search" autoComplete="off" maxLength={200} value={query} onChange={change}/></label>
     <button type="submit">Search</button>
    </form>
    {list?<div className="mb-stack">
@@ -211,7 +215,7 @@ export function MembershipSession({client,access}){
     <Member row={row}/>
     <small>Plan ID <code>{row.planId}</code></small>
     <p>{guidance(row,plan,asOf)}</p>
-    {row.renewalRequested?<p className="fr-note">The member requested a renewal. Review the term before deciding. The request does not change coverage.</p>:null}
+    {row.renewalRequested?<p className="fr-note">The {member} requested a renewal. Review the term before deciding. The request does not change coverage.</p>:null}
     <div><button type="button" className="prod-secondary" disabled={checking||locked} onClick={()=>refreshRequest()}>Refresh request</button></div>
     {rights.write?<div className="fr-actions">
      {renewable(row,asOf,plan)?<button type="button" disabled={locked} onClick={()=>open('renew',{...row,asOf})}>Renew membership</button>:null}

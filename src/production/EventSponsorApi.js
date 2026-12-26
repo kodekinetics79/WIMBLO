@@ -1,4 +1,5 @@
 import {formatSalesAmount,isSalesCurrency,parseSalesAmount} from '../../shared/salesMoney.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 const id=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const text=value=>typeof value==='string'&&Boolean(value.trim());
@@ -50,12 +51,12 @@ function validGift(gift,sponsor){
   !sponsor.links.some(link=>link.linked&&link.giftId===gift.giftId);
 }
 
-export function sponsorCommand({event,access,action,currency,sponsor,index,link},fields={}){
+export function sponsorCommand({event,access,action,currency,sponsor,index,link},fields={},terms=resolveTerms()){
  check(access.write&&(access.admin||action==='benefit')&&isSalesCurrency(currency));
  const requestId=crypto.randomUUID(),root=base(event);
  if(action==='create'){
   check(event.status==='open');
-  check(id(fields.org?.partyId),'Choose an active organization from the results.');
+  check(id(fields.org?.partyId),`Choose an active ${lower(terms.organization.singular)} from the results.`);
   const title=label(fields.title,'the agreement title'),amountCents=parseSalesAmount(fields.amount,currency);
   check(money(amountCents)&&amountCents>0,'Enter a positive commitment up to 10000000000.00 with at most two decimal places.');
   const benefits=fields.benefits.map((v,i)=>label(v,'benefit '+(i+1)));
@@ -64,21 +65,21 @@ export function sponsorCommand({event,access,action,currency,sponsor,index,link}
  }
  const {sponsorshipId,version:expectedVersion}=sponsor;
  check(id(sponsorshipId)&&positive(expectedVersion));
- check(action==='unlink'||sponsor.organizationActive===true,'This organization is inactive. Only existing gift links can be removed.');
+ check(action==='unlink'||sponsor.organizationActive===true,`This ${lower(terms.organization.singular)} is inactive. Only existing ${lower(terms.gift.singular)} links can be removed.`);
  const path=root+'/'+sponsorshipId,body={requestId,expectedVersion};
  if(action==='benefit'){
   check(Number.isInteger(index)&&sponsor.benefits[index]);
   return {action,sponsorshipId,path:path+'/benefits',body:{...body,index,completed:!sponsor.benefits[index].completed}};
  }
  if(action==='link'){
-  check(validGift(fields.gift,sponsor),'Choose an eligible gift.');
+  check(validGift(fields.gift,sponsor),`Choose an eligible ${lower(terms.gift.singular)}.`);
   return {action,sponsorshipId,path:path+'/links',body:{...body,giftId:fields.gift.giftId,giftVersion:fields.gift.version}};
  }
  check(action==='unlink'&&link?.linked&&sponsor.links.includes(link));
  return {action,sponsorshipId,path:path+'/unlink',body:{...body,giftId:link.giftId,giftVersion:link.giftVersion,reason:label(fields.reason,'the reason',3,500)}};
 }
 
-export function verifySponsorSave(data,{action,body},result){
+export function verifySponsorSave(data,{action,body},result,terms=resolveTerms()){
  const row=data.sponsorships.find(s=>s.sponsorshipId===result.sponsorshipId);
  check(row&&row.version>=result.version);
  if(action==='create'){
@@ -91,7 +92,7 @@ export function verifySponsorSave(data,{action,body},result){
   const matching=row.links.filter(link=>link.giftId===body.giftId);
   check(matching.length&&matching.some(link=>link.linked)===(action==='link'));
  }
- return {create:'Sponsorship created.',benefit:'Benefit updated.',link:'Gift linked.',unlink:'Gift unlinked.'}[action];
+ return {create:'Sponsorship created.',benefit:'Benefit updated.',link:`${terms.gift.singular} linked.`,unlink:`${terms.gift.singular} unlinked.`}[action];
 }
 
 export function createSponsorApi(client){

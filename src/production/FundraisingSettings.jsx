@@ -6,6 +6,8 @@ import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js
 import {validateFields} from './fundraisingForms.js';
 import {MONTHS} from './fundraisingLabels.js';
 import {hasNoTwoDecimals,isTwoDecimalCurrency,TWO_DECIMAL_CURRENCY} from '../../shared/fundraisingCurrency.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const knownCurrency=code=>{
   try{return typeof Intl.supportedValuesOf!=='function'||Intl.supportedValuesOf('currency').includes(code);}catch{return true;}
@@ -29,14 +31,15 @@ export default function FundraisingSettings({client,settings,firstRun=false,canW
   const [profileEdits,setProfileEdits]=useState({}),[profileWarnings,setProfileWarnings]=useState([]);
   const [profileErrors,setProfileErrors]=useState({}),[profileFailure,setProfileFailure]=useState(null),[profileSaved,setProfileSaved]=useState(''),[profileTick,setProfileTick]=useState(0),profileRef=useRef(null);
   useFocusFirstError(formRef,tick);useFocusFirstError(profileRef,profileTick);
+  const {terms}=useWording(),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural);
   const current=profile.data,seeded={...Object.fromEntries(PROFILE_FIELDS.map(spec=>[spec.name,current?.[spec.name]??''])),approved:false,...profileEdits};
 
   const settingsFields=[
     {name:'baseCurrency',label:'Organization currency',type:'text',required:true,maxLength:3,readOnly:!firstRun,
-      help:firstRun?'Three-letter code such as USD. Every gift is recorded in this currency.':'Fixed once fundraising is set up.',
+      help:firstRun?`Three-letter code such as USD. Every ${giftWord} is recorded in this currency.`:'Fixed once fundraising is set up.',
       validate:value=>!/^[A-Za-z]{3}$/.test(value)?'Use a three-letter currency code.':!knownCurrency(value.toUpperCase())?'That is not a known currency code.':firstRun&&!isTwoDecimalCurrency(value.toUpperCase())?TWO_DECIMAL_CURRENCY:null},
     {name:'fiscalYearStartMonth',label:'Fiscal year starts in',type:'select',required:true,options:monthOptions,help:'Drives fiscal-year totals. July is the default.'},
-    {name:'acknowledgementTaskEnabled',label:'Create a follow-up task for each new gift',type:'checkbox'}
+    {name:'acknowledgementTaskEnabled',label:`Create a follow-up task for each new ${giftWord}`,type:'checkbox'}
   ];
   const onValue=(name,value)=>setValues(currentValues=>({...currentValues,[name]:name==='baseCurrency'?value.toUpperCase():value}));
   async function save(event){
@@ -73,7 +76,7 @@ export default function FundraisingSettings({client,settings,firstRun=false,canW
   return <section className="fr-settings" aria-labelledby="fr-settings-title">
     <h2 id="fr-settings-title">{firstRun?'Set up fundraising':'Fundraising settings'}</h2>
     {!firstRun&&hasNoTwoDecimals(settings?.baseCurrency)?<p className="fr-note">Amounts in {settings.baseCurrency} are kept and shown to two decimal places.</p>:null}
-    {firstRun?<p>Choose the currency gifts are recorded in and the month your fiscal year starts. This is done once, by an owner or admin.</p>:null}
+    {firstRun?<p>Choose the currency {giftsWord} are recorded in and the month your fiscal year starts. This is done once, by an owner or admin.</p>:null}
     <form ref={formRef} className="fr-form" aria-label={firstRun?'Fundraising setup':'Fundraising settings'} noValidate onSubmit={save}>
       {inlineError(failure,{onReload:reload})}
       {settingsFields.map(spec=>specField(spec,{prefix:'fr-settings',value:values[spec.name],error:errors[spec.name],onValue,client}))}

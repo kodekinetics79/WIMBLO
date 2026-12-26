@@ -32,6 +32,7 @@ function setup(respond,{directory=false,extra={},renderGift}={}){
  let i=0;
  const state=[],calls=[];
  const components=component('FundraisingRecognition',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
  const Screen=directory?components.RecognitionDirectory:components.GiftRecognition;

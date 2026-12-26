@@ -23,7 +23,7 @@ const BLOCKERS=Object.freeze({
   NO_ELIGIBLE_GIFTS:'There are no posted gifts to list for this year.',
   TOO_MANY_GIFTS:'This donor has too many gifts in this year for one statement.',
   ALREADY_ISSUED:'A statement for this donor and year is already issued. Open it to void or reissue it.',
-  EARLIER_ISSUED:'An earlier record of this person already has a statement for this year. Void the earlier statement first.'
+  EARLIER_ISSUED:'An earlier record of this donor already has a statement for this year. Void the earlier statement first.'
 });
 
 const invalid=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);

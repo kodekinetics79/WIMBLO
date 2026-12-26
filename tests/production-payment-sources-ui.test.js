@@ -28,6 +28,7 @@ function setup(name,reply,props={},source){
  const state=[],calls=[],effects=[];
  let i=0;
  const Component=component({...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}},source)[name];
  const client={request:async(path,options)=>{calls.push({path,...options});return reply(path,options,calls.length);}};

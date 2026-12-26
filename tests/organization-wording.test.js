@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {ORGANIZATION_TYPES,TERMS,PRESETS,resolveTerms,sameWording,lower,isTerm} from '../shared/organizationWording.js';
+import {ORGANIZATION_TYPES,TERMS,PRESETS,resolveTerms,sameWording,lower,isTerm,withArticle} from '../shared/organizationWording.js';
 
 test('every organization type has a singular and plural preset for every term',()=>{
  assert.deepEqual(Object.keys(ORGANIZATION_TYPES),['charity','association','small_business','service_organization']);
@@ -43,4 +43,8 @@ test('a term needs a visible letter or number and no hidden characters, counted 
 
 test('the shared wording file uses no regex lookbehind, which Safari before 16.4 cannot load',()=>{
  assert.doesNotMatch(readFileSync(new URL('../shared/organizationWording.js',import.meta.url),'utf8'),/\(\?<[=!]/);
+});
+
+test('withArticle picks a or an from the first letter and leaves the word as it is',()=>{
+ assert.deepEqual(['gift','offering','Ally','Deal'].map(withArticle),['a gift','an offering','an Ally','a Deal']);
 });

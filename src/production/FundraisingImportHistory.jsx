@@ -5,6 +5,8 @@ import {createFundraisingApi} from './fundraisingApi.js';
 import {centsToDecimal} from './fundraisingMoney.js';
 import {GIFT_TYPES,GIFT_KINDS,PAYMENT_METHODS,labelOf} from './fundraisingLabels.js';
 import './FundraisingImportHistory.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const pageSize=10;
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(s);
@@ -105,6 +107,7 @@ function verify(data,selected){
 }
 
 function Comparison({data}){
+ const {terms}=useWording(),giftWord=terms.gift.singular,gifts=lower(terms.gift.plural);
  const {original,current,currency}=data;
  const money=n=>currency+' '+centsToDecimal(n);
  function facts(row,initial){
@@ -128,13 +131,13 @@ function Comparison({data}){
  return <>
   <p>Batch <code>{data.batchId}</code> · {data.createdAt}</p>
   <div className="history-pair">
-   <div>Original · {data.count} gifts · <strong data-history-total="original">{money(data.totalCents)}</strong></div>
-   <div>Still posted · {current.postedCount} gifts · <strong data-history-total="current">{money(current.postedCents)}</strong></div>
+   <div>Original · {data.count} {gifts} · <strong data-history-total="original">{money(data.totalCents)}</strong></div>
+   <div>Still posted · {current.postedCount} {gifts} · <strong data-history-total="current">{money(current.postedCents)}</strong></div>
   </div>
-  <p>Current totals exclude refunded and voided gifts. Refresh to check for changes.</p>
+  <p>Current totals exclude refunded and voided {gifts}. Refresh to check for changes.</p>
   <h4>Designation totals</h4>
   <div className="history-pair">{totals('Original',original.designations)}{totals('Current',current.designations)}</div>
-  {current.pledges.length?<><h4>Outstanding pledges</h4><p>Current balances include all gifts linked to each pledge.</p>
+  {current.pledges.length?<><h4>Outstanding pledges</h4><p>Current balances include all {gifts} linked to each pledge.</p>
    {current.pledges.map(p=>{
     const then=original.pledges.find(item=>item.pledgeId===p.pledgeId);
     return <div key={p.pledgeId} data-history-pledge={p.pledgeId}>
@@ -142,10 +145,10 @@ function Comparison({data}){
      <p>{then?'At posting '+money(then.beforeCents)+' to '+money(then.afterCents):'Added after posting'} · Current <strong data-history-total="outstanding">{money(p.outstandingCents)}</strong></p>
     </div>;
    })}</>:null}
-  <h4>Gift records</h4>
-  <p>No tax receipts were issued by the import. The receipt history below is separate from gift changes.</p>
+  <h4>{giftWord} records</h4>
+  <p>No tax receipts were issued by the import. The receipt history below is separate from {lower(giftWord)} changes.</p>
   {current.rows.map((row,i)=><div className="history-item" key={row.giftId} data-history-gift={row.giftId}>
-   <strong>{row.changed?'Gift changed':'Gift unchanged'}</strong> · <code>{row.giftId}</code>
+   <strong>{giftWord} {row.changed?'changed':'unchanged'}</strong> · <code>{row.giftId}</code>
    <div className="history-pair">{facts(original.rows[i],true)}{facts(row,false)}</div>
    {row.receipts.length?row.receipts.map(r=><p key={r.receiptId}>{r.kind==='annual'?'Annual':'Individual'} receipt · {r.status} · {r.receiptNumber??'No number'} · {r.issueDate??'No issue date'} · <code>{r.receiptId}</code></p>)
     :<p>No linked receipts.</p>}
@@ -157,6 +160,7 @@ export default function FundraisingImportHistory({client,access,currency}){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[view,setView]=useState(null);
  const flight=useRef(null),focus=useRef(null);
  const hold=useLoadFocus();
+ const {terms}=useWording();
  useEffect(()=>()=>flight.current?.abort(),[client,currency]);
  useEffect(()=>{const free=hold.claim();if(free&&view&&!view.loading&&!view.editing)focus.current?.focus();},[view]);
  if(!access?.canAdmin||client.synthetic)return null;
@@ -216,7 +220,7 @@ export default function FundraisingImportHistory({client,access,currency}){
     <h3 ref={focus} tabIndex={-1}>{filter?'Batch search results':'Recent batches'}</h3>
     {!data.batches.length?<p role="status">No matching batches.</p>:null}
     {data.batches.map(b=><div className="history-item" key={b.batchId}>
-     <p>{b.createdAt} · {b.count} gifts · {b.currency+' '+centsToDecimal(b.totalCents)}</p>
+     <p>{b.createdAt} · {b.count} {lower(terms.gift.plural)} · {b.currency+' '+centsToDecimal(b.totalCents)}</p>
      <button type="button" className="prod-secondary" onClick={()=>load(filter,offset,b)}>{'Reconcile '+b.batchId}</button>
     </div>)}
     {offset?<button type="button" onClick={()=>load(filter,offset-pageSize)}>Previous batches</button>:null}

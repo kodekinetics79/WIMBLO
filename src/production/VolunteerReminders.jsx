@@ -4,12 +4,15 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {createReminderApi,preferenceCommand,ruleCommand,verifyReminder} from './VolunteerReminderApi.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 function interval(minutes){
  return minutes+(minutes===1?' minute':' minutes')+' before start';
 }
 
 export function ReminderDialog(props){
+ const {terms}=useWording();
  const {client,opportunity,shift,rule,disable,preference,recovery,pendingWrite,timeZone,onSaved,onClose,onRefused}=props;
  const [value,setValue]=useState(()=>recovery?.value??String(rule?.leadMinutes??''));
  const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -54,10 +57,10 @@ export function ReminderDialog(props){
      <strong>{shift.name}</strong><span>Starts {volunteerTime(shift.startsAt,undefined,timeZone)}</span>
      <small>Shift ID <code>{shift.shiftId}</code></small>
     </div>
-    {disable?<p>Stop showing this reminder for the shift. Volunteers keep their own settings.</p>:<>
+    {disable?<p>Stop showing this reminder for the shift. {terms.volunteer.plural} keep their own settings.</p>:<>
      <label>Minutes before start<input data-autofocus="" name="leadMinutes" inputMode="numeric" maxLength={5}
       required disabled={Boolean(busy||pending)} value={value} onChange={e=>{setValue(e.target.value);setError('');}}/></label>
-     <p>Choose 1 to 10080 minutes (7 days). The reminder appears in the app for confirmed volunteers who opted in.</p>
+     <p>Choose 1 to 10080 minutes (7 days). The reminder appears in the app for confirmed {lower(terms.volunteer.plural)} who opted in.</p>
     </>}
    </>}
    {busy?<p role="status">Saving…</p>:null}
@@ -70,13 +73,14 @@ export function ReminderDialog(props){
  </FundraisingDialog>;
 }
 
-function explanation(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Volunteer.';
+function explanation(status,terms){
+ if(status===401||status===403)return `Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
  if(status===409||status===404)return 'The shift may have started or the schedule changed. Refresh the opportunity to verify the current rules.';
  return 'Could not verify the shift reminders. Refresh the opportunity for the latest schedule.';
 }
 
 export function VolunteerReminders({access,client,opportunity,timeZone,onRecovery}){
+ const {terms}=useWording();
  const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [now,setNow]=useState(()=>Date.now());
  const flight=useRef(null),feedback=useRef(null);
@@ -101,7 +105,7 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
    await pages.reload();
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status)});
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status,terms)});
   }
  }
  useEffect(()=>{
@@ -128,7 +132,7 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
    <h3>Shift reminders</h3>
    <button type="button" className="prod-secondary" disabled={Boolean(pending)} onClick={()=>load(view.saved)}>Refresh reminders</button>
   </div>
-  <p>Set advance notice for each upcoming shift. Volunteers choose whether to see reminders in the app. This does not send messages.</p>
+  <p>Set advance notice for each upcoming shift. {terms.volunteer.plural} choose whether to see reminders in the app. This does not send messages.</p>
   {view.checking?<p role="status">Checking the saved rule…</p>:null}
   {view.error?<p role="alert" className="prod-inline-error" ref={feedback} tabIndex={-1}>{view.error}</p>:null}
   {view.notice&&!pending?<p role="status" className="ev-notice" ref={feedback} tabIndex={-1}>{view.notice}</p>:null}
@@ -154,9 +158,9 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
     </li>;
    })}
   </ul>
-  <LoadMore pages={pages} noun="reminders" one="reminder" explain={explanation}/>
+  <LoadMore pages={pages} noun="reminders" one="reminder" explain={status=>explanation(status,terms)}/>
   </>:null}
   {dialog?<ReminderDialog {...dialog} {...{client,access,opportunity,timeZone}} onClose={close} onSaved={(command,result)=>load({command,result})}
-   onRefused={status=>clear({error:explanation(status)})}/>:null}
+   onRefused={status=>clear({error:explanation(status,terms)})}/>:null}
  </section>;
 }

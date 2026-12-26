@@ -4,6 +4,8 @@ import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {createPortal} from 'react-dom';
 import {formatSalesAmount,isSalesCurrency,salesScaleFields} from '../../shared/salesMoney.js';
 import './QuoteDrafts.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 // Keep the modal outside the scrolling board and its clipping and stacking contexts.
 const renderDialog=node=>typeof document==='undefined'?node:createPortal(node,document.body);
@@ -49,6 +51,7 @@ function calculate(rows){
 }
 
 export default function QuoteDrafts({client,opportunity,readOnly=false,setPendingQuoteCount}){
+ const {terms}=useWording(),one=lower(terms.opportunity.singular);
  const {opportunityId,version,ownerVersion=1,currency,status}=opportunity;
  const enabled=Boolean(client&&!client.synthetic&&uuid(opportunityId));
  const supported=isSalesCurrency(currency,opportunity.currencyScale);
@@ -166,7 +169,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
    if(controller.signal.aborted)return;
    if(e?.status===409){
     pending.current=null;setRetry(null);setStale(true);
-    setError('The opportunity, catalog or draft changed. Reload drafts and check current catalog prices. If the opportunity changed, close this dialog and refresh the pipeline.');
+    setError(`The ${one}, catalog or draft changed. Reload drafts and check current catalog prices. If the ${one} changed, close this dialog and refresh the pipeline.`);
    }else if(replay||!e?.status||e.status===408||e.status>=500||e.code==='UNREADABLE_RESPONSE'){
     pending.current=request;setRetry(request);
     setError(unconfirmedSignIn(e)||(e?.status===401||e?.status===403?
@@ -179,13 +182,13 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
  const id='quote-'+opportunityId;
  return <>
   <button type="button" ref={trigger} aria-haspopup="dialog" aria-describedby={!open&&retry?id+'-retry':undefined} onClick={()=>pending.current?setOpen(true):load()}>Quote drafts</button>
-  {!open&&retry?<p role="status" id={id+'-retry'}>Save unconfirmed. Reopen Quote drafts to retry before switching pipelines, refreshing or moving this opportunity.</p>:null}
+  {!open&&retry?<p role="status" id={id+'-retry'}>Save unconfirmed. Reopen Quote drafts to retry before switching pipelines, refreshing or moving this {one}.</p>:null}
   {open?renderDialog(<dialog className="quote-drafts" ref={dialog} aria-labelledby={id} aria-describedby={id+'-help'} onCancel={close}>
    <div className="quote-layout">
     <header><h2 id={id}>Quote drafts · {opportunity.name}</h2>
      <button type="button" className="quote-secondary" disabled={busy==='save'} onClick={close}>Close drafts</button>
     </header>
-    <p id={id+'-help'}>Internal estimates only. Saving a draft does not send a quote, accept an order or change the opportunity value.</p>
+    <p id={id+'-help'}>Internal estimates only. Saving a draft does not send a quote, accept an order or change the {one} value.</p>
     {!supported?<p role="status">{currency} requires review. Check the original currency and amount before quoting.</p>:null}
     {error?<div role="alert" tabIndex={-1} ref={feedback} className="prod-inline-error">
      <p>{error}</p>
@@ -240,7 +243,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
     </>:history?.drafts.length===0?<p>No quote drafts yet.</p>:null}
     {history?.drafts.map((draft,index)=><details key={draft.version} open={!rows&&index===0}>
      <summary>Draft {draft.version} · {money(draft.totalCents)}</summary>
-     <p><time dateTime={draft.createdAt}>{new Date(draft.createdAt).toLocaleString()}</time> · Opportunity version {draft.opportunityVersion} · Owner version {draft.ownerVersion}</p>
+     <p><time dateTime={draft.createdAt}>{new Date(draft.createdAt).toLocaleString()}</time> · {terms.opportunity.singular} version {draft.opportunityVersion} · Owner version {draft.ownerVersion}</p>
      <ul className="quote-lines">{draft.lines.map(row=><li key={row.productId}><div>
       <strong>{row.name}</strong><p>{row.sku} · {row.kind} · version {row.productVersion}</p>
       <p>{row.quantity} × {money(row.unitPriceCents)}</p></div><strong>{money(row.lineTotalCents)}</strong>
