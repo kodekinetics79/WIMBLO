@@ -4,7 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {formatDues} from './MembershipDuesApi.js';
 import {ACTIONS,METHODS,createOfflinePaymentsApi,paymentCommand,referenceLabel} from './OfflinePaymentsApi.js';
 import {paymentStatusWords} from '../../shared/paymentStatus.js';
-import {SIGN_IN_AGAIN} from '../../shared/signInAgain.js';
+import {SIGN_IN_AGAIN,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {zonedTime} from './workspaceTime.js';
 
 const money=(currency,minor)=>currency+' '+formatDues(minor,currency);
@@ -13,6 +13,12 @@ const denied=err=>[401,403,404].includes(err?.status)&&err.code!==SIGN_IN_AGAIN;
 const TITLES={record:'Record payment',correct:'Correct payment',return:'Record money returned',void:'Void payment'};
 const SAVED={record:'Payment recorded.',correct:'Payment corrected.',return:'Money returned was recorded.',void:'Payment voided.'};
 const SUBMIT={record:'Record payment',correct:'Save correction',return:'Record return',void:'Confirm void'};
+
+// The amount above counts only money recorded by hand. These statuses cannot arise without a linked provider payment.
+function providerLinked({status,heldMinor,dueMinor,heldOther}){
+ return status==='disputed'||status==='settled_zero'||(status==='paid'&&heldMinor<dueMinor)||
+  (status==='refund_due'&&heldMinor<=dueMinor)||(status==='review'&&!heldOther.length);
+}
 
 function Details({row}){
  return <>
@@ -33,6 +39,7 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(null),[warning,setWarning]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null),warned=useRef(null),stale=useRef(false);
+ const sender=useRef(null),dismissed=useRef(false);
  const hold=useLoadFocus();
  const {enrollmentId}=enrollment,{termVersion}=term;
  async function load(page=1,{notice='',trail=null}={}){
@@ -59,7 +66,10 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
  useEffect(()=>{load();return ()=>{read.current?.abort();write.current?.controller.abort();};},[client,enrollmentId,termVersion]);
  useEffect(()=>{if(hold.claim()&&!dialog&&!view.loading)focus.current?.focus();},[view,pending]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
- useEffect(()=>{if(warning)warned.current?.focus();},[warning]);
+ useEffect(()=>{
+  if(warning)warned.current?.focus();
+  else if(dismissed.current){dismissed.current=false;sender.current?.focus();}
+ },[warning]);
 
  const {data,history,page=1}=view;
  function open(action,payment=null){
@@ -74,7 +84,7 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
  }
  async function submit(e){
   e.preventDefault();if(write.current)return;
-  const {action,payment,list,fields}=dialog;
+  const {action,payment,list,fields}=dialog,retrying=Boolean(pending);
   let command;
   try{command=pending?.command||paymentCommand(action,{enrollmentId,termVersion,list,payment},fields,Boolean(warning));}
   catch(err){setError({text:err.message});return;}
@@ -85,22 +95,29 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
   catch(err){
    if(signal.aborted)return;
    if(denied(err)){onRecovery(false);onRefused(err.status);return;}
-   if([400,403,409].includes(err?.status)){
+   // A refused retry says nothing about the first save when the sign-in is old, or when a conflict gives no rule:
+   // the first request may still have been finishing. Keep the same request.
+   const unsure=retrying&&(err?.code===SIGN_IN_AGAIN||(err?.status===409&&err.code==='REQUEST_REFUSED'));
+   if(!unsure&&[400,403,409].includes(err?.status)){
     // Nothing was saved, so the next try may be a new request.
     onRecovery(false);setPending(null);
+    // Someone else changed this term, so closing the form reads it again.
+    stale.current=err.status===409;
     if(err.code==='PAYMENT_DUPLICATE')setWarning(err.message);
     else{
-     setWarning('');stale.current=err.status===409;
+     setWarning('');
      setError({text:err.code==='CONFLICT_REFUSED'||err.code===SIGN_IN_AGAIN?err.message:
       err.status===400?'Check the payment details before trying again.':'This payment changed. Go back and check it before continuing.'});
     }
    }else{
-    setPending({dialog,command});setError({text:'Save unconfirmed. Retry the original request to verify the result.'});
+    setWarning('');setPending({dialog,command});
+    setError({text:unconfirmedSignIn(err)||'Save unconfirmed. Retry the original request to verify the result.'});
    }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;
   setPending(null);setWarning('');setDialog(null);onRecovery(false);
-  return load(page,{notice:SAVED[command.action]});
+  // A new payment is listed first.
+  return load(command.action==='record'?1:page,{notice:SAVED[command.action]});
  }
  function bind(name){
   return {name,value:dialog.fields[name],disabled:Boolean(busy||pending),
@@ -127,8 +144,12 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
    <div><button type="button" onClick={()=>setDialog(pending.dialog)}>Resume save</button></div>
   </div>:null}
   {data&&!pending?<>
-   {data.currency?<strong>Paid {money(data.currency,data.heldMinor)} of {money(data.currency,data.dueMinor)}</strong>:null}
+   {data.currency?<strong>{providerLinked(data)?'Recorded by hand:':'Paid'} {money(data.currency,data.heldMinor)} of {money(data.currency,data.dueMinor)}</strong>:null}
+   {providerLinked(data)?<p>A provider payment is linked to this term. It is not included in this amount.</p>:null}
    {data.heldOther.map(other=><p key={other.currency}>Also holding {money(other.currency,other.heldMinor)} from earlier dues in another currency.</p>)}
+   {data.heldOther.length&&data.dueMinor>0&&data.status!=='unavailable'?
+    <p>To record {data.currency}, first record that money as returned, or void it if it was entered by mistake.</p>:null}
+   {data.status==='unavailable'?<p>Payments is paused, so these payments can only be read.</p>:null}
    <div className="mb-labels"><span>{paymentStatusWords('dues',data.status)}</span></div>
    {data.canRecord?<div className="fr-actions"><button type="button" onClick={()=>open('record')}>Record payment</button></div>:null}
    {data.payments.length?<ul className="mb-list" aria-label="Payments">{data.payments.map(row=>{
@@ -197,10 +218,10 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
      {warning}
      <div className="fr-actions">
       <button type="submit" disabled={busy}>{action==='record'?'Record anyway':'Save anyway'}</button>
-      <button type="button" className="prod-secondary" onClick={()=>setWarning('')}>Go back</button>
+      <button type="button" className="prod-secondary" onClick={()=>{dismissed.current=true;setWarning('');}}>Go back</button>
      </div>
     </div>:<div className="fr-actions">
-     <button type="submit" disabled={busy} className={action==='void'?'prod-danger':''}>{pending?'Retry save':SUBMIT[action]}</button>
+     <button type="submit" ref={sender} disabled={busy} className={action==='void'?'prod-danger':''}>{pending?'Retry save':SUBMIT[action]}</button>
      <button type="button" className="prod-secondary" onClick={close}>{pending||busy?'Keep for retry':'Go back'}</button>
     </div>}
    </form>

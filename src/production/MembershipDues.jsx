@@ -84,7 +84,8 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
  if(!allowed)return null;
  function open(term){
   setFields({currency:'',amount:'',reason:''});setError('');
-  setChosen({...term,holding:HOLDING.includes(view.payments?.codes?.[term.termVersion])});
+  const code=view.payments?.codes?.[term.termVersion];
+  setChosen({...term,held:!code||code==='unavailable'?'unknown':HOLDING.includes(code)?'yes':'no'});
  }
  function close(){
   const command=write.current?.command||pending?.command;
@@ -194,7 +195,8 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     {voiding?<>
      <strong>{amount(chosen.assessment)}</strong>
      <p>Void this exact assessment. Its history remains. This does not issue a refund.</p>
-     {chosen.holding?<p>Payments already recorded stay on this term.</p>:null}
+     {chosen.held==='yes'?<p>Payments already recorded stay on this term.</p>:null}
+     {chosen.held==='unknown'?<p>Any payments already recorded stay on this term.</p>:null}
     </>:<>
      <p>Record an internal amount for this term. No collection or payment will occur.</p>
      <label>Currency<select data-autofocus="" aria-label="Currency" {...bind('currency')}>

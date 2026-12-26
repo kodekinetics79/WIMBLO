@@ -153,10 +153,116 @@ test('voiding dues that hold money says the payments stay',async()=>{
  for(const [status,held] of [['unpaid',false],['part_paid',true],['paid',true],['refund_due',true]]){
   const h=duesScreen(path=>isList(path)?duesList:code(status));await h.mount();await h.click('Void dues');
   assert.equal(/Payments already recorded stay on this term\./.test(h.html()),held,status);
+  assert.doesNotMatch(h.html(),/Any payments already recorded/);
+ }
+});
+test('voiding dues with an unknown payment status says any payments stay',async()=>{
+ for(const status of [()=>fail(503),()=>code('unavailable'),()=>[]]){
+  const h=duesScreen(path=>isList(path)?duesList:path==='/modules'?{modules:[]}:status());await h.mount();await h.click('Void dues');
+  assert.match(h.html(),/Any payments already recorded stay on this term\./);
  }
 });
 
+// Saving
+const submitButton=h=>find(h.tree(),node=>node.type==='button'&&node.props.type==='submit');
+const recordCash=async h=>{await h.mount();await h.click('Record payment');await h.type('method','cash');await h.submit();};
+const posts=h=>h.calls.filter(call=>call.method==='POST');
+const lostThen=refusal=>{let n=0;return panel((path,{method,body})=>method!=='POST'?listing():++n===1?fail(503):n===2?refusal():receipt(body,{replayed:true}));};
+
+test('a retry refused for a stale sign-in, or by an unexplained conflict, stays unconfirmed with the same request',async()=>{
+ for(const [refusal,message] of [[()=>fail(403,'SIGN_IN_AGAIN','Sign in again.'),
+   /The save is still unconfirmed\. Your sign-in is more than 15 minutes old\..*check whether it was saved before trying again\./],
+  [()=>fail(409),/Save unconfirmed/]]){
+  const h=lostThen(refusal);await recordCash(h);await h.submit();
+  assert.match(h.html(),message);assert.ok(h.button('Retry save'));assert.ok(h.button('Keep for retry'));
+  assert.equal(h.events.recovery.at(-1),true);
+  await h.submit();assert.equal(new Set(posts(h).map(call=>call.body)).size,1);assert.match(h.html(),/Payment recorded\./);
+ }
+});
+test('a retry refused by a rule of the server is known not to have been saved',async()=>{
+ const h=lostThen(()=>fail(409,'CONFLICT_REFUSED','This term is already paid in full.'));await recordCash(h);await h.submit();
+ assert.match(h.html(),/This term is already paid in full\./);assert.equal(h.events.recovery.at(-1),false);assert.ok(!h.button('Retry save'));
+});
+test('a first attempt refused for a stale sign-in keeps nothing pending',async()=>{
+ const h=panel((path,{method})=>method!=='POST'?listing():fail(403,'SIGN_IN_AGAIN','Sign in again.'));await recordCash(h);
+ assert.match(h.html(),/Sign in again/);assert.equal(h.events.recovery.at(-1),false);assert.ok(!h.button('Retry save'));
+});
+test('a save refused as signed out or not allowed clears the screen',async()=>{
+ for(const status of [401,403]){
+  const h=panel((path,{method})=>method!=='POST'?listing():fail(status));await recordCash(h);
+  assert.deepEqual(h.events.refused,[status]);assert.equal(h.events.recovery.at(-1),false);
+ }
+});
+test('closing while a save is in flight keeps the request and ignores the late reply',async()=>{
+ let answer,lost=true;
+ const h=panel((path,{method,body})=>method!=='POST'?listing():lost?new Promise(done=>answer=()=>done(receipt(body))):receipt(body,{replayed:true}));
+ await h.mount();await h.click('Record payment');await h.type('method','cash');
+ const saving=find(h.tree(),node=>node.type==='form').props.onSubmit({preventDefault(){}});await h.settle();
+ await h.click('Keep for retry');assert.equal(h.events.recovery.at(-1),true);
+ answer();await saving;await h.settle();assert.doesNotMatch(h.html(),/Payment recorded/);assert.ok(h.button('Resume save'));
+ lost=false;await h.click('Resume save');await h.submit();
+ assert.equal(posts(h)[0].body,posts(h)[1].body);assert.match(h.html(),/Payment recorded\./);
+});
+test('closing after a duplicate warning reads the payments again',async()=>{
+ const h=panel((path,{method})=>method!=='POST'?listing():fail(409,'PAYMENT_DUPLICATE','Already recorded.'));await recordCash(h);
+ await h.click('Go back');const reads=h.calls.length;
+ find(h.tree(),node=>node.props.title==='Record payment').props.onClose();await h.settle();
+ assert.equal(h.calls.length,reads+1);assert.match(h.calls.at(-1).path,/^\/payments\/offline\?/);
+});
+test('a confirmed duplicate whose reply is lost shows one message and a plain retry',async()=>{
+ let n=0;
+ const h=panel((path,{method})=>method!=='POST'?listing():++n===1?fail(409,'PAYMENT_DUPLICATE','Already recorded.'):fail(503));
+ await recordCash(h);await h.submit();
+ assert.match(h.html(),/Save unconfirmed/);assert.doesNotMatch(h.html(),/Already recorded\./);
+ assert.ok(h.button('Retry save'));assert.ok(!h.button('Record anyway'));
+});
+test('going back from a duplicate warning focuses the submit button',async()=>{
+ const h=panel((path,{method})=>method!=='POST'?listing():fail(409,'PAYMENT_DUPLICATE','Already recorded.'));
+ await h.mount();await h.click('Record payment');await h.type('method','cash');
+ let focused=0;submitButton(h).props.ref.current={focus:()=>focused++};
+ await h.submit();assert.equal(focused,0);await h.click('Go back');assert.equal(focused,1);
+});
+
 // The payments panel
+test('a linked provider payment is named only when the status proves one, and the amount is marked as recorded by hand',async()=>{
+ const sentence=/A provider payment is linked to this term\. It is not included in this amount\./;
+ const other=[{currency:'EUR',currencyScale:2,heldMinor:100}];
+ for(const [status,heldMinor,linked,heldOther=[]] of [['disputed',0,true],['settled_zero',0,true],['paid',0,true],['paid',10000,false],
+  ['refund_due',0,true],['refund_due',10000,true],['refund_due',10001,false],['review',0,true],['review',0,false,other],
+  ['part_paid',4000,false],['unpaid',0,false],['unavailable',0,false]]){
+  const h=panel(()=>listing({status,heldMinor,heldOther,payments:[],canRecord:false}));await h.mount();
+  const name=status+' '+heldMinor+' '+heldOther.length;
+  assert.equal(sentence.test(h.html()),linked,name);
+  assert.match(h.html(),linked?/Recorded by hand: USD [\d,.]+ of USD 100\.00/:/Paid USD [\d,.]+ of USD 100\.00/,name);
+ }
+});
+test('the panel says why recording is blocked',async()=>{
+ const heldOther=[{currency:'EUR',currencyScale:2,heldMinor:4000}];
+ const way=/To record USD, first record that money as returned, or void it if it was entered by mistake\./;
+ const paused=/Payments is paused, so these payments can only be read\./;
+ const shown=async changes=>{const h=panel(()=>listing({canRecord:false,...changes}));await h.mount();return h.html();};
+ const blocked=await shown({status:'review',heldOther});assert.match(blocked,way);assert.doesNotMatch(blocked,paused);
+ assert.doesNotMatch(await shown({heldOther,dueMinor:0}),way);
+ assert.doesNotMatch(await shown({}),way);
+ const read=await shown({status:'unavailable',heldOther});assert.match(read,paused);assert.doesNotMatch(read,way);
+});
+test('payments and history are paged',async()=>{
+ const events=page=>[{version:3-page,status:'received',amountMinor:4000,returnedMinor:0,currency:'USD',currencyScale:2,method:'cheque',reference:'1042',
+  receivedOn:'2026-12-20',returnedOn:null,action:page===1?'correct':'record',reason:page===1?'Typo':null,actorIdentityId:actor,at}];
+ const h=panel(path=>{const page=Number(path.split('page=')[1]);
+  return path.startsWith('/payments/offline/')?{paymentId,events:events(page),page,hasMore:page===1}:listing({page,hasMore:page===1});});
+ await h.mount();assert.ok(!h.button('Newer payments'));await h.click('Older payments');
+ assert.match(h.calls.at(-1).path,/page=2$/);assert.ok(!h.button('Older payments'));await h.click('Newer payments');
+ assert.match(h.calls.at(-1).path,/page=1$/);
+ await h.click('History');await h.click('Older changes');assert.equal(h.calls.at(-1).path,`/payments/offline/${paymentId}?page=2`);
+ assert.match(h.html(),/Page 2 · Newest change first/);assert.ok(!h.button('Older changes'));
+ await h.click('Newer changes');assert.equal(h.calls.at(-1).path,`/payments/offline/${paymentId}?page=1`);
+});
+test('recording from a later page returns to the newest payments',async()=>{
+ const h=panel((path,{method,body})=>method==='POST'?receipt(body):listing({page:Number(path.split('page=')[1]),hasMore:path.endsWith('page=1')}));
+ await h.mount();await h.click('Older payments');await h.click('Record payment');await h.type('method','cash');await h.submit();
+ assert.match(h.calls.at(-1).path,/page=1$/);assert.match(h.html(),/Payment recorded\./);
+});
 test('the panel shows what is paid and offers only what the server would accept',async()=>{
  const voided={...payment,paymentId:randomUUID(),status:'void',version:2,reference:'9'};
  const returned={...payment,paymentId:randomUUID(),version:2,method:'cash',reference:null,returnedMinor:4000,returnedOn:'2026-12-22'};
