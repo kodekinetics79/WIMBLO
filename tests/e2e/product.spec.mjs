@@ -580,6 +580,19 @@ test('Fundraising historical gift import reconciles and recovers on desktop and 
  }
 });
 
+test('Fundraising receipts, statements, PDFs and reconciliation at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--fundraising-receipts'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='FUNDRAISING_RECEIPTS_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'Expected authenticated receipt evidence');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['prepared','issued','voided','replaced','annualIssued','statement','pdf','outOfDate','reconciliation','keyboardDialog','axe','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
 test('Sales catalog creation, search, pricing, archive and restore at desktop and mobile',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--sales-catalog'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='SALES_CATALOG_RESULT ';

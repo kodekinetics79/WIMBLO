@@ -56,9 +56,10 @@
       "dependsOn": [
         "W02-gift-import"
       ],
-      "state": "in-progress",
+      "state": "local-verified",
       "evidence": {
-        "plan": "docs/engineering/w03-parallel-build-plan-2026-12-25.md"
+        "plan": "docs/engineering/w03-parallel-build-plan-2026-12-25.md",
+        "local": "docs/engineering/w03-local-verification-2026-12-25.md"
       },
       "acceptance": [
         "Reconcile statement/export totals to authoritative posted gifts and valid receipt history.",
@@ -66,10 +67,25 @@
       ]
     },
     {
+      "id": "C1-person-merge",
+      "title": "Merge people and keep their history",
+      "dependsOn": [
+        "W01-donor-import",
+        "W03-receipts-reports"
+      ],
+      "state": "planned",
+      "acceptance": [
+        "Merge two people who both have history: the survivor's lists and totals equal the sum over both, and gifts, receipts, annual receipts, statements, audit records and stored hashes are never rewritten.",
+        "Refuse a merge that needs a decision first (clashing memberships, registrations or volunteer places, an active relationship between the two, a live self-service login on the merged record, a living/deceased mismatch, too many combined tags or lists), name the reason, and apply the most restrictive consent without copying consent between addresses.",
+        "Let only an owner or administrator merge after a preview and a typed reason, keep every check inside the tenant, and afterwards refuse new work naming the merged person while work already in progress can be finished."
+      ]
+    },
+    {
       "id": "W04-consent",
       "title": "Contact preferences, consent, suppression and privacy requests",
       "dependsOn": [
-        "W01-donor-import"
+        "W01-donor-import",
+        "C1-person-merge"
       ],
       "state": "planned",
       "acceptance": [
