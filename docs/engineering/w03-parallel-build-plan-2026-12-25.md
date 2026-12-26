@@ -27,6 +27,20 @@ W03 is the only active milestone. The other lanes belong to later milestones tha
 | Report access rules (R1) | `feat/report-dataset-access` | `designs/w14-w12-c3-design-2026-12-25.md` | No | Every report path passes one access check |
 | Campaign results after a test run (A1) | `feat/campaign-results` | `designs/w14-w12-c3-design-2026-12-25.md` | No | Totals are right by currency; figures the reader may not see say "Unavailable" |
 
+### Deployment readiness lanes
+
+Added on 2026-12-25 after the owner asked to remove hard-coded data, wire the modules together and make the app ready to deploy. These are not a milestone and do not complete W15. None changes the database structure. Being ready to deploy is not permission to deploy.
+
+| Lane | Branch | Design | Structure change | Done when |
+|---|---|---|---|---|
+| Safe start-up and settings | `feat/deploy-readiness` | None; findings listed in the pull request | No | A wrong setting stops start-up, and no fixed currency or locale ships |
+| Turn modules on and off | `feat/module-settings` | Existing module routes | No | An owner can enable and pause a module on screen, and other roles are refused by the server |
+| Safe uploads | `feat/upload-safety` | `designs/operations-design-2026-12-25.md`, S1 | No | Uploads show as available only while the scanner answers, and nothing is stored before it is scanned |
+| Invitation link, then password reset by the operator | `feat/invitation-link`, `feat/password-reset` | Same, I1 and P1 | No | Links are shown once, work once, expire and are audited |
+| Daily workspace backup and restore drill | `feat/workspace-backups` | Same, B1 and B2 | No | A backup is written, a failure is visible and a restore is proved. Starts after W03 merges |
+
+Admin invitations, lost sign-in codes and a paid scanner wait for the owner's decision.
+
 ## What follows
 
 1. After R1: reports for events and volunteers (R2), membership and service (R3), payments and marketing (R4), side by side. Then the four cross-module reports (R5).

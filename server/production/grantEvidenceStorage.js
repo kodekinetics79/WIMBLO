@@ -31,12 +31,12 @@ export async function saveEvidenceObject({tenantId,metadata,bytes,objectStoreFor
  if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>OBJECT_MAX_BYTES)persistenceFail(C.INVALID,'Invalid evidence file.');
  const contentType=metadata.contentType,digest=sha256(bytes);
  let receipt;
- // Scan a private copy before storage. Neither the scanner nor a late response
- // can change the bytes bound to the request.
+ // Scan before storage: the bytes scanned are the bytes stored. A scanner must
+ // not change them, and the digest is checked again on the stored object.
  try{
   const signal=AbortSignal.timeout(30000);
   receipt=await Promise.race([
-   scanDocument({bytes:Buffer.from(bytes),contentType,sha256:digest,signal}),
+   scanDocument({bytes,contentType,sha256:digest,signal}),
    new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
   ]);
   if(receipt?.sha256!==digest||!['clean','quarantined'].includes(receipt.status)||typeof receipt.engine!=='string'||

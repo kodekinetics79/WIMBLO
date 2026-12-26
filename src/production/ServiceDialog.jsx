@@ -146,7 +146,8 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
     {values.reason?<p>{values.reason}</p>:null}
    </div>:<>
     {action==='newQueue'||action==='editQueue'?<>
-     <label>Queue name<input data-autofocus="" maxLength={120} {...bind('name')}/></label>
+     <label>Queue name<input data-autofocus="" maxLength={120} aria-describedby="svc-queue-name-hint" {...bind('name')}/></label>
+     <small id="svc-queue-name-hint">Queue names appear in reports. Do not use a person's name or private details.</small>
      <label>Description<input maxLength={500} {...bind('description')} required={false}/></label>
     </>:null}
     {action==='deadline'?<>

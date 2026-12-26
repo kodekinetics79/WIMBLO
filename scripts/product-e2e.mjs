@@ -143,6 +143,9 @@ try{
  }else if(process.argv.includes('--core-connection')){
   const {runCoreConnection}=await import('../tests/e2e/core-connection-workflows.mjs');
   console.log('CORE_CONNECTION_RESULT '+JSON.stringify(await runCoreConnection({root,chrome})));
+ }else if(process.argv.includes('--core-modules')){
+  const {runCoreModules}=await import('../tests/e2e/core-module-workflows.mjs');
+  console.log('CORE_MODULES_RESULT '+JSON.stringify(await runCoreModules({root,chrome})));
  }else if(process.argv.includes('--core-teams')){
   const {runCoreTeams}=await import('../tests/e2e/core-team-workflows.mjs');
   console.log('CORE_TEAMS_RESULT '+JSON.stringify(await runCoreTeams({root,chrome})));

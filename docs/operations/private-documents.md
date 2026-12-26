@@ -11,9 +11,17 @@ Required deployment configuration:
 
 Absent storage/key/placement/scanner configuration disables uploads honestly. Metadata remains available. The existing Neon adapter does not guarantee exact provider versions, so it cannot serve this encrypted document path. Never relabel Neon as native S3 to bypass that requirement.
 
-Uploads are bounded to 1 MiB, checked against accepted content types, encrypted, read back from the exact provider version, and scanned. Only a checksum-bound clean result can be published. Unavailable scanning and detected malware never produce a downloadable revision. Download rechecks current session and document access after storage I/O. Responses are attachments with no-store and nosniff headers.
+Uploads are bounded to 1 MiB and checked against accepted content types. They are scanned before anything is stored, then encrypted and read back from the exact provider version. Only a checksum-bound clean result can be published. Unavailable scanning stores and records nothing; detected malware never produces a downloadable revision (a flagged CRM file is kept as a quarantined record). Download rechecks current session and document access after storage I/O. Responses are attachments with no-store and nosniff headers.
 
 Administrators can change access, extend retention, and change legal holds with a saved version and reason. Policy, object lifecycle metadata and audit change in one transaction. Previously restricted revisions remain restricted after access broadens. Ordinary routes do not delete document history or provider objects.
+
+## Scanner health
+
+Uploads are offered only while a live probe (`PING` and `VERSION`, 2 s limit) succeeds. A ready answer is reused for 60 s and any other answer for 10 s. A failed scan stores nothing and makes the next check probe again; probes start at least a second apart. When the offer opens or closes the server logs `scanner_gate` with one code: `stale_signatures`, `unreachable`, `bad_reply` or `recovered`. A probe can succeed while every scan fails, so a failed scan also logs `scanner_scan` with the code `scan_failed`, at most once a minute per server process.
+
+Signatures older than 3 days count as unavailable, so keep signature updates running. The `VERSION` date has no time zone: **run clamd in UTC** (`TZ=UTC`). The date is read as UTC. A daemon ahead of UTC makes signatures look younger by its offset: only those newer than the offset are refused as future-dated (5 minutes of clock skew are allowed), and older ones pass until they are 3 days plus the offset old, so the age limit is loosened. A daemon behind UTC makes them look older, which tightens it.
+
+Two checks are still owed against a real clamd before uploads are accepted as working: the exact `VERSION` reply format, and an EICAR detection.
 
 ## Reconciliation and recovery
 

@@ -5,7 +5,7 @@ import {
 
 const missing=()=>persistenceFail(C.NOT_FOUND,'Membership access is unavailable.');
 const stale=()=>persistenceFail(C.CONFLICT,'Membership access or the request changed. Reload before continuing.');
-const canAssign=(row,asOf)=>row.party_type==='person'&&membershipRecord(row,asOf).access;
+const canAssign=row=>row.party_type==='person'&&membershipRecord(row).access;
 
 async function directory({db,tenantId,actor},enrollmentId,ids,command=null){
  // Global suspension hides a helper from the active directory but does not
@@ -92,7 +92,7 @@ export function createMemberSelfService(options){
    return {helpers:targets.map(({identityId,version,assigned,available})=>({
     identityId,displayName:available&&names.has(identityId)?names.get(identityId):'Unavailable helper',version,assigned
    })),
-    canAssign:canAssign(term,ctx.asOf)};
+    canAssign:canAssign(term)};
   });
  }
 
@@ -102,7 +102,7 @@ export function createMemberSelfService(options){
    const term=await currentMembershipTerm(ctx,enrollmentId);
    const [target]=await directory(ctx,enrollmentId,[identityId],body);
    if(!target)missing();
-   if(term.version!==expectedTermVersion||(assigned&&(!target.available||!canAssign(term,ctx.asOf))))stale();
+   if(term.version!==expectedTermVersion||(assigned&&(!target.available||!canAssign(term))))stale();
    const {membershipVersion}=target;
    const result=await membershipOnce(ctx,{operation:'membership-access',enrollmentId,membershipVersion,body},async()=>{
     if(target.version!==expectedVersion||target.assigned===assigned)stale();
@@ -147,7 +147,7 @@ export function createMemberSelfService(options){
   helpers,assign,request,
   list:({auth})=>access(auth,'self',async ctx=>({asOf:ctx.asOf,enrollments:await mine(ctx)})),
   pending:({auth,enrollmentId})=>access(auth,'read',async ctx=>{
-   const record=membershipRecord(await currentMembershipTerm(ctx,enrollmentId),ctx.asOf);
+   const record=membershipRecord(await currentMembershipTerm(ctx,enrollmentId));
    return {requested:record.renewalRequested,version:record.version};
   })
  });

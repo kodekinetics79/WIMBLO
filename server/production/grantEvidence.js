@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum,sha256} from '../persistence/contract.js';
 import {ENCRYPTION_ALGORITHM} from '../persistence/objectStore.js';
+import {UPLOADS_UNAVAILABLE} from './crmDocumentService.js';
+import {createScannerHealth} from './scannerHealth.js';
 import {assertCanRegisterDocument,canSeeAdmin,canWrite} from './grantsRules.js';
 import {loadEvidenceObject,saveEvidenceObject} from './grantEvidenceStorage.js';
 
@@ -111,7 +113,7 @@ async function publish(db,context,request,object,stamp){
  return {documentId,grantId,requestId,sha256:digest,replayed:false};
 }
 
-export function createGrantEvidenceService({tenantPool,moduleService,auditService,objectStoreForTenant,scanDocument,clock=()=>new Date()}){
+export function createGrantEvidenceService({tenantPool,moduleService,auditService,objectStoreForTenant,scanDocument,scanner=createScannerHealth(scanDocument),clock=()=>new Date()}){
  // Keep scanner and storage I/O outside database transactions. Each check
  // independently locks the current membership, modules and parent grant.
  async function checked(context,auth,grantId,work){
@@ -144,6 +146,7 @@ export function createGrantEvidenceService({tenantPool,moduleService,auditServic
   const request={grantId,metadata,requestId:metadata.requestId,digest,requestHash};
   const prior=await checked(context,auth,grantId,db=>priorUpload(db,context,request));
   if(prior)return prior;
+  if(!await scanner.available())persistenceFail(C.UNAVAILABLE,UPLOADS_UNAVAILABLE);
   const reauthorize=async()=>checked(context,await refresh(),grantId,()=>undefined);
   let allocated=null,committed=false;
   function onAllocated({objectId,objectRevision,sha256:hash,sizeBytes}){
@@ -153,7 +156,7 @@ export function createGrantEvidenceService({tenantPool,moduleService,auditServic
   }
   try{
    const object=await saveEvidenceObject({tenantId:context.tenantId,grantId,bytes,metadata,
-    objectStoreForTenant,scanDocument,reauthorize,onAllocated});
+    objectStoreForTenant,scanDocument:scanner.scan,reauthorize,onAllocated});
    if(!allocated||object.objectId!==allocated.objectId||object.sizeBytes!==allocated.sizeBytes)unavailable();
    // Recheck after storage. A concurrent retry may have committed first.
    const result=await checked(context,await refresh(),grantId,async db=>{
@@ -188,5 +191,25 @@ export function createGrantEvidenceService({tenantPool,moduleService,auditServic
   return {bytes,fileName:after.fileName,contentType:after.contentType};
  }
 
- return Object.freeze({upload,download});
+ // Says only whether the upload control should be offered; upload() checks again,
+ // so this reads without the locks that would queue behind writers.
+ async function availability({auth,grantId}){
+  const {tenantId,identityId,role}=actor(auth);
+  await auditService.trustedActor(tenantId,identityId,auth);
+  await tenantPool.withTenantSession(tenantId,async db=>{
+   const {rows:[access]}=await db.query(`/*grant-file:offer-role*/ SELECT wimblo_platform.membership_role($1,$2::uuid) AS role
+    FROM tenants WHERE tenant_id=$1 AND status='active'`,[tenantId,identityId]);
+   if(access?.role!==role)denied();
+   for(const code of ['core','grants']){
+    if(!(await moduleService.authorize({tenantId,code,action:'write'},db))?.allowed)denied();
+   }
+   const {rows:[grant]}=await db.query(`/*grant-file:grant*/ SELECT grant_id FROM grant_applications
+    WHERE tenant_id=$1 AND grant_id=$2`,[tenantId,grantId]);
+   if(!grant)missing();
+  });
+  const uploadAvailable=Boolean(objectStoreForTenant)&&await scanner.available();
+  return {uploadAvailable,unavailableReason:uploadAvailable?null:UPLOADS_UNAVAILABLE};
+ }
+
+ return Object.freeze({upload,download,availability});
 }

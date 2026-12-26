@@ -19,6 +19,8 @@ export async function productionRequest(path,{method='GET',body,headers={},signa
   requestHeaders['Content-Type']='application/json';payload=JSON.stringify(body);
  }
  if(mutation(verb)&&csrfToken)requestHeaders['X-CSRF-Token']=csrfToken;
+ // A session is known by its token: a refusal that belongs to an earlier session must not end the current one.
+ const sentUnder=csrfToken;
  let result;
  try{result=await fetch(`/api${path}`,{method:verb,credentials:'same-origin',headers:requestHeaders,body:payload,signal});}
  catch(error){if(error?.name==='AbortError')throw error;throw new ProductionApiError('The workspace could not be reached.',{code:'NETWORK_ERROR'});}
@@ -26,7 +28,7 @@ export async function productionRequest(path,{method='GET',body,headers={},signa
  let data=null;
  try{data=response==='blob'&&result.ok?await result.blob():response==='text'||type.includes('text/csv')?await result.text():result.status===204?null:await result.json();}
  catch{throw new ProductionApiError('The server returned an unreadable response.',{status:result.status,code:'UNREADABLE_RESPONSE'});}
- if(!result.ok){if(result.status===401){clearProductionSession();for(const listener of sessionListeners)listener({type:'expired'});}throw new ProductionApiError(data?.error||'Request was refused.',{status:result.status,code:data?.code||'REQUEST_REFUSED'});}
+ if(!result.ok){if(result.status===401&&sentUnder===csrfToken){clearProductionSession();for(const listener of sessionListeners)listener({type:'expired'});}throw new ProductionApiError(data?.error||'Request was refused.',{status:result.status,code:data?.code||'REQUEST_REFUSED'});}
  if(data?.csrfToken)setProductionCsrf(data.csrfToken);
  return data;
 }

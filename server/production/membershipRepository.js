@@ -102,6 +102,11 @@ export const membershipRequestJoin=`LEFT JOIN LATERAL (
 
 // A retained enrollment spans the first term through the last inclusive end.
 // The original term dates remain available even when a later plan is retired.
+// The one status rule, on UTC days, over the latest term t and the first term first_term of an enrollment.
+const today=`(transaction_timestamp() AT TIME ZONE 'UTC')::date`;
+export const MEMBERSHIP_STATUS_SQL=`CASE WHEN t.action='cancel' THEN 'cancelled' WHEN first_term.starts_on>${today} THEN 'scheduled'
+ WHEN t.ends_on<${today} THEN 'expired' ELSE 'active' END`;
+
 const effectiveRows=one=>`SELECT t.enrollment_id,t.version,t.action,t.plan_id,t.plan_version,plan.name AS plan_name,
  t.party_id,t.party_version,p.party_type,p.display_name AS party_name,p.version AS current_party_version,${active} AS party_active,
  EXISTS(SELECT 1 FROM membership_access_events a ${membershipRequestJoin}
@@ -111,15 +116,16 @@ const effectiveRows=one=>`SELECT t.enrollment_id,t.version,t.action,t.plan_id,t.
    AND a.membership_version=public.wimblo_crm_event_helper_version(a.identity_id)) AS renewal_requested,
  to_char(first_term.starts_on,'YYYY-MM-DD') AS initial_start,to_char(t.starts_on,'YYYY-MM-DD') AS starts_on,
  to_char(t.ends_on,'YYYY-MM-DD') AS ends_on,
- CASE WHEN t.action='cancel' THEN to_char(t.at AT TIME ZONE 'UTC','YYYY-MM-DD') END AS cancelled_on,t.at
+ CASE WHEN t.action='cancel' THEN to_char(t.at AT TIME ZONE 'UTC','YYYY-MM-DD') END AS cancelled_on,t.at,
+ ${MEMBERSHIP_STATUS_SQL} AS status
  FROM (SELECT DISTINCT ON (enrollment_id) * FROM membership_terms
   WHERE tenant_id=$1 ${one?'AND enrollment_id=$2':''} ORDER BY enrollment_id,version DESC) t
  JOIN membership_terms first_term ON first_term.tenant_id=t.tenant_id AND first_term.enrollment_id=t.enrollment_id AND first_term.version=1
  JOIN membership_plans plan ON plan.tenant_id=t.tenant_id AND plan.plan_id=t.plan_id AND plan.version=t.plan_version
  JOIN parties p ON p.tenant_id=t.tenant_id AND p.party_id=t.party_id ${subtypes}`;
 
-export function membershipRecord(row,asOf){
- const status=row.cancelled_on?'cancelled':row.initial_start>asOf?'scheduled':row.ends_on<asOf?'expired':'active';
+export function membershipRecord(row){
+ const {status}=row;
  const access=status==='active'&&row.party_active;
  const renewalRequested=access&&row.party_type==='person'&&row.renewal_requested===true;
  return {enrollmentId:row.enrollment_id,version:row.version,planId:row.plan_id,planVersion:row.plan_version,planName:row.plan_name,
@@ -131,7 +137,7 @@ export async function membershipEnrollments({db,tenantId,asOf},q,page){
  const {rows}=await db.query(`/*membership:list*/ ${effectiveRows(false)}
   WHERE strpos(lower(p.display_name),lower($2::text))>0 OR strpos(lower(plan.name),lower($2::text))>0
   ORDER BY t.at DESC,t.enrollment_id LIMIT 26 OFFSET $3`,[tenantId,q,(page-1)*size]);
- return {asOf,...pageRows(rows,page,'enrollments',row=>membershipRecord(row,asOf))};
+ return {asOf,...pageRows(rows,page,'enrollments',membershipRecord)};
 }
 
 export async function currentMembershipTerm({db,tenantId},id){
@@ -141,7 +147,7 @@ export async function currentMembershipTerm({db,tenantId},id){
 }
 
 export async function membershipHistory(ctx,id,page){
- const enrollment=membershipRecord(await currentMembershipTerm(ctx,id),ctx.asOf);
+ const enrollment=membershipRecord(await currentMembershipTerm(ctx,id));
  const {rows}=await ctx.db.query(`/*membership:history*/ SELECT t.action,t.version,t.plan_version,plan.name AS plan_name,
   to_char(t.starts_on,'YYYY-MM-DD') AS starts_on,to_char(t.ends_on,'YYYY-MM-DD') AS ends_on,t.reason,t.actor_identity_id,t.at
   FROM membership_terms t JOIN membership_plans plan

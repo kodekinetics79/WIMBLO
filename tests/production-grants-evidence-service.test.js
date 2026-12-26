@@ -12,16 +12,18 @@ function fixture(role='staff'){
  const auth={tenantId,identityId,membership:{role,status:'active'},tenant:{status:'active'}};
  const metadata={title:'Internal draft',visibility:'staff',category:'proposal',docStatus:'draft',evidenceDate:'2026-12-15',
   fileName:'restricted.txt',contentType:'text/plain;charset=utf-8',requestId};
- const state={role,enabled:true,active:true,visible:true,scans:0,events:[],retired:[],transactions:0};
+ const state={role,enabled:true,active:true,visible:true,scans:0,events:[],retired:[],transactions:0,sql:[]};
  const input={auth,grantId,metadata,bytes:Buffer.from('Private draft'),refresh:async()=>auth};
  const one=row=>({rows:row?[row]:[]});
  const db={async query(sql,params){
+  state.sql.push(sql);
   if(sql.includes('wimblo.audit_transaction_key')){
    assert.equal(params[0],requestId);
    return one(null);
   }
   assert.equal(params[0],tenantId);
   if(sql.includes('pg_advisory_xact_lock'))return one(null);
+  if(sql.includes('/*grant-file:offer-role*/'))return one({role:state.active?state.role:null});
   if(sql.includes('wimblo_crm_customization_role'))return one({role:state.role,active:state.active});
   if(sql.includes('/*grant-file:grant*/'))return one(params[1]===grantId?{grant_id:grantId}:null);
   if(sql.includes('/*grant-file:request*/'))return one(params[1]===requestId?state.file:null);
@@ -83,12 +85,12 @@ function fixture(role='staff'){
   assert.fail(sql);
  }};
  const service=createGrantEvidenceService({
-  tenantPool:{async withTransaction(id,run){assert.equal(id,tenantId);state.transactions++;
+  tenantPool:{async withTenantSession(id,run){assert.equal(id,tenantId);return run(db);},async withTransaction(id,run){assert.equal(id,tenantId);state.transactions++;
    const result=await run(db);
    if(state.ambiguous&&result?.replayed===false)throw new Error('Commit outcome unknown');
    return result;
   }},
-  auditService:{async assertActor(session,id,actor,context){assert.equal(session,db);assert.equal(id,tenantId);assert.equal(actor,context.identityId);}},
+  auditService:{async trustedActor(id,actor,context){assert.equal(id,tenantId);assert.equal(actor,context.identityId);},async assertActor(session,id,actor,context){assert.equal(session,db);assert.equal(id,tenantId);assert.equal(actor,context.identityId);}},
   moduleService:{async authorize({code,action},session){
    assert.equal(session,db);assert.equal(action,'write');
    return {allowed:state.enabled&&['core','grants'].includes(code)};
@@ -98,9 +100,10 @@ function fixture(role='staff'){
    state.readback=true;
    return store.get(ref);
   }};},
-  scanDocument:async({sha256})=>{state.scans++;return {sha256,engine:'synthetic',status:'clean'};}
+  scanDocument:Object.assign(async({sha256})=>{state.scans++;return state.scannerDies?{status:'unavailable',reason:'connection_error'}:{sha256,engine:'synthetic',status:'clean'};},
+   {probe:async()=>({status:state.scannerDead?'unavailable':'ready'})})
  });
- return {state,input,upload:(extra={})=>service.upload({...input,...extra}),
+ return {state,input,availability:(extra={})=>service.availability({auth,grantId,...extra}),upload:(extra={})=>service.upload({...input,...extra}),
   download:(extra={})=>service.download({auth,grantId,documentId:state.file?.document_id,refresh:input.refresh,...extra})};
 }
 
@@ -229,4 +232,39 @@ test('ambiguous publication sees committed document on the fresh reference check
  assert.deepEqual(state.retired,[]);
  assert.deepEqual((await download()).bytes,input.bytes);
  assert.equal((await upload()).replayed,true);
+});
+
+test('a dead scanner is not offered, stores nothing, and still confirms an earlier upload',async()=>{
+ const f=fixture();
+ f.state.scannerDead=true;
+ assert.deepEqual(await f.availability(),{uploadAvailable:false,unavailableReason:'File uploads are not available yet.'});
+ await assert.rejects(f.upload(),{status:503,message:'File uploads are not available yet.'});
+ assert.equal(f.state.scans,0);assert.equal(f.state.file,undefined);
+ const g=fixture();
+ assert.deepEqual(await g.availability(),{uploadAvailable:true,unavailableReason:null});
+ const saved=await g.upload();g.state.scannerDies=true;
+ assert.deepEqual(await g.upload(),{...saved,replayed:true});
+});
+test('a scanner that dies mid-upload publishes nothing and the offer follows a fresh probe',async()=>{
+ const f=fixture();assert.equal((await f.availability()).uploadAvailable,true);
+ f.state.scannerDies=true;
+ await assert.rejects(f.upload(),{status:503});
+ assert.equal(f.state.file,undefined);
+ assert.equal((await f.availability()).uploadAvailable,true);
+ await assert.rejects(f.upload(),{status:503});
+ f.state.scannerDead=true;
+ assert.equal((await f.availability()).uploadAvailable,false);
+});
+test('asking whether uploads are offered takes no locks and writes nothing',async()=>{
+ const f=fixture();assert.equal((await f.availability()).uploadAvailable,true);
+ assert.equal(f.state.transactions,0);
+ assert.doesNotMatch(f.state.sql.join('\n'),/advisory|FOR (SHARE|UPDATE)|customization_role|set_config|INSERT|UPDATE /);
+ for(const patch of [{active:false},{enabled:false}]){
+  const g=fixture();Object.assign(g.state,patch);
+  await assert.rejects(g.availability(),{status:403});
+ }
+});
+test('upload availability is refused to viewers and for another grant',async()=>{
+ await assert.rejects(fixture('viewer').availability(),{status:403});
+ await assert.rejects(fixture().availability({grantId:randomUUID()}),{status:404});
 });

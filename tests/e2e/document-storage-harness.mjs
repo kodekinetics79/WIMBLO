@@ -57,9 +57,11 @@ export async function configureDocumentStorage({tenantPool,registerCleanup}){
   const readiness={verified:true,private:true,versioned:true,provider:'s3',bucket,namespace,region,checkedAt:new Date().toISOString(),evidence:'local MinIO ACL/policy/version/readback/anonymous denial'};
   const objectStoreForTenant=createCrmDocumentStoreFactory({tenantPool,client,production:false,config:{documentEncryptionKey:randomBytes(32).toString('hex'),documentResidencyConfirmed:true,objectStorage:{provider:'s3',endpoint,bucket,namespace,region,credentials}},documentStorage:{async verifyReadiness(){return readiness;}}});
   assert.equal(typeof objectStoreForTenant,'function');
+  const scanDocument=async({bytes,sha256})=>{assert.equal(hash(bytes),sha256);return {status:bytes.includes(Buffer.from(EICAR))?'quarantined':'clean',sha256,engine:SCAN_ENGINE};};
+  scanDocument.probe=async()=>({status:'ready'});
   return {
    objectStoreForTenant,
-   async scanDocument({bytes,sha256}){assert.equal(hash(bytes),sha256);return {status:bytes.includes(Buffer.from(EICAR))?'quarantined':'clean',sha256,engine:SCAN_ENGINE};},
+   scanDocument,
    readiness,
    get cleaned(){return cleaned;},
    async verifyCiphertext(metadata,plaintext){

@@ -45,16 +45,18 @@ const input=(over={})=>({requestId:randomUUID(),title:'Staff proposal',category:
 
 test('Private grant evidence uses authenticated HTTPS, PostgreSQL and encrypted versions in local MinIO',async t=>{
  // Hooks run inside the real I/O interval so changes to authorization must be checked again before publication.
- let storage,afterScan,afterPut,afterRead,scans=0;
+ let storage,afterScan,afterPut,afterRead,scans=0,alive=true;
  async function configureDocuments(options){
   storage=await configureDocumentStorage(options);
+  const scanDocument=async args=>{
+   scans++;
+   const verdict=await storage.scanDocument(args);
+   if(afterScan)await afterScan();
+   return verdict;
+  };
+  scanDocument.probe=async()=>alive?storage.scanDocument.probe():{status:'unavailable'};
   return {
-   async scanDocument(args){
-    scans++;
-    const verdict=await storage.scanDocument(args);
-    if(afterScan)await afterScan();
-    return verdict;
-   },
+   scanDocument,
    async objectStoreForTenant(id){
     const store=await storage.objectStoreForTenant(id);
     return {...store,async put(args){
@@ -131,6 +133,19 @@ test('Private grant evidence uses authenticated HTTPS, PostgreSQL and encrypted 
   afterScan=()=>{throw new Error('Synthetic verification outage');};
   try{await upload(staff,input(),bytes,503);}finally{afterScan=null;}
   assert.equal(scans,2);
+  // One failed scan does not take uploads away from anyone else while the probe answers.
+  assert.equal((await staff(path+'/evidence')).uploadAvailable,true);
+  alive=false;afterScan=()=>{throw new Error('Synthetic verification outage');};
+  try{await upload(staff,input(),bytes,503);}finally{afterScan=null;}
+  assert.equal(scans,3);
+  assert.equal((await staff(path+'/evidence')).uploadAvailable,false);
+  await upload(staff,input(),bytes,503);
+  assert.equal(scans,3);
+  await viewer(path+'/evidence',undefined,403);
+  await other(path+'/evidence',undefined,404);
+  alive=true;
+  await new Promise(resolve=>setTimeout(resolve,10500));
+  assert.equal((await staff(path+'/evidence')).uploadAvailable,true);
   assert.deepEqual(await rows('SELECT object_id FROM object_metadata WHERE tenant_id=$1'),[]);
   assert.deepEqual(await inspect(),empty);
   assert.deepEqual((await owner(path)).documents,[]);

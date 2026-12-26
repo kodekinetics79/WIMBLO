@@ -15,7 +15,11 @@ const staffAndUp=['owner','admin','staff'];
 // Design section 0: events, registrations and signups are open to all four roles; volunteer hours are not for viewers.
 // None can be saved until the database's dataset list is widened (slice R6).
 const ENGAGEMENT={events:open,event_registrations:open,volunteer_signups:open,volunteer_hours:staffAndUp};
-const ALL=[...NINE,...Object.keys(ENGAGEMENT)];
+// Payment datasets are for owners and administrators; campaigns are open to staff as well. All need a recent sign-in.
+const PAYMENT_MARKETING={payment_records:['owner','admin'],settlements:['owner','admin'],marketing_campaigns:staffAndUp};
+// Membership, dues and service need a recent sign-in, as their screens do, so they can never be saved yet or scheduled.
+const RECENT={memberships:staffAndUp,membership_dues:['owner','admin'],service_cases:staffAndUp};
+const ALL=[...NINE,...Object.keys(ENGAGEMENT),...Object.keys(PAYMENT_MARKETING),...Object.keys(RECENT)];
 const allows=async()=>true;
 const session=(role,signedInAgo=0,extra={})=>({tenantId,identityId,membership:{role},recentAuthenticatedAt:new Date(NOW-signedInAgo).toISOString(),...extra});
 const caller=(role,signedInAgo=0)=>({tenantId,actorIdentityId:identityId,actorRole:role,auditSession:session(role,signedInAgo)});
@@ -34,6 +38,23 @@ test('every dataset x role x action gives the declared answer',async()=>{
   if(!permitted)await assert.rejects(call,{status:403},`${dataset} ${role} ${action}`);
   else if(unsupported)await assert.rejects(call,{status:400},`${dataset} ${role} ${action}`);
   else await call();
+ }
+ for(const [dataset,readers] of Object.entries(PAYMENT_MARKETING))for(const action of Object.keys(EXPECTED))for(const role of ROLES){
+  const call=()=>requireDataset(caller(role),dataset,action,{allows,clock});
+  const permitted=(action==='export'?EXPECTED.export:action==='write'?EXPECTED.write:readers).includes(role)&&readers.includes(role);
+  if(!permitted)await assert.rejects(call,{status:403},`${dataset} ${role} ${action}`);
+  else if(['write','schedule','job','result'].includes(action))await assert.rejects(call,{status:400},`${dataset} ${role} ${action}`);
+  else await call();
+  if(permitted&&['read','export'].includes(action))
+   await assert.rejects(()=>requireDataset(caller(role,3_600_000),dataset,action,{allows,clock}),{status:403,message:/[Rr]ecent authentication/},`stale ${dataset} ${role} ${action}`);
+ }
+ for(const [dataset,readers] of Object.entries(RECENT))for(const action of Object.keys(EXPECTED))for(const role of ROLES){
+  const call=signedInAgo=>requireDataset(caller(role,signedInAgo),dataset,action,{allows,clock});
+  const permitted=(action==='export'?EXPECTED.export:action==='write'?EXPECTED.write:readers).includes(role)&&readers.includes(role);
+  if(!permitted){await assert.rejects(()=>call(0),{status:403},`${dataset} ${role} ${action}`);continue;}
+  if(['write','schedule','job','result'].includes(action)){await assert.rejects(()=>call(0),{status:400},`${dataset} ${role} ${action}`);continue;}
+  await call(0);
+  await assert.rejects(()=>call(3_600_000),{status:403},`${dataset} ${role} ${action} with an old sign-in`);
  }
  await assert.rejects(()=>requireDataset(caller('owner'),'payments','read',{allows,clock}),{status:400});
  await assert.rejects(()=>requireDataset(caller('owner'),'parties','delete',{allows,clock}),{status:400});
@@ -57,7 +78,7 @@ test('each action asks the matching module permission for core and the owning mo
 });
 
 test('the module map comes from the datasets',()=>{
- assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer'});
+ assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer',payment_records:'payments',settlements:'payments',marketing_campaigns:'marketing',memberships:'membership',membership_dues:'membership',service_cases:'service'});
 });
 
 const complete=Object.freeze({table:'vault',id:'vault_id',date:'created_at',source:'vault',module:'service',readRoles:['owner','admin'],exportRoles:['owner'],recentAuth:false,savable:true,schedulable:true,fields:{status:{column:'status',type:'text'}}});
@@ -73,7 +94,7 @@ test('a dataset that leaves out a declaration stops start-up',()=>{
  assert.throws(()=>defineReportDatasets({vault:{...complete,recentAuth:true,schedulable:true}}),/vault.*schedulable/);
 });
 
-// Injected datasets: nothing shipped needs a recent sign-in or narrows the reading roles yet.
+// Injected datasets, so the recent sign-in and narrowed role rules are proved apart from the shipped ones.
 const injected=defineReportDatasets({
  ...REPORT_DATASETS,
  vault:{...complete,recentAuth:true,schedulable:false},
@@ -119,7 +140,7 @@ test('a recent sign-in dataset is refused by the service on every path without o
 });
 
 test('saved reports are left out by role, and a role outside the dataset is refused on every path',async()=>{
- for(const [role,hidden] of [['owner',[]],['admin',['owners_only']],['viewer',['volunteer_hours','vault','owners_only','unsaved']]]){
+ for(const [role,hidden] of [['owner',[]],['admin',['owners_only']],['viewer',['volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases','vault','owners_only','unsaved']]]){
   const {service,calls}=reporting();
   await service.listReports(caller(role));
   assert.deepEqual(calls[0].values[2],hidden,role);
@@ -229,6 +250,17 @@ test('a defined dataset keeps its own frozen roles and fields',()=>{
  assert.deepEqual([vault.readRoles,vault.exportRoles],[['owner','admin'],['owner']]);
  assert.deepEqual(vault.fields,{status:{column:'status',type:'text',plainDate:false}});
  for(const part of [vault.readRoles,vault.exportRoles,vault.fields,vault.fields.status])assert.ok(Object.isFrozen(part));
+});
+
+test('a wrong fixed column stops start-up, and a defined one cannot be removed later',()=>{
+ for(const fixedColumns of ['status',['missing'],['toString'],['status','status']])
+  assert.throws(()=>defineReportDatasets({vault:{...complete,fixedColumns}}),/vault.*fixedColumns/,JSON.stringify(fixedColumns));
+ assert.throws(()=>defineReportDatasets({vault:{...complete,fixedColumn:['status']}}),/vault.*fixedColumn/);
+ for(const spec of [{adminOnlyColumn:''},{adminOnlyColum:'internal'}])assert.throws(()=>defineReportDatasets({vault:{...complete,...spec}}),/vault.*adminOnlyColum/);
+ const fixedColumns=['status'],{vault}=defineReportDatasets({vault:{...complete,fixedColumns}});
+ fixedColumns.pop();
+ assert.deepEqual(vault.fixedColumns,['status']);
+ assert.ok(Object.isFrozen(vault.fixedColumns));
 });
 
 test('two datasets with one key stop start-up',()=>{
