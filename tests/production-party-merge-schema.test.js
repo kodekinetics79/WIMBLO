@@ -23,15 +23,16 @@ test('the new pledge key is added and validated before the old keys are removed'
  assert.deepEqual(order,[...order].sort((a,b)=>a-b));
 });
 
-test('the runtime role may read groups and may not run the new merge',()=>{
+test('the runtime role may read groups and run the merge with history, and the control role may not',()=>{
  const grants=applicationRoleGrants('wimblo_app').join('\n');
  assert.equal(grants.includes('wimblo_crm_party_survivors'),false,'no server code calls it');
  for(const signature of ['wimblo_crm_party_group(uuid)','wimblo_crm_same_person(uuid,uuid)'])
   assert.ok(grants.includes(`GRANT EXECUTE ON FUNCTION public.${signature} TO wimblo_app`),signature);
- for(const name of ['wimblo_crm_merge_unready','wimblo_crm_merge_review_v2','wimblo_crm_merge_commit_v2']){
-  assert.equal(grants.includes(name),false,name);
+ for(const signature of ['wimblo_crm_merge_review_v2(uuid,uuid)','wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)'])
+  assert.ok(grants.includes(`GRANT EXECUTE ON FUNCTION public.${signature} TO wimblo_app`),signature);
+ assert.equal(grants.includes('wimblo_crm_merge_unready'),false,'only the merge functions call it');
+ for(const name of ['wimblo_crm_merge_unready','wimblo_crm_merge_review_v2','wimblo_crm_merge_commit_v2'])
   assert.equal(controlPlaneRoleGrants('wimblo_control').join('\n').includes(name),false,name);
- }
  assert.match(sqlOf(83),/REVOKE ALL ON FUNCTION public\.wimblo_crm_merge_unready\(uuid\[\]\),public\.wimblo_crm_merge_review_v2\(uuid,uuid\),public\.wimblo_crm_merge_commit_v2\([a-z,]+\) FROM PUBLIC/);
  // Without this a NULL in the earlier row turns the refusal into "unknown", which passes.
  assert.ok(sqlOf(82).includes('before_ids:=array_remove(ids,NULL);'));

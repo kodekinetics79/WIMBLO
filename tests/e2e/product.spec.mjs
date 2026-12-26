@@ -282,10 +282,10 @@ test('reviewed merge: persisted identities, explicit direction, stale review and
  const result=JSON.parse(line.slice('CORE_MERGE_RESULT '.length));assert.equal(result.mode,'journey');assert.equal(result.scope,'core-merge-workflows');assert.equal(result.cleanup,true);assert.ok(result.schemaVersion>=31);
  for(const viewport of ['desktop','mobile']){
   const row=result.journeys.find(item=>item.viewport===viewport);assert.ok(row,viewport);
-  for(const key of ['weakUnicodeSuggestions','manualTarget','explicitDirection','persistedReload','originalSubtypesPreserved','subjectIdentityPreserved','priorEventsPreserved','survivorNavigation','staleReview','freshConfirmation','committedAbortRecovery','exactKeyReplay','replayed','noDuplicateLedgerOrAudit','blockedReferencesPreserved','viewerReadOnly','noOverflow'])assert.equal(row[key],true,`${viewport}: ${key}`);
+  for(const key of ['weakUnicodeSuggestions','manualTarget','explicitDirection','persistedReload','originalSubtypesPreserved','subjectIdentityPreserved','priorEventsPreserved','survivorNavigation','staleReview','freshConfirmation','committedAbortRecovery','exactKeyReplay','replayed','noDuplicateLedgerOrAudit','blockedReferencesPreserved','blockerFixedByKeyboard','earlierWorkUnderSurvivor','earlierRecordsReachable','viewerReadOnly','noOverflow'])assert.equal(row[key],true,`${viewport}: ${key}`);
   assert.equal(row.viewerPreviewStatus,403);assert.equal(row.viewerCommitStatus,403);
   assert.equal(row.partyType,viewport==='desktop'?'person':'organization');
-  assert.deepEqual(row.axe.map(audit=>audit.state).sort(),['eligible-human-review','retained-original','stale-review','uncertain-commit','blocked-reference','viewer-retained-original'].sort());for(const audit of row.axe){assert.equal(audit.violations,0);assert.equal(audit.incomplete,0);}
+  assert.deepEqual(row.axe.map(audit=>audit.state).sort(),['eligible-human-review','retained-original','stale-review','uncertain-commit','blocked-relationship','viewer-retained-original','history-review','survivor-with-history','earlier-records'].sort());for(const audit of row.axe){assert.equal(audit.violations,0);assert.equal(audit.incomplete,0);}
  }
  console.log(JSON.stringify(result));assert.doesNotMatch(stderr,/Product E2E failed/);
 });

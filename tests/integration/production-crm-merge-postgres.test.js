@@ -13,6 +13,11 @@ const baseValue=process.env.WIMBLO_FOUNDATION_VERIFY_PG_URL||'postgres://wimblo_
 const identifier=value=>{assert.match(value,/^[a-z_][a-z0-9_]{0,62}$/);return `"${value}"`;};
 const reason='Reviewed these accidental duplicate records and confirmed the survivor';
 const tables=['crm_party_profiles','parties','people','organizations','contact_points','relationships','crm_subjects','crm_tasks','crm_document_scans','object_metadata','fundraising_pledges','grant_applications','crm_party_merges','party_events','wimblo_platform.sensitive_audit'];
+const addProfile=(f,w,id)=>f.tenantPool.withTransaction(w.tenantId,async session=>{
+ await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[w.identityId]);
+ await session.query("INSERT INTO crm_party_profiles(tenant_id,party_id,tags,updated_by_identity_id) VALUES($1,$2,ARRAY['Retained'],$3)",[w.tenantId,id,w.identityId]);
+});
+const relate=(session,w,from,to,status='active')=>session.query("INSERT INTO relationships(tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from,effective_to) VALUES($1,$2,$3,$4,'partner',$5,'2026-01-01',$6)",[w.tenantId,randomUUID(),from,to,status,status==='ended'?'2026-02-01':null]);
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
 
 async function fixture(t){
@@ -99,26 +104,27 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   await assert.rejects(()=>w.commit(review,key,{reason:'A different reason must not reuse the committed request'}));
   await assert.rejects(()=>w.commit(review,randomUUID()));assert.deepEqual(await f.snapshot(w.tenantId),after);
  });
- await t.test('new references and subtype changes stale the reviewed pair without partial mutation',async()=>{
-  for(const change of ['contact','subtype']){
+ await t.test('a change to the reviewed records, or a new blocker, stales the review without partial mutation',async()=>{
+  for(const change of ['profile','relationship','subtype']){
    const w=await f.world(),pair=await w.pair(),review=await w.preview(pair);
-   if(change==='contact')await w.run(()=>f.repository.createContact({...w.input(),partyId:pair.source.partyId,type:'email',value:`${randomUUID()}@example.invalid`}));
+   if(change==='profile')await addProfile(f,w,pair.source.partyId);
+   else if(change==='relationship')await f.tenantPool.withTransaction(w.tenantId,s=>relate(s,w,pair.source.partyId,pair.target.partyId));
    else await f.tenantPool.withTransaction(w.tenantId,s=>s.query('UPDATE people SET first_name=$3 WHERE tenant_id=$1 AND party_id=$2',[w.tenantId,pair.target.partyId,'Changed after preview']));
-   const before=await f.snapshot(w.tenantId);await assert.rejects(()=>w.commit(review));assert.deepEqual(await f.snapshot(w.tenantId),before);
+   const before=await f.snapshot(w.tenantId);await assert.rejects(()=>w.commit(review),error=>error.status===409,change);assert.deepEqual(await f.snapshot(w.tenantId),before);
   }
  });
- await t.test('a reference writer that wins the shared gate makes the waiting merge stale',async()=>{
-  const w=await f.world(),pair=await w.pair(),review=await w.preview(pair),ready=deferred(),release=deferred(),email=`${randomUUID()}@example.invalid`;
+ await t.test('a blocker writer that wins the shared gate makes the waiting merge stale',async()=>{
+  const w=await f.world(),pair=await w.pair(),review=await w.preview(pair),ready=deferred(),release=deferred();
   const held=f.tenantPool.withTransaction(w.tenantId,async s=>{
    await s.query('SELECT public.wimblo_crm_write_gate()');ready.resolve();await release.promise;
-   await s.query("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[w.tenantId,randomUUID(),pair.source.partyId,email]);
+   await relate(s,w,pair.source.partyId,pair.target.partyId);
   });
   let pending;
   try{await Promise.race([ready.promise,held.then(()=>assert.fail('Reference transaction finished before its gate checkpoint'))]);pending=w.commit(review).then(value=>({value}),error=>({error}));await f.waitBlocked('wimblo_crm_write_gate');}
   finally{release.resolve();await Promise.allSettled([held,...(pending?[pending]:[])]);}
   await held;
   const outcome=await pending;assert.ok(outcome.error);assert.equal(outcome.error.status,409);
-  const saved=await f.snapshot(w.tenantId);assert.equal(saved.contact_points.length,1);assert.equal(saved.crm_party_merges.length,0);assert.ok(saved.parties.every(row=>row.version===1&&row.status==='active'));
+  const saved=await f.snapshot(w.tenantId);assert.equal(saved.relationships.length,1);assert.equal(saved.crm_party_merges.length,0);assert.ok(saved.parties.every(row=>row.version===1&&row.status==='active'));
  });
  await t.test('a raw reference writer waiting behind the merge rechecks terminal state after the lock wait',async()=>{
   const w=await f.world(),pair=await w.pair(),review=await w.preview(pair),ready=deferred(),release=deferred();
@@ -138,7 +144,7 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   const saved=await f.snapshot(w.tenantId);assert.equal(saved.crm_party_merges.length,1);assert.equal(saved.contact_points.length,0);
   assert.equal(saved.parties.find(row=>row.party_id===pair.source.partyId).status,'merged');
  });
- await t.test('document scan takes the writer gate before its subject lock and blocks a waiting merge',async()=>{
+ await t.test('document scan takes the writer gate before its subject lock and a waiting merge keeps the scan',async()=>{
   const w=await f.world(),pair=await w.pair(),objectId=randomUUID(),ready=deferred(),release=deferred();
   await f.tenantPool.withTransaction(w.tenantId,s=>s.query(`INSERT INTO object_metadata(tenant_id,object_id,revision,object_key,provider,bucket,namespace,region,residency_profile,custody,content_type,size_bytes,sha256,ciphertext_sha256,encryption_algorithm,encryption_key_id,state) VALUES($1,$2,1,$2,'memory','merge-fixture','merge-fixture','us-east-1','north-america','application-managed-key','text/plain',10,$3,$3,'AES-256-GCM','fixture','staged')`,[w.tenantId,objectId,'a'.repeat(64)]));
   const review=await w.preview(pair),intercepted={withTransaction:(tenant,fn)=>f.tenantPool.withTransaction(tenant,s=>fn({query:async(sql,values)=>{
@@ -153,48 +159,43 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
    await Promise.race([ready.promise,scan.then(outcome=>{if(outcome.error)throw outcome.error;assert.fail('Scan finished before subject-lock checkpoint');})]);
    merge=w.commit(review).then(value=>({value}),error=>({error}));await f.waitBlocked('wimblo_crm_write_gate');
   }finally{release.resolve();await Promise.allSettled([scan,...(merge?[merge]:[])]);}
-  assert.ifError((await scan).error);assert.equal((await merge).error?.status,409);
-  const saved=await f.snapshot(w.tenantId);assert.equal(saved.crm_document_scans.length,1);assert.equal(saved.crm_document_scans[0].status,'pending');assert.equal(saved.crm_party_merges.length,0);assert.ok(saved.parties.every(row=>row.status==='active'&&row.version===1));
-  assert.equal((await w.preview(pair)).eligible,false);
+  assert.ifError((await scan).error);assert.ifError((await merge).error);
+  const saved=await f.snapshot(w.tenantId);assert.equal(saved.crm_document_scans.length,1);assert.equal(saved.crm_document_scans[0].status,'pending');assert.equal(saved.crm_party_merges.length,1);
+  assert.equal(saved.crm_document_scans[0].subject_id,pair.source.partyId,'the scan stays where it was recorded');
  });
- await t.test('a profile on either party blocks a reviewed merge and cannot be added after a merge',async()=>{
+ await t.test('a profile on either party no longer blocks, and none can be added to the retained record',async()=>{
   const w=await f.world();
-  const addProfile=id=>f.tenantPool.withTransaction(w.tenantId,async session=>{
-   await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[w.identityId]);
-   await session.query("INSERT INTO crm_party_profiles(tenant_id,party_id,tags,updated_by_identity_id) VALUES($1,$2,ARRAY['Retained'],$3)",[w.tenantId,id,w.identityId]);
-  });
   for(const side of ['source','target']){
-   const pair=await w.pair(),review=await w.preview(pair);assert.equal(review.eligible,true);
-   await addProfile(pair[side].partyId);
-   const before=await f.snapshot(w.tenantId);
-   assert.equal((await w.preview(pair)).eligible,false);
-   await assert.rejects(()=>w.commit(review),error=>error.status===409);
-   assert.deepEqual(await f.snapshot(w.tenantId),before);
+   const pair=await w.pair();await addProfile(f,w,pair[side].partyId);
+   await w.commit(await w.preview(pair));
+   assert.equal((await f.snapshot(w.tenantId)).crm_party_profiles.filter(row=>row.party_id===pair.target.partyId).length,1,side);
   }
   const merged=await w.pair();await w.commit(await w.preview(merged));
-  await assert.rejects(()=>addProfile(merged.source.partyId),error=>error.detail?.pgCode==='23505');
+  await assert.rejects(()=>addProfile(f,w,merged.source.partyId),error=>error.detail?.pgCode==='23505');
  });
- await t.test('referenced records remain blocked with no restricted dependency details',async()=>{
+ await t.test('an active relationship between the pair blocks with its sentence and no dependency details',async()=>{
   const w=await f.world(),pair=await w.pair();
-  await w.run(()=>f.repository.createContact({...w.input(),partyId:pair.source.partyId,type:'email',value:`${randomUUID()}@example.invalid`}));
+  await f.tenantPool.withTransaction(w.tenantId,s=>relate(s,w,pair.source.partyId,pair.target.partyId));
   const before=await f.snapshot(w.tenantId),review=await w.preview(pair);assert.equal(review.eligible,false);assert.equal(review.reviewedToken,null);
-  assert.ok(review.blockers.length);assert.doesNotMatch(JSON.stringify(review.blockers),/contact_id|document_id|gift_id|grant_id|count|@example/);
+  assert.deepEqual(review.blockers.map(item=>item.code),['RELATIONSHIP_ACTIVE']);
+  for(const id of [pair.source.partyId,pair.target.partyId,w.tenantId])assert.ok(!JSON.stringify(review.blockers).includes(id));
   assert.deepEqual(await f.snapshot(w.tenantId),before);
  });
- await t.test('retired, ended and disabled-module references block either participant without disclosing details',async()=>{
+ await t.test('retired, ended and disabled-module history on either participant no longer blocks and stays where it was recorded',async()=>{
   for(const category of ['retired-contact','ended-relationship','cancelled-pledge','prospect-grant'])for(const side of ['source','target']){
    const w=await f.world(),pair=category==='prospect-grant'?{source:await w.organization(),target:await w.organization()}:await w.pair(),partyId=pair[side].partyId;
-   assert.equal((await w.preview(pair)).eligible,true);
    await f.tenantPool.withTransaction(w.tenantId,async session=>{
     if(['cancelled-pledge','prospect-grant'].includes(category))await session.query("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[w.tenantId]);
     if(category==='retired-contact')await session.query("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,status) VALUES($1,$2,$3,'email','retained@example.invalid','retained@example.invalid','retired')",[w.tenantId,randomUUID(),partyId]);
-    if(category==='ended-relationship')await session.query("INSERT INTO relationships(tenant_id,relationship_id,from_party_id,to_party_id,type,status,effective_from,effective_to) VALUES($1,$2,$3,$4,'partner','ended','2026-01-01','2026-02-01')",[w.tenantId,randomUUID(),partyId,pair[side==='source'?'target':'source'].partyId]);
+    if(category==='ended-relationship')await relate(session,w,partyId,pair[side==='source'?'target':'source'].partyId,'ended');
     if(category==='cancelled-pledge')await session.query("INSERT INTO fundraising_pledges(tenant_id,pledge_id,party_id,name,amount_cents,currency,start_date,installments,frequency,status,created_by_identity_id) VALUES($1,$2,$3,'Retained pledge',1000,'USD','2026-01-01',1,'monthly','cancelled',$4)",[w.tenantId,randomUUID(),partyId,w.identityId]);
     if(category==='prospect-grant')await session.query("INSERT INTO grant_applications(tenant_id,grant_id,funder_party_id,name,currency,requested_cents,application_deadline,created_by_identity_id) VALUES($1,$2,$3,'Retained grant','USD',1000,'2027-01-01',$4)",[w.tenantId,randomUUID(),partyId,w.identityId]);
    });
    const before=await f.snapshot(w.tenantId),review=await w.preview(pair);
-   assert.equal(review.eligible,false,`${category}: ${side}`);assert.equal(review.reviewedToken,null);assert.deepEqual(review.blockers,[{code:'MERGE_UNAVAILABLE',message:'Merge unavailable; additional review is required.'}]);
-   assert.deepEqual(await f.snapshot(w.tenantId),before);
+   assert.equal(review.eligible,true,`${category}: ${side}`);assert.deepEqual(review.blockers,[]);
+   await w.commit(review);
+   const after=await f.snapshot(w.tenantId);
+   for(const table of ['contact_points','relationships','fundraising_pledges','grant_applications'])assert.deepEqual(after[table],before[table],`${category}: ${side}: ${table}`);
   }
  });
  await t.test('legacy merged rows without lineage stay unresolved and cannot be reactivated',async()=>{
@@ -288,7 +289,7 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   for(const table of ['public.merge_unreviewed_reference','wimblo_platform.merge_unreviewed_reference']){
    assert.equal((await w.preview(pair)).eligible,true);
    await f.owner.withAdminSession(s=>s.query(`CREATE TABLE ${table}(tenant_id uuid NOT NULL,party_id uuid NOT NULL,FOREIGN KEY(tenant_id,party_id) REFERENCES public.parties(tenant_id,party_id))`));
-   try{const result=await w.preview(pair);assert.equal(result.eligible,false);assert.equal(result.reviewedToken,null);assert.deepEqual(result.blockers,[{code:'MERGE_UNAVAILABLE',message:'Merge unavailable; additional review is required.'}]);}
+   try{const result=await w.preview(pair);assert.equal(result.eligible,false);assert.equal(result.reviewedToken,null);assert.deepEqual(result.blockers.map(item=>item.code),['MERGE_CHECK_INCOMPLETE']);}
    finally{await f.owner.withAdminSession(s=>s.query(`DROP TABLE ${table}`));}
    assert.equal((await w.preview(pair)).eligible,true);
   }
@@ -316,11 +317,11 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   const restorePool={...f.restoreOwner,withTransaction:(tenant,fn)=>f.restoreOwner.withTransaction(tenant,async session=>{await session.query("SET LOCAL TIME ZONE 'Pacific/Auckland'");return fn(session);})};
   const targetRepository=await createPostgresRepository({pool:restorePool,tenantId:w.tenantId,ensureTenant:false,requireRowLevelSecurity:false,allowOwnerRestore:true});
   const baselineGuards=await f.restoreOwner.withAdminSession(async s=>(await s.query("SELECT tgrelid::regclass::text AS relation,tgname,tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1,2")).rows);
-  for(const corruption of ['snapshot-identity','missing-survivor-subtype','source-reference','missing-audit','missing-ledger','events-only','audit-only']){
+  // No source-reference case: history-v2 keeps references on the merged record by design; only unreferenced-v1 refuses them.
+  for(const corruption of ['snapshot-identity','missing-survivor-subtype','missing-audit','missing-ledger','events-only','audit-only']){
    const damaged=structuredClone(dump);
    if(corruption==='snapshot-identity')damaged.tenantData.crm_party_merges[0].source_snapshot.party.party_id=randomUUID();
    if(corruption==='missing-survivor-subtype')damaged.tenantData.people=damaged.tenantData.people.filter(row=>row.party_id!==pair.target.partyId);
-   if(corruption==='source-reference')damaged.tenantData.contact_points.push({tenant_id:w.tenantId,contact_id:randomUUID(),party_id:pair.source.partyId,type:'email',normalized_value:'forged@example.invalid',display_value:'forged@example.invalid'});
    if(corruption==='missing-audit')damaged.tenantData['wimblo_platform.sensitive_audit']=damaged.tenantData['wimblo_platform.sensitive_audit'].filter(row=>row.action!=='party.merge.committed');
    if(['missing-ledger','events-only','audit-only'].includes(corruption))damaged.tenantData.crm_party_merges=[];
    if(corruption==='events-only')damaged.tenantData['wimblo_platform.sensitive_audit']=damaged.tenantData['wimblo_platform.sensitive_audit'].filter(row=>row.action!=='party.merge.committed');

@@ -12,7 +12,6 @@ export const identifier=value=>{assert.match(value,/^[a-z_][a-z0-9_]{0,62}$/);re
 export const reason='Reviewed these accidental duplicate records and confirmed the survivor';
 export const DUE='2030-01-01T09:00:00.000Z';
 export const H='a'.repeat(64),H2='b'.repeat(64);
-export const MERGE_V2='public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)';
 export const COMMIT='SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6) m';
 export const pgCode=error=>error.detail?.pgCode??error.code;
 export const code=(expected,constraint)=>error=>pgCode(error)===expected&&(!constraint||error.detail?.constraint===constraint);
@@ -46,8 +45,6 @@ export async function mergeFixture(t,{upTo}={}){
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
  for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
- // The merge stays switched off in the product; only this test's runtime role gets it.
- await owner.withAdminSession(s=>s.query(`GRANT EXECUTE ON FUNCTION ${MERGE_V2} TO ${identifier(runtimeRole)}`));
  const tenantPool=poolFor(databases[0],runtimeRole);
  const clock=()=>new Date(),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
@@ -88,15 +85,12 @@ export async function mergeFixture(t,{upTo}={}){
   }
   assert.fail(`No actual PostgreSQL lock wait observed for ${writers} writers`);
  };
- // Startup refuses a runtime role that may run the merge, so the grant is lifted while a backup opens.
- const mergeGrant=verb=>owner.withAdminSession(s=>s.query(`${verb} EXECUTE ON FUNCTION ${MERGE_V2} ${verb==='GRANT'?'TO':'FROM'} ${identifier(runtimeRole)}`));
  const migrate=()=>Promise.all([owner,restoreOwner].map(pool=>pool.withAdminSession(applyMigrations))).then(([source])=>source);
- return {migrate,mergeGrant,owner,restoreOwner,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
+ return {migrate,owner,restoreOwner,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
 }
 
 export async function backup(f,tenantId){
- await f.mergeGrant('REVOKE');
- const source=await createPostgresRepository({pool:f.tenantPool,tenantId,ensureTenant:false}).finally(()=>f.mergeGrant('GRANT')),key=randomBytes(32).toString('hex');
+ const source=await createPostgresRepository({pool:f.tenantPool,tenantId,ensureTenant:false}),key=randomBytes(32).toString('hex');
  const {dump}=readBackupManifest({archive:(await createTenantBackup({repository:source,encryptionKey:key})).archive,encryptionKey:key});
  const control=await f.owner.withAdminSession(async s=>({tenants:(await s.query('SELECT * FROM tenants WHERE tenant_id=$1',[tenantId])).rows,m:(await s.query('SELECT * FROM wimblo_platform.memberships WHERE tenant_id=$1',[tenantId])).rows,i:(await s.query('SELECT * FROM wimblo_platform.global_identities WHERE identity_id IN (SELECT identity_id FROM wimblo_platform.memberships WHERE tenant_id=$1)',[tenantId])).rows}));
  await f.restoreOwner.withAdminSession(async s=>{for(const [table,rows] of [['tenants',control.tenants],['wimblo_platform.global_identities',control.i],['wimblo_platform.memberships',control.m]])for(const row of rows){const k=Object.keys(row);await s.query(`INSERT INTO ${table}(${k.map(identifier).join(',')}) VALUES(${k.map((_,i)=>`$${i+1}`).join(',')})`,k.map(n=>row[n]));}});

@@ -7,7 +7,7 @@ import {installCrmMergeRoutes} from '../server/production/crmMergeRoutes.js';
 
 async function fixture(t,role='owner'){
  const tenantId=randomUUID(),actor=randomUUID(),calls=[],app=express();app.use(express.json());
- const service=Object.fromEntries(['duplicates','lineage','preview','commit'].map(name=>[name,async input=>{calls.push({name,input});return {operation:name};}]));
+ const service=Object.fromEntries(['duplicates','lineage','earlier','preview','commit'].map(name=>[name,async input=>{calls.push({name,input});return {operation:name};}]));
  const auth=(req,res,next)=>{req.productionSession={tenantId,identityId:actor,membership:{role,status:'active',version:3}};next();};
  const csrf=(req,res,next)=>req.get('X-CSRF-Token')==='valid'?next():res.status(403).json({error:'CSRF'});
  installCrmMergeRoutes(app,{mergeService:service,requireTenantSession:auth,requireCsrf:csrf,requireRecentAuthentication:(req,res,next)=>next()});
@@ -24,6 +24,7 @@ test('merge endpoints use trusted context and the frozen service method names',a
  assert.equal(f.calls[1].name,'commit');assert.equal(f.calls[1].input.idempotencyKey,'one');
  assert.equal((await f.request(`/parties/${sourcePartyId}/duplicates?limit=10&offset=2`)).status,200);assert.equal(f.calls[2].name,'duplicates');assert.equal(f.calls[2].input.limit,10);
  assert.equal((await f.request(`/parties/${sourcePartyId}/merge`)).status,200);assert.equal(f.calls[3].name,'lineage');
+ assert.equal((await f.request(`/parties/${sourcePartyId}/earlier`)).status,200);assert.equal(f.calls[4].name,'earlier');assert.equal(f.calls[4].input.tenantId,f.tenantId);
 });
 test('strict merge validation refuses unknown actor/query/body fields and missing identities',async t=>{
  const f=await fixture(t),body={sourcePartyId:randomUUID(),targetPartyId:randomUUID(),sourceVersion:1,targetVersion:1};
@@ -31,7 +32,8 @@ test('strict merge validation refuses unknown actor/query/body fields and missin
  assert.equal((await f.request('/merges/preview?force=true',{method:'POST',body})).status,400);
  assert.equal((await f.request('/merges',{method:'POST',body:{reviewedToken:'signed',reason:'Reviewed exact original identities.'}})).status,400);
  assert.equal((await f.request(`/parties/${body.sourcePartyId}/duplicates?limit=51`)).status,400);
- assert.equal((await f.request(`/parties/${body.sourcePartyId}/merge?includePrivate=true`)).status,400);assert.equal(f.calls.length,0);
+ assert.equal((await f.request(`/parties/${body.sourcePartyId}/merge?includePrivate=true`)).status,400);
+ assert.equal((await f.request(`/parties/${body.sourcePartyId}/earlier?limit=1000`)).status,400);assert.equal(f.calls.length,0);
 });
 test('staff/viewer cannot preview or commit; read lineage remains available and CSRF is required',async t=>{
  for(const role of ['staff','viewer']){
@@ -39,6 +41,7 @@ test('staff/viewer cannot preview or commit; read lineage remains available and 
   assert.equal((await f.request('/merges/preview',{method:'POST',body})).status,403);
   assert.equal((await f.request('/merges',{method:'POST',body:{reviewedToken:'signed',reason:'Reviewed original parties.'},headers:{'Idempotency-Key':'one'}})).status,403);
   assert.equal((await f.request(`/parties/${body.sourcePartyId}/merge`)).status,200);
+  assert.equal((await f.request(`/parties/${body.sourcePartyId}/earlier`)).status,200);
  }
  const f=await fixture(t);assert.equal((await f.request('/merges/preview',{method:'POST',body:{},headers:{'X-CSRF-Token':'wrong'}})).status,403);assert.equal(f.calls.length,0);
 });

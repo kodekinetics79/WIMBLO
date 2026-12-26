@@ -61,10 +61,15 @@ async function fixture(t,{upTo}={}){
   const pair=async()=>{const source=await person(),target=await person();return {source,target};};
   const preview=({source,target},extra={})=>run(()=>service.preview({...input(),sourcePartyId:source.partyId,targetPartyId:target.partyId,sourceVersion:source.version,targetVersion:target.version,...extra}));
   const commit=(review,idempotencyKey=randomUUID(),extra={})=>run(()=>service.commit({...input(),reviewedToken:review.reviewedToken,reason,idempotencyKey,...extra}));
-  return {tenantId,identityId,otherId,viewerId,context,input,run,person,organization,pair,preview,commit};
+  // A merge as it was made before the history merge was switched on: the older database functions, under the older policy.
+  const oldMerge=({source,target})=>run(()=>tenantPool.withTransaction(tenantId,async s=>{const merge=randomUUID();
+   await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true),set_config('wimblo.audit_transaction_key',$2,true)",[identityId,merge]);
+   await s.query('SELECT public.wimblo_crm_merge_commit($1,public.wimblo_crm_merge_review($2,$3),$4,$5,$6,$6)',[merge,source.partyId,target.partyId,reason,merge,H]);}));
+  return {tenantId,identityId,otherId,viewerId,context,input,run,person,organization,pair,preview,commit,oldMerge};
  };
  // A login that holds no grant at all.
- const bareRole=async()=>{const role=`history_n_${stamp}`;await admin.withAdminSession(s=>s.query(`CREATE ROLE ${identifier(role)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${password}'`));roles.push(role);return poolFor(databases[0],role);};
+ let bare;
+ const bareRole=async()=>bare??=await (async()=>{const role=`history_n_${stamp}`;await admin.withAdminSession(s=>s.query(`CREATE ROLE ${identifier(role)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${password}'`));roles.push(role);return poolFor(databases[0],role);})();
  const snapshot=tenantId=>owner.withAdminSession(async s=>{const result={};for(const table of tables)result[table]=(await s.query(`SELECT to_jsonb(r) AS row FROM ${table} r WHERE tenant_id=$1 ORDER BY to_jsonb(r)::text`,[tenantId])).rows.map(row=>row.row);return result;});
  const waitBlocked=async fragment=>{
   const until=Date.now()+5000;
@@ -78,7 +83,7 @@ async function fixture(t,{upTo}={}){
 }
 
 const H='a'.repeat(64),H2='b'.repeat(64);
-const NEW_FUNCTIONS=/wimblo_crm_(party_group|same_person|party_survivors)/;
+const NEW_FUNCTIONS=/wimblo_crm_(party_group|same_person|party_survivors|merge_review_v2|merge_commit_v2)/;
 const MONEY=['fundraising_gifts','fundraising_pledges','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_gift_allocations'];
 const code=(expected,constraint)=>error=>(error.detail?.pgCode??error.code)===expected&&(!constraint||error.detail?.constraint===constraint);
 const TERMINAL=code('23505','crm_merge_terminal_reference');
@@ -114,8 +119,6 @@ function ledger(f,w){
 }
 const runtimeName=async f=>(await f.tenantPool.withAdminSession(s=>s.query('SELECT current_user u'))).rows[0].u;
 const MERGE_V2='public.wimblo_crm_merge_review_v2(uuid,uuid),public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)';
-const grantMerge=(f,role)=>f.owner.withAdminSession(s=>s.query(`GRANT EXECUTE ON FUNCTION ${MERGE_V2} TO ${identifier(role)}`));
-const revokeMerge=(f,role)=>f.owner.withAdminSession(s=>s.query(`REVOKE EXECUTE ON FUNCTION ${MERGE_V2} FROM ${identifier(role)}`));
 const startup=f=>f.tenantPool.withAdminSession(assertRowLevelSecurityEffective);
 // Writes a row the guard would refuse, to stand in for damaged or injected data.
 const inject=(f,tenantId,tables,fn)=>f.owner.withTransaction(tenantId,async s=>{
@@ -140,10 +143,10 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
  const w=await f.world(),other=await f.world(),L=ledger(f,w),O=ledger(f,other);
  const {T,A,tx,q,gift,pledge,statement,annual,contact,profile,group,person,money,review,commit,merge}=L;
 
- await t.test('no runtime role may run the new merge',async()=>{
-  const p=await w.pair();
-  await assert.rejects(()=>review(p.source.partyId,p.target.partyId),code('42501'));
-  await assert.rejects(()=>q("SELECT public.wimblo_crm_merge_commit_v2($1,'{}','xxxxxxxxxxxx','k',$2,$2)",[randomUUID(),H]),code('42501'));
+ await t.test('only the application role may run the new merge',async()=>{
+  const p=await w.pair(),bare=await f.bareRole();
+  await review(p.source.partyId,p.target.partyId);
+  await assert.rejects(()=>bare.withAdminSession(x=>x.query('SELECT public.wimblo_crm_merge_review_v2(gen_random_uuid(),gen_random_uuid())')),error=>(error.detail?.pgCode??error.code)==='42501'&&/permission denied for function/.test(error.message));
   await assert.rejects(()=>q('SELECT public.wimblo_crm_merge_unready($1::uuid[])',[[p.source.partyId]]),code('42501'));
  });
  await t.test('a role without the grant may not run the three group functions',async()=>{
@@ -151,12 +154,10 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
   for(const sql of ['SELECT public.wimblo_crm_party_group(gen_random_uuid())','SELECT public.wimblo_crm_same_person(gen_random_uuid(),gen_random_uuid())','SELECT * FROM public.wimblo_crm_party_survivors()'])
    await assert.rejects(()=>bare.withAdminSession(s=>s.query(sql)),error=>(error.detail?.pgCode??error.code)==='42501'&&/permission denied for function/.test(error.message),sql);
  });
- let old;
+ const v=await f.world(),V=ledger(f,v);await V.setup();
+ const pair=await v.pair(),gone=pair.source.partyId,kept=pair.target.partyId,bystander=await V.person('Bystander');
+ await v.oldMerge(pair);await V.profile(bystander,['Kept']);
  await t.test('a workspace with an old merge restores; a profile on a person merged without history is refused',async()=>{
-  const v=await f.world(),V=ledger(f,v);await V.setup();
-  const pair=await v.pair(),gone=pair.source.partyId,kept=pair.target.partyId,bystander=await V.person('Bystander');
-  await v.commit(await v.preview(pair));await V.profile(bystander,['Kept']);
-  old={V,gone,kept};
   const restore=await backup(f,V.T);
   for(const [kind,damage] of [
    ['profile on an old merge',d=>d.crm_party_profiles.push({...d.crm_party_profiles[0],party_id:gone})],
@@ -167,7 +168,6 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
   await restoresEqual(restore);
  });
  await t.test('a person merged under the old policy stays fully refused',async()=>{
-  const {V,gone,kept}=old;
   const object=randomUUID(),scan=party=>V.q("INSERT INTO crm_document_scans(tenant_id,scan_id,subject_id,object_id,object_revision,file_name,status,sha256,engine,actor_identity_id) VALUES($1,$2,$3,$4,1,'a.pdf','clean',$5,'test',$6)",[V.T,randomUUID(),party,object,H,V.A]);
   await V.q("INSERT INTO object_metadata(tenant_id,object_id,revision,object_key,provider,bucket,namespace,region,residency_profile,custody,content_type,size_bytes,sha256,ciphertext_sha256,encryption_algorithm,encryption_key_id,state) VALUES($1,$2,1,$3,'memory','private','crm','us-east-1','north-america','provider-managed-key','application/pdf',10,$4,$4,'AES-256-GCM','boundary','active')",[V.T,object,`tenants/${V.T}/crm/${object}`,H]);
   await assert.rejects(()=>scan(gone),TERMINAL,'scan');
@@ -185,10 +185,12 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
   await assert.rejects(()=>V.q('UPDATE leads SET expected_value_cents=2 WHERE lead_id=$1',[lead]),TERMINAL,'retained lead');
   await scan(kept);
  });
- await startup(f);
- await grantMerge(f,runtime);
- await t.test('startup refuses a runtime role that may run the new merge',async()=>{
-  await assert.rejects(()=>startup(f),/wimblo_crm_merge_review_v2[^]*wimblo_crm_merge_commit_v2/);
+ await t.test('startup refuses a runtime role that may not run the new merge',async()=>{
+  await startup(f);
+  await f.owner.withAdminSession(x=>x.query(`REVOKE EXECUTE ON FUNCTION ${MERGE_V2} FROM ${identifier(runtime)}`));
+  await assert.rejects(()=>startup(f),/wimblo_crm_merge_review_v2[^]*wimblo_crm_merge_commit_v2[^]*required execute missing/);
+  await f.owner.withAdminSession(x=>x.query(`GRANT EXECUTE ON FUNCTION ${MERGE_V2} TO ${identifier(runtime)}`));
+  await startup(f);
  });
  await L.setup();
  const [a,b,c,stranger]=[await person('A'),await person('B'),await person('C'),await person('Stranger')];
@@ -480,11 +482,10 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
  await t.test('the whole history restores equal, with old and new merges; damaged backups are refused',async()=>{
   // One merge under the old policy, later merged again under the new one. The survivor c has received several people.
   const old=await w.pair(),next=await person('After old');
-  await w.commit(await w.preview(old));await merge(old.target.partyId,next);await merge(next,c);
+  await w.oldMerge(old);await merge(old.target.partyId,next);await merge(next,c);
   const policies=(await q('SELECT policy_version p,count(*)::int n FROM crm_party_merges GROUP BY 1 ORDER BY 1'));
   assert.equal(policies.find(x=>x.p==='unreferenced-v1').n,1);
   assert.ok((await q('SELECT count(*)::int n FROM crm_party_merges WHERE target_party_id=$1',[c]))[0].n>=4);
-  await revokeMerge(f,runtime);
   const restore=await backup(f,T),{dump,target}=restore;
   for(const [kind,expected] of [['cycle',/identities or versions/],['source-version',/identities or versions/],['profile',/profile changed/],['drop-middle',/no matching receipt/],['pledge-donor',/A pledge gift must match donor/]]){
    const d=structuredClone(dump),list=d.tenantData.crm_party_merges,ab=list.find(x=>x.source_party_id===a),bc=list.find(x=>x.source_party_id===b);
@@ -500,7 +501,7 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
  await t.test('an annual receipt across a merged pair can be issued',async()=>{
   const world=await f.world(),R=ledger(f,world);await R.setup();
   const [s,d]=[await R.person('Issue source'),await R.person('Issue target')],payroll={type:'employee_giving',method:'payroll'},early=await R.gift(s,70,payroll),late=await R.gift(d,80,payroll);
-  await grantMerge(f,runtime);await R.merge(s,d);
+  await R.merge(s,d);
   const across=await R.annual(d,[[late,80],[early,70]]);
   await R.q("UPDATE fundraising_annual_receipts SET status='issued',receipt_number='R-PAIR',issue_date='2026-01-15',issue_channel='print',printed=true,hand_signed=true,issued_by_identity_id=$2,version=version+1 WHERE annual_receipt_id=$1",[across,R.A]);
   assert.equal((await R.q('SELECT status FROM fundraising_annual_receipts WHERE annual_receipt_id=$1',[across]))[0].status,'issued');
@@ -511,7 +512,7 @@ test('a version 80 database with an old merge and money upgrades without rewriti
  const f=await fixture(t,{upTo:80});
  const w=await f.world(),L=ledger(f,w);await L.setup();
  const pair=await w.pair(),survivor=pair.target.partyId;
- await w.commit(await w.preview(pair));
+ await w.oldMerge(pair);
  const pledged=await L.pledge(survivor,1000),given=await L.gift(survivor,250,{pledge:pledged});
  await L.annual(survivor,[[await L.gift(survivor,70,{type:'employee_giving',method:'payroll'}),70]]);await L.statement(survivor,[[given,250]]);
  const rows=async()=>({...await L.money(),...await f.snapshot(L.T)});
@@ -524,7 +525,6 @@ test('a version 80 database with an old merge and money upgrades without rewriti
  assert.equal((await f.owner.withAdminSession(s=>s.query('SELECT public.wimblo_crm_merge_inventory_ok() ok'))).rows[0].ok,true);
  const constraints=(await f.owner.withAdminSession(s=>s.query("SELECT conname,convalidated FROM pg_constraint WHERE conname IN('fundraising_gifts_pledge_fkey','fundraising_gifts_tenant_id_pledge_id_party_id_fkey','fundraising_pledges_tenant_id_pledge_id_party_id_key')"))).rows;
  assert.deepEqual(constraints,[{conname:'fundraising_gifts_pledge_fkey',convalidated:true}]);
- await grantMerge(f,await runtimeName(f));
  const final=await L.person('Final survivor'),money=await L.money();
  await L.merge(survivor,final);
  assert.deepEqual(await L.money(),money);
