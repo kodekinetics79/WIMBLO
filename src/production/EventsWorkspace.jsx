@@ -92,6 +92,7 @@ export function Attendees({detail,write,act,locale,access={},payments={},retry,c
 
 export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh,back,locale,timeZone,heading,payments,retry,charge}){
  const {event,ticketTypes,history,registrations}=detail;
+ const [sponsorChanges,setSponsorChanges]=useState(0);
  const write=access.write&&event.status==='open';
  const people=new Map(registrations.map(r=>[r.registrationId,r]));
  return <section className="ev-stack" aria-label="Event details">
@@ -115,8 +116,8 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
   <Attendees {...{detail,write,act,locale,access,payments,retry,charge}}/>
   {access.write&&event.checkedInCount>0?<EventFollowUps key={event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
-  {access.write&&fundraisingEnabled?<EventSponsorships key={event.eventId} {...{client,event,access}}/>:null}
-  {access.write&&fundraisingEnabled?<EventGifts key={'gifts-'+event.eventId} {...{client,detail,access}}/>:null}
+  {access.write&&fundraisingEnabled?<EventSponsorships key={event.eventId} {...{client,event,access}} onChanged={()=>setSponsorChanges(n=>n+1)}/>:null}
+  {access.write&&fundraisingEnabled?<EventGifts key={'gifts-'+event.eventId} {...{client,detail,access}} changes={sponsorChanges}/>:null}
   {access.admin?<EventHelperAccess key={event.eventId} client={client} event={event} access={access}/>:null}
   <section className="ev-panel" aria-label="Event history">
    <h3>Event history</h3>

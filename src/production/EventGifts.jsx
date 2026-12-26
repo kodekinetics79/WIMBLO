@@ -79,15 +79,22 @@ export function GiftDialog({client,event,action,gift,recovery,onSaved,onClose,on
      <label>Find a person or organization<input type="search" name="search" data-autofocus="" autoComplete="off" maxLength={100} value={fields.search}
       onChange={e=>change({search:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();search();}}}/></label>
      <div className="ev-actions"><button type="button" className="prod-secondary" onClick={search}>Search</button></div>
-     {matches&&!party?matches.length?<ul className="ev-matches" aria-label="Matching records">{matches.map(row=>
-      <li key={row.partyId}><button type="button" className="prod-secondary" onClick={()=>offer(row,0)}>{row.displayName}</button></li>)}</ul>:
-      <p role="status">No matching records.</p>:null}
-     {party?<p><strong>{party.displayName}</strong></p>:null}
+     {matches&&!party?matches.length?<>
+      <ul className="ev-matches" aria-label="Matching records">{matches.map(row=>
+       <li key={row.partyId}><button type="button" className="prod-secondary" onClick={()=>offer(row,0)}>
+        <strong>{row.displayName}</strong><small>Record ID <code>{row.partyId}</code></small>
+       </button></li>)}</ul>
+      {matches.length===8?<p role="status">Only the first 8 are shown. Refine the name.</p>:null}
+     </>:<p role="status">No matching records.</p>:null}
+     {party?<p><strong>{party.displayName}</strong> <small>Record ID <code>{party.partyId}</code></small></p>:null}
      {offered?<>
       {!offered.gifts.length?<p role="status">No {many} to link. Only posted {many} that are not fee payments, sponsorships or already linked are offered.</p>:null}
       {offered.gifts.map(row=><label className="es-choice" key={row.giftId}>
-       <input type="radio" name="giftId" value={row.giftId} checked={chosen?.giftId===row.giftId} onChange={()=>{setChosen(row);setError('');}}/>
-       <span><strong>{amount(row.currency,row.amountCents)}</strong> · <time dateTime={row.giftDate}>{row.giftDate}</time>{row.giftType==='in_kind'?' · In-kind':''}</span>
+       <input type="radio" name="giftId" value={row.giftId} checked={chosen?.giftId===row.giftId} onChange={()=>{setChosen({...row,personPartyId:party.partyId,displayName:party.displayName});setError('');}}/>
+       <span className="ev-info">
+        <span><strong>{amount(row.currency,row.amountCents)}</strong> · <time dateTime={row.giftDate}>{row.giftDate}</time>{row.giftType==='in_kind'?' · In-kind':''}</span>
+        <small>{terms.gift.singular} ID <code>{row.giftId}</code></small>
+       </span>
       </label>)}
       <div className="ev-actions">
        {offered.offset>0?<button type="button" className="prod-secondary" onClick={()=>offer(party,offered.offset-50)}>{`Previous ${many}`}</button>:null}
@@ -96,7 +103,8 @@ export function GiftDialog({client,event,action,gift,recovery,onSaved,onClose,on
      </>:null}
     </div>:null}
     {shown&&(pending||action==='unlink')?<p><strong>{amount(shown.currency,shown.amountCents)}</strong> · <time dateTime={shown.giftDate}>{shown.giftDate}</time>
-     {shown.displayName?' · '+shown.displayName:''}</p>:null}
+     {shown.displayName?' · '+shown.displayName:''}
+     <br/><small>Record ID <code>{shown.personPartyId}</code> · {terms.gift.singular} ID <code>{shown.giftId}</code></small></p>:null}
     {action==='unlink'?<>
      <p>The {one} and its history stay in Fundraising. Only the link to this event is removed.</p>
      <label>Reason<input name="reason" data-autofocus="" autoComplete="off" maxLength={500} value={fields.reason} onChange={e=>change({reason:e.target.value})}/></label>
@@ -135,28 +143,32 @@ function why(row){
  return 'Not counted: now a '+(row.giftType==='fee_payment'?'fee payment':'sponsorship');
 }
 
-export function EventGifts({client,detail,access}){
+export function EventGifts({client,detail,access,changes}){
  const {event}=detail,{terms}=useWording(),one=lower(terms.gift.singular),many=lower(terms.gift.plural);
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
  const hold=useLoadFocus();
  const enabled=!client?.synthetic;
- async function load(page=1,notice=''){
+ // A quiet load follows a change made elsewhere on the screen, so it never takes focus.
+ async function load(page=1,notice='',quiet=false){
   flight.current?.abort();hold.start(!notice);
   const controller=new AbortController(),{signal}=controller;
-  flight.current=controller;setView({loading:true,page});
+  flight.current=controller;setView({loading:true,page,quiet});
   try{
-   const [data,sponsored]=await Promise.all([createEventGiftsApi(client).list(event,page,signal),createSponsorApi(client).list(event,signal)]);
+   // Lost access clears everything; any other sponsorship failure is said under its own heading.
+   const [data,sponsored]=await Promise.all([createEventGiftsApi(client).list(event,page,signal),
+    createSponsorApi(client).list(event,signal).catch(err=>{if(gone(err?.status))throw err;return null;})]);
    if(signal.aborted)return;
-   hold.settle();setView({data,sponsored,page,notice});
+   if(page>1&&!data.gifts.length)return load(page-1,notice,quiet);
+   hold.settle();setView({data,sponsored,page,notice,quiet});
   }catch(err){
    if(signal.aborted)return;
    hold.settle();
-   setView({page,error:(notice?'Change accepted. ':'')+(gone(err?.status)?ACCESS:`Could not load the ${many} for this event.`)});
+   setView({page,quiet,error:(notice?'Change accepted. ':'')+(gone(err?.status)?ACCESS:`Could not load the ${many} for this event.`)});
   }
  }
- useEffect(()=>{if(enabled)load();return ()=>flight.current?.abort();},[client,event.eventId,enabled]);
- useEffect(()=>{if(hold.claim()&&!dialog&&(view.notice||view.error||pending))feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(enabled)load(view.page,'',changes>0);return ()=>flight.current?.abort();},[client,event.eventId,enabled,changes]);
+ useEffect(()=>{if(hold.claim()&&!view.quiet&&!dialog&&(view.notice||view.error||pending))feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  const {data,sponsored,page=1}=view,due=charges(detail),sponsorTotal=sponsored?received(sponsored):null;
  const title=`${terms.gift.plural} for this event`;
@@ -184,7 +196,7 @@ export function EventGifts({client,detail,access}){
   {data?<>
    <div>
     <h4>Sponsorship received</h4>
-    <p>{sponsorTotal??'No sponsorship received.'}</p>
+    <p>{sponsored?sponsorTotal??'No sponsorship received.':'Sponsorship could not be loaded.'}</p>
    </div>
    <div className="ev-stack">
     <h4>{terms.gift.plural}</h4>
@@ -193,6 +205,7 @@ export function EventGifts({client,detail,access}){
      <div><dt>In-kind value, not cash</dt><dd>{amount(total.currency,total.inKindCents)}</dd></div>
      <div><dt>{terms.gift.plural} counted</dt><dd>{total.count}</dd></div>
     </dl>)}
+    {data.totals.length?<small>Totals include future-dated {many}.</small>:null}
     {!data.gifts.length?<p>No {many} linked to this event.</p>:null}
     <ul className="ev-list">{data.gifts.map(row=>{
      const rowId='event-gift-'+row.giftId;

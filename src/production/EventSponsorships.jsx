@@ -70,7 +70,7 @@ function message(status,terms){
  return 'Could not verify the current agreements. Refresh sponsorships to check the latest details.';
 }
 
-export function EventSponsorships({event,access,client}){
+export function EventSponsorships({event,access,client,onChanged}){
  const {terms}=useWording();
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
@@ -125,6 +125,6 @@ export function EventSponsorships({event,access,client}){
    </>}
   </>:null}
   {dialog?<SponsorDialog {...dialog} {...{client,event,currency,access}} onClose={close} onRefused={refuse}
-   onSaved={(command,result)=>load({command,result})}/>:null}
+   onSaved={(command,result)=>{const reload=load({command,result});onChanged?.();return reload;}}/>:null}
  </section>;
 }

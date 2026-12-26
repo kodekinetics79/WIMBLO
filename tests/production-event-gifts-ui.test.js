@@ -107,7 +107,7 @@ test('a gift is chosen by person and linked, and an unconfirmed save is retried 
  const {h,seen}=giftDialog({action:'link'},answers(body=>++tries===1?fail(503):
   {requestId:body.requestId,eventId:event.eventId,giftId:body.giftId,version:1,linked:true,replayed:false}));
  await h.mount();
- await h.type('search','Ada');await h.click('Search');await h.click('Ada Giver');
+ await h.type('search','Ada');await h.click('Search');await h.click('Ada GiverRecord ID '+partyId);
  assert.ok(h.calls.at(-1).path.endsWith(`/events/${event.eventId}/gifts/eligible?partyId=${partyId}&offset=0`));
  await h.choose(offered.giftId);await h.submit();
  assert.match(h.html(),/Save unconfirmed/);
@@ -148,4 +148,59 @@ test('the event screen shows the section only when Fundraising is on and the per
  assert.match(shown(owner,true),/Gifts for this event/);assert.match(shown(staff,true),/Gifts for this event/);
  assert.doesNotMatch(shown(owner,false),/Gifts for this event/);
  assert.doesNotMatch(shown(eventAccess({membership:{role:'viewer'}},false),true),/Gifts for this event/);
+});
+
+test('a saved sponsorship change reloads the section without remounting it',async()=>{
+ const state=[];let i=0;
+ const react={...React,useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];}};
+ const {EventDetail}=load('EventsWorkspace',react);
+ const tree=()=>{i=0;return EventDetail({detail:{...detail,event:{...event,history:[]},history:[],registrations:[]},access:owner,fundraisingEnabled:true,payments:{codes:{}}});};
+ const part=name=>{const node=find(tree(),n=>n.type?.name===name);assert.ok(node,name);return node;};
+ const before=part('EventGifts');
+ part('EventSponsorships').props.onChanged();
+ const after=part('EventGifts');
+ assert.notEqual(after.props.changes,before.props.changes);assert.equal(after.key,before.key);
+ const props={detail,access:owner,changes:0};let sponsored=sponsorships;
+ const h=screen('EventGifts',props,path=>path.includes('/sponsorships')?sponsored:listed);
+ await h.mount();assert.match(h.html(),/USD 700\.00/);
+ await h.click('Link gift');
+ sponsored={currency:'USD',sponsorships:[]};props.changes=1;await h.settle();
+ assert.match(h.html(),/No sponsorship received\./);
+ assert.ok(find(h.tree(),n=>n.type?.name==='GiftDialog'),'an open save stays mounted');
+});
+
+test('people and gifts that look alike are told apart by ID, and a full search says there may be more',async()=>{
+ const parties=Array.from({length:8},()=>({partyId:randomUUID(),displayName:'Ada Giver'}));
+ const {h}=giftDialog({action:'link'},(path,options)=>path.startsWith('/crm/parties')?{parties}:
+  options.method==='POST'?fail(503):{gifts:[offered],nextOffset:null});
+ await h.mount();await h.type('search','Ada');await h.click('Search');
+ for(const row of parties)assert.ok(h.html().includes('Record ID <code>'+row.partyId),'record ID');
+ assert.match(h.html(),/Only the first 8 are shown\. Refine the name\./);
+ await h.click('Ada GiverRecord ID '+parties[1].partyId);
+ assert.ok(h.html().includes(parties[1].partyId));assert.ok(h.html().includes('Gift ID <code>'+offered.giftId));
+ await h.choose(offered.giftId);await h.submit();
+ const shown=h.html();
+ assert.match(shown,/Retry save/);assert.ok(shown.includes('Record ID <code>'+parties[1].partyId));assert.ok(shown.includes('Gift ID <code>'+offered.giftId));
+ const undo=giftDialog({action:'unlink',gift:cash},()=>fail(503));await undo.h.mount();
+ assert.ok(undo.h.html().includes('Record ID <code>'+cash.personPartyId));assert.ok(undo.h.html().includes('Gift ID <code>'+cash.giftId));
+ const few=giftDialog({action:'link'},answers(()=>fail(503)));await few.h.mount();
+ await few.h.type('search','Ada');await few.h.click('Search');assert.doesNotMatch(few.h.html(),/first 8/);
+});
+
+test('a failed sponsorship read says so under its own heading and keeps the gifts',async()=>{
+ const h=panel(owner,path=>path.includes('/sponsorships')?fail(503):listed);await h.mount();
+ assert.match(h.html(),/Sponsorship received<\/h4><p[^>]*>Sponsorship could not be loaded\./);
+ assert.match(h.html(),/Ada Giver/);assert.match(h.html(),/>Link gift</);
+ assert.doesNotMatch(h.html(),/No sponsorship received|Could not load|private/);
+});
+
+test('a later page that became empty goes back a page, and the totals say they include future-dated gifts',async()=>{
+ let emptied=false;
+ const h=panel(owner,path=>path.includes('/sponsorships')?sponsorships:!path.endsWith('page=2')?{...listed,hasMore:!emptied}:
+  emptied?{...listed,gifts:[],page:2}:{...listed,page:2});
+ await h.mount();assert.match(h.html(),/Totals include future-dated gifts\./);
+ await h.click('More gifts');
+ emptied=true;await h.click('Refresh gifts');
+ assert.match(h.calls.filter(c=>!c.path.includes('/sponsorships')).at(-1).path,/page=1$/);
+ assert.match(h.html(),/Ada Giver/);assert.doesNotMatch(h.html(),/No gifts linked/);
 });

@@ -189,7 +189,7 @@ async function linkGift(page,path,donor,gift){
  await focused(page,search);
  await page.keyboard.type(donor.displayName.split(' ')[0]);
  await page.keyboard.press('Enter');
- const match=form.getByRole('list',{name:'Matching records'}).getByRole('button',{name:donor.displayName,exact:true});
+ const match=form.getByRole('list',{name:'Matching records'}).getByRole('button').filter({has:page.getByText(donor.displayName,{exact:true})});
  await match.waitFor();
  await tabTo(page,match);
  await page.keyboard.press('Enter');
