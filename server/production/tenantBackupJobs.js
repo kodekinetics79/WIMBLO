@@ -9,10 +9,15 @@ export const TENANT_BACKUP_DEFAULT_MAX_BYTES=5*1024*1024;
 export const TENANT_BACKUP_MAX_AGE_SECONDS=24*60*60;
 // Retried with the job queue's backoff (1 s doubling to 5 minutes), 25 attempts span about 84 minutes of waiting.
 const TENANT_BACKUP_ATTEMPTS=25;
+// A dead worker's job is claimed again as soon as its lease expires, with no backoff. A backup that kills the worker
+// would do that 25 times a day, so after this many such losses the job is refused for good.
+const LOST_ATTEMPTS_ALLOWED=3;
+// Failures that another try the same day cannot fix.
+const FINAL_CODES=['BACKUP_TOO_LARGE','BACKUP_WORKER_LOST'];
 // The runbook's storage rule expires an archive at 35 days.
 const EXPIRY_WARNING_SECONDS=25*24*60*60;
 
-const fail=code=>{throw Object.assign(new Error(`Workspace backup failed: ${code}.`),{code});};
+const fail=code=>{throw Object.assign(new Error(`Workspace backup failed: ${code}.`),{code,final:FINAL_CODES.includes(code)});};
 const stderrLog=entry=>process.stderr.write(`${JSON.stringify(entry)}\n`);
 const STAGE_CODES={export:'BACKUP_EXPORT_FAILED',storage:'BACKUP_STORAGE_FAILED',record:'BACKUP_RECORD_FAILED'};
 
@@ -34,13 +39,18 @@ export function createTenantBackupService({tenantPool,controlPool,jobRepository,
   scheduled.set(tenantId,day);
  }
 
- async function run({tenantId:requested,signal}={}){
+ async function run({tenantId:requested,jobId,signal}={}){
   const tenantId=assertTenantId(requested),held=()=>{if(signal?.aborted)fail('BACKUP_LEASE_LOST');};
   // The snapshot transaction rewrites errors thrown inside it, so the size refusal is remembered here.
   let stage='export',tooLarge=false;
   try{
    // An identity that is not a workspace would produce a valid, empty archive.
    if(!(await control('SELECT status FROM wimblo_platform.tenant_state($1)',[tenantId])).rows.length)fail('BACKUP_TENANT_UNKNOWN');
+   if(jobId){
+    const {rows}=await tenantPool.withTransaction(tenantId,session=>session.query(
+     `SELECT count(*)::int AS lost FROM wimblo_platform.durable_job_attempts WHERE tenant_id=$1 AND job_id=$2 AND error_code='LEASE_EXPIRED'`,[tenantId,jobId]));
+    if(rows[0].lost>=LOST_ATTEMPTS_ALLOWED)fail('BACKUP_WORKER_LOST');
+   }
    const repository=await createRepository({pool:tenantPool,tenantId,ensureTenant:false});
    const {archive,manifest}=await createTenantBackup({repository,encryptionKey,beforeExport:async()=>{
     if(await repository.estimateTenantBytes()>maxBytes){tooLarge=true;fail('BACKUP_TOO_LARGE');}
@@ -54,7 +64,7 @@ export function createTenantBackupService({tenantPool,controlPool,jobRepository,
   }catch(error){
    // A worker that lost its lease leaves the outcome to the worker that holds it now.
    if(error?.code==='BACKUP_LEASE_LOST')throw error;
-   const code=tooLarge?'BACKUP_TOO_LARGE':error?.code==='BACKUP_TENANT_UNKNOWN'?error.code:STAGE_CODES[stage];
+   const code=tooLarge?'BACKUP_TOO_LARGE':['BACKUP_TENANT_UNKNOWN','BACKUP_WORKER_LOST'].includes(error?.code)?error.code:STAGE_CODES[stage];
    log({level:'error',event:'worker_backup_failed',tenantId,code,cause:cause(error)});
    if(code!=='BACKUP_TENANT_UNKNOWN'){
     try{await record(tenantId,'backup.failed',{code});}

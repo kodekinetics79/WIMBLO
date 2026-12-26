@@ -268,6 +268,50 @@ test('daily backup: isolated per workspace, one per day across workers, checked,
   assert.equal(await count(),before+1);
  });
 
+ const jobRow=async tenantId=>(await f.owner.withAdminSession(s=>s.query('SELECT state,attempts FROM wimblo_platform.durable_jobs WHERE tenant_id=$1 AND kind=$2',[tenantId,TENANT_BACKUP_JOB_KIND]))).rows[0];
+ const failedCodes=async tenantId=>(await f.audit(tenantId)).filter(row=>row.action==='backup.failed').map(row=>row.details.code);
+ // A worker that dies holds its lease until it expires; the next claim takes the job at once.
+ const dieThenRun=async(name,deaths,{maxBytes=5*1024*1024}={})=>{
+  const w=await f.workspace(name,{amounts:[17]});
+  let now=Date.now(),uploads=0;const clock=()=>new Date(now),jobRepository=createJobRepository({tenantPool:f.tenantPool,clock}),controller=new AbortController();
+  const service=f.service({jobRepository,now:clock,maxBytes,store:{...f.store,async putImmutable(input){uploads++;return f.store.putImmutable(input);}}});
+  await service.enqueueDue({tenantId:w.tenantId});
+  for(let died=0;died<deaths;died++){
+   assert.equal((await jobRepository.claim({tenantId:w.tenantId,workerId:`dies-${died}`,kinds:[TENANT_BACKUP_JOB_KIND]})).length,1);
+   now+=31_000;
+  }
+  await runWorker({repository:jobRepository,signal:controller.signal,tenantIds:[w.tenantId],pollIntervalMs:10,workerId:'survivor',log:()=>{},
+   handlers:{[TENANT_BACKUP_JOB_KIND]:job=>service.run(job)},
+   sleepFn:async()=>{await new Promise(resolve=>setTimeout(resolve,20));if(!['ready','leased'].includes((await jobRow(w.tenantId)).state))controller.abort();}});
+  return {uploads,job:await jobRow(w.tenantId),codes:await failedCodes(w.tenantId)};
+ };
+
+ await t.test('a backup that kills its worker is tried three times and then dead-lettered, not 25 times',async()=>{
+  const refused=await dieThenRun('epsilon',3);
+  assert.deepEqual([refused.job.state,refused.job.attempts,refused.uploads,refused.codes],['dead_lettered',4,0,['BACKUP_WORKER_LOST']]);
+  const recovered=await dieThenRun('zeta',2);
+  assert.deepEqual([recovered.job.state,recovered.job.attempts,recovered.uploads,recovered.codes],['completed',3,1,[]]);
+ });
+
+ await t.test('an oversized workspace fails once that day',async()=>{
+  const big=await dieThenRun('eta',0,{maxBytes:100});
+  assert.deepEqual([big.job,big.uploads,big.codes],[{state:'dead_lettered',attempts:1},0,['BACKUP_TOO_LARGE']]);
+ });
+
+ await t.test('any number of later failures never pushes the last good archive out of the list',async()=>{
+  const w=await f.workspace('theta',{amounts:[23]});
+  const good=await f.service().run({tenantId:w.tenantId});
+  await f.owner.withAdminSession(s=>s.query(`INSERT INTO wimblo_platform.control_audit(tenant_id,action,target_type,target_id,details)
+   SELECT $1::uuid,'backup.failed','tenant_backup',$1::uuid::text,'{"code":"BACKUP_STORAGE_FAILED"}'::jsonb FROM generate_series(1,250)`,[w.tenantId]));
+  for(const argv of [['list',w.tenantId],['list']]){
+   const lines=[];
+   assert.equal(await runBackupTenantCli({argv,env:f.env,poolFactory:f.poolFactory,write:line=>lines.push(line)}),0);
+   const {backups}=JSON.parse(lines.at(-1));
+   assert.ok(backups.some(row=>row.action==='backup.verified'&&row.versionId===good.versionId),argv.join(' '));
+   assert.ok(backups.length<250);
+  }
+ });
+
  await t.test('a restore drill rebuilds one workspace in an empty database with the same counts and exact money',async()=>{
   const source=await f.owner.withTransaction(a.tenantId,async s=>(await sums(s,a.tenantId)).rows);
   assert.deepEqual(source,[{currency:'CAD',rows:3,total:'1333333333333'}]);

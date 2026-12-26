@@ -59,7 +59,12 @@ export async function runBackupTenantCli({argv=process.argv.slice(2),env=process
   if(command==='list'){
    const {rows}=await controlPool.withAdminSession(session=>session.query(
     `SELECT tenant_id::text AS tenant_id,at,action,details FROM wimblo_platform.control_audit
-     WHERE action IN ('backup.verified','backup.failed') AND ($1::uuid IS NULL OR tenant_id=$1) ORDER BY audit_id DESC LIMIT 200`,[tenantId]));
+     WHERE action IN ('backup.verified','backup.failed') AND ($1::uuid IS NULL OR tenant_id=$1)
+      -- The newest 200 rows, and every good archive the storage rule still keeps, however many failures came after it.
+      AND (action='backup.verified' AND at>now()-interval '35 days' OR audit_id IN (
+       SELECT audit_id FROM wimblo_platform.control_audit
+       WHERE action IN ('backup.verified','backup.failed') AND ($1::uuid IS NULL OR tenant_id=$1) ORDER BY audit_id DESC LIMIT 200))
+     ORDER BY audit_id DESC`,[tenantId]));
    print({backups:rows.map(row=>({tenantId:row.tenant_id,at:new Date(row.at).toISOString(),action:row.action,...row.details}))});
    return 0;
   }

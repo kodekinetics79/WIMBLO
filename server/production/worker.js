@@ -135,7 +135,9 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
    await repository.complete(input);
   }catch(error){
    await stopHeartbeat();if(leaseLost)return;
-   await repository.retry({...owned,workerId:owned.leaseOwner||workerId,...failure(error)});
+   // A backup that says no further try can help gets none: this attempt becomes its last.
+   const last=job.kind===TENANT_BACKUP_JOB_KIND&&error?.final?{maxAttempts:owned.attempts}:{};
+   await repository.retry({...owned,workerId:owned.leaseOwner||workerId,...failure(error),...last});
   }
  };
  const track=(tenantId,execution)=>{

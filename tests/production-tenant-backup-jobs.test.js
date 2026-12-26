@@ -161,6 +161,40 @@ test('a lease lost while uploading records nothing',async()=>{
  assert.deepEqual(w.audit,[]);
 });
 
+// The tenant role's view of how many of this job's attempts died with their worker.
+const attemptsLost=(n,asked=[])=>({withTransaction:(tenantId,fn)=>fn({async query(sql,params){asked.push({tenantId,sql,params});return {rows:[{lost:n}],rowCount:1};}})});
+
+test('after three attempts lost with their worker the backup is refused for good, before anything is loaded',async()=>{
+ const w=world(),jobId=randomUUID(),asked=[];
+ await assert.rejects(()=>w.service({tenantPool:attemptsLost(3,asked)}).run({tenantId:w.tenantId,jobId}),error=>error.code==='BACKUP_WORKER_LOST'&&error.final===true);
+ assert.deepEqual(w.events,[]);
+ assert.deepEqual(w.audit.map(row=>[row.action,row.details]),[['backup.failed',{code:'BACKUP_WORKER_LOST'}]]);
+ assert.deepEqual([asked[0].tenantId,asked[0].params],[w.tenantId,[w.tenantId,jobId]]);
+ assert.match(asked[0].sql,/durable_job_attempts.*LEASE_EXPIRED/s);
+ const again=world();
+ assert.equal((await again.service({tenantPool:attemptsLost(2)}).run({tenantId:again.tenantId,jobId})).outcome,'verified');
+});
+
+test('an oversized workspace is final; a storage failure is not',async()=>{
+ const big=world({estimate:1025});
+ await assert.rejects(()=>big.service().run({tenantId:big.tenantId}),error=>error.final===true);
+ const down=world({storeError:new Error('unreachable')});
+ await assert.rejects(()=>down.service().run({tenantId:down.tenantId}),error=>error.final!==true);
+});
+
+test('the worker gives a final backup failure no further attempt, and leaves other job kinds alone',async()=>{
+ const tenants=[randomUUID(),randomUUID()],controller=new AbortController(),retried={};
+ const pending=new Map([[tenants[0],TENANT_BACKUP_JOB_KIND],[tenants[1],'work.run']]);
+ const repository={
+  async claim({tenantId}){const kind=pending.get(tenantId);pending.delete(tenantId);return kind?[{...leased(tenantId,kind),maxAttempts:25}]:[];},
+  async complete(){throw new Error('unexpected completion');},
+  async retry(input){retried[input.kind]=[input.attempts,input.maxAttempts];if(Object.keys(retried).length===2)controller.abort();}
+ };
+ const fails=async()=>{throw Object.assign(new Error('no'),{code:'BACKUP_TOO_LARGE',final:true});};
+ await runWorker({repository,handlers:{[TENANT_BACKUP_JOB_KIND]:fails,'work.run':fails},signal:controller.signal,tenantIds:tenants,pollIntervalMs:1,busyPollIntervalMs:1,log:()=>{}});
+ assert.deepEqual(retried,{[TENANT_BACKUP_JOB_KIND]:[1,1],'work.run':[1,25]});
+});
+
 const leased=(tenantId,kind)=>({tenantId,jobId:randomUUID(),kind,payload:{},version:2,attempts:1,maxAttempts:3,state:'leased',leaseOwner:'backup-worker'});
 
 test('a worker runs one backup at a time and keeps running other jobs beside it',async()=>{
