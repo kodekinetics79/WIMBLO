@@ -32,7 +32,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const blocked=hasReceipt?{'aria-disabled':true,'aria-describedby':'fr-receipt-block'}:{};
   const close=()=>setDialog(null),done=updated=>{setDialog(null);resource.reload();onChanged?.(updated);};
   const reload=()=>{setDialog(null);resource.reload();};
-  const donorName=names(gift.partyId);
+  const donorName=names(gift.personPartyId??gift.partyId);
   const pathOf=id=>{const found=designations.find(item=>item.designationId===id);return found?designationPath(found,designations):'Unknown designation';};
   const dialogs={
     void:<FundraisingActionDialog title="Void gift" idPrefix="fr-void" description="Voiding takes this gift out of every total. It cannot be undone." fields={[REASON]} submitLabel="Void gift" onClose={close} onReload={reload}
@@ -62,7 +62,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       <h2 id="fr-gift-title">Gift of {money(gift.amountCents)}</h2></div>{statusBadge(gift.status,GIFT_STATUSES)}</header>
     {gift.status!=='posted'?<p className="fr-note">This gift is {gift.status}{gift.statusReason?`: ${gift.statusReason}`:''}{gift.refundDate?` (refunded ${gift.refundDate})`:''}. It no longer counts toward totals.</p>:null}
     <dl className="fr-facts">
-      <div><dt>Donor</dt><dd>{donorName}</dd></div><div><dt>Transaction date</dt><dd>{gift.giftDate}</dd></div><div><dt>Reporting fiscal year</dt><dd>{gift.fiscalAssignment?.fiscalYearLabel||'From transaction date'}</dd></div>
+      <div><dt>Donor</dt><dd>{donorName}{gift.recordedName?<div>Recorded under {gift.recordedName}, an earlier record of this person.</div>:null}</dd></div>
+      <div><dt>Transaction date</dt><dd>{gift.giftDate}</dd></div><div><dt>Reporting fiscal year</dt><dd>{gift.fiscalAssignment?.fiscalYearLabel||'From transaction date'}</dd></div>
       <div><dt>Type</dt><dd>{labelOf(GIFT_TYPES,gift.giftType)}</dd></div><div><dt>Payment method</dt><dd>{labelOf(PAYMENT_METHODS,gift.paymentMethod)}</dd></div>
       <div><dt>Kind</dt><dd>{labelOf(GIFT_KINDS,gift.giftKind)}</dd></div><div><dt>Campaign</dt><dd>{campaigns.find(item=>item.campaignId===gift.campaignId)?.name||'No campaign'}</dd></div>
       <div><dt>External reference</dt><dd>{gift.externalRef||'None'}</dd></div><div><dt>Notes</dt><dd>{gift.notes||'None'}</dd></div>

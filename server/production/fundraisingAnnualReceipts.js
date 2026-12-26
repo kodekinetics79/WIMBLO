@@ -4,6 +4,7 @@ import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256} from '../persistence/contract.js';
 import {formatReceiptNumber,receiptSnapshotSha256} from './fundraisingReceipts.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
+import {inGroup,mergedInto} from './partyGroup.js';
 
 // Annual employee receipts (docs/superpowers/plans/2026-12-11-annual-employee-receipts.md): one receipt per party, calendar year and currency,
 // covering the posted payroll employee gifts of that year. Same lifecycle as the individual receipts of fundraisingReceipts.js (profile approval,
@@ -89,8 +90,11 @@ const COLUMNS=`tenant_id,annual_receipt_id,party_id,calendar_year,currency,statu
 const LIST_COLUMNS=`annual_receipt_id,party_id,calendar_year,currency,status,receipt_number,profile_version,snapshot_sha256,monetary_cents::text AS monetary_cents,gift_count,
   issue_date::text AS issue_date,issue_channel,prior_receipt_id,void_reason,version,created_at,created_at::text AS created_at_text,snapshot->'recipient'->>'displayName' AS party_name`;
 // The one definition of "eligible": posted payroll employee gifts of one party inside a UTC calendar year ($2 party, $3 first day, $4 last day, $5 optional currency).
-const ELIGIBLE=`g.tenant_id=$1 AND g.party_id=$2 AND g.status='posted' AND g.gift_type='employee_giving' AND g.payment_method='payroll'
-  AND g.gift_date>=$3::date AND g.gift_date<=$4::date AND ($5::text IS NULL OR g.currency=$5)`;
+const ELIGIBLE=`g.tenant_id=$1 AND g.party_id=ANY(${mergedInto('$2')}) AND g.status='posted' AND g.gift_type='employee_giving' AND g.payment_method='payroll'
+  AND g.gift_date>=$3::date AND g.gift_date<=$4::date AND ($5::text IS NULL OR g.currency=$5)
+  AND NOT EXISTS(SELECT 1 FROM fundraising_annual_receipt_gifts held
+    JOIN fundraising_annual_receipts theirs ON theirs.tenant_id=held.tenant_id AND theirs.annual_receipt_id=held.annual_receipt_id
+    WHERE held.tenant_id=$1 AND held.tenant_id=g.tenant_id AND held.gift_id=g.gift_id AND theirs.status='issued' AND theirs.party_id<>$2::uuid)`;
 
 const mapProfile=row=>row?{
   profileVersion:Number(row.profile_version),organizationName:row.organization_name,address:row.address,taxIdentifier:row.tax_identifier,
@@ -237,7 +241,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     // Serialises annual preparation per party, so two requests cannot both pick the same gifts.
     const policy=await requirePolicyInForce(session,tenant);
     const party=await readParty(session,tenant,partyId,{lock:true});
-    if(party.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
+    if(party.status==='merged'&&!priorReceiptId)refuse('This receipt identity was merged. Select the surviving party.');
     const summary=await eligibleSummary(session,tenant,partyId,year,currency);
     if(!summary.length)invalid(`No posted payroll gifts were found for ${year}${currency?` in ${currency}`:''}.`);
     if(summary.length>1)invalid(`Gifts were found in several currencies (${currencyList(summary)}). Name the currency; each currency gets its own receipt.`);
@@ -322,7 +326,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
       const policy=await requirePolicyInForce(session,tenant);
       if(stored.policy?.version!==policy.policyVersion)refuse(STALE_POLICY_MESSAGE);
       const party=await readParty(session,tenant,row.party_id);
-      if(party.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
+      if(party.status==='merged'&&!row.prior_receipt_id)refuse('This receipt identity was merged. Select the surviving party.');
       const current=await eligibleGifts(session,tenant,row.party_id,year,row.currency);
       const changed='Gifts changed since preparation. Void this receipt and prepare it again.';
       if(!sameGifts(current,stored.gifts)||storedRows.length!==current.length||storedRows.some((item,index)=>item.gift_id!==current[index].giftId||dbCents(item.amount_cents,'Gift amount')!==current[index].amountCents))refuse(changed);
@@ -432,7 +436,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     return tenantPool.withTenantSession(tenant,async session=>{
       const {rows}=await session.query(
         `/*fr-annual:list*/ SELECT ${LIST_COLUMNS} FROM fundraising_annual_receipts
-         WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2) AND ($3::uuid IS NULL OR party_id=$3) AND ($4::integer IS NULL OR calendar_year=$4)
+         WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2) AND ($3::uuid IS NULL OR ${inGroup('party_id',3)}) AND ($4::integer IS NULL OR calendar_year=$4)
            AND ($5::timestamptz IS NULL OR (created_at,annual_receipt_id)<($5::timestamptz,$6::uuid))
          ORDER BY created_at DESC,annual_receipt_id DESC LIMIT $7`,
         [tenant,filter.status,filter.partyId,filter.calendarYear,cursor?.lastAt??null,cursor?.lastId??null,limit+1]);

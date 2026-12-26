@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import {refuse,fiscalYearRange} from './fundraisingRules.js';
 import {fiscalStartSql} from './fundraisingSummary.js';
+import {inGroup} from './partyGroup.js';
 import {NO_POLICY_MESSAGE,policyInForce,takeTenantGate} from './fundraisingReceiptPolicy.js';
 
 // Giving statements (migration 79): a donor's posted gifts for one calendar or fiscal year. A statement is not a receipt,
@@ -21,7 +22,8 @@ const BLOCKERS=Object.freeze({
   PARTY_MERGED:'This donor record was merged. Select the surviving record.',
   NO_ELIGIBLE_GIFTS:'There are no posted gifts to list for this year.',
   TOO_MANY_GIFTS:'This donor has too many gifts in this year for one statement.',
-  ALREADY_ISSUED:'A statement for this donor and year is already issued. Open it to void or reissue it.'
+  ALREADY_ISSUED:'A statement for this donor and year is already issued. Open it to void or reissue it.',
+  EARLIER_ISSUED:'An earlier record of this person already has a statement for this year. Void it first.'
 });
 
 const invalid=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
@@ -108,8 +110,12 @@ export async function yearGifts(session,tenant,{partyIds,basis,year,startMonth,c
     ?`g.gift_date>=make_date($4,1,1) AND g.gift_date<=make_date($4,12,31) AND $5::int IS NOT NULL`
     :`${fiscalStartSql('$5')}=$4`;
   const {rows}=await session.query(
-    `SELECT g.gift_id,g.party_id,g.gift_date::text AS gift_date,g.gift_type,g.amount_cents::text AS amount_cents FROM fundraising_gifts g
-     WHERE g.tenant_id=$1 AND g.party_id=ANY($2::uuid[]) AND g.status='posted' AND g.currency=$3 AND ${inYear}
+    `WITH RECURSIVE tree(root,id) AS (
+       SELECT u.id,u.id FROM unnest($2::uuid[]) u(id)
+       UNION SELECT tree.root,m.source_party_id FROM crm_party_merges m JOIN tree ON m.target_party_id=tree.id WHERE m.tenant_id=$1
+     ) SELECT g.gift_id,tree.root AS party_id,g.gift_date::text AS gift_date,g.gift_type,g.amount_cents::text AS amount_cents FROM fundraising_gifts g
+     JOIN tree ON tree.id=g.party_id
+     WHERE g.tenant_id=$1 AND g.status='posted' AND g.currency=$3 AND ${inYear}
      ORDER BY g.gift_id${partyIds.length===1?` LIMIT ${MAX_GIFTS+1}`:''}${lock?' FOR SHARE OF g':''}`,[tenant,partyIds,currency,year,startMonth]);
   const ids=rows.map(row=>row.gift_id);
   const {rows:allocations}=await session.query(
@@ -197,8 +203,8 @@ export function createFundraisingStatementService({tenantPool,moduleService,audi
       if(!built.included.length)codes.push('NO_ELIGIBLE_GIFTS');
       if(gifts.length>MAX_GIFTS||Buffer.byteLength(canonicalJson(built.snapshot),'utf8')>SNAPSHOT_LIMIT_BYTES){codes.push('TOO_MANY_GIFTS');built=null;}
       const {rows:[issued]}=await session.query(
-        `SELECT statement_id FROM fundraising_giving_statements WHERE tenant_id=$1 AND party_id=$2 AND basis=$3 AND year=$4 AND currency=$5 AND status='issued'`,[tenant,partyId,basis,year,currency]);
-      if(issued&&issued.statement_id!==replacing)codes.push('ALREADY_ISSUED');
+        `SELECT statement_id,party_id FROM fundraising_giving_statements WHERE tenant_id=$1 AND ${inGroup('party_id',2)} AND basis=$3 AND year=$4 AND currency=$5 AND status='issued' ORDER BY (party_id=$2) DESC LIMIT 1`,[tenant,partyId,basis,year,currency]);
+      if(issued&&issued.statement_id!==replacing&&party.status!=='merged')codes.push((issued.party_id??partyId)===partyId?'ALREADY_ISSUED':'EARLIER_ISSUED');
     }else if(!settings&&policy&&profile)codes.push('NO_ELIGIBLE_GIFTS');
     return {built,blockers:codes.map(code=>({code,message:BLOCKERS[code]}))};
   }
@@ -238,7 +244,7 @@ export function createFundraisingStatementService({tenantPool,moduleService,audi
     return read(input,async(session,tenant)=>{
       const {rows}=await session.query(
         `SELECT ${COLUMNS},snapshot->'recipient'->>'displayName' AS party_name FROM fundraising_giving_statements
-         WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2) AND ($3::int IS NULL OR year=$3) AND ($4::text IS NULL OR status=$4)
+         WHERE tenant_id=$1 AND ($2::uuid IS NULL OR ${inGroup('party_id',2)}) AND ($3::int IS NULL OR year=$3) AND ($4::text IS NULL OR status=$4)
           AND ($5::timestamptz IS NULL OR (issued_at,statement_id)<($5::timestamptz,$6::uuid))
          ORDER BY issued_at DESC,statement_id DESC LIMIT ${PAGE+1}`,[tenant,partyId,year,status,at,after]);
       const page=rows.slice(0,PAGE);

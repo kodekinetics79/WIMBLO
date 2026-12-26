@@ -17,7 +17,7 @@ export default function GrantsFunderPicker({client,value,onChange,error,errorId,
     const timer=setTimeout(async()=>{
       try{
         const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&type=organization&limit=8`,{signal:controller.signal});
-        if(current===generation.current){setResults((result.parties||[]).filter(party=>party.partyType==='organization'));setStatus('ready');}
+        if(current===generation.current){setResults((result.parties||[]).filter(party=>party.partyType==='organization'&&party.status!=='merged'));setStatus('ready');}
       }catch(caught){if(caught?.name!=='AbortError'&&current===generation.current)setStatus('error');}
     },delay);
     return()=>{clearTimeout(timer);controller.abort();};

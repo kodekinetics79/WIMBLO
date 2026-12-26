@@ -235,7 +235,7 @@ test('eligibility matrix ported from the legacy receipts register',async()=>{
   await expectRefused('no allocations',{allocations:[],status:PERSISTENCE_CODES.INVALID});
   await expectRefused('zero allocation',{allocations:[{designation_id:D1,amount_cents:'10000'},{designation_id:D2,amount_cents:'0'}],status:PERSISTENCE_CODES.INVALID});
   await expectRefused('in-kind type with cash method',{gift:{gift_type:'in_kind',payment_method:'check'},input:{noncashDescription:'Laptop',benefitsAssessment:undefined,revenueClassification:undefined},status:PERSISTENCE_CODES.INVALID});
-  await expectRefused('merged party',{party:{status:'merged'},status:PERSISTENCE_CODES.CONFLICT});
+  // A merged record is no longer refused here: staff may receipt its existing gift, in the gift's own person.
   await expectRefused('no approved profile',{profiles:[],status:PERSISTENCE_CODES.CONFLICT});
   await expectRefused('stale profile version',{profiles:[profileRow({profile_version:1}),profileRow({profile_version:2})],status:PERSISTENCE_CODES.CONFLICT});
   await expectRefused('unknown profile version',{input:{profileVersion:7},status:PERSISTENCE_CODES.CONFLICT});

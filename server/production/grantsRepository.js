@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {assertUuid,optionalUuid,expectedVersion,assertIsoDate,requireReason} from './fundraisingRules.js';
 import * as rules from './grantsRules.js';
+import {inGroup,personColumn} from './partyGroup.js';
 
 // Grants persistence. Every statement names tenant_id explicitly and binds it as $1: row-level security is the second line of
 // defence, never the only one. Dates are cast to text and bigint money to text in SQL so the driver never builds Date objects or
@@ -17,11 +18,13 @@ const conflict=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
 const notFound=message=>persistenceFail(PERSISTENCE_CODES.NOT_FOUND,message);
 const denied=message=>persistenceFail(PERSISTENCE_CODES.ISOLATION,message);
 
-const RAW_GRANT=`grant_id,funder_party_id,name,currency,requested_cents::text AS requested_cents,stage,application_deadline::text AS application_deadline,submitted_on::text AS submitted_on,
+// A funder merged later keeps its grants; reads say which record is the funder now.
+const FUNDER_PERSON=column=>personColumn(column,'funder_person_id');
+const RAW_GRANT=`grant_id,funder_party_id,${FUNDER_PERSON('funder_party_id')},name,currency,requested_cents::text AS requested_cents,stage,application_deadline::text AS application_deadline,submitted_on::text AS submitted_on,
   decision_date::text AS decision_date,awarded_cents::text AS awarded_cents,award_period_start::text AS award_period_start,award_period_end::text AS award_period_end,external_ref,notes,
   created_by_identity_id,version,created_at,updated_at`;
 const openMilestones=admin=>`FROM grant_milestones m WHERE m.tenant_id=$1 AND m.grant_id=g.grant_id AND m.status='open' AND ($${admin}::boolean OR NOT m.admin_only)`;
-const grantView=admin=>`g.grant_id,g.funder_party_id,p.display_name AS funder_name,g.name,g.currency,g.requested_cents::text AS requested_cents,g.stage,g.application_deadline::text AS application_deadline,
+const grantView=admin=>`g.grant_id,g.funder_party_id,p.display_name AS funder_name,p.status AS funder_status,${FUNDER_PERSON('g.funder_party_id')},g.name,g.currency,g.requested_cents::text AS requested_cents,g.stage,g.application_deadline::text AS application_deadline,
   g.submitted_on::text AS submitted_on,g.decision_date::text AS decision_date,g.awarded_cents::text AS awarded_cents,g.award_period_start::text AS award_period_start,g.award_period_end::text AS award_period_end,
   g.external_ref,g.notes,g.created_by_identity_id,g.version,g.created_at,g.updated_at,
   (SELECT count(*)::int ${openMilestones(admin)}) AS open_milestone_count,(SELECT min(m.due_date)::text ${openMilestones(admin)}) AS next_milestone_due`;
@@ -43,7 +46,8 @@ const pick=(input,keys)=>Object.fromEntries(keys.filter(key=>input[key]!==undefi
 const refuseKeys=(input,keys)=>{for(const key of keys)if(input[key]!==undefined)fail(`${key} cannot be changed here.`);};
 
 const mapGrant=row=>({
- grantId:row.grant_id,funderPartyId:row.funder_party_id,funderName:row.funder_name??null,name:row.name,currency:row.currency,requestedCents:safe(row.requested_cents,'Requested amount'),stage:row.stage,
+ grantId:row.grant_id,funderPartyId:row.funder_party_id,funderName:row.funder_name??null,
+ ...(row.funder_person_id&&row.funder_person_id!==row.funder_party_id?{funderPersonId:row.funder_person_id,...(row.funder_status==='merged'?{funderRecordedName:row.funder_name}:{})}:{}),name:row.name,currency:row.currency,requestedCents:safe(row.requested_cents,'Requested amount'),stage:row.stage,
  applicationDeadline:row.application_deadline,submittedOn:row.submitted_on??null,decisionDate:row.decision_date??null,awardedCents:safeOrNull(row.awarded_cents,'Awarded amount'),
  awardPeriodStart:row.award_period_start??null,awardPeriodEnd:row.award_period_end??null,externalRef:row.external_ref??null,notes:row.notes??null,
  openMilestoneCount:Number(row.open_milestone_count??0),nextMilestoneDue:row.next_milestone_due??null,createdByIdentityId:row.created_by_identity_id,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at
@@ -122,7 +126,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   return tenantPool.withTenantSession(tenant,async session=>{
    const {rows}=await session.query(
     `/*gr-grant:list*/ SELECT ${grantView(9)} FROM grant_applications g JOIN parties p ON p.tenant_id=$1 AND p.party_id=g.funder_party_id
-     WHERE g.tenant_id=$1 AND ($2::text IS NULL OR g.stage=$2) AND ($3::uuid IS NULL OR g.funder_party_id=$3)
+     WHERE g.tenant_id=$1 AND ($2::text IS NULL OR g.stage=$2) AND ($3::uuid IS NULL OR ${inGroup('g.funder_party_id',3)})
        AND ($4::date IS NULL OR g.application_deadline>=$4::date) AND ($5::date IS NULL OR g.application_deadline<=$5::date)
        AND ($6::date IS NULL OR (g.application_deadline,g.grant_id)>($6::date,$7::uuid))
      ORDER BY g.application_deadline,g.grant_id LIMIT $8`,
@@ -429,7 +433,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
     if(!grant)return null;
    }
    const {rows:[row]}=await db.query(
-    `/*gr-milestone:job*/ SELECT m.milestone_id,m.grant_id,g.name AS grant_name,g.stage AS grant_stage,g.funder_party_id,m.name,m.kind,
+    `/*gr-milestone:job*/ SELECT m.milestone_id,m.grant_id,g.name AS grant_name,g.stage AS grant_stage,g.funder_party_id,${FUNDER_PERSON('g.funder_party_id')},m.name,m.kind,
       m.due_date::text AS due_date,m.reminder_days_before,m.status,m.owner_identity_id,m.admin_only,m.version
      FROM grant_milestones m JOIN grant_applications g ON g.tenant_id=$1 AND g.grant_id=m.grant_id
      WHERE m.tenant_id=$1 AND m.milestone_id=$2${session?' FOR SHARE OF m':''}`,[tenant,id]);
@@ -439,6 +443,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
     ownerRole=member?.role??null;
    }
    return {milestoneId:row.milestone_id,grantId:row.grant_id,grantName:row.grant_name,grantStage:row.grant_stage,funderPartyId:row.funder_party_id,
+    ...(row.funder_person_id&&row.funder_person_id!==row.funder_party_id?{funderPersonId:row.funder_person_id}:{}),
     name:row.name,kind:row.kind,dueDate:row.due_date,reminderDaysBefore:row.reminder_days_before,status:row.status,
     ownerIdentityId:row.owner_identity_id,ownerRole,adminOnly:row.admin_only===true,version:Number(row.version)};
   }

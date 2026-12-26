@@ -84,7 +84,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
         if(error?.code===PERSISTENCE_CODES.NOT_FOUND){drift.push({linkId:item.linkId,giftId:item.giftId,reason:'gift_missing'});continue;}
         throw error;
       }
-      const posted=gift.status==='posted',sameParty=gift.partyId===grant.funderPartyId,sameCurrency=gift.currency===grant.currency,isGrant=gift.giftType==='grant';
+      const posted=gift.status==='posted',sameParty=(gift.personPartyId??gift.partyId)===(grant.funderPersonId??grant.funderPartyId),sameCurrency=gift.currency===grant.currency,isGrant=gift.giftType==='grant';
       const flag=(failed,reason)=>{if(failed)drift.push({linkId:item.linkId,giftId:item.giftId,reason});};
       flag(!posted,'gift_not_posted');flag(gift.amountCents!==item.amountCentsAtLink,'amount_changed');flag(!sameParty,'party_changed');flag(!sameCurrency,'currency_changed');flag(!isGrant,'type_changed');
       if(posted&&isGrant&&sameParty&&sameCurrency&&gift.giftDate<=asOf)receivedCents=sum(receivedCents,gift.amountCents,'Received amount');
@@ -115,7 +115,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     assertGiftLinkable({gift,grant,linkedCents,activeLinks:links.length,today:today()});
     if(typeof repository.giftHasActiveGrantLink==='function'&&await repository.giftHasActiveGrantLink(input.tenantId,input.giftId))persistenceFail(PERSISTENCE_CODES.CONFLICT,'This gift is already linked to another grant award.');
     const {tenantId,actorIdentityId,actorRole}=input;
-    return repository.createGiftLink({tenantId,actorIdentityId,actorRole,grantId:input.grantId,expectedGrantVersion,gift:{giftId:gift.giftId,partyId:gift.partyId,amountCents:gift.amountCents,currency:gift.currency,giftType:gift.giftType,status:gift.status,giftDate:gift.giftDate}});
+    return repository.createGiftLink({tenantId,actorIdentityId,actorRole,grantId:input.grantId,expectedGrantVersion,gift:{giftId:gift.giftId,partyId:gift.partyId,...(gift.personPartyId?{personPartyId:gift.personPartyId}:{}),amountCents:gift.amountCents,currency:gift.currency,giftType:gift.giftType,status:gift.status,giftDate:gift.giftDate}});
   }
 
   function milestoneWindow(input){

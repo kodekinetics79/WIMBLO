@@ -8,6 +8,7 @@ import {ENGAGEMENT_DATASETS} from './reportDatasets/engagement.js';
 import {PAYMENT_MARKETING_DATASETS} from './reportDatasets/paymentsMarketing.js';
 import {MEMBERSHIP_SERVICE_DATASETS} from './reportDatasets/membershipService.js';
 import {refuseStaleSignIn} from './recentSignIn.js';
+import {inGroup} from './partyGroup.js';
 
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
@@ -17,6 +18,8 @@ const VIEW_ROW_CAP=100;
 // plainDate marks true SQL date columns; every other 'date' field is a timestamptz compared as a UTC day. An 'id' field is a uuid (eq/neq only).
 // A dataset flagged datePlain has a SQL date as its range/dashboard column, so those windows use plain ::date comparisons.
 const field=(column,type,plainDate=false)=>Object.freeze({column,type,plainDate});
+// Money stays on the record it was recorded on, so filtering by a person covers every record merged into them.
+const donorField=column=>Object.freeze({column,type:'id',plainDate:false,person:true});
 // Resolve units before filtering, sorting and limiting. Only fixed server
 // identifiers and validated ISO codes enter these expressions. PostgreSQL
 // numeric multiplication preserves trailing zeros even for large integers.
@@ -68,7 +71,7 @@ export function defineReportDatasets(...groups){
   const source=typeof spec.source==='function'?spec.source(spec):spec.source;
   if(!name(source))throw invalid('source');
   // Copies, so nothing that still holds the declared objects can widen a dataset later.
-  const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false}])=>[field,Object.freeze({column,type,plainDate})]));
+  const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false,person}])=>[field,Object.freeze({column,type,plainDate,...(person?{person}:{})})]));
   datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fixedColumns:Object.freeze([...spec.fixedColumns??[]]),fields:Object.freeze(fields)});
  }
  return Object.freeze(datasets);
@@ -81,9 +84,9 @@ export const REPORT_DATASETS=defineReportDatasets({
  opportunities:{table:'opportunities',id:'opportunity_id',date:'created_at',...open(salesSource('amount_cents','amount_text'),'sales'),fields:{name:field('name','text'),status:field('status','text'),amountCents:field('amount_cents','integer'),amountText:field('amount_text','text'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
  tasks:{table:'crm_tasks',id:'task_id',date:'created_at',...open('crm_tasks'),fields:{title:field('title','text'),status:field('status','text'),dueAt:field('due_at','date'),completedAt:field('completed_at','date'),createdAt:field('created_at','date')}},
  activities:{table:'crm_activities',id:'activity_id',date:'occurred_at',...open('crm_activities'),fields:{activityType:field('activity_type','text'),summary:field('summary','text'),occurredAt:field('occurred_at','date'),createdAt:field('created_at','date')}},
- gifts:{table:'fundraising_gifts',id:'gift_id',date:'gift_date',datePlain:true,...open('fundraising_gifts','fundraising'),fields:{giftType:field('gift_type','text'),paymentMethod:field('payment_method','text'),giftKind:field('gift_kind','text'),status:field('status','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),amountCents:field('amount_cents','integer'),giftDate:field('gift_date','date',true),acknowledgedOn:field('acknowledged_on','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),pledgeId:field('pledge_id','id'),createdAt:field('created_at','date')}},
- pledges:{table:'fundraising_pledges',id:'pledge_id',date:'start_date',datePlain:true,...open('fundraising_pledges','fundraising'),fields:{name:field('name','text'),status:field('status','text'),frequency:field('frequency','text'),amountCents:field('amount_cents','integer'),installments:field('installments','integer'),currency:field('currency','text'),startDate:field('start_date','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),designationId:field('designation_id','id'),createdAt:field('created_at','date')}},
- grants:{table:'grant_applications',id:'grant_id',date:'application_deadline',datePlain:true,...open('grant_applications','grants'),fields:{name:field('name','text'),stage:field('stage','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),requestedCents:field('requested_cents','integer'),awardedCents:field('awarded_cents','integer'),applicationDeadline:field('application_deadline','date',true),submittedOn:field('submitted_on','date',true),decisionDate:field('decision_date','date',true),awardPeriodStart:field('award_period_start','date',true),awardPeriodEnd:field('award_period_end','date',true),funderPartyId:field('funder_party_id','id'),createdAt:field('created_at','date')}},
+ gifts:{table:'fundraising_gifts',id:'gift_id',date:'gift_date',datePlain:true,...open('fundraising_gifts','fundraising'),fields:{giftType:field('gift_type','text'),paymentMethod:field('payment_method','text'),giftKind:field('gift_kind','text'),status:field('status','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),amountCents:field('amount_cents','integer'),giftDate:field('gift_date','date',true),acknowledgedOn:field('acknowledged_on','date',true),partyId:donorField('party_id'),campaignId:field('campaign_id','id'),pledgeId:field('pledge_id','id'),createdAt:field('created_at','date')}},
+ pledges:{table:'fundraising_pledges',id:'pledge_id',date:'start_date',datePlain:true,...open('fundraising_pledges','fundraising'),fields:{name:field('name','text'),status:field('status','text'),frequency:field('frequency','text'),amountCents:field('amount_cents','integer'),installments:field('installments','integer'),currency:field('currency','text'),startDate:field('start_date','date',true),partyId:donorField('party_id'),campaignId:field('campaign_id','id'),designationId:field('designation_id','id'),createdAt:field('created_at','date')}},
+ grants:{table:'grant_applications',id:'grant_id',date:'application_deadline',datePlain:true,...open('grant_applications','grants'),fields:{name:field('name','text'),stage:field('stage','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),requestedCents:field('requested_cents','integer'),awardedCents:field('awarded_cents','integer'),applicationDeadline:field('application_deadline','date',true),submittedOn:field('submitted_on','date',true),decisionDate:field('decision_date','date',true),awardPeriodStart:field('award_period_start','date',true),awardPeriodEnd:field('award_period_end','date',true),funderPartyId:donorField('funder_party_id'),createdAt:field('created_at','date')}},
  grant_milestones:{table:'grant_milestones',id:'milestone_id',date:'due_date',datePlain:true,adminOnlyColumn:'admin_only',...open('grant_milestones','grants'),fields:{name:field('name','text'),kind:field('kind','text'),status:field('status','text'),dueDate:field('due_date','date',true),completedOn:field('completed_on','date',true),grantId:field('grant_id','id'),ownerIdentityId:field('owner_identity_id','id'),createdAt:field('created_at','date')}}
 },ENGAGEMENT_DATASETS,PAYMENT_MARKETING_DATASETS,MEMBERSHIP_SERVICE_DATASETS);
 export const DATASET_MODULE=Object.freeze(Object.fromEntries(Object.entries(REPORT_DATASETS).flatMap(([key,{module}])=>module?[[key,module]]:[])));
@@ -172,7 +175,7 @@ function compile(definition,{datasets,limit=1001,actorRole,visibility}={}){
  }
  for(const filter of def.filters){
   const fieldSpec=spec.fields[filter.field],column=fieldSpec.column,index=values.push(filter.operator==='contains'?escapeLike(filter.value):filter.value);
-  where.push(fieldSpec.type==='date'?dateExpression(fieldSpec,filter.operator,index):fieldSpec.type==='id'?`${column}${filter.operator==='eq'?'=':'<>'}$${index}::uuid`:filter.operator==='eq'?`${column}=$${index}`:filter.operator==='neq'?`${column}<>$${index}`:filter.operator==='contains'?`${column} ILIKE '%' || $${index} || '%' ESCAPE '\\'`:filter.operator==='gte'?`${column}>=$${index}`:`${column}<=$${index}`);
+  where.push(fieldSpec.type==='date'?dateExpression(fieldSpec,filter.operator,index):fieldSpec.person?`${filter.operator==='eq'?'':'NOT '}${inGroup(column,index)}`:fieldSpec.type==='id'?`${column}${filter.operator==='eq'?'=':'<>'}$${index}::uuid`:filter.operator==='eq'?`${column}=$${index}`:filter.operator==='neq'?`${column}<>$${index}`:filter.operator==='contains'?`${column} ILIKE '%' || $${index} || '%' ESCAPE '\\'`:filter.operator==='gte'?`${column}>=$${index}`:`${column}<=$${index}`);
  }
  if(def.dateRange){const from=values.push(def.dateRange.from),to=values.push(def.dateRange.to);where.push(rangeExpression(spec,from,to));}
  // Plain date columns are read as ISO text so the Node process time zone can never shift a calendar date.

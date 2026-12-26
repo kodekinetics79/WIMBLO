@@ -10,6 +10,8 @@ const list=(path,filter)=>(client,partyId,limit,signal)=>client.request(`${path}
 const capped=field=>(data,limit)=>(data[field]||[]).length===limit;
 const cursor=data=>Boolean(data.nextCursor);
 
+// A row kept on an earlier, merged record says which name it was recorded under.
+const under=name=>name?`, recorded under ${name}`:'';
 const LISTS={
  timeline:[{id:'timeline',title:'Timeline',noun:'timeline entries',info:'Timeline',
   load:(client,partyId,limit,signal)=>client.request(`/crm/subjects/${partyId}/timeline?limit=${limit}`,{signal}),
@@ -17,13 +19,13 @@ const LISTS={
   row:item=>`${item.summary||words(item.kind)}${item.occurredAt?`, ${String(item.occurredAt).slice(0,10)}`:''}`}],
  giving:[
   {id:'gifts',title:'Gifts',noun:'gifts',info:'Giving',load:list('/fundraising/gifts','partyId'),rows:data=>data.gifts||[],more:cursor,key:item=>item.giftId,
-   row:(item,locale)=>`Gift, ${formatMoney(item.amountCents,item.currency,locale)}, ${item.giftDate}, ${words(item.status)}`},
+   row:(item,locale)=>`Gift, ${formatMoney(item.amountCents,item.currency,locale)}, ${item.giftDate}, ${words(item.status)}${under(item.recordedName)}`},
   {id:'pledges',title:'Pledges',noun:'pledges',info:'Giving',load:list('/fundraising/pledges','partyId'),rows:data=>data.pledges||[],more:capped('pledges'),key:item=>item.pledgeId,
-   row:(item,locale)=>`${item.name||'Pledge'}, ${formatMoney(item.amountCents,item.currency,locale)} pledged, ${words(item.status)}`},
+   row:(item,locale)=>`${item.name||'Pledge'}, ${formatMoney(item.amountCents,item.currency,locale)} pledged, ${words(item.status)}${under(item.recordedName)}`},
   {id:'receipts',title:'Receipts',noun:'receipts',info:'Giving',load:list('/fundraising/receipts','partyId'),rows:data=>data.receipts||[],more:capped('receipts'),key:item=>item.receiptId,
-   row:(item,locale)=>`Receipt ${item.receiptNumber||'not yet numbered'}, ${formatMoney(item.monetaryCents,item.currency,locale)}, ${words(item.status)}`}],
+   row:(item,locale)=>`Receipt ${item.receiptNumber||'not yet numbered'}, ${formatMoney(item.monetaryCents,item.currency,locale)}, ${words(item.status)}${under(item.recordedName)}`}],
  grants:[{id:'grants',title:'Grants',noun:'grant applications',info:'Grant',load:list('/grants','funderPartyId'),rows:data=>data.grants||[],more:cursor,key:item=>item.grantId,
-  row:(item,locale)=>`${item.name}, ${formatMoney(item.requestedCents,item.currency,locale)} requested, ${words(item.stage)}`}]
+  row:(item,locale)=>`${item.name}, ${formatMoney(item.requestedCents,item.currency,locale)} requested, ${words(item.stage)}${under(item.funderRecordedName)}`}]
 };
 // Lists for these arrive with their person filters. Until then a section is named only to say its module is paused.
 const PAUSED_ONLY={sales:['Sales','Sales'],events:['Events','Event'],volunteering:['Volunteering','Volunteering'],memberships:['Memberships','Membership'],service:['Service cases','Service case'],payments:['Payments','Payment'],marketing:['Contact permission','Contact permission']};

@@ -194,7 +194,7 @@ export function assertGiftLinkable({gift,grant:current,linkedCents,activeLinks,t
   if(gift.pledgeId)conflict('This gift already applies to a pledge.');
   if(gift.status!=='posted')conflict('Only posted gifts can be linked.');
   if(gift.giftType!=='grant')conflict('Only grant-type gifts can be linked.');
-  if(gift.partyId!==current.funderPartyId)conflict('The gift must come from the grant funder.');
+  if((gift.personPartyId??gift.partyId)!==(current.funderPersonId??current.funderPartyId))conflict('The gift must come from the grant funder.');
   if(gift.currency!==current.currency)conflict('The gift currency must match the grant currency.');
   assertIsoDate(gift.giftDate,'Gift date');
   if(gift.giftDate>today)conflict('A gift dated in the future cannot be linked.');

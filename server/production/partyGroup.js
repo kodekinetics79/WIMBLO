@@ -15,3 +15,17 @@ export async function resolveParty(session,tenantId,partyId){
  const {survivor_id:survivorId,party_type:partyType}=rows[0];
  return {survivorId,partyType,ids:rows.map(row=>row.party_id),merged:survivorId!==partyId};
 }
+
+// SQL for reads by person after a merge. Money stays on the record it was recorded on, so a read covers the whole group
+// and counts it as one person. $1 is always the tenant.
+export const inGroup=(column,parameter)=>`${column}=ANY((SELECT public.wimblo_crm_party_group($${parameter}::uuid))::uuid[])`;
+// The extra columns a list or detail query needs to say which earlier record a row was recorded on.
+export const recordedColumns=(table,column='party_id')=>{
+ const earlier=`FROM parties earlier WHERE earlier.tenant_id=${table}.tenant_id AND earlier.party_id=${table}.${column} AND earlier.status='merged'`;
+ return `(SELECT earlier.display_name ${earlier}) AS recorded_name,(SELECT (public.wimblo_crm_party_group(earlier.party_id))[1] ${earlier}) AS person_party_id`;
+};
+// A record and every record merged into it, never the record it was merged into. `root` is SQL for the starting ID.
+export const mergedInto=root=>`ARRAY(WITH RECURSIVE tree(id) AS (SELECT ${root}::uuid UNION SELECT m.source_party_id FROM tree,crm_party_merges m WHERE m.tenant_id=$1 AND m.target_party_id=tree.id) SELECT id FROM tree)`;
+export const recordedFields=row=>row.recorded_name?{recordedName:row.recorded_name,personPartyId:row.person_party_id}:{};
+// Who a column's record is now: itself, or the record it was merged into.
+export const personColumn=(column,as)=>`(public.wimblo_crm_party_group(${column}))[1] AS ${as}`;

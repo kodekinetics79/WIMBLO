@@ -172,7 +172,7 @@ function PledgeIds({client,currency,partyId,funds}){
   setPage(null);
   createFundraisingApi(client).listPledges({partyId,status:'active',limit:25,offset},{signal}).then(rows=>{
    if(signal.aborted)return;
-   if(!Array.isArray(rows)||rows.some(p=>p.partyId!==partyId||p.status!=='active'||!id(p.pledgeId)||!name(p.name)))throw new Error('Unexpected pledge.');
+   if(!Array.isArray(rows)||rows.some(p=>(p.personPartyId??p.partyId)!==partyId||p.status!=='active'||!id(p.pledgeId)||!name(p.name)))throw new Error('Unexpected pledge.');
    setPage({rows,offset});
   }).catch(()=>{if(!signal.aborted)setPage({error:true,offset});});
   return ()=>controller.abort();
