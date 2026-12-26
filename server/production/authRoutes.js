@@ -18,7 +18,7 @@ export function requireCsrf(sessionService,appOrigin){
 }
 export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession)){refuseForRole(req);refuseStaleSignIn();}next();}catch(error){next(error);}};}
 
-export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next()}){
+export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),passwordReset=null}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
  const identity=requireIdentitySession(sessionService),tenant=requireTenantSession(sessionService),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
  app.post('/api/auth/login',async(req,res)=>{
@@ -54,6 +54,11 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   if(Object.keys(req.query).length||!req.is('application/json'))persistenceFail(PERSISTENCE_CODES.INVALID,'Use a JSON request without query parameters.');
   next();
  };
+ // Finishes a reset an operator started from the command line. Nothing here starts one, and it signs nobody in.
+ if(passwordReset)app.post('/api/auth/password-reset/complete',bodyOnly,async(req,res)=>{
+  if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
+  res.json(await passwordReset.complete(req.body));
+ });
  app.get(invitations,tenant,recent,owner,async(req,res)=>{
   const page=pageQuery.safeParse(req.query);
   if(!page.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid invitation list request.');

@@ -240,7 +240,7 @@ test('invalid fields point at their error text',async()=>{
 function shell(){
  const state=[],effects=[];let index=0,listener=()=>{},logout={};
  const react={...React,
-  useState(initial){const i=index++;if(!(i in state))state[i]=initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
+  useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
   useRef(initial){return state[index++]??={current:initial};},
   useEffect(fn){effects.push(fn);}
  };

@@ -111,6 +111,18 @@ Migrations are run by the operator, not on deploy: `render.yaml` has no `preDepl
 
 Overall status and process exit code: `Ready` exits 0 (every gate `Pass`), `Blocked` exits 2 (any gate `Blocked`), `Attested` exits 3 (nothing `Blocked`, at least one gate `Attested`). Five gates are `Attested` by construction today because no probe in the repository sets `probed:true` for them: `runtime-profile`, `private-object-storage`, `mfa-key`, `web-worker-processes` and `backup-configuration`. Until real probes exist, this command cannot return `Ready`, and a `Pass` on the other five gates (`runtime-roles`, `schema-version`, `forced-rls`, `control-privileges`, `dead-letters`) is the only observed evidence it produces. Do not treat exit 3 as success. The process and backup gates read an operator-written file named by `WIMBLO_PROCESS_EVIDENCE_FILE` (absolute path, regular file, owner-only permissions, at most 64 KiB, bound to `WIMBLO_EVIDENCE_BINDING`); whether anything writes that file in production is UNVERIFIED.
 
+## Operator commands and secrets
+
+Never type a secret on the command line. A value written as part of a command stays in shell history and can be read from the process list. This covers `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`, `SESSION_SECRET` and `BOOTSTRAP_OWNER_PASSWORD`, in every command in this runbook and in `RENDER-SETUP.md`.
+
+Prefer to run the command where the service's environment is already loaded, and type only the settings for that command. Otherwise read each secret with a silent prompt, then remove it when you are done. For the control database URL and the session secret:
+
+```
+for name in CONTROL_DATABASE_URL SESSION_SECRET; do printf '%s: ' "$name"; read -rs "$name"; echo; export "$name"; done
+# run the command, then:
+unset CONTROL_DATABASE_URL SESSION_SECRET
+```
+
 ## Provisioning an additional tenant
 
 `npm run provision:tenant` (`scripts/provision-tenant.mjs`, logic in `server/production/tenantProvisioning.js`) creates one more isolated organization in an already migrated database. It runs as the migration-owner role, in one transaction, and refuses to run without `NODE_ENV=production` (set by the npm script) and `PROVISION_CONFIRM=PROVISION_TENANT`. Run it from an operator environment that holds the migration credential, never from the web or worker process, and never paste its output into tickets or logs.
@@ -142,6 +154,59 @@ Accepted limit, **pending the owner's decision**: whoever creates an invitation 
 Closing it needs delivery straight to the invited address, or another proof that the person accepting controls it.
 
 The page removes the code from the address bar before its first request, but the original visit may remain in browser-wide history. If the invitation is unused, that entry works for up to 72 hours. Revoke the invitation if a link may have been seen.
+
+## Operator password reset
+
+Wimblo sends no reset email and has no "forgot password" form that takes an address. Only an operator with command-line access to the server can start a reset. The link works once, for 30 minutes. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+
+### Identity check (proposal)
+
+This rule is a proposal. The owner still has to decide it, together with who the operators are and the 30-minute limit. Do not run a reset for a real person until the owner has decided.
+
+Before running the command, and in writing:
+
+1. Call the person back on a number you already hold. Do not use a number given in the request.
+2. Confirm with the owner of their workspace by calling a number you already hold for that owner, never by email alone.
+3. Record who asked, who confirmed and when.
+
+If any step cannot be done, stop and escalate. Do not run the command.
+
+- The person is the only owner of their workspace: a second named approver for the Wimblo service confirms instead of the owner. The approver must not be the operator who runs the command.
+- No number held for the person or the owner: stop and escalate. Do not take one from the request.
+- The person belongs to several workspaces: a reset reaches all of them, so confirm with an owner of each one. The command does not list them. Find them with a read-only query on `wimblo_platform.memberships` by the person's `identity_id`, and count suspended memberships too.
+
+### Running it
+
+Read "Operator commands and secrets" first. Where the web service's environment is already loaded it holds `CONTROL_DATABASE_URL`, `SESSION_SECRET` and `APP_ORIGIN`, so type only these:
+
+```
+NODE_ENV=production RESET_PASSWORD_CONFIRM=RESET_PASSWORD \
+RESET_PASSWORD_EMAIL=person@example.org RESET_PASSWORD_OPERATOR_LABEL="your name" \
+node scripts/reset-password.mjs
+```
+
+Anywhere else, read `CONTROL_DATABASE_URL` and `SESSION_SECRET` with the silent prompt, set `APP_ORIGIN` to the address people sign in at, then run the same command.
+
+- `CONTROL_DATABASE_URL` is the control role, not the migration owner; the command refuses a superuser or `BYPASSRLS` role. `SESSION_SECRET` and `APP_ORIGIN` must be the web service's own, or the link will not work.
+- Optional: `RESET_PASSWORD_OPERATOR_IDENTITY_ID`, your Wimblo identity, recorded as the actor.
+- The output holds the link once. It cannot be shown again.
+- Send the link in person, or to a number or address you already held before the request. Never use the channel the request came from. Do not put it in a ticket or a shared chat.
+- The page removes the code from the address bar before its first request, but the original visit may remain in browser-wide history. If the link is unused, that entry works for up to 30 minutes. Cancel the reset if a link may have been seen.
+- A refused link is logged as `password_reset_failed`, without the link, its ID or an email address.
+- Running the command again cancels the earlier link. `RESET_PASSWORD_ACTION=cancel` cancels without issuing another. Any password or security change also voids an open link.
+- The command refuses a suspended or closed account.
+- It refuses an account without two-step verification, because whoever holds the link could then enrol their own authenticator. After the identity check, and only then, add `RESET_PASSWORD_WITHOUT_TWO_STEP=ALLOW_ACCOUNT_WITHOUT_TWO_STEP`. Give that link in person or by phone, never by email: anyone who can read the mailbox could take over the account.
+- The audit rows are `identity.password_reset.issued`, `.cancelled` and `.completed` in `wimblo_platform.control_audit`.
+
+The person opens the link, sets a new password, then signs in and passes two-step verification with their authenticator or a recovery code. A lost authenticator with no recovery code is not handled by this command, and no command handles it yet. Do not edit the database by hand.
+
+### An email address someone else already claimed
+
+With invitation links, whoever issued an invitation could have created the account for that address (see "Owner invitation links"). The real holder of the address cannot accept an invitation over it and needs the operator. Check that they control the address as well as their identity.
+
+- If the account has no two-step verification, issue a reset with the second confirmation above. They choose a password and enrol their own authenticator.
+- If the claimant already enrolled two-step verification, a password reset is not enough: the sign-in still asks for the claimant's authenticator. Nothing in the product resolves this yet; escalate it.
+- A reset keeps the account's existing memberships. After signing in, the person checks their workspace list, and the owner of any workspace they should not be in removes them.
 
 ## Worker polling and database idle cost
 
