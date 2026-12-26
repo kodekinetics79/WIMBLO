@@ -380,7 +380,7 @@ function workspaceNavigation(modules,role,synthetic){
  return items;
 }
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed,leaveGuard:sharedGuard}){
  const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic),[modules,session.membership.role,synthetic]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
@@ -456,8 +456,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    },0);
   }
  }
- // Set by Account security while unsaved recovery codes are on screen.
- const leaveGuard=useRef(null);
+ // Set by Account security while unsaved recovery codes are on screen. The app shares it, so a pasted link asks too.
+ const ownGuard=useRef(null),leaveGuard=sharedGuard??ownGuard;
  function guarded(move){
   if(!leaveGuard.current)return move();
   if(!navRef.current?.classList.contains('is-open'))return leaveGuard.current(move);

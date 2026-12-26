@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
 import {request as httpRequest} from 'node:http';
 import {PERSISTENCE_CODES,persistenceFail} from '../server/persistence/contract.js';
-import {createProductionApp} from '../server/production/app.js';
+import {addressKey,createProductionApp} from '../server/production/app.js';
 import {identitySecurityBinding} from '../server/production/mfaService.js';
 import {createPasswordResets,derivePasswordResetSecret,RESET_TTL_MS} from '../server/production/passwordReset.js';
 
@@ -156,6 +156,50 @@ test('no web route starts a reset',async t=>{
  assert.equal(f.seen.issued.length,0);
 });
 
+test('an IPv6 address is counted by its /64; IPv4 and IPv4-mapped addresses are not grouped',()=>{
+ assert.equal(addressKey('2001:db8:1:2::1'),addressKey('2001:0DB8:0001:0002:ffff:ffff:ffff:ffff'));
+ assert.equal(addressKey('2001:db8::1'),addressKey('2001:db8:0:0:9::'));
+ assert.notEqual(addressKey('2001:db8:1:2::1'),addressKey('2001:db8:1:3::1'));
+ assert.equal(addressKey('fe80::1%en0'),addressKey('fe80::2'));
+ assert.equal(addressKey('203.0.113.7'),'ip:203.0.113.7');
+ assert.notEqual(addressKey('203.0.113.7'),addressKey('203.0.113.8'));
+ for(const mapped of ['::ffff:203.0.113.7','::ffff:cb00:7107'])assert.equal(addressKey(mapped),'ip:'+mapped);
+ assert.notEqual(addressKey('::ffff:203.0.113.7'),addressKey('::ffff:203.0.113.8'));
+ assert.equal(addressKey(undefined),'ip:unknown');
+});
+
+test('addresses in one IPv6 /64 share the limit, on this route and on sign-in',async t=>{
+ const f=fixture(),{post}=await web(t,f);
+ for(const path of [route,'/api/auth/login']){
+  const statuses=[];
+  for(let i=0;i<11;i++)statuses.push((await post(path,path===route?{token:'junk',password}:{email:`p${i}@example.test`,password},{address:'2001:db8:5:6::'+(i+1).toString(16)})).status);
+  assert.equal(statuses.at(-1),429,path);
+  assert.ok(statuses.slice(0,10).every(status=>status!==429),path);
+ }
+ assert.equal((await post(route,{token:'junk',password},{address:'2001:db8:5:7::1'})).status,409,'another network is not affected');
+});
+
+test('a flood of junk from many networks does not refuse a genuine link from another one',async t=>{
+ const f=fixture(),token=tokenOf((await f.service.issue({email:'person@example.test',actor})).link),{post}=await web(t,f);
+ // More distinct addresses than a limit table holds (10,000).
+ let next=0;
+ await Promise.all(Array.from({length:50},async()=>{
+  for(let i=next++;i<10_050;i=next++)await post(route,{token:'junk',password},{address:`10.${i>>16}.${(i>>8)&255}.${i&255}`});
+ }));
+ assert.equal((await post(route,{token,password},{address:'198.51.100.77'})).status,200);
+});
+
+test('a refused link writes one password_reset_failed line with no link, reset id or email',async t=>{
+ const f=fixture(),issued=await f.service.issue({email:'person@example.test',actor}),token=tokenOf(issued.link),{post,logs}=await web(t,f);
+ f.repository.completePasswordReset=async()=>{persistenceFail(PERSISTENCE_CODES.CONFLICT,'no');};
+ assert.equal((await post(route,{token,password})).status,409);
+ assert.equal(logs.length,1);
+ assert.deepEqual(Object.keys(logs[0]).sort(),['code','event','level','method','route','status','tenantId','timestamp']);
+ assert.equal(logs[0].event,'password_reset_failed');assert.equal(logs[0].status,409);assert.equal(logs[0].route,route);
+ const line=JSON.stringify(logs);
+ for(const value of [token,token.split('.')[1],issued.resetId,f.identity.identityId,'person@example.test',password])assert.ok(!line.includes(value));
+});
+
 test('five tries per link and ten per address in five minutes',async t=>{
  const f=fixture(),token=tokenOf((await f.service.issue({email:'person@example.test',actor})).link),{post}=await web(t,f);
  f.repository.completePasswordReset=async()=>{persistenceFail(PERSISTENCE_CODES.CONFLICT,'no');};
@@ -164,6 +208,5 @@ test('five tries per link and ten per address in five minutes',async t=>{
  assert.deepEqual(same,[409,409,409,409,409,429]);
  const spread=[];
  for(let i=0;i<11;i++)spread.push((await post(route,{token:signed({kind:'x',n:i}),password},{address:'192.0.2.9'})).status);
- assert.equal(spread.at(-1),429);
- assert.equal(spread.filter(status=>status===429).length>=1,true);
+ assert.deepEqual(spread,[409,409,409,409,409,409,409,409,409,409,429]);
 });

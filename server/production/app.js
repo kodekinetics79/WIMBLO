@@ -20,6 +20,7 @@ import express from 'express';
 import helmet from 'helmet';
 import {join} from 'node:path';
 import {createHash,createHmac} from 'node:crypto';
+import {isIPv6} from 'node:net';
 import {hashPassword as passwordHash,verifyPassword} from './passwordHash.js';
 import {createControlRepository} from './controlRepository.js';
 import {createIdentityService} from './identityService.js';
@@ -107,11 +108,24 @@ import {createGrantsSummary} from './grantsSummary.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 import {installOperatorAuditRoutes} from './operatorAuditRoutes.js';
 
+// The key a source address is counted under. One host usually holds a whole IPv6 /64, so that is one key; IPv4, also in its IPv4-mapped form, stays one per address.
+export function addressKey(ip){
+ const address=String(ip||'unknown').split('%')[0];
+ if(!isIPv6(address))return `ip:${address}`;
+ // The URL parser writes every spelling of an IPv6 address one way.
+ const [head,tail='']=new URL(`http://[${address}]`).hostname.slice(1,-1).split('::');
+ const left=head?head.split(':'):[],right=tail?tail.split(':'):[];
+ const groups=[...left,...Array(8-left.length-right.length).fill('0'),...right];
+ if(groups.slice(0,6).join(':')==='0:0:0:0:0:ffff')return `ip:${address}`;
+ return `ip:${groups.slice(0,4).join(':')}::/64`;
+}
+
+const ipKey=req=>addressKey(req.ip);
 const nowMs=clock=>{const value=clock();const date=value instanceof Date?value:new Date(value);if(Number.isNaN(date.getTime()))throw new TypeError('Production clock is invalid.');return date.getTime();};
 const derivedSecret=(secret,purpose)=>createHmac('sha256',secret).update(`wimblo/${purpose}/v1`).digest('base64url');
 
 // shortcut: counters live in this process, so every limit multiplies by the instance count. render.yaml pins numInstances: 1; move the counters to the database before raising it.
-function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor=req=>req.ip||'unknown',rejectAtCapacity=false,onRefuse=()=>{}}){
+function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor=ipKey,rejectAtCapacity=false,onRefuse=()=>{}}){
  const buckets=new Map();let capacityReportedUntil=0;
  return (req,res,next)=>{
   const time=nowMs(clock),key=String(keyFor(req));let bucket=buckets.get(key);
@@ -189,7 +203,6 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
 }
 
 const READY_CACHE_MS=5_000,SAFE_CODE=/^[A-Z0-9_]{1,64}$/;
-const ipKey=req=>`ip:${req.ip||'unknown'}`;
 const accountKey=req=>{const email=req.body?.email;return typeof email==='string'&&email.trim()?`account:${email.trim().toLowerCase().slice(0,320)}`:ipKey(req);};
 const challengeKey=req=>{const token=req.body?.challengeToken;return typeof token==='string'&&token?`challenge:${createHash('sha256').update(token.slice(0,4096)).digest('base64url')}`:ipKey(req);};
 const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
@@ -249,7 +262,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   next();
  });
  const bulkIpLimit=rateLimit({limit:60,rejectAtCapacity:true,keyFor:ipKey});
- const bulkIdentityLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession?.identityId||req.ip||'unknown'}`});
+ const bulkIdentityLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:ipKey(req)});
  app.post(BULK_PATHS,bulkIpLimit);
  app.use('/api/crm/imports',express.raw({limit:'1mb',type:'text/csv'}));
  // Allow all 50 profile text values and both label sets in UTF-8 without raising other request limits.
@@ -284,9 +297,13 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   app.post(path,rateLimit({limit:30,rejectAtCapacity:true}),rateLimit({keyFor:accountKey,rejectAtCapacity:true}));
  }
  const resets=resolved.passwordResetService??null;
- if(resets)app.post('/api/auth/password-reset/complete',rateLimit({rejectAtCapacity:true,keyFor:ipKey}),rateLimit({limit:5,rejectAtCapacity:true,keyFor:req=>{const id=resets.resetIdOf(req.body?.token);return id?`reset:${id}`:ipKey(req);}}));
+ if(resets){
+  // A full address table drops its oldest entry instead of refusing, so a flood cannot lock a genuine link out. Only a link we signed is counted per link, so junk cannot fill that table.
+  const perLink=rateLimit({limit:5,rejectAtCapacity:true,keyFor:req=>`reset:${resets.resetIdOf(req.body?.token)}`});
+  app.post('/api/auth/password-reset/complete',rateLimit({}),(req,res,next)=>resets.resetIdOf(req.body?.token)?perLink(req,res,next):next());
+ }
  const invitationIssueLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
- const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:`ip:${req.ip||'unknown'}`});
+ const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:ipKey(req)});
  // Password proof on a signed-in account is limited like sign-in: by address and by account.
  app.use(['/api/auth/account/password','/api/auth/account/recovery-codes'],rateLimit({}));
  const accountProofRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
@@ -351,7 +368,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.crmService)installCrmRoutes(app,{tenantPool,auditCursorSecret:config.sessionSecret?derivedSecret(config.sessionSecret,'crm-audit-cursor'):null,crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(typeof config.root==='string')app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));
- app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:'Sign in again to continue.',code:'SIGN_IN_AGAIN'}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
+ app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:'Sign in again to continue.',code:'SIGN_IN_AGAIN'}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':route==='/api/auth/password-reset/complete'?'password_reset_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
   if(event)emit(req,res,event,status,SAFE_CODE.test(error?.code)?error.code:safe.code);
   res.status(status).json(safe);});
  return app;

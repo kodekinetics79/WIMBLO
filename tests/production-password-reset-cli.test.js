@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -63,4 +64,24 @@ test('failures close the pool and do not repeat connection settings',async()=>{
  await assert.rejects(runResetPasswordCli({env:validEnv(),...deps}),error=>!error.message.includes('control-secret'));
  assert.equal(seen.closed,1);
  assert.equal(seen.out.length,0);
+});
+
+const text=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+
+test('no operator instructions put a secret on the command line',()=>{
+ const inline=/\b(MIGRATION_DATABASE_URL|CONTROL_DATABASE_URL|DATABASE_URL|SESSION_SECRET|BOOTSTRAP_OWNER_PASSWORD)=(?!'?\$)\S/;
+ for(const name of ['docs/operations/WIMBLO-CRM-RUNBOOK.md','RENDER-SETUP.md','scripts/reset-password.mjs','scripts/provision-tenant.mjs'])
+  // In a script only the usage comment is an instruction.
+  assert.doesNotMatch(name.endsWith('.mjs')?text(name).split('\n').filter(line=>line.startsWith('//')).join('\n'):text(name),inline,name);
+ const runbook=text('docs/operations/WIMBLO-CRM-RUNBOOK.md');
+ assert.match(runbook,/never type a secret on the command line/i);
+ assert.match(runbook,/read -rs/);
+ assert.match(text('RENDER-SETUP.md'),/never type a secret on the command line/i);
+});
+
+test('the reset runbook says when to stop, who else approves and what stays in browser history',()=>{
+ const section=text('docs/operations/WIMBLO-CRM-RUNBOOK.md').split('## Operator password reset')[1].split('\n## ')[0];
+ for(const phrase of [/proposal/i,/stop and escalate/i,/only owner/i,/second named approver/i,/no number (is )?held/i,/several workspaces/i,
+   /never by email alone/i,/never (use )?the (channel|one) the request came (from|in on)/i,/browser-wide history/i,/30 minutes/])
+  assert.match(section,phrase,String(phrase));
 });

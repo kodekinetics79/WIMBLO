@@ -10,8 +10,9 @@ import {exactOrigin} from '../server/production/runtimeConfig.js';
 
 // Operator-run password reset. Follow docs/operations/WIMBLO-CRM-RUNBOOK.md and check who is asking BEFORE running it.
 // Connection settings come from the environment only. The link is printed once and only its digest is stored.
+// Never type a secret on the command line: load CONTROL_DATABASE_URL and SESSION_SECRET first (see the runbook).
 //
-//   NODE_ENV=production RESET_PASSWORD_CONFIRM=RESET_PASSWORD CONTROL_DATABASE_URL=... SESSION_SECRET=... APP_ORIGIN=https://... \
+//   NODE_ENV=production RESET_PASSWORD_CONFIRM=RESET_PASSWORD APP_ORIGIN=https://... \
 //   RESET_PASSWORD_EMAIL=... RESET_PASSWORD_OPERATOR_LABEL=... \
 //   [RESET_PASSWORD_OPERATOR_IDENTITY_ID] [RESET_PASSWORD_ACTION=issue|cancel] \
 //   [RESET_PASSWORD_WITHOUT_TWO_STEP=ALLOW_ACCOUNT_WITHOUT_TWO_STEP] node scripts/reset-password.mjs

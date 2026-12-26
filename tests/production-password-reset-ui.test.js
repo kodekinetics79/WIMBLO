@@ -20,7 +20,7 @@ function harness(name,props,imports={}){
     useRef(value){return slots[i++]??={current:value};},
     useEffect(fn,next){const k=i++;if(!deps[k]||next.some((v,j)=>!Object.is(v,deps[k][j])))effects.push(()=>{cleanup[k]?.();deps[k]=next;cleanup[k]=fn();});}};
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
-  new Function('require','module','exports',code)(key=>key==='react'?mock:key.endsWith('.css')?{}:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
+  new Function('require','module','exports',code)(key=>key==='react'?mock:key.endsWith('.css')?{}:wordingModules[key]||imports[key]?.module||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
   const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {render,html:()=>renderToStaticMarkup(render())};
@@ -105,5 +105,74 @@ test('the reset fragment leaves the address bar before the first request, and a 
     assert.notEqual(h.render().type,Reset);
     window.location.hash='#reset=second.code';listeners.hashchange();
     assert.equal(window.location.hash,'');assert.equal(h.render().props.code,'second.code');
+  });
+});
+
+const named=(node,label)=>find(node,item=>item.type==='button'&&React.Children.toArray(item.props.children).join('')===label);
+
+test('after a reset on a browser where someone else is signed in, it says who and does not open their workspace unasked',async()=>{
+  const {window,listeners}=browser('#reset='+code),Reset=()=>null,Still=()=>null,Workspace=()=>null,calls=[];
+  const session={identity:{normalizedEmail:'other@example.test',displayName:'Other Person'},membership:{membershipId:'m1',role:'owner'}};
+  const client={restore:async()=>session,clear(){},setCsrf(){},request:async path=>{calls.push(path);return path==='/auth/tenants'?{memberships:[]}:{modules:[]};}};
+  const imports={'./PasswordReset.jsx':{module:{__esModule:true,default:Reset,StillSignedIn:Still}},'./CrmWorkspace.jsx':Workspace,'./wording.jsx':{module:{WordingProvider:({children})=>children}}};
+  const reset=async h=>{h.render().props.onClose();await flush();return h.render();};
+  await withWindow(window,async()=>{
+    let h=harness('ProductionApp',{client},imports);h.render();await flush();
+    let shown=await reset(h);
+    assert.equal(shown.type,Still);assert.equal(shown.props.identity,session.identity);
+    shown.props.onStay();
+    assert.ok(find(h.render(),node=>node.type===Workspace),'their choice opens the workspace');
+    window.location.hash='#reset='+code;listeners.hashchange();
+    shown=await reset(h);await shown.props.onSignOut();await flush();
+    assert.equal(calls.at(-1),'/auth/logout');
+    assert.notEqual(h.render().type,Still);
+    assert.ok(!find(h.render(),node=>node.type===Workspace));
+  });
+});
+
+test('the signed-in notice names the person and offers sign-out',()=>{
+  const code=transformSync(source('PasswordReset'),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
+  new Function('require','module','exports',code)(key=>key==='react'?React:{},module,module.exports);
+  const html=renderToStaticMarkup(React.createElement(module.exports.StillSignedIn,{identity:{displayName:'Other Person',normalizedEmail:'other@example.test'},onSignOut(){},onStay(){}}));
+  for(const words of ['Other Person','other@example.test','Sign out','Stay signed in'])assert.ok(html.includes(words),words);
+});
+
+test('a pasted reset link asks the screen holding unsaved recovery codes before replacing it',async()=>{
+  const {window,listeners,events}=browser(''),Reset=()=>null,Workspace=()=>null;
+  const client={restore:async()=>({identity:{},membership:{membershipId:'m1',role:'owner'}}),clear(){},setCsrf(){},request:async path=>path==='/auth/tenants'?{memberships:[]}:{modules:[]}};
+  await withWindow(window,async()=>{
+    const h=harness('ProductionApp',{client},{'./PasswordReset.jsx':Reset,'./CrmWorkspace.jsx':Workspace,'./wording.jsx':{module:{WordingProvider:({children})=>children}}});
+    h.render();await flush();
+    const workspace=find(h.render(),node=>node.type===Workspace);
+    let proceed=null;workspace.props.leaveGuard.current=next=>{proceed=next;};
+    window.location.search='?view=security';window.location.hash='#reset='+code;listeners.hashchange();
+    assert.notEqual(h.render().type,Reset,'the codes stay on screen');
+    assert.equal(window.location.hash,'');assert.equal(events.at(-1),'replace /?view=security');
+    proceed();
+    assert.equal(h.render().type,Reset);assert.equal(h.render().props.code,code);
+    assert.equal(events.at(-1),'replace /?view=reset-password');
+  });
+});
+
+test('a pasted reset link also asks before it replaces the recovery codes shown during setup',async()=>{
+  const {window,listeners}=browser(''),Reset=()=>null,Dialog=()=>null;
+  const replies={'/auth/login':{mfaEnrollmentRequired:true},'/auth/mfa/enroll':{secret:'S',otpauthUrl:'otpauth://x'},'/auth/mfa/confirm':{recoveryCodes:['ONE-CODE']}};
+  const client={restore:async()=>{throw Object.assign(new Error(),{status:401});},clear(){},setCsrf(){},request:async path=>replies[path]};
+  await withWindow(window,async()=>{
+    const h=harness('ProductionApp',{client},{'./PasswordReset.jsx':Reset,'./FundraisingDialog.jsx':Dialog});
+    h.render();await flush();
+    const signIn=h.render();
+    const screen=()=>h.render(signIn.type,signIn.props);
+    const submit=async()=>{await find(screen(),node=>node.type==='form').props.onSubmit({preventDefault(){}});};
+    await submit();
+    await find(screen(),node=>node.type==='button').props.onClick();
+    await submit();
+    assert.ok(find(screen(),node=>node.type==='code'),'the codes are on screen');
+    window.location.hash='#reset='+code;listeners.hashchange();
+    assert.equal(h.render().type,signIn.type,'the codes stay on screen');
+    const dialog=find(screen(),node=>node.type===Dialog);
+    assert.ok(dialog,'it asks first');
+    find(dialog,node=>node.type==='button'&&node.props.children==='Leave without saving').props.onClick();
+    assert.equal(h.render().type,Reset);
   });
 });

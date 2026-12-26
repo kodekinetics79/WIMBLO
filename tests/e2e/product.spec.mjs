@@ -696,5 +696,5 @@ test('Operator password reset by one-time link at desktop and mobile',async()=>{
  assert.ok(line,'Requires an executed reset journey');
  const proof=JSON.parse(line.slice('PASSWORD_RESET_RESULT '.length));
  assert.deepEqual(proof.viewports,[1440,320]);
- for(const key of ['reset','sessionsEnded','secondFactor','reuseRefused','keyboard','axe'])assert.equal(proof[key],true,key);
+ for(const key of ['reset','sessionsEnded','secondFactor','reuseRefused','codesGuarded','otherSessionNamed','keyboard','axe'])assert.equal(proof[key],true,key);
 });

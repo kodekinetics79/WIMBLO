@@ -27,7 +27,13 @@ async function check(page){
  await noOverflow(page);
 }
 
-async function journey(harness,browser,viewport,user){
+async function openSecurity(page,mobile){
+ if(mobile)await button(page,'Menu, open navigation').press('Enter');
+ await button(page.getByRole('navigation',{name:'Workspace sections'}),'Account security').press('Enter');
+ await page.getByRole('heading',{name:'Account security',exact:true}).waitFor();
+}
+
+async function journey(harness,browser,viewport,user,colleague){
  const replacement='Synthetic-'+randomBytes(18).toString('base64url'),errors=[],leaks=[];
  let token='';
  const open=async()=>{
@@ -37,13 +43,13 @@ async function journey(harness,browser,viewport,user){
   page.on('request',request=>{if(token&&(request.url()+JSON.stringify(request.headers())).includes(token))leaks.push(request.url().split('#')[0]);});
   return page;
  };
- const signIn=async(page,password)=>{
-  await harness.rewindAuthenticator(user.identityId);
+ const signIn=async(page,password,person=user)=>{
+  await harness.rewindAuthenticator(person.identityId);
   await page.goto(harness.origin);
-  await field(page,'Email address').fill(user.email);
+  await field(page,'Email address').fill(person.email);
   await field(page,'Password').fill(password);
   await button(page,'Enter workspace').press('Enter');
-  await field(page,'Authenticator or recovery code').fill(totp(user.secret));
+  await field(page,'Authenticator or recovery code').fill(totp(person.secret));
   await button(page,'Verify and continue').press('Enter');
   await page.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
  };
@@ -103,9 +109,53 @@ async function journey(harness,browser,viewport,user){
  await check(reused);
 
  await signIn(arrived,replacement);
+
+ // A shared computer: a colleague is signed in, with unsaved recovery codes on screen, and the link is pasted there.
+ await harness.restartWeb();
+ const shared=await open();
+ await signIn(shared,colleague.password,colleague);
+ await openSecurity(shared,viewport.width<600);
+ const recovery=shared.getByRole('form',{name:'Replace recovery codes',exact:true});
+ await harness.rewindAuthenticator(colleague.identityId);
+ await field(recovery,'Current password').fill(colleague.password);
+ await field(recovery,'Authenticator code').fill(totp(colleague.secret));
+ await field(recovery,'Authenticator code').press('Enter');
+ const codes=shared.locator('.recovery-codes code');
+ await codes.first().waitFor();
+ const second=(await operator.issue({email:user.email,actor:{identityId:null,label:'browser journey'}})).link;
+ token=second.slice(second.indexOf('#reset=')+7);
+ const paste=()=>shared.evaluate(fragment=>{window.location.hash=fragment;},second.slice(second.indexOf('#')));
+ const leave=shared.getByRole('dialog',{name:'Leave without saving your codes?'});
+ await paste();
+ await leave.waitFor();
+ assert.equal(await codes.count(),8,'The codes stay on screen');
+ assert.ok(!shared.url().includes(token));
+ await button(leave,'Stay on this page').press('Enter');
+ assert.equal(await codes.count(),8);
+ await paste();
+ await button(leave,'Leave without saving').press('Enter');
+ await shared.getByRole('heading',{name:'Choose a new password',exact:true}).waitFor();
+ await field(shared,'New password').fill(replacement+'-3');await field(shared,'Confirm new password').fill(replacement+'-3');
+ await button(shared,'Set new password').press('Enter');
+ await shared.getByRole('status').filter({hasText:'Password changed.'}).waitFor();
+ await button(shared,'Continue to sign in').press('Enter');
+ const still=shared.getByRole('heading',{name:'You are still signed in',exact:true});
+ await still.waitFor();
+ assert.ok(await focused(still));
+ await shared.getByText(colleague.email,{exact:false}).waitFor();
+ assert.equal(await shared.getByRole('heading',{name:'Today’s operating brief',exact:true}).count(),0,'No workspace opens unasked');
+ // The long email address has to wrap inside the screen's padding, at 320 px too.
+ assert.deepEqual(await shared.locator('main').evaluate(main=>{
+  const style=getComputedStyle(main),box=main.getBoundingClientRect(),left=box.left+parseFloat(style.paddingLeft),right=box.right-parseFloat(style.paddingRight);
+  return [...main.querySelectorAll('h1,p')].flatMap(element=>{const range=document.createRange();range.selectNodeContents(element);return [...range.getClientRects()].filter(line=>line.left<left-1||line.right>right+1).map(()=>element.tagName);});
+ }),[],'Text stays inside the padding');
+ await check(shared);
+ await button(shared,'Sign out').press('Enter');
+ await shared.getByRole('heading',signInHeading).waitFor();
+ assert.equal(await me(shared),401);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(errors,[]);
- for(const item of [signedIn,page,arrived,reused])await item.context().close();
+ for(const item of [signedIn,page,arrived,reused,shared])await item.context().close();
 }
 
 export async function runPasswordReset({root,chrome}){
@@ -113,7 +163,7 @@ export async function runPasswordReset({root,chrome}){
  try{
   const harness=await createProductionHarness(root,fn=>{cleanup=fn;});
   browser=await chromium.launch({executablePath:chrome,headless:true});
-  for(const viewport of viewports)await journey(harness,browser,viewport,harness.accounts[viewport.name].viewer);
-  return {viewports:viewports.map(item=>item.width),reset:true,sessionsEnded:true,secondFactor:true,reuseRefused:true,keyboard:true,axe:true};
+  for(const viewport of viewports)await journey(harness,browser,viewport,harness.accounts[viewport.name].viewer,harness.accounts[viewport.name].owner);
+  return {viewports:viewports.map(item=>item.width),reset:true,sessionsEnded:true,secondFactor:true,reuseRefused:true,codesGuarded:true,otherSessionNamed:true,keyboard:true,axe:true};
  }finally{await browser?.close();await cleanup?.();}
 }

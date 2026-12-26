@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {request as httpsRequest} from 'node:https';
 import {fileURLToPath} from 'node:url';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHmac,randomBytes,randomUUID} from 'node:crypto';
+import pg from 'pg';
 import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createControlRepository} from '../../server/production/controlRepository.js';
@@ -59,7 +60,27 @@ async function fixture(t){
   WHERE identity_id=$1 AND (action LIKE 'identity.password%') ORDER BY audit_id`,[identityId]);
  const state=async identityId=>(await rows('SELECT status,password_hash,security_version FROM wimblo_platform.global_identities WHERE identity_id=$1',[identityId]))[0];
  const memberships=identityId=>rows('SELECT tenant_id,role,status,version FROM wimblo_platform.memberships WHERE identity_id=$1 ORDER BY tenant_id',[identityId]);
- return {harness,origin,accounts,rows,call,start,verify,login,me,command,complete,audit,state,memberships,sessionSecret,controlPool};
+ // Holds back every write to the session table from a second connection, so a completion stops after it has read the
+ // reset state and before it commits. Whatever else is started meanwhile has to wait for it, or wrongly gets past it.
+ const whileCompletionIsHeld=async(token,other)=>{
+  const blocker=new pg.Client({connectionString:url.toString()});
+  await blocker.connect();
+  const waiting=async()=>Number((await rows("SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"))[0].n);
+  const until=async check=>{for(let i=0;i<200;i++){if(await check())return;await new Promise(resolve=>setTimeout(resolve,25));}assert.fail('The held step never happened.');};
+  try{
+   await blocker.query('BEGIN');
+   await blocker.query('LOCK TABLE wimblo_platform.opaque_sessions IN EXCLUSIVE MODE');
+   const completion=complete(token,fresh());
+   await until(async()=>await waiting()>=1);
+   let settled=false;
+   const second=Promise.resolve(other()).then(value=>({value}),error=>({error})).finally(()=>{settled=true;});
+   await until(async()=>settled||await waiting()>=2);
+   const overtook=settled;
+   await blocker.query('COMMIT');
+   return {completion:await completion,second:await second,overtook};
+  }finally{await blocker.end();}
+ };
+ return {harness,origin,accounts,rows,whileCompletionIsHeld,call,start,verify,login,me,command,complete,audit,state,memberships,sessionSecret,controlPool};
 }
 const refused={error:'Request was refused.',code:'REQUEST_REFUSED'};
 
@@ -86,6 +107,12 @@ test('an operator reset for a person in two workspaces ends every session, keeps
  assert.deepEqual(done.data,{ok:true});
  assert.equal(done.cookie,undefined,'completing signs nobody in');
 
+ // The sessions are revoked by the reset itself. This is read first: using a stale session would revoke it too.
+ const sessions=identityId=>f.rows('SELECT revoked_at FROM wimblo_platform.opaque_sessions WHERE identity_id=$1',[identityId]);
+ const theirs=await sessions(person.identityId);
+ assert.ok(theirs.length>=2);
+ assert.ok(theirs.every(row=>row.revoked_at!==null),'every session of the person is revoked');
+ assert.ok((await sessions(other.identityId)).some(row=>row.revoked_at===null));
  assert.equal((await f.me(first)).status,401);
  assert.equal((await f.me(second)).status,401);
  assert.equal((await f.me(bystander)).status,200);
@@ -144,6 +171,34 @@ test('tampered, unissued, superseded, cancelled and expired links answer alike; 
  assert.equal((await f.complete(theirs.token,fresh())).status,200);
 });
 
+test('only the very link that was recorded works, not another one signed for the same reset',async t=>{
+ const f=await fixture(t),person=f.accounts.desktop.viewer,issued=await f.command(person);
+ const claims=JSON.parse(Buffer.from(issued.token.split('.')[0],'base64url'));
+ const payload=Buffer.from(JSON.stringify({...claims,nonce:randomBytes(32).toString('base64url')})).toString('base64url');
+ const twin=payload+'.'+createHmac('sha256',derivePasswordResetSecret(f.sessionSecret)).update(payload).digest('base64url');
+ const reply=await f.complete(twin,fresh());
+ assert.equal(reply.status,409);assert.deepEqual(reply.data,refused);
+ assert.equal((await f.complete(issued.token,fresh())).status,200);
+});
+
+test('a new link issued while an older one is being completed waits for it, and is refused',async t=>{
+ const f=await fixture(t),person=f.accounts.desktop.viewer,issued=await f.command(person);
+ const result=await f.whileCompletionIsHeld(issued.token,()=>f.command(person));
+ assert.equal(result.overtook,false,'issuing did not wait');
+ assert.equal(result.completion.status,200);
+ assert.match(result.second.error?.message??'',/invalid or unavailable/,'the operator is not handed a dead link');
+ assert.deepEqual((await f.audit(person.identityId)).map(row=>row.action),['identity.password_reset.issued','identity.password.changed','identity.password_reset.completed']);
+});
+
+test('a cancel made while the link is being completed waits for it and does not claim to have cancelled',async t=>{
+ const f=await fixture(t),person=f.accounts.desktop.viewer,issued=await f.command(person);
+ const result=await f.whileCompletionIsHeld(issued.token,()=>f.command(person,{RESET_PASSWORD_ACTION:'cancel'}));
+ assert.equal(result.overtook,false,'cancelling did not wait');
+ assert.equal(result.completion.status,200);
+ assert.equal(result.second.value.cancelled,false);
+ assert.ok(!(await f.audit(person.identityId)).some(row=>row.action==='identity.password_reset.cancelled'));
+});
+
 test('two completions at once: one wins',async t=>{
  const f=await fixture(t),person=f.accounts.desktop.viewer;
  const before=await f.state(person.identityId),issued=await f.command(person);
@@ -191,5 +246,5 @@ test('the public route is limited per link and per address',async t=>{
  assert.deepEqual(weak,[400,400,400,400,400,429]);
  const spread=[];
  for(let i=0;i<11;i++)spread.push((await f.complete('junk-'+i,fresh(),{'X-Forwarded-For':'192.0.2.7'})).status);
- assert.equal(spread.at(-1),429);
+ assert.deepEqual(spread,[409,409,409,409,409,409,409,409,409,409,429]);
 });
