@@ -5,7 +5,7 @@ import {createCrmMergeService,normalizeDuplicateName} from '../server/production
 
 function fixture(){
  const tenantId=randomUUID(),actorIdentityId=randomUUID(),sourcePartyId=randomUUID(),targetPartyId=randomUUID();
- let time=new Date('2026-12-18T18:00:00Z'),saved=null,allowed=true;
+ let time=new Date('2026-12-18T18:00:00Z'),saved=null,allowed=true,state='enabled';
  const snapshot=id=>({party:{tenant_id:tenantId,party_id:id,party_type:'person',display_name:'Zoë 山田',status:'active',version:1,created_at:time.toISOString(),updated_at:time.toISOString()},subtype:{tenant_id:tenantId,party_id:id,first_name:'Zoë',last_name:'山田',is_deceased:false},subject:{tenant_id:tenantId,subject_id:id,subject_type:'party',party_id:id,owner_identity_id:null,version:1}});
  const auth={membershipVersion:1,moduleVersion:1,role:'owner'},facts={source_snapshot:snapshot(sourcePartyId),target_snapshot:snapshot(targetPartyId),blockers:[],eligible:true,inventory_ok:true,membership_version:1,module_version:1,policy:'history-v2'};
  const words={organization_type:null,wording:null};
@@ -30,10 +30,10 @@ function fixture(){
   if(sql.includes('merge:earlier'))return {rows:earlier.slice(0,args[2])};
   throw Error(`Unexpected SQL ${sql}`);
  }};
- const pool={withTransaction:async(_tenant,fn)=>fn(session)};
- const service=createCrmMergeService({tenantPool:pool,moduleService:{authorize:async()=>({allowed})},auditService:{assertActor:async()=>{}},reviewSecret:'a'.repeat(48),clock:()=>time});
+ const pool={withTransaction:async(_tenant,fn)=>fn(session),withTenantSession:async(_tenant,fn)=>fn(session)};
+ const service=createCrmMergeService({tenantPool:pool,moduleService:{authorize:async()=>({allowed,state})},auditService:{assertActor:async()=>{}},reviewSecret:'a'.repeat(48),clock:()=>time});
  const base={tenantId,actorIdentityId,actorRole:'owner',auditSession:{identityId:actorIdentityId,tenantId,membership:{version:1}}},pair={...base,sourcePartyId,targetPartyId,sourceVersion:1,targetVersion:1};
- return {service,base,pair,facts,words,auth,calls,effects,session,pool,earlier,setTime:value=>{time=new Date(value);},deny:()=>{allowed=false;}};
+ return {service,base,pair,facts,words,auth,calls,effects,session,pool,earlier,setTime:value=>{time=new Date(value);},deny:()=>{allowed=false;},pause:()=>{state='suspended';}};
 }
 
 test('Unicode matching preserves scripts and marks and only equates canonical/case/space variants',()=>{
@@ -166,7 +166,7 @@ test('duplicate and unresolved lineage responses preserve canonical party identi
  const f=fixture(),result=await f.service.duplicates({...f.base,partyId:f.pair.sourcePartyId});
  assert.equal(result.source.partyId,f.pair.sourcePartyId);assert.equal(result.candidates[0].partyId,f.pair.targetPartyId);assert.equal(result.nextOffset,null);assert.equal(result.truncated,false);
  f.facts.source_snapshot.party.status='merged';
- assert.deepEqual(await f.service.lineage({...f.base,partyId:f.pair.sourcePartyId}),{merge:null,target:null,unresolved:true,earlier:[],earlierMore:false});
+ assert.deepEqual(await f.service.lineage({...f.base,partyId:f.pair.sourcePartyId}),{merge:null,target:null,unresolved:true});
 });
 test('only confirmed transaction rollback is retried, once; ambiguous failures are never retried',async()=>{
  for(const code of ['40001','40P01']){
@@ -213,19 +213,27 @@ test('duplicate search stops at its time budget and reports that results are inc
 });
 test('the survivor lists the records merged into it, tenant bound, at most 50 and said when there are more',async()=>{
  const f=fixture(),input={...f.base,partyId:f.pair.targetPartyId},row=index=>({party_id:randomUUID(),display_name:`Earlier ${index}`,merged_at:'2026-12-18T17:00:00.000Z'});
- assert.deepEqual(await f.service.lineage(input),{merge:null,target:null,unresolved:false,earlier:[],earlierMore:false});
+ assert.deepEqual(await f.service.earlier(input),{earlier:[],earlierMore:false});
  f.earlier.push(...Array.from({length:50},(_,index)=>row(index)));
- const full=await f.service.lineage({...input,actorRole:'viewer'});
+ const full=await f.service.earlier({...input,actorRole:'viewer'});
  assert.equal(full.earlier.length,50);assert.equal(full.earlierMore,false);
  assert.deepEqual(full.earlier[0],{partyId:f.earlier[0].party_id,displayName:'Earlier 0',mergedAt:'2026-12-18T17:00:00.000Z'});
  f.earlier.push(row(50));
- const over=await f.service.lineage(input);assert.equal(over.earlier.length,50);assert.equal(over.earlierMore,true);
+ const over=await f.service.earlier(input);assert.equal(over.earlier.length,50);assert.equal(over.earlierMore,true);
  const read=f.calls.findLast(call=>call.sql.includes('merge:earlier'));
  assert.deepEqual(read.args,[f.base.tenantId,f.pair.targetPartyId,51]);
  for(const said of [/m\.tenant_id=\$1/,/wimblo_crm_party_group\(\$2\)/,/ORDER BY m\.created_at DESC/])assert.match(read.sql,said);
+ // An ordinary read: nothing takes the write gate or locks a row.
+ assert.equal(f.calls.some(call=>/merge:(gate|authorize)|FOR (SHARE|UPDATE)/.test(call.sql)),false);
 });
 test('a record that was itself merged away lists no earlier records',async()=>{
  const f=fixture();f.facts.source_snapshot.party.status='merged';f.earlier.push({party_id:randomUUID(),display_name:'Kept elsewhere',merged_at:'2026-12-18T17:00:00.000Z'});
- const lineage=await f.service.lineage({...f.base,partyId:f.pair.sourcePartyId});
- assert.deepEqual(lineage.earlier,[]);assert.equal(lineage.earlierMore,false);assert.equal(f.calls.some(call=>call.sql.includes('merge:earlier')),false);
+ assert.deepEqual(await f.service.earlier({...f.base,partyId:f.pair.sourcePartyId}),{earlier:[],earlierMore:false});
+ assert.equal(f.calls.some(call=>call.sql.includes('merge:earlier')),false);
+});
+test('earlier records need a reading role and Core switched on',async()=>{
+ const refused=async(f,change={})=>{await assert.rejects(()=>f.service.earlier({...f.base,partyId:f.pair.targetPartyId,...change}),error=>error.status===403);assert.equal(f.calls.length,0);};
+ await refused(fixture(),{actorRole:'helper'});
+ const off=fixture();off.deny();await refused(off);
+ const paused=fixture();paused.pause();await refused(paused);
 });

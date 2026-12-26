@@ -12,7 +12,7 @@ const target = {...source,partyId:'20000000-0000-4000-8000-000000000002',display
 const reason = 'Confirmed these are duplicate records.';
 const preview = (changes={}) => ({source,target,eligible:true,blockers:[],reviewedToken:'opaque-reviewed-token',expiresAt:new Date(Date.now()+600_000).toISOString(),policy:'history-v2',...changes});
 const receipt = (changes={}) => ({merge:{mergeId:'30000000-0000-4000-8000-000000000001',sourcePartyId:source.partyId,targetPartyId:target.partyId,sourceVersion:3,targetVersion:6,createdAt:new Date().toISOString()},source:{...source,status:'merged',version:3},target:{...target,version:6},replayed:false,...changes});
-const lineage = (earlier=[],earlierMore=false) => ({merge:null,target:null,unresolved:false,earlier,earlierMore});
+const earlierList = (earlier=[],earlierMore=false) => ({earlier,earlierMore});
 const deferred = () => {let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const failure = (status,message='private dependency details') => Object.assign(new Error(message),{status});
 const flush = () => new Promise(resolve=>setTimeout(resolve,0));
@@ -27,7 +27,7 @@ function api(handle) {
     if(path===`/crm/parties/${target.partyId}`)return {party:target};
     if(path==='/crm/merges/preview')return preview();
     if(path==='/crm/merges')return receipt();
-    if(path.endsWith('/merge'))return lineage();
+    if(path.endsWith('/earlier'))return earlierList();
     throw new Error(`Unexpected ${path}`);
   }};
 }
@@ -173,7 +173,7 @@ test('malformed successful receipts never clear the request, invoke onMerged or 
 });
 
 test('read-only and permission revocation fence captured commits and delayed successes',async()=>{
-  for(const extra of [{writable:false},{administrator:false}]){const client=api(),h=await ready(client,extra);assert.equal(button(h,'Preview merge'),null);assert.deepEqual(client.calls.map(call=>call.path),[`/crm/parties/${source.partyId}/merge`]);assert.match(markup(h),/read-only/i);}
+  for(const extra of [{writable:false},{administrator:false}]){const client=api(),h=await ready(client,extra);assert.equal(button(h,'Preview merge'),null);assert.deepEqual(client.calls.map(call=>call.path),[`/crm/parties/${source.partyId}/earlier`]);assert.match(markup(h),/read-only/i);}
   const pending=deferred(),saved=[],client=api(path=>path==='/crm/merges'?pending.promise:undefined),h=await ready(client,{onMerged:row=>saved.push(row)});await review(h);approve(h);
   const commit=button(h,'Commit merge').props.onClick,first=commit();h.props.writable=false;h.render();await commit();pending.resolve(receipt());await first;
   assert.equal(client.calls.filter(call=>call.path==='/crm/merges').length,1);assert.deepEqual(saved,[]);assert.doesNotMatch(markup(h),/Merge confirmed/);
@@ -358,12 +358,12 @@ test('an old sign-in is not reported as refused access, and an unconfirmed merge
 
 const EARLIER_SENTENCE='Contact details, timeline entries, tasks, notes and documents from before the merge are kept there.';
 const earlierRow=(digit,displayName)=>({partyId:`20000000-0000-4000-8000-00000000001${digit}`,displayName,mergedAt:'2026-12-20T12:00:00.000Z'});
-const lineagePath=`/crm/parties/${source.partyId}/merge`;
+const earlierPath=`/crm/parties/${source.partyId}/earlier`;
 
 test('a survivor lists its earlier records with their merge date to every reader and opens one by its saved record',async()=>{
   const rows=[earlierRow(1,'Ann Earlier'),earlierRow(2,'Bea Earliest')],record={...source,partyId:rows[1].partyId,status:'merged',version:3};
   for(const extra of [{},{writable:false,administrator:false}]){
-    const opened=[],client=api(path=>path===lineagePath?lineage(rows):path===`/crm/parties/${record.partyId}`?{party:record}:undefined);
+    const opened=[],client=api(path=>path===earlierPath?earlierList(rows):path===`/crm/parties/${record.partyId}`?{party:record}:undefined);
     const h=await ready(client,{...extra,onOpenParty:(...args)=>opened.push(args)}),html=markup(h),date=new Date(rows[0].mergedAt).toLocaleDateString();
     assert.match(html,/<h3>Earlier records of this person<\/h3>/);assert.ok(html.includes(EARLIER_SENTENCE));
     assert.ok(html.indexOf('Ann Earlier')<html.indexOf('Bea Earliest'));assert.ok(html.includes(`merged ${date}`),html);
@@ -375,23 +375,23 @@ test('a survivor lists its earlier records with their merge date to every reader
 
 test('organizations use their own word, more than 50 is said, and no earlier records shows nothing',async()=>{
   const company={...source,partyType:'organization'};
-  const h=await ready(api(path=>path===lineagePath?lineage([earlierRow(1,'Old Ltd')],true):undefined),{party:company,writable:false});
+  const h=await ready(api(path=>path===earlierPath?earlierList([earlierRow(1,'Old Ltd')],true):undefined),{party:company,writable:false});
   assert.match(markup(h),/Earlier records of this organization/);assert.match(markup(h),/Only the most recent are listed/);h.unmount();
   const none=await ready(api(),{writable:false});
   assert.doesNotMatch(markup(none),/<h3>Earlier records/);assert.doesNotMatch(markup(none),/kept there|Reading earlier/);none.unmount();
 });
 
 test('loading, a failed or malformed read and a failed open say so, and never look like no earlier records',async()=>{
-  const pending=deferred(),waiting=harness(api(path=>path===lineagePath?pending.promise:undefined),{writable:false});waiting.render();
+  const pending=deferred(),waiting=harness(api(path=>path===earlierPath?pending.promise:undefined),{writable:false});waiting.render();
   assert.match(markup(waiting),/role="status">Reading earlier records…/);waiting.unmount();
-  for(const bad of [()=>{throw failure(503);},()=>({merge:null,target:null,unresolved:false}),()=>lineage([{partyId:'x',displayName:'No',mergedAt:'never'}])]){
-    let broken=true;const client=api(path=>path===lineagePath?(broken?bad():lineage([earlierRow(1,'Found again')])):undefined);
+  for(const bad of [()=>{throw failure(503);},()=>({earlier:[]}),()=>earlierList([{partyId:'x',displayName:'No',mergedAt:'never'}])]){
+    let broken=true;const client=api(path=>path===earlierPath?(broken?bad():earlierList([earlierRow(1,'Found again')])):undefined);
     const h=await ready(client,{writable:false});
     assert.match(markup(h),/role="alert">Earlier records are unavailable\./);assert.doesNotMatch(markup(h),/private dependency|Found again/);
     broken=false;await click(h,'Retry earlier records');assert.match(markup(h),/Found again/);assert.doesNotMatch(markup(h),/unavailable/);h.unmount();
   }
   const opened=[],row=earlierRow(1,'Gone');
-  const h=await ready(api(path=>{if(path===lineagePath)return lineage([row]);if(path===`/crm/parties/${row.partyId}`)throw failure(503);}),{writable:false,onOpenParty:(...args)=>opened.push(args)});
+  const h=await ready(api(path=>{if(path===earlierPath)return earlierList([row]);if(path===`/crm/parties/${row.partyId}`)throw failure(503);}),{writable:false,onOpenParty:(...args)=>opened.push(args)});
   await find(h.render(),node=>node.type==='button'&&node.props['data-party']===row.partyId).props.onClick();
   assert.deepEqual(opened,[]);assert.match(markup(h),/That record could not be opened\. Try again\./);h.unmount();
 });

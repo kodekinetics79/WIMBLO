@@ -136,12 +136,24 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
   return transaction(input,false,async(session,_auth,context)=>{
    const source=await getParty(session,context.tenantId,id);
    const {rows:[row]}=await session.query('/*merge:lineage*/ SELECT merge_id,source_party_id,target_party_id,source_version,target_version,to_jsonb(created_at) AS created_at FROM crm_party_merges WHERE tenant_id=$1 AND source_party_id=$2',[context.tenantId,id]);
-   // Contacts, timeline, tasks, notes and documents stay on the earlier records, so the survivor lists them.
-   // Every member of its group except itself has exactly one merge row as the source.
-   const {rows:earlier}=source.status==='merged'?{rows:[]}:await session.query('/*merge:earlier*/ SELECT p.party_id,p.display_name,to_jsonb(m.created_at) AS merged_at FROM crm_party_merges m JOIN parties p ON p.tenant_id=m.tenant_id AND p.party_id=m.source_party_id WHERE m.tenant_id=$1 AND m.source_party_id=ANY(public.wimblo_crm_party_group($2)) ORDER BY m.created_at DESC,m.merge_id LIMIT $3',[context.tenantId,id,MAX_EARLIER+1]);
-   return {merge:row?receipt(row):null,target:row?await getParty(session,context.tenantId,row.target_party_id):null,unresolved:source.status==='merged'&&!row,
-    earlier:earlier.slice(0,MAX_EARLIER).map(item=>({partyId:item.party_id,displayName:item.display_name,mergedAt:iso(item.merged_at)})),earlierMore:earlier.length>MAX_EARLIER};
+   return {merge:row?receipt(row):null,target:row?await getParty(session,context.tenantId,row.target_party_id):null,unresolved:source.status==='merged'&&!row};
   });
  }
- return Object.freeze({preview,commit,duplicates,lineage});
+ // Contacts, timeline, tasks, notes and documents stay on the earlier records, so the survivor lists them.
+ // Every member of its group except itself has exactly one merge row as the source.
+ async function readEarlier(session,tenantId,id){
+  const source=await getParty(session,tenantId,id);
+  const {rows}=source.status==='merged'?{rows:[]}:await session.query('/*merge:earlier*/ SELECT p.party_id,p.display_name,to_jsonb(m.created_at) AS merged_at FROM crm_party_merges m JOIN parties p ON p.tenant_id=m.tenant_id AND p.party_id=m.source_party_id WHERE m.tenant_id=$1 AND m.source_party_id=ANY(public.wimblo_crm_party_group($2)) ORDER BY m.created_at DESC,m.merge_id LIMIT $3',[tenantId,id,MAX_EARLIER+1]);
+  return {earlier:rows.slice(0,MAX_EARLIER).map(item=>({partyId:item.party_id,displayName:item.display_name,mergedAt:iso(item.merged_at)})),earlierMore:rows.length>MAX_EARLIER};
+ }
+ // Authorized like opening the record: no write gate and no row locks, so a long import never holds up a reader.
+ // The session guard has already refused a revoked session or membership. A paused Core is refused here too.
+ async function earlier(input){
+  const tenantId=uuid(input.tenantId),id=uuid(input.partyId);
+  if(!readRoles.has(input.actorRole))fail(C.ISOLATION,'This role cannot perform this merge operation.');
+  const access=await moduleService.authorize({tenantId,code:'core',action:'read'});
+  if(!access?.allowed||access.state!=='enabled')fail(C.ISOLATION,'Core access is unavailable.');
+  return tenantPool.withTenantSession(tenantId,session=>readEarlier(session,tenantId,id));
+ }
+ return Object.freeze({preview,commit,duplicates,lineage,earlier});
 }

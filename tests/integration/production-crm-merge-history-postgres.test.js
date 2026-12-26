@@ -154,12 +154,10 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
   for(const sql of ['SELECT public.wimblo_crm_party_group(gen_random_uuid())','SELECT public.wimblo_crm_same_person(gen_random_uuid(),gen_random_uuid())','SELECT * FROM public.wimblo_crm_party_survivors()'])
    await assert.rejects(()=>bare.withAdminSession(s=>s.query(sql)),error=>(error.detail?.pgCode??error.code)==='42501'&&/permission denied for function/.test(error.message),sql);
  });
- let old;
+ const v=await f.world(),V=ledger(f,v);await V.setup();
+ const pair=await v.pair(),gone=pair.source.partyId,kept=pair.target.partyId,bystander=await V.person('Bystander');
+ await v.oldMerge(pair);await V.profile(bystander,['Kept']);
  await t.test('a workspace with an old merge restores; a profile on a person merged without history is refused',async()=>{
-  const v=await f.world(),V=ledger(f,v);await V.setup();
-  const pair=await v.pair(),gone=pair.source.partyId,kept=pair.target.partyId,bystander=await V.person('Bystander');
-  await v.oldMerge(pair);await V.profile(bystander,['Kept']);
-  old={V,gone,kept};
   const restore=await backup(f,V.T);
   for(const [kind,damage] of [
    ['profile on an old merge',d=>d.crm_party_profiles.push({...d.crm_party_profiles[0],party_id:gone})],
@@ -170,7 +168,6 @@ test('merge with history keeps every record in PostgreSQL',async t=>{
   await restoresEqual(restore);
  });
  await t.test('a person merged under the old policy stays fully refused',async()=>{
-  const {V,gone,kept}=old;
   const object=randomUUID(),scan=party=>V.q("INSERT INTO crm_document_scans(tenant_id,scan_id,subject_id,object_id,object_revision,file_name,status,sha256,engine,actor_identity_id) VALUES($1,$2,$3,$4,1,'a.pdf','clean',$5,'test',$6)",[V.T,randomUUID(),party,object,H,V.A]);
   await V.q("INSERT INTO object_metadata(tenant_id,object_id,revision,object_key,provider,bucket,namespace,region,residency_profile,custody,content_type,size_bytes,sha256,ciphertext_sha256,encryption_algorithm,encryption_key_id,state) VALUES($1,$2,1,$3,'memory','private','crm','us-east-1','north-america','provider-managed-key','application/pdf',10,$4,$4,'AES-256-GCM','boundary','active')",[V.T,object,`tenants/${V.T}/crm/${object}`,H]);
   await assert.rejects(()=>scan(gone),TERMINAL,'scan');

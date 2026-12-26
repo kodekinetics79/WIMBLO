@@ -289,19 +289,38 @@ test('the surviving record lists every earlier record of its chain, to its own w
  const {f,w}=await fixture(t);
  const [a,b,c,alone]=[await w.person('First'),await w.person('Second'),await w.person('Third'),await w.person('Alone')];
  await w.merge(a,b);await w.merge(b,c);
- const read=(id,actor=w.owner)=>w.web.call(actor,`/crm/parties/${id}/merge`);
- for(const actor of [w.owner,await w.web.signIn(w.T,'staff'),await w.web.signIn(w.T,'viewer')]){
+ const read=(id,actor=w.owner)=>w.web.call(actor,`/crm/parties/${id}/earlier`);
+ const [staff,viewer,revoked,removed]=[await w.web.signIn(w.T,'staff'),await w.web.signIn(w.T,'viewer'),await w.web.signIn(w.T,'viewer'),await w.web.signIn(w.T,'viewer')];
+ for(const actor of [w.owner,staff,viewer]){
   const {status,body}=await read(c,actor);
   assert.equal(status,200,JSON.stringify(body));
   assert.deepEqual(body.earlier.map(row=>[row.partyId,row.displayName]),[[b,'Second'],[a,'First']]);
   assert.ok(Date.parse(body.earlier[0].mergedAt)>=Date.parse(body.earlier[1].mergedAt));
-  assert.equal(body.earlierMore,false);assert.equal(body.merge,null);assert.equal(body.unresolved,false);
+  assert.equal(body.earlierMore,false);
  }
  assert.deepEqual((await read(alone)).body.earlier,[]);
- // A record that was merged away keeps its own lineage and lists nothing.
- const middle=(await read(b)).body;assert.equal(middle.target.partyId,c);assert.deepEqual(middle.earlier,[]);
- const stranger=await w.web.signIn((await f.world()).tenantId);
- const refused=await read(c,stranger);
- assert.equal(refused.status,404);
- assert.doesNotMatch(JSON.stringify(refused.body),/First|Second|Third/);
+ // A record that was merged away lists nothing; its lineage leads to the survivor.
+ assert.deepEqual((await read(b)).body.earlier,[]);
+ assert.equal((await w.web.call(w.owner,`/crm/parties/${b}/merge`)).body.target.partyId,c);
+ // A long import holds the workspace's write gate. Opening a person must not wait for it.
+ let release,locked;
+ const held=new Promise(resolve=>{release=resolve;}),taken=new Promise(resolve=>{locked=resolve;});
+ const holder=f.tenantPool.withTransaction(w.T,async s=>{await s.query('SELECT public.wimblo_crm_write_gate()');locked();await held;});
+ await taken;
+ let timer;
+ const answered=await Promise.race([read(c,viewer),new Promise(resolve=>{timer=setTimeout(()=>resolve({status:'still waiting on the gate'}),5000);})]);
+ clearTimeout(timer);release();await holder;
+ assert.equal(answered.status,200);assert.equal(answered.body.earlier.length,2);
+ const refused=async(actor,expected)=>{
+  const {status,body}=await read(c,actor);
+  assert.equal(status,expected,JSON.stringify(body));
+  assert.doesNotMatch(JSON.stringify(body),/First|Second|Third/);
+ };
+ await refused(await w.web.signIn((await f.world()).tenantId),404);
+ await f.owner.withAdminSession(s=>s.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=now() WHERE identity_id=$1',[revoked.identityId]));
+ await refused(revoked,401);
+ await f.owner.withAdminSession(s=>s.query("UPDATE wimblo_platform.memberships SET status='revoked' WHERE identity_id=$1",[removed.identityId]));
+ await refused(removed,401);
+ await f.owner.withAdminSession(s=>s.query("UPDATE wimblo_platform.tenant_modules SET state='suspended' WHERE tenant_id=$1 AND module_key='core'",[w.T]));
+ await refused(viewer,403);
 });

@@ -206,7 +206,7 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
    await session.query('ALTER TABLE parties ENABLE TRIGGER crm_merge_party_guard');
   });
   const before=await f.snapshot(w.tenantId),lineage=await w.run(()=>f.service.lineage({...w.input(),partyId:pair.source.partyId}));
-  assert.deepEqual(lineage,{merge:null,target:null,unresolved:true,earlier:[],earlierMore:false});
+  assert.deepEqual(lineage,{merge:null,target:null,unresolved:true});
   await assert.rejects(()=>w.run(()=>f.repository.updateParty({...w.input(),partyId:pair.source.partyId,status:'active',expectedVersion:2})));
   assert.deepEqual(await f.snapshot(w.tenantId),before);
  });
@@ -317,11 +317,11 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   const restorePool={...f.restoreOwner,withTransaction:(tenant,fn)=>f.restoreOwner.withTransaction(tenant,async session=>{await session.query("SET LOCAL TIME ZONE 'Pacific/Auckland'");return fn(session);})};
   const targetRepository=await createPostgresRepository({pool:restorePool,tenantId:w.tenantId,ensureTenant:false,requireRowLevelSecurity:false,allowOwnerRestore:true});
   const baselineGuards=await f.restoreOwner.withAdminSession(async s=>(await s.query("SELECT tgrelid::regclass::text AS relation,tgname,tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1,2")).rows);
-  for(const corruption of ['snapshot-identity','missing-survivor-subtype','source-reference','missing-audit','missing-ledger','events-only','audit-only']){
+  // No source-reference case: history-v2 keeps references on the merged record by design; only unreferenced-v1 refuses them.
+  for(const corruption of ['snapshot-identity','missing-survivor-subtype','missing-audit','missing-ledger','events-only','audit-only']){
    const damaged=structuredClone(dump);
    if(corruption==='snapshot-identity')damaged.tenantData.crm_party_merges[0].source_snapshot.party.party_id=randomUUID();
    if(corruption==='missing-survivor-subtype')damaged.tenantData.people=damaged.tenantData.people.filter(row=>row.party_id!==pair.target.partyId);
-   if(corruption==='source-reference')damaged.tenantData.contact_points.push({tenant_id:w.tenantId,contact_id:randomUUID(),party_id:pair.source.partyId,type:'email',normalized_value:'forged@example.invalid',display_value:'forged@example.invalid'});
    if(corruption==='missing-audit')damaged.tenantData['wimblo_platform.sensitive_audit']=damaged.tenantData['wimblo_platform.sensitive_audit'].filter(row=>row.action!=='party.merge.committed');
    if(['missing-ledger','events-only','audit-only'].includes(corruption))damaged.tenantData.crm_party_merges=[];
    if(corruption==='events-only')damaged.tenantData['wimblo_platform.sensitive_audit']=damaged.tenantData['wimblo_platform.sensitive_audit'].filter(row=>row.action!=='party.merge.committed');
@@ -344,7 +344,7 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   const restoredService=createCrmMergeService({tenantPool:f.restoreTenantPool,moduleService:createModuleService({tenantPool:f.restoreTenantPool}),auditService:createSensitiveAuditService({tenantPool:f.restoreTenantPool}),reviewSecret:f.reviewSecret,clock:f.clock});
   const replay=await w.run(()=>restoredService.commit({...w.input(),reviewedToken:review.reviewedToken,reason,idempotencyKey:key}));
   assert.equal(replay.merge.mergeId,receipt.merge.mergeId);assert.equal(replay.replayed,true);
-  assert.deepEqual(await w.run(()=>restoredService.lineage({...w.input(),partyId:legacy.partyId})),{merge:null,target:null,unresolved:true,earlier:[],earlierMore:false});
+  assert.deepEqual(await w.run(()=>restoredService.lineage({...w.input(),partyId:legacy.partyId})),{merge:null,target:null,unresolved:true});
   assert.equal(restoredDump.tenantData.contact_points.filter(row=>row.party_id===legacy.partyId).length,1);
   assert.deepEqual((await restored.repository.exportTenant()).tenantData,restoredDump.tenantData);
  });

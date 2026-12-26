@@ -126,7 +126,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
     // A list already on screen stays there while it is read again.
     if (stateRef.current.earlier.status !== 'ready') update({earlier: {status: 'loading'}});
     try {
-      const result = await request(token, `/crm/parties/${encodeURIComponent(party.partyId)}/merge`);
+      const result = await request(token, `/crm/parties/${encodeURIComponent(party.partyId)}/earlier`);
       if (!current(token)) return;
       if (!Array.isArray(result?.earlier) || !result.earlier.every(validEarlier) || typeof result.earlierMore !== 'boolean') throw new Error();
       update({earlier: {status: 'ready', rows: result.earlier, more: result.earlierMore}});
