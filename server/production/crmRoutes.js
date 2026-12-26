@@ -39,6 +39,14 @@ const relationshipSchema=z.object({
 }).strict();
 const relationshipUpdateSchema=z.object({expectedVersion:z.number().int().min(1),status:z.enum(['active','ended']),effectiveTo:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),reason:z.string().trim().min(10).max(1000)}).strict();
 const salesText=max=>z.string().trim().min(1).max(max).refine(value=>!value.includes('\0'));
+const correction={expectedVersion:z.number().int().min(1),reason:salesText(1000).refine(value=>value.length>=10)};
+const optionalDetail=max=>salesText(max).nullable().optional();
+const detailsSchema=z.object({...correction,displayName:salesText(200).optional(),changes:z.object({
+  firstName:salesText(120).optional(),middleName:optionalDetail(120),lastName:salesText(160).optional(),preferredName:optionalDetail(160),
+  birthDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),deceased:z.boolean().optional(),
+  legalName:salesText(240).optional(),domain:optionalDetail(253),industry:optionalDetail(120)}).strict()}).strict();
+const contactCorrectionSchema=z.object({...correction,action:z.enum(['correct','make_primary','retire','restore']),value:salesText(500).optional()}).strict()
+  .refine(body=>(body.action==='correct')===(body.value!==undefined));
 const salesDate=z.iso.date().refine(value=>!value.startsWith('0000'));
 const currencyScale=z.union([z.literal(0),z.literal(3)]).optional();
 const salesCurrency=z.string().trim().regex(/^[A-Za-z]{3}$/);
@@ -201,6 +209,8 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     res.json({relationships:await crmService.listRelationships({...parseQuery(req),partyId,direction,...context(req)})});
   });
   app.post('/api/crm/relationships',...write,async(req,res)=>res.status(201).json({relationship:await crmService.createRelationship({...parse(relationshipSchema,req.body),...context(req)})}));
+  app.patch('/api/crm/parties/:partyId/details',...write,async(req,res)=>res.json({party:await crmService.updateDetails({...parse(detailsSchema,req.body),partyId:parse(uuid,req.params.partyId),...context(req)})}));
+  app.patch('/api/crm/contacts/:contactId',...write,async(req,res)=>res.json(await crmService.updateContact({...parse(contactCorrectionSchema,req.body),contactId:parse(uuid,req.params.contactId),...context(req)})));
   app.patch('/api/crm/relationships/:relationshipId',...write,async(req,res)=>res.json({relationship:await crmService.updateRelationship({...parse(relationshipUpdateSchema,req.body),relationshipId:parse(uuid,req.params.relationshipId),...context(req)})}));
   app.get('/api/crm/pipelines',...read,async(req,res)=>res.json({pipelines:await crmService.listPipelines({...parseSalesQuery(req,[]),...context(req)})}));
   app.patch('/api/crm/pipelines/default',...write,async(req,res)=>{
