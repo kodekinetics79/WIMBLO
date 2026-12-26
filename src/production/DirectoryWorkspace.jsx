@@ -62,8 +62,10 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       if (!Array.isArray(parties) || parties.length > PAGE || !parties.every(validRow)
         || new Set(parties.map(row => row.partyId)).size !== parties.length || typeof hasMore !== 'boolean'
         || (hasMore && !parties.length)) throw new Error();
+      if (!current(scope)) return;
       update(scope, {page: 'ready', rows: parties, hasMore, focus: notice || hold.settle() ? focus : ''});
     } catch (cause) {
+      if (!current(scope)) return;
       update(scope, {page: 'failed', focus: notice || hold.settle() ? 'error' : '', error: signInAgain(cause) || (forbidden(cause)
         ? 'You no longer have access to these results.' : 'We couldn’t load the directory. Reload the results to try again.')});
     }

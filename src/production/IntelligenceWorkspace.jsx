@@ -39,23 +39,23 @@ export function IntelligenceSession({client,access}){
  function unknown(body){
   retry.current=body;setPending(body);setSaving(false);setView({});close();
  }
- function fail(status,accepted=false,confirmed){
+ function fail(status,accepted=false,confirmed,takeFocus=true){
   hold.settle();
   setChecking(null);setSaving(false);close();
   // Keep opt-out available only after this read confirmed administrator access.
   const retain=write&&confirmed?.enabled&&![401,403,404].includes(status);
-  setView({policy:retain?confirmed:null,error:(accepted?'Setting saved. ':'')+message(status),focus:true});
+  setView({policy:retain?confirmed:null,error:(accepted?'Setting saved. ':'')+message(status),focus:takeFocus});
  }
  function begin(type,body){
   cancel();
   // Only a read the person asked for is compared; an action shows its own result.
   if(type!=='read'&&type!=='poll')hold.start(false);
-  const op={type,body,controller:new AbortController()};
+  const op={type,body,takeFocus:type==='poll'?hold.keep():true,controller:new AbortController()};
   active.current=op;
   op.timer=window.setTimeout(()=>{
    if(active.current!==op)return;
    cancel();
-   if(type==='save')unknown(body);else fail(undefined,false,op.confirmed);
+   if(type==='save')unknown(body);else fail(undefined,false,op.confirmed,op.takeFocus);
   },10000);
   return op.controller.signal;
  }
@@ -74,7 +74,7 @@ export function IntelligenceSession({client,access}){
    if(decision.current&&decision.current.expectedVersion!==current.version)close();
    if(saved&&current.version<saved.version)throw new Error();
    if(!current.enabled){
-    hold.settle();    cursor.current=1;setView({policy:current,focus:!quiet});return;
+    hold.settle();cursor.current=1;setView({policy:current,focus:!quiet});return;
    }
    active.current.confirmed=current;
    let data=await api.list(page,current.version,signal);if(signal.aborted)return;
@@ -88,7 +88,7 @@ export function IntelligenceSession({client,access}){
      Date.parse(data.asOf)-Date.parse(checked.verifiedAt)<300000;
     return {policy:current,list:data,verified:keep?checked:null,focus:!quiet};
    });
-  }catch(err){if(!signal.aborted)fail(err?.status,Boolean(saved),active.current?.confirmed);}
+  }catch(err){if(!signal.aborted)fail(err?.status,Boolean(saved),active.current?.confirmed,active.current?.takeFocus);}
   finally{finish(signal);}
  }
  async function verify(item){

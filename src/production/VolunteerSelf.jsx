@@ -47,7 +47,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
  async function load(target=null,saved=null,quiet=false){
   if(left.current||paused.current||page?.visibilityState==='hidden')return;
   active.current=target?{opportunityId:target.opportunityId,assignmentVersion:target.assignmentVersion}:null;
-  if(!quiet)hold.start(!saved);
+  if(quiet)hold.keep();else hold.start(!saved);
   if(quiet)stopRead();
   else clear({loading:true},Boolean(target&&!saved));
   const controller=new AbortController(),{signal}=controller;

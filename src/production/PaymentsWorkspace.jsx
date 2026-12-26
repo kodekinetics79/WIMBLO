@@ -85,11 +85,11 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     setSelection({q,page});setQuery(q);
     const list=await api.list(q,page,signal);
     if(signal.aborted)return;
-    hold.settle();
     // The workspace scopes this ref to one signed-in actor, tenant and module.
     // Verify current access before showing any prior review.
     const savedRequest=writable&&recoveryRef?.current;
     if(savedRequest){
+     hold.settle();
      const {kind,command}=savedRequest;
      if(kind==='source'){
       setGuard(true);setSettlements({id:command.settlementId});
@@ -107,7 +107,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
       const settled=list.provider==='disabled'&&page===1&&!q&&!list.intents.length
        &&await createSettlementsApi(client).list(1,signal).then(found=>found.settlements.length>0,()=>true);
       if(signal.aborted)return;
-      setView({target,list,provider:list.provider,settled});
+      hold.settle();setView({target,list,provider:list.provider,settled});
     }
     return;
    }

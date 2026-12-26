@@ -75,7 +75,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     token.state={...token.state,...patch};setState(token.state);
   }
   const hold=useLoadFocus();
- async function load(token,reload=false){
+  async function load(token,reload=false){
     if(!current(token)||token.state.busy)return;
     hold.start();
     update(token,{...initial,busy:'Loading profile…'});

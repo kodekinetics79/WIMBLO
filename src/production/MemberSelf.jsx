@@ -153,7 +153,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  }
  async function load(saved=null,quiet=false){
   if(left.current||paused.current||page?.visibilityState==='hidden')return;
-  if(!quiet)hold.start(!saved);
+  if(quiet)hold.keep();else hold.start(!saved);
   if(quiet)stop();else clear({loading:true},true);
   const controller=new AbortController(),{signal}=controller;
   read.current=controller;

@@ -215,7 +215,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
  async function load(event=null,saved=null,quiet=false){
   if(departed.current||page?.visibilityState==='hidden')return;
   active.current=event?{eventId:event.eventId,assignmentVersion:event.assignmentVersion}:null;
-  if(!quiet)hold.start(!saved);
+  if(quiet)hold.keep();else hold.start(!saved);
   if(quiet)stopRead();
   else clear({loading:true},Boolean(event&&!saved));
   const request=new AbortController(),{signal}=request;

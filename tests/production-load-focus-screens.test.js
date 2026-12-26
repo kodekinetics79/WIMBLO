@@ -24,8 +24,8 @@ function walk(node,visit){
 }
 const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).join(''):React.isValidElement(node)?text(node.props.children):'';
 
-async function run({source,name='default',props,reach=[],reply,move}){
- const state=[],effects=[],pending=[],focused=[],attached=new Set();
+async function mount({source,name='default',props,reply},use){
+ const state=[],effects=[],pending=[],focused=[],timers=[],attached=new Set();
  let index=0,dirty=false,tree,queued=[];
  const react={...React,
   useState(initial){const k=index++;if(!(k in state))state[k]=typeof initial==='function'?initial():initial;
@@ -34,7 +34,8 @@ async function run({source,name='default',props,reach=[],reply,move}){
   useMemo:fn=>fn(),useCallback:fn=>fn,useId:()=>'id',useContext:context=>context._currentValue,
   useEffect(fn,deps){queued.push({fn,deps});},useLayoutEffect(fn,deps){queued.push({fn,deps});}};
  const Component=load(source,name,react);
- const listeners={addEventListener(){},removeEventListener(){},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){}};
+ const listeners={addEventListener(){},removeEventListener(){},clearTimeout(){},clearInterval(){},
+  setTimeout:(fn,ms)=>timers.push({fn,ms}),setInterval:(fn,ms)=>timers.push({fn,ms,every:true})};
  const doc={...listeners,activeElement:control(),visibilityState:'visible',hidden:false,defaultView:listeners,getElementById:()=>null,body:{nodeType:1}};
  const previous={document:globalThis.document,window:globalThis.window};
  globalThis.document=doc;globalThis.window=listeners;
@@ -60,23 +61,39 @@ async function run({source,name='default',props,reach=[],reply,move}){
   assert.ok(element,source+': button "'+label+'"');
   element.props.onClick({currentTarget:doc.activeElement,preventDefault(){}});
  }
- async function answer(){
-  while(pending.length){
-   const {path,options,resolve,reject}=pending.shift();
-   const value=reply?.(path,options);
-   if(value===undefined)reject(Object.assign(new Error('unavailable'),{status:500}));else resolve(value);
-   await settle();
-  }
+ async function answerOne(){
+  const {path,options,resolve,reject}=pending.shift();
+  const value=reply?.(path,options);
+  if(value===undefined||value instanceof Error)reject(value??Object.assign(new Error('unavailable'),{status:500}));else resolve(value);
+  await settle();
+ }
+ async function answer(){while(pending.length)await answerOne();}
+ // The person lands on another control; a removed control leaves focus on the body.
+ const move=()=>{doc.activeElement=control();},drop=()=>{doc.activeElement=doc.body;};
+ function submit(){
+  let form;walk(tree,node=>{if(!form&&node.type==='form')form=node;});
+  assert.ok(form,source+': a form');form.props.onSubmit({preventDefault(){}});
+ }
+ function recheck(){
+  const timer=timers.filter(item=>item.every||(item.ms!==8000&&item.ms!==10000)).at(-1);
+  assert.ok(timer,source+': a background recheck is scheduled');timer.fn();
  }
  try{
   render();await settle();
-  for(const step of reach){await step({click,answer,settle,state,render});await settle();if(dirty)render();}
-  assert.ok(pending.length,source+': a load is in flight');
-  focused.length=0;
-  if(move)doc.activeElement=control();
-  await answer();
-  return focused.length;
+  return await use({click,submit,answer,answerOne,settle,state,render,move,drop,recheck,focused,pending,given,
+   async after(){await settle();if(dirty)render();}});
  }finally{globalThis.document=previous.document;globalThis.window=previous.window;}
+}
+
+async function run({reach=[],move,...screen}){
+ return mount(screen,async page=>{
+  for(const step of reach){await step(page);await page.after();}
+  assert.ok(page.pending.length,screen.source+': a load is in flight');
+  page.focused.length=0;
+  if(move)page.move();
+  await page.answer();
+  return page.focused.length;
+ });
 }
 
 const id=randomUUID(),other=randomUUID();
@@ -130,6 +147,92 @@ const screens=[
  {title:'import history',source:'ConstituentImport',props:{permitted:true},reply:path=>path.includes('/history')?{batches:[],nextBefore:null}:undefined,reach:[press('Browse imports')]},
  {title:'saved reports',source:'ReportsWorkspace',props:{},reply:path=>path.startsWith('/crm/reports?limit')?{reports:[{reportId:path.includes('before=')?other:id,name:'Totals',definition:{}}],hasMore:true}:undefined,reach:[answered,press('Older reports')]},
 ];
+
+// Success replies, so that dropping the check on a success path is noticed.
+const stamp='2026-01-01T00:00:00.000Z';
+const settlement={settlementId:id,postingId:null,version:1,status:'unmatched',intentId:null,intentVersion:null,createdAt:stamp,updatedAt:stamp,
+ currency:'USD',currencyScale:2,grossMinor:100,feeMinor:0,refundMinor:0,lossMinor:0,netMinor:100};
+const paymentsReply=path=>path.startsWith('/payments/intents?')?{provider:'disabled',intents:[],page:1,hasMore:false}
+ :path.startsWith('/payments/settlements?')?{settlements:[settlement],page:1,hasMore:false}:undefined;
+const directoryReply=path=>path.endsWith('/views')?{views:[]}:{parties:[],hasMore:false};
+const opportunity={opportunityId:id,name:'Pantry',location:'Hall',assignmentVersion:1,reminderCount:0,nextReminderAt:null};
+const event={eventId:id,name:'Gala',location:'Hall',assignmentVersion:1,startsAt:stamp,endsAt:'2026-01-02T00:00:00.000Z'};
+const payments=screens.find(screen=>screen.title==='payments');
+const successes=[
+ {...payments,title:'payments, loaded',reply:paymentsReply},
+ {title:'directory, loaded',source:'DirectoryWorkspace',props:{role:'owner',writable:true},reply:directoryReply,reach:[answered,({submit})=>submit()]},
+ {title:'volunteer shifts, loaded',source:'VolunteerSelf',name:'SelfSession',props:{session:session('helper'),memberships:[]},reply:()=>({opportunities:[]})},
+ {title:'gift import history, loaded',source:'FundraisingImportHistory',props:{access:owner,currency:'USD'},reply:()=>({batches:[],hasMore:false}),reach:[press('Review earlier batches')]},
+ {title:'recognition of a changed gift',source:'FundraisingRecognition',name:'GiftRecognition',props:{access:{...owner,canWrite:true},gift:{giftId:id,version:1,status:'posted',partyId:other}},
+  reply:()=>({giftId:id,giftVersion:2,revision:0,entries:[]}),reach:[press('Manage recognition')]},
+];
+screens.push(...successes);
+
+test('payments: moving while the settlement check is still on its way keeps focus',async()=>{
+ await mount({...payments,reply:paymentsReply},async page=>{
+  page.focused.length=0;
+  await page.answerOne();
+  assert.match(page.pending[0]?.path??'',/settlements/,'the second read is in flight');
+  page.move();
+  await page.answer();
+  assert.equal(page.focused.length,0);
+ });
+});
+
+test('directory: a response for a replaced scope does not use up the newer load\'s check',async()=>{
+ await mount({source:'DirectoryWorkspace',props:{role:'owner',writable:true},reply:directoryReply},async page=>{
+  await page.answer();await page.after();
+  page.submit();await page.after();
+  const stale=page.pending.splice(0);
+  page.given.client={...page.given.client};page.render();await page.after();
+  await page.answer();await page.after();
+  page.submit();await page.after();
+  const newer=page.pending.splice(0);
+  page.pending.push(...stale);await page.answer();
+  page.move();page.focused.length=0;
+  page.pending.push(...newer);await page.answer();
+  assert.equal(page.focused.length,0);
+ });
+});
+
+const refused=()=>Object.assign(new Error('refused'),{status:403});
+const rechecks=[
+ {title:'volunteer shifts',source:'VolunteerSelf',name:'SelfSession',props:{session:session('helper'),memberships:[]},ok:()=>({opportunities:[opportunity]})},
+ {title:'my membership',source:'MemberSelf',name:'MemberSession',props:{session:session('helper'),memberships:[]},ok:()=>({asOf:'2026-01-01',enrollments:[]})},
+ {title:'event check-in',source:'EventHelpers',name:'HelperSession',props:{session:session('helper'),memberships:[]},ok:()=>({events:[event]})},
+];
+for(const screen of rechecks){
+ for(const [where,position,takes] of [['stays on a control that survives','move',false],['reaches the message when the control is removed','drop',true]]){
+  test(screen.title+': after a failed background recheck focus '+where,async()=>{
+   let failing=false;
+   await mount({...screen,reply:path=>failing?refused():screen.ok(path)},async page=>{
+    await page.answer();await page.after();
+    failing=true;page.recheck();await page.after();
+    assert.ok(page.pending.length,'the recheck is in flight');
+    page.focused.length=0;page[position]();
+    await page.answer();
+    assert.equal(page.focused.length>0,takes);
+   });
+  });
+ }
+}
+
+for(const [where,before,during,takes] of [
+ ['stays on a control that survives','move','move',false],
+ ['is left alone when the person was not on a control','drop','drop',false],
+ ['reaches the message when the control is removed','move','drop',true],
+])test('intelligence: after a failed background poll focus '+where,async()=>{
+ let failing=false;
+ const reply=()=>failing?refused():{enabled:false,version:0,changedAt:null,provider:'disabled'};
+ await mount({source:'IntelligenceWorkspace',name:'IntelligenceSession',props:{access:owner},reply},async page=>{
+  await page.answer();await page.after();
+  page[before]();failing=true;page.recheck();await page.after();
+  assert.ok(page.pending.length,'the poll is in flight');
+  page.focused.length=0;page[during]();
+  await page.answer();
+  assert.equal(page.focused.length>0,takes);
+ });
+});
 
 for(const screen of screens){
  test(screen.title+': a finished load takes focus only if the person has not moved',async()=>{

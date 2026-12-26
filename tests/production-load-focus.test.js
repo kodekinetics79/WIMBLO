@@ -50,3 +50,9 @@ test('focus handed back by a closing dialog is not the person moving',()=>{
  box.isConnected=true;
  page(inside,(doc,hold)=>{hold.start();doc.activeElement=control();assert.equal(hold.settle(),false,'moving inside an open dialog is moving');});
 });
+test('after a background recheck the person keeps a control that survives, and a removed one is replaced',()=>page(control(),(doc,hold)=>{
+ hold.keep();assert.equal(hold.settle(),true);assert.equal(hold.claim(),false);
+ assert.equal(hold.claim(),true,'the next message still takes focus');
+ hold.keep();doc.activeElement=landing();assert.equal(hold.claim(),true);
+ doc.activeElement=control();hold.keep();hold.start();assert.equal(hold.claim(),true,'a load the person asked for replaces it');
+}));
