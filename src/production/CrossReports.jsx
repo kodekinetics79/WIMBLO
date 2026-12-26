@@ -1,4 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 // Four fixed questions across two modules. The server says which are open, checks every run and export again, and
 // works out every total; this screen only asks and shows. It is mounted anew when the role, membership or a module
@@ -6,27 +8,32 @@ import React,{useEffect,useRef,useState} from 'react';
 
 const stamp=value=>value?`${String(value).slice(0,16).replace('T',' ')} UTC`:'';
 const PERSON=['personName','Name'];
-const GIFTS=[['giftCount','Gifts',true],['cashTotalText','Cash total',true],['inKindText','In-kind value',true]];
-const GIFT_NOTE='Gifts count posted gifts and leave out fee payments, voided gifts and refunds. Cash total leaves out gifts in kind, which have their own column. Each currency has its own row.';
-const QUESTIONS={
-  members_giving:{sentence:'Which members also gave in this period?',heading:'Members who gave',empty:'No members gave in this period.',note:GIFT_NOTE,
-    columns:[PERSON,['plans','Membership plans'],['memberSince','Member since'],['membershipEnds','Membership ends'],...GIFTS]},
-  event_then_giving:{sentence:'Who came to this event and gave within the days you choose?',heading:'Gave after attending',empty:'No one who attended gave in this window.',
-    note:`Counts people checked in to the event, and their gifts from the day of the event to the number of days after it that also fall between your two dates. ${GIFT_NOTE}`,
-    columns:[PERSON,['eventName','Event'],['eventStartsAt','Event starts',false,stamp],['checkedInAt','Checked in',false,stamp],...GIFTS]},
-  volunteers_giving:{sentence:'Who had approved volunteer hours in this period and also gave?',heading:'Volunteers who gave',empty:'No volunteers gave in this period.',note:GIFT_NOTE,
-    columns:[PERSON,['approvedMinutes','Approved minutes',true],['approvedShifts','Approved shifts',true],...GIFTS]},
-  dues_settled:{sentence:'Which assessed dues have a posted, linked settlement?',heading:'Assessed dues with a settlement',empty:'No settled dues in this period.',
-    note:'Dues assessed between your two dates. Settlements entered by staff. Test only: no money moved. Amounts stand side by side and no balance is worked out.',
-    columns:[PERSON,['assessedAt','Assessed on',false,stamp],['assessedText','Assessed',true],['netSettledText','Net settled',true],
-      ['settlementSource','Source'],['recordType','Record type'],['settlementStatus','Settlement']]}
-};
+// The four questions in the workspace's words. Keys and column names never change.
+function questionsFor({person,member,gift,volunteer}){
+  const gifts=lower(gift.plural);
+  const columns=[['giftCount',gift.plural,true],['cashTotalText','Cash total',true],['inKindText','In-kind value',true]];
+  const note=`${gift.plural} count posted ${gifts} and leave out fee payments, voided ${gifts} and refunds. Cash total leaves out ${gifts} in kind, which have their own column. Each currency has its own row.`;
+  return {
+    members_giving:{sentence:`Which ${lower(member.plural)} also gave in this period?`,heading:`${member.plural} who gave`,empty:`No ${lower(member.plural)} gave in this period.`,note,
+      columns:[PERSON,['plans','Membership plans'],['memberSince',`${member.singular} since`],['membershipEnds','Membership ends'],...columns]},
+    event_then_giving:{sentence:'Who came to this event and gave within the days you choose?',heading:'Gave after attending',empty:'No one who attended gave in this window.',
+      note:`Counts ${lower(person.plural)} checked in to the event, and their ${gifts} from the day of the event to the number of days after it that also fall between your two dates. ${note}`,
+      columns:[PERSON,['eventName','Event'],['eventStartsAt','Event starts',false,stamp],['checkedInAt','Checked in',false,stamp],...columns]},
+    volunteers_giving:{sentence:`Who had approved ${lower(volunteer.singular)} hours in this period and also gave?`,heading:`${volunteer.plural} who gave`,empty:`No ${lower(volunteer.plural)} gave in this period.`,note,
+      columns:[PERSON,['approvedMinutes','Approved minutes',true],['approvedShifts','Approved shifts',true],...columns]},
+    dues_settled:{sentence:'Which assessed dues have a posted, linked settlement?',heading:'Assessed dues with a settlement',empty:'No settled dues in this period.',
+      note:'Dues assessed between your two dates. Settlements entered by staff. Test only: no money moved. Amounts stand side by side and no balance is worked out.',
+      columns:[PERSON,['assessedAt','Assessed on',false,stamp],['assessedText','Assessed',true],['netSettledText','Net settled',true],
+        ['settlementSource','Source'],['recordType','Record type'],['settlementStatus','Settlement']]}
+  };
+}
 const SIGN_IN_RUN='Sign in again to run this report. It uses records that need a recent sign-in.';
 const CLOSED="You can't open one of the records this report uses.";
 const RANGE='Choose dates no more than 366 days apart.';
 const BUSY='Too many requests. Try again shortly; it may take up to five minutes.';
 
 export default function CrossReports({client,modules=[]}){
+  const QUESTIONS=questionsFor(useWording().terms);
   const [list,setList]=useState({status:'loading',reports:[],events:[]});
   const [picked,setPicked]=useState(''),[values,setValues]=useState(()=>{const today=new Date().toISOString().slice(0,10);return {from:`${today.slice(0,4)}-01-01`,to:today,eventId:'',days:'30'};});
   const [problem,setProblem]=useState(null),[result,setResult]=useState(null),[busy,setBusy]=useState('');

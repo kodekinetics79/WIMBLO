@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServiceApi,serviceCommand,caseActions,accessFor,verifySaved} from '../src/production/ServiceApi.js';
 
@@ -303,4 +304,13 @@ test('a finished load moves focus to its result unless the person has already mo
   globalThis.document.activeElement=opener;
   assert.equal(settle(h),true,'a later change is not suppressed by an earlier load');
  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('case update and history times read in the workspace zone and language',async()=>{
+ for(const [timeZone,locale] of [['America/Los_Angeles','de-DE'],['Asia/Tokyo','en-GB']]){
+  const h=session(path=>path.startsWith(casesBase+'/')?detail(record,[events[0]]):data(path,record),{access:{...access,timeZone,locale}});
+  await h.mount();assert.ok(h.html().includes(zonedTime(at,timeZone,locale)),timeZone);
+  await h.click('Open case');const html=h.html();
+  assert.equal(html.split(zonedTime(at,timeZone,locale)).length-1,2,timeZone);assert.doesNotMatch(html,/ UTC/);
+ }
 });

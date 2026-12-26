@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {runCommand,createRunApi} from '../src/production/MarketingRunsApi.js';
 import {NO_EMAIL_PROVIDER} from '../shared/providerNotices.js';
@@ -151,4 +152,11 @@ test('loss of authority clears the enclosing campaign data and late replies afte
  let finish;const late=panel(()=>new Promise(done=>{finish=done;}));
  const cleanup=await late.mount();cleanup();finish(completed);await tick();
  assert.ok(late.calls[0].signal.aborted);assert.doesNotMatch(late.html(),/Simulation completed/);
+});
+
+test('run times read in the workspace time zone and language',async()=>{
+ for(const [timeZone,locale] of [['America/Los_Angeles','de-DE'],['Asia/Tokyo','en-GB']]){
+  const h=panel(()=>completed,{access:{...access,timeZone,locale}});await h.mount();const html=h.html();
+  assert.equal(html.split(zonedTime(at,timeZone,locale)).length-1,2,timeZone);assert.doesNotMatch(html,/ UTC/);
+ }
 });
