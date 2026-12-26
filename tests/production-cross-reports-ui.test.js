@@ -4,14 +4,18 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {resolveTerms} from '../shared/organizationWording.js';
 
 const root=new URL('../',import.meta.url);
+// The workspace's words, as a screen reads them with useWording().
+let terms=resolveTerms();
 function hookHarness(path){
   let index=0,state=[],effects=[];
   const mock={...React,
     useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
     useRef(initial){const i=index++;return state[i]??=({current:initial});},
-    useEffect(fn){index++;effects.push(fn);}
+    useEffect(fn){index++;effects.push(fn);},
+    useContext:()=>({terms})
   };
   const result=buildSync({entryPoints:[fileURLToPath(new URL(path,root))],bundle:true,write:false,format:'cjs',platform:'node',external:['react'],logLevel:'silent'});
   const module={exports:{}};
@@ -242,4 +246,39 @@ test('the report screen mounts the section once, anew for each role, membership 
   const source=readFileSync(new URL('src/production/ReportsWorkspace.jsx',root),'utf8');
   assert.equal(source.match(/<CrossReports /g)?.length,1);
   assert.match(source,/offline\?null:<CrossReports key=\{JSON\.stringify\(\[role,membership\?\.membershipId,modules\.map\(item=>\[item\.code,item\.state\]\)\]\)\}/);
+});
+
+test("the questions, headings and notes use the organization's words",async()=>{
+  terms=resolveTerms('charity',{member:{singular:'Partner',plural:'Partners'},gift:{singular:'Offering',plural:'Offerings'},
+    volunteer:{singular:'Steward',plural:'Stewards'},person:{singular:'Neighbour',plural:'Neighbours'}});
+  try{
+    const s=screen();
+    let tree=await s.load();
+    assert.match(textOf(tree),/Which Partners also gave in this period\?/);
+    assert.match(textOf(tree),/Who had approved Steward hours in this period and also gave\?/);
+    assert.match(textOf(tree),/Offerings count posted Offerings and leave out fee payments, voided Offerings and refunds\. Cash total leaves out Offerings in kind/);
+    tree=await s.run();
+    assert.match(textOf(find(tree,node=>node.type==='table')),/^Partners who gave.*Partner since.*Offerings.*Cash total/);
+    s.choose('volunteers_giving');tree=await s.run();
+    assert.match(textOf(find(tree,node=>node.type==='table')),/^Stewards who gave/);
+    s.choose('event_then_giving');
+    assert.match(textOf(s.tree()),/Counts Neighbours checked in to the event, and their Offerings from the day of the event/);
+    const empty=screen({answer:()=>({rows:[],truncated:false,sourceStates:{}})});await empty.load();
+    assert.match(said(await empty.run(),'status'),/No Partners gave in this period\./);
+    empty.choose('volunteers_giving');assert.match(said(await empty.run(),'status'),/No Stewards gave in this period\./);
+  }finally{terms=resolveTerms();}
+});
+
+test('default words keep the text exactly',async()=>{
+  const s=screen();
+  let tree=await s.load();
+  for(const text of ['Which members also gave in this period?','Who had approved volunteer hours in this period and also gave?',
+    'Gifts count posted gifts and leave out fee payments, voided gifts and refunds. Cash total leaves out gifts in kind, which have their own column. Each currency has its own row.'])
+    assert.ok(textOf(tree).includes(text),text);
+  tree=await s.run();
+  assert.match(textOf(find(tree,node=>node.type==='table')),/^Members who gaveNameMembership plansMember sinceMembership endsGiftsCash totalIn-kind value/);
+  s.choose('event_then_giving');
+  assert.ok(textOf(s.tree()).includes("Counts people checked in to the event, and their gifts from the day of the event to the number of days after it that also fall between your two dates."));
+  s.choose('volunteers_giving');
+  assert.match(textOf(find(await s.run(),node=>node.type==='table')),/^Volunteers who gave/);
 });

@@ -4,6 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {createMarketingApi,decisionCommand,decisionsFor,mayManage,verifyDecision} from './MarketingApi.js';
 import MarketingDefinitions from './MarketingDefinitions.jsx';
 import MarketingCampaigns from './MarketingCampaigns.jsx';
+import {zonedTime} from './workspaceTime.js';
 import './Marketing.css';
 
 const labels={
@@ -19,7 +20,6 @@ const instructions={
  release:'Remove the block. Consent stays withdrawn until a new documented grant is recorded.'
 };
 const statuses={unknown:'Unknown',granted:'Granted',withdrawn:'Withdrawn'};
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
 
 function Identity({contact}){
  return <div className="mk-identity">
@@ -232,7 +232,7 @@ export function MarketingSession({client,access}){
      <ol className="mk-list">{detail.events.map(item=><li key={item.version} className="mk-identity">
       <div className="mk-line">
        <strong>{labels[item.action][2]}</strong>
-       <time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time>
+       <time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time>
       </div>
       {item.contactVersion!==contact.contactVersion?<div className="mk-identity">
        <strong>Earlier contact version</strong>

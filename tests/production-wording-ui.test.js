@@ -183,3 +183,10 @@ test('volunteer, service and payer report names follow saved words, with the sam
   assert.deepEqual([worded[key].pack,worded[key].defaultColumns],[spec.pack,spec.defaultColumns],key);
  }
 });
+
+test('a custom word is used when only its plural was changed, and when only its singular was',()=>{
+ const only=(singular,plural)=>app.reportDatasets(resolveTerms('charity',{case:{singular,plural}})).service_cases;
+ const plural=only('Case','Matters');
+ assert.equal(plural.label,'Service Matters');assert.equal(plural.noun,'service Matters');assert.equal(plural.pulse,'Case pulse');
+ assert.equal(only('Matter','Cases').pulse,'Matter pulse');
+});

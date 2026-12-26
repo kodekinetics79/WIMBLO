@@ -3,21 +3,21 @@ import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {canSimulate,createRunApi,runCommand} from './MarketingRunsApi.js';
 import {NO_EMAIL_PROVIDER} from '../../shared/providerNotices.js';
+import {zonedTime} from './workspaceTime.js';
 
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'medium',timeZone:'UTC'});
 const denied=err=>[401,403,404].includes(err?.status);
 function failure(err){
  return err?.status===409?'Review required. Refresh the test run to check permissions, revisions and any prior simulation.':
   'Could not verify this test run. Refresh to check the record.';
 }
-function Evidence({run}){
+function Evidence({run,access}){
  const [event]=run.events;
  return <div className="mk-identity">
   <strong>Simulation completed</strong>
   <small>Run ID <code>{run.runId}</code></small>
-  <small>Recorded <time dateTime={run.at}>{format.format(new Date(run.at))} UTC</time></small>
+  <small>Recorded <time dateTime={run.at}>{zonedTime(run.at,access.timeZone,access.locale)}</time></small>
   <small>Event ID <code>{event.eventId}</code></small>
-  <small>Completed <time dateTime={event.at}>{format.format(new Date(event.at))} UTC</time></small>
+  <small>Completed <time dateTime={event.at}>{zonedTime(event.at,access.timeZone,access.locale)}</time></small>
  </div>;
 }
 
@@ -97,7 +97,7 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
     <div><dt>Simulated</dt><dd>{run?.simulatedCount||0}</dd></div>
    </dl>
    {off?null:<p>A local simulation records a count and one test event. No email leaves this workspace.</p>}
-   {run?<Evidence run={run}/>:null}
+   {run?<Evidence run={run} access={access}/>:null}
    {off?null:!status.current||!current?<p>This historical version cannot run again.</p>:!status.eligible?<div className="mk-identity">
     <strong>Review required</strong>
     <p>Current permissions or sources no longer match this approval. A new draft and approval are needed to use changed records.</p>
