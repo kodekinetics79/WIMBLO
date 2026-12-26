@@ -99,6 +99,7 @@ function FormContent({action,client,detail,registration,fields,set,zone}){
  if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
  return <>
   <div className="ev-person"><strong>{registration.displayName}</strong>
+   {registration.recordedName?<div>Recorded under {registration.recordedName}</div>:null}
    <small>Record ID <code>{registration.partyId}</code></small>
    <small>Registration ID <code>{registration.registrationId}</code></small>
    <span>{ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.name} · {event.name}</span>
@@ -144,7 +145,9 @@ export default function EventsDialog({action,client,detail,registration,access,r
    result=await createEventsApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(err?.status)){
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([400,401,403,404,409].includes(err?.status)){
     setPending(null);setStale(err.status!==400);
     if(err.status===400)setError('Check the form values and try again.');
     else if(err.status===409)setError('This event changed or the attendee is already registered. Reload and review the roster.');

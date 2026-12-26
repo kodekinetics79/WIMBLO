@@ -143,7 +143,7 @@ test('typed merge preserves identities, transaction boundaries, isolation and re
   await f.tenantPool.withTransaction(w.tenantId,s=>s.query(`INSERT INTO object_metadata(tenant_id,object_id,revision,object_key,provider,bucket,namespace,region,residency_profile,custody,content_type,size_bytes,sha256,ciphertext_sha256,encryption_algorithm,encryption_key_id,state) VALUES($1,$2,1,$2,'memory','merge-fixture','merge-fixture','us-east-1','north-america','application-managed-key','text/plain',10,$3,$3,'AES-256-GCM','fixture','staged')`,[w.tenantId,objectId,'a'.repeat(64)]));
   const review=await w.preview(pair),intercepted={withTransaction:(tenant,fn)=>f.tenantPool.withTransaction(tenant,s=>fn({query:async(sql,values)=>{
    const result=await s.query(sql,values);
-   if(sql.startsWith('SELECT subject_type,version FROM crm_subjects')&&sql.endsWith(' FOR SHARE')){ready.resolve();await release.promise;}
+   if(sql.startsWith('SELECT subject_type,version,')&&sql.includes('FROM crm_subjects')&&sql.endsWith(' FOR SHARE')){ready.resolve();await release.promise;}
    return result;
   }}))};
   const documents=createCrmDocumentRepository({tenantPool:intercepted,auditService:f.auditService});

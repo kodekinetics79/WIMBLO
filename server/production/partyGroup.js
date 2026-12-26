@@ -1,3 +1,5 @@
+import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+
 // Which record is the person now, and which earlier records were merged into it. Reads existing merge receipts only.
 export async function resolveParty(session,tenantId,partyId){
  const {rows}=await session.query(`/*party:group*/ WITH RECURSIVE forward(party_id,path) AS (
@@ -15,6 +17,15 @@ export async function resolveParty(session,tenantId,partyId){
  const {survivor_id:survivorId,party_type:partyType}=rows[0];
  return {survivorId,partyType,ids:rows.map(row=>row.party_id),merged:survivorId!==partyId};
 }
+
+// Refuses a new row for a record that was merged away. The server never redirects the write: the caller chooses again.
+// Self-service and helper callers learn that it was refused, not which record took its place.
+export async function requireUnmerged(session,tenantId,partyId,{reveal=true}={}){
+ const {rows:[row]}=await session.query(`/*party:unmerged*/ SELECT ${personColumn('party_id','survivor_id')} FROM parties
+  WHERE tenant_id=$1 AND party_id=$2 AND status='merged'`,[tenantId,partyId]);
+ if(row)persistenceFail(PERSISTENCE_CODES.CONFLICT,MERGED_MESSAGE,reveal?{survivorPartyId:row.survivor_id}:undefined);
+}
+export const MERGED_MESSAGE='This record was merged into another one. Use the current record.';
 
 // SQL for reads by person after a merge. Money stays on the record it was recorded on, so a read covers the whole group
 // and counts it as one person. $1 is always the tenant.
