@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -75,7 +76,7 @@ test('allocation sums and remainders are integer cents and flag overflow instead
 const source=path=>readFileSync(new URL(path,root),'utf8');
 function transform(path){
   const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?React:id.endsWith('.css')?{}:{__esModule:true,default:()=>null};
+  const require=id=>id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]??{__esModule:true,default:()=>null};
   new Function('require','module','exports',code)(require,module,module.exports);
   return module.exports;
 }
@@ -89,6 +90,7 @@ function bundle(path,react=React){
 function hookHarness(path){
   let index=0,state=[],effects=[];
   const mock={...React,
+    useContext:context=>context._currentValue,
     useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
     useRef(initial){const i=index++;return state[i]??=({current:initial});},
     useEffect(fn,deps){index++;effects.push({fn,deps});},

@@ -83,15 +83,20 @@ export const REPORT_DATASETS=Object.freeze({
     fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
-export function reportDatasets({person,organization,donor,gift,opportunity}){
+export function reportDatasets({person,organization,donor,gift,opportunity,volunteer,case:cases}){
   const worded=(spec,changes,labels={})=>({...spec,...changes,fields:Object.fromEntries(Object.entries(spec.fields)
     .map(([name,field])=>[name,labels[name]?{...field,label:labels[name]}:field]))});
   const base=REPORT_DATASETS,donorId=`${donor.singular} ID`,giftDate=`${gift.singular} date`;
   // A renamed dataset carries its own mid-sentence form, so a saved word such as NGOs keeps its capitals.
   const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
   const personId={partyId:`${person.singular} ID`};
+  const steward=volunteer.singular==='Volunteer'?null:lower(volunteer.singular),matters=cases.singular==='Case'?null:`service ${lower(cases.plural)}`;
+  const signups=steward&&`${steward} shift sign-ups`,hours=steward&&`${steward} hour entries`;
   return {...base,
-    event_registrations:worded(base.event_registrations,{},personId),volunteer_signups:worded(base.volunteer_signups,{},personId),volunteer_hours:worded(base.volunteer_hours,{},personId),memberships:worded(base.memberships,{},personId),
+    event_registrations:worded(base.event_registrations,{},personId),memberships:worded(base.memberships,{},personId),payment_records:worded(base.payment_records,{},personId),
+    volunteer_signups:worded(base.volunteer_signups,steward?{label:`${volunteer.singular} shift sign-ups`,noun:signups,caption:signups}:{},personId),
+    volunteer_hours:worded(base.volunteer_hours,steward?{label:`${volunteer.singular} hours`,noun:hours,caption:`${steward} hours`}:{},personId),
+    service_cases:worded(base.service_cases,matters?{label:`Service ${lower(cases.plural)}`,noun:matters,caption:matters,pulse:`${cases.singular} pulse`}:{}),
     parties:worded(base.parties,named(base.parties,`${person.plural} and ${lower(organization.plural)}`,`${lower(person.plural)} and ${lower(organization.plural)}`)),
     opportunities:worded(base.opportunities,named(base.opportunities,opportunity.plural,lower(opportunity.plural))),
     gifts:worded(base.gifts,{...named(base.gifts,gift.plural,lower(gift.plural)),pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},
@@ -571,7 +576,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
         options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={datasets} refreshReports={loadSavedReports}
         renderResult={result=>previewTable({spec:datasets[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
       {offline?null:<CrossReports key={JSON.stringify([role,membership?.membershipId,modules.map(item=>[item.code,item.state])])} client={client} modules={modules}/>}
-      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open People &amp; organizations and select Import CSV.</p>
+      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open {terms.person.plural} &amp; {organizations} and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
           <p className="report-hint">Choose a different source column for each {people} field. Unselected columns are not imported.</p>

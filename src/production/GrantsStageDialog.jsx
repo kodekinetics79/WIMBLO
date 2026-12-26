@@ -4,6 +4,8 @@ import {centsToDecimal,formatMoney} from './fundraisingMoney.js';
 import {labelOf} from './fundraisingLabels.js';
 import {createGrantsApi} from './grantsApi.js';
 import {GRANT_STAGES,allowedNextStages} from './grantsLabels.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const REASON=required=>({name:'reason',label:'Reason',type:'textarea',required,maxLength:2000,help:'Recorded in the grant history.'});
 const present=value=>value!==''&&value!==null&&value!==undefined;
@@ -19,12 +21,13 @@ const periodFields=(start,end)=>[
 // the fields it needs. Money is parsed to exact integer cents by the shared field validation; the server stays the authority for every rule.
 export default function GrantsStageDialog({client,grant,access,mode='stage',linkedCents=0,today,locale,onClose,onDone,onReload}){
   const api=useMemo(()=>createGrantsApi(client),[client]),moves=allowedNextStages(grant,access),money=cents=>formatMoney(cents,grant.currency,locale);
+  const {terms}=useWording(),giftsWord=lower(terms.gift.plural);
   if(mode==='award'){
     return <GrantsFormDialog title="Amend award" idPrefix="gr-award" client={client} submitLabel="Amend award" onClose={onClose} onReload={onReload}
-      description="Changing an award is recorded with your reason. It cannot go below the gifts already linked to this grant."
+      description={`Changing an award is recorded with your reason. It cannot go below the ${giftsWord} already linked to this grant.`}
       fields={()=>[
         {name:'awardedCents',label:`Award amount (${grant.currency})`,type:'money',required:true,value:centsToDecimal(grant.awardedCents),help:'Digits and an optional decimal point, for example 20000.00.',
-          validate:value=>value<linkedCents?`The award cannot be below the ${money(linkedCents)} already linked to gifts.`:''},
+          validate:value=>value<linkedCents?`The award cannot be below the ${money(linkedCents)} already linked to ${giftsWord}.`:''},
         REASON(true),...periodFields(grant.awardPeriodStart,grant.awardPeriodEnd)]}
       onSubmit={async values=>{
         const body={expectedVersion:grant.version,awardedCents:values.awardedCents,reason:values.reason};

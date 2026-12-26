@@ -39,17 +39,17 @@ test('report names are unchanged for a charity and follow saved words otherwise'
 test('the reports screen shows the saved words',()=>{
  const out=html(app.Reports,{client,modules,role:'owner'},words);
  assert.match(out,/>Orders<\/option>/);assert.match(out,/>Payments<\/option>/);assert.match(out,/People and companies/);
- assert.doesNotMatch(out,/orders/);// Only the menu name, which the menu does not yet reword, keeps the old word.
- assert.doesNotMatch(out.replaceAll('People &amp; organizations',''),/organizations|Gifts|Opportunities/);
+ assert.doesNotMatch(out,/orders/);
+ assert.doesNotMatch(out,/organizations|Gifts|Opportunities/);
  assert.match(html(app.Reports,{client,modules,role:'owner'},null),/>Opportunities<\/option>/);
 });
 test('the reports screen counts rows with the workspace word and keeps a saved word\'s capitals',()=>{
  const deals={organizationType:'small_business',wording:{},version:4};
  const count=(settings)=>html(app.Reports,{client,modules:[core,{...core,code:'fundraising'}],role:'owner',initialDashboard:{total:0}},settings);
  const out=html(app.Reports,{client,modules,role:'owner',initialDashboard:{total:0}},words);
- assert.match(out,/open People &amp; organizations and select Import CSV/);
+ assert.match(out,/open People &amp; companies and select Import CSV/);
  assert.match(out,/To import companies, contact details or links/);
- assert.match(count(deals),/open People &amp; organizations/);
+ assert.match(count(deals),/open People &amp; companies/);
  const ngos=html(app.Reports,{client,modules,role:'owner'},{organizationType:'charity',wording:{organization:{singular:'NGO',plural:'NGOs'},person:{singular:'Patron',plural:'Patrons'}},version:4});
  assert.match(ngos,/Patrons and NGOs/);assert.match(ngos,/Preview Patrons import/);
 });
@@ -60,7 +60,7 @@ test('the lead screen and funder search use the saved words and keep charity tex
  assert.match(lead(null),/Person or organization/);assert.match(lead(null),/find an active constituent/);
  const funder=settings=>html(app.FunderPicker,{client,onChange(){}},settings);
  assert.match(funder(words),/Search companies by name/);assert.match(funder(words),/Funders come from existing company records/);
- assert.match(funder(words),/People &amp; organizations<\/a>/);
+ assert.match(funder(words),/People &amp; companies<\/a>/);
  assert.match(funder(null),/Funders come from existing organization records\. Find or add one in <a href="\?view=people">People &amp; organizations<\/a>/);
 });
 
@@ -169,4 +169,17 @@ test('screens get the workspace locale and default currency, and neither is assu
  assert.equal(h.render().defaultCurrency,undefined);assert.equal(h.render().locale,undefined);
  h.start();await tick();
  assert.deepEqual([h.render().locale,h.render().defaultCurrency],['fr-CA','CAD']);
+});
+
+test('volunteer, service and payer report names follow saved words, with the same codes',()=>{
+ const worded=app.reportDatasets(resolveTerms('charity',{volunteer:{singular:'Steward',plural:'Stewards'},case:{singular:'Matter',plural:'Matters'},person:{singular:'Patron',plural:'Patrons'}}));
+ assert.deepEqual(['volunteer_signups','volunteer_hours','service_cases'].map(key=>[worded[key].label,worded[key].noun,worded[key].caption,worded[key].pulse]),[
+  ['Steward shift sign-ups','Steward shift sign-ups','Steward shift sign-ups','Sign-up pulse'],
+  ['Steward hours','Steward hour entries','Steward hours','Hours pulse'],
+  ['Service Matters','service Matters','service Matters','Matter pulse']]);
+ assert.equal(worded.payment_records.fields.partyId.label,'Patron ID');
+ for(const [key,spec] of Object.entries(app.REPORT_DATASETS)){
+  assert.deepEqual(Object.keys(worded[key].fields),Object.keys(spec.fields),key);
+  assert.deepEqual([worded[key].pack,worded[key].defaultColumns],[spec.pack,spec.defaultColumns],key);
+ }
 });

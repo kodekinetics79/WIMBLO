@@ -6,6 +6,8 @@ import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {canDecide,canSubmit,createHourApi,hourCommand,hourDuration,hourLabels,servicePeriod,verifyHourSave} from './VolunteerHourApi.js';
 import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 import './VolunteerHours.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 function Interval({row,locale,timeZone}){
  return <span><time dateTime={row.startsAt}>{volunteerTime(row.startsAt,locale,timeZone)}</time> – <time dateTime={row.endsAt}>{volunteerTime(row.endsAt,locale,timeZone)}</time></span>;
@@ -104,7 +106,8 @@ export function HourDialog(props){
  </FundraisingDialog>;
 }
 
-function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
+export function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
+ const {terms}=useWording();
  const decide=canDecide(access,identityId,record);
  const act=action=>open({action,signup,shift,record});
  const heading='vol-service-'+signup.signupId;
@@ -116,7 +119,7 @@ function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
   <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale,timeZone}}/>
   <small>Signup ID <code>{signup.signupId}</code></small>
   {record?<ServiceDetails {...{record,locale,timeZone}}/>:null}
-  {signup.status==='cancelled'?<p>Signup cancelled. Previous service records remain available.</p>:!signup.eligible?<p>New submissions are unavailable for this volunteer.</p>:null}
+  {signup.status==='cancelled'?<p>Signup cancelled. Previous service records remain available.</p>:!signup.eligible?<p>New submissions are unavailable for this {lower(terms.volunteer.singular)}.</p>:null}
   {record?.submittedByIdentityId===identityId&&record.status==='pending'?
    <p>A different owner or administrator must review your submission.</p>:null}
   <div className="ev-actions">

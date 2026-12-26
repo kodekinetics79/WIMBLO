@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {useWording} from './wording.jsx';
 
 const PAGE = 50;
 const base = '/crm/directory';
@@ -33,6 +34,7 @@ const validCounts = (result, size) => result?.selectedCount === size
 const forbidden = error => [401, 403, 428].includes(error?.status);
 
 export default function DirectoryWorkspace({client, role, membership, writable = false}) {
+  const {terms} = useWording();
   const [state, setState] = useState(initial);
   const session = useRef(null), destination = useRef(null);
   const hold=useLoadFocus();
@@ -217,7 +219,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
         <legend>Filter relationships</legend>
         <div className="directory-filters">
           <label>Relationship type<select name="type" value={filters.type} onChange={edit}>
-            <option value="">All types</option><option value="person">Person</option><option value="organization">Organization</option>
+            <option value="">All types</option><option value="person">{terms.person.singular}</option><option value="organization">{terms.organization.singular}</option>
           </select></label>
           <label>Search by name<input name="search" type="search" maxLength={200} value={filters.search} onChange={edit}/></label>
           <label>Tag<input name="tag" maxLength={80} value={filters.tag} onChange={edit}/></label>
@@ -278,7 +280,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
                     onChange={event => select(row, event.target.checked)}/>
                   <strong>{rowLabel(row)}</strong>
                 </label> : <strong>{rowLabel(row)}</strong>}
-                <span>{row.partyType === 'person' ? 'Person' : 'Organization'}{row.status === 'inactive' && ' · Inactive'}</span>
+                <span>{row.partyType === 'person' ? terms.person.singular : terms.organization.singular}{row.status === 'inactive' && ' · Inactive'}</span>
               </div>
               <dl>
                 <dt>Tags</dt><dd>{row.tags.join(', ') || 'None'}</dd>

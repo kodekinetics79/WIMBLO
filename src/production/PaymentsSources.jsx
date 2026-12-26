@@ -3,12 +3,16 @@ import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,formatMoney} from './PaymentsApi.js';
 import {sourceApi,sourceCommand,verifySourceResult} from './PaymentsSourcesApi.js';
+import {useWording} from './wording.jsx';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+
 
 function Reference({item}){
+ const {terms}=useWording(),gift=terms.gift.singular;
  return <div className="pay-identity">
-  <strong>{item.label||(item.kind==='gift'?'Gift':'Membership dues')}</strong>
-  <small>{item.kind==='gift'?'Gift ID':'Enrollment ID'} <code>{item.sourceId}</code></small>
-  <small>{item.kind==='gift'?'Gift version '+item.sourceVersion:'Term '+item.termVersion+' · Assessment version '+item.sourceVersion}</small>
+  <strong>{item.label||(item.kind==='gift'?gift:'Membership dues')}</strong>
+  <small>{item.kind==='gift'?gift+' ID':'Enrollment ID'} <code>{item.sourceId}</code></small>
+  <small>{item.kind==='gift'?gift+' version '+item.sourceVersion:'Term '+item.termVersion+' · Assessment version '+item.sourceVersion}</small>
  </div>;
 }
 function message(status){
@@ -25,6 +29,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
  });
  const flight=useRef(null),focus=useRef(null);
  const hold=useLoadFocus();
+ const {terms}=useWording(),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural),changed=isBuiltIn(terms.gift.singular)?an(giftWord):giftsWord;
  const {state,results,kind}=view,link=state?.link;
  const gift=sources.gift===true&&row.currencyScale===2,dues=sources.dues===true;
  const canRecover=accessFor(access).write;
@@ -93,9 +98,9 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
    {eligible&&(gift||dues)&&!review&&!busy&&(!pending||view.error)?
     <button type="button" className="prod-secondary" onClick={()=>read()}>Refresh comparison</button>:null}
   </div>
-  <p>This simulation does not confirm payment, settle a debt or change a gift. Compare the full gross amount before fees.</p>
+  <p>This simulation does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}. Compare the full gross amount before fees.</p>
   {!eligible?<p>Only simulated payouts without refunds or losses can be compared.</p>:
-   !gift&&!dues?<p>{sources.gift?'Gift comparison requires a two-decimal currency.':'Membership or Fundraising access is required to compare records.'}</p>:
+   !gift&&!dues?<p>{sources.gift?terms.gift.singular+' comparison requires a two-decimal currency.':'Membership or Fundraising access is required to compare records.'}</p>:
    view.loading?<p role="status">Checking the comparison…</p>:
    view.error?<p role="alert" ref={focus} tabIndex={-1}>{view.error}</p>:
    pending?<div role="alert" ref={focus} tabIndex={-1} className="pay-stack">
@@ -115,12 +120,12 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
       {!state.eligible?<p>Check that the payer is active and the source module is available.</p>:null}
       {allow?<div className="fr-actions">
        {dues?<button type="button" className="prod-secondary" onClick={()=>read('dues')}>Find dues</button>:null}
-       {gift?<button type="button" className="prod-secondary" onClick={()=>read('gift')}>Find gifts</button>:null}
+       {gift?<button type="button" className="prod-secondary" onClick={()=>read('gift')}>{`Find ${giftsWord}`}</button>:null}
       </div>:null}
      </>}
     {!writable?<p>Comparisons are read-only without write access and the test provider.</p>:null}
     {results&&allow?<div className="pay-stack">
-     <small role="status" tabIndex={-1} ref={focus}>Page {results.page} · {results.candidates.length} eligible {kind==='gift'?'gifts':'dues assessments'}</small>
+     <small role="status" tabIndex={-1} ref={focus}>Page {results.page} · {results.candidates.length} eligible {kind==='gift'?giftsWord:'dues assessments'}</small>
      {results.candidates.length?<ul className="pay-list pay-directory" aria-label="Matching sources">
       {results.candidates.map(item=><li key={item.sourceId+'/'+item.termVersion}>
        <div id={'pay-source-'+item.sourceId+'-'+item.termVersion}>
@@ -138,7 +143,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
    </>}
   {review?<FundraisingDialog title={review.command.body.linked?'Review comparison':'Remove comparison'} idPrefix="pay-source-dialog" onClose={close}>
    <form className="pay-form" onSubmit={save}>
-    <p>Simulation only. This does not confirm payment, settle a debt or change a gift.</p>
+    <p>Simulation only. This does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}.</p>
     <div className="pay-identity">
      <strong>{partyName}</strong>
      <small>Internal posting ID <code>{row.postingId}</code></small>

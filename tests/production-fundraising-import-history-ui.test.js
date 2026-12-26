@@ -29,6 +29,7 @@ function setup(respond){
  let i=0;
  const state=[],calls=[];
  const History=component('FundraisingImportHistory',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
  const client={request:async(path,options)=>{calls.push({path,options});return respond(calls.length);}};

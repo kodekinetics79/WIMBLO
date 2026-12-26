@@ -4,10 +4,13 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createServiceApi} from './ServiceApi.js';
 import {timeField,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import {createServiceTaskApi,taskCommand,taskStates,canCreateTask} from './ServiceTaskApi.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const empty={title:'',ownerIdentityId:'',dueAt:''};
 const conflict=err=>[401,403,404,409].includes(err?.status);
 function LinkedTask({task,members,zone}){
+ const {terms}=useWording();
  const owner=members.find(m=>m.identityId===task.ownerIdentityId);
  return <div className="svc-stack">
   <div className="svc-line">
@@ -20,11 +23,12 @@ function LinkedTask({task,members,zone}){
    <small>Owner ID <code>{task.ownerIdentityId}</code></small>
    <small>Task ID <code>{task.taskId}</code></small>
   </div>
-  <p>Manage this task in Core. Refresh the follow-up to see later changes. Closing the case leaves the task unchanged.</p>
+  <p>Manage this task in Core. Refresh the follow-up to see later changes. Closing the {lower(terms.case.singular)} leaves the task unchanged.</p>
  </div>;
 }
 
 export function ServiceTask({client,access,row,onRecovery,onRefused}){
+ const {terms}=useWording(),item=lower(terms.case.singular);
  const [view,setView]=useState({loading:true}),[fields,setFields]=useState(empty),[dialog,setDialog]=useState(false);
  const [pending,setPending]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [zone]=useState(()=>zoneOf(access.timeZone));
@@ -68,7 +72,7 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
  async function submit(e){
   e.preventDefault();if(write.current||view.task!==null||!canCreateTask(access,row))return;
   let command;
-  try{command=pending||taskCommand(access,row,roster,{...fields,dueAt:utcWall(fields.dueAt,zone)});}
+  try{command=pending||taskCommand(access,row,roster,{...fields,dueAt:utcWall(fields.dueAt,zone)},terms);}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   write.current={command,controller};setBusy(true);setError('');onRecovery(true);
@@ -105,16 +109,16 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
   </div>:null}
   {view.task?<LinkedTask task={view.task} members={roster} zone={zone}/>:null}
   {view.task===null&&!pending?<>
-   <p>No task linked. Each case can have one Core follow-up.</p>
+   <p>No task linked. Each {item} can have one Core follow-up.</p>
    {eligible&&roster.length?<div><button type="button" onClick={()=>{setFields(empty);setError('');setDialog(true);}}>Create follow-up</button></div>:
-    row.status==='closed'?<small>Reopen this case before creating a follow-up.</small>:
+    row.status==='closed'?<small>Reopen this {item} before creating a follow-up.</small>:
     !row.partyActive?<small>This CRM contact is unavailable for a new task.</small>:
-    eligible?<small>Refresh the case to check for active team members.</small>:null}
+    eligible?<small>Refresh the {item} to check for active team members.</small>:null}
   </>:null}
   {dialog?<FundraisingDialog title="Create follow-up" idPrefix="svc-follow" onClose={close}>
    <form className="svc-form" aria-label="Create follow-up" onSubmit={submit}>
-    <p id="svc-visibility" className="fr-note">Core viewers can see this task. Use a short, shareable title and keep private case details out of it.</p>
-    <p>This task has its own owner and due date. It does not change the case or its deadline.</p>
+    <p id="svc-visibility" className="fr-note">Core viewers can see this task. Use a short, shareable title and keep private {item} details out of it.</p>
+    <p>This task has its own owner and due date. It does not change the {item} or its deadline.</p>
     <label>Task title<input data-autofocus="" maxLength={120} autoComplete="off" aria-describedby="svc-visibility" {...bind('title')}/></label>
     <label>Assign to<select aria-label="Assign to" {...bind('ownerIdentityId')}>
      <option value="">Choose a team member</option>

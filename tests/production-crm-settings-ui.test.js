@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import * as signInAgain from '../shared/signInAgain.js';
 import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
@@ -13,7 +14,7 @@ const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.ur
 function component(file,react=React,dependencies={}){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:dependencies[id]||{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
