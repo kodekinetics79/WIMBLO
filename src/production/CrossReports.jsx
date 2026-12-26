@@ -22,7 +22,7 @@ function questionsFor({person,member,gift,volunteer}){
     volunteers_giving:{sentence:`Who had approved ${lower(volunteer.singular)} hours in this period and also gave?`,heading:`${volunteer.plural} who gave`,empty:`No ${lower(volunteer.plural)} gave in this period.`,note,
       columns:[PERSON,['approvedMinutes','Approved minutes',true],['approvedShifts','Approved shifts',true],...columns]},
     dues_settled:{sentence:'Which assessed dues have a posted, linked settlement?',heading:'Assessed dues with a settlement',empty:'No settled dues in this period.',
-      note:'Dues assessed between your two dates. Settlements entered by staff. Test only: no money moved. Amounts stand side by side and no balance is worked out.',
+      note:'Dues assessed between your two dates. Settlements entered by staff. Test only: no money moved. Net settled takes off refunds and losses made after posting. Dues with an open dispute are left out. Amounts stand side by side and no balance is worked out.',
       columns:[PERSON,['assessedAt','Assessed on',false,stamp],['assessedText','Assessed',true],['netSettledText','Net settled',true],
         ['settlementSource','Source'],['recordType','Record type'],['settlementStatus','Settlement']]}
   };

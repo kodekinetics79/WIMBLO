@@ -7,14 +7,14 @@ const migration19=()=>MIGRATIONS.find(entry=>entry.version===19);
 const squash=sql=>sql.replace(/\s+/g,' ').trim();
 const statements19=()=>migration19().statements.map(squash);
 
-test('migrations 19 through 86 follow version 18 and history 1-18 is untouched',()=>{
- assert.equal(SCHEMA_VERSION,86);
- assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:86},(_,index)=>index+1));
+test('migrations 19 through 87 follow version 18 and history 1-18 is untouched',()=>{
+ assert.equal(SCHEMA_VERSION,87);
+ assert.deepEqual(MIGRATIONS.map(entry=>entry.version),Array.from({length:87},(_,index)=>index+1));
  // Checksummed history: if anyone edits migrations 1-18 this digest changes (and planMigrations would refuse a live database).
  const digest=createHash('sha256').update(MIGRATIONS.slice(0,18).map(entry=>entry.checksum).join('\n')).digest('hex');
  assert.equal(digest,'310ac930da1fd0113d3eb6585b37aa3a9f9fbee8e5469787497ee4b1dd00c5e7');
  const upgrade=planMigrations(MIGRATIONS.slice(0,18).map(({version,name,checksum})=>({version,name,checksum})));
- assert.deepEqual(upgrade.pending.map(entry=>entry.version),[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86],'a v18 database upgrades by applying exactly migrations 19 through 85');
+ assert.deepEqual(upgrade.pending.map(entry=>entry.version),[19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87],'a v18 database upgrades by applying exactly migrations 19 through 85');
 });
 
 test('party_events.actor_identity_id gains the sibling membership FK as NOT VALID and keeps NULL actors legal',()=>{

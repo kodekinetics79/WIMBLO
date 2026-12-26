@@ -58,6 +58,8 @@ const DECLARATIONS={table:name,id:name,date:name,fields:validFields,
  adminOnlyColumn:value=>value===undefined||name(value),
  // Columns, such as a test-only marker, that every result and file carries.
  fixedColumns:(value,spec)=>value===undefined||(Array.isArray(value)&&new Set(value).size===value.length&&value.every(field=>Object.hasOwn(spec.fields,field))),
+ // CSV header words by field; a column without one is headed by its key.
+ csvHeaders:(value,spec)=>value===undefined||Object.entries(value).every(([field,words])=>Object.hasOwn(spec.fields,field)&&typeof words==='string'&&words.trim().length>0),
  module:value=>value===null||CAPABILITY_CATALOG.some(pack=>pack.code===value),source:value=>name(value)||typeof value==='function'};
 // Takes one group of specs per dataset file, so a key declared twice stops start-up instead of replacing the first.
 export function defineReportDatasets(...groups){
@@ -218,9 +220,9 @@ export async function requireDataset(input,dataset,action,{datasets=REPORT_DATAS
 
 export const formulaSafeText=value=>{const text=String(value??'');return /^[\s]*[=+\-@]/.test(text)||/^[\t\r\n]/.test(text)?`'${text}`:text;};
 const quote=value=>{const text=String(value??'');return /[",\r\n]/.test(text)?`"${text.replaceAll('"','""')}"`:text;};
-export function csvFromRows(rows,columns,{maxRows=10000,maxBytes=10*1024*1024}={}){
+export function csvFromRows(rows,columns,{maxRows=10000,maxBytes=10*1024*1024,headers={}}={}){
  if(!Array.isArray(rows)||rows.length>maxRows)fail('CSV export row limit was exceeded.');
- const lines=[columns.map(quote).join(',')];
+ const lines=[columns.map(column=>quote(headers[column]??column)).join(',')];
  // A timestamp is written as UTC; String(date) would use the server's time zone.
  const cell=value=>typeof value==='number'?value:formulaSafeText(value instanceof Date?value.toISOString():value);
  for(const row of rows)lines.push(columns.map(column=>quote(cell(row[column]))).join(','));
@@ -320,7 +322,8 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
    const compiled=compile(definition,{datasets,limit:10001,actorRole:input.actorRole,visibility});compiled.values[0]=input.tenantId;
    const {rows}=await session.query(compiled.sql,compiled.values);
    if(rows.length>10000)fail('CSV export row limit was exceeded.');
-   return {...csvFromRows(rows.map(row=>mapRow(datasets[definition.dataset],row)),definition.columns),filename:`wimblo-${definition.dataset}.csv`};
+   const spec=datasets[definition.dataset];
+   return {...csvFromRows(rows.map(row=>mapRow(spec,row)),definition.columns,{headers:spec.csvHeaders}),filename:`wimblo-${definition.dataset}.csv`};
   };
   if(audit){
    const {result}=await audit.run({tenantId:input.tenantId,actorIdentityId:input.actorIdentityId,action:'export.report.generated',targetType:'report_dataset',targetId:definition.dataset,details:{dataset:definition.dataset,columns:definition.columns},auditSession:input.auditSession,write:generate});

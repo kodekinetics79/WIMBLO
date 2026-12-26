@@ -28,6 +28,16 @@ export function buildSettlement(fields){
  }
  return amounts(values);
 }
+const untouched=Object.freeze({refundedMinor:0,lostMinor:0,disputedMinor:0});
+// The server's rule: captured less every refund and loss. An open dispute is still held.
+export const stillHeld=(row,after=untouched)=>row.grossMinor-row.refundMinor-row.lossMinor-after.refundedMinor-after.lostMinor;
+// Money taken back since the posting, sent with a posted settlement only.
+function sincePosting(row,value){
+ check(value&&[value.refundedMinor,value.lostMinor,value.disputedMinor].every(integer));
+ const {refundedMinor,lostMinor,disputedMinor}=value;
+ check(BigInt(refundedMinor)+BigInt(lostMinor)+BigInt(disputedMinor)<=BigInt(stillHeld(row)));
+ return {refundedMinor,lostMinor,disputedMinor};
+}
 function record(raw){
  const {settlementId,postingId,version:v,status,intentId,intentVersion,createdAt,updatedAt}=raw;
  check(uuid(settlementId)&&version(v)&&stamp(createdAt)&&stamp(updatedAt)&&createdAt<=updatedAt);
@@ -47,14 +57,18 @@ function history(row,{events,page,hasMore}){
   return {action,actorIdentityId,version:v,at,intentId,intentVersion};
  });
 }
-export function checkMatch(row,detail){
- const {intent,balances,settlement}=detail;
- check(intent.status==='simulated'&&!balances.disputedMinor,'Choose a simulated capture with no open dispute.');
+export function checkMatch(row,detail,after){
+ const {intent,balances,settlement}=detail,posted=row.status==='posted';
+ // Once posted, the capture also carries what was refunded, lost or disputed since.
+ const {refundedMinor,lostMinor,disputedMinor}=posted&&after||untouched;
+ check(intent.status==='simulated'&&balances.disputedMinor===disputedMinor,'Choose a simulated capture with no open dispute.');
  check(intent.currency===row.currency&&intent.currencyScale===row.currencyScale&&intent.amountMinor===row.grossMinor&&
-  balances.capturedMinor===row.grossMinor&&balances.refundedMinor===row.refundMinor&&balances.lostMinor===row.lossMinor,
+  balances.capturedMinor===row.grossMinor&&balances.refundedMinor===row.refundMinor+refundedMinor&&
+  balances.lostMinor===row.lossMinor+lostMinor,
   'The capture must match the currency, gross, refunds and losses exactly.');
  if(row.status==='unmatched')check(settlement===null,'This capture is already linked to a settlement.');
- else check(row.intentId===intent.intentId&&row.intentVersion===intent.version&&settlement?.settlementId===row.settlementId&&
+ else check(row.intentId===intent.intentId&&(posted?intent.version>=row.intentVersion:row.intentVersion===intent.version)&&
+  settlement?.settlementId===row.settlementId&&
   settlement.status===row.status&&settlement.version===row.version,'The link changed. Reload the simulated settlement.');
 }
 export function settlementCommand(access,provider,action,row,detail,fields){
@@ -87,7 +101,8 @@ export function createSettlementsApi(client){
    const result=await client.request(base+'/'+settlementId+'?page='+page,{signal});
    const settlement=record(result.settlement);
    check(result.page===page&&settlement.settlementId===settlementId);
-   return {settlement,events:history(settlement,result),page,hasMore:result.hasMore};
+   return {settlement,events:history(settlement,result),page,hasMore:result.hasMore,
+    ...(settlement.status==='posted'?{afterPosting:sincePosting(settlement,result.afterPosting)}:{})};
   },
   async save({action,row,path,body},signal){
    const result=await client.request(path,{method:'POST',body,signal});

@@ -124,7 +124,7 @@ test('a period longer than 366 days is refused for a run and an export by the ru
 test('every table a report or the event list reads is limited to the tenant',async()=>{
  const count=text=>text.split('tenant_id=$1').length-1;
  assert.deepEqual(Object.fromEntries(Object.entries(CROSS_REPORTS).map(([key,report])=>[key,count(report.sql(REPORT_DATASETS))])),
-  {members_giving:5,event_then_giving:7,volunteers_giving:5,dues_settled:9});
+  {members_giving:5,event_then_giving:7,volunteers_giving:5,dues_settled:11});
  const {service,sql}=harness();
  await service.list(caller('owner'));
  assert.equal(count(sql.find(query=>query.text.startsWith('/*cross:events*/')).text),1);

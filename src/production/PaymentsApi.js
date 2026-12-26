@@ -149,7 +149,9 @@ export function createPaymentsApi(client){
    let settlement=null;
    if(response.settlement!==null){
     const {settlementId,version:v,status}=response.settlement;
-    check(row.status==='simulated'&&!balances.disputedMinor&&id(settlementId)&&version(v)&&v>=2&&status===(v%2?'posted':'matched'));
+    check(row.status==='simulated'&&id(settlementId)&&version(v)&&v>=2&&status===(v%2?'posted':'matched'));
+    // A dispute can be open on a posted capture, never on one that is only matched.
+    check(status==='posted'||!balances.disputedMinor);
     settlement={settlementId,version:v,status};
    }
    return {provider,intent:row,balances,page,hasMore,events,settlement};

@@ -104,7 +104,7 @@ test('migration 41 keeps legacy scope unknown and freezes scope with ready work 
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,41)})).applied.map(m=>m.version),[41]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,42)})).applied.map(m=>m.version),[42]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,43)})).applied.map(m=>m.version),[43]);
-  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86]);
+  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87]);
   for(const sql of applicationRoleGrants(fixture.tenantRole))await s.query(sql);
  });
  const pool=fixture.makeTenantPool();
@@ -734,7 +734,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       assert.equal((await session.query("SELECT to_regclass('public.intelligence_policy_events') AS policy")).rows[0].policy,null);
       await session.query('DROP TABLE unexpected_intelligence_link');
       assert.deepEqual((await applyMigrations(session,{list:MIGRATIONS.slice(0,73)})).applied.map(entry=>entry.version),[73]);
-      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75,76,77,78,79,80,81,82,83,84,85,86]);
+      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75,76,77,78,79,80,81,82,83,84,85,86,87]);
       assert.equal((await session.query('SELECT count(*)::int AS n FROM intelligence_policy_events')).rows[0].n,0);
       assert.deepEqual(await existingPayment(),v69);
       const oldCase=await session.query('SELECT version,action,status,due_at,escalated FROM service_cases WHERE tenant_id=$1 AND case_id=$2',[activeTenant,legacyCase.caseId]);
@@ -752,7 +752,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       const inventory=await session.query('SELECT public.wimblo_crm_merge_inventory_ok() AS valid');
       assert.equal(inventory.rows[0].valid,true);
     });
-    assert.equal(SCHEMA_VERSION,86);
+    assert.equal(SCHEMA_VERSION,87);
     const lifecycle=await fixture.owner.withAdminSession(session=>session.query('SELECT status,lifecycle_version FROM tenants WHERE tenant_id=$1',[closedTenant]));
     assert.deepEqual(lifecycle.rows[0],{status:'closed',lifecycle_version:2});
     const backfill=await fixture.owner.withAdminSession(session=>session.query('SELECT subject_type,party_id::text FROM crm_subjects WHERE tenant_id=$1 AND subject_id=$2',[activeTenant,partyId]));
@@ -762,7 +762,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
     for(const sql of controlPlaneRoleGrants(fixture.controlRole))await fixture.owner.withAdminSession(session=>session.query(sql));
     const tenantPool=fixture.makeTenantPool(),controlPool=fixture.makeControlPool();
     const certified=await certifyProductionPools({tenantPool,controlPool});
-    assert.equal(certified.schemaVersion,86);
+    assert.equal(certified.schemaVersion,87);
     for(const table of ['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events',
      'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues',
      'service_requests','service_queues','service_cases','service_case_tasks',
@@ -1207,7 +1207,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       await race(staff,()=>write(actor,async s=>{
        const settlementId=randomUUID();
        await recordSourcePosting(s,{tenantId:activeTenant,actor,partyId:person,settlementId,amount:1,currency:'JPY',scale:0});
-       await recordSourceComparison(s,{tenantId:activeTenant,actor,settlementId,enrollmentId,termVersion:1});
+       await recordSourceComparison(s,{tenantId:activeTenant,actor,settlementId,enrollmentId,termVersion:1,intentVersion:2,heldMinor:1});
       }),cancel,/Membership changed during comparison/);
       await write(staff,cancel);
     });
@@ -1447,12 +1447,12 @@ async function recordSourcePosting(s,{tenantId,actor,partyId,settlementId,amount
 }
 
 async function recordSourceComparison(s,{tenantId,actor,settlementId,giftId=null,enrollmentId=null,
- termVersion=null,sourceVersion=1,version=1,linked=true,at=null,wrongReceipt=false}){
+ termVersion=null,sourceVersion=1,version=1,linked=true,at=null,wrongReceipt=false,intentVersion=null,heldMinor=null}){
  const requestId=randomUUID(),result={requestId,settlementId,version,linked,replayed:false};
  await s.query(`INSERT INTO payment_source_events(tenant_id,settlement_id,version,kind,gift_id,enrollment_id,
-    term_version,source_version,linked,actor_identity_id,request_id,at)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::timestamptz,now()))`,
-   [tenantId,settlementId,version,giftId?'gift':'dues',giftId,enrollmentId,termVersion,sourceVersion,linked,actor,requestId,at]);
+    term_version,source_version,linked,actor_identity_id,request_id,at,intent_version,held_minor)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,coalesce($12::timestamptz,now()),$13,$14)`,
+   [tenantId,settlementId,version,giftId?'gift':'dues',giftId,enrollmentId,termVersion,sourceVersion,linked,actor,requestId,at,intentVersion,heldMinor]);
  if(wrongReceipt)result.linked=!linked;
  await s.query(`INSERT INTO payment_requests(tenant_id,request_id,actor_identity_id,request_sha256,result,at)
    VALUES($1,$2,$3,repeat('e',64),$4,coalesce($5::timestamptz,now()))`,[tenantId,requestId,actor,JSON.stringify(result),at]);
@@ -2305,7 +2305,7 @@ test('tenant logical backup restores and verifies every production CRM and found
   const duesPosting=randomUUID(),giftPosting=randomUUID(),legacyPosting=randomUUID();
   const comparisonPostings=[
    {settlementId:duesPosting,partyId,amount:9007199254740991,currency:'KWD',scale:3,at:'2024-01-14T10:00:00Z'},
-   {settlementId:giftPosting,partyId,amount:501,currency:'CAD',scale:2,at:'2026-01-01T10:00:00Z'},
+   {settlementId:giftPosting,partyId,amount:501,currency:'CAD',scale:2,at:'2025-12-30T10:00:00Z'},
    {settlementId:legacyPosting,partyId:funderId,amount:2200,currency:'CAD',scale:2,at:'2026-02-03T10:00:00Z'}
   ];
   await source.owner.withTransaction(tenantId,async s=>{
@@ -2326,8 +2326,9 @@ test('tenant logical backup restores and verifies every production CRM and found
   const [duesLink,giftLink,giftUnlink,sponsorLink]=comparisonHistory;
   await assert.rejects(()=>restoreComparisons([{...duesLink,at:'2024-04-10T10:00:00Z'}]),/eligible matching assessment/);
   await assert.rejects(()=>restoreComparisons([{...duesLink,sourceVersion:2,at:'2024-06-10T10:00:00Z'}]),/eligible matching assessment/);
-  await assert.rejects(()=>restoreComparisons([{...giftLink,at:'2026-01-01T11:00:00Z'}]),/eligible matching gift/);
-  await assert.rejects(()=>restoreComparisons([{...giftLink,settlementId:finalSettlement}]),/eligible posting and payer/);
+  // Dated 2 January: a workspace ahead of UTC may be one day on, never two.
+  await assert.rejects(()=>restoreComparisons([{...giftLink,at:'2025-12-31T11:00:00Z'}]),/eligible matching gift/);
+  await assert.rejects(()=>restoreComparisons([{...giftLink,settlementId:finalSettlement}]),/amount still held/);
   await assert.rejects(()=>restoreComparisons([{...giftLink,wrongReceipt:true}]),/matching receipt/);
   await assert.rejects(()=>restoreComparisons([giftLink,{...giftUnlink,sourceVersion:2}]),/Invalid payment source revision/);
   for(const sourceVersion of [2,3])await assert.rejects(()=>restoreComparisons([{...sponsorLink,sourceVersion}]),/eligible matching gift/);

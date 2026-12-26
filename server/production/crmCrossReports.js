@@ -78,16 +78,22 @@ export const CROSS_REPORTS=Object.freeze({
  // One row per dues record. Settled: a settlement whose latest source event links it to this term and which is posted.
  // A link counts only while it is current, as paymentSources.js decides: it names the latest version of the dues and the
  // membership has not been cancelled. Assessed and net settled stand side by side; no balance is worked out, because no
- // rule for fees exists. Only a settlement without a refund can be linked, so there is no refund to show.
+ // rule for fees exists. A posted settlement never changes, so refunds and losses made after posting come off its net
+ // here; its net already leaves out earlier ones. A settlement with an open dispute is not settled and is left out.
  dues_settled:report(['membership_dues','settlements'],['enrollmentId','termVersion','assessedAt','assessedText','assessedMinor','netSettledText','netSettledMinor',
    'currency','currencyScale','settlementSource','recordType','settlementStatus'],
   datasets=>`${MERGED}, settled AS (
-    SELECT e.enrollment_id,e.term_version,e.source_version,s.currency,s.currency_scale,sum(s.net_minor) AS net
+    SELECT e.enrollment_id,e.term_version,e.source_version,s.currency,s.currency_scale,sum(s.net_minor-later.returned) AS net
     FROM (SELECT DISTINCT ON (settlement_id) settlement_id,kind,linked,enrollment_id,term_version,source_version
       FROM payment_source_events WHERE tenant_id=$1 ORDER BY settlement_id,version DESC) e
     JOIN (SELECT DISTINCT ON (settlement_id) settlement_id,status,currency,currency_scale,net_minor
       FROM payment_settlements WHERE tenant_id=$1 ORDER BY settlement_id,version DESC) s USING (settlement_id)
-    WHERE e.kind='dues' AND e.linked AND s.status='posted' GROUP BY 1,2,3,4,5
+    CROSS JOIN LATERAL (SELECT
+       COALESCE(sum(v.amount_minor) FILTER (WHERE v.type IN ('refund','loss') AND v.intent_version>p.intent_version),0) AS returned,
+       COALESCE(sum(CASE WHEN v.type='dispute' THEN v.amount_minor WHEN v.type IN ('release','loss') THEN -v.amount_minor ELSE 0 END),0) AS disputed
+      FROM payment_postings p JOIN payment_events v ON v.tenant_id=$1 AND v.intent_id=p.intent_id
+      WHERE p.tenant_id=$1 AND p.settlement_id=s.settlement_id) later
+    WHERE e.kind='dues' AND e.linked AND s.status='posted' AND later.disputed=0 GROUP BY 1,2,3,4,5
    )
    SELECT p.display_name AS person_name,p.party_id AS person_id,a.enrollment_id,r.term_version,membership_dues.assessed_at,
      membership_dues.amount_text AS assessed_text,membership_dues.amount_minor AS assessed_minor,

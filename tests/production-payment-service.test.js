@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {MIGRATIONS} from '../server/persistence/migrations.js';
 import {createPaymentSourceService} from '../server/production/paymentSources.js';
 import {createPaymentSettlementService} from '../server/production/paymentSettlements.js';
 import {createPaymentService} from '../server/production/paymentService.js';
+import {createPaymentsApi} from '../src/production/PaymentsApi.js';
+import {checkMatch,createSettlementsApi} from '../src/production/PaymentsSettlementApi.js';
+import {sourceApi,sourceCommand} from '../src/production/PaymentsSourcesApi.js';
 import {createTestPaymentProvider,disabledPaymentProvider} from '../server/production/providers/paymentProvider.js';
 
 const tenantId=randomUUID(),partyId=randomUUID(),at='2028-01-02T13:00:00.000Z';
@@ -25,7 +29,7 @@ function setup(testOnly=true){
  },async verify(envelope){return adapter.verify(envelope);}}:undefined;
  const one=row=>({rows:row?[row]:[]});
  const current=()=>Array.from(new Map(state.history.map(r=>[r.intent_id,{...r,party_name:'Local member',
-  party_active:state.party.active,current_party_version:state.party.version,created_at:at}])).values());
+  party_active:state.party.active,party_linkable:state.party.linkable!==false,current_party_version:state.party.version,created_at:at}])).values());
  const latest=()=>Array.from(new Map(state.settlements.map(row=>[row.settlement_id,{...row,created_at:at}])).values());
  const inUse=s=>state.links.some((e,i)=>e.kind===s.kind&&e.source_id===s.source_id&&e.term_version===s.term_version&&e.linked&&
   !state.links.slice(i+1).some(newer=>newer.settlement_id===e.settlement_id));
@@ -37,7 +41,7 @@ function setup(testOnly=true){
   switch(op){
    case 'actor':
     assert.match(sql,/transaction_timestamp/);assert.match(sql,/wimblo_crm_customization_role/);
-    return one({role:state.role??[owner,admin,staff].find(s=>s.identityId===args[1])?.membership.role,at:new Date(at)});
+    return one({role:state.role??[owner,admin,staff].find(s=>s.identityId===args[1])?.membership.role,at:new Date(state.now??at)});
    case 'party':
     assert.match(sql,/is_deceased/);assert.match(sql,/import_retired_at/);assert.match(sql,/FOR SHARE OF p/);
     return one(args[1]===partyId?state.party:null);
@@ -61,7 +65,7 @@ function setup(testOnly=true){
     return one(state.events.find(e=>e.event_id===args[1]));
    case 'record':{
     const [tenant_id,intent_id,version,party_id,party_version,minor,currency,currency_scale,status,actor_identity_id,request_id,stamp]=args;
-    assert.equal(stamp,at);
+    assert.equal(stamp,state.now??at);
     state.history.push({tenant_id,intent_id,version,party_id,party_version,amount_minor:String(minor),currency,currency_scale,
      status,actor_identity_id,request_id,at:stamp});break;
    }
@@ -72,9 +76,21 @@ function setup(testOnly=true){
    case 'adjustment-lock':{
     assert.match(sql,/u\.version=m\.version\+1/);
     assert.match(sql,/u\.action='unmatch' AND u\.at<=\$4/);
-    const locked=state.settlements.some(m=>m.intent_id===args[1]&&m.intent_version<=args[2]&&m.action==='match'&&
+    const posted=state.settlements.filter(p=>p.intent_id===args[1]&&p.intent_version<=args[2]&&p.action==='post');
+    assert.match(sql,/payment_postings p/);
+    assert.match(sql,/payment_source_events e\s+ON e\.tenant_id=p\.tenant_id AND e\.settlement_id=p\.settlement_id/);
+    assert.match(sql,/e\.linked AND e\.intent_version<=\$3 AND e\.at>\$4/);
+    const compared=state.links.some(l=>l.linked&&l.intent_version<=args[2]&&l.at>args[3]&&posted.some(p=>p.settlement_id===l.settlement_id));
+    const locked=compared||posted.some(p=>p.at>args[3])||!posted.length&&state.settlements.some(m=>m.intent_id===args[1]&&m.intent_version<=args[2]&&m.action==='match'&&
      !state.settlements.some(u=>u.settlement_id===m.settlement_id&&u.version===m.version+1&&u.action==='unmatch'&&u.at<=args[3]));
     return one(locked?{blocked:true}:null);
+   }
+   case 'after-posting':{
+    assert.match(sql,/intent_version>\$3/);
+    const entries=state.events.filter(r=>r.intent_id===args[1]&&r.intent_version>args[2]);
+    const total=type=>entries.filter(r=>r.type===type).reduce((n,e)=>n+BigInt(e.amount_minor),0n);
+    return one({refunded_minor:String(total('refund')),lost_minor:String(total('loss')),
+     disputed_minor:String(total('dispute')-total('release')-total('loss'))});
    }
    case 'linked':
     assert.match(sql,/NOT EXISTS/);return one(latest().find(s=>s.intent_id===args[1]));
@@ -88,7 +104,7 @@ function setup(testOnly=true){
    case 'save-settlement':{
     const [tenant_id,settlement_id,version,action,status,intent_id,intent_version,currency,currency_scale,
      gross_minor,fee_minor,refund_minor,loss_minor,net_minor,posting_id,actor_identity_id,request_id,stamp]=args;
-    assert.equal(stamp,at);
+    assert.equal(stamp,state.now??at);
     state.settlements.push({tenant_id,settlement_id,version,action,status,intent_id,intent_version,currency,currency_scale,
      gross_minor:String(gross_minor),fee_minor:String(fee_minor),refund_minor:String(refund_minor),loss_minor:String(loss_minor),
      net_minor:String(net_minor),posting_id,actor_identity_id,request_id,at:stamp});break;
@@ -98,13 +114,10 @@ function setup(testOnly=true){
    case 'source-item':
    case 'source-candidates':{
     const gift=sql.includes('fundraising_gifts'),kind=gift?'gift':'dues';
-    if(gift){
-     assert.match(sql,/gift_type NOT IN \('in_kind','fee_payment'\)/);assert.match(sql,/payment_method<>'in_kind'/);
-     assert.match(sql,/transaction_timestamp\(\) AT TIME ZONE 'UTC'/);assert.match(sql,/\$4::integer=2/);
-    }else{
-     assert.match(sql,/membership_terms/);assert.match(sql,/action='cancel'/);assert.match(sql,/status='assessed'/);
-     assert.match(sql,/version>d\.version/);
-    }
+    // What a record is owed comes from one database function; its rules are asserted below.
+    assert.match(sql,gift?/wimblo_crm_payment_due\('gift'/:/wimblo_crm_payment_due\('dues'/);
+    assert.match(sql,/due\.linkable AND due\.due_minor=\$5::bigint/);
+    if(!gift)assert.match(sql,/membership_terms/);
     const available=state.sources.filter(s=>s.kind===kind).map(s=>({...s,
      eligible:s.live&&s.party_id===args[1]&&s.currency===args[2]&&s.currency_scale===args[3]&&s.amount_minor===args[4]
     }));
@@ -117,15 +130,16 @@ function setup(testOnly=true){
     return one(inUse({kind:args[1],source_id:args[2],term_version:args[3]})?{found:true}:null);
    }
    case 'source-save':{
-    const [tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,stamp]=args;
-    assert.equal(stamp,at);assert.equal(kind==='gift'?enrollment_id:gift_id,null);
+    const [tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,stamp,intent_version,held_minor]=args;
+    assert.equal(intent_version===null,!linked);assert.equal(held_minor===null,!linked);
+    assert.equal(stamp,state.now??at);assert.equal(kind==='gift'?enrollment_id:gift_id,null);
     state.links.push({tenant_id,settlement_id,version,kind,source_id:gift_id??enrollment_id,term_version,
-     source_version,linked,actor_identity_id,request_id,at:stamp});break;
+     source_version,linked,actor_identity_id,request_id,at:stamp,intent_version});break;
    }
    case 'request':return one(state.receipts.get(args[1]));
    case 'remember':{
     const [,id,actor_identity_id,request_sha256,json,stamp]=args;
-    assert.equal(stamp,at);state.receipts.set(id,{actor_identity_id,request_sha256,result:JSON.parse(json)});break;
+    assert.equal(stamp,state.now??at);state.receipts.set(id,{actor_identity_id,request_sha256,result:JSON.parse(json)});break;
    }
    default:assert.fail(sql);
   }
@@ -448,11 +462,15 @@ test('matching and posting validate exact current capture, reversible locks, net
  const disabled=createPaymentSettlementService({...options,provider:undefined});
  assert.deepEqual(await disabled.mutate(post),{...posted,replayed:true});
  await assert.rejects(settlements.mutate(reconcile(id,'unmatch',3)),{status:409});
- await assert.rejects(mutate(adjustment(intentId,'refund',7,1)),{status:409});
  assert.deepEqual(state,before);
  assert.deepEqual((await detail()).settlement,{settlementId:id,version:3,status:'posted'});
  assert.deepEqual(state.postings,[[tenantId,posted.postingId,id,3,intentId,7,'KWD',3,11988,admin.identityId,post.body.requestId,at]]);
  assert.equal(state.audits.at(-1).action,'payments.settlement_posted');
+ // Once posted, refunds are open again and leave the posting as it was.
+ await mutate(adjustment(intentId,'refund',7,1));
+ assert.deepEqual((await settlements.get({auth:admin,settlementId:id})).afterPosting,{refundedMinor:1,lostMinor:0,disputedMinor:0});
+ assert.deepEqual(state.postings,[[tenantId,posted.postingId,id,3,intentId,7,'KWD',3,11988,admin.identityId,post.body.requestId,at]]);
+ assert.deepEqual((await detail()).settlement,{settlementId:id,version:3,status:'posted'});
 });
 
 test('settlement list and detail page independently through unmatched history',async()=>{
@@ -511,7 +529,7 @@ function reference(kind='dues'){
 const sourceInput=(settlementId,s,expectedVersion=0,linked=true)=>({auth:admin,settlementId,body:{requestId:randomUUID(),expectedVersion,
  kind:s.kind,sourceId:s.source_id,termVersion:s.term_version,sourceVersion:s.source_version,linked}});
 
-test('source review is read only with no disclosure for suspended packs and no replacement before explicit unlink',async()=>{
+test('source review is read only, shows only the stored reference for suspended packs and no replacement before explicit unlink',async()=>{
  const fixture=setup(),{sources,state,options}=fixture;
  const settlementId=await postedPayment(fixture),args={auth:admin,settlementId};
  const dues=reference();state.sources.push(dues);
@@ -525,7 +543,9 @@ test('source review is read only with no disclosure for suspended packs and no r
  assert.equal(state.audits.at(-1).action,'payments.source_linked');
  assert.equal((await sources.candidates({...args,kind:'dues'})).candidates.length,0);
  state.paused='membership';
- assert.deepEqual(await sources.get(args),{settlementId,eligible:false,version:1,link:null});
+ // Only what an unlink needs: the stored reference, never the record's own details.
+ assert.deepEqual(await sources.get(args),{settlementId,eligible:false,version:1,
+  link:{kind:'dues',sourceId:dues.source_id,termVersion:7,sourceVersion:3,current:false,version:1}});
  await assert.rejects(sources.record(link),{status:403});
  await assert.rejects(sources.candidates({...args,kind:'dues'}),{status:403});
  await assert.rejects(sources.record(sourceInput(settlementId,reference('gift'),1)),{status:409});
@@ -539,7 +559,8 @@ test('source review is read only with no disclosure for suspended packs and no r
  state.party.active=false;
  const unlink=sourceInput(settlementId,{...dues,source_version:3},1,false);
  assert.equal((await sources.record(unlink)).version,2);
- assert.deepEqual(await sources.get(args),{settlementId,eligible:false,version:2,link:null});
+ // An inactive payer can still be compared.
+ assert.deepEqual(await sources.get(args),{settlementId,eligible:true,version:2,link:null});
  assert.equal((await sources.record(unlink)).replayed,true);
  assert.equal(state.audits.at(-1).action,'payments.source_unlinked');
  assert.equal(state.postings.length,1);
@@ -575,16 +596,86 @@ test('source candidates are exact posted payer records and exclude all active li
  assert.equal(state.sources.length,27);
 });
 
-test('unposted, refunded and inactive postings cannot acquire source links',async()=>{
+// What the routes send (the service result as JSON), read by the parsers the screens use, in the screens' order.
+test('an adjustment started before a source comparison never reaches the adapter, and the same request retries later',async()=>{
+ const fixture=setup(),{mutate,sources,state,simulated}=fixture;
+ const settlementId=await postedPayment(fixture),intentId=state.settlements.at(-1).intent_id;
+ const dues=reference();state.sources.push(dues);
+ await sources.record(sourceInput(settlementId,dues));
+ state.links.at(-1).at='2028-01-02T13:00:00.001Z';
+ const input=adjustment(intentId,'refund',2,1),calls=simulated.length;
+ await assert.rejects(mutate(input),{status:409});
+ assert.equal(simulated.length,calls);
+ state.now='2028-01-02T13:00:00.002Z';
+ assert.equal((await mutate(input)).version,3);
+ assert.equal(simulated.length,calls+1);
+});
+
+test('the payment screens read what the server returns after a posting is refunded and disputed',async()=>{
+ const fixture=setup(),{sources,state,settlements,get}=fixture;
+ const settlementId=await postedPayment(fixture),intentId=state.settlements.at(-1).intent_id;
+ const wire=result=>JSON.parse(JSON.stringify(result));
+ const client={async request(path){
+  const url=new URL(path,'http://local'),[,,area,first,part]=url.pathname.split('/');
+  const page=Number(url.searchParams.get('page')??1),auth=admin;
+  if(area==='intents')return wire(await get({auth,intentId:first,page}));
+  if(part==='source')return wire(await sources.get({auth,settlementId:first}));
+  if(part==='candidates')return wire(await sources.candidates({auth,settlementId:first,kind:url.searchParams.get('kind'),page}));
+  return wire(await settlements.get({auth,settlementId:first,page}));
+ }};
+ const load=async()=>{
+  const data=await createSettlementsApi(client).detail(settlementId,1);
+  const selected=await createPaymentsApi(client).detail(data.settlement.intentId);
+  checkMatch(data.settlement,selected,data.afterPosting);
+  return {data,selected,api:sourceApi(client,data.settlement,{dues:true,gift:true},data.afterPosting)};
+ };
+ await fixture.mutate(adjustment(intentId,'refund',2,2345));
+ await fixture.mutate(adjustment(intentId,'dispute',3,1000));
+ let view=await load();
+ assert.deepEqual(view.data.afterPosting,{refundedMinor:2345,lostMinor:0,disputedMinor:1000});
+ assert.equal(view.selected.settlement.status,'posted');
+ assert.equal((await view.api.get()).eligible,false);
+ await fixture.mutate(adjustment(intentId,'loss',4));
+ state.sources.push({...reference(),amount_minor:9000});
+ view=await load();
+ assert.deepEqual(view.data.afterPosting,{refundedMinor:2345,lostMinor:1000,disputedMinor:0});
+ const current=await view.api.get();assert.equal(current.eligible,true);
+ const [item]=(await view.api.candidates('dues',1)).candidates;
+ assert.equal(item.amountMinor,9000);
+ const command=sourceCommand(view.data.settlement,{dues:true},current,item,true,view.data.afterPosting);
+ await sources.record({auth:admin,settlementId,body:command.body});
+ assert.equal((await view.api.get()).link.current,true);
+});
+
+test('the owed-amount function keeps the gift and dues eligibility rules',()=>{
+ const body=MIGRATIONS.flatMap(m=>m.statements).find(s=>s.includes('FUNCTION public.wimblo_crm_payment_due('));
+ assert.match(body,/gift_type NOT IN \('in_kind','fee_payment'\)/);assert.match(body,/payment_method<>'in_kind'/);
+ assert.match(body,/displayTimezone/);assert.match(body,/action='cancel'/);assert.match(body,/status='assessed'/);
+});
+
+test('a posting links only what is still held, never while disputed or for a merged or retired payer',async()=>{
  const fixture=setup(),{sources,state,settlements}=fixture;
  const pending=await settlements.mutate(payout());
  await assert.rejects(sources.get({auth:admin,settlementId:pending.settlementId}),{status:409});
  const settlementId=await postedPayment(fixture),args={auth:owner,settlementId};
  const dues=reference();state.sources.push(dues);
- state.settlements.at(-1).refund_minor='1';
+ const intentId=state.settlements.at(-1).intent_id;
+ await fixture.mutate(adjustment(intentId,'refund',2,1));
+ assert.deepEqual((await settlements.get(args)).afterPosting,{refundedMinor:1,lostMinor:0,disputedMinor:0});
+ assert.equal((await sources.get(args)).eligible,true);
+ await assert.rejects(sources.record(sourceInput(settlementId,dues)),{status:409});
+ assert.equal((await sources.candidates({...args,kind:'dues'})).candidates.length,0);
+ state.sources[0].amount_minor=12344; // a refused write restores cloned state
+ assert.equal((await sources.candidates({...args,kind:'dues'})).candidates.length,1);
+ await fixture.mutate(adjustment(intentId,'dispute',3,1));
  assert.equal((await sources.get(args)).eligible,false);
  await assert.rejects(sources.record(sourceInput(settlementId,dues)),{status:409});
- state.settlements.at(-1).refund_minor='0';
+ await fixture.mutate(adjustment(intentId,'release',4));
+ state.party.linkable=false;
+ assert.equal((await sources.get(args)).eligible,false);
+ await assert.rejects(sources.record(sourceInput(settlementId,dues)),{status:409});
+ state.party.linkable=true;
+ assert.equal((await sources.get(args)).eligible,true);
  state.disabled='membership';state.paused='fundraising';
  assert.equal((await sources.get(args)).eligible,false);
  await assert.rejects(sources.record(sourceInput(settlementId,dues)),{status:403});
