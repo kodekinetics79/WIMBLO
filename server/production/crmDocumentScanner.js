@@ -14,9 +14,10 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 // database clamd reports only the engine, which is not ready.
 const VERSION_REPLY = /^ClamAV [0-9][0-9A-Za-z.+~-]*\/[1-9]\d*\/(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ 0123]\d| [1-9]) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d) (\d{4})\x00$/;
 
-// ctime carries no time zone, so clamd must run in UTC. A daemon set ahead of UTC
-// reads as dated in the future and is refused; one set behind UTC looks older
-// than it is by its offset.
+// ctime carries no time zone and is read as UTC, so clamd must run in UTC. A daemon
+// ahead of UTC makes signatures look younger by its offset: ones newer than the offset
+// are refused as future-dated, and the age limit is loosened by the offset. One behind
+// UTC makes them look older, which tightens the limit.
 function signatureCheck(reply) {
   const match = VERSION_REPLY.exec(reply);
   if (!match) return 'invalid_reply';

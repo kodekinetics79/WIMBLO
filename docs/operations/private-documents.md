@@ -17,9 +17,9 @@ Administrators can change access, extend retention, and change legal holds with 
 
 ## Scanner health
 
-Uploads are offered only while a live probe (`PING` and `VERSION`, 2 s limit) succeeds. A ready answer is reused for 60 s and any other answer for 10 s. A failed scan stores nothing and makes the next check probe again; probes start at least a second apart. When the offer opens or closes the server logs `scanner_gate` with one code: `stale_signatures`, `unreachable`, `bad_reply` or `recovered`.
+Uploads are offered only while a live probe (`PING` and `VERSION`, 2 s limit) succeeds. A ready answer is reused for 60 s and any other answer for 10 s. A failed scan stores nothing and makes the next check probe again; probes start at least a second apart. When the offer opens or closes the server logs `scanner_gate` with one code: `stale_signatures`, `unreachable`, `bad_reply` or `recovered`. A probe can succeed while every scan fails, so a failed scan also logs `scanner_scan` with the code `scan_failed`, at most once a minute per server process.
 
-Signatures older than 3 days count as unavailable, so keep signature updates running. The `VERSION` date has no time zone: **run clamd in UTC** (`TZ=UTC`). A daemon ahead of UTC is refused as future-dated (5 minutes of clock skew are allowed); one behind UTC looks older than it is.
+Signatures older than 3 days count as unavailable, so keep signature updates running. The `VERSION` date has no time zone: **run clamd in UTC** (`TZ=UTC`). The date is read as UTC. A daemon ahead of UTC makes signatures look younger by its offset: only those newer than the offset are refused as future-dated (5 minutes of clock skew are allowed), and older ones pass until they are 3 days plus the offset old, so the age limit is loosened. A daemon behind UTC makes them look older, which tightens it.
 
 Two checks are still owed against a real clamd before uploads are accepted as working: the exact `VERSION` reply format, and an EICAR detection.
 

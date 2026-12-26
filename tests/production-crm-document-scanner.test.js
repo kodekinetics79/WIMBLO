@@ -301,7 +301,25 @@ test('repeated failed scans leave uploads open to others while the probe answers
   }
   assert.equal(f.probes, 4);
   assert.deepEqual(f.starts, [0, 1000, 2000, 3000], 're-probes are at least a second apart');
+  assert.deepEqual(f.lines, [{level: 'warn', event: 'scanner_scan', code: 'scan_failed'}]);
+});
+
+test('a scanner that answers probes but fails scans is logged at most once a minute, by code only', async () => {
+  const f = healthFixture();
+  const line = {level: 'warn', event: 'scanner_scan', code: 'scan_failed'};
+  f.verdict = 'clean';
+  await f.health.scan({});
+  f.verdict = 'quarantined';
+  await f.health.scan({});
   assert.deepEqual(f.lines, []);
+  await f.failScan('throw');
+  assert.deepEqual(f.lines, [line]);
+  f.now = 59999;
+  await f.failScan();
+  assert.deepEqual(f.lines, [line]);
+  f.now = 60000;
+  await f.failScan();
+  assert.deepEqual(f.lines, [line, line]);
 });
 
 test('a failed scan with an unhealthy probe closes the gate', async () => {
