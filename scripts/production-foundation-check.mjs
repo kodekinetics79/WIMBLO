@@ -7,6 +7,7 @@ import {
  MIGRATIONS,SCHEMA_VERSION,TENANT_TABLES,TENANT_FOUNDATION_TABLES,TENANT_RUNTIME_FUNCTIONS,
  assertControlPlaneRole,assertRowLevelSecurityEffective,assertSecurityDefinerOwnersBypassRls,poolFromEnv,controlPoolFromEnv
 } from '../server/persistence/index.js';
+import {evaluateBackupAges,readBackupAges} from '../server/production/tenantBackupJobs.js';
 import {resolveSaasRuntimeConfig} from '../server/production/runtimeConfig.js';
 
 const GATES=Object.freeze([
@@ -16,6 +17,9 @@ const GATES=Object.freeze([
  ['mfa-key','mfaKey','MFA_KEY_INVALID'],['web-worker-processes','processes','PROCESS_EVIDENCE_INVALID'],
  ['dead-letters','deadLetters','DEAD_LETTERS_PRESENT'],['backup-configuration','backup','BACKUP_CONFIGURATION_INVALID']
 ]);
+
+// Added only when workspace backups are switched on: there is no age to judge otherwise.
+const WORKSPACE_BACKUP_GATE=Object.freeze(['workspace-backups','workspaceBackups','WORKSPACE_BACKUP_STALE_OR_MISSING']);
 
 export const PRODUCTION_BACKUP_RPO_SECONDS=24*60*60;
 
@@ -56,7 +60,8 @@ const pass=(key,value,expectedSchemaVersion)=>{
 
 export function evaluateProductionFoundation(evidence={},options={}){
  const expectedSchemaVersion=options.expectedSchemaVersion??SCHEMA_VERSION;
- const gates=GATES.map(([id,key,reason])=>{
+ const applicable=evidence.workspaceBackups?[...GATES,WORKSPACE_BACKUP_GATE]:GATES;
+ const gates=applicable.map(([id,key,reason])=>{
   if(!pass(key,evidence[key],expectedSchemaVersion))return Object.freeze({id,status:'Blocked',reason});
   if(ATTESTED_KEYS.has(key)&&evidence[key]?.probed!==true)return Object.freeze({id,status:'Attested',reason:'SELF_ATTESTED'});
   return Object.freeze({id,status:'Pass',reason:'VERIFIED'});
@@ -68,6 +73,13 @@ export function evaluateProductionFoundation(evidence={},options={}){
 export function describeUnprobedGates(report){
  const ids=report.gates.filter(gate=>gate.status==='Attested').map(gate=>gate.id);
  return ids.length?`Attested, not independently probed (env strings or an operator-written evidence file; nothing observed these running): ${ids.join(', ')}. Overall status is not Ready until a probe verifies them.`:'';
+}
+
+// Workspace identifiers only: this goes to stderr so an operator can act on a blocked gate.
+export function describeWorkspaceBackups(report){
+ if(!report)return 'Workspace backup age not checked: TENANT_BACKUP_ENABLED is not true.';
+ if(!Array.isArray(report.missing))return 'Workspace backup age could not be read.';
+ return `Workspace backups: ${report.checked} active checked; none verified: ${report.missing.join(', ')||'-'}; older than 24 hours: ${report.stale.join(', ')||'-'}; not active and not judged: ${report.inactive.map(row=>`${row.tenantId} (${row.status})`).join(', ')||'-'}.`;
 }
 
 export function redactedReadinessJson(report){
@@ -108,6 +120,7 @@ async function readOperatorEvidence(env,now){
 
 export async function collectProductionFoundationEvidence(env=process.env,{now=Date.now(),root=process.cwd()}={}){
  const evidence=invalidEvidence();let tenantPool,controlPool;
+ if(env.TENANT_BACKUP_ENABLED==='true')evidence.workspaceBackups={valid:false};
  try{
   const web=resolveSaasRuntimeConfig({...env,PROCESS_ROLE:'web'},root),worker=resolveSaasRuntimeConfig({...env,PROCESS_ROLE:'worker'},root);
   const tenantTarget=new URL(web.tenantDatabaseUrl),controlTarget=new URL(web.controlDatabaseUrl),sameTarget=tenantTarget.hostname===controlTarget.hostname&&tenantTarget.port===controlTarget.port&&tenantTarget.pathname===controlTarget.pathname;
@@ -135,6 +148,7 @@ export async function collectProductionFoundationEvidence(env=process.env,{now=D
    evidence.schema={valid:true,currentVersion:rows.at(-1)?.version??0,targetVersion:SCHEMA_VERSION,ledgerValid:rows.length===MIGRATIONS.length&&rows.every((row,index)=>row.version===MIGRATIONS[index].version&&row.name===MIGRATIONS[index].name&&row.checksum===MIGRATIONS[index].checksum)};
    const dead=await session.query('SELECT wimblo_platform.dead_letter_count()::int AS count');
    evidence.deadLetters={valid:Number.isInteger(dead.rows[0]?.count),count:dead.rows[0]?.count};
+   if(env.TENANT_BACKUP_ENABLED==='true')evidence.workspaceBackups=evaluateBackupAges(await readBackupAges(session));
    return role;
   });
   const safeRole=role=>role&&!role.rolsuper&&!role.rolbypassrls&&!role.rolcreatedb&&!role.rolcreaterole&&!role.rolreplication;
@@ -154,6 +168,7 @@ async function main(){
  process.stdout.write(`${redactedReadinessJson(report)}\n`);
  const note=describeUnprobedGates(report);
  if(note)process.stderr.write(`${note}\n`);
+ process.stderr.write(`${describeWorkspaceBackups(evidence.workspaceBackups)}\n`);
  process.exitCode=report.status==='Ready'?0:report.status==='Attested'?3:2;
 }
 

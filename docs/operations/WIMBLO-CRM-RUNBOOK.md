@@ -170,6 +170,46 @@ Local certification runs the encrypted logical backup contract: create backup, a
 
 The production readiness RPO is 24 hours. The evidence timestamp may be at most 86,400 seconds old; exactly 86,400 seconds passes and 86,401 seconds blocks promotion. Before production acceptance, record private provider evidence for backup creation, immutable readback, fresh-environment restore, every CRM table's reconciliation, measured RTO, key custody, and retention. If `pg_dump` or provider snapshots are used, restore into a disposable target and compare tenant counts and CRM table checksums before declaring the drill successful.
 
+### Daily workspace backups
+
+The worker can make one encrypted archive per active workspace per UTC day. It is **off** until `TENANT_BACKUP_ENABLED=true` is set on the worker service. The database provider's own recovery (point-in-time restore) stays the primary way to recover; these archives are a second copy, one workspace at a time, held outside the database provider.
+
+**An archive does not contain** accounts, passwords or MFA enrolments, memberships, invitations, Core teams, the control audit, sessions, or any file bytes (only file metadata). Connection keys are removed and pending notices are cancelled. It cannot rebuild a working service on its own.
+
+How it behaves:
+
+- Job `platform.tenant_backup`, one per workspace per day, low priority, one backup running at a time per worker.
+- A backup counts only when `backup.verified` is in `wimblo_platform.control_audit` (object key, version, SHA-256, size, schema version): stored, read back by that exact version and compared. A failure writes `backup.failed` with a code only.
+- A workspace whose rows exceed `TENANT_BACKUP_MAX_BYTES` (default 5242880) is not started and fails with `BACKUP_TOO_LARGE`. Raise the limit only after checking the worker has the memory: the archive is built in memory.
+- A failed job is tried 3 times within seconds, then dead-lettered (which blocks the `dead-letters` readiness gate). It is not scheduled again that day; run it by hand. The next day is scheduled normally.
+- Suspended, legal-hold, export-pending and closing workspaces are not scheduled. Run them by hand.
+- Nothing sends an alert. Run the age check daily.
+
+Before turning it on (owner actions in the provider consoles):
+
+1. Keep a copy of `BACKUP_ENCRYPTION_KEY` outside Render. Without it no archive can be read.
+2. Set a bucket lifecycle rule under `namespaces/<BACKUP_STORAGE_NAMESPACE>/backups/` that removes backups 35 days after they are written, current and older versions alike. Each backup has its own name, so a rule for older versions only removes nothing. The application never deletes a backup. State the retention in your privacy terms: erased people remain in archives until then. If the provider offers a retention lock, use it.
+3. If the storage credential can delete, limit that to `namespaces/<BACKUP_STORAGE_NAMESPACE>/backups/readiness/`; the readiness probe needs it there, and a credential with no delete right there fails the probe.
+
+Commands (operator environment, settings from the environment, `NODE_ENV=production`):
+
+- `node scripts/backup-tenant.mjs check` needs `CONTROL_DATABASE_URL`. Exits 0 when every active workspace has a verified backup no older than 24 hours, 2 when one is stale or missing or no active workspace is found. Non-active workspaces are listed, not judged.
+- `node scripts/backup-tenant.mjs list [tenant-id]` needs `CONTROL_DATABASE_URL`. Newest 200 results with keys and versions.
+- `BACKUP_CONFIRM=RUN_BACKUP node scripts/backup-tenant.mjs run <tenant-id>` also needs `DATABASE_URL`, `BACKUP_ENCRYPTION_KEY` and the `BACKUP_STORAGE_*` settings.
+- `npm run check:production-foundation` adds a `workspace-backups` gate when `TENANT_BACKUP_ENABLED=true` is in its environment, and names the workspaces on stderr. Without that setting it says the age was not checked.
+
+### Restore drill
+
+Run one after turning backups on, then quarterly, from a checkout of the release that wrote the archive (same schema version).
+
+1. Create a new, empty database on a server you can destroy, never the production database or project. The drill refuses a database that has any table.
+2. Take the key and version from `backup-tenant.mjs list <tenant-id>`.
+3. Run `node scripts/restore-drill.mjs` with `NODE_ENV=production`, `DRILL_CONFIRM=RESTORE_INTO_DISPOSABLE_DATABASE`, `DRILL_DATABASE_URL` (its superuser or `BYPASSRLS` owner; `sslmode=verify-full` unless it is on this machine), `DRILL_TENANT_ID`, `DRILL_OBJECT_KEY`, `DRILL_OBJECT_VERSION`, optionally `DRILL_ARCHIVE_SHA256`, plus `BACKUP_ENCRYPTION_KEY` and the `BACKUP_STORAGE_*` settings. It never connects to the source database. Where the source URLs are also set, it refuses a target that names the same database.
+4. Record the printed result: row counts, exact money totals per currency and elapsed time. Compare them with what you expect for that day.
+5. Drop the database. It holds real workspace data. Never point a web or worker service at it. After a failed drill, drop it too and start with a new one.
+
+The drill makes placeholder people and teams so that the data can load; it proves the data, not sign-in. A real recovery must restore identities and memberships from the provider's recovery first.
+
 ## Attachment policy
 
 An attachment link is an active same-tenant metadata reference. It never grants byte access. Responses explicitly carry `accessPolicy.scope = tenant-metadata-reference` and `grantsByteAccess = false`; they expose no object key, bucket, credentials, or download URL. No SaaS byte upload/download route is enabled in this release. If a future preview/download feature introduces object ownership or ACLs, authorize the object independently before linking and again before serving bytes.
