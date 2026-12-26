@@ -117,7 +117,7 @@ const screens=[
  {title:'events',source:'EventsWorkspace',name:'EventsSession',props:{access:owner}},
  {title:'membership',source:'MembershipWorkspace',name:'MembershipSession',props:{access:owner}},
  {title:'membership dues',source:'MembershipDues',name:'MembershipDues',props:{access:owner,enrollment:{enrollmentId:id,version:1}},reach:[answered,press('Refresh dues')]},
- {title:'membership payments',source:'OfflinePayments',props:{access:owner,enrollment:{enrollmentId:id,version:1},term:{termVersion:1},onRefused(){}}},
+ {title:'membership payments',source:'OfflinePayments',props:{access:owner,source:{kind:'dues',enrollmentId:id,termVersion:1},onRefused(){}}},
  {title:'member access',source:'MemberSelf',name:'MemberSelfAccess',props:{access:owner,enrollment:{enrollmentId:id,version:1},onRefused(){}}},
  {title:'my membership',source:'MemberSelf',name:'MemberSession',props:{session:session('helper'),memberships:[]}},
  {title:'marketing permissions',source:'MarketingWorkspace',name:'MarketingSession',props:{access:owner}},
