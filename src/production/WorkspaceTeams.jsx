@@ -97,7 +97,8 @@ export default function WorkspaceTeams({client, role}) {
     return () => {session.current = null; controller.abort();};
   }, [client, role]);
   useEffect(() => {
-    if (state.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && state.focus) destination.current?.focus();
   }, [state]);
 
   if (role !== 'owner') return null;

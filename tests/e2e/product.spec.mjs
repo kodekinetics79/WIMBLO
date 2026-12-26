@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './part.mjs';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -23,6 +23,14 @@ test('Core first sign-in, enrollment and single-use recovery at desktop and mobi
 });
 
 
+test('Account security: password change, other sessions, recovery codes and help at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--account-security'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='ACCOUNT_SECURITY_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.deepEqual(proof.viewports,[1440,320]);
+ for(const key of ['passwordChange','otherSessions','recoveryCodes','helper','keyboard','axe'])assert.equal(proof[key],true,key);
+});
+
 test('Core workspace administration applies settings and protects access changes on desktop and mobile',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-administration'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const line=stdout.split('\n').find(line=>line.startsWith('CORE_ADMINISTRATION_RESULT '));
@@ -36,6 +44,18 @@ test('Core workspace administration applies settings and protects access changes
  }
 });
 
+
+test('Core modules: switching a module on and off controls work and access at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-modules'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='CORE_MODULES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['enabled','eventCreated','paused','viewerRefused','keyboard'])assert.equal(row[key],true,key);
+ }
+ assert.deepEqual(proof.journeys.map(row=>row.width),[1440,320]);
+});
 
 test('Core record customization, personal views and reviewed bulk actions across desktop and mobile',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--core-customization'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
@@ -162,6 +182,20 @@ test('typed relationship links: actual create, date lifecycle, conflict recovery
   for(const key of ['create','reload','incomingOutgoing','endReactivate','staleReviewRetry','duplicateActiveConflict','scheduledEnd','databaseAudit','viewerRead','viewerWriteDenied','noOverflow'])assert.equal(row[key],true,`${viewport}: ${key}`);
  }
  assert.equal(result.journeys.find(item=>item.viewport==='mobile').crossTenant,true);console.log(JSON.stringify(result));assert.doesNotMatch(stderr,/Product E2E failed/);
+});
+
+test('Record links open the same record after reload, back, forward and sign-in at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--record-links'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='RECORD_LINKS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.deepEqual(proof.journeys,[{viewport:'desktop',screens:2},{viewport:'mobile',screens:3}]);
+});
+
+test('Person page shows each module for that person within the reader\'s access at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--person-page'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PERSON_PAGE_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
 });
 
 test('private documents: actual encrypted MinIO revisions, policy, downloads and quarantine at desktop/mobile',async()=>{
@@ -403,6 +437,17 @@ test('Marketing campaigns freeze reviewed recipients and never treat history as 
  }
 });
 
+test('Marketing results show simulated figures and say what is unavailable at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--marketing-results'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='MARKETING_RESULTS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['noTestRun','figures','unavailable','dayChoice','errorAndRetry','staffRead','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
 test('Marketing definitions recheck audience consent and reset approval after a template edit',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--marketing-definitions'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='MARKETING_DEFINITIONS_RESULT ';
@@ -422,6 +467,17 @@ test('Marketing consent history requires explicit permission after suppression i
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of proof.journeys){
   for(const key of ['searched','defaultUnknown','granted','suppressed','exactRetry','released','freshGrant','withdrawn','reloaded','history','staffReadOnly','viewerDenied','noSending','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
+test('Volunteer pages keep loaded rows and focus through paging and a failed load at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-pages'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='VOLUNTEER_PAGES_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['firstPageRetried','paged','failedLoadKeptRows','retried','announced','focusKept','keyboard','noOverflow'])assert.equal(row[key],true,key);
  }
 });
 
