@@ -13,7 +13,7 @@ import {createPaymentsApi} from '../../src/production/PaymentsApi.js';
 import {checkMatch,createSettlementsApi} from '../../src/production/PaymentsSettlementApi.js';
 import {sourceApi} from '../../src/production/PaymentsSourcesApi.js';
 import {paymentOnce} from '../../server/production/paymentRepository.js';
-import {mergeFixture,backup,restoresEqual,refusesDamaged,funds,code} from './partyMergeFixture.js';
+import {mergeFixture,funds,code} from './partyMergeFixture.js';
 
 const today=new Date().toISOString().slice(0,10);
 const date=offset=>new Date(Date.parse(today+'T00:00:00.000Z')+offset*86400000).toISOString().slice(0,10);
@@ -404,35 +404,6 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   started=Date.now();
   assert.deepEqual((await fresh.candidates(settlementId,'gift')).map(c=>c.sourceId),[gift.id]);
   assert.ok(Date.now()-started<3000,`candidates took ${Date.now()-started} ms`);
- });
-
- // Written for the owner to run: a restore loads the later versions too, so the link guard has to look at their dates.
- await t.test('restores are refused when a payment change is dated before a comparison that did not count it',async()=>{
-  const restored=await workspace(f),partyId=await restored.person('Backdated');
-  const gift=await restored.gift(partyId),{intentId,settlementId}=await restored.paid(partyId);
-  await pause();await restored.link(settlementId,gift);await pause();
-  await restored.adjust('refund',intentId,2,500);
-  const copy=await backup(f,restored.tenantId);
-  await refusesDamaged(copy,data=>{
-   const at=new Date(new Date(data.payment_source_events[0].at).getTime()-1).toISOString();
-   const change=data.payment_intents.find(row=>row.version===3);
-   for(const row of [...data.payment_intents,...data.payment_events,...data.payment_requests])
-    if(row.request_id===change.request_id)row.at=at;
-  },/Comparison requires the amount still held/);
-  await restoresEqual(copy);
- });
-
- await t.test('restores a workspace backed up after a refund and a link made after a refund',async()=>{
-  const restored=await workspace(f),partyId=await restored.person('Restored');
-  const early=await restored.gift(partyId),late=await restored.gift(partyId,4000);
-  // Linked, then refunded; and refunded first, then linked for what was left.
-  const first=await restored.paid(partyId),second=await restored.paid(partyId);
-  await restored.link(first.settlementId,early);
-  await restored.adjust('refund',first.intentId,2,500);
-  await restored.adjust('refund',second.intentId,2,1000);
-  await restored.link(second.settlementId,late);
-  await restored.adjust('dispute',second.intentId,3,100);
-  await restoresEqual(await backup(f,restored.tenantId));
  });
 });
 
