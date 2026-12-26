@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const roles={admin:'Admin',staff:'Staff',viewer:'Viewer'};
 const identifier=value=>typeof value==='string'&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
@@ -32,7 +33,7 @@ export default function WorkspaceAccess({client,role,identityId}){
       if(!rows.every(valid)||new Set(members.map(row=>row.identityId)).size!==members.length)throw new Error();
       update(token,{members,nextCursor:data.nextCursor,loaded:true,busy:'',notice});
     }catch(e){
-      update(token,{...initial,error:[401,403].includes(e?.status)?denied:'Members are unavailable. Refresh members to try again.'});
+      update(token,{...initial,error:signInAgain(e)||([401,403].includes(e?.status)?denied:'Members are unavailable. Refresh members to try again.')});
     }
   }
   useEffect(()=>{
@@ -81,7 +82,7 @@ export default function WorkspaceAccess({client,role,identityId}){
       if(!current(token))return;
       update(token,{...initial});
       if(e?.status===409)return load(null,'Member access changed. Review the latest members before making another change.');
-      update(token,{error:[401,403].includes(e?.status)?denied:'We could not confirm the change. Refresh members to check current access.'});
+      update(token,{error:signInAgain(e)||([401,403].includes(e?.status)?denied:'We could not confirm the change. Refresh members to check current access.')});
     }
   }
   if(!allowed)return null;

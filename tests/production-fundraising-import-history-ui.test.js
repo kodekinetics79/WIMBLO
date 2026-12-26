@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -152,4 +153,10 @@ test('split history rejects ambiguous original allocations and false unchanged a
   const h=setup(n=>n===1?page:{...detail,original:initial,current:live});await h.open();await h.show();
   assert.match(h.html(),/role="alert"/);assert.doesNotMatch(h.html(),/Avery/);
  }
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on import history shows the shared sentence',async()=>{
+ const h=setup(()=>{throw staleSignIn();});await h.open();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/owner or administrator access/);
 });

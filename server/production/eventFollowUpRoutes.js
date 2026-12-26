@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const empty=z.object({}).strict();
@@ -17,12 +18,12 @@ function parse(schema,input){
 }
 
 export function installEventFollowUpRoutes(app,{service,requireTenantSession,requireCsrf,requireRecentAuthentication}){
- const access=(req,res,next)=>{
+ const access=roleCheck((req,res,next)=>{
   if(!['owner','admin','staff'].includes(req.productionSession?.membership?.role))
    persistenceFail(C.ISOLATION,'Event follow-ups are unavailable.');
   parse(empty,req.query);
   next();
- };
+ });
  const context=req=>({auth:req.productionSession,eventId:parse(id,req.params.eventId)});
  app.get('/api/events/:eventId/follow-ups',requireTenantSession,access,async(req,res)=>{
   res.json(await service.list(context(req)));

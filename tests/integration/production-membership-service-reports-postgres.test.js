@@ -8,8 +8,11 @@ import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createCrmReportingService,requireDataset} from '../../server/production/crmReportingService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
 // The membership, dues and service case report datasets against the module screens' own APIs, over HTTPS and PostgreSQL.
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -225,9 +228,8 @@ test('Membership, dues and service case reports match the module screens',{timeo
   await set(new Date(Date.now()-3_600_000).toISOString());
   try{
    for(const dataset of Object.keys(DATASETS)){
-    await execute(owner,dataset,403);
-    await owner(dashboardUrl(dataset),undefined,403);
-    await exported(owner,dataset,403);
+    for(const refused of [await execute(owner,dataset,403),await owner(dashboardUrl(dataset),undefined,403),await exported(owner,dataset,403)])
+     assert.deepEqual(refused,signInAgain,dataset);
    }
   }finally{await set(original.stamp);}
   assert.equal((await execute(owner,'service_cases')).rows.length,moduleCases.length);

@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import {formatMoney} from './fundraisingMoney.js';
 import QuoteDrafts from './QuoteDrafts.jsx';
 import StageHistory from './StageHistory.jsx';
@@ -148,7 +149,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
   }catch(e){
    if(current!==generation.current)return;
    if([401,403].includes(e.status)){
-    queuedFilter.current=null;setData(null);setStatus('error');setError('You no longer have permission to move opportunities.');
+    queuedFilter.current=null;setData(null);setStatus('error');setError(signInAgain(e)||'You no longer have permission to move opportunities.');
    }else{
     setUncertain(true);
     setError(e.status===409?'The opportunity or pipeline changed. Reload the latest settings before moving it.':'We could not confirm the move. Reload the pipeline to check its current stage.');
