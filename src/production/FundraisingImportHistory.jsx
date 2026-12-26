@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {centsToDecimal} from './fundraisingMoney.js';
 import {GIFT_TYPES,GIFT_KINDS,PAYMENT_METHODS,labelOf} from './fundraisingLabels.js';
@@ -172,7 +173,7 @@ export default function FundraisingImportHistory({client,access,currency}){
    setView({...next,data});
   }catch(e){
    if(signal.aborted)return;
-   const error=[401,403].includes(e.status)?'Sign in again with owner or administrator access.':e.status===404?'Batch unavailable.':'Could not verify the batch records. Try again.';
+   const error=signInAgain(e)||([401,403].includes(e.status)?'Sign in again with owner or administrator access.':e.status===404?'Batch unavailable.':'Could not verify the batch records. Try again.');
    setView({...next,error});
   }
  }

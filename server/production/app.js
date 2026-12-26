@@ -98,6 +98,7 @@ import {installEventFollowUpRoutes} from './eventFollowUpRoutes.js';
 import {createEventHelperService} from './eventHelpers.js';
 import {installEventHelperRoutes,ordinaryTenantSession} from './eventHelperRoutes.js';
 import {installEventsRoutes} from './eventsRoutes.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 import {createGrantsRepository} from './grantsRepository.js';
 import {createGrantsService,giftReaderFor} from './grantsService.js';
 import {createGrantEvidenceService} from './grantEvidence.js';
@@ -349,7 +350,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(tenantPool&&resolved.moduleService&&resolved.auditService)installCrmCrossReportRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,clock:()=>new Date(nowMs(clock))});
  if(typeof config.root==='string')app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));
- app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:'Sign in again to continue.',code:'SIGN_IN_AGAIN'}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
+ app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:SIGN_IN_AGAIN_MESSAGE,code:SIGN_IN_AGAIN}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
   if(event)emit(req,res,event,status,SAFE_CODE.test(error?.code)?error.code:safe.code);
   res.status(status).json(safe);});
  return app;

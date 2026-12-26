@@ -1,3 +1,5 @@
+import * as signInAgain from '../shared/signInAgain.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -54,7 +56,7 @@ function harness(handle=()=>({settings}),writable=true){
       const i=index++;
       if(!deps[i]||next.some((value,j)=>value!==deps[i][j]))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});
     }
-  },{'../../shared/organizationWording.js':organizationWording,'./wording.jsx':{useWording:()=>wording}});
+  },{'../../shared/signInAgain.js':signInAgain,'../../shared/organizationWording.js':organizationWording,'./wording.jsx':{useWording:()=>wording}});
   const wording={apply:value=>worded.push(value)};
   function render(){
     index=0;effects=[];const tree=Viewer(props);
@@ -187,4 +189,13 @@ test('the form refuses hidden or blank words and counts length by code point, li
   assert.ok(h.field('wording.gift.singular').props.maxLength>=80,'the input must not cut 40 two-unit characters');
   term(h,'gift','singular','\u{20000}'.repeat(40));await h.save();
   assert.equal(h.calls[1].body.wording.gift.singular,'\u{20000}'.repeat(40));h.unmount();
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on workspace settings, loading or saving, is not reported as a role problem',async()=>{
+ const load=await ready(()=>{throw staleSignIn();});
+ assert.ok(load.html().includes(SIGN_IN_AGAIN_MESSAGE),load.html());assert.doesNotMatch(load.html(),/administrator or owner/);load.unmount();
+ const save=await ready(({method})=>{if(method!=='PUT')return {settings};throw staleSignIn();});
+ save.change('brandingName','Draft');await save.save();
+ assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE),save.html());assert.doesNotMatch(save.html(),/administrator or owner/);save.unmount();
 });

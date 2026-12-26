@@ -380,7 +380,7 @@ function workspaceNavigation(modules,role,synthetic){
  return items;
 }
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed,banner=null}){
  const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic),[modules,session.membership.role,synthetic]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
@@ -586,10 +586,10 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
   onSignOut={()=>guarded(()=>onSignOut?.())} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus} collapsed={compactRail} onToggleRail={toggleRail}/>
  <div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer} onKeyDown={trapDrawerFocus}>
-  <WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
+  <div className="prod-sticky-head"><WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
    searchState={searchState} searchResults={searchResults} clearSearch={clearSearch} selectParty={selectParty} navigate={navigate}
    labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={id=>guarded(()=>onSwitchTenant?.(id))} synthetic={synthetic} onReset={onReset}
-   routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>
+   routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>{banner}</div>
   <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
  <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
  <header className="brief-hero">

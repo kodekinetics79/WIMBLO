@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(s=>s.toLowerCase());
 const version=z.number().int().min(1).max(2147483646);
@@ -16,10 +17,10 @@ function parse(schema,input){
  if(!result.success)persistenceFail(C.INVALID,'Check the policy or refresh the task list.');
  return result.data;
 }
-const roles=allowed=>(req,res,next)=>{
+const roles=allowed=>roleCheck((req,res,next)=>{
  if(!allowed.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Intelligence is unavailable.');
  next();
-};
+});
 export function installIntelligenceRoutes(app,{service,requireModule,requireTenantSession,requireCsrf,requireRecentAuthentication}){
  const read=[requireTenantSession,requireRecentAuthentication,roles(['owner','admin','staff']),requireModule('intelligence','read')];
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,roles(['owner','admin']),requireModule('intelligence','write')];

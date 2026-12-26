@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -31,7 +33,7 @@ function harness({readOnly=false,synthetic=false,respond,subject=opportunity,pro
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
   const result=await respond?.(path,options);
@@ -251,4 +253,25 @@ test('a draft with missing or contradictory scale cannot be displayed or revised
   assert.match(h.html(),/Could not verify/);assert.doesNotMatch(h.html(),/Campaign kit|0[.]870|8[.]70/);
   assert.equal(h.button('Revise latest draft'),null);
  }
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on quote drafts is not reported as missing access and keeps the typed quantity',async()=>{
+ const load=harness({respond:async()=>{throw staleSignIn();}});await load.click('Quote drafts');
+ assert.ok(load.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(load.html(),/current access/);
+ for(const lost of [false,true]){
+  let attempts=0;
+  const h=harness({respond:async(url,{method})=>{if(method!=='POST')return;if(lost&&++attempts===1)throw failure(408);throw staleSignIn();}});
+  await start(h);h.change('quoteQuantity','17');await h.click('Save draft');if(lost)await h.click('Retry save');
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Check your access/);
+  assert.equal(h.field('quoteQuantity').props.value,'17');
+ }
+});
+
+test('an unconfirmed quote save met by an old sign-in says to check before trying again',async()=>{
+ let attempts=0;
+ const h=harness({respond:async(url,{method})=>{if(method!=='POST')return;if(++attempts===1)throw failure(503);throw staleSignIn();}});
+ await start(h);h.change('quoteQuantity','17');await h.click('Save draft');await h.click('Retry save');
+ assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));
+ assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
 });
