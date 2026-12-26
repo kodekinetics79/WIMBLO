@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {cursorScope,decodeCursor,pageOf,readPage} from './volunteerPages.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Volunteer hours require authorized staff access.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The volunteer opportunity or signup was not found.');
@@ -11,12 +12,7 @@ async function insert(db,sql,args){
  if((await db.query(sql,args)).rowCount!==1)persistenceFail(C.UNAVAILABLE,'Volunteer hours could not be saved.');
 }
 
-async function history(db,tenantId,opportunityId){
- // Read every revision from one snapshot. Neither a later cancellation nor
- // a change to the volunteer's CRM record hides an earlier decision.
- const {rows}=await db.query(`/*volunteer-hours:list*/ SELECT shift_id,signup_id,version,action,starts_at,ends_at,
-  minutes,actor_identity_id,reason,at FROM volunteer_hour_events
-  WHERE tenant_id=$1 AND opportunity_id=$2 ORDER BY shift_id,signup_id,version`,[tenantId,opportunityId]);
+function records(rows){
  const bySignup=new Map();
  for(const row of rows){
   const key=row.shift_id+':'+row.signup_id;
@@ -27,13 +23,45 @@ async function history(db,tenantId,opportunityId){
   record.history.push({...period,action:row.action,actorIdentityId:row.actor_identity_id,reason:row.reason,at:iso(row.at)});
   bySignup.set(key,record);
  }
- const records=[...bySignup.values()];
- let approvedMinutes=0,pendingMinutes=0;
- for(const record of records){
-  if(record.status==='approved')approvedMinutes+=record.minutes;
-  if(record.status==='pending')pendingMinutes+=record.minutes;
- }
- return {approvedMinutes,pendingMinutes,records};
+ return bySignup;
+}
+
+// One page of the signups that hours apply to: confirmed now, or with history.
+// Totals cover the whole opportunity, whatever the page. The shared lock on the
+// opportunity keeps the three reads consistent with concurrent decisions.
+async function history(db,tenantId,opportunityId,query){
+ const {limit,cursor,filters}=readPage(query,['signupId']);
+ const scope=cursorScope('hours',tenantId,opportunityId,null,filters);
+ const [afterShift,afterQueue]=decodeCursor(cursor,scope,['id','number'])??[null,null];
+ const {rows}=await db.query(`/*volunteer-hours:list*/ SELECT v.shift_id,v.signup_id,v.party_id,v.status,v.version,
+  v.queue_number::text AS queue_number,p.display_name,s.name AS shift_name,s.starts_at,s.ends_at,
+  (p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased) IS TRUE AS eligible
+  FROM volunteer_signups v JOIN volunteer_shifts s USING(tenant_id,opportunity_id,shift_id)
+  JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
+  LEFT JOIN people person ON person.tenant_id=v.tenant_id AND person.party_id=v.party_id
+  WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND ($3::uuid IS NULL OR v.signup_id=$3)
+   AND ($4::uuid IS NULL OR (v.shift_id>=$4 AND (v.shift_id>$4 OR v.queue_number>$5::bigint)))
+   AND (v.status='confirmed' OR EXISTS (SELECT 1 FROM volunteer_hour_events e WHERE e.tenant_id=v.tenant_id
+    AND e.opportunity_id=v.opportunity_id AND e.shift_id=v.shift_id AND e.signup_id=v.signup_id))
+  ORDER BY v.shift_id,v.queue_number LIMIT $6`,
+ [tenantId,opportunityId,filters.signupId??null,afterShift,afterQueue,limit+1]);
+ const shown=rows.slice(0,limit);
+ const events=shown.length?(await db.query(`/*volunteer-hours:events*/ SELECT shift_id,signup_id,version,action,starts_at,ends_at,
+  minutes,actor_identity_id,reason,at FROM volunteer_hour_events
+  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=ANY($3::uuid[]) AND signup_id=ANY($4::uuid[])
+  ORDER BY shift_id,signup_id,version`,[tenantId,opportunityId,shown.map(r=>r.shift_id),shown.map(r=>r.signup_id)])).rows:[];
+ const bySignup=records(events);
+ const {rows:[sum]}=await db.query(`/*volunteer-hours:totals*/ SELECT
+  coalesce(sum(minutes) FILTER (WHERE action='approved'),0) AS approved,
+  coalesce(sum(minutes) FILTER (WHERE action='submitted'),0) AS pending
+  FROM (SELECT DISTINCT ON (shift_id,signup_id) action,minutes FROM volunteer_hour_events
+   WHERE tenant_id=$1 AND opportunity_id=$2 ORDER BY shift_id,signup_id,version DESC) latest`,[tenantId,opportunityId]);
+ return {approvedMinutes:Number(sum.approved),pendingMinutes:Number(sum.pending),
+  ...pageOf(rows,limit,scope,r=>[r.shift_id,r.queue_number],r=>({
+   signup:{signupId:r.signup_id,shiftId:r.shift_id,partyId:r.party_id,displayName:r.display_name,status:r.status,
+    eligible:r.eligible,version:r.version},
+   shift:{shiftId:r.shift_id,name:r.shift_name,startsAt:iso(r.starts_at),endsAt:iso(r.ends_at)},
+   record:bySignup.get(r.shift_id+':'+r.signup_id)??null}))};
 }
 
 function servicePeriod({entry,latest,actor,action,body,at}){
@@ -83,8 +111,8 @@ export function createVolunteerHoursService({tenantPool,moduleService,auditServi
   });
  }
 
- function list({auth,opportunityId}){
-  return access(auth,opportunityId,'list',(db,tenantId)=>history(db,tenantId,opportunityId));
+ function list({auth,opportunityId,query={}}){
+  return access(auth,opportunityId,'list',(db,tenantId)=>history(db,tenantId,opportunityId,query));
  }
 
  async function mutate({auth,opportunityId,signupId,action,body}){

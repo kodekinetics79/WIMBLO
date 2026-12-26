@@ -41,7 +41,7 @@ function setup(){
    case 'rules':
     assert.match(sql,/ORDER BY .*version DESC/);
     assert.doesNotMatch(sql,/preferences/);
-    return one({shift_id:shiftId,...current});
+    return one({shift_id:shiftId,name:state.shift.name,starts_at:start,...current});
    case 'rule':
     assert.deepEqual(args.slice(0,2),[tenantId,opportunityId]);
     return one(args[2]===shiftId?{starts_at:start,...current}:null);
@@ -90,7 +90,8 @@ function setup(){
 
 test('staff sees rules only, can adjust notice or disable, with actor-bound exact retries',async()=>{
  const {state,list,configure}=setup(),input=rule(),context={auth:staff,opportunityId};
- assert.deepEqual(await list(context),{rules:[{shiftId,enabled:false,version:0,leadMinutes:null}]});
+ const listed=rule=>({items:[{shiftId,name:'Plant',startsAt:start,...rule}],nextCursor:null});
+ assert.deepEqual(await list(context),listed({enabled:false,version:0,leadMinutes:null}));
  await assert.rejects(configure(rule(0,false)),{status:409});
  const result=await configure(input);
  assert.deepEqual(result,{requestId:input.body.requestId,version:1,shiftId,enabled:true,leadMinutes:60,replayed:false});
@@ -98,7 +99,7 @@ test('staff sees rules only, can adjust notice or disable, with actor-bound exac
  await assert.rejects(configure(rule(1)),{status:409});
  await assert.rejects(configure(rule(0,true,10)),{status:409});
  await configure(rule(1,true,10));await configure(rule(2,false,10));
- assert.deepEqual(await list(context),{rules:[{shiftId,enabled:false,version:3,leadMinutes:10}]});
+ assert.deepEqual(await list(context),listed({enabled:false,version:3,leadMinutes:10}));
  await assert.rejects(configure(rule(3,false,20)),{status:409});
  assert.deepEqual(await configure(input),{...result,replayed:true});
  assert.equal(state.audits.length,3);
@@ -114,7 +115,7 @@ test('only future shifts on an open opportunity are editable; closed and started
  state.at=start;await assert.rejects(configure(input),{status:409});
  state.at='2026-12-30T00:00:00.000Z';state.opportunity.status='closed';
  await assert.rejects(configure(rule(1,false)),{status:409});
- assert.equal((await list({auth:admin,opportunityId})).rules[0].version,1);
+ assert.equal((await list({auth:admin,opportunityId})).items[0].version,1);
 });
 
 test('preference starts off, is scoped to the current grant and cannot transfer after revoke and reassign',async()=>{

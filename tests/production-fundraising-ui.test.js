@@ -879,6 +879,9 @@ test('the relationship record shows the donor panel only when fundraising allows
   const props={client:stubClient({}),party,writable:true,initialRecord:party,initialContacts:[],initialSubject:subject,initialMembers:members,signedInIdentityId:ID(2)};
   const panel=tree=>find(tree,node=>node.type?.name==='DonorGivingPanel');
   assert.equal(panel(h.render({...props,fundraising:null})),null);assert.equal(panel(h.render(props)),null);
+  // Figures wait for the section list, which says whether fundraising is paused.
+  const waiting=h.render({...props,fundraising:{readable:true}});assert.equal(panel(waiting),null);
+  find(waiting,node=>typeof node.props?.onSections==='function').props.onSections([{key:'giving',state:'available'}]);
   const shown=panel(h.render({...props,fundraising:{readable:true}}));
   assert.ok(shown);assert.equal(shown.props.partyId,party.partyId);
 });

@@ -7,6 +7,7 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {fullHours} from '../e2e/volunteer-reads.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
@@ -67,7 +68,7 @@ test('Volunteer service records, independent review and retained history via aut
  const reason='Correct the service interval';
  const review=version=>change(version,{reason});
  const totals=async(approvedMinutes,pendingMinutes)=>{
-  const result=await staff(hours);
+  const result=await fullHours(staff,hours);
   assert.deepEqual([result.approvedMinutes,result.pendingMinutes],[approvedMinutes,pendingMinutes]);
   assert.equal(result.records.filter(r=>r.status==='approved').reduce((sum,r)=>sum+r.minutes,0),approvedMinutes);
   assert.equal(result.records.filter(r=>r.status==='pending').reduce((sum,r)=>sum+r.minutes,0),pendingMinutes);
@@ -88,8 +89,8 @@ test('Volunteer service records, independent review and retained history via aut
  const empty={approvedMinutes:0,pendingMinutes:0,records:[]};
 
  await t.test('rosters never imply service, and hour records are private to staff in this tenant',async()=>{
-  assert.deepEqual(await staff(hours),empty);
-  assert.deepEqual(await owner(second+'/hours'),empty);
+  assert.deepEqual(await fullHours(staff,hours),empty);
+  assert.deepEqual(await fullHours(owner,second+'/hours'),empty);
   const prior=await logs();
   for(const denied of [viewer,helper]){
    await denied(hours,undefined,403);
@@ -114,7 +115,7 @@ test('Volunteer service records, independent review and retained history via aut
   await staff(record,{...submit(),startsAt:'2025-07-01T21:59:00.000Z'},409);
   await staff(record,{...submit(),endsAt:'2025-07-02T01:01:00.000Z'},409);
   await staff(later.record+'/submit',{...submit(0,future),shiftId:futureShift},409);
-  assert.deepEqual(await owner(hours),empty);
+  assert.deepEqual(await fullHours(owner,hours),empty);
  });
 
  const {membershipId}=await grantMembership({tenantId,identityId:b.owner.identityId,role:'admin'});
@@ -138,7 +139,7 @@ test('Volunteer service records, independent review and retained history via aut
   await owner(ada.record+'/reverse',review(1),409);
   await owner(ada.record+'/approve',change(2),409);
   await cancel(ada,409);
-  assert.deepEqual(await owner(second+'/hours'),empty);
+  assert.deepEqual(await fullHours(owner,second+'/hours'),empty);
   const redacted=await viewer(path);
   for(const secret of ['approvedMinutes','pendingMinutes','submittedByIdentityId',first.requestId])assert.equal(JSON.stringify(redacted).includes(secret),false);
   const hidden=await tenantPool.withTenantSession(b.tenantId,db=>db.query('SELECT * FROM volunteer_hour_events'));
@@ -266,7 +267,7 @@ test('Volunteer service records, independent review and retained history via aut
   for(const result of results)assert.deepEqual({...result,replayed:false},receipt(cal.signupId,input,1,'pending'));
   const records=await totals(45,180);
   assert.equal(records.length,3);
-  assert.deepEqual(await admin(second+'/hours'),empty);
+  assert.deepEqual(await fullHours(admin,second+'/hours'),empty);
  });
 
  await t.test('one receipt and one private audit entry per revision, without messages or other side effects',async()=>{

@@ -22,7 +22,7 @@ const pathFor=(path,selected)=>selected?`${path}?mapping=${encodeURIComponent(JS
 async function json(response,status){assert.equal(response.status(),status,await response.text());return response.json();}
 async function reports(page,mobile){
  if(mobile)await page.getByRole('button',{name:'Menu, open navigation',exact:true}).click();
- await page.getByRole('navigation').getByRole('button',{name:'Reports & data',exact:true}).click();
+ await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:'Reports & data',exact:true}).click();
  await page.getByRole('heading',{name:'Reports & data exchange',exact:true}).waitFor();
 }
 async function upload(page,source,name){

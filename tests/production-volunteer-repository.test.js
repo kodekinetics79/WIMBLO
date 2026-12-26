@@ -13,10 +13,10 @@ const cancel=()=>({...command('cancel',{expectedVersion:1,reason:'Changed availa
 
 function fixture(){
  const opportunity={opportunity_id:opportunityId,name:'Community day',description:'Help at reception',location:'Main hall',
-  status:'open',version:1,shift_count:'1',confirmed_count:'1',waitlisted_count:'1'};
- const shift={shift_id:shiftId,name:'Morning',starts_at:new Date(stamp),ends_at:new Date(endsAt),capacity:2,confirmed_count:'1',waitlisted_count:'1'};
+  status:'open',version:1,shift_count:'1',confirmed_count:'1',waitlisted_count:'1',page_at:'2026-12-20T12:00:00.000000Z'};
+ const shift={shift_id:shiftId,name:'Morning',starts_at:new Date(stamp),ends_at:new Date(endsAt),capacity:2,confirmed_count:'1',waitlisted_count:'1',page_at:'2026-12-20T12:00:00.000000Z'};
  const entry={shift_id:shiftId,signup_id:signupId,party_id:partyId,display_name:'Local member',status:'confirmed',version:1,
-  created_at:new Date(stamp),cancellation_reason:'private',email:'hidden'};
+  created_at:new Date(stamp),queue_number:'1',cancellation_reason:'private',email:'hidden'};
  const state={opportunity,shift,entry,taken:1,waiting:[],person:{eligible:true,overlap:false},role:'staff',
   receipts:new Map(),activities:[],audits:[],queries:[]};
  const one=value=>({rows:value?[value]:[]});
@@ -37,8 +37,10 @@ function fixture(){
    case 'signups':
     assert.match(sql,/import_retired_at IS NULL/);
     assert.match(sql,/is_deceased/);
-    return one({...entry,eligible:state.person.eligible});
-   case 'history':return one({action:'created',activity_id:randomUUID(),shift_id:null,signup_id:null,at:stamp,actor_identity_id:identityId});
+    return one({...entry,eligible:state.person.eligible,hours_locked:args[6]});
+   case 'opportunity-exists':return one(args[1]===opportunityId?{}:null);
+   case 'shift-exists':return one(args[1]===opportunityId&&args[2]===shiftId?{}:null);
+   case 'history':return one({page_at:'2026-12-20T12:00:00.000000Z',action:'created',activity_id:randomUUID(),shift_id:null,signup_id:null,at:stamp,actor_identity_id:identityId});
    case 'lock':
     assert.match(sql,/FOR UPDATE/);
     return one(args[1]===opportunityId?opportunity:null);
@@ -99,19 +101,21 @@ function fixture(){
 const waiter=()=>({signup_id:randomUUID(),version:1});
 
 test('list and detail show exact totals, UTC timestamps and retained cancelled entries without private data',async()=>{
- const {state,list,get}=fixture();
+ const {state,list,get,shifts,signups,activity}=fixture();
  state.role='viewer';state.entry.status='cancelled';
- const viewer=session('viewer');
- const [summary]=(await list({auth:viewer})).opportunities;
+ const viewer=session('viewer'),scope={auth:viewer,opportunityId};
+ const [summary]=(await list({auth:viewer})).items;
  assert.deepEqual([summary.shiftCount,summary.confirmedCount,summary.waitlistedCount],[1,1,1]);
- const result=await get({auth:viewer,opportunityId});
- assert.deepEqual(result.opportunity,summary);
- assert.deepEqual(result.shifts,[{shiftId,name:'Morning',startsAt:stamp,endsAt,capacity:2,confirmedCount:1,waitlistedCount:1}]);
- assert.deepEqual(result.signups,[{signupId,shiftId,partyId,displayName:'Local member',status:'cancelled',eligible:true,version:1,createdAt:stamp}]);
+ assert.deepEqual(await get(scope),{opportunity:summary});
+ assert.deepEqual((await shifts(scope)).items,[{shiftId,name:'Morning',startsAt:stamp,endsAt,capacity:2,confirmedCount:1,waitlistedCount:1}]);
+ const roster={...scope,shiftId};
+ assert.deepEqual((await signups(roster)).items,
+  [{signupId,shiftId,partyId,displayName:'Local member',status:'cancelled',eligible:true,version:1,createdAt:stamp,hoursLocked:false}]);
  state.person.eligible=false;
- assert.equal((await get({auth:viewer,opportunityId})).signups[0].eligible,false);
- assert.equal(result.history[0].at,stamp);
- await assert.rejects(get({auth:viewer,opportunityId:randomUUID()}),{status:404});
+ assert.equal((await signups(roster)).items[0].eligible,false);
+ assert.equal((await activity(scope)).items[0].at,stamp);
+ for(const read of [get,shifts,activity])await assert.rejects(read({auth:viewer,opportunityId:randomUUID()}),{status:404});
+ await assert.rejects(signups({...roster,shiftId:randomUUID()}),{status:404});
 });
 
 test('creation and new shifts return server IDs, one matching activity and one actor-bound audit each',async()=>{
@@ -216,7 +220,7 @@ test('close is administrator-only and versioned; staff cannot bypass role, lifec
  const saved=await mutate(input);
  assert.equal(state.audits[0].action,'volunteer.closed');
  state.paused='volunteer';
- assert.equal((await list({auth:input.auth})).opportunities.length,1);
+ assert.equal((await list({auth:input.auth})).items.length,1);
  await assert.rejects(mutate(input),{status:403});
  state.paused='core';
  await assert.rejects(list({auth:input.auth}),{status:403});

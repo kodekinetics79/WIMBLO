@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {cursorScope,decodeCursor,pageOf,readPage} from './volunteerPages.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Volunteer access is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The opportunity, shift, signup or person was not found.');
@@ -11,41 +12,100 @@ const totals=`count(*) FILTER (WHERE v.status='confirmed') AS confirmed_count,
  count(*) FILTER (WHERE v.status='waitlisted') AS waitlisted_count`;
 const active=`p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased`;
 
-async function summaries(db,tenantId,opportunityId){
- const {rows}=await db.query(`/*volunteer:summary*/ SELECT o.opportunity_id,o.name,o.description,o.location,o.status,o.version,
-  count(DISTINCT s.shift_id) AS shift_count,${totals}
-  FROM volunteer_opportunities o
-  LEFT JOIN volunteer_shifts s ON s.tenant_id=o.tenant_id AND s.opportunity_id=o.opportunity_id
-  LEFT JOIN volunteer_signups v ON v.tenant_id=s.tenant_id AND v.opportunity_id=s.opportunity_id AND v.shift_id=s.shift_id
-  WHERE o.tenant_id=$1 AND ($2::uuid IS NULL OR o.opportunity_id=$2)
-  GROUP BY o.tenant_id,o.opportunity_id,o.name,o.description,o.location,o.status,o.version,o.created_at
-  ORDER BY o.created_at DESC,o.opportunity_id`,[tenantId,opportunityId]);
- return rows.map(o=>({opportunityId:o.opportunity_id,name:o.name,description:o.description,location:o.location,status:o.status,
-  version:o.version,shiftCount:Number(o.shift_count),...counts(o)}));
+// Sort keys keep full database precision, so rows sharing a millisecond are not skipped.
+const pageAt=column=>`to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS page_at`;
+
+function paged({list,tenantId,opportunityId=null,shiftId=null,query,allowed=[],kinds}){
+ const {limit,cursor,filters}=readPage(query,allowed);
+ const scope=cursorScope(list,tenantId,opportunityId,shiftId,filters);
+ return {limit,filters,after:decodeCursor(cursor,scope,kinds)??kinds.map(()=>null),
+  page:(rows,keyOf,item)=>pageOf(rows,limit,scope,keyOf,item)};
+}
+
+const summary=o=>({opportunityId:o.opportunity_id,name:o.name,description:o.description,location:o.location,status:o.status,
+ version:o.version,shiftCount:Number(o.shift_count),...counts(o)});
+
+async function summaries(db,tenantId,opportunityId,[at,id],limit){
+ const {rows}=await db.query(`/*volunteer:summary*/ SELECT o.*,c.*,${pageAt('o.created_at')}
+  FROM (SELECT tenant_id,opportunity_id,name,description,location,status,version,created_at FROM volunteer_opportunities
+   WHERE tenant_id=$1 AND ($2::uuid IS NULL OR opportunity_id=$2)
+    AND ($3::timestamptz IS NULL OR (created_at<=$3 AND (created_at<$3 OR opportunity_id>$4::uuid)))
+   ORDER BY created_at DESC,opportunity_id LIMIT $5) o
+  CROSS JOIN LATERAL (SELECT count(DISTINCT s.shift_id) AS shift_count,${totals}
+   FROM volunteer_shifts s LEFT JOIN volunteer_signups v
+    ON v.tenant_id=s.tenant_id AND v.opportunity_id=s.opportunity_id AND v.shift_id=s.shift_id
+   WHERE s.tenant_id=o.tenant_id AND s.opportunity_id=o.opportunity_id) c
+  ORDER BY o.created_at DESC,o.opportunity_id`,[tenantId,opportunityId,at,id,limit]);
+ return rows;
+}
+
+async function opportunities(db,tenantId,query){
+ const {limit,after,page}=paged({list:'opportunities',tenantId,query,kinds:['time','id']});
+ return page(await summaries(db,tenantId,null,after,limit+1),o=>[o.page_at,o.opportunity_id],summary);
 }
 
 async function detail(db,tenantId,opportunityId){
- const [opportunity]=await summaries(db,tenantId,opportunityId);
+ const [opportunity]=await summaries(db,tenantId,opportunityId,[null,null],1);
  if(!opportunity)missing();
- const scope=[tenantId,opportunityId];
- const {rows:shifts}=await db.query(`/*volunteer:shifts*/ SELECT s.shift_id,s.name,s.starts_at,s.ends_at,s.capacity,${totals}
-  FROM volunteer_shifts s LEFT JOIN volunteer_signups v
-   ON v.tenant_id=s.tenant_id AND v.opportunity_id=s.opportunity_id AND v.shift_id=s.shift_id
-  WHERE s.tenant_id=$1 AND s.opportunity_id=$2 GROUP BY s.shift_id,s.name,s.starts_at,s.ends_at,s.capacity
-  ORDER BY s.starts_at,s.shift_id`,scope);
- const {rows:signups}=await db.query(`/*volunteer:signups*/ SELECT v.signup_id,v.shift_id,v.party_id,p.display_name,v.status,v.version,v.created_at,
-  (${active}) IS TRUE AS eligible
+ return {opportunity:summary(opportunity)};
+}
+
+async function requireOpportunity(db,tenantId,opportunityId){
+ const {rows}=await db.query(`/*volunteer:opportunity-exists*/ SELECT 1 FROM volunteer_opportunities
+  WHERE tenant_id=$1 AND opportunity_id=$2`,[tenantId,opportunityId]);
+ if(!rows.length)missing();
+}
+
+async function shifts(db,tenantId,opportunityId,query){
+ const {limit,filters,after:[at,id],page}=paged({list:'shifts',tenantId,opportunityId,query,allowed:['shiftId'],kinds:['time','id']});
+ await requireOpportunity(db,tenantId,opportunityId);
+ const {rows}=await db.query(`/*volunteer:shifts*/ SELECT s.*,c.*,${pageAt('s.starts_at')}
+  FROM (SELECT tenant_id,opportunity_id,shift_id,name,starts_at,ends_at,capacity FROM volunteer_shifts
+   WHERE tenant_id=$1 AND opportunity_id=$2 AND ($3::uuid IS NULL OR shift_id=$3)
+    AND ($4::timestamptz IS NULL OR (starts_at>=$4 AND (starts_at>$4 OR shift_id>$5::uuid)))
+   ORDER BY starts_at,shift_id LIMIT $6) s
+  CROSS JOIN LATERAL (SELECT ${totals} FROM volunteer_signups v
+   WHERE v.tenant_id=s.tenant_id AND v.opportunity_id=s.opportunity_id AND v.shift_id=s.shift_id) c
+  ORDER BY s.starts_at,s.shift_id`,[tenantId,opportunityId,filters.shiftId??null,at,id,limit+1]);
+ return page(rows,s=>[s.page_at,s.shift_id],
+  s=>({shiftId:s.shift_id,name:s.name,startsAt:iso(s.starts_at),endsAt:iso(s.ends_at),capacity:s.capacity,...counts(s)}));
+}
+
+// hoursVisible: whether pending or approved service blocks cancellation is staff-only.
+async function signups(db,tenantId,opportunityId,shiftId,query,hoursVisible){
+ const {limit,filters,after:[queue],page}=paged({list:'signups',tenantId,opportunityId,shiftId,query,allowed:['status','q'],kinds:['number']});
+ const {rows:found}=await db.query(`/*volunteer:shift-exists*/ SELECT 1 FROM volunteer_shifts
+  WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3`,[tenantId,opportunityId,shiftId]);
+ if(!found.length)missing();
+ const {rows}=await db.query(`/*volunteer:signups*/ SELECT v.signup_id,v.shift_id,v.party_id,p.display_name,v.status,v.version,v.created_at,
+  v.queue_number::text AS queue_number,(${active}) IS TRUE AS eligible,
+  $7::boolean AND coalesce((SELECT e.action IN ('submitted','approved') FROM volunteer_hour_events e
+   WHERE e.tenant_id=v.tenant_id AND e.opportunity_id=v.opportunity_id AND e.shift_id=v.shift_id AND e.signup_id=v.signup_id
+   ORDER BY e.version DESC LIMIT 1),false) AS hours_locked
   FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
   LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
-  WHERE v.tenant_id=$1 AND v.opportunity_id=$2 ORDER BY v.shift_id,v.queue_number`,scope);
- const {rows:history}=await db.query(`/*volunteer:history*/ SELECT activity_id,action,shift_id,signup_id,actor_identity_id,at
-  FROM volunteer_activities WHERE tenant_id=$1 AND opportunity_id=$2 ORDER BY at DESC,activity_id`,scope);
- return {opportunity,
-  shifts:shifts.map(s=>({shiftId:s.shift_id,name:s.name,startsAt:iso(s.starts_at),endsAt:iso(s.ends_at),capacity:s.capacity,...counts(s)})),
-  signups:signups.map(v=>({signupId:v.signup_id,shiftId:v.shift_id,partyId:v.party_id,displayName:v.display_name,
-   status:v.status,eligible:v.eligible,version:v.version,createdAt:iso(v.created_at)})),
-  history:history.map(h=>({activityId:h.activity_id,action:h.action,shiftId:h.shift_id,signupId:h.signup_id,actorIdentityId:h.actor_identity_id,at:iso(h.at)}))
- };
+  WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND v.shift_id=$3 AND ($4::text IS NULL OR v.status=$4)
+   AND ($5::text IS NULL OR strpos(lower(p.display_name),lower($5))>0 OR v.party_id::text=lower($5) OR v.signup_id::text=lower($5))
+   AND ($6::bigint IS NULL OR v.queue_number>$6::bigint)
+  ORDER BY v.queue_number LIMIT $8`,
+ [tenantId,opportunityId,shiftId,filters.status??null,filters.q??null,queue,hoursVisible,limit+1]);
+ return page(rows,v=>[v.queue_number],v=>({signupId:v.signup_id,shiftId:v.shift_id,partyId:v.party_id,displayName:v.display_name,
+  status:v.status,eligible:v.eligible,version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked}));
+}
+
+async function activity(db,tenantId,opportunityId,query){
+ const {limit,after:[at,id],page}=paged({list:'history',tenantId,opportunityId,query,kinds:['time','id']});
+ await requireOpportunity(db,tenantId,opportunityId);
+ const {rows}=await db.query(`/*volunteer:history*/ SELECT a.*,s.name AS shift_name,p.display_name,${pageAt('a.at')}
+  FROM (SELECT tenant_id,opportunity_id,activity_id,action,shift_id,signup_id,actor_identity_id,at FROM volunteer_activities
+   WHERE tenant_id=$1 AND opportunity_id=$2 AND ($3::timestamptz IS NULL OR (at<=$3 AND (at<$3 OR activity_id>$4::uuid)))
+   ORDER BY at DESC,activity_id LIMIT $5) a
+  LEFT JOIN volunteer_shifts s ON s.tenant_id=a.tenant_id AND s.opportunity_id=a.opportunity_id AND s.shift_id=a.shift_id
+  LEFT JOIN volunteer_signups v ON v.tenant_id=a.tenant_id AND v.opportunity_id=a.opportunity_id AND v.shift_id=a.shift_id AND v.signup_id=a.signup_id
+  LEFT JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
+  ORDER BY a.at DESC,a.activity_id`,[tenantId,opportunityId,at,id,limit+1]);
+ return page(rows,h=>[h.page_at,h.activity_id],h=>({activityId:h.activity_id,action:h.action,shiftId:h.shift_id,signupId:h.signup_id,
+  shiftName:h.shift_name??null,displayName:h.display_name??null,actorIdentityId:h.actor_identity_id,at:iso(h.at)}));
 }
 
 async function write(db,sql,args){
@@ -247,8 +307,12 @@ export function createVolunteerRepository({tenantPool,moduleService,auditService
  }
 
  return Object.freeze({
-  list:({auth})=>run(auth,'read',async(db,tenantId)=>({opportunities:await summaries(db,tenantId,null)})),
+  list:({auth,query={}})=>run(auth,'read',(db,tenantId)=>opportunities(db,tenantId,query)),
   get:({auth,opportunityId})=>run(auth,'read',(db,tenantId)=>detail(db,tenantId,opportunityId)),
+  shifts:({auth,opportunityId,query={}})=>run(auth,'read',(db,tenantId)=>shifts(db,tenantId,opportunityId,query)),
+  signups:({auth,opportunityId,shiftId,query={}})=>run(auth,'read',
+   (db,tenantId)=>signups(db,tenantId,opportunityId,shiftId,query,auth.membership.role!=='viewer')),
+  activity:({auth,opportunityId,query={}})=>run(auth,'read',(db,tenantId)=>activity(db,tenantId,opportunityId,query)),
   mutate
  });
 }

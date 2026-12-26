@@ -26,7 +26,7 @@ const preference={enabled:false,version:0};
 const opportunities={opportunities:[{...opportunity,reminderCount:0,nextReminderAt:null}]};
 const detail={opportunity,preference,shifts:[assigned]},base='/volunteer-self/opportunities';
 const access={admin:true,write:true};
-const open={...opportunity,status:'open'},closed={...opportunity,status:'closed'};
+const open={...opportunity,status:'open',shiftCount:1},closed={...open,status:'closed'};
 const fail=status=>{throw Object.assign(new Error('private message'),{status});};
 const receipt=(body,patch={})=>({requestId:body.requestId,opportunityId,shiftId,signupId,status:'confirmed',replayed:false,...patch});
 const render=(name,props)=>renderToStaticMarkup(React.createElement(component()[name],props));
@@ -42,13 +42,13 @@ function setup(name,reply,props={},page,source){
   useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}},page,source)[name];
  const client={request:async(path,options)=>{calls.push({path,...options});return reply(calls.length,options);}};
- const tree=()=>{i=0;effects.length=0;return Component({session,client,access,opportunity:open,shifts:[shift],memberships:[],...props});};
+ const tree=()=>{i=0;effects.length=0;return Component({session,client,access,opportunity:open,memberships:[],...props});};
  const click=label=>{
   const el=find(tree(),n=>n.type==='button'&&(n.props.children===label||n.props['aria-label']===label));
   assert.ok(el,label);assert.ok(!el.props.disabled);return el.props.onClick();
  };
  const mount=async()=>{tree();effects[0]();await new Promise(done=>setImmediate(done));};
- return {calls,tree,click,mount,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
+ return {calls,tree,click,mount,effects,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
 }
 
 const tick=()=>new Promise(done=>setImmediate(done));
@@ -73,6 +73,7 @@ const due={...assigned,startsAt:tomorrow,reminderDue:true,leadMinutes:4320};
 const upcoming={opportunity,preference:prefOn,shifts:[due]};
 const listDue={opportunities:[{...opportunity,reminderCount:1,nextReminderAt:tomorrow}]};
 const control={access,opportunity:open,shift,rule};
+const rules=(...list)=>({items:list.map(item=>({...item,name:shift.name,startsAt:shift.startsAt})),nextCursor:null});
 const personal=(reply,page)=>setup('SelfSession',reply,{},page,'VolunteerSelf');
 test('coordinator configures one rule per open future shift with a positive whole minute interval',()=>{
  const command=ruleCommand(control,'4320');
@@ -87,12 +88,17 @@ test('coordinator configures one rule per open future shift with a positive whol
  const disabled=ruleCommand({...control,rule:enabled,disable:true});
  assert.deepEqual(disabled.body,{requestId:disabled.body.requestId,expectedVersion:1,enabled:false,leadMinutes:4320});
 });
-test('all rules must match exactly one shift and omit personal data',async()=>{
- const api=createReminderApi({request:async()=>({rules:[{...enabled,identityId,partyId}]})});
- assert.deepEqual(await api.list(open,[shift]),[enabled]);
- for(const rules of [[],[enabled,enabled],[{...rule,enabled:true}],[{...enabled,leadMinutes:0}],[{...enabled,shiftId:randomUUID()}]]){
-  await assert.rejects(createReminderApi({request:async()=>({rules})}).list(open,[shift]));
+test('each rule names one shift once and omits personal data',async()=>{
+ const read=reply=>createReminderApi({request:async()=>reply}).list(open,{});
+ assert.deepEqual(await read(rules({...enabled,identityId,partyId})),rules(enabled));
+ for(const reply of [rules(enabled,enabled),rules({...rule,enabled:true}),rules({...enabled,leadMinutes:0}),
+  rules({...enabled,shiftId:'other'}),{items:[enabled],nextCursor:null},{rules:[enabled]}]){
+  await assert.rejects(read(reply));
  }
+ const one=createReminderApi({request:async path=>{assert.match(path,/reminders\?shiftId=/);return rules(enabled);}});
+ await one.list(open,{shiftId});
+ await assert.rejects(one.list(open,{shiftId:randomUUID()}));
+ assert.throws(()=>verifyReminder([],ruleCommand(control,'4320'),{version:1,enabled:true}));
 });
 test('the personal preference belongs to this exact assignment and always needs an explicit change',()=>{
  const opt=preferenceCommand(opportunity,preference);
@@ -114,11 +120,11 @@ test('response mismatch on a rule or preference never confirms a change',async()
  assert.match(verifyReminder({...upcoming,preference:{version:2,enabled:false}},command,{version:1,enabled:true}),/off/i);
 });
 test('staff panel hides rules from read-only roles and never offers personal consent controls',async()=>{
- assert.equal(render('VolunteerReminders',{access:{write:false},opportunity:open,shifts:[shift]}),'');
- const h=setup('VolunteerReminders',n=>({rules:[n===1?rule:enabled]}));
+ assert.equal(render('VolunteerReminders',{access:{write:false},opportunity:open}),'');
+ const h=setup('VolunteerReminders',n=>rules(n===1?rule:enabled));
  await h.mount();assert.match(h.html(),/Set reminder/);assert.doesNotMatch(h.html(),/Turn on reminders|Confirm opt-in/);
  await h.click('Refresh reminders');assert.match(h.html(),/4320 minutes before start/);assert.match(h.html(),/Disable reminder/);
- const ended=setup('VolunteerReminders',()=>({rules:[enabled]}),{opportunity:closed});
+ const ended=setup('VolunteerReminders',()=>rules(enabled),{opportunity:closed});
  await ended.mount();assert.doesNotMatch(ended.html(),/Set reminder|Edit reminder|Disable reminder/);
 });
 test('a private notice appears only on opted-in confirmed shifts; a quiet refresh clears it after withdrawal',async()=>{
@@ -157,7 +163,7 @@ test('a quiet preference change invalidates an older opt-in dialog and never sub
  assert.doesNotMatch(h.html(),/Confirm opt-in/);assert.match(h.html(),/Turn off reminders/);assert.ok(h.calls.every(c=>!c.method));
 });
 test('loss of authorization drops both scheduling controls and personal data',async()=>{
- const h=setup('VolunteerReminders',n=>n===1?{rules:[enabled]}:fail(403));
+ const h=setup('VolunteerReminders',n=>n===1?rules(enabled):fail(403));
  await h.mount();await h.click('Refresh reminders');assert.doesNotMatch(h.html(),/4320|Disable reminder|private message/);
  const page=visibility(),p=personal(n=>n===1?listDue:n===2?upcoming:fail(404),page);
  await p.mount();await p.click('Open '+opportunity.name);p.click('Turn off reminders');page.run(30000);await tick();
@@ -192,7 +198,7 @@ test('an opt-in lost during blur stays bound to the original assignment and neve
 });
 test('disabled reminders retain the last interval without becoming active on refresh',async()=>{
  const off={...enabled,enabled:false,version:2};
- const h=setup('VolunteerReminders',n=>({rules:[n===1?enabled:off]}));
+ const h=setup('VolunteerReminders',n=>rules(n===1?enabled:off));
  await h.mount();h.click('Disable reminder');
  const props=find(h.tree(),n=>n.type.name==='ReminderDialog').props;
  const cmd=ruleCommand(props);
@@ -202,7 +208,7 @@ test('disabled reminders retain the last interval without becoming active on ref
  assert.equal(find(h.tree(),n=>n.type.name==='ReminderDialog').props.rule.leadMinutes,4320);
 });
 test('a confirmed rule change followed by server failure retries the read without another mutation',async()=>{
- const h=setup('VolunteerReminders',n=>n===1?{rules:[rule]}:n===2?fail(503):{rules:[enabled]});
+ const h=setup('VolunteerReminders',n=>n===1?rules(rule):n===2?fail(503):rules(enabled));
  await h.mount();h.click('Set reminder');
  const props=find(h.tree(),n=>n.type.name==='ReminderDialog').props;
  const cmd=ruleCommand(props,'4320');
@@ -210,4 +216,33 @@ test('a confirmed rule change followed by server failure retries the read withou
  assert.match(h.html(),/Change accepted/);assert.doesNotMatch(h.html(),/Set reminder/);
  await h.click('Refresh reminders');assert.match(h.html(),/4320 minutes before start/);
  assert.ok(h.calls.every(c=>!c.method));
+});
+test('a plain refresh after a verified rule change does not repeat its notice',async()=>{
+ const h=setup('VolunteerReminders',n=>rules(n===1?rule:enabled));
+ await h.mount();h.click('Set reminder');
+ const props=find(h.tree(),n=>n.type.name==='ReminderDialog').props;
+ const cmd=ruleCommand(props,'4320');
+ await props.onSaved(cmd,{...enabled,requestId:cmd.body.requestId,replayed:false});
+ const notice=()=>find(h.tree(),n=>n.props.className==='ev-notice');
+ assert.ok(notice());
+ await h.click('Refresh reminders');await tick();
+ assert.equal(notice(),undefined);
+});
+test('the start-time timer also covers the just-saved rule that is not on the loaded page',async()=>{
+ const later={...rules(rule).items[0],shiftId:randomUUID(),startsAt:'2099-12-31T10:00:00.000Z'};
+ const soon={...rules(enabled).items[0],startsAt:tomorrow};
+ const page=items=>({items,nextCursor:null});
+ const h=setup('VolunteerReminders',n=>n===1?page([later]):n===2?page([soon]):page([later]));
+ await h.mount();
+ find(h.tree(),n=>n.type==='button'&&n.props.children==='Set reminder').props.onClick();
+ const props=find(h.tree(),n=>n.type.name==='ReminderDialog').props;
+ const cmd=ruleCommand({...props,shift:soon,rule:{...rule}},'4320');
+ await props.onSaved(cmd,{...enabled,requestId:cmd.body.requestId,replayed:false});
+ assert.ok(h.html().includes(tomorrow));
+ const delays=[],timeout=globalThis.setTimeout;
+ globalThis.window={};globalThis.setTimeout=(fn,ms)=>{delays.push(ms);return 0;};
+ try{h.tree();h.effects[1]();}
+ finally{globalThis.setTimeout=timeout;delete globalThis.window;}
+ assert.equal(delays.length,1);
+ assert.ok(delays[0]<=24*60*60000,String(delays[0]));
 });
