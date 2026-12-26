@@ -57,9 +57,11 @@ export function ServiceSession({client,access}){
  const [taskLocked,setTaskLocked]=useState(false);
  const [view,setView]=useState({loading:true}),[filters,setFilters]=useState(empty),[selection,setSelection]=useState({});
  const [choices,setChoices]=useState(null),[pending,setPending]=useState(null),[dialog,setDialog]=useState(null);
- const flight=useRef(null),focus=useRef(null);
+ const flight=useRef(null),focus=useRef(null),origin=useRef(null);
  async function load(target={},saved=null){
   flight.current?.abort();setDialog(null);setPending(null);
+  // After a save the closing dialog moves focus itself, so there is no starting point to compare.
+  origin.current=saved?null:globalThis.document?.activeElement;
   const controller=new AbortController(),{signal}=controller;flight.current=controller;
   setView({target,loading:true});
   const {queues,caseId,page=1,version}=target;
@@ -97,7 +99,11 @@ export function ServiceSession({client,access}){
  useEffect(()=>{
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading&&!view.idle)focus.current?.focus();
+  if(view.loading||view.idle)return;
+  // Do not pull focus from a Service control the person reached while this load was running.
+  const started=origin.current,active=globalThis.document?.activeElement;origin.current=null;
+  if(started&&active!==started&&active?.closest?.('.svc-workspace :is(button,a[href],input,select,textarea)'))return;
+  focus.current?.focus();
  },[view,pending]);
  const {target={},list,queues,detail,members}=view;
  const row=detail?.case,isQueues=Boolean(target.queues),isOverview=Boolean(target.overview);
