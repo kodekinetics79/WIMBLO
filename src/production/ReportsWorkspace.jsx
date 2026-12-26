@@ -71,6 +71,15 @@ export const REPORT_DATASETS=Object.freeze({
       ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net as entered (text)','text'],
       ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net as entered (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
       ['createdAt','Entered','date'],['postedAt','Posted','date']])}),
+  // Real money that staff took and recorded. It is never called a test.
+  offline_payments:Object.freeze({label:'Payments recorded by hand',pack:'payments',pulse:'Hand payment pulse',noun:'payments recorded by hand',utc:true,savable:false,roles:['owner','admin'],dateBasis:'First recorded date (UTC)',
+    note:'Net is what is still held: money returned is taken off, and a void payment has a net of zero.',
+    fixedColumns:['recordType'],defaultColumns:['recordType','status','method','receivedOn','netText'],
+    fields:fields([['recordType','Record type','text'],['status','Status','text',['Received','Void']],['partyId','Person ID','id'],['termVersion','Membership term number','integer'],
+      ['method','Method','text',['Cash','Cheque','Bank transfer']],['reference','Cheque or transfer reference','text'],['amountText','Amount received (text)','text'],
+      ['amountMinor','Amount received (smallest currency unit)','integer'],['returnedText','Returned (text)','text'],['returnedMinor','Returned (smallest currency unit)','integer'],
+      ['netText','Net held (text)','text'],['netMinor','Net held (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
+      ['receivedOn','Received on','date'],['returnedOn','Returned on','date'],['recordedAt','First recorded','date']])}),
   marketing_campaigns:Object.freeze({label:'Marketing campaigns',pack:'marketing',pulse:'Campaign pulse',noun:'marketing campaigns',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Latest change date (UTC)',
     fixedColumns:['emailDelivery'],defaultColumns:['emailDelivery','name','status','recipientCount','testRunAt'],
     fields:fields([['emailDelivery','Email sending','text'],['name','Name','text'],['status','Status','text',['draft','approved']],['recipientCount','Recipients','integer'],['approvedAt','Approved','date'],
@@ -95,6 +104,7 @@ export function reportDatasets({person,organization,donor,gift,opportunity,volun
   const signups=steward&&`${steward} shift sign-ups`,hours=steward&&`${steward} hour entries`;
   return {...base,
     event_registrations:worded(base.event_registrations,{},personId),memberships:worded(base.memberships,{},personId),payment_records:worded(base.payment_records,{},personId),
+    offline_payments:worded(base.offline_payments,{},personId),
     volunteer_signups:worded(base.volunteer_signups,steward?{label:`${volunteer.singular} shift sign-ups`,noun:signups,caption:signups}:{},personId),
     volunteer_hours:worded(base.volunteer_hours,steward?{label:`${volunteer.singular} hours`,noun:hours,caption:`${steward} hours`}:{},personId),
     service_cases:worded(base.service_cases,matters?{label:`Service ${lower(cases.plural)}`,noun:matters,caption:matters,pulse:`${cases.singular} pulse`}:{}),
