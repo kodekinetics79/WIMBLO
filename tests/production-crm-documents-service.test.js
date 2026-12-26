@@ -51,11 +51,27 @@ test('a dead scanner is not offered and nothing is scanned or stored',async()=>{
  await assert.rejects(f.service.upload(input()),{status:503,message:'File uploads are not available yet.'});
  assert.equal(scans,0);assert.equal(f.backend.size(),0);
 });
-test('a live scanner is offered, and a failed scan withdraws the offer',async()=>{
- const f=fixture({scanner:async()=>({status:'unavailable'})});
+test('after a failed scan the offer follows a fresh probe',async()=>{
+ let ready=true;const f=fixture({scanner:async()=>({status:'unavailable'}),ready:()=>ready});
  assert.equal((await f.service.list(input())).uploadAvailable,true);
  await assert.rejects(f.service.upload(input()),{status:503});
+ assert.equal((await f.service.list(input())).uploadAvailable,true);
+ await assert.rejects(f.service.upload(input()),{status:503});
+ ready=false;
  assert.equal((await f.service.list(input())).uploadAvailable,false);
+ assert.equal(f.backend.size(),0);
+});
+test('a subject edited during the scan leaves no object behind',async()=>{
+ let f;f=fixture({scanner:async({sha256})=>{f.changeSubject();return {status:'clean',sha256,engine:'test-only'};}});
+ let records=0;f.repository.recordScan=async()=>{records++;};
+ await assert.rejects(f.service.upload(input()),{status:409});
+ assert.equal(f.backend.size(),0);assert.equal((await f.catalog.list({tenantId})).length,0);assert.equal(records,0);
+});
+test('the bytes scanned are the bytes stored, without a second copy',async()=>{
+ let scanned,stored;const f=fixture({scanner:async({bytes,sha256})=>{scanned=bytes;return {status:'clean',sha256,engine:'test-only'};}}),put=f.store.put,sent=input();
+ f.store.put=async x=>{stored=x.bytes;return put(x);};
+ await f.service.upload(sent);
+ assert.equal(scanned,sent.bytes);assert.equal(stored,sent.bytes);
 });
 test('the scan is finished before the first storage write',async()=>{
  const order=[],f=fixture({scanner:async({sha256})=>{order.push('scan');return {status:'clean',sha256,engine:'test-only'};}}),put=f.store.put;

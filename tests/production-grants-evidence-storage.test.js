@@ -65,3 +65,10 @@ test('grant storage refuses tampered, cross-tenant, stale and unversioned metada
  await assert.rejects(loadEvidenceObject(input),{status:503});
  await assert.rejects(loadEvidenceObject({...input,objectId:randomUUID()}));
 });
+
+test('the bytes scanned are the bytes stored, without a second copy',async()=>{
+ const {args,store}=fixture(),put=store.put;let scanned,stored;
+ store.put=async input=>{stored=input.bytes;return put.call(store,input);};
+ await saveEvidenceObject({...args,scanDocument:async data=>{scanned=data.bytes;return {sha256:sha256(data.bytes),engine:'local-fixture',status:'clean'};}});
+ assert.equal(scanned,args.bytes);assert.equal(stored,args.bytes);
+});

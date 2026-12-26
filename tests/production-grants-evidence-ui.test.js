@@ -165,6 +165,7 @@ test('uploads are offered only while the server says so; downloads stay',()=>{
  const off=render({uploadAvailable:false});
  assert.doesNotMatch(off,/Upload evidence/);
  assert.match(off,/<p[^>]*role="status"[^>]*>File uploads are not available yet\./);
+ assert.match(off,/File uploads are not available yet\.[^<]*<button type="button"[^>]*>Retry<\/button>/);
  assert.ok(off.includes('Download evidence Local report'));assert.ok(off.includes('Register document'));
  assert.doesNotMatch(render(null),/Upload evidence|not available yet/);
 });

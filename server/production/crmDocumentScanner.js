@@ -8,19 +8,22 @@ const ENGINE = 'ClamAV';
 const unavailable = reason => ({status: 'unavailable', reason});
 const PROBE_MS = 2000;
 const MAX_SIGNATURE_AGE_MS = 3 * 86400000;
+const MAX_CLOCK_SKEW_MS = 5 * 60000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // "ClamAV <engine>/<database>/<ctime of the signatures>". Without a loaded
 // database clamd reports only the engine, which is not ready.
 const VERSION_REPLY = /^ClamAV [0-9][0-9A-Za-z.+~-]*\/[1-9]\d*\/(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ 0123]\d| [1-9]) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d) (\d{4})\x00$/;
 
-// ctime has no time zone. Reading it as UTC is at most 14 hours out.
+// ctime carries no time zone, so clamd must run in UTC. A daemon set ahead of UTC
+// reads as dated in the future and is refused; one set behind UTC looks older
+// than it is by its offset.
 function signatureCheck(reply) {
   const match = VERSION_REPLY.exec(reply);
   if (!match) return 'invalid_reply';
   const [, month, day, hour, minute, second, year] = match;
   const at = Date.UTC(Number(year), MONTHS.indexOf(month), Number(day), Number(hour), Number(minute), Number(second));
   const age = Date.now() - at;
-  if (new Date(at).getUTCDate() !== Number(day) || age < -86400000) return 'invalid_reply';
+  if (new Date(at).getUTCDate() !== Number(day) || age < -MAX_CLOCK_SKEW_MS) return 'invalid_reply';
   return age > MAX_SIGNATURE_AGE_MS ? 'stale_signatures' : null;
 }
 
@@ -43,6 +46,7 @@ function boundedInteger(value, fallback, maximum, name) {
  * Failure: {status: 'unavailable', reason}. Configuration errors throw TypeError.
  * contentType never bypasses scanning. Engine identifies the protocol adapter,
  * not an attested daemon version or signature-database freshness receipt.
+ * The caller's bytes are copied before use and never changed.
  * scanDocument.probe() asks clamd PING and VERSION within 2 s (less if timeoutMs
  * is lower) and returns {status: 'ready'} only when signatures are at most 3 days
  * old, else {status: 'unavailable', reason}.

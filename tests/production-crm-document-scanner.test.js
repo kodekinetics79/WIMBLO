@@ -216,7 +216,7 @@ async function commandDaemon(t, replies) {
 const probeOf = options => createClamAvDocumentScanner(options).probe();
 
 test('probe is ready only for an exact PONG and signatures no older than three days', async t => {
-  for (const age of [0, 2.9]) {
+  for (const age of [-2 / 1440, 0, 2.9]) {
     const fake = await commandDaemon(t, {'zPING\0': 'PONG\0', 'zVERSION\0': versionReply(age)});
     assert.deepEqual(await probeOf(fake.options), {status: 'ready'});
     assert.deepEqual(fake.commands.sort(), ['zPING\0', 'zVERSION\0']);
@@ -228,6 +228,7 @@ test('probe refuses stale, future or garbled answers', async t => {
   for (const [ping, version, reason] of [
     ['PONG\0', versionReply(3.1), 'stale_signatures'],
     ['PONG\0', versionReply(-2), 'invalid_reply'],
+    ['PONG\0', versionReply(-10 / 1440), 'invalid_reply'],
     ['PONG\0', 'ClamAV 1.4.2\0', 'invalid_reply'],
     ['PONG\0', good.slice(0, -1), 'invalid_reply'],
     ['PONG\0', good + 'extra', 'invalid_reply'],
@@ -254,17 +255,23 @@ test('probe bounds a silent daemon, and reports a missing or unconfigured one', 
 });
 
 function healthFixture(status = 'ready') {
-  const f = {status, probes: 0, now: 0, hold: null, verdict: 'clean'};
+  const f = {status, reason: undefined, probes: 0, now: 0, hold: null, verdict: 'clean', starts: [], lines: []};
   const scanDocument = async () => {
     if (f.verdict === 'throw') throw new Error('gone');
     return {status: f.verdict};
   };
   scanDocument.probe = async () => {
     f.probes++;
+    f.starts.push(f.now);
+    const answer = {status: f.status, reason: f.reason};
     await f.hold;
-    return {status: f.status};
+    return answer;
   };
-  f.health = createScannerHealth(scanDocument, {clock: () => f.now});
+  f.health = createScannerHealth(scanDocument, {clock: () => f.now, wait: async ms => { f.now += ms; }, log: line => f.lines.push(line)});
+  f.failScan = async (verdict = 'unavailable') => {
+    f.verdict = verdict;
+    await f.health.scan({}).catch(() => {});
+  };
   return f;
 }
 
@@ -285,19 +292,75 @@ test('health shares one probe among 50 checks and caches ready for 60 seconds, u
   assert.equal(f.probes, 3);
 });
 
-test('a failed scan closes the gate at once, even while a probe is in flight', async () => {
-  for (const verdict of ['unavailable', 'throw']) {
-    const f = healthFixture();
-    let release;
-    f.hold = new Promise(resolve => { release = resolve; });
-    const early = f.health.available();
-    f.verdict = verdict;
-    await f.health.scan({}).catch(() => {});
-    release();
-    assert.equal(await early, false);
-    assert.equal(await f.health.available(), false);
-    f.now = 10000;
-    assert.equal(await f.health.available(), true);
+test('repeated failed scans leave uploads open to others while the probe answers', async () => {
+  const f = healthFixture();
+  assert.equal(await f.health.available(), true);
+  for (const verdict of ['unavailable', 'throw', 'unavailable']) {
+    await f.failScan(verdict);
+    assert.deepEqual(await Promise.all([f.health.available(), f.health.available()]), [true, true]);
+  }
+  assert.equal(f.probes, 4);
+  assert.deepEqual(f.starts, [0, 1000, 2000, 3000], 're-probes are at least a second apart');
+  assert.deepEqual(f.lines, []);
+});
+
+test('a failed scan with an unhealthy probe closes the gate', async () => {
+  const f = healthFixture();
+  assert.equal(await f.health.available(), true);
+  f.status = 'unavailable';
+  await f.failScan();
+  assert.equal(await f.health.available(), false);
+  assert.equal(await f.health.available(), false);
+  assert.equal(f.probes, 2);
+});
+
+test('a probe already in flight when a scan fails cannot reopen the gate', async () => {
+  const f = healthFixture();
+  let release;
+  f.hold = new Promise(resolve => { release = resolve; });
+  const early = f.health.available();
+  await f.failScan();
+  f.status = 'unavailable';
+  release();
+  assert.equal(await early, false);
+  assert.equal(await f.health.available(), false);
+  assert.equal(f.probes, 2);
+});
+
+test('failures that keep landing during probes end closed instead of probing without end', async () => {
+  const f = healthFixture();
+  let release, pending;
+  const holdNext = () => { f.hold = new Promise(resolve => { release = resolve; }); };
+  holdNext();
+  pending = f.health.available();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await f.failScan();
+    const done = release;
+    holdNext();
+    done();
+    await new Promise(setImmediate);
+  }
+  assert.equal(await pending, false);
+  assert.equal(f.probes, 2);
+});
+
+test('the gate logs a reason code only when it changes state', async () => {
+  const f = healthFixture();
+  const check = async (status, reason) => {
+    f.status = status; f.reason = reason; f.now += 60000;
+    await f.health.available();
+  };
+  await check('ready');
+  assert.deepEqual(f.lines, []);
+  for (const [reason, code] of [['stale_signatures', 'stale_signatures'], ['timeout', 'unreachable'],
+    ['connection_error', 'unreachable'], ['invalid_reply', 'bad_reply'], ['reply_too_large', 'bad_reply']]) {
+    f.lines.length = 0;
+    await check('unavailable', reason);
+    await check('unavailable', reason);
+    assert.deepEqual(f.lines, [{level: 'warn', event: 'scanner_gate', code}]);
+    await check('ready');
+    await check('ready');
+    assert.deepEqual(f.lines.slice(1), [{level: 'info', event: 'scanner_gate', code: 'recovered'}]);
   }
 });
 

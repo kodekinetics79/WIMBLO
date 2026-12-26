@@ -71,12 +71,12 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
    };
    await current(input);
    const store=await storage(input.tenantId),objectId=randomUUID();
-   // Scanning finishes before anything is stored. The scanner gets its own copy.
-   const bytes=Buffer.from(input.bytes),sha256=createHash('sha256').update(bytes).digest('hex');
+   // Scanning finishes before anything is stored. A scanner must not change the bytes it is given.
+   const {bytes}=input,sha256=createHash('sha256').update(bytes).digest('hex');
    let receipt;
    try{
     const signal=AbortSignal.timeout(30000);
-    receipt=await Promise.race([scanner.scan({bytes:Buffer.from(bytes),contentType:metadata.contentType,sha256,signal}),new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('Scan timed out')),{once:true}))]);
+    receipt=await Promise.race([scanner.scan({bytes,contentType:metadata.contentType,sha256,signal}),new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('Scan timed out')),{once:true}))]);
     if(!receipt||!['clean','quarantined'].includes(receipt.status)||receipt.sha256!==sha256||typeof receipt.engine!=='string'||!receipt.engine.trim()||receipt.engine.length>120||/[\x00-\x1f\x7f]/.test(receipt.engine))throw new Error('Unverified scan');
    }catch{fail(C.UNAVAILABLE,'The file could not be checked, so nothing was saved.');}
    // Access, the document version and any new legal hold are read again after the scan.
@@ -85,7 +85,9 @@ export function createCrmDocumentService({repository,moduleService,objectStoreFo
     if(!administrator(context.actorRole)&&metadata.accessScope==='administrators')fail(C.ISOLATION,'Only administrators can choose restricted access.');
     return context;
    };
-   const previous=await current(await allowed());
+   const scanned=await allowed();
+   const previous=await current(scanned);
+   if((await repository.subject(scanned)).version!==subject.version)fail(C.CONFLICT,'The subject changed during upload. Reload before retrying.');
    const documentId=previous?.documentId??randomUUID(),revision=(previous?.currentRevision??0)+1;
    const object=await objectWork(async()=>{
     const meta=await store.put({tenantId:input.tenantId,objectId,revision:1,bytes,contentType:metadata.contentType,legalHold:previous?.legalHold??false,retainUntil:previous?.retainUntil??null});

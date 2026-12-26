@@ -103,7 +103,8 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
           <button type="button" className="prod-secondary" onClick={open('document')}>Register document</button>
         </div>:null}
       </header>
-      {uploadable&&uploads.data?.uploadAvailable===false?<p className="fr-note" role="status">File uploads are not available yet. Saved files can still be downloaded.</p>:null}
+      {uploadable&&uploads.data?.uploadAvailable===false?<p className="fr-note" role="status">File uploads are not available yet. Saved files can still be downloaded. <button
+        type="button" className="prod-secondary" onClick={uploads.reload}>Retry</button></p>:null}
       {uploadable&&uploads.status==='error'?<p className="fr-note" role="status">Could not check file uploads. <button type="button" className="prod-secondary" onClick={uploads.reload}>Retry</button></p>:null}
       {uploadable&&pendingUpload&&dialog?.name!=='upload'?<p className="fr-note" role="status">Upload unconfirmed. Resume the original request before leaving this grant.</p>:null}
       {documents.length?<table role="table" className="fr-table gr-detail-table">

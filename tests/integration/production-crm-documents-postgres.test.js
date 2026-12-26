@@ -135,7 +135,7 @@ test('authenticated documents persist private bytes, quarantine, policies and hi
   const stored=async()=>(await f.tenantPool.withTenantSession(a.tenantId,s=>s.query('SELECT (SELECT count(*)::int FROM object_metadata WHERE tenant_id=$1) AS objects,(SELECT count(*)::int FROM crm_document_scans WHERE tenant_id=$1) AS scans',[a.tenantId]))).rows[0];
   const before=await stored();
   // The scanner answers the probe, then dies during the scan.
-  f.hooks.scanStatus='error';assert.equal((await f.upload()).status,503);assert.equal((await f.request()).json.uploadAvailable,false);f.hooks.scanStatus='clean';
+  f.hooks.scanStatus='error';assert.equal((await f.upload()).status,503);assert.equal((await f.request()).json.uploadAvailable,true);f.hooks.scanStatus='clean';
   f.hooks.alive=false;f.restart();assert.equal((await f.request()).json.uploadAvailable,false);assert.equal((await f.upload()).status,503);f.hooks.alive=true;f.restart();assert.equal((await f.request()).json.uploadAvailable,true);
   assert.deepEqual(await stored(),before,'A scanner outage stores and records nothing');
   f.hooks.scanner=false;f.restart();assert.equal((await f.upload()).status,503);assert.equal((await f.request()).json.uploadAvailable,false);f.hooks.scanner=true;

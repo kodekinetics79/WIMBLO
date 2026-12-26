@@ -39,3 +39,11 @@ test('an unavailable scanner disables the upload form and says so in plain words
  assert.match(html,/<p role="status">File uploads are not available yet\. Saved files can still be downloaded\.<\/p>/);
  assert.match(html,/<fieldset disabled="">/);h.unmount();
 });
+
+test('the unavailable message has a Retry that checks again',async()=>{
+ let available=false;
+ const h=harness({request:async()=>({documents:[],hasMore:false,uploadAvailable:available,unavailableReason:available?null:'File uploads are not available yet.'})});
+ h.render();await flush();available=true;
+ await button(h.render(),'Retry').props.onClick();await flush();
+ assert.doesNotMatch(renderToStaticMarkup(h.render()),/not available yet|>Retry</);h.unmount();
+});

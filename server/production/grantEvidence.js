@@ -191,9 +191,22 @@ export function createGrantEvidenceService({tenantPool,moduleService,auditServic
   return {bytes,fileName:after.fileName,contentType:after.contentType};
  }
 
- // Says only whether the upload control should be offered; upload() checks again.
+ // Says only whether the upload control should be offered; upload() checks again,
+ // so this reads without the locks that would queue behind writers.
  async function availability({auth,grantId}){
-  await checked(actor(auth),auth,grantId,()=>undefined);
+  const {tenantId,identityId,role}=actor(auth);
+  await auditService.trustedActor(tenantId,identityId,auth);
+  await tenantPool.withTenantSession(tenantId,async db=>{
+   const {rows:[access]}=await db.query(`/*grant-file:offer-role*/ SELECT wimblo_platform.membership_role($1,$2::uuid) AS role
+    FROM tenants WHERE tenant_id=$1 AND status='active'`,[tenantId,identityId]);
+   if(access?.role!==role)denied();
+   for(const code of ['core','grants']){
+    if(!(await moduleService.authorize({tenantId,code,action:'write'},db))?.allowed)denied();
+   }
+   const {rows:[grant]}=await db.query(`/*grant-file:grant*/ SELECT grant_id FROM grant_applications
+    WHERE tenant_id=$1 AND grant_id=$2`,[tenantId,grantId]);
+   if(!grant)missing();
+  });
   const uploadAvailable=Boolean(objectStoreForTenant)&&await scanner.available();
   return {uploadAvailable,unavailableReason:uploadAvailable?null:UPLOADS_UNAVAILABLE};
  }
