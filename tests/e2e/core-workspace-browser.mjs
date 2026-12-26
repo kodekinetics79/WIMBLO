@@ -38,7 +38,7 @@ async function checkPanel(page,panel,{alignStart=false,allowStatusGlyphs=false,a
   // A wide data table scrolls sideways inside its wrapper at 320 px (allowed by WCAG 1.4.10), and axe cannot measure
   // the clipped cells. Mark only nodes whose wrapper really does scroll, so anything else obscured still fails.
   for(const row of result.incomplete)for(const node of row.nodes){
-   const wrap=document.querySelector(node.target[0])?.closest('.fr-table-wrap');
+   const wrap=document.querySelector(node.target[0])?.closest('.fr-table-wrap,.report-table-wrap');
    node.scrolled=Boolean(wrap)&&wrap.scrollWidth>wrap.clientWidth&&/partially obscured/.test(node.failureSummary);
   }
   return {violations:result.violations,incomplete:result.incomplete};

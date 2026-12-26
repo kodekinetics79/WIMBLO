@@ -43,7 +43,7 @@ async function openSection(page,mobile){
 async function accessible(page,section){
  const size=page.viewportSize();
  await page.setViewportSize({width:size.width,height:2400});
- try{await checkPanel(page,section,{alignStart:true});}finally{await page.setViewportSize(size);}
+ try{await checkPanel(page,section,{alignStart:true,allowScrolledCells:true});}finally{await page.setViewportSize(size);}
 }
 
 async function owner(page,mobile){

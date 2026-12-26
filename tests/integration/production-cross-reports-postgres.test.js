@@ -40,7 +40,7 @@ const REFUSED={error:'Request was refused.',code:'REQUEST_REFUSED'};
 
 test('Cross-module reports add each record once and follow each source',{timeout:900_000},async t=>{
  const {origin,accounts,tenantPool,database,rewindAuthenticator}=await createProductionHarness(root,cleanup=>t.after(cleanup),
-  {includeEvents:true,includeFundraising:true,includeMembership:true,includeVolunteer:true,includePayments:true,includeStaff:true,clock});
+  {includeEvents:true,includeFundraising:true,includeMembership:true,includeVolunteer:true,includePayments:true,paymentsTestOnly:true,includeStaff:true,clock});
  const {desktop:a,mobile:b}=accounts,{tenantId}=a,actor=a.owner.identityId;
  const [owner,staff,viewer,other]=await Promise.all([a.owner,a.staff,a.viewer,b.owner].map(user=>login(t,origin,user)));
  const adminUrl=localDatabaseUrl();adminUrl.pathname='/'+database;
@@ -75,6 +75,8 @@ test('Cross-module reports add each record once and follow each source',{timeout
   // Bea: three gifts in one currency and one in another, against two tickets, two shifts and two memberships.
   await gift('bea',eventAgo,100);await gift('bea',eventAgo-5,200);await gift('bea',eventAgo-30,300);
   await gift('bea',eventAgo-6,500,{currency:'EUR'});
+  // A gift in kind is a value and not cash.
+  await gift('bea',eventAgo-2,900,{gift_type:'in_kind',payment_method:'in_kind'});
   // Ada and the record merged into her. One gift falls the day after the window, one the day before the event.
   gifts.voided=await gift('ada',eventAgo-1,1000);gifts.refunded=await gift('ada',eventAgo-2,2550);await gift('ada',eventAgo-31,99);await gift('ada',eventAgo+1,11);
   await gift('dee',eventAgo-3,100);
@@ -138,14 +140,16 @@ test('Cross-module reports add each record once and follow each source',{timeout
  const body=(key,extra={})=>key==='event_then_giving'?{...year,eventId,withinDays:30,...extra}:{...year,...extra};
  const run=(api,key,extra,expected)=>api(`/api/crm/cross-reports/${key}/run`,body(key,extra),expected);
  const file=(api,key,extra,expected)=>api(`/api/crm/cross-reports/${key}/export`,body(key,extra),expected);
- const gifted=result=>result.rows.map(row=>[row.personName,row.currency,row.giftCount,row.giftTotalMinor,row.giftTotalText,row.currencyScale]);
+ const gifted=result=>result.rows.map(row=>[row.personName,row.currency,row.giftCount,row.cashTotalMinor,row.cashTotalText,row.currencyScale]);
+ const inKind=result=>result.rows.map(row=>[row.personName,row.currency,row.inKindMinor,row.inKindText]);
  const listed=async api=>(await api('/api/crm/cross-reports')).reports.map(report=>report.key);
 
  await t.test('members who gave: each gift once, currencies apart, merged records together',async()=>{
   const result=await run(owner,'members_giving');
   assert.deepEqual(gifted(result),[
    [FORMULA,'USD',1,400,'USD 4.00',2],['Ada Lovelace','USD',5,3760,'USD 37.60',2],
-   ['Bea Ng','EUR',1,500,'EUR 5.00',2],['Bea Ng','USD',3,600,'USD 6.00',2]]);
+   ['Bea Ng','EUR',1,500,'EUR 5.00',2],['Bea Ng','USD',4,600,'USD 6.00',2]]);
+  assert.deepEqual(inKind(result),[[FORMULA,'USD',0,'USD 0.00'],['Ada Lovelace','USD',0,'USD 0.00'],['Bea Ng','EUR',0,'EUR 0.00'],['Bea Ng','USD',900,'USD 9.00']]);
   const [,ada,,bea]=result.rows;
   assert.equal(ada.personId,people.ada);
   assert.equal(bea.plans,'Friends; Patrons');assert.equal(bea.memberSince,day(200));assert.equal(bea.membershipEnds,day(-100));
@@ -155,7 +159,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
 
  await t.test('gave after attending: checked in only, from the event day to N days after',async()=>{
   assert.deepEqual(gifted(await run(owner,'event_then_giving')),[
-   ['Ada Lovelace','USD',3,3650,'USD 36.50',2],['Bea Ng','EUR',1,500,'EUR 5.00',2],['Bea Ng','USD',3,600,'USD 6.00',2]]);
+   ['Ada Lovelace','USD',3,3650,'USD 36.50',2],['Bea Ng','EUR',1,500,'EUR 5.00',2],['Bea Ng','USD',4,600,'USD 6.00',2]]);
   const short=await run(owner,'event_then_giving',{withinDays:1});
   assert.deepEqual(gifted(short),[['Ada Lovelace','USD',1,1000,'USD 10.00',2],['Bea Ng','USD',1,100,'USD 1.00',2]]);
   assert.equal(short.rows[1].eventName,'Spring gala');
@@ -166,8 +170,8 @@ test('Cross-module reports add each record once and follow each source',{timeout
 
  await t.test('volunteers who gave: the latest approved hours once, reversed and pending left out',async()=>{
   const result=await run(owner,'volunteers_giving');
-  assert.deepEqual(result.rows.map(row=>[row.personName,row.currency,row.approvedMinutes,row.approvedShifts,row.giftCount,row.giftTotalMinor]),
-   [['Ada Lovelace','USD',120,2,5,3760],['Bea Ng','EUR',105,2,1,500],['Bea Ng','USD',105,2,3,600]]);
+  assert.deepEqual(result.rows.map(row=>[row.personName,row.currency,row.approvedMinutes,row.approvedShifts,row.giftCount,row.cashTotalMinor,row.inKindMinor]),
+   [['Ada Lovelace','USD',120,2,5,3760,0],['Bea Ng','EUR',105,2,1,500,0],['Bea Ng','USD',105,2,4,600,900]]);
   assert.deepEqual((await run(owner,'volunteers_giving',{to:day(41)})).rows,[]);
  });
 
@@ -175,19 +179,95 @@ test('Cross-module reports add each record once and follow each source',{timeout
   await privileged("UPDATE fundraising_gifts SET status='voided',status_reason='Entered twice' WHERE tenant_id=$1 AND gift_id=$2",tenantId,gifts.voided);
   await privileged("UPDATE fundraising_gifts SET status='refunded',status_reason='Returned',refund_date=gift_date WHERE tenant_id=$1 AND gift_id=$2",tenantId,gifts.refunded);
   const ada=(await run(owner,'members_giving')).rows.find(row=>row.personName==='Ada Lovelace');
-  assert.deepEqual([ada.giftCount,ada.giftTotalMinor],[3,210]);
+  assert.deepEqual([ada.giftCount,ada.cashTotalMinor],[3,210]);
  });
 
  await t.test('settled dues: posted and linked only, exact at scales 0, 2 and 3, test only',async()=>{
   const result=await run(owner,'dues_settled');
-  assert.deepEqual(result.rows.map(row=>[row.personName,row.enrollmentId,row.assessedText,row.netSettledText,row.netSettledMinor,row.refundText,row.currencyScale]).sort(),[
-   ['Ada Lovelace',dues.jpy,'JPY 9007199254','JPY 9007199254',9007199254,'JPY 0',0],
-   ['Bea Ng',dues.bhd,'BHD 1.005','BHD 1.005',1005,'BHD 0.000',3],
-   ['Bea Ng',dues.sar,'SAR 123.45','SAR 123.45',12345,'SAR 0.00',2]].sort());
+  assert.deepEqual(result.rows.map(row=>[row.personName,row.enrollmentId,row.assessedText,row.netSettledText,row.netSettledMinor,row.currencyScale,Object.hasOwn(row,'refundText')]).sort(),[
+   ['Ada Lovelace',dues.jpy,'JPY 9007199254','JPY 9007199254',9007199254,0,false],
+   ['Bea Ng',dues.bhd,'BHD 1.005','BHD 1.005',1005,3,false],
+   ['Bea Ng',dues.sar,'SAR 123.45','SAR 123.45',12345,2,false]].sort());
   for(const row of result.rows){
    assert.equal(row.recordType,'Test only');assert.equal(row.settlementSource,'Settlements entered by staff');
    assert.equal(row.settlementStatus,'Posted, test only, no money moved');assert.equal(Object.hasOwn(row,'balance'),false);
   }
+ });
+
+ // The payment link is made through the real screens' API, so that it names the dues version a reader reviewed.
+ await t.test('a link to dues that were since reassessed, or to a cancelled membership, is not shown',async()=>{
+  const key=()=>({requestId:randomUUID()}),reason='Local reporting check';
+  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Linked',description:'Local',active:true});
+  const linkedDues=async name=>{
+   const partyId=(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
+   const {enrollmentId}=await owner('/api/membership/enrollments',{...key(),partyId,partyVersion:1,planId:plan,planVersion:1,startsOn:day(5),endsOn:day(-30),reason});
+   const dues=(expectedVersion,action,amountMinor)=>owner(`/api/membership/enrollments/${enrollmentId}/dues/1`,
+    {...key(),expectedTermVersion:1,expectedVersion,action,amountMinor,currency:'USD',currencyScale:2,reason});
+   await dues(0,'assess',100);
+   const {intentId}=await owner('/api/payments/intents',{...key(),partyId,partyVersion:1,amountMinor:100,currency:'USD',currencyScale:2});
+   await owner(`/api/payments/intents/${intentId}/simulate`,{...key(),expectedVersion:1});
+   const {settlementId}=await owner('/api/payments/settlements',{...key(),currency:'USD',currencyScale:2,grossMinor:100,feeMinor:0,refundMinor:0,lossMinor:0,netMinor:100});
+   const settlement='/api/payments/settlements/'+settlementId;
+   await owner(settlement+'/match',{...key(),expectedVersion:1,intentId,intentVersion:2});
+   await owner(settlement+'/post',{...key(),expectedVersion:2,intentVersion:2});
+   await owner(settlement+'/source',{...key(),expectedVersion:0,kind:'dues',sourceId:enrollmentId,termVersion:1,sourceVersion:1,linked:true});
+   return {enrollmentId,dues,settlement};
+  };
+  const shown=async id=>(await run(owner,'dues_settled')).rows.filter(row=>row.enrollmentId===id).map(row=>[row.assessedText,row.netSettledText]);
+  const reassessed=await linkedDues('Finn');
+  assert.deepEqual(await shown(reassessed.enrollmentId),[['USD 1.00','USD 1.00']]);
+  await reassessed.dues(1,'void',100);
+  await reassessed.dues(2,'assess',250);
+  assert.equal((await owner(reassessed.settlement+'/source')).link.current,false);
+  assert.deepEqual(await shown(reassessed.enrollmentId),[]);
+  const cancelled=await linkedDues('Gus');
+  assert.equal((await shown(cancelled.enrollmentId)).length,1);
+  await owner(`/api/membership/enrollments/${cancelled.enrollmentId}/cancel`,{...key(),expectedVersion:1,reason});
+  assert.equal((await owner(cancelled.settlement+'/source')).link.current,false);
+  assert.deepEqual(await shown(cancelled.enrollmentId),[]);
+ });
+
+ await t.test('a membership covers no day from its cancellation, and none if cancelled before it began',async()=>{
+  const names=['Never Began','Gone On New Year','Left In February'];
+  await seed(async db=>{
+   const own={tenant_id:tenantId};
+   for(const [index,[starts_on,cancelled]] of [['2023-05-01','2023-03-01'],['2022-06-01','2023-01-01'],['2022-06-01','2023-02-10']].entries()){
+    const party_id=randomUUID(),enrollment_id=randomUUID();
+    await put(db,'parties',{...own,party_id,party_type:'person',display_name:names[index],status:'active'});
+    await put(db,'fundraising_gifts',{...own,gift_id:randomUUID(),party_id,gift_date:'2023-03-15',amount_cents:100,currency:'USD',gift_type:'cash',payment_method:'check',recorded_by_identity_id:actor});
+    for(const [version,action] of [[1,'enroll'],[2,'cancel']])
+     await put(db,'membership_terms',{...own,enrollment_id,version,action,plan_id:planId,plan_version:1,party_id,party_version:1,starts_on,ends_on:'2024-04-30',
+      reason:'Seeded',actor_identity_id:actor,request_id:randomUUID(),at:action==='cancel'?cancelled+'T10:00:00Z':'2022-05-01T10:00:00Z'});
+   }
+  });
+  const result=await run(owner,'members_giving',{from:'2023-01-01',to:'2023-12-31'});
+  assert.deepEqual(result.rows.map(row=>[row.personName,row.membershipEnds]),[['Left In February','2023-02-09']]);
+ });
+
+ await t.test('a report that is still running does not hold up a save',async()=>{
+  const blocker=createPostgresPool({connectionString:adminUrl.toString(),max:1,statementTimeoutMs:60_000});
+  let report;
+  try{await blocker.withAdminSession(async db=>{
+   await db.query('BEGIN');
+   try{
+    // Only the report reads gifts, so this holds the report open and nothing else.
+    await db.query('LOCK TABLE fundraising_gifts IN ACCESS EXCLUSIVE MODE');
+    let done=false;
+    report=run(owner,'members_giving').then(value=>({value}),error=>({error})).finally(()=>{done=true;});
+    let waiting=false;
+    for(let tries=0;tries<200&&!waiting;tries++){
+     waiting=(await db.query("SELECT 1 FROM pg_locks WHERE NOT granted AND relation='fundraising_gifts'::regclass")).rows.length>0;
+     if(!waiting)await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.ok(waiting,'the report is running and waiting for the gifts table');
+    // A membership plan reads no gifts and, like every save, needs the workspace's write gate.
+    await owner('/api/membership/plans',{requestId:randomUUID(),expectedVersion:0,name:'Saved meanwhile',description:'Local',active:true});
+    assert.equal(done,false,'the save finished while the report was still running');
+   }finally{await db.query('ROLLBACK');}
+  });}finally{await blocker.end();}
+  const {value,error}=await report;
+  if(error)throw error;
+  assert.ok(value.rows.length);
  });
 
  await t.test('a file neutralises a formula name, and its audit row holds no names',async()=>{
@@ -196,17 +276,21 @@ test('Cross-module reports add each record once and follow each source',{timeout
   const settled=await file(owner,'dues_settled');
   assert.match(settled,/Settlements entered by staff,Test only,"Posted, test only, no money moved"/);
   assert.doesNotMatch(settled,/\bpaid\b/i);
+  await file(owner,'event_then_giving');
   const {rows}=await privileged("SELECT action,target_type,target_id,details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_type='cross_report' ORDER BY target_id DESC",tenantId);
-  assert.deepEqual(rows.map(row=>[row.action,row.target_id]),[['export.report.generated','members_giving'],['export.report.generated','dues_settled']]);
+  assert.deepEqual(rows.map(row=>[row.action,row.target_id]),[['export.report.generated','members_giving'],['export.report.generated','event_then_giving'],['export.report.generated','dues_settled']]);
   assert.deepEqual(rows[0].details,{report:'members_giving',...year,rowCount:4});
+  assert.deepEqual(rows[1].details,{report:'event_then_giving',...year,eventId,withinDays:30,rowCount:3});
  });
 
- await t.test('unknown fields, a backwards period and a day count out of range are refused',async()=>{
+ await t.test('unknown fields, a backwards or too long period and a day count out of range are refused',async()=>{
   for(const [key,extra] of [['members_giving',{tenantId:b.tenantId}],['members_giving',{withinDays:5}],['members_giving',{from:day(0),to:day(1)}],
-    ['event_then_giving',{withinDays:0}],['event_then_giving',{withinDays:367}]]){
+    ['event_then_giving',{withinDays:0}],['event_then_giving',{withinDays:367}],
+    ['members_giving',{from:day(367)}],['event_then_giving',{from:day(367)}]]){
    await run(owner,key,extra,400);await file(owner,key,extra,400);
   }
   await run(owner,'event_then_giving',{withinDays:366});
+  await run(owner,'members_giving',{from:day(366)});
   await owner('/api/crm/cross-reports/payroll/run',year,404);
   const events=(await owner('/api/crm/cross-reports')).events;
   assert.deepEqual(events.map(event=>event.name),['Spring gala','Open day']);
@@ -271,7 +355,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
   assert.deepEqual((await owner('/api/crm/cross-reports')).events,[]);
  });
 
- await t.test('50,000 rows per source over two years finish inside the statement timeout',async()=>{
+ await t.test('50,000 rows per source over two years: a 366-day report finishes inside the statement timeout',async()=>{
   const theirs=b.tenantId;
   const event=(await privileged("SELECT overlay(overlay(md5('event1') placing '4' from 13) placing '8' from 17)::uuid AS id")).rows[0].id;
   await seed(async db=>{
@@ -308,13 +392,13 @@ test('Cross-module reports add each record once and follow each source',{timeout
    for(const table of ['parties','membership_plans','event_sessions','volunteer_shifts','fundraising_gifts','event_registrations','volunteer_signups','volunteer_hour_events','membership_terms','membership_dues','payment_settlements','payment_source_events'])await db.query('ANALYZE '+table);
   });
   const timed=async(label,work)=>{const start=performance.now(),result=await work();t.diagnostic(`${label}: ${Math.round(performance.now()-start)} ms`);return result;};
-  const two={from:day(730),to:day(0)};
+  const longest={from:day(366),to:day(0)};
   for(const key of KEYS){
-   const extra=key==='event_then_giving'?{...two,eventId:event,withinDays:366}:two;
-   const result=await timed(`${key} run, two years`,()=>run(other,key,extra));
+   const extra=key==='event_then_giving'?{...longest,eventId:event,withinDays:366}:longest;
+   const result=await timed(`${key} run, 366 days`,()=>run(other,key,extra));
    assert.equal(result.rows.length,1000,key);assert.equal(result.truncated,true);
    // One event holds at most 10,000 people, so its report always fits one file.
-   if(key!=='event_then_giving')assert.equal((await timed(`${key} export of two years, refused`,()=>file(other,key,extra,422))).code,'REPORT_TOO_LARGE');
+   if(key!=='event_then_giving')assert.equal((await timed(`${key} export of 366 days, refused`,()=>file(other,key,extra,422))).code,'REPORT_TOO_LARGE');
    const short=key==='event_then_giving'?{from:day(365),to:day(0),eventId:event,withinDays:366}:{from:day(130),to:day(30)};
    const text=await timed(`${key} export, a shorter period`,()=>file(other,key,short));
    assert.ok(text.split('\r\n').length>4000,`${key} ${text.split('\r\n').length}`);

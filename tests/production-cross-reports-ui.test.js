@@ -34,7 +34,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const modules=[{code:'core',name:'Core CRM',state:'enabled'},{code:'events',name:'Events',state:'suspended'},{code:'fundraising',name:'Fundraising',state:'enabled'}];
 const item=(key,extra={})=>({key,sourceStates:{core:'enabled',fundraising:'enabled'},signInNeeded:false,canExport:true,...extra});
 const listing=(reports=['members_giving','event_then_giving','volunteers_giving','dues_settled'].map(key=>item(key)),events=[{eventId:'e-1',name:'Spring gala',startsAt:'2026-03-04T18:00:00.000Z'}])=>({reports,events});
-const giftRow={personName:'Ada Lovelace',personId:'p-1',giftCount:2,giftTotalText:'USD 12.00',giftTotalMinor:1200,currency:'USD',currencyScale:2,plans:'Friends',memberSince:'2026-01-01',membershipEnds:'2027-01-01',eventName:'Spring gala',eventStartsAt:'2026-03-04T18:00:00.000Z',checkedInAt:'2026-03-04T18:30:00.000Z'};
+const giftRow={personName:'Ada Lovelace',personId:'p-1',giftCount:2,cashTotalText:'USD 12.00',cashTotalMinor:1200,inKindText:'USD 3.50',inKindMinor:350,currency:'USD',currencyScale:2,plans:'Friends',memberSince:'2026-01-01',membershipEnds:'2027-01-01',eventName:'Spring gala',eventStartsAt:'2026-03-04T18:00:00.000Z',checkedInAt:'2026-03-04T18:30:00.000Z'};
 const fail=(status,code,message)=>Object.assign(new Error(message),{status,code});
 function screen({lists=[listing()],answer=()=>({rows:[giftRow],truncated:false,sourceStates:{core:'enabled'}})}={}){
   const h=hookHarness('src/production/CrossReports.jsx'),calls=[];
@@ -126,7 +126,7 @@ test('a cut list says so',async()=>{
 });
 
 test('dues rows carry the test-only and entered-by-staff wording and never say paid',async()=>{
-  const row={personName:'Bea',enrollmentId:'m-1',termVersion:1,assessedAt:'2026-05-01T10:00:00.000Z',assessedText:'BHD 1.005',netSettledText:'BHD 1.005',refundText:'BHD 0.000',settlementSource:'Settlements entered by staff',recordType:'Test only',settlementStatus:'Posted, test only, no money moved'};
+  const row={personName:'Bea',enrollmentId:'m-1',termVersion:1,assessedAt:'2026-05-01T10:00:00.000Z',assessedText:'BHD 1.005',netSettledText:'BHD 1.005',settlementSource:'Settlements entered by staff',recordType:'Test only',settlementStatus:'Posted, test only, no money moved'};
   const s=screen({answer:()=>({rows:[row],truncated:false,sourceStates:{}})});await s.load();
   s.choose('dues_settled');
   const text=textOf(await s.run());
@@ -173,6 +173,69 @@ test('rows on screen clear as soon as the question or a date changes',async()=>{
   assert.equal(find(s.change('cross-to','2026-06-01'),node=>node.type==='table'),null);
   await s.run();
   assert.equal(find(s.choose('volunteers_giving'),node=>node.type==='table'),null);
+});
+
+test('cash and gifts in kind stand in their own columns and the note says so',async()=>{
+  const s=screen();await s.load();
+  const tree=await s.run(),table=textOf(find(tree,node=>node.type==='table'));
+  assert.match(table,/Cash total.*In-kind value.*USD 12\.00.*USD 3\.50/);
+  assert.match(textOf(tree),/Cash total leaves out gifts in kind/);
+  assert.doesNotMatch(textOf(tree),/including gifts in kind/);
+});
+
+test('dues rows show no refund column, since only settlements without a refund can be linked',async()=>{
+  const s=screen({answer:()=>({rows:[{personName:'Bea'}],truncated:false,sourceStates:{}})});await s.load();
+  s.choose('dues_settled');
+  assert.doesNotMatch(textOf(find(await s.run(),node=>node.type==='table')),/Refund/);
+});
+
+test('a period longer than 366 days is refused on screen and nothing is sent',async()=>{
+  const s=screen();await s.load();
+  s.change('cross-from','2025-01-01');s.change('cross-to','2026-01-03');
+  let tree=await s.run();
+  assert.equal(s.calls.length,1);
+  assert.match(said(tree,'alert'),/Choose dates no more than 366 days apart\./);
+  assert.match(textOf(tree),/Choose dates up to 366 days apart\./);
+  s.change('cross-to','2026-01-02');await s.run();
+  assert.equal(s.calls.length,2);
+});
+
+test('a cut event list says so',async()=>{
+  const events=listing().events;
+  for(const eventsTruncated of [false,true]){
+    const s=screen({lists:[{...listing(),events,eventsTruncated}]});await s.load();
+    assert.equal(/Only the 500 most recent events are listed\./.test(textOf(s.choose('event_then_giving'))),eventsTruncated);
+  }
+});
+
+test('a refused report names the question that was refused, not the one now shown',async()=>{
+  const s=screen({lists:[listing(),listing([item('members_giving')])],answer:()=>fail(403,'REQUEST_REFUSED','Request was refused.')});
+  await s.load();
+  s.choose('volunteers_giving');
+  const tree=await s.run();
+  assert.equal(field(tree,'cross-question').props.value,'members_giving');
+  assert.match(said(tree,'alert'),/Who had approved volunteer hours in this period and also gave\?.*You can't open one of the records this report uses\./);
+});
+
+test('one status region says running, then finished',async()=>{
+  let release;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  const s=screen({answer:()=>waiting});await s.load();
+  const statuses=tree=>findAll(tree,node=>node.props?.role==='status').map(textOf);
+  assert.deepEqual(statuses(s.tree()),['']);
+  find(s.tree(),node=>node.type==='form').props.onSubmit({preventDefault(){}});
+  assert.deepEqual(statuses(s.draw()),['Running the report…']);
+  release({rows:[giftRow],truncated:false,sourceStates:{}});
+  await settle();await settle();
+  assert.deepEqual(statuses(s.draw()),['Report finished. 1 row.']);
+});
+
+test('too many requests says it may take up to five minutes',async()=>{
+  for(const act of ['run','export']){
+    const s=screen({answer:()=>fail(429,'RATE_LIMITED','Too many requests. Please try again shortly.')});await s.load();
+    const tree=act==='run'?await s.run():await s.press('Export CSV');
+    assert.match(said(tree,'alert'),/it may take up to five minutes/i,act);
+  }
 });
 
 test('the report screen mounts the section once, anew for each role, membership and module state, and not offline',()=>{

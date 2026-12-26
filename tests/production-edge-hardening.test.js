@@ -70,6 +70,15 @@ test('bulk CRM prefixes carry a low per-identity limit that does not cross ident
  assert.notEqual((await call('identity-b')).status,429);
 });
 
+test('running and exporting a cross-module report each count against one person',async t=>{
+ for(const path of ['/api/crm/cross-reports/members_giving/run','/api/crm/cross-reports/members_giving/export']){
+  // A server per route, so that the limit reached is the person's and not the address's.
+  const f=await start(t),call=()=>f.request(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'csrf',Origin:ORIGIN,Cookie:'wimblo_session=as-identity-a'},body:'{}'});
+  for(let index=0;index<20;index++)assert.notEqual((await call()).status,429,`${path} request ${index+1}`);
+  assert.equal((await call()).status,429,`${path} is limited per person`);
+ }
+});
+
 test('GET /ready shares one probe per window across concurrent callers and reprobes after the window',async t=>{
  let controlCalls=0,tenantCalls=0,now=Date.parse('2026-11-11T12:00:00Z');
  const f=await start(t,{clock:()=>new Date(now),controlPool:pool(async()=>{controlCalls++;await new Promise(r=>setTimeout(r,20));return true;}),tenantPool:pool(async()=>{tenantCalls++;return true;})});

@@ -16,16 +16,16 @@ const body=key=>key==='event_then_giving'?{...range,eventId,withinDays:30}:{...r
 const WHO={members_giving:['owner','admin','staff'],event_then_giving:['owner','admin','staff','viewer'],
  volunteers_giving:['owner','admin','staff'],dues_settled:['owner','admin']};
 
-function harness({states={},rows=[]}={}){
- const sql=[],audits=[],asked=[];
- const session={query:async(text,values)=>{sql.push({text,values});return {rows:text.startsWith('/*cross:report*/')?rows:[]};}};
- const tenantPool={withTransaction:async(_,work)=>work(session),withTenantSession:async(_,work)=>work(session)};
+function harness({states={},rows=[],events=[]}={}){
+ const sql=[],audits=[],asked=[],transactions=[];
+ const session={query:async(text,values)=>{sql.push({text,values});return {rows:text.startsWith('/*cross:report*/')?rows:text.startsWith('/*cross:events*/')?events:[]};}};
+ const tenantPool={withTransaction:async(_,work,options)=>{transactions.push(options);return work(session);},withTenantSession:async(_,work)=>work(session)};
  const moduleService={authorize:async({code,action})=>{asked.push(`${code}:${action}`);const state=states[code]??'enabled';
   return {state,allowed:state==='enabled'||(['suspended','retiring'].includes(state)&&['read','export'].includes(action))};}};
  const auditService={run:async input=>{const result=await input.write(session);
   audits.push({...input,details:typeof input.details==='function'?input.details(result):input.details});return {result};}};
  const service=createCrmCrossReports({tenantPool,moduleService,auditService,clock:()=>now});
- return {service,sql,audits,asked};
+ return {service,sql,audits,asked,transactions};
 }
 const refused={code:'PERSISTENCE_TENANT_ISOLATION'};
 
@@ -85,12 +85,68 @@ test('an old sign-in is refused for reports on records that need a recent one, a
  await service.run({...caller('owner',60),key:'volunteers_giving',body:{...range}});
 });
 
-test('module rows are locked in module-key order before anything is read',async()=>{
- const {service,sql}=harness();
+// A run reads one snapshot and takes no lock, so saving goes on while it runs. An export writes an audit row, so it
+// keeps the write transaction and holds the module rows.
+test('a run reads a read-only snapshot and locks nothing',async()=>{
+ const {service,sql,transactions}=harness();
  await service.run({...caller('owner'),key:'dues_settled',body:{...range}});
- assert.match(sql[0].text,/ORDER BY module_key FOR SHARE/);
+ assert.deepEqual(transactions,[{readOnlySnapshot:true}]);
+ assert.equal(sql.filter(query=>/FOR (SHARE|UPDATE)/.test(query.text)).length,0);
+ assert.ok(sql.at(-1).text.startsWith('/*cross:report*/'));
+});
+
+test('an export locks the module rows in module-key order before anything is read',async()=>{
+ const {service,sql}=harness();
+ await service.exportCsv({...caller('owner'),key:'dues_settled',body:{...range}});
+ assert.match(sql[0].text,/WHERE tenant_id=\$1 AND module_key=ANY\(\$2::text\[\]\) ORDER BY module_key FOR SHARE/);assert.equal(sql[0].values[0],tenantId);
  assert.deepEqual(sql[0].values[1],['core','membership','payments']);
  assert.ok(sql.at(-1).text.startsWith('/*cross:report*/'));
+});
+
+test('nested loops and compiling are both switched off for the report query',async()=>{
+ const {service,sql}=harness();
+ await service.run({...caller('owner'),key:'members_giving',body:{...range}});
+ const before=sql.slice(0,-1).map(query=>query.text).join('\n');
+ assert.match(before,/SET LOCAL enable_nestloop=off/);assert.match(before,/SET LOCAL jit=off/);
+});
+
+test('a period longer than 366 days is refused for a run and an export by the rule the other reports use',async()=>{
+ const long={from:'2025-01-01',to:'2026-01-03'},longest={from:'2025-01-01',to:'2026-01-02'};
+ for(const key of Object.keys(WHO)){
+  const {service,sql}=harness(),input={...caller('owner'),key,body:{...body(key),...long}};
+  for(const act of ['run','exportCsv'])await assert.rejects(()=>service[act](input),{code:'PERSISTENCE_INVALID',message:'Report date range exceeds 366 days.'},`${act} ${key}`);
+  assert.equal(sql.length,0);
+  assert.deepEqual(parseCrossReport(key,{...body(key),...longest}).to,longest.to);
+ }
+});
+
+// Every table read carries the tenant condition. The counts are exact, so taking any one of them out fails here.
+test('every table a report or the event list reads is limited to the tenant',async()=>{
+ const count=text=>text.split('tenant_id=$1').length-1;
+ assert.deepEqual(Object.fromEntries(Object.entries(CROSS_REPORTS).map(([key,report])=>[key,count(report.sql(REPORT_DATASETS))])),
+  {members_giving:5,event_then_giving:7,volunteers_giving:5,dues_settled:9});
+ const {service,sql}=harness();
+ await service.list(caller('owner'));
+ assert.equal(count(sql.find(query=>query.text.startsWith('/*cross:events*/')).text),1);
+});
+
+test('the event list says when only the latest 500 are offered',async()=>{
+ const events=count=>Array.from({length:count},(_,index)=>({event_id:randomUUID(),name:'Day '+index,starts_at:now}));
+ for(const [stored,shown,cut] of [[500,500,false],[501,500,true]]){
+  const listed=await harness({events:events(stored)}).service.list(caller('owner'));
+  assert.equal(listed.events.length,shown);assert.equal(listed.eventsTruncated,cut);
+ }
+});
+
+test('the audit row of an event export records the event and the number of days',async()=>{
+ const {service,audits}=harness();
+ await service.exportCsv({...caller('owner'),key:'event_then_giving',body:body('event_then_giving')});
+ assert.deepEqual(audits[0].details,{report:'event_then_giving',...range,eventId,withinDays:30,rowCount:0});
+});
+
+test('gifts in kind have their own columns, apart from cash',()=>{
+ for(const key of ['members_giving','event_then_giving','volunteers_giving'])
+  assert.deepEqual(CROSS_REPORTS[key].columns.slice(-7),['giftCount','cashTotalText','cashTotalMinor','inKindText','inKindMinor','currency','currencyScale'],key);
 });
 
 test('the body is strict and each question takes only its own fields',()=>{
@@ -110,14 +166,14 @@ test('the body is strict and each question takes only its own fields',()=>{
 });
 
 const row={person_name:'=1+1',person_id:randomUUID(),enrollment_id:randomUUID(),term_version:'1',assessed_at:now,currency:'JPY',currency_scale:0,
- assessed_text:'JPY 500',assessed_minor:'500',net_settled_text:'JPY 500',net_settled_minor:'500',refund_text:'JPY 0',refund_minor:'0',
+ assessed_text:'JPY 500',assessed_minor:'500',net_settled_text:'JPY 500',net_settled_minor:'500',
  settlement_source:'Settlements entered by staff',record_type:'Test only',settlement_status:'Posted, test only, no money moved'};
 
 test('an export neutralises formula names, says it is test only and is audited without names',async()=>{
  const {service,audits}=harness({rows:[row]});
  const file=await service.exportCsv({...caller('owner'),key:'dues_settled',body:{...range}});
  const [header,line]=file.csv.split('\r\n');
- assert.equal(header,'personName,personId,enrollmentId,termVersion,assessedAt,assessedText,assessedMinor,netSettledText,netSettledMinor,refundText,refundMinor,currency,currencyScale,settlementSource,recordType,settlementStatus');
+ assert.equal(header,'personName,personId,enrollmentId,termVersion,assessedAt,assessedText,assessedMinor,netSettledText,netSettledMinor,currency,currencyScale,settlementSource,recordType,settlementStatus');
  assert.ok(line.startsWith("'=1+1,"),line);
  assert.match(line,/Settlements entered by staff,Test only,"Posted, test only, no money moved"$/);
  assert.doesNotMatch(file.csv,/\bpaid\b/i);
