@@ -52,7 +52,7 @@ async function fixture(t){
   const membership=await control.createMembership({membershipId,tenantId,identityId,role:'owner'});
   const auth={tenantId,identityId,tenant:{tenantId,status:'active'},membership};
   for(const code of ['core','marketing'])await modules.enable({tenantId,code,expectedVersion:0,reason:'Synthetic edit details integration',actorIdentityId:identityId});
-  const w={tenantId,identityId,auth,input:{tenantId,actorIdentityId:identityId,actorRole:'owner'}};
+  const w={control,tenantId,identityId,auth,input:{tenantId,actorIdentityId:identityId,actorRole:'owner'}};
   w.run=fn=>runWithAuditSession(auth,fn);
   w.person=(extra={})=>w.run(()=>repository.createPerson({...w.input,displayName:'Ada Local',firstName:'Ada',lastName:'Local',...extra}));
   w.organization=()=>w.run(()=>repository.createOrganization({...w.input,displayName:'Org Local',legalName:'Org Local Inc',domain:'org.invalid',industry:'Charity'}));
@@ -232,6 +232,38 @@ test('staff correction of saved details and contacts on PostgreSQL',{timeout:600
   const phone=await w.person(),number=await w.contact(phone.partyId,'+1 555 0100',{type:'phone'});await invalidate(number.contactId);
   await assert.rejects(w.change(number.contactId,2,'correct','+1 555 0100'),refusal(/Nothing changed/,INVALID));
   assert.equal((await row(number.contactId)).status,'invalid','an unchanged value stays marked');
+ });
+
+ await t.test('a suspended member can correct nothing',async()=>{
+  const w=await f.world(),p=await w.person(),c=await w.contact(p.partyId),staffId=randomUUID(),membershipId=randomUUID();
+  await w.control.createIdentity({identityId:staffId,email:staffId+'@example.invalid',displayName:'Suspended editor',passwordHash:'synthetic-adaptive-hash'});
+  const membership=await w.control.createMembership({membershipId,tenantId:w.tenantId,identityId:staffId,role:'staff'});
+  await w.control.changeMembership({membershipId,status:'suspended',expectedVersion:membership.version});
+  const as={actorIdentityId:staffId,actorRole:'staff'},auth={tenantId:w.tenantId,identityId:staffId,tenant:{tenantId:w.tenantId,status:'active'},membership};
+  const refused=error=>error.code===PERSISTENCE_CODES.ISOLATION;
+  await assert.rejects(runWithAuditSession(auth,()=>f.repository.updateDetails({...w.input,...as,partyId:p.partyId,expectedVersion:1,reason,changes:{firstName:'Zed'}})),refused);
+  await assert.rejects(runWithAuditSession(auth,()=>f.repository.updateContact({...w.input,...as,contactId:c.contactId,expectedVersion:1,reason,action:'retire'})),refused);
+  assert.equal((await w.rows('parties',p.partyId))[0].version,1);assert.equal((await w.rows('contact_points',c.contactId,'contact_id'))[0].version,1);
+ });
+
+ await t.test('create and list return the birth date as a calendar date',async()=>{
+  const w=await f.world(),p=await w.person({birthDate:'1990-05-04'});
+  assert.equal(p.person.birthDate,'1990-05-04');
+  assert.equal((await f.repository.listParties(w.tenantId,{type:'person'}))[0].person.birthDate,'1990-05-04');
+ });
+
+ await t.test('an invalid contact needs a different value, not a change of letter case',async()=>{
+  const w=await f.world(),p=await w.person(),c=await w.contact(p.partyId,'bounced@example.invalid');
+  await w.q("UPDATE contact_points SET status='invalid',version=version+1 WHERE tenant_id=$1 AND contact_id=$2",[w.tenantId,c.contactId]);
+  await assert.rejects(w.change(c.contactId,2,'correct','Bounced@Example.invalid'),refusal(/marked invalid\. Enter a different value/));
+  const [row]=await w.rows('contact_points',c.contactId,'contact_id');assert.equal(row.status,'invalid');assert.equal(row.version,2);
+ });
+
+ await t.test('undoing "This person has died" lets the earlier yes count again, because the mark was a mistake',async()=>{
+  const w=await f.world(),p=await w.person(),c=await w.contact(p.partyId,'living@example.invalid',{isPrimary:true});
+  await w.decide(c.contactId,'grant');assert.equal((await w.permission(c.contactId)).eligible,true);
+  await w.details(p.partyId,1,{deceased:true});assert.notEqual((await w.permission(c.contactId))?.eligible,true);
+  await w.details(p.partyId,2,{deceased:false});const back=await w.permission(c.contactId);assert.equal(back.consent,'granted');assert.equal(back.eligible,true);
  });
 
  await t.test('history and its audit mirror carry no old or new value',async()=>{

@@ -1,3 +1,4 @@
+import {STALE_RECORD} from '../../shared/staleRecord.js';
 import {requireUnmerged} from './partyGroup.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {updatePipelineSettings} from './salesPipelineSettings.js';
@@ -301,7 +302,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       const {rows:[person]}=await session.query(
         `/*person:insert*/ INSERT INTO people(tenant_id,party_id,first_name,middle_name,last_name,preferred_name,birth_date,is_deceased)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-         RETURNING tenant_id,party_id,first_name,middle_name,last_name,preferred_name,birth_date,is_deceased`,
+         RETURNING tenant_id,party_id,first_name,middle_name,last_name,preferred_name,birth_date::text AS birth_date,is_deceased`,
         [tenant,partyId,firstName,optionalText(input.middleName,'Middle name',120),lastName,optionalText(input.preferredName,'Preferred name',160),optionalDate(input.birthDate,'Birth date'),input.isDeceased===true]
       );
       await registerSubject(session,{tenantId:tenant,subjectId:partyId,subjectType:'party'});
@@ -359,7 +360,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     if(typeof excludeMerged!=='boolean')fail('Exclude merged must be true or false.');
     const values=[tenant,type,typeof search==='string'?search.replace(/[\\%_]/g,'\\$&'):search,take,skip];
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*party:list*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date,pe.is_deceased,
+      `/*party:list*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date::text AS birth_date,pe.is_deceased,
          o.legal_name,o.domain,o.industry,o.employee_count,o.founded_on
        FROM parties p
        LEFT JOIN people pe ON pe.tenant_id=p.tenant_id AND pe.party_id=p.party_id
@@ -474,7 +475,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
   // because events and their audit mirror are append-only. withTransaction already holds the tenant write
   // gate, so these row locks cannot cross a merge, an import or another correction.
   const refuseChange=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message,{refusal:message});
-  const CHANGED='Someone changed this record. Reload to see the saved details.';
+  const CHANGED=STALE_RECORD;
   const REVERSED='This record came from a reversed import and cannot be changed.';
   const correctionReason=value=>{const out=text(value,'Change reason',1000);if(out.length<10)fail('Change reason must contain at least 10 characters.');return out;};
 
@@ -553,6 +554,8 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         const {rows:[taken]}=await session.query('/*correct:contact-taken*/ SELECT party_id FROM contact_points WHERE tenant_id=$1 AND type=$2 AND normalized_value=$3 AND contact_id<>$4',[tenant,type,normalized,contactId]);
         // Never a name or a link: the other record is not shown to someone who only tried its address.
         if(taken)refuseChange(`This ${CONTACT_WORDS[type]} is already ${taken.party_id===partyId?'saved on this record':'on another record'}.`);
+        // A change of letter case is the same address, so it cannot clear the mark.
+        if(status==='invalid'&&normalized===current.normalized_value)refuseChange('This contact is marked invalid. Enter a different value.');
         verified=null;
         // "Invalid" belonged to the old value. The main contact in use stays main: this one then comes back as not main.
         if(status==='invalid'){

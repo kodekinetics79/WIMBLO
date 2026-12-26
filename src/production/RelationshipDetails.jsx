@@ -1,4 +1,5 @@
 import {signInAgain} from '../../shared/signInAgain.js';
+import {STALE_RECORD} from '../../shared/staleRecord.js';
 import React,{useEffect,useRef,useState} from 'react';
 import './RelationshipDetails.css';
 
@@ -16,11 +17,14 @@ export function failure(error){
   if(error?.status===409)return error.message;
   if([401,403].includes(error?.status))return 'Check your access and sign in again before editing.';
   if([400,404,422].includes(error?.status))return 'Check your entries and try again.';
-  return 'We could not confirm the change. Reload to see the saved details.';
+  return 'We could not confirm the change. Check your connection and try again.';
 }
 
 // One place for the focus rules: the first field on open, the opening button on cancel,
 // the first invalid field on an error, and the notice after a save.
+// Reload is offered only when reading again can help.
+export const isStale=error=>error?.status===409&&error.message===STALE_RECORD;
+
 export function useFocus(){
   const root=useRef(null),target=useRef(null);
   useEffect(()=>{
@@ -103,7 +107,7 @@ export default function RelationshipDetails({client,party,writable=false,onSaved
       update({...closed,notice:'Changes saved.'});focus('[data-notice]');
       onSaved?.(result.party);
     }catch(error){
-      update({busy:false,message:failure(error),conflict:error?.status===409});focus('[role="alert"]');
+      update({busy:false,message:failure(error),conflict:isStale(error)});focus('[role="alert"]');
     }
   }
   async function reload(){

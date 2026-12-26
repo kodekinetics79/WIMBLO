@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {request} from 'playwright-core';
 import {totp} from '../../server/mfa.js';
 import {createProductionHarness} from '../e2e/production-harness.mjs';
+import {createModuleService} from '../../server/production/moduleService.js';
 import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -96,6 +97,27 @@ test('correction routes and their effect on approved campaigns over HTTP',{timeo
   assert.equal(correction.status,200,JSON.stringify(correction.body));assert.equal(correction.body.consentWasGiven,true);
   assert.ok([200,409].includes(approval.status),'approval: '+approval.status);
   if(approval.status===200)assert.equal((await run(second)).status,409,'the approved snapshot no longer matches the corrected address');
+ });
+
+ await t.test('a NUL character is a bad request, not an outage',async()=>{
+  const bad='a\u0000b';
+  for(const body of [{reason:reason+bad,changes:{firstName:'X'}},{reason,displayName:bad,changes:{firstName:'X'}},
+   ...['firstName','middleName','lastName','preferredName','legalName','domain','industry'].map(name=>({reason,changes:{[name]:bad}}))])
+   assert.equal((await details(owner,ada.partyId,{expectedVersion:2,...body})).status,400,JSON.stringify(body));
+  for(const body of [{reason:reason+bad,action:'retire'},{reason,action:'correct',value:bad}])
+   assert.equal((await contact(owner,ada.contactId,{expectedVersion:2,...body})).status,400,JSON.stringify(body));
+ });
+
+ await t.test('a paused core module refuses both routes',async()=>{
+  const tenantId=b.tenantId,modules=createModuleService({tenantPool:harness.tenantPool});
+  const {party:{partyId}}=await ok(foreign('/api/crm/people',{firstName:'Pau',lastName:'Local',displayName:'Pau Local'}),201);
+  const {contact:{contactId}}=await ok(foreign('/api/crm/parties/'+partyId+'/contacts',{type:'email',value:'pau@example.invalid'}),201);
+  for(const code of ['marketing','core']){
+   const {version}=(await modules.list(tenantId)).find(item=>item.code===code);
+   await modules.suspend({tenantId,code,expectedVersion:version,reason:'Synthetic pause check',actorIdentityId:b.owner.identityId});
+  }
+  const one=await details(foreign,partyId,{expectedVersion:1,reason,changes:{firstName:'X'}}),two=await contact(foreign,contactId,{expectedVersion:1,reason,action:'retire'});
+  for(const out of [one,two])assert.ok([403,404].includes(out.status),JSON.stringify(out));
  });
 
  await t.test('a sign-in older than fifteen minutes is refused',async()=>{

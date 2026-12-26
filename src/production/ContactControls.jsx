@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {failure,problems,reasonField,useFocus,SHORT_REASON} from './RelationshipDetails.jsx';
+import {failure,isStale,problems,reasonField,useFocus,SHORT_REASON} from './RelationshipDetails.jsx';
 
 // Correcting one saved contact. The row text stays in the relationship record; this adds its actions.
 const actions={
@@ -42,18 +42,21 @@ export default function ContactControls({client,partyId,contact,writable=false,o
       // Making one contact main changes another, so the whole list is read again.
       let next=null;try{next=await list();}catch{/* The change is saved; the old list stays until a reload. */}
       update({...closed,notice:'Changes saved.'+(result.consentWasGiven?' They agreed for the old address. Ask again for the new one.':'')
-        +(next?'':' Reload to see the saved contacts.')});
+        +(next?'':' Reload the page to see the saved contacts.')});
       focus('[data-notice]');
       if(next)onChanged?.(next);
     }catch(error){
-      update({busy:false,message:failure(error),conflict:error?.status===409});focus('[role="alert"]');
+      update({busy:false,message:failure(error),conflict:isStale(error)});focus('[role="alert"]');
     }
   }
   async function reload(){
     try{
       const next=await list(),fresh=next.find(item=>item.contactId===contact.contactId);
-      onChanged?.(next);
+      // A contact that is gone takes its row with it, so focus moves to the record's name first.
+      if(!fresh)root.current?.closest('article')?.querySelector('h2')?.focus();
       update({open:fresh?{...open,version:fresh.version}:null,message:'',conflict:false});
+      if(fresh)focus('form input, form textarea');
+      onChanged?.(next);
     }catch(error){update({message:failure(error)});}
   }
   if(!writable)return null;
@@ -64,6 +67,7 @@ export default function ContactControls({client,partyId,contact,writable=false,o
       <button type="button" key={action} data-action={action} aria-label={`${actions[action][0]} ${shown}`} onClick={()=>start(action)}>{actions[action][0]}</button>)}</div>:
     <form aria-label={`${actions[open.action][1]} ${shown}`} onSubmit={submit} noValidate>
       <h4>{actions[open.action][1]}</h4>
+      {open.action==='make_primary'&&contact.type==='email'?<p>Marketing uses the main address. Permission given for the old main address ends.</p>:null}
       {problems({errors,message,onReload:conflict?reload:null})}
       <fieldset disabled={busy}>
         <legend className="sr-only">{actions[open.action][1]}</legend>

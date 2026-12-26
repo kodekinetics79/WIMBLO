@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as signInAgainModule from '../shared/signInAgain.js';
+import * as staleRecord from '../shared/staleRecord.js';
 import * as taskDates from '../src/production/taskDateTime.js';
 
 const partyId='30000000-0000-4000-8000-000000000001',contactId='30000000-0000-4000-8000-000000000002';
@@ -37,6 +38,7 @@ function harness(name,props,handler){
     new Function('require','exports','module',code)(dependency=>{
       if(dependency.endsWith('.css'))return {};
       if(dependency.endsWith('signInAgain.js'))return signInAgainModule;
+      if(dependency.endsWith('staleRecord.js'))return staleRecord;
       if(dependency==='./RelationshipDetails.jsx')return load('RelationshipDetails.jsx');
       assert.equal(dependency,'react');return mock;
     },module.exports,module);
@@ -50,7 +52,10 @@ function harness(name,props,handler){
   const press=async text=>{const found=button(text);assert.ok(found,text+' in '+html());found.props.onClick?.({currentTarget:{}});await flush();};
   const change=(fieldName,value)=>{const found=field(fieldName);assert.ok(found,fieldName);found.props.onChange({target:{name:fieldName,value,checked:value}});};
   const submit=async()=>{await elements(render(),node=>node.type==='form')[0].props.onSubmit({preventDefault(){}});await flush();};
-  return {calls,saved,html,field,button,press,change,submit,props:all};
+  // Stands in for the page, to see where focus is sent.
+  const focused=[];
+  const watch=()=>{render();slots[1].current={querySelector:selector=>({focus:()=>focused.push(selector)}),closest:outer=>({querySelector:inner=>({focus:()=>focused.push(outer+' '+inner)})})};};
+  return {calls,saved,html,field,button,press,change,submit,watch,focused,render,props:all};
 }
 const why='Checked with the person by phone';
 
@@ -95,7 +100,7 @@ test('saving is announced, a conflict keeps the typed values and reload shows th
 
 test('refusals are stated plainly, cancel closes, and merged or read-only records get no form',async()=>{
   for(const [failure,expected] of [[apiError(403,'x',SIGN_IN_AGAIN),SIGN_IN_AGAIN_MESSAGE],[apiError(403,'x','REQUEST_REFUSED'),'Check your access and sign in again before editing.'],
-    [apiError(400,'x','REQUEST_REFUSED'),'Check your entries and try again.'],[apiError(0,'x','NETWORK_ERROR'),'We could not confirm the change. Reload to see the saved details.']]){
+    [apiError(400,'x','REQUEST_REFUSED'),'Check your entries and try again.'],[apiError(0,'x','NETWORK_ERROR'),'We could not confirm the change. Check your connection and try again.']]){
     const h=harness('details',{party:person},()=>{throw failure;});
     await h.press('Edit details');h.change('firstName','Zed');h.change('reason',why);await h.submit();
     assert.ok(h.html().includes(expected),expected);assert.equal(h.field('firstName').props.value,'Zed');
@@ -137,9 +142,9 @@ test('retire asks for a reason only, and a taken address is shown without losing
   await h.press('Cancel');assert.equal(h.field('reason'),undefined);
 });
 
-function workspace(handler){
+function workspace(handler,{synthetic,...overrides}={}){
   const calls=[];let index;const slots=[];
-  const client={async request(url,options={}){calls.push({url,...options});return handler(url,options);}};
+  const client={synthetic,async request(url,options={}){calls.push({url,...options});return handler(url,options);}};
   const mock={...React,useState(initial){const i=index++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;
     return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
     useRef(value){return slots[index++]??={current:value};},useEffect(){index++;},useMemo(fn){index++;return fn();}};
@@ -149,7 +154,7 @@ function workspace(handler){
     if(dependency==='./taskDateTime.js')return taskDates;
     return {__esModule:true,default:()=>null};
   },module.exports,module);
-  const props={client,party:person,writable:true,initialRecord:person,initialSubject:{},initialMembers:[],initialContacts:[{...contact,isPrimary:true}]};
+  const props={client,party:person,writable:true,initialRecord:person,initialSubject:{},initialMembers:[],initialContacts:[{...contact,isPrimary:true}],...overrides};
   const render=()=>{index=0;return module.exports.default(props);};
   const list=()=>renderToStaticMarkup(elements(render(),node=>node.type==='ul'&&node.props['aria-label']==='Saved contacts')[0]);
   const add=async()=>{await elements(render(),node=>node.type==='form'&&node.props['aria-label']==='Add contact')[0].props.onSubmit({preventDefault(){}});await flush();};
@@ -180,4 +185,46 @@ test('correcting an email says beforehand to ask again; other types and actions 
   await email.press('Cancel');await email.press('Retire ada@example.invalid');assert.doesNotMatch(email.html(),line);
   const phone=harness('contacts',{partyId,contact:{...contact,type:'phone',displayValue:'+1 555 0100'}},()=>({}));
   await phone.press('Correct +1 555 0100');assert.doesNotMatch(phone.html(),line);
+});
+
+const STALE='Someone changed this record. Reload to see the saved details.';
+test('reload is offered only when someone else changed the record',async()=>{
+  for(const [message,offered] of [[STALE,true],['This email is already on another record.',false],['This record came from a reversed import and cannot be changed.',false]]){
+    const h=harness('contacts',{partyId,contact},()=>{throw apiError(409,message);});
+    await h.press('Retire ada@example.invalid');h.change('reason',why);await h.submit();
+    assert.equal(Boolean(h.button('Reload saved details')),offered,message);
+    const d=harness('details',{party:person},()=>{throw apiError(409,message);});
+    await d.press('Edit details');d.change('firstName','Zed');d.change('reason',why);await d.submit();
+    assert.equal(Boolean(d.button('Reload saved details')),offered,message);
+  }
+});
+
+test('reloading a contact keeps the typed values and focuses the first field',async()=>{
+  const h=harness('contacts',{partyId,contact},(url,options)=>{if(options.method==='PATCH')throw apiError(409,STALE);return {contacts:[{...contact,version:7}]};});
+  h.watch();await h.press('Correct ada@example.invalid');h.change('value','typed@example.invalid');h.change('reason',why);await h.submit();
+  h.render();h.focused.length=0;await h.press('Reload saved details');h.render();
+  assert.equal(h.field('value').props.value,'typed@example.invalid');assert.equal(h.field('reason').props.value,why);
+  assert.deepEqual(h.focused,['form input, form textarea']);
+});
+
+test('reloading a contact that is gone moves focus to the record heading',async()=>{
+  const h=harness('contacts',{partyId,contact},(url,options)=>{if(options.method==='PATCH')throw apiError(409,STALE);return {contacts:[]};});
+  h.watch();await h.press('Retire ada@example.invalid');h.change('reason',why);await h.submit();
+  h.render();h.focused.length=0;await h.press('Reload saved details');
+  assert.deepEqual(h.focused,['article h2']);
+});
+
+test('making an email main says what ends before saving',async()=>{
+  const line=/Marketing uses the main address\. Permission given for the old main address ends\./;
+  const email=harness('contacts',{partyId,contact},()=>({}));
+  await email.press('Make main ada@example.invalid');assert.match(email.html(),line);
+  const phone=harness('contacts',{partyId,contact:{...contact,type:'phone',displayValue:'+1 555 0100'}},()=>({}));
+  await phone.press('Make main +1 555 0100');assert.doesNotMatch(phone.html(),line);
+});
+
+test('the demo list keeps its original rows without the new labels',()=>{
+  const rows=[{...contact,isPrimary:true},{...contact,contactId:'r',displayValue:'r@example.invalid',status:'retired'}];
+  const real=workspace(()=>({}),{initialContacts:rows}),demo=workspace(()=>({}),{initialContacts:rows,synthetic:true});
+  assert.match(real.list(),/· Main/);assert.match(real.list(),/· Retired/);
+  assert.doesNotMatch(demo.list(),/· Main|· Retired/);
 });
