@@ -29,7 +29,7 @@ function harness(client, extra = {}) {
   };
   const module = {exports: {}};
   new Function('require', 'module', 'exports', code)(id => {if (id === './taskDateTime.js') return taskDates; assert.equal(id, 'react'); return mock;}, module, module.exports);
-  const props = {client, task: {...task}, members, writable: true, ...extra};
+  const props = {client, task: {...task}, members, writable: true, timeZone: 'America/New_York', ...extra};
   const cleanup = () => cleanups.forEach(fn => fn?.());
   return {props, unmount: cleanup, render() {
     let tree;
@@ -102,11 +102,17 @@ test('unchanged dates preserve exact ISO including the second occurrence of a re
 
 test('invalid dates, DST gaps and ambiguous new local times fail before sending', async () => {
   const client = api(), h = harness(client);
-  for (const value of ['2026-02-30T10:00', '2026-13-01T10:00', '2026-03-08T02:30', '2026-11-01T01:30', '2026-12-01T25:00', '2026-12-01T10:00Z']) {
+  for (const value of ['2026-02-30T10:00', '2026-13-01T10:00', '2026-03-08T02:30', '2026-12-01T25:00', '2026-12-01T10:00Z']) {
     change(h, 'dueAt', value); await submit(h);
     assert.match(markup(h), /role="alert"/); assert.equal(field(h, 'dueAt').props.value, value);
   }
   assert.equal(client.calls.length, 0);
+});
+
+test('a new repeated wall time uses the first occurrence and says so', async () => {
+  const client = api(), h = harness(client);
+  change(h, 'dueAt', '2026-11-01T01:30'); assert.match(markup(h), /happens twice[^<]*first one is used/); await submit(h);
+  assert.equal(client.calls[0].body.dueAt, '2026-11-01T05:30:00.000Z');
 });
 
 test('validation and current member options block invalid writes without inventing assignees', async () => {

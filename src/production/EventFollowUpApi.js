@@ -16,7 +16,7 @@ export function followUpCommand({eventId},{registrationId,version,status},member
  check(id(ownerIdentityId)&&members.some(m=>m.identityId===ownerIdentityId&&eligible(m)),'Choose an active owner, administrator or staff member.');
  const due=new Date(draft.dueAt+':00Z');
  check(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$/.test(draft.dueAt)&&!draft.dueAt.startsWith('0000')&&
-  Number.isFinite(due.getTime())&&due.toISOString().slice(0,16)===draft.dueAt,'Enter a valid due date and time in UTC.');
+  Number.isFinite(due.getTime())&&due.toISOString().slice(0,16)===draft.dueAt,'Enter a valid due date and time.');
  return {eventId,registrationId,path:'/events/'+eventId+'/registrations/'+registrationId+'/follow-up',
   body:{requestId:crypto.randomUUID(),expectedVersion:version,title,ownerIdentityId,dueAt:due.toISOString()}};
 }

@@ -29,7 +29,7 @@ function harness(client, extra = {}) {
   };
   const module = {exports: {}};
   new Function('require', 'module', 'exports', source)(id => id === 'react' ? mock : id === './taskDateTime.js' ? dates : {__esModule: true, default: () => null}, module, module.exports);
-  const props = {client, party, initialRecord: party, initialContacts: [], initialSubject: subject, initialMembers: members, writable: true, signedInIdentityId: owner, ...extra};
+  const props = {client, party, initialRecord: party, initialContacts: [], initialSubject: subject, initialMembers: members, writable: true, signedInIdentityId: owner, timeZone: 'America/New_York', ...extra};
   return {props, unmount() {cleanups.forEach(fn => fn?.());}, render() {
     for (let pass = 0; pass < 12; pass++) {index = 0; effects = []; changed = false; const tree = module.exports.default(props); effects.forEach(fn => fn()); if (!changed) return tree;}
     throw new Error('Render did not settle');
@@ -66,10 +66,16 @@ test('blank optional fields become null and calendar/DST/length errors never sen
   const client = api(), h = harness(client); change(h, 'taskTitle', 'Valid title'); await submit(h);
   assert.equal(client.calls[0].body.details, null); assert.equal(client.calls[0].body.dueAt, null); assert.equal(client.calls[0].body.reminderAt, null);
   change(h, 'taskTitle', 'Valid title');
-  for (const value of ['2027-02-30T10:00', '2027-03-14T02:30', '2027-11-07T01:30']) {change(h, 'taskDueAt', value); await submit(h); assert.equal(client.calls.length, 1); assert.match(html(h), /role="alert"/);}
+  for (const value of ['2027-02-30T10:00', '2027-03-14T02:30']) {change(h, 'taskDueAt', value); await submit(h); assert.equal(client.calls.length, 1); assert.match(html(h), /role="alert"/);}
   change(h, 'taskDueAt', ''); change(h, 'taskReminderAt', '2027-03-14T02:30'); await submit(h); assert.equal(client.calls.length, 1);
   change(h, 'taskReminderAt', ''); change(h, 'taskDetails', 'x'.repeat(4001)); await submit(h); assert.equal(client.calls.length, 1);
   change(h, 'taskDetails', ''); change(h, 'taskTitle', 'x'.repeat(301)); await submit(h); assert.equal(client.calls.length, 1);
+});
+
+test('a repeated wall time uses the first occurrence and says so', async () => {
+  const client = api(), h = harness(client); change(h, 'taskTitle', 'Autumn'); change(h, 'taskDueAt', '2027-11-07T01:30');
+  assert.match(html(h), /happens twice[^<]*first one is used/); await submit(h);
+  assert.equal(client.calls[0].body.dueAt, '2027-11-07T05:30:00.000Z');
 });
 
 test('definite server refusal retains all fields; a confirmed explicit retry clears the error', async () => {

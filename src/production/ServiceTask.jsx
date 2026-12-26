@@ -1,12 +1,12 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createServiceApi} from './ServiceApi.js';
-import {utcLabel} from './ServiceAttention.js';
+import {timeNote,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import {createServiceTaskApi,taskCommand,taskStates,canCreateTask} from './ServiceTaskApi.js';
 
 const empty={title:'',ownerIdentityId:'',dueAt:''};
 const conflict=err=>[401,403,404,409].includes(err?.status);
-function LinkedTask({task,members}){
+function LinkedTask({task,members,zone}){
  const owner=members.find(m=>m.identityId===task.ownerIdentityId);
  return <div className="svc-stack">
   <div className="svc-line">
@@ -14,7 +14,7 @@ function LinkedTask({task,members}){
    <div className="svc-labels"><span>{taskStates[task.status]}</span></div>
   </div>
   <div className="svc-identity">
-   {task.dueAt?<span>Due <time dateTime={task.dueAt}>{utcLabel(task.dueAt)}</time></span>:<span>No due date</span>}
+   {task.dueAt?<span>Due <time dateTime={task.dueAt}>{zonedStamp(task.dueAt,zone)}</time></span>:<span>No due date</span>}
    <span>{owner?.displayName||'Owner unavailable'}</span>
    <small>Owner ID <code>{task.ownerIdentityId}</code></small>
    <small>Task ID <code>{task.taskId}</code></small>
@@ -26,6 +26,7 @@ function LinkedTask({task,members}){
 export function ServiceTask({client,access,row,onRecovery,onRefused}){
  const [view,setView]=useState({loading:true}),[fields,setFields]=useState(empty),[dialog,setDialog]=useState(false);
  const [pending,setPending]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [zone]=useState(()=>zoneOf(access.timeZone));
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
  const allowed=accessFor(access).read&&!client.synthetic;
  async function load(saved=null,manual=true){
@@ -65,7 +66,7 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
  async function submit(e){
   e.preventDefault();if(write.current||view.task!==null||!canCreateTask(access,row))return;
   let command;
-  try{command=pending||taskCommand(access,row,roster,fields);}
+  try{command=pending||taskCommand(access,row,roster,{...fields,dueAt:utcWall(fields.dueAt,zone)});}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   write.current={command,controller};setBusy(true);setError('');onRecovery(true);
@@ -99,7 +100,7 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
    Save unconfirmed. Resume this request before leaving Service.
    <div><button type="button" onClick={()=>setDialog(true)}>Resume save</button></div>
   </div>:null}
-  {view.task?<LinkedTask task={view.task} members={roster}/>:null}
+  {view.task?<LinkedTask task={view.task} members={roster} zone={zone}/>:null}
   {view.task===null&&!pending?<>
    <p>No task linked. Each case can have one Core follow-up.</p>
    {eligible&&roster.length?<div><button type="button" onClick={()=>{setFields(empty);setError('');setDialog(true);}}>Create follow-up</button></div>:
@@ -117,7 +118,8 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
      {roster.map(member=><option key={member.identityId} value={member.identityId}>{member.displayName} · {member.role} · {member.identityId}</option>)}
     </select></label>
     {selected?<small>Owner ID <code>{selected.identityId}</code></small>:null}
-    <label>Due (UTC)<input type="datetime-local" step="0.001" min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')}/></label>
+    <label>Due ({zone})<input type="datetime-local" step="0.001" min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')}/></label>
+    {timeNote(fields.dueAt,zone)}
     {busy?<p role="status">Creating the task…</p>:null}
     {error?<div className="prod-inline-error" role="alert" tabIndex={-1} ref={alert}>{error}</div>:null}
     <div className="fr-actions">

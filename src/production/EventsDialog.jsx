@@ -1,13 +1,14 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createEventsApi,eventCommand} from './EventsApi.js';
+import {timeNote,utcWall,zoneOf} from './workspaceTime.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
  'check-in':['Check in','Confirm check-in'],close:['Close event','Confirm closure']
 };
 
-function EventFields({fields,set}){
+function EventFields({fields,set,zone}){
  function update(i,key,value){
   set('ticketTypes',fields.ticketTypes.map((ticket,index)=>index===i?{...ticket,[key]:value}:ticket));
  }
@@ -15,8 +16,14 @@ function EventFields({fields,set}){
   <label>Event name<input data-autofocus="" value={fields.name} maxLength={160} required onChange={e=>set('name',e.target.value)}/></label>
   <label>Location<input value={fields.location} maxLength={200} required onChange={e=>set('location',e.target.value)}/></label>
   <div className="ev-split">
-   <label>Starts (UTC)<input type="datetime-local" required value={fields.startsAt} onChange={e=>set('startsAt',e.target.value)}/></label>
-   <label>Ends (UTC)<input type="datetime-local" required value={fields.endsAt} onChange={e=>set('endsAt',e.target.value)}/></label>
+   <div>
+    <label>Starts ({zone})<input type="datetime-local" required value={fields.startsAt} onChange={e=>set('startsAt',e.target.value)}/></label>
+    {timeNote(fields.startsAt,zone)}
+   </div>
+   <div>
+    <label>Ends ({zone})<input type="datetime-local" required value={fields.endsAt} onChange={e=>set('endsAt',e.target.value)}/></label>
+    {timeNote(fields.endsAt,zone)}
+   </div>
   </div>
   <label>Event capacity<input inputMode="numeric" required maxLength={5} value={fields.capacity} onChange={e=>set('capacity',e.target.value)}/></label>
   <section aria-label="Ticket types">
@@ -69,8 +76,8 @@ export function PeopleSearch({client,person,choose}){
  </div>;
 }
 
-function FormContent({action,client,detail,registration,fields,set}){
- if(action==='create')return <EventFields fields={fields} set={set}/>;
+function FormContent({action,client,detail,registration,fields,set,zone}){
+ if(action==='create')return <EventFields fields={fields} set={set} zone={zone}/>;
  const {event,ticketTypes}=detail;
  if(action==='register'){
   const ticket=ticketTypes.find(t=>t.ticketTypeId===fields.ticketTypeId);
@@ -97,7 +104,9 @@ function FormContent({action,client,detail,registration,fields,set}){
  </>;
 }
 
-export default function EventsDialog({action,client,detail,registration,access,recovery,onClose,onSaved,onReload}){
+export default function EventsDialog({action,client,detail,registration,access,recovery,timeZone,onClose,onSaved,onReload}){
+ // An open form keeps the zone it opened with, also when a kept request is resumed.
+ const [zone]=useState(()=>zoneOf(recovery?.zone??timeZone));
  const [fields,setFields]=useState(recovery?.fields??{name:'',location:'',startsAt:'',endsAt:'',capacity:'',ticketTypes:[{name:'General admission',capacity:''}],
   ticketTypeId:detail?.ticketTypes[0]?.ticketTypeId,person:null,reason:''});
  const [pending,setPending]=useState(recovery?.command??null),[error,setError]=useState(''),[stale,setStale]=useState(false),[busy,setBusy]=useState(false);
@@ -110,13 +119,16 @@ export default function EventsDialog({action,client,detail,registration,access,r
  function close(){
   const command=flight.current?.command||pending;
   flight.current?.abort();
-  onClose(command?{fields,command}:null);
+  onClose(command?{fields,command,zone}:null);
  }
  async function submit(e){
   e.preventDefault();
   if(flight.current||stale)return;
   let command;
-  try{command=pending||eventCommand(action,detail,registration,fields);}
+  try{
+   command=pending||eventCommand(action,detail,registration,
+    action==='create'?{...fields,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)}:fields);
+  }
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={command,abort:()=>controller.abort()};setBusy(true);setError('');
@@ -139,7 +151,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
  return <FundraisingDialog idPrefix="ev-dialog" title={title} onClose={close}>
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <fieldset disabled={locked}>
-    <FormContent {...{client,detail,action,registration,fields,set}}/>
+    <FormContent {...{client,detail,action,registration,fields,set,zone}}/>
    </fieldset>
    {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}
    {busy?<p role="status">Saving…</p>:null}

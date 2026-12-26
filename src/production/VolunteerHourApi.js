@@ -16,7 +16,7 @@ function minute(value){
  const date=new Date(value);
  check(typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::00(?:\.0{1,3})?)?Z$/.test(value)&&
   !value.startsWith('0000')&&Number.isFinite(date.getTime())&&date.toISOString().slice(0,16)===value.slice(0,16),
-  'Enter valid UTC dates and times using whole minutes.');
+  'Enter valid dates and times using whole minutes.');
  return date;
 }
 function elapsed(shift,startsAt,endsAt){

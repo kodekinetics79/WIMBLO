@@ -3,17 +3,18 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {canDecide,canSubmit,createHourApi,hourCommand,hourDuration,hourLabels,servicePeriod,verifyHourSave} from './VolunteerHourApi.js';
+import {timeNote,utcWall,zoneOf} from './workspaceTime.js';
 import './VolunteerHours.css';
 
-function Interval({row,locale}){
- return <span><time dateTime={row.startsAt}>{volunteerTime(row.startsAt,locale)}</time> – <time dateTime={row.endsAt}>{volunteerTime(row.endsAt,locale)}</time></span>;
+function Interval({row,locale,timeZone}){
+ return <span><time dateTime={row.startsAt}>{volunteerTime(row.startsAt,locale,timeZone)}</time> – <time dateTime={row.endsAt}>{volunteerTime(row.endsAt,locale,timeZone)}</time></span>;
 }
 
-function ServiceDetails({record,locale}){
+function ServiceDetails({record,locale,timeZone}){
  const last=record.history.at(-1);
  return <div className="ev-info">
   <strong>Actual service · {hourDuration(record.minutes)}</strong>
-  <Interval row={record} locale={locale}/>
+  <Interval row={record} {...{locale,timeZone}}/>
   <small>Submitted by <code>{record.submittedByIdentityId}</code></small>
   {last.action!=='submitted'?<small>{hourLabels[last.action]} by <code>{last.actorIdentityId}</code></small>:null}
   {last.reason?<div><strong>Reason</strong><p>{last.reason}</p></div>:null}
@@ -24,6 +25,8 @@ export function HourDialog(props){
  const {client,action,record,signup,shift,locale,identityId,recovery,onClose,onSaved,onRefused}=props;
  const [fields,setFields]=useState(()=>recovery?.fields||{startsAt:'',endsAt:'',reason:''});
  const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [zone]=useState(()=>zoneOf(recovery?.zone??props.timeZone));
+ const utcFields=()=>({...fields,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)});
  const flight=useRef(null),feedback=useRef(null);
  useEffect(()=>()=>flight.current?.controller.abort(),[client,signup.signupId]);
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
@@ -36,7 +39,7 @@ export function HourDialog(props){
  }
  let duration='';
  if(action==='submit'&&fields.startsAt&&fields.endsAt){
-  try{duration=hourDuration(servicePeriod(shift,fields).minutes);}
+  try{duration=hourDuration(servicePeriod(shift,utcFields()).minutes);}
   catch(err){duration=err.message;}
  }
  function close(){
@@ -46,7 +49,7 @@ export function HourDialog(props){
  async function submit(e){
   e.preventDefault();if(flight.current)return;
   let request;
-  try{request=pending||{fields,command:hourCommand(props,fields)};}
+  try{request=pending||{fields,zone,command:hourCommand(props,action==='submit'?utcFields():fields)};}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={controller,request};setError('');setBusy(true);
@@ -65,15 +68,21 @@ export function HourDialog(props){
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <div className="ev-info">
     <strong>{signup.displayName}</strong><small>Signup ID <code>{signup.signupId}</code></small>
-    <span>Scheduled shift · {shift.name}</span><Interval row={shift} locale={locale}/>
+    <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale}} timeZone={zone}/>
    </div>
-   {record?<ServiceDetails {...{record,locale}}/>:null}
+   {record?<ServiceDetails {...{record,locale}} timeZone={zone}/>:null}
    <fieldset disabled={Boolean(pending||busy)}>
     {action==='submit'?<>
      <p>Enter completed service within the scheduled shift, in whole minutes. A different owner or administrator must review the submission.</p>
      <div className="ev-split">
-      <label>Actual start (UTC)<input type="datetime-local" data-autofocus="" {...bind('startsAt')}/></label>
-      <label>Actual end (UTC)<input type="datetime-local" {...bind('endsAt')}/></label>
+      <div>
+       <label>Actual start ({zone})<input type="datetime-local" data-autofocus="" {...bind('startsAt')}/></label>
+       {timeNote(fields.startsAt,zone)}
+      </div>
+      <div>
+       <label>Actual end ({zone})<input type="datetime-local" {...bind('endsAt')}/></label>
+       {timeNote(fields.endsAt,zone)}
+      </div>
      </div>
      <span role="status">{duration}</span>
     </>:<>
@@ -93,7 +102,7 @@ export function HourDialog(props){
  </FundraisingDialog>;
 }
 
-function HourCard({signup,shift,record,identityId,access,locale,open}){
+function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
  const decide=canDecide(access,identityId,record);
  const act=action=>open({action,signup,shift,record});
  const heading='vol-service-'+signup.signupId;
@@ -102,9 +111,9 @@ function HourCard({signup,shift,record,identityId,access,locale,open}){
    <h4 id={heading}>{signup.displayName}</h4>
    <span className="ev-badge">{record?hourLabels[record.status]:'Not recorded'}</span>
   </div>
-  <span>Scheduled shift · {shift.name}</span><Interval row={shift} locale={locale}/>
+  <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale,timeZone}}/>
   <small>Signup ID <code>{signup.signupId}</code></small>
-  {record?<ServiceDetails {...{record,locale}}/>:null}
+  {record?<ServiceDetails {...{record,locale,timeZone}}/>:null}
   {signup.status==='cancelled'?<p>Signup cancelled. Previous service records remain available.</p>:!signup.eligible?<p>New submissions are unavailable for this volunteer.</p>:null}
   {record?.submittedByIdentityId===identityId&&record.status==='pending'?
    <p>A different owner or administrator must review your submission.</p>:null}
@@ -120,7 +129,7 @@ function HourCard({signup,shift,record,identityId,access,locale,open}){
    <summary>Service history</summary>
    <ol className="ev-list">{record.history.map(item=><li className="ev-info" key={item.version}>
     <strong>{item.version} · {hourLabels[item.action]} · {hourDuration(item.minutes)}</strong>
-    <Interval row={item} locale={locale}/>
+    <Interval row={item} {...{locale,timeZone}}/>
     <small>Recorded <time dateTime={item.at}>{volunteerTime(item.at,locale)}</time> by <code>{item.actorIdentityId}</code></small>
     {item.reason?<p>{item.reason}</p>:null}
    </li>)}</ol>
@@ -134,7 +143,7 @@ function message(status){
  return 'Could not verify service hours. Refresh the opportunity to check the latest signups.';
 }
 
-export function VolunteerHours({client,access,detail,locale,identityId,onChanged,onRecovery}){
+export function VolunteerHours({client,access,detail,locale,timeZone,identityId,onChanged,onRecovery}){
  const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [totals,setTotals]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
