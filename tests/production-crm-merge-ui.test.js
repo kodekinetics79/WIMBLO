@@ -122,7 +122,7 @@ test('every blocker is listed in its own words, the list takes focus, and nothin
 test('the screen says what a merge does, and that it cannot be undone before the confirm box',async()=>{
   const h=await ready();await review(h);const html=markup(h);
   assert.doesNotMatch(html,/unreferenced|nothing is transferred|Survivor fields remain unchanged/i);
-  for(const said of [/becomes read-only and stays readable/,/gifts, bookings, memberships and cases show under the survivor/,/show under the survivor in Fundraising, Events, Membership and Service/,/Links to other people and organizations, contact details, timeline entries, tasks, notes and documents stay on the source\. The survivor lists it under “Earlier records of this person”\./,/blank custom fields are filled/,/tags and lists are combined/,/Name, birth date and address are not copied/])assert.match(html,said);
+  for(const said of [/becomes read-only and stays readable/,/Its gifts, bookings, volunteer signups, memberships, cases, grants and payments show under the survivor in their modules\./,/Links to other people and organizations, contact details, timeline entries, tasks, notes and documents stay on the source\. The survivor lists it under “Earlier records of this person”\./,/blank custom fields are filled/,/tags and lists are combined/,/Name, birth date and address are not copied/])assert.match(html,said);
   assert.ok(html.indexOf('A merge cannot be undone')>0&&html.indexOf('A merge cannot be undone')<html.indexOf('name="confirmed"'));h.unmount();
 });
 
@@ -156,6 +156,18 @@ test('network and 5xx ambiguity freezes exact body/key for explicit recovery, in
     await click(h,'Check or retry this merge');assert.ok(button(h,'Check or retry this merge'));assert.equal(button(h,'Preview merge'),null);
     await click(h,'Check or retry this merge');assert.equal(posts,3);assert.match(markup(h),/Merge confirmed/);
     const writes=client.calls.filter(call=>call.path==='/crm/merges');assert.deepEqual(writes.map(call=>call.body),[writes[0].body,writes[0].body,writes[0].body]);assert.equal(new Set(writes.map(call=>call.headers['Idempotency-Key'])).size,1);h.unmount();
+  }
+});
+
+test('a lost request the server can prove unsaved unlocks on recovery; any other recovery refusal stays locked',async()=>{
+  for(const [status,code,unlocks] of [[409,'MERGE_NOT_SAVED',true],[409,'REQUEST_REFUSED',false],[409,'CONFLICT_REFUSED',false],[403,'MERGE_NOT_SAVED',false],[503,'MERGE_NOT_SAVED',false]]){
+    let posts=0;const client=api(path=>{if(path==='/crm/merges'){posts++;if(posts===1)throw failure(undefined);throw Object.assign(failure(status),{code});}}),h=await ready(client);
+    await review(h);approve(h);await click(h,'Commit merge');
+    h.props.party={...source,version:3};h.render();await click(h,'Check or retry this merge');
+    assert.equal(button(h,'Check or retry this merge')===null,unlocks,`${status} ${code}`);assert.equal(button(h,'Preview merge')!==null,unlocks,`${status} ${code}`);
+    assert.equal(field(h,'reason').props.value,reason);
+    if(unlocks){assert.match(markup(h),/new review/i);assert.equal(button(h,'Commit merge'),null);assert.doesNotMatch(markup(h),/could not confirm/i);}
+    h.unmount();
   }
 });
 

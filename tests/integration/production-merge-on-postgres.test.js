@@ -37,8 +37,8 @@ async function app(f){
   const session=await sessions.issue({identity,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});
   return {identityId,headers:{Cookie:`wimblo_session=${session.token}`,'X-CSRF-Token':session.csrfToken}};
  };
- const call=async(actor,path,body,headers={})=>{
-  const response=await fetch(`http://127.0.0.1:${server.address().port}/api${path}`,{method:body?'POST':'GET',headers:{'X-Forwarded-Proto':'https',Origin:ORIGIN,...actor.headers,...(body?{'Content-Type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})});
+ const call=async(actor,path,body,headers={},method=body?'POST':'GET')=>{
+  const response=await fetch(`http://127.0.0.1:${server.address().port}/api${path}`,{method,headers:{'X-Forwarded-Proto':'https',Origin:ORIGIN,...actor.headers,...(body?{'Content-Type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})});
   return {status:response.status,body:await response.json()};
  };
  return {server,signIn,call};
@@ -323,4 +323,33 @@ test('the surviving record lists every earlier record of its chain, to its own w
  await refused(removed,401);
  await f.owner.withAdminSession(s=>s.query("UPDATE wimblo_platform.tenant_modules SET state='suspended' WHERE tenant_id=$1 AND module_key='core'",[w.T]));
  await refused(viewer,403);
+});
+
+test('a refused merge commit says nothing was merged only when that is proven, and the deceased mark alone makes a review stale',async t=>{
+ const {w}=await fixture(t);
+ const [a,b]=[await w.person(),await w.person()];
+ const reviewed=await w.review(a,b),key=randomUUID();
+ assert.deepEqual(reviewed.body.blockers,[]);
+ // Both records are marked, so nothing blocks and no version moves: only the reviewed facts differ.
+ await w.asOwner('UPDATE people SET is_deceased=true WHERE tenant_id=$1 AND party_id=ANY($2::uuid[])',[w.T,[a,b]]);
+ const stale=await w.confirm(reviewed.body.reviewedToken,key);
+ assert.equal(stale.status,409,JSON.stringify(stale.body));assert.equal(stale.body.code,'MERGE_NOT_SAVED');
+ assert.equal((await w.q('SELECT count(*)::int n FROM crm_party_merges'))[0].n,0);
+ const fresh=await w.review(a,b);
+ assert.deepEqual(fresh.body.blockers,[]);
+ const done=await w.confirm(fresh.body.reviewedToken,key);
+ assert.equal(done.status,200,JSON.stringify(done.body));
+ assert.equal((await w.confirm(fresh.body.reviewedToken,key)).body.replayed,true);
+ // The same key with another request proves nothing about that other request.
+ const other=await w.confirm(fresh.body.reviewedToken,key,'A different reason for the same request key');
+ assert.equal(other.status,409);assert.equal(other.body.code,'REQUEST_REFUSED');
+});
+
+test('a name, status or new contact refused on a merged record says where the person went',async t=>{
+ const {w}=await fixture(t);
+ const [a,b]=[await w.person(),await w.person()];
+ await w.merge(a,b);
+ const refused=response=>{assert.equal(response.status,409,JSON.stringify(response.body));assert.equal(response.body.code,'PARTY_MERGED');assert.equal(response.body.survivorPartyId,b);};
+ refused(await w.web.call(w.owner,`/crm/parties/${a}`,{displayName:'Another name',status:'active',expectedVersion:await w.version(a)},{},'PATCH'));
+ refused(await w.web.call(w.owner,`/crm/parties/${a}/contacts`,{type:'email',value:'late@example.invalid'}));
 });

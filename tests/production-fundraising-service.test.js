@@ -268,6 +268,9 @@ test('a correction locks the gift, refuses an issued receipt, records before and
   assert.ok(split.f.names().includes('fr-allocation:delete')&&split.f.names().includes('fr-allocation:insert'));assertScoped(split.f.calls);
   assert.ok(split.f.names().lastIndexOf('fr-allocation:insert')<split.f.names().indexOf('fr-constraints:immediate'),'replaced allocations are balance-checked inside the transaction');
 
+  const moved=correct({'fr-gift:merged-donor':[]},{allocations:[{designationId:d1,amountCents:10000}],reason:'one fund'});await moved.run();
+  assert.ok(moved.f.names().includes('fr-allocation:delete')&&moved.f.names().includes('fr-allocation:insert'),'a removed fund is allowed when the donor was not merged');assertScoped(moved.f.calls);
+
   await assert.rejects(correct({'fr-receipt:issued':[{ok:1}]},{giftDate:'2026-06-02',reason:'x'}).run(),CONFLICT);
   await assert.rejects(correct({},{giftDate:'2026-06-02'}).run(),INVALID);
   await assert.rejects(correct({},{expectedVersion:7,giftDate:'2026-06-02',reason:'x'}).run(),CONFLICT);
@@ -702,12 +705,23 @@ const amountPatch=amountCents=>({reason:'keyed wrong',amountCents,allocations:[{
 const amended=amountCents=>({'fr-gift:update':[giftRow({version:2,amount_cents:String(amountCents)})]});
 const notWritten=f=>assert.deepEqual(wrote(f),[]);
 
-test('a refunded gift cannot be corrected upwards; lowering it and keeping the amount stay allowed',async()=>{
-  const refunded={'fr-gift:refunded':[{ok:1}]};
-  const raised=correct(refunded,amountPatch(12000));
-  await assert.rejects(raised.run(),refusal(/part of this gift was refunded.*cannot be raised.*record a new gift/i));notWritten(raised.f);
-  assert.equal((await correct({...refunded,...amended(9000)},amountPatch(9000)).run()).gift.amountCents,9000);
-  await correct(refunded,{giftDate:'2026-06-02',reason:'keyed the wrong day'}).run();
+test('a refunded gift can be corrected up to what the latest refund left, never above it',async()=>{
+  const refunded=(extra={})=>({'fr-gift:refunded':[{amount_cents:'12000'}],...extra});
+  const raised=correct(refunded(),amountPatch(12001));
+  await assert.rejects(raised.run(),refusal(/^Part of this gift was refunded, so its amount cannot be more than USD 120\.00\. Record a new gift instead\.$/));notWritten(raised.f);
+  assert.match(raised.f.calls.find(call=>call.sql.includes('/*fr-gift:refunded*/')).sql,/kind='refund' ORDER BY created_at DESC/);
+  for(const cents of [12000,11000,9000])assert.equal((await correct(refunded(amended(cents)),amountPatch(cents)).run()).gift.amountCents,cents,String(cents));
+  await correct(refunded(),{giftDate:'2026-06-02',reason:'keyed the wrong day'}).run();
+});
+
+test('on a gift whose donor was merged away, a fund cannot be added or removed, and nothing is written',async()=>{
+  const gone={'fr-gift:merged-donor':[{ok:1}]},message=/^This gift belongs to a record that was merged, so the funds it is split between cannot be changed\.$/;
+  const dropped=correct(gone,{allocations:[{designationId:d1,amountCents:10000}],reason:'one fund'});
+  await assert.rejects(dropped.run(),refusal(message));notWritten(dropped.f);assertScoped(dropped.f.calls);
+  const refund=partRefund({amountCents:4000,allocations:[{designationId:d1,amountCents:6000}]},{...gone,'fr-gift:allocations':correctionHandlers()['fr-gift:allocations']});
+  await assert.rejects(refund.run(),refusal(message));notWritten(refund.f);
+  const kept=correct(gone,{allocations:[{designationId:d1,amountCents:5000},{designationId:d2,amountCents:5000}],reason:'split'});await kept.run();
+  assert.ok(!kept.f.names().includes('fr-gift:merged-donor'),'the same funds need no merged-donor check');
 });
 
 test('a correction that changes the amount of a linked gift is refused; one that keeps it is not',async()=>{
@@ -734,5 +748,15 @@ test('a full refund and an acknowledgement accept the workspace day and refuse i
     const thank=acknowledgedOn=>atZone(zone,instant).acknowledgeGift({...act,acknowledgedOn,channel:'email'});
     await refundOn(day);await thank(day);
     await assert.rejects(refundOn(next),INVALID,`${zone} ${next}`);await assert.rejects(thank(next),INVALID,`${zone} ${next}`);
+  }
+});
+
+test('a void is dated by the workspace day, not the UTC day',async()=>{
+  for(const [zone,instant,day] of zones){
+    let dated;
+    const f=scripted({'fr-gift:lock':[lockedGift()],'fr-gift:allocations':allocationRows,'fr-receipt:issued':[],'fr-annual-receipt:issued':[],'fr-workspace:zone':[{zone}],
+      'fr-gift:status':[giftRow({version:2,status:'voided',status_reason:'dup'})],'fr-event:insert':{rows:[],rowCount:1},'fr-gift:active-receipts':[],'fr-adjustment:insert':values=>{dated=values;return [];}});
+    await createFundraisingRepository({tenantPool:f.pool,clock:()=>new Date(instant)}).voidGift({...act,reason:'dup'});
+    assert.equal(dated[4],day,zone);
   }
 });

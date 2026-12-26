@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {failure,isStale,problems,reasonField,useFocus,SHORT_REASON} from './RelationshipDetails.jsx';
+import {survivorLink} from './recordLink.js';
 
 // Correcting one saved contact. The row text stays in the relationship record; this adds its actions.
 const actions={
@@ -12,9 +13,9 @@ const offered=contact=>contact.importRetiredAt?[]:contact.status==='retired'?['r
 export default function ContactControls({client,partyId,contact,writable=false,onChanged}){
   const [state,setState]=useState({open:null,value:'',reason:'',errors:{},message:'',conflict:false,busy:false,notice:''});
   const [root,focus]=useFocus();
-  const {open,value,reason,errors,message,conflict,busy,notice}=state;
+  const {open,value,reason,errors,message,conflict,busy,notice,survivor}=state;
   const update=patch=>setState(current=>({...current,...patch}));
-  const closed={open:null,value:'',reason:'',errors:{},message:'',conflict:false,busy:false};
+  const closed={open:null,value:'',reason:'',errors:{},message:'',conflict:false,busy:false,survivor:null};
   const change=({target})=>update({[target.name]:target.value,message:''});
   const list=async()=>(await client.request(`/crm/parties/${partyId}/contacts?limit=100`)).contacts||[];
   const shown=contact.displayValue||contact.value,id='contact-'+contact.contactId;
@@ -35,7 +36,7 @@ export default function ContactControls({client,partyId,contact,writable=false,o
     else if(correcting&&typed===shown){update({errors:{},message:'Nothing changed.'});focus('[role="alert"]');return;}
     if(reason.trim().length<10)found.reason=SHORT_REASON;
     if(Object.keys(found).length){update({errors:found,message:''});focus(`[name="${Object.keys(found)[0]}"]`);return;}
-    update({busy:true,errors:{},message:'',conflict:false});
+    update({busy:true,errors:{},message:'',conflict:false,survivor:null});
     try{
       const result=await client.request(`/crm/contacts/${contact.contactId}`,{method:'PATCH',body:{
         expectedVersion:open.version,reason:reason.trim(),action:open.action,...(correcting?{value:typed}:{})}});
@@ -46,7 +47,7 @@ export default function ContactControls({client,partyId,contact,writable=false,o
       focus('[data-notice]');
       if(next)onChanged?.(next);
     }catch(error){
-      update({busy:false,message:failure(error),conflict:isStale(error)});focus('[role="alert"]');
+      update({busy:false,message:failure(error),conflict:isStale(error),survivor:error.survivorPartyId});focus('[role="alert"]');
     }
   }
   async function reload(){
@@ -69,6 +70,7 @@ export default function ContactControls({client,partyId,contact,writable=false,o
       <h4>{actions[open.action][1]}</h4>
       {open.action==='make_primary'&&contact.type==='email'?<p>Marketing uses the main address. Permission given for the old main address ends.</p>:null}
       {problems({errors,message,onReload:conflict?reload:null})}
+      {survivorLink(survivor)}
       <fieldset disabled={busy}>
         <legend className="sr-only">{actions[open.action][1]}</legend>
         {open.action==='correct'?<div className="details-field">

@@ -45,3 +45,10 @@ test('no link without a survivor the server chose to reveal, or for any other re
  const h=load();h.render();h.unmount();
  await refused(h.request,{error:'Merged.',code:'PARTY_MERGED',survivorPartyId:survivor});assert.doesNotMatch(h.render(),/<a /);
 });
+
+test('the refused request carries the survivor, so a form outside a dialog can offer it too',async()=>{
+ const h=load(),original=globalThis.fetch;
+ globalThis.fetch=async()=>new Response(JSON.stringify({error:'Merged.',code:'PARTY_MERGED',survivorPartyId:survivor}),{status:409,headers:{'content-type':'application/json'}});
+ try{await assert.rejects(()=>h.request('/crm/parties/x',{method:'PATCH',body:{}}),error=>error.code==='PARTY_MERGED'&&error.survivorPartyId===survivor);}
+ finally{globalThis.fetch=original;}
+});

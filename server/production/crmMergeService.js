@@ -6,6 +6,8 @@ import {mergeBlockers} from './crmMergeBlockers.js';
 const POLICY='history-v2',MAX_EARLIER=50,MAX_SCAN=1000,SCAN_BATCH=5000,SCAN_BUDGET_MS=2000,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const readRoles=new Set(['owner','admin','staff','viewer']),writeRoles=new Set(['owner','admin']);
 const fail=(code,message)=>persistenceFail(code,message);
+// A commit refusal raised after replay has found no saved merge for this key: this request has merged nothing, and the screen may unlock.
+const notSaved=message=>persistenceFail(C.CONFLICT,message,{mergeNotSaved:true});
 const uuid=value=>{if(typeof value!=='string'||!UUID.test(value))fail(C.INVALID,'A valid party or actor identity is required.');return value.toLowerCase();};
 const version=value=>{if(!Number.isSafeInteger(value)||value<1)fail(C.INVALID,'A positive saved version is required.');return value;};
 const digest=value=>createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -67,7 +69,7 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
    if(p.kind!=='crm-party-merge'||p.policy!==POLICY||p.tenantId!==context.tenantId||p.actorIdentityId!==context.actor||typeof p.expiresAt!=='string'||!Number.isFinite(Date.parse(p.expiresAt))||Date.parse(p.expiresAt)<=now().getTime()||!UUID.test(p.sourcePartyId)||!UUID.test(p.targetPartyId)||p.sourcePartyId===p.targetPartyId||!/^[a-f0-9]{64}$/.test(p.reviewSha256))throw Error();
    for(const key of ['sourceVersion','targetVersion','membershipVersion','moduleVersion'])version(p[key]);
    return p;
-  }catch{fail(C.CONFLICT,'The merge review is stale or invalid. Review the pair again.');}
+  }catch{notSaved('The merge review is stale or invalid. Review the pair again.');}
  }
  async function preview(input){
   const source=uuid(input.sourcePartyId),target=uuid(input.targetPartyId),sourceVersion=version(input.sourceVersion),targetVersion=version(input.targetVersion);
@@ -100,11 +102,11 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
     return committed(saved,true);
    }
    const token=verify(input.reviewedToken,context);
-   if(token.membershipVersion!==authorization.membershipVersion||token.moduleVersion!==authorization.moduleVersion)fail(C.CONFLICT,'Authorization changed after review. Review the pair again.');
+   if(token.membershipVersion!==authorization.membershipVersion||token.moduleVersion!==authorization.moduleVersion)notSaved('Authorization changed after review. Review the pair again.');
    const review=await facts(session,token.sourcePartyId,token.targetPartyId);
-   if(review.eligible!==true||review.inventory_ok!==true||digest(review)!==token.reviewSha256)fail(C.CONFLICT,'The merge review changed. Review the pair again.');
+   if(review.eligible!==true||review.inventory_ok!==true||digest(review)!==token.reviewSha256)notSaved('The merge review changed. Review the pair again.');
    const {rows:[row]}=await session.query('/*merge:commit*/ SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6) AS merge',[randomUUID(),JSON.stringify(review),reason,key,requestSha,token.reviewSha256])
-    .catch(error=>{if(REFUSED_AT_COMMIT.has(error.detail?.constraint??error.constraint))fail(C.CONFLICT,'The merge review changed. Review the pair again.');throw error;});
+    .catch(error=>{if(REFUSED_AT_COMMIT.has(error.detail?.constraint??error.constraint))notSaved('The merge review changed. Review the pair again.');throw error;});
    if(!row?.merge)fail(C.UNAVAILABLE,'The database did not confirm the merge. Retry the exact request.');
    return committed(row.merge,false);
   });

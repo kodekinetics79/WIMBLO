@@ -169,11 +169,15 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   assert.equal(reply.code,'CONFLICT_REFUSED');assert.match(reply.error,pattern);assert.deepEqual(await stored(gift),before);
  };
 
- await t.test('a refunded gift cannot be corrected upwards, but can be lowered or re-dated',async()=>{
+ await t.test('a refunded gift can be corrected back up to what the refund left, never above it',async()=>{
   const gift=await post(),refunded=(await refund(gift,part(gift,4000,[[d1,6000]]))).gift;
-  await refusedCorrection(refunded,10000,/refunded.*cannot be raised.*new gift/i);
+  const above=/^Part of this gift was refunded, so its amount cannot be more than USD 60\.00\. Record a new gift instead\.$/;
+  await refusedCorrection(refunded,6001,above);
   const dated=(await owner(path(gift)+'/corrections',{expectedVersion:refunded.version,reason:'Wrong day',giftDate:'2025-07-04'})).gift;
-  assert.equal((await owner(path(gift)+'/corrections',raise(dated,5000))).gift.amountCents,5000);
+  const lowered=(await owner(path(gift)+'/corrections',raise(dated,5000))).gift;
+  assert.equal(lowered.amountCents,5000);
+  await refusedCorrection(lowered,10000,above);
+  assert.equal((await owner(path(gift)+'/corrections',raise(lowered,6000))).gift.amountCents,6000);
  });
 
  await t.test('a sponsorship-linked gift says to remove the sponsorship link first',async()=>{
@@ -253,8 +257,10 @@ test('Partial gift refunds lower the posted gift once, over HTTPS and PostgreSQL
   const trimmed=(await refund(split,part(split,200,[[d1,500],[d2,300]]))).gift;
   assert.equal(trimmed.amountCents,800);
   assert.equal(await lifetime(),10300);
-  // Known limit: PostgreSQL does not let a merged record's gift lose a whole designation line.
-  await refusedAndUnchanged(trimmed,part(trimmed,300,[[d1,500]]),409);
+  // PostgreSQL does not let a merged record's gift lose or gain a fund line, so both are refused before writing.
+  const funds=/^This gift belongs to a record that was merged, so the funds it is split between cannot be changed\.$/;
+  await refusedAndUnchanged(trimmed,part(trimmed,300,[[d1,500]]),409,funds);
+  await refusedCorrection(trimmed,800,funds);
   const full=await refund(all,{expectedVersion:all.version,reason:'All of it',refundDate:today()});
   assert.equal(full.gift.status,'refunded');
   assert.equal(await lifetime(),7300);
