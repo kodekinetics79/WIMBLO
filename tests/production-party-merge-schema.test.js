@@ -47,6 +47,7 @@ test('a restore loads merge lineage before the records that are compared through
 });
 
 test('the email guards look up earlier records one recipient at a time',()=>{
- // Without OFFSET 0 PostgreSQL turns the check into a join: approving 1,000 recipients took 13.5 s instead of 0.3 s.
- assert.equal(sqlOf(85).split("AND w.action<>'grant' AND w.at>=d.at OFFSET 0)").length-1,2);
+ // Working the merge group out per address instead of per recipient made approving 502 recipients take minutes on old statistics.
+ assert.equal(sqlOf(85).split("AND NOT EXISTS(SELECT 1 FROM unnest(public.wimblo_crm_party_group(p.party_id)) AS member(party_id)").length-1,2);
+ assert.equal(sqlOf(85).split("member.party_id<>p.party_id OFFSET 0)").length-1,2);
 });

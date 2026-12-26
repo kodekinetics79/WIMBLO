@@ -7,7 +7,7 @@ import {initialValuesOf,shownFields,validateFields} from './fundraisingForms.js'
 
 // One dialog for every "give details and confirm" action: void, refund, acknowledge, correct-by-reason, receipt steps,
 // pledge and campaign edits. `onSubmit(values)` gets cleaned values (money as integer cents, numbers as numbers) and may throw.
-export default function FundraisingActionDialog({title,description,fields,submitLabel,onSubmit,onClose,onReload,client,idPrefix='fr-action',intro=null,terms}){
+export default function FundraisingActionDialog({title,description,fields,submitLabel,onSubmit,onClose,onReload,client,idPrefix='fr-action',intro=null,footer=null,terms}){
   const [values,setValues]=useState(()=>initialValuesOf(fields)),[errors,setErrors]=useState({}),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[tick,setTick]=useState(0),formRef=useRef(null),busyRef=useRef(false);
   useFocusFirstError(formRef,tick);
   const onValue=(name,value)=>setValues(current=>({...current,[name]:value}));
@@ -27,6 +27,7 @@ export default function FundraisingActionDialog({title,description,fields,submit
       {inlineError(failure,{onReload})}
       {intro}
       {shownFields(fields,values).map(spec=>specField(spec,{prefix:idPrefix,value:values[spec.name],error:errors[spec.name],onValue,client}))}
+      {footer?.(values)}
       <div className="fr-actions"><button type="submit" disabled={busy}>{busy?'Saving…':submitLabel}</button><button type="button" className="prod-secondary" onClick={()=>onClose?.()}>Cancel</button></div>
     </form>
   </FundraisingDialog>;

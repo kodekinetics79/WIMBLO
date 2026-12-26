@@ -965,7 +965,7 @@ test('fundraising source has no float money maths, raw HTML, browser storage, di
   const files=['fundraisingMoney.js','fundraisingApi.js','fundraisingForms.js','fundraisingGiftDraft.js','fundraisingDonors.js','fundraisingLabels.js','FundraisingWorkspace.jsx','FundraisingSettings.jsx','FundraisingOverview.jsx',
     'FundraisingGifts.jsx','GiftDetail.jsx','GiftEntryForm.jsx','FundraisingPledges.jsx','FundraisingCampaigns.jsx','FundraisingDesignations.jsx','FundraisingReceipts.jsx','FundraisingReceiptDialogs.jsx',
     'ReceiptPrintView.jsx','DonorGivingPanel.jsx','FundraisingDialog.jsx','FundraisingActionDialog.jsx','FundraisingDonorPicker.jsx','FundraisingFields.jsx','FundraisingStates.jsx',
-    'FundraisingPdfDownload.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx'];
+    'FundraisingPdfDownload.jsx','FundraisingRefund.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx'];
   for(const file of files){
     const text=source(`src/production/${file}`);
     assert.doesNotMatch(text,/dangerouslySetInnerHTML|\.innerHTML\s*=|localStorage|sessionStorage/,file);
@@ -1167,4 +1167,130 @@ test('the donor picker asks the server to leave merged records out before it tak
   let tree=h.render(props);find(tree,node=>node.type==='input').props.onChange({target:{value:'ann'}});h.render(props);
   h.effects().at(-1).fn();await flush();
   assert.equal(queryOf(client.calls[0].path).excludeMerged,'true');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Part refunds.
+// ---------------------------------------------------------------------------------------------------------------
+
+const {validateFields,initialValuesOf,shownFields}=await import('../src/production/fundraisingForms.js');
+const splitGift={...gift,allocations:[{designationId:ID(20),amountCents:10000,currency:'USD'},{designationId:ID(21),amountCents:2500,currency:'USD'}]};
+function refundDialog(of=splitGift,routes={},extra={}){
+  const client=stubClient(routes),h=hookHarness('src/production/GiftDetail.jsx'),
+    props=detailProps({client,access:fundraisingAccess(packs.enabled,'owner'),today:'2026-12-01',seed:{detail:{gift:of,events:[],receipts:[]}},...extra});
+  let tree=h.render(props);buttonLabelled(tree,'Refund gift').props.onClick();tree=h.render(props);
+  const dialog=find(tree,node=>node.type?.name==='FundraisingActionDialog');
+  return {client,dialog:dialog.props,open:()=>find(h.render(props),node=>node.type?.name==='FundraisingActionDialog')};
+}
+const fill=(dialog,over)=>({...initialValuesOf(dialog.fields),reason:'Part back',refundDate:'2026-11-05',...over});
+const shown=(dialog,values)=>shownFields(dialog.fields,values).map(spec=>spec.name);
+const footerText=(dialog,values)=>renderToStaticMarkup(dialog.footer(values));
+const part={refundKind:'part'};
+
+test('the refund form offers a full refund or part of the gift and says that nothing is paid out',()=>{
+  const {dialog}=refundDialog(),kind=dialog.fields.find(spec=>spec.name==='refundKind');
+  assert.deepEqual(kind.options.map(option=>option.label),['Full refund','Part of the gift']);
+  assert.match(dialog.description,/does not send money/i);
+  assert.deepEqual(shown(dialog,fill(dialog,{})),['reason','refundDate','refundKind']);
+  assert.deepEqual(shown(dialog,fill(dialog,part)),['reason','refundDate','refundKind','amount',`remaining_${ID(20)}`,`remaining_${ID(21)}`]);
+  assert.deepEqual(shown(refundDialog(gift).dialog,fill(dialog,part)),['reason','refundDate','refundKind','amount'],'one designation is filled in');
+  assert.ok(!refundDialog({...gift,giftType:'in_kind'}).dialog.fields.some(spec=>spec.name==='refundKind'),'in-kind is full only');
+});
+
+test('a part refund validates exact cents, shows the running difference and sends the remaining allocations',async()=>{
+  const {dialog,client}=refundDialog(splitGift,{[`POST /fundraising/gifts/${gift.giftId}/refund`]:{gift}});
+  const values=(amount,first,second)=>fill(dialog,{...part,amount,[`remaining_${ID(20)}`]:first,[`remaining_${ID(21)}`]:second});
+  assert.ok(validateFields(dialog.fields,values('125.00','0','0')).errors.amount,'the whole amount is a full refund');
+  assert.ok(validateFields(dialog.fields,values('25.001','100','0')).errors.amount);
+  assert.ok(validateFields(dialog.fields,values('25.00','80','10')).errors[`remaining_${ID(20)}`],'must add up to what remains');
+  assert.ok(validateFields(dialog.fields,values('25.00','70','30')).errors[`remaining_${ID(21)}`],'a designation cannot grow');
+  assert.match(footerText(dialog,values('25.00','80','')),/Refunding \$25\.00\. \$100\.00 stays on the gift\..*\$20\.00 still to assign/);
+  assert.match(footerText(dialog,values('25.00','100','25')),/\$25\.00 too much/);
+  assert.match(footerText(dialog,values('25.00','100','0')),/Every cent that stays is assigned/);
+  const ok=validateFields(dialog.fields,values('25.00','100','0'));
+  assert.deepEqual(ok.errors,{});
+  await dialog.onSubmit(ok.values);
+  const {requestId,...body}=client.calls[0].body;
+  assert.match(requestId,/^[0-9a-f-]{36}$/);
+  assert.deepEqual(body,{expectedVersion:3,reason:'Part back',refundDate:'2026-11-05',amountCents:2500,allocations:[{designationId:ID(20),amountCents:10000}]});
+});
+
+test('one designation is filled in automatically and a full refund sends no amount',async()=>{
+  const {dialog,client}=refundDialog(gift,{[`POST /fundraising/gifts/${gift.giftId}/refund`]:{gift}});
+  assert.match(footerText(dialog,fill(dialog,{...part,amount:'25'})),/\$100\.00 stays on the gift\. It stays in General operations\./);
+  await dialog.onSubmit(validateFields(dialog.fields,fill(dialog,{...part,amount:'25'})).values);
+  const posted=()=>client.calls.filter(call=>call.method==='POST');
+  assert.deepEqual(posted()[0].body.allocations,[{designationId:ID(20),amountCents:10000}]);
+  await dialog.onSubmit(validateFields(dialog.fields,fill(dialog,{})).values);
+  assert.deepEqual(Object.keys(posted()[1].body).sort(),['expectedVersion','reason','refundDate','requestId']);
+});
+
+test('an unconfirmed refund says so and submitting the same details again reuses the request id',async()=>{
+  let lost=true;
+  const {dialog,client}=refundDialog(gift,{[`POST /fundraising/gifts/${gift.giftId}/refund`]:()=>{if(lost){lost=false;throw refusal(0,'offline','NETWORK_ERROR');}return {gift};}});
+  const values=validateFields(dialog.fields,fill(dialog,{...part,amount:'25'})).values;
+  await assert.rejects(dialog.onSubmit(values),error=>{assert.match(error.message,/not confirmed/i);return error.code==='NETWORK_ERROR';});
+  await dialog.onSubmit(values);
+  assert.equal(client.calls[0].body.requestId,client.calls[1].body.requestId);
+});
+
+test('gift history shows how much was refunded and what remains',()=>{
+  const facts=amountCents=>({giftDate:'2026-11-02',amountCents});
+  const adjustments=[{adjustmentId:ID(91),giftId:gift.giftId,kind:'refund',effectiveDate:'2026-11-05',amountCents:2500,currency:'USD',beforeFacts:facts(12500),afterFacts:{...facts(10000),status:'posted'},reason:'Part back',createdAt:'2026-11-05T10:00:00.000Z'},
+    {adjustmentId:ID(92),giftId:gift.giftId,kind:'refund',effectiveDate:'2026-11-06',amountCents:10000,currency:'USD',beforeFacts:facts(10000),afterFacts:{...facts(10000),status:'refunded'},reason:'The rest',createdAt:'2026-11-06T10:00:00.000Z'}];
+  const events=[{eventId:ID(62),action:'gift.refunded',details:{reason:'Part back',refundedCents:2500,remainingCents:10000},at:'2026-11-05T10:00:00.000Z'}];
+  const markup=renderDetail({seed:{detail:{gift,events,receipts:[],adjustments}}});
+  assert.match(markup,/\$25\.00 refunded · \$100\.00 remains/);
+  assert.match(markup,/\$100\.00 refunded · \$0\.00 remains/);
+  assert.match(markup,/Refunded \$25\.00\. \$100\.00 remained\./);
+});
+
+// Los Angeles at 18:00 is already the next day in UTC; Karachi at 02:00 is still the day before.
+const zoneDays=[['America/Los_Angeles','2026-06-16T01:00:00.000Z','2026-06-15'],['Asia/Karachi','2026-06-15T21:00:00.000Z','2026-06-16']];
+const at=(t,instant)=>{t.mock.timers.reset();t.mock.timers.enable({apis:['Date'],now:new Date(instant)});};
+
+test('refund and acknowledgement date limits and defaults use the workspace day, not UTC',t=>{
+  for(const [timeZone,instant,day] of zoneDays){
+    at(t,instant);
+    const dialogOf=name=>{const h=hookHarness('src/production/GiftDetail.jsx'),props=detailProps({access:fundraisingAccess(packs.enabled,'owner'),timeZone});
+      buttonLabelled(h.render(props),name).props.onClick();return find(h.render(props),node=>node.type?.name==='FundraisingActionDialog');};
+    assert.equal(dialogOf('Refund gift').props.fields.find(spec=>spec.name==='refundDate').max,day,timeZone);
+    const thanked=dialogOf('Acknowledge gift').props.fields.find(spec=>spec.name==='acknowledgedOn');
+    assert.deepEqual([thanked.max,thanked.value],[day,day],timeZone);
+  }
+});
+
+test('a new gift and an opened gift are dated by the workspace zone',t=>{
+  for(const [timeZone,instant,day] of zoneDays){
+    at(t,instant);
+    const h=hookHarness('src/production/FundraisingGifts.jsx'),props={...giftsProps(stubClient({})),timeZone,seed:seedAll};
+    buttonLabelled(h.render(props),'Record gift').props.onClick();
+    assert.equal(find(h.render(props),node=>node.type?.name==='GiftEntryForm').props.today,day,timeZone);
+  }
+  assert.match(source('src/production/CrmWorkspace.jsx'),/<FundraisingWorkspace [^>]*timeZone=\{config\?\.displayTimezone\}/);
+  assert.match(source('src/production/FundraisingWorkspace.jsx'),/const shared=\{.*timeZone/);
+});
+
+test('choosing a full refund says the whole amount goes and nothing stays',()=>{
+  const {dialog}=refundDialog();
+  assert.match(footerText(dialog,fill(dialog,{})),/Refunding all \$125\.00\. Nothing stays on the gift\./);
+});
+
+test('correcting a refunded gift says on the amount that it cannot be raised, and shows the server refusal',async()=>{
+  const adjustments=[{adjustmentId:ID(91),kind:'refund',amountCents:2500,effectiveDate:'2026-11-05',beforeFacts:{},afterFacts:{amountCents:12500,status:'posted'},reason:'Part back',createdAt:'2026-11-05T10:00:00.000Z'}];
+  const detail=hookHarness('src/production/GiftDetail.jsx'),detailOf=detailProps({seed:{detail:{gift,events:[],receipts:[],adjustments}}});
+  buttonLabelled(detail.render(detailOf),'Correct gift').props.onClick();
+  assert.equal(find(detail.render(detailOf),node=>node.type?.name==='GiftEntryForm').props.refunded,true);
+
+  const refused='Part of this gift was refunded, so its amount cannot be raised. Record a new gift instead.';
+  const client=stubClient({[`POST /fundraising/gifts/${gift.giftId}/corrections`]:refusal(409,refused,'CONFLICT_REFUSED')});
+  const open=(refunded)=>{const h=hookHarness('src/production/GiftEntryForm.jsx'),props=formProps(client,{gift,donor,initialDraft:null,refunded});return {h,props};};
+  const raise=async({h,props})=>{let tree=h.render(props);change(tree,'amount','130.00');change(h.render(props),'reason','Keyed wrong');
+    tree=h.render(props);find(tree,node=>node.type==='button'&&textOf(node).startsWith('Fill remainder')).props.onClick();
+    await formOf(h.render(props),'Correct gift').props.onSubmit({preventDefault(){}});await flush();return h.render(props);};
+  const stopped=await raise(open(true));
+  assert.equal(client.calls.length,0);
+  assert.match(renderToStaticMarkup(stopped),/refunded, so its amount cannot be raised\. Record a new gift instead\./);
+  const answered=renderToStaticMarkup(await raise(open(false)));
+  assert.match(answered,/role="alert"[^>]*>Part of this gift was refunded/);assert.doesNotMatch(answered,/>Reload</);
 });
