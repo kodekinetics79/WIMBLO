@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import './WorkspaceModules.css';
+import './WorkspaceSystem.css';
 
 // Plain descriptions only. Names, states, dependencies and allowed actions come from the server.
 const ABOUT = {

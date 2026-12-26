@@ -113,7 +113,7 @@ test('enterprise shell uses compact grouped navigation and a restrained command 
  const shell=css.match(/\.production-shell\{([^}]*)\}/)?.[1]||'',rail=css.match(/\.prod-rail\{([^}]*)\}/)?.[1]||'',topbar=css.match(/\.prod-topbar\{([^}]*)\}/)?.[1]||'',context=css.match(/\.prod-topbar-context\{([^}]*)\}/)?.[1]||'',group=css.match(/\.prod-nav-label\{([^}]*)\}/)?.[1]||'';
  assert.match(shell,/grid-template-columns:232px minmax\(0,1fr\)/);
  assert.match(rail,/border-radius:6px|overflow-y:auto/);
- assert.match(topbar,/background:var\(--rail\)/);
+ assert.match(topbar,/background:var\(--chrome\)/);assert.match(topbar,/border-bottom:1px solid var\(--chrome-line\)/);
  assert.match(context,/display:grid/);
  assert.doesNotMatch(group,/text-transform:uppercase/);
  assert.match(css,/\.prod-menu\{[^{}]*[^}]*\}/);

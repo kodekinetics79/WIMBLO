@@ -4,6 +4,7 @@ import {createMarketingApi,decisionCommand,decisionsFor,mayManage,verifyDecision
 import MarketingDefinitions from './MarketingDefinitions.jsx';
 import MarketingCampaigns from './MarketingCampaigns.jsx';
 import './Marketing.css';
+import './WorkspaceSystem.css';
 
 const labels={
  grant:['Record consent','Confirm consent','Consent recorded'],
@@ -159,7 +160,7 @@ export function MarketingSession({client,access}){
  const contact=detail?.contact;
  const historyPage=page=>load({contactId:contact.contactId,page,version:contact.version});
  return <section className="fr-workspace mk-workspace" aria-label="Marketing">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><h1>Marketing</h1><p>Manage email permissions and plan audiences and messages.</p></div>
    <div className="mk-labels"><span>Sending is disabled.</span>{!canWrite?<span>Read-only</span>:null}</div>
   </header>

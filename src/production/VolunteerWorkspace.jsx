@@ -8,6 +8,7 @@ import {HistoryList,ShiftList,Status} from './VolunteerSchedule.jsx';
 import {createVolunteerApi,verifyVolunteerSave,volunteerAccess} from './VolunteerApi.js';
 import './Events.css';
 import './Volunteer.css';
+import './WorkspaceSystem.css';
 
 export function OpportunityDetail({client,identityId,detail,pinned,access,act,refresh,back,heading,locale,timeZone}){
  const {opportunity}=detail,{opportunityId}=opportunity;
@@ -89,7 +90,7 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
  const reload=()=>load(view.key,view.saved);
  const listed=Boolean(view.list&&pages.loaded);
  return <section className="fr-workspace ev-workspace vol-workspace" aria-label="Volunteer">
-  <header className="ev-line">
+  <header className="ev-line prod-page-head">
    <div><span className="prod-eyebrow">Opportunities & shifts</span><h1 ref={title} tabIndex={-1}>Volunteer</h1></div>
    {!access.write?<span className="prod-readonly">Read-only</span>:listed&&!pending?
     <button type="button" onClick={()=>setDialog({action:'create'})}>New opportunity</button>:null}

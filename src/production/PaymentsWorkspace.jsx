@@ -3,6 +3,7 @@ import {accessFor,actionsFor,createPaymentsApi,eventNames,formatMoney,labels,tit
 import {PaymentsDialog} from './PaymentsDialog.jsx';
 import PaymentsSettlements from './PaymentsSettlements.jsx';
 import './Payments.css';
+import './WorkspaceSystem.css';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
 function Summary({row,children,showPrepared=false}){
@@ -142,7 +143,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  function refuse(status,action){close();setView({target,error:failure(status,action)});}
  function saved({command,result}){return load({intentId:result.intentId},{command,result});}
  return <section className="fr-workspace pay-workspace" aria-label="Payments">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><p>Internal intents and test events</p><h1>Payments</h1></div>
    <div className="pay-provider">
     <span>No money collected.</span>

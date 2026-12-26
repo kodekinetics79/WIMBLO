@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import './WorkspaceTeams.css';
+import './WorkspaceSystem.css';
 
 const path = '/auth/teams';
 const memberProfile = {coreProfile: 'member', coreExport: false, coreBulk: false, coreTitle: null};

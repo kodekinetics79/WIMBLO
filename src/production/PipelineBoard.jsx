@@ -8,6 +8,7 @@ import SalesForecast from './SalesForecast.jsx';
 import {isSalesCurrency,formatSalesAmount,salesScaleFields} from '../../shared/salesMoney.js';
 import SalesOwner,{salesDirectory} from './SalesOwner.jsx';
 import './PipelineBoard.css';
+import './WorkspaceSystem.css';
 
 const PAGE_SIZE=100,BOARD_LIMIT=1000;
 
@@ -58,6 +59,20 @@ function verifyBoard(primary,opportunities,live){
   }
   seen.add(item.opportunityId);
  }
+}
+
+// A column total only when every card shares one supported currency and the sum stays exact; otherwise no total is shown.
+function stageTotal(cards){
+ if(!cards.length)return '';
+ const {currency,currencyScale}=cards[0];
+ if(!isSalesCurrency(currency,currencyScale))return '';
+ let sum=0;
+ for(const card of cards){
+  if(card.currency!==currency||card.currencyScale!==currencyScale||!Number.isSafeInteger(card.amountCents))return '';
+  sum+=card.amountCents;
+  if(!Number.isSafeInteger(sum))return '';
+ }
+ return currencyScale===0||currencyScale===3?currency+' '+formatSalesAmount(sum,currency):formatMoney(sum,currency);
 }
 
 export default function PipelineBoard({client,readOnly=false,canConfigure=false,initialData=null}){
@@ -217,7 +232,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
   if(saved.pipelineId!==pipeline?.pipelineId)selectPipeline(saved);
   return closeEditor(true,message,saved.pipelineId);
  }
- const loadingPanel=<section className="prod-state" role="status"><span className="prod-skeleton"/>Opening the pipeline…</section>;
+ const loadingPanel=<section className="ws-skeleton is-board" role="status"><span className="sr-only">Opening the pipeline…</span><span aria-hidden="true"/><span aria-hidden="true"/><span aria-hidden="true"/></section>;
  const errorPanel=<section className="prod-state prod-error" role="alert">
   <h1>{overLimit?'Pipeline requires narrowing':'Pipeline unavailable'}</h1><p>{error}</p>
   {overLimit?<><label>Status<select name="opportunityStatus" value={opportunityStatus} onChange={event=>setOpportunityStatus(event.target.value)}>
@@ -231,7 +246,8 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
   return <section className="prod-empty"><h1>No pipeline yet</h1><p>Set up a sales pipeline before adding opportunities.</p></section>;
  }
  return <section className="pipeline-workspace" aria-labelledby="pipeline-title">
-  <header><div><span className="prod-eyebrow">Sales</span><h1 id="pipeline-title">{pipeline.name}</h1></div>{!writable?<span className="prod-readonly">{retired?'Retired pipeline':'Sales is read-only'}</span>:null}
+  <header className="prod-page-head"><div><span className="prod-eyebrow">Sales</span><h1 id="pipeline-title">{pipeline.name}</h1></div>{!writable?<span className="prod-readonly">{retired?'Retired pipeline':'Sales is read-only'}</span>:null}
+   <div className="pipeline-tools">
    {live?<label className="pipeline-selector">Sales pipeline
     <select name="pipelineId" aria-label="Sales pipeline" value={pipeline.pipelineId} disabled={switchLocked||data.pipelines.length<2}
      aria-describedby={hasDraft?'pipeline-draft-hint':undefined}
@@ -242,6 +258,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
    {canAdd&&!editing?<button type="button" disabled={switchLocked} onClick={()=>beginEditing(true)}>Add pipeline</button>:null}
    {canEdit&&!editing?<button type="button" disabled={switchLocked} onClick={()=>beginEditing(false)}>Edit pipeline</button>:null}
    {live&&!editing&&!uncertain&&!failed?<button type="button" disabled={loading||saving||Boolean(activeId)} onClick={()=>{refreshMembers();return load(undefined,activeStatus);}}>Refresh pipeline</button>:null}
+   </div>
   </header>
   {members?.client===client&&members.failed?<div className="prod-inline-error" role="alert">
    Could not load owner names. <button type="button" onClick={refreshMembers}>Retry owner list</button>
@@ -265,7 +282,8 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
    <div className="pipeline-grid">{stages.map(stage=>{
     const cards=data.opportunities.filter(item=>item.stageId===stage.stageId);
     return <section className="pipeline-stage" key={stage.stageId} aria-labelledby={'stage-'+stage.stageId}>
-     <h2 id={'stage-'+stage.stageId}>{stage.name}</h2><p>Stage default: {stage.probability}%</p>
+     <header className="pipeline-stage-head"><h2 id={'stage-'+stage.stageId}>{stage.name}</h2><p>Stage default: {stage.probability}%</p>
+      <p className="pipeline-stage-total">{stageTotal(cards)?<strong>{stageTotal(cards)}</strong>:null}<span>{cards.length} {cards.length===1?'opportunity':'opportunities'}</span></p></header>
      <div className="pipeline-cards">{cards.map(item=><article className="opportunity-card" key={item.opportunityId}>
       <strong>{item.name}</strong><span>{isSalesCurrency(item.currency,item.currencyScale)?(item.currencyScale===0||item.currencyScale===3?item.currency+' '+formatSalesAmount(item.amountCents,item.currency):formatMoney(item.amountCents,item.currency)):item.currency+' requires review. Amount hidden. Check the original currency and amount.'}</span>
       {Number.isInteger(item.probability)?<span>Win probability: {item.probability}%</span>:null}

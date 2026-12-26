@@ -1,34 +1,36 @@
 ---
 name: Wimblo
-description: A warm, crisp connected workspace for relationships, giving, and everyday work.
+description: A calm, exact, well-kept ledger for relationships, giving, and everyday work.
 colors:
   accent: "#0e6170"
   accent-hover: "#084a57"
-  selected-context: "#e2f1ef"
+  selected-context: "#e3efed"
   selected-ink: "#174b52"
-  canvas: "#f3f6f5"
+  canvas: "#f6f5f1"
   white: "#ffffff"
-  table-header: "#eef4f2"
-  ink: "#172c30"
-  secondary-ink: "#34494c"
-  muted: "#53676a"
-  annotation: "#53676a"
-  line: "#d5e2de"
-  field-border: "#718a8a"
-  control-border: "#718a8a"
+  table-header: "#efede6"
+  ink: "#19272a"
+  secondary-ink: "#3a4a4d"
+  muted: "#566467"
+  annotation: "#566467"
+  line: "#e0ddd3"
+  field-border: "#7a8588"
+  control-border: "#7a8588"
+  chrome: "#ffffff"
+  chrome-line: "#e0ddd3"
   rail: "#15383c"
   rail-active: "#245258"
   rail-hover: "#20474b"
   chart-neutral: "#7a8987"
   highlight: "#e2ae61"
-  highlight-ink: "#172c30"
-  surface-hover: "#eef4f2"
+  highlight-ink: "#19272a"
+  surface-hover: "#efede6"
   chart-secondary: "#5575b5"
   chart-side: "#084a57"
   chart-top: "#adcac8"
   rail-text: "#f4f9f8"
   rail-muted: "#adcac8"
-  rail-line: "#718a8a"
+  rail-line: "#7a8588"
   danger: "#b03343"
   danger-surface: "#fff1f1"
   danger-border: "#b03343"
@@ -38,8 +40,8 @@ colors:
   warning-surface: "#fff5df"
   info: "#295e9b"
   info-surface: "#ecf4ff"
-  scroll-thumb: "#718a8a"
-  scroll-track: "#f3f6f5"
+  scroll-thumb: "#7a8588"
+  scroll-track: "#f6f5f1"
 typography:
   headline:
     fontFamily: "'IBM Plex Sans', sans-serif"
@@ -169,7 +171,7 @@ components:
 
 ## Overview
 
-Wimblo’s creative direction is **Gather**: separate pieces become one clear picture. The sculptural three-piece indigo/apricot mark remains the approved Gather asset. The production interface now follows **Harbor & Canopy**, a separate palette requested by the user: a deep petroleum operating-brief focal surface, light navigation, teal actions, quiet mineral surfaces and restrained honey-gold details. The older evaluator and the logo retain their historical materials; this is not a new logo or a claim of measured emotional response.
+Wimblo’s creative direction is **Gather**: separate pieces become one clear picture. The sculptural three-piece indigo/apricot mark remains the approved Gather asset. The production interface is a **well-kept ledger**: warm paper, ink, hairline rules and one teal pen. Chrome is light; there is no dark banner or navigation slab. Dark teal may appear in at most one small moment per screen. The older evaluator and the logo retain their historical materials; this is not a new logo or a claim of measured emotional response.
 
 The operating workspace keeps familiar record workflows, compact typography, exact financial values, and explicit next actions. The logo is the expressive signature; ordinary tables remain quiet. About is a reading surface inside the same identity, with a larger product statement and the real mark.
 
@@ -177,7 +179,7 @@ The evaluator uses synthetic records and local persistence. Brand polish does no
 
 ## Colors
 
-**Production ownership.** `src/production/production.css` owns the Harbor & Canopy root roles consumed by production workspaces; the semantic names below are stable. The legacy evaluator retains its separate prior roles in `src/wimblo.css` and `src/styles.css`. The Impeccable sidecar is a documentation adapter, not a second production theme.
+**Production ownership.** `src/production/production.css` owns the ledger root roles consumed by production workspaces; the semantic names below are stable. The legacy evaluator retains its separate prior roles in `src/wimblo.css` and `src/styles.css`. The Impeccable sidecar is a documentation adapter, not a second production theme.
 
 | Document role | Runtime role | Consumers |
 |---|---|---|
@@ -187,13 +189,15 @@ The evaluator uses synthetic records and local persistence. Brand polish does no
 | canvas / white / table-header | --mineral / --paper / --surface-subtle | Workspace, record surfaces, table headings and contextual inspectors |
 | ink / secondary-ink / muted / annotation | Corresponding CSS role | Content and supporting hierarchy |
 | line / field-border / control-border | Corresponding CSS role | One-pixel surfaces, fields, controls |
-| rail / rail-active / rail-hover / rail-text / rail-muted / rail-line | Corresponding CSS role | Deep petroleum focal surface and its high-contrast supporting text; retained for dark contexts |
+| chrome / chrome-line | --chrome / --chrome-line | Top bar and left menu surface, and the hairline that separates them from the page |
+| rail / rail-active / rail-hover / rail-text / rail-muted / rail-line | Corresponding CSS role | Dark teal and its supporting text, kept for a rare small accent; never the navigation or top bar |
+| (derived) | --rule | Ink at 12%, for the ledger rule under titles |
 | accent / chart-secondary | --river / --data-organization | Distinguishable teal and blue series with persistent labels and values |
 | danger / danger-surface / danger-border | --alert / --danger-surface / --alert | Destructive actions and recovery |
 | success / warning / info, paired surfaces | Corresponding CSS role | Explicit semantic status, not decorative KPI colors |
 | scroll-thumb / scroll-track | Corresponding CSS role | Global scroll baseline; navigation scroll remains bounded |
 
-Deep petroleum anchors the operating brief; teal signals action, focus and active navigation. Quiet mineral and white surfaces preserve contrast and visual hierarchy. Honey-gold is reserved for a specifically meaningful highlight, never generic KPI decoration. Selected states use a subtle teal tint, clear border, and text. Status uses explicit text/icons with distinct success, warning, error and information pairs; color alone never communicates business meaning. Chart values remain labeled and inspectable. This restrained role system is a usability hypothesis supported by contrast and browser checks, not a claim of universal color psychology or user preference.
+Teal signals action, focus and the active place in navigation, and nothing else. Warm paper and white surfaces preserve contrast and visual hierarchy. Honey-gold is reserved for a specifically meaningful highlight, never generic KPI decoration. Selected states use a subtle teal tint, clear border, and text. Status uses explicit text/icons with distinct success, warning, error and information pairs; color alone never communicates business meaning. Chart values remain labeled and inspectable. This restrained role system is a usability hypothesis supported by contrast and browser checks, not a claim of universal color psychology or user preference.
 
 ## Typography
 
@@ -213,7 +217,7 @@ Hierarchy is carried by size, weight and colour together, so no view asks for ev
 
 ## Layout
 
-Desktop retains the 220px sticky navigation rail and flexible workspace, with 64px sticky topbar and existing 24px/32px content rhythm. Main navigation scrolls separately while brand and profile remain available. Adding About must not clip workflow destinations.
+The production shell uses a 232px sticky navigation rail (72px collapsed), a 60px sticky top bar and a fluid workspace up to 1500px. The legacy evaluator retains its 220px rail and 64px topbar. Main navigation scrolls separately while brand and profile remain available. Adding About must not clip workflow destinations.
 
 At 700px and below, use the existing mobile drawer, 56px topbar, and 20px/16px workspace padding. Prioritized mobile records replace desktop tables rather than shrinking every column. Table headers and the first column remain sticky on desktop inside the bounded record scroller. Compact/default/review density remains 40/48/56px.
 
@@ -223,13 +227,24 @@ About uses a two-column introduction and three definition rows on desktop. On mo
 
 Working panels are flat, with one-pixel borders and no shadows. Three warm surface values establish hierarchy. Hover changes the surface, not elevation. The sticky topbar is opaque.
 
-The navigation rail is a quiet light surface with a teal-tinted selected row and a narrow teal marker. A dark petroleum operating-brief header provides the desktop focal point. Role-admitted workspace launchers provide direct access to existing destinations, while the directory preview and task guide remain independently usable. The transparent Gather mark keeps its restrained relief as the only dimensional element in the product chrome. Working panels, navigation, the top bar and buttons are flat. Hover changes surface colour only and never moves labels or changes hit boxes.
+The navigation rail and top bar are white with one hairline each; the selected row is teal-tinted with a narrow teal marker. Only the search results carry a shadow, one neutral ink; dialogs are flat with a border over a dimmed page. The operating brief opens with the page title and date, then a strip of figures from loaded records, the directory beside a short Start with list, and the workspaces the role can open as rows. The transparent Gather mark keeps its restrained relief as the only dimensional element in the product chrome. Working panels, navigation, the top bar and buttons are flat. Hover changes surface colour only and never moves labels or changes hit boxes.
 
 The 3D Gather raster supplies physical depth in branding. The giving chart retains its explicit flat/depth toggle and labeled exact-value inspector. No animated or decorative glow is added to records.
 
 ## Shapes
 
 Controls use 6px corners; record panels and overview/context strips use 8px. About’s introduction uses 12px. The mark has no background tile, border or enclosing rounded square. Navigation uses a 44px transparent sculpture with restrained directional relief; login uses the same transparent material at a larger size. Preserve a four-pixel spacing rhythm and consistently sized Lucide icons. Do not scatter rounded pastel icon tiles across ordinary records.
+
+## Production primitives
+
+`production.css` defines these once; module stylesheets adjust layout only.
+
+- **Page header** `.prod-page-head`: the h1, an optional line of text and the page actions, sitting on a 1px ink-12% rule with a 24px by 2px teal tick at its start. This ledger rule is the signature of the product; use it once per view. `.prod-section-head` is the h2 version, with a plain hairline.
+- **Figures** `.prod-stats`: three or four tabular figures separated by hairlines, each with its label in small muted text beneath. Never boxed tiles.
+- **Buttons** `.prod-primary`, `.prod-secondary` (white, field border, ink text), `.prod-quiet` (teal text, no border), `.prod-danger`. One primary per region.
+- **Rows and tables** `.prod-rows`, `.prod-table`: hairline rows, a stronger line under the head, figures right aligned with `.prod-num`.
+- **States** `.prod-loading` is a static skeleton shaped like the page, with its message for assistive technology. `.prod-empty` says what is missing and offers the next action. `.prod-state.prod-error` stays on white with a red border and a retry.
+- **Motion**: the view inside `.prod-route` fades in and rises 4px over 200ms when the route changes. The left menu keeps its own motion. Everything else changes colour only, and all of it is off under reduced motion.
 
 ## Components
 

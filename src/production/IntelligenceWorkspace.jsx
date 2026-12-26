@@ -3,6 +3,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {intelligenceAccess,intelligenceApi} from './IntelligenceApi.js';
 import {useWording} from './wording.jsx';
 import './Intelligence.css';
+import './WorkspaceSystem.css';
 
 export function Time({value,precise=false}){
  const {locale}=useWording();
@@ -146,7 +147,7 @@ export function IntelligenceSession({client,access}){
  },[view,pending]);
 
  return <section className="fr-workspace intel" aria-label="Intelligence">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><p>Core task deadlines</p><h1>Intelligence</h1></div>
    <p>No external AI provider is enabled.</p>
   </header>

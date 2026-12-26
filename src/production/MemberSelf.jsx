@@ -4,6 +4,7 @@ import {accessFor} from './MembershipApi.js';
 import {accessCommand,createMemberSelfApi,requestCommand,sameGrant,verifyRequest} from './MemberSelfApi.js';
 import './Membership.css';
 import './MemberSelf.css';
+import './WorkspaceSystem.css';
 
 function failure(status){
  if(status===401||status===403)return 'Sign out and sign in again, then check your access to Membership.';
@@ -224,7 +225,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  const locked=Boolean(busy||pending||view.holding);
  const withdraw=pending?!pending.command.body.requested:chosen?.requested;
  return <main className="fr-workspace mb-workspace ms-workspace">
-  <header className="mb-line">
+  <header className="mb-line prod-page-head">
    <div><span className="prod-eyebrow">Wimblo · {memberships.find(m=>m.membershipId===current)?.tenantName||'Membership'}</span>
     <h1>My memberships</h1></div>
    <div className="fr-actions">

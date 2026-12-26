@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
+import './WorkspaceSystem.css';
 
 const MAX_BYTES=1024*1024;
 const TYPES=Object.freeze({

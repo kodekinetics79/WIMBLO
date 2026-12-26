@@ -4,6 +4,8 @@ import InvitationAcceptance from './InvitationAcceptance.jsx';
 import RelationshipCreate from './RelationshipCreate.jsx';
 import RelationshipWorkspace from './RelationshipWorkspace.jsx';
 import {linkPath,readLink} from './recordLink.js';
+import PartyRowLabel from './PartyRowLabel.jsx';
+import PartyAvatar from './PartyAvatar.jsx';
 
 const ConstituentImport=lazy(()=>import('./ConstituentImport.jsx'));
 const DirectoryWorkspace=lazy(()=>import('./DirectoryWorkspace.jsx'));
@@ -250,19 +252,19 @@ function WorkspaceLaunchpad({navigation,navigate}){
  const links=navigation.filter(item=>Object.hasOwn(workspaceActions,item.key));
  if(!links.length)return null;
  return <section className="brief-launchpad" aria-labelledby="brief-workspaces-heading">
-  <div className="brief-section-heading"><h2 id="brief-workspaces-heading">Workspaces</h2><p>Open a permitted area to continue your work.</p></div>
+  <div className="prod-section-head"><h2 id="brief-workspaces-heading">Workspaces</h2><p>The areas your role can open</p></div>
   <div className="brief-workspace-links">
-   {links.map(item=><button type="button" className="brief-workspace-link" key={item.key}
-    aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
-    onClick={()=>navigate(item.key)}>
-    <span className="brief-workspace-icon"><WorkspaceIcon name={item.key} size={20}/></span>
-    <span className="brief-workspace-copy">
-     <strong>{item.key==='sales'?'Open pipeline':`Open ${item.label} workspace`}</strong>
-     <small aria-hidden="true">{item.key==='sales'?(item.readOnly?'Sales is read-only. Review opportunities by stage.':'Sales pipeline · Review stages and ownership.'):workspaceActions[item.key]}</small>
-     {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`} aria-hidden="true">Read-only</span>:null}
-    </span>
-    <WorkspaceIcon name="next" size={16}/>
-   </button>)}
+   {links.map(item=>{
+    const name=item.key==='sales'?'Sales pipeline':item.label;
+    return <button type="button" className="brief-workspace-link" key={item.key} aria-label={item.key==='sales'?'Open Sales pipeline':`Open ${name} workspace`}
+     aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
+     onClick={()=>navigate(item.key)}>
+     <WorkspaceIcon name={item.key} size={18}/>
+     <span className="brief-workspace-copy"><strong>{name}</strong><small>{item.key==='sales'&&item.readOnly?'Sales is read-only. Review opportunities by stage.':workspaceActions[item.key]}</small></span>
+     {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`} aria-hidden="true">Read-only</span>:<span/>}
+     <WorkspaceIcon name="next" size={16}/>
+    </button>;
+   })}
   </div>
  </section>;
 }
@@ -273,8 +275,8 @@ function TaskGuide({navigation,navigate}){
  const selected=options.find(item=>item.key===choice)||options[0];
  if(!selected)return null;
  const [,action,...steps]=taskGuides[selected.key];
- return <section className="brief-guide" aria-label="Quick guide">
-  <h2>Quick guide</h2>
+ return <section className="brief-guide" aria-label="Start with">
+  <div className="prod-section-head"><h2>Start with</h2></div>
   <label>Choose a task
    <select value={selected.key} onChange={event=>setChoice(event.target.value)}>
     {options.map(item=><option key={item.key} value={item.key}>{taskGuides[item.key][0]}</option>)}
@@ -283,7 +285,7 @@ function TaskGuide({navigation,navigate}){
   <div aria-live="polite" aria-atomic="true">
    <ol key={selected.key}>{steps.map(step=><li key={step}>{step}</li>)}</ol>
   </div>
-  <button onClick={()=>navigate(selected.key)}>{action}<WorkspaceIcon name="open"/></button>
+  <button className="prod-secondary" onClick={()=>navigate(selected.key)}>{action}<WorkspaceIcon name="next"/></button>
  </section>;
 }
 
@@ -320,43 +322,53 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
   return result;
  },{all:0,person:0,organization:0}):null;
  return <section className="brief-directory" aria-label="Directory preview">
-  <h2>Directory preview</h2>
-  <div className="brief-mix-heading">
-   <h3>Relationships in view</h3>
-   <p id="directory-preview-scope">Counts reflect loaded records, not directory totals. Select a group to filter.</p>
+  <div className="brief-figures">
+   <div className="brief-mix-heading">
+    <h2>Relationships in view</h2>
+    <p id="directory-preview-scope">Counts reflect loaded records, not directory totals. Select a group to filter.</p>
+    {ready&&counts.all>0&&counts.person+counts.organization===counts.all?<div className="brief-mix-bar" aria-hidden="true">
+     <span className="brief-mix-person" style={{flexGrow:counts.person}}/><span className="brief-mix-organization" style={{flexGrow:counts.organization}}/>
+    </div>:null}
+   </div>
+   <div className="brief-filter" role="group" aria-label="Filter preview">
+    {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
+     <button key={key} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
+      <span className="brief-mix-label">{key!=='all'?<span aria-hidden="true" className={`brief-mix-key brief-mix-${key}`}/>:null}{label}</span>
+      {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count" aria-hidden="true">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
+     </button>)}
+   </div>
   </div>
-  {ready&&counts.all>0&&counts.person+counts.organization===counts.all?<div className="brief-mix-bar" aria-hidden="true">
-   <span className="brief-mix-person" style={{flexGrow:counts.person}}/><span className="brief-mix-organization" style={{flexGrow:counts.organization}}/>
-  </div>:null}
-  <div role="group" aria-label="Filter preview">
-   {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
-    <button key={key} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
-     <span className="brief-mix-label">{key!=='all'?<span aria-hidden="true" className={`brief-mix-key brief-mix-${key}`}/>:null}{label}</span>
-     {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count" aria-hidden="true">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
-    </button>)}
-  </div>
-  {status==='error'?<div className="brief-empty"><p>Couldn’t load the directory.</p><button onClick={onRetry}>Try again</button></div>
-   :status!=='ready'?<p role="status">Loading relationships…</p>
-   :<div aria-live="polite" className="brief-preview">
-    {rows.length?rows.map(party=><button key={party.partyId} onClick={()=>open(party)}>
-     <WorkspaceIcon name={party.partyType==='organization'?'organization':'people'} size={18}/>
-     <strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small><WorkspaceIcon name="next"/>
-    </button>):<div className="brief-empty">
-     <WorkspaceIcon name="people" size={26}/>
-     <strong>{parties.length?'No matches in this preview':'No relationships yet'}</strong>
-     <p>{parties.length?'Try another filter or search by name.':'People and organizations will appear here once added.'}</p>
+  <div className="brief-listing">
+   <div className="prod-section-head"><h2>Directory</h2></div>
+   {status==='error'?<div className="brief-empty"><strong>Couldn’t load the directory</strong><p>Your records are unchanged. Try again, or search by name above.</p><button className="prod-secondary" onClick={onRetry}>Try again</button></div>
+    :status!=='ready'?<div><p role="status" className="sr-only">Loading relationships…</p>{[1,2,3,4,5].map(row=><span className="brief-placeholder" aria-hidden="true" key={row}/>)}</div>
+    :<div aria-live="polite" className="brief-preview">
+     {rows.length?rows.map(party=><button className="brief-row" key={party.partyId} onClick={()=>open(party)}>
+      <PartyAvatar party={party}/><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small><WorkspaceIcon name="next"/>
+     </button>):<div className="brief-empty">
+      <strong>{parties.length?'No matches in this preview':'No relationships yet'}</strong>
+      <p>{parties.length?'Try another filter or search by name.':'People and organizations will appear here once added.'}</p>
+     </div>}
+     {more?<small className="brief-preview-note">Preview limited to loaded records. Search by name to find others.</small>:null}
     </div>}
-    {more?<small>Preview limited to loaded records. Search by name to find others.</small>:null}
-   </div>}
-  <button className="brief-link" onClick={onBrowse}>Browse directory<WorkspaceIcon name="open"/></button>
+   <button className="prod-quiet brief-link" onClick={onBrowse}>Browse directory<WorkspaceIcon name="next"/></button>
+  </div>
  </section>;
+}
+
+// Today in the workspace's own language and time zone; a value the browser rejects falls back to its defaults.
+function todayLine(config){
+ const format={weekday:'long',day:'numeric',month:'long',year:'numeric'},now=new Date();
+ try{return new Intl.DateTimeFormat(config?.locale||undefined,{...format,timeZone:config?.displayTimezone||undefined}).format(now);}
+ catch{return new Intl.DateTimeFormat(undefined,format).format(now);}
 }
 
 const UNAVAILABLE='This capability is unavailable for this organization.';
 const NOT_FOR_YOU='This area is not available to you.';
 const ALL_ON=['core','sales','marketing','service','events','membership','fundraising','grants','volunteer','intelligence','payments']
  .map(code=>({code,state:'enabled',capabilities:{read:true,write:true}}));
-const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
+const Loading=()=> <section className="prod-loading" role="status"><span className="sr-only">Opening this workspace…</span><span className="prod-loading-title" aria-hidden="true"/>
+ {[1,2,3,4].map(row=><span className="prod-loading-row" aria-hidden="true" key={row}/>)}</section>;
 
 // One screen for a missing record, another workspace's record and a record this role may not open, so it never says which.
 function RecordUnavailable({onHome}){
@@ -591,26 +603,26 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={id=>guarded(()=>onSwitchTenant?.(id))} synthetic={synthetic} onReset={onReset}
    routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>
   <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
- <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<Suspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
- <header className="brief-hero">
-  <div className="brief-hero-title"><h1>Today’s operating brief</h1>
-   <p>{viewer?'Read-only access. Browse records and reports.':'Find a contact or choose a task.'}</p>
+ <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<div className="prod-route" key={route}><Suspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
+ <header className="prod-page-head">
+  <div><h1>Today’s operating brief</h1>
+   <p>{todayLine(config)}{viewer?' · Read-only access':''}</p>
   </div>
   {navigation.some(item=>item.key==='people'&&item.writable)?<div className="brief-actions">
-   {canImport?<button onClick={()=>{navigate('people');setImportBatch('');}}>Import CSV</button>:null}
+   {canImport?<button className="prod-secondary" onClick={()=>{navigate('people');setImportBatch('');}}>Import CSV</button>:null}
    <button className="brief-primary" onClick={()=>{navigate('people');setCreating(true);}}><WorkspaceIcon name="add"/>Add relationship</button>
   </div>:null}
  </header>
- <WorkspaceLaunchpad navigation={navigation} navigate={navigate}/>
  <div className="brief-columns">
   <DirectoryPreview parties={parties} status={partyStatus} more={partyHasMore} onRetry={loadParties}
    open={party=>{selectParty(party);navigate('people');}} onBrowse={()=>navigate('people')}/>
   <TaskGuide navigation={navigation} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
  </div>
-</section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
+ <WorkspaceLaunchpad navigation={navigation} navigate={navigate}/>
+</section>:route==='people'?<section className="party-workspace"><header className="prod-page-head"><div><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
   {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}
   <button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button></div>:null}</header>
- {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'&&!selected?<Loading/>:partyStatus==='error'&&!selected?recordsUnavailable:!parties.length&&!selected?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{partyStatus==='loading'?<Loading/>:partyStatus==='error'?recordsUnavailable:null}{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
+ {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'&&!selected?<Loading/>:partyStatus==='error'&&!selected?recordsUnavailable:!parties.length&&!selected?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{partyStatus==='loading'?<Loading/>:partyStatus==='error'?recordsUnavailable:null}{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><PartyRowLabel party={party} kind={partyKindLabel(party)}/></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
  {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
  <RelationshipWorkspace key={selected.partyId} timeZone={config?.displayTimezone} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} locale={config?.locale} focusAfterCreate={focusName===selected.partyId||creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>{setFocusName(null);setCreation(current=>current?{...current,focus:false}:null);}} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId} timeZone={config?.displayTimezone} locale={config?.locale}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} code={invitationCode} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
@@ -619,5 +631,5 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}
  {session.membership.role==='owner'?<WorkspaceConnection key={'connection-'+membershipId} client={client} role={session.membership.role}/>:null}
-</>:route==='security'&&navigation.some(item=>item.key==='security')?<AccountSecurity key={session.membership.membershipId} client={client} onRecoverySaved={onRecoverySaved} leaveGuard={leaveGuard}/>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources})}</Suspense></main></div></div>;
+</>:route==='security'&&navigation.some(item=>item.key==='security')?<AccountSecurity key={session.membership.membershipId} client={client} onRecoverySaved={onRecoverySaved} leaveGuard={leaveGuard}/>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources})}</Suspense></div></main></div></div>;
 }

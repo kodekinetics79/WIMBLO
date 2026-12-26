@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import './WorkspaceConnection.css';
+import './WorkspaceSystem.css';
 
 const path = '/crm/connection';
 const emptyPage = {notices:[],cursors:[],nextCursor:null};

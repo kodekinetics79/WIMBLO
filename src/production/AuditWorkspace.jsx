@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import './AuditWorkspace.css';
 
 const names = new Map([
   ['sales.pipeline.updated', 'Sales pipeline updated'],
@@ -88,20 +89,22 @@ export default function AuditWorkspace({client}) {
   }, [page]);
 
   return <section className="audit-workspace" aria-labelledby="audit-title">
-    <header>
+    <header className="prod-page-head audit-head">
       <div>
         <h1 id="audit-title">Audit log</h1>
         <p>Recent activity for this organization, newest first. Names and record details are hidden.</p>
       </div>
       {!page?.denied && <button type="button" disabled={!page} onClick={() => load([])}>Refresh</button>}
     </header>
-    {!page ? <p role="status">Loading audit events…</p> : page.error ?
+    {!page ? <div role="status"><span className="sr-only">Loading audit events…</span>
+      <div className="audit-skeleton" aria-hidden="true">{[0, 1, 2, 3, 4].map(row => <div key={row}><span/><span/><span/></div>)}</div></div> : page.error ?
       <div className="prod-inline-error">
         <p ref={destination} tabIndex={-1} role="alert">{page.error}</p>
         {!page.denied && <button type="button" onClick={() => load(cursors)}>Try again</button>}
       </div> : !page.rows.length ?
         <div className="audit-empty">
           <p ref={destination} tabIndex={-1} role="status">{cursors.length ? 'No older events.' : 'No audit events yet.'}</p>
+          {!cursors.length && <p className="audit-empty-hint">Changes to relationships, settings, exports and sales setup are recorded here as they happen.</p>}
           {cursors.length > 0 && <button type="button" onClick={() => load(cursors.slice(0, -1))}>Newer events</button>}
         </div> :
         <>
@@ -112,9 +115,9 @@ export default function AuditWorkspace({client}) {
           <ol aria-label="Audit events" role="list">
             {page.rows.map(({auditId, occurredAt, action, targetType}) =>
               <li key={auditId}>
+                <time dateTime={occurredAt}>{occurredAt.slice(0, 10)} · {occurredAt.slice(11, 19)} UTC</time>
                 <strong>{label(action)}</strong>
                 <span><span className="sr-only">Record type </span>{label(targetType)}</span>
-                <time dateTime={occurredAt}>{occurredAt.slice(0, 10)} · {occurredAt.slice(11, 19)} UTC</time>
               </li>)}
           </ol>
           {(cursors.length > 0 || page.nextCursor) && <div className="audit-pages" role="group" aria-label="Audit pages">

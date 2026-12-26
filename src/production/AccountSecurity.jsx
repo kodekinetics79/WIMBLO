@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
+import './WorkspaceSystem.css';
 
 const currentPassword=['currentPassword','Current password','password','current-password'];
 const code=['code','Authenticator code','text','one-time-code'];
@@ -108,7 +109,7 @@ export default function AccountSecurity({client,onRecoverySaved,leaveGuard}){
   </FundraisingDialog>:null}
  </section>;
  return <section className="workspace-settings" aria-labelledby="account-security-title">
-  <h1 id="account-security-title">Account security</h1>
+  <header className="prod-page-head"><div><h1 id="account-security-title">Account security</h1></div></header>
   {message?<p className="prod-notice" role="status" tabIndex={-1} ref={status}>{message}</p>:null}
   {failure?<p className="prod-inline-error" role="alert" tabIndex={-1} ref={error}>{failure}</p>:null}
   <ProofForm id="account-password" title="Change password" fields={passwordFields} submitLabel="Change password" onSubmit={changePassword}
