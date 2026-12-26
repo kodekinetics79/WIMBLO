@@ -1,6 +1,6 @@
 # W03 local verification, 25 December 2026, re-run 26 December
 
-Candidate: commit `0c4d3e0` on branch `docs/w03-close` (`main` at `fc006b6`, pull request 37, merged in) plus the review fixes to tests and documents, uncommitted when run. Re-run on 26 December 2026 from about 00:00 EST on a heavily loaded machine (load average 120 to 230).
+Candidate: commit `0c4d3e0` on branch `docs/w03-close` (`main` at `fc006b6`, pull request 37, merged in) plus the review fixes to tests and documents, uncommitted when run. Re-run on 26 December 2026 from about 00:00 EST on a heavily loaded machine (load average 120 to 230). Those fixes were then committed as `7c4d9ae`. `363fffa` merges `main` at `e13090a` (pull request 40, operator password reset, product code) on top; the full unit run and build used `363fffa`, while the PostgreSQL and browser results below came before that merge.
 
 W03 itself came in with merge `79d7476` (pull request 28). Later work on `main` has changed files W03 uses, among them `server/production/app.js`, `fundraisingRoutes.js`, `crmReportingService.js` (the CSV writer of the export), `src/production/fundraisingApi.js` and some fundraising screens (owner invitation link, cross-module reports, stale sign-in messages). The checks below ran with those changes. This verification itself adds tests and evidence only. **The added tests are not integrated yet.**
 
@@ -59,7 +59,7 @@ Node 24.15.0, PostgreSQL 17 on a disposable local database, synthetic data only.
 | `node scripts/check-repository-payload.mjs` | passed, 1,364 indexed files, 18.18 MiB |
 | `npm run test:discipline` | 0 focused, 0 skipped, 0 without assertions |
 | `npm run check:delivery-order` and `-- --start C1-person-merge` | 17 milestones, next `C1-person-merge`, ELIGIBLE; `tests/delivery-order.test.js` 6 pass |
-| `npm test`, full | Not run after the review fixes; the reviewer runs it. Before them, on `0c4d3e0`: 4,586 tests, 4,585 pass, 1 fail (`tests/typed-export.test.js`, dropped connection; this branch does not touch it). Build, journey, receipts PostgreSQL and payload passed in that run |
+| `npm run build`, payload, `npm run check:delivery-order` and `npm test`, full, on `363fffa` | exit 0: 4,620 tests, 4,620 pass, 0 fail, 0 skipped; serial suite 1 pass. An earlier run on `0c4d3e0` had one failure in 4,586 (`tests/typed-export.test.js`, dropped connection under load; passed alone) |
 
 ## Known gaps
 
