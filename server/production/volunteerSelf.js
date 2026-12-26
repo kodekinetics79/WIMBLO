@@ -110,7 +110,8 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
    }
    await auditService.assertActor(db,tenantId,actor,auth);
    const verify=manage?'public.wimblo_crm_customization_role($2) AS verified_role':'public.wimblo_crm_event_helper_version($2) AS membership_version';
-   const {rows:[current]}=await db.query(`/*volunteer-self:actor*/ SELECT wimblo_platform.membership_role($1,$2) AS role,${verify}
+   const {rows:[current]}=await db.query(`/*volunteer-self:actor*/ SELECT wimblo_platform.membership_role($1,$2) AS role,${verify},
+     (SELECT config->>'displayTimezone' FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core') AS display_timezone
     FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='volunteer' AND state='enabled' FOR SHARE`,[tenantId,actor]);
    if(current?.role!==role)denied();
    if(manage){if(current.verified_role!==role)denied();}
@@ -121,7 +122,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
    const audit=(transactionKey,action,targetType,targetId,details)=>auditService.recordInTransaction(db,{
     tenantId,actorIdentityId:actor,auditSession:auth,transactionKey,action:'volunteer.'+action,targetType,targetId,details
    });
-   return run({db,tenantId,actor,membershipVersion:current.membership_version,audit,at:new Date(clock()).toISOString()});
+   return run({db,tenantId,actor,zoned:current.display_timezone?{timeZone:current.display_timezone}:{},membershipVersion:current.membership_version,audit,at:new Date(clock()).toISOString()});
   });
  }
 
@@ -164,7 +165,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
  }
 
  function list({auth}){
-  return access(auth,false,async({db,tenantId,actor,membershipVersion,at})=>{
+  return access(auth,false,async({db,tenantId,actor,membershipVersion,at,zoned})=>{
    const {rows}=await db.query(`/*volunteer-self:list*/ WITH latest AS (
      SELECT DISTINCT ON (opportunity_id) opportunity_id,version,assigned,membership_version,party_id FROM volunteer_self_access
      WHERE tenant_id=$1 AND identity_id=$2 ORDER BY opportunity_id,version DESC
@@ -187,7 +188,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
     ) due ON true
     WHERE a.assigned AND a.membership_version=$3 AND o.status='open' AND ${active}
     ORDER BY o.name,o.opportunity_id`,[tenantId,actor,membershipVersion,at]);
-   return {opportunities:rows.map(r=>({...view(r,r.assignment_version),reminderCount:Number(r.reminder_count??0),
+   return {opportunities:rows.map(r=>({...view(r,r.assignment_version),...zoned,reminderCount:Number(r.reminder_count??0),
     nextReminderAt:r.next_reminder_at?new Date(r.next_reminder_at).toISOString():null}))};
   });
  }
@@ -205,7 +206,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
     ${latestRule}
     WHERE s.tenant_id=$1 AND s.opportunity_id=$2 AND s.starts_at>$4::timestamptz ORDER BY s.starts_at,s.shift_id`,
    [ctx.tenantId,opportunityId,selfPartyId,ctx.at]);
-   return {opportunity:view(opportunity,assignmentVersion),preference,shifts:rows.map(r=>({
+   return {opportunity:{...view(opportunity,assignmentVersion),...ctx.zoned},preference,shifts:rows.map(r=>({
     shiftId:r.shift_id,name:r.name,startsAt:new Date(r.starts_at).toISOString(),endsAt:new Date(r.ends_at).toISOString(),
     leadMinutes:r.lead_minutes??null,reminderDue:preference.enabled&&!!r.signup_id&&r.status==='confirmed'&&
      r.lead_minutes!=null&&new Date(r.starts_at).getTime()<=Date.parse(ctx.at)+r.lead_minutes*60000,

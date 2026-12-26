@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as salesMoney from '../shared/salesMoney.js';
 import {formatMoney} from '../src/production/fundraisingMoney.js';
 import assert from 'node:assert/strict';
+import * as taskDates from '../src/production/taskDateTime.js';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
@@ -16,7 +17,7 @@ import {wordingModules} from './wording-test-support.js';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
-function harness(path,dependencies={}){let index=0,state=[],effects=[];const mock={...React,useContext:context=>context._currentValue,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id.endsWith('salesMoney.js')?salesMoney:id==='./fundraisingMoney.js'?{formatMoney}:id==='react'?mock:id.endsWith('.css')?{}:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
+function harness(path,dependencies={}){let index=0,state=[],effects=[];const mock={...React,useContext:context=>context._currentValue,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code,require=id=>id.endsWith('salesMoney.js')?salesMoney:id==='./fundraisingMoney.js'?{formatMoney}:id==='react'?mock:id==='./taskDateTime.js'?taskDates:id.endsWith('.css')?{}:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
 
 test('opportunity cards preserve exact cents instead of rounding to whole currency units',()=>{
  const h=harness('src/production/PipelineBoard.jsx'),tree=h.render({client:{request:async()=>({})},initialData:{pipelines:[{pipelineId:'p',name:'Pipeline',stages:[{stageId:'s',name:'Open',position:1,probability:10}]}],opportunities:[{opportunityId:'o',name:'Exact amount',stageId:'s',amountCents:12345,currency:'USD',version:1}]}});

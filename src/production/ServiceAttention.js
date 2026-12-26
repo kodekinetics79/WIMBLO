@@ -5,7 +5,7 @@ const instant=value=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.
 export const utcLabel=value=>value.slice(0,-1).replace('T',' ')+' UTC';
 export function parseDeadline(input){
  const parts=typeof input==='string'&&/^(\d{4}-\d\d-\d\dT\d\d:\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(input);
- const error='Enter an exact UTC date and time, including the year and minutes.';
+ const error='Enter an exact date and time, including the year and minutes.';
  check(parts,error);
  const value=parts[1]+':'+(parts[2]||'00')+'.'+(parts[3]||'').padEnd(3,'0')+'Z';
  check(instant(value),error);

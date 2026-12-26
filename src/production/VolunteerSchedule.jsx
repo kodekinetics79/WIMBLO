@@ -2,8 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {actionLabels,createVolunteerApi,statusLabels,volunteerTime} from './VolunteerApi.js';
 
-export function Time({value,locale}){
- return <time dateTime={value}>{volunteerTime(value,locale)}</time>;
+export function Time({value,locale,timeZone}){
+ return <time dateTime={value}>{volunteerTime(value,locale,timeZone)}</time>;
 }
 export function Status({status}){
  return <span className={'ev-badge is-'+status}>{statusLabels[status]}</span>;
@@ -63,13 +63,13 @@ export function Roster({client,opportunityId,shift,write,act,revision}){
  </>;
 }
 
-export function ShiftCard({shift,write,open,act,locale,expanded,toggle,children}){
+export function ShiftCard({shift,write,open,act,locale,timeZone,expanded,toggle,children}){
  const heading='vol-'+shift.shiftId,roster='vol-roster-'+shift.shiftId;
  return <article aria-labelledby={heading} className="ev-panel ev-stack vol-shift">
   <div className="ev-line">
    <div className="ev-info">
     <h4 id={heading}>{shift.name}</h4>
-    <span><Time value={shift.startsAt} locale={locale}/> – <Time value={shift.endsAt} locale={locale}/></span>
+    <span><Time value={shift.startsAt} {...{locale,timeZone}}/> – <Time value={shift.endsAt} {...{locale,timeZone}}/></span>
     <small>Shift ID <code>{shift.shiftId}</code></small>
    </div>
    {write&&open?<button type="button" aria-describedby={heading} onClick={()=>act({action:'signup',shift})}>Sign up volunteer</button>:null}
@@ -88,7 +88,7 @@ export function ShiftCard({shift,write,open,act,locale,expanded,toggle,children}
 }
 
 // `pinned` is the shift just saved. It is shown first until its page loads.
-export function ShiftList({client,opportunity,pinned,revision,write,act,locale}){
+export function ShiftList({client,opportunity,pinned,revision,write,act,locale,timeZone}){
  const {opportunityId}=opportunity;
  const [expanded,setExpanded]=useState(()=>new Set(pinned?[pinned.shiftId]:[]));
  const pages=usePages((cursor,signal)=>createVolunteerApi(client).shifts(opportunityId,{cursor},signal),row=>row.shiftId);
@@ -97,7 +97,7 @@ export function ShiftList({client,opportunity,pinned,revision,write,act,locale})
  const toggle=id=>setExpanded(old=>{const next=new Set(old);if(!next.delete(id))next.add(id);return next;});
  return <>
   {pages.loaded&&!rows.length?<p className="ev-panel">No shifts scheduled.</p>:rows.map(shift=>
-   <ShiftCard key={shift.shiftId} {...{shift,write,act,locale}} open={opportunity.status==='open'}
+   <ShiftCard key={shift.shiftId} {...{shift,write,act,locale,timeZone}} open={opportunity.status==='open'}
     expanded={expanded.has(shift.shiftId)} toggle={()=>toggle(shift.shiftId)}>
     {expanded.has(shift.shiftId)?<Roster {...{client,opportunityId,shift,write,act,revision}}/>:null}
    </ShiftCard>)}

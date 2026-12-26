@@ -629,3 +629,6 @@
 @media (max-width:700px){.prod-sticky-head{display:contents}.prod-sign-in-again button{min-height:44px}}
 @media print{.prod-sign-in-again{display:none}}
 @media (min-width:901px){.production-shell:has(.prod-sign-in-again) .directory-bulk{top:11rem}}
+.prod-time-note{margin:0;font-size:.8125rem;color:var(--muted)}
+.prod-time-note.prod-inline-error{color:var(--alert)}
+input[type=datetime-local][aria-invalid=true]{border:2px solid var(--alert)}

@@ -46,6 +46,9 @@ import {createFundraisingSummary} from './fundraisingSummary.js';
 import {createFundraisingReceiptService} from './fundraisingReceipts.js';
 import {installFundraisingReceiptRoutes} from './fundraisingReceiptRoutes.js';
 import {createAnnualReceiptService} from './fundraisingAnnualReceipts.js';
+import {createFundraisingStatementService} from './fundraisingStatements.js';
+import {createFundraisingReconciliationService} from './fundraisingReconciliation.js';
+import {createFundraisingDocumentService} from './fundraisingDocuments.js';
 import {disabledPaymentProvider} from './providers/paymentProvider.js';
 import {createPaymentSettlementService} from './paymentSettlements.js';
 import {installPaymentSettlementRoutes} from './paymentSettlementRoutes.js';
@@ -170,7 +173,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   eventFollowUpService:createEventFollowUpService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
   eventHelperService:createEventHelperService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   grantsService:createGrantsService({repository:grantsRepository,moduleService,giftReader:giftReaderFor(fundraisingService),summary:createGrantsSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),clock:()=>new Date(nowMs(clock))}),
-  fundraisingReceiptInstaller:(router,{guards})=>installFundraisingReceiptRoutes(router,{receiptService:createFundraisingReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),annualReceiptService:createAnnualReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),guards}),
+  fundraisingReceiptInstaller:(router,{guards})=>installFundraisingReceiptRoutes(router,{receiptService:createFundraisingReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),annualReceiptService:createAnnualReceiptService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),statementService:createFundraisingStatementService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),reconciliationService:createFundraisingReconciliationService({tenantPool,moduleService,auditService}),documentService:createFundraisingDocumentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),guards}),
   crmDocumentService:createCrmDocumentService({repository:createCrmDocumentRepository({tenantPool,auditService}),moduleService,objectStoreForTenant,scanDocument,scanner}),
   crmMergeService:createCrmMergeService({tenantPool,moduleService,auditService,reviewSecret:derivedSecret(config.sessionSecret,'crm-party-merge-review'),clock:()=>new Date(nowMs(clock))}),
   crmService:createCrmService({repository:crmRepository,moduleService,memberDirectory:identityService}),
@@ -190,7 +193,7 @@ const accountKey=req=>{const email=req.body?.email;return typeof email==='string
 const challengeKey=req=>{const token=req.body?.challengeToken;return typeof token==='string'&&token?`challenge:${createHash('sha256').update(token.slice(0,4096)).digest('base64url')}`:ipKey(req);};
 const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
-const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
+const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
 export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,noticeReceiver=null,log=stderrSink,metrics=null}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');

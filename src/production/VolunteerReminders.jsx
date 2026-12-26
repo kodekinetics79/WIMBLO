@@ -9,7 +9,7 @@ function interval(minutes){
 }
 
 export function ReminderDialog(props){
- const {client,opportunity,shift,rule,disable,preference,recovery,pendingWrite,onSaved,onClose,onRefused}=props;
+ const {client,opportunity,shift,rule,disable,preference,recovery,pendingWrite,timeZone,onSaved,onClose,onRefused}=props;
  const [value,setValue]=useState(()=>recovery?.value??String(rule?.leadMinutes??''));
  const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null),feedback=useRef(null);
@@ -50,7 +50,7 @@ export function ReminderDialog(props){
     'Stop showing in-app reminders for this opportunity. Your signups will stay the same.':
     'Show private reminders here for my confirmed shifts when the coordinator’s reminder interval begins. I can turn them off at any time. No email, text or browser notification will be sent.'}</p>:<>
     <div className="ev-info">
-     <strong>{shift.name}</strong><span>Starts {volunteerTime(shift.startsAt)}</span>
+     <strong>{shift.name}</strong><span>Starts {volunteerTime(shift.startsAt,undefined,timeZone)}</span>
      <small>Shift ID <code>{shift.shiftId}</code></small>
     </div>
     {disable?<p>Stop showing this reminder for the shift. Volunteers keep their own settings.</p>:<>
@@ -75,7 +75,7 @@ function explanation(status){
  return 'Could not verify the shift reminders. Refresh the opportunity for the latest schedule.';
 }
 
-export function VolunteerReminders({access,client,opportunity,onRecovery}){
+export function VolunteerReminders({access,client,opportunity,timeZone,onRecovery}){
  const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [now,setNow]=useState(()=>Date.now());
  const flight=useRef(null),feedback=useRef(null);
@@ -138,7 +138,7 @@ export function VolunteerReminders({access,client,opportunity,onRecovery}){
     const key='v-rule-'+shift.shiftId;
     return <li className="ev-line" key={key}>
      <div className="ev-info" id={key}>
-      <strong>{shift.name}</strong><time dateTime={shift.startsAt}>{volunteerTime(shift.startsAt)}</time>
+      <strong>{shift.name}</strong><time dateTime={shift.startsAt}>{volunteerTime(shift.startsAt,undefined,timeZone)}</time>
       <small>Shift ID <code>{shift.shiftId}</code></small>
       <span>{rule.enabled?interval(rule.leadMinutes):'Off'}</span>
       {!editable?<small>{opportunity.status==='closed'?'Opportunity closed':'Shift started'} · Historical setting</small>:null}
@@ -153,7 +153,7 @@ export function VolunteerReminders({access,client,opportunity,onRecovery}){
   </ul>
   <LoadMore pages={pages} noun="reminders" one="reminder" explain={explanation}/>
   </>:null}
-  {dialog?<ReminderDialog {...dialog} {...{client,access,opportunity}} onClose={close} onSaved={(command,result)=>load({command,result})}
+  {dialog?<ReminderDialog {...dialog} {...{client,access,opportunity,timeZone}} onClose={close} onSaved={(command,result)=>load({command,result})}
    onRefused={status=>clear({error:explanation(status)})}/>:null}
  </section>;
 }

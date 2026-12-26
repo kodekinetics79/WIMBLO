@@ -2,6 +2,7 @@ import {signInAgain} from '../../shared/signInAgain.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {repeatOffset,timeCheck,timeField,toLocal,utcWall,zoneOf} from './workspaceTime.js';
 
 const path='/crm/report-schedules';
 const rowActions={display:'flex',flexWrap:'wrap',gap:'.6rem',marginTop:'.6rem'};
@@ -15,8 +16,10 @@ const validSeries=item=>item.seriesId==null
 const validSchedule=item=>item&&typeof item.scheduleId==='string'&&item.scheduleId&&typeof item.reportId==='string'&&item.reportId
   &&validSeries(item)&&positive(item.reportVersion)&&Object.hasOwn(statuses,item.status)&&typeof item.dueAt==='string'&&Number.isFinite(Date.parse(item.dueAt));
 const sameSchedule=(row,expected)=>validSchedule(row)&&row.scheduleId===expected.scheduleId&&row.reportId===expected.reportId&&row.reportVersion===expected.reportVersion;
-const displayUtc=value=>new Date(value).toISOString().slice(0,16).replace('T',' ')+' UTC';
-function futureMinute(value){
+const displayIn=(value,zone)=>toLocal(value,zone).slice(0,16).replace('T',' ')+' '+zone+repeatOffset(value,zone);
+function futureMinute(local,zone){
+  let value;
+  try{value=utcWall(local,zone);}catch{return null;}
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return null;
   const iso=value+':00.000Z',time=Date.parse(iso);
   return time>Date.now()&&new Date(time).toISOString()===iso?iso:null;
@@ -60,6 +63,8 @@ function workScope(result,{person,organization,opportunity}){
 
 export default function ReportSchedules({client,savedReports,options,canWrite,display,datasets,renderResult,refreshReports}){
   const {terms}=useWording();
+  const zone=zoneOf(display?.zone),shown=value=>displayIn(value,zone);
+  const badTime=()=>timeCheck(time,zone)||`Enter a valid future date and time in ${zone}.`;
   const [page,setPage]=useState(null),[choice,setChoice]=useState(null),[time,setTime]=useState('');
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[prepared,setPrepared]=useState(null);
   const [frequency,setFrequency]=useState('once'),[runCount,setRunCount]=useState('3');
@@ -73,11 +78,12 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
   const reportName=row=>reports.find(report=>report.reportId===row.reportId)?.name||`Saved report ${row.reportId}`;
   const repeating=frequency!=='once',count=Number(runCount);
   const validCount=/^(?:[2-9]|1[0-2])$/.test(runCount);
-  const dueAt=futureMinute(time);
+  const dueAt=futureMinute(time,zone);
   const dates=repeating&&dueAt&&validCount&&Object.hasOwn(frequencies,frequency)?runDates(dueAt,frequency,count):null;
   const reviewing=!!review&&!!list&&canWrite&&review.reportId===selected?.reportId&&review.reportVersion===selected.version;
   current.current={review:reviewing?review:null,cancelId:canWrite&&list?cancelId:null};
-  const invalidTime=!!error&&!!selected&&!futureMinute(time);
+  const invalidTime=!!error&&!!selected&&!futureMinute(time,zone);
+  const prepare=timeField('schedule-time-note',time,zone,{describedBy:invalidTime?'schedule-error':undefined,invalid:invalidTime});
   const active=()=>scope.current?.client===client&&!scope.current.controller;
   useEffect(()=>{
     const session={client};scope.current=session;
@@ -145,9 +151,9 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
   function schedule(event){
     event.preventDefault();
     if(!active()||!canWrite||!list)return;
-    const dueAt=futureMinute(time);
+    const dueAt=futureMinute(time,zone);
     if(!selected){setError('Choose a saved report.');return;}
-    if(!dueAt){setError('Enter a valid future date and time in UTC.');dateInput.current?.focus();return;}
+    if(!dueAt){setError(badTime());dateInput.current?.focus();return;}
     const body={reportId:selected.reportId,reportVersion:selected.version,dueAt};
     if(repeating){
       if(!validCount){setError('Enter a whole number between 2 and 12.');countInput.current?.focus();return;}
@@ -156,15 +162,15 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
     }
     return saveRuns('Scheduling report…',body,({schedule:row})=>{
       if(!validSchedule(row)||row.reportId!==body.reportId||row.reportVersion!==body.reportVersion||Date.parse(row.dueAt)!==Date.parse(dueAt))throw new Error();
-      return {rows:[row],message:row.status==='pending'?'Report scheduled for '+displayUtc(row.dueAt)+'.'
+      return {rows:[row],message:row.status==='pending'?'Report scheduled for '+shown(row.dueAt)+'.'
         :row.status==='ready'?'The existing result is ready. Open the prepared report below.'
           :`This preparation is marked ${row.status}. Choose another time to schedule it again.`};
     });
   }
   function confirmSeries(){
     if(!active()||!reviewing||current.current.review!==review)return;
-    if(!futureMinute(time)){
-      setReview(null);setError('Enter a valid future date and time in UTC.');dateInput.current?.focus();return;
+    if(!futureMinute(time,zone)){
+      setReview(null);setError(badTime());dateInput.current?.focus();return;
     }
     const {dates,...body}=review;
     return saveRuns('Scheduling reports…',body,data=>{
@@ -215,9 +221,9 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
             <option value="">Choose a saved report</option>
             {writable.map(report=><option key={report.reportId} value={report.reportId}>{report.name} · version {report.version}</option>)}
           </select></div>
-        <div className="report-field"><label htmlFor="schedule-time">Preparation time (UTC)</label>
-          <input style={{minWidth:0,width:'100%'}} id="schedule-time" ref={dateInput} aria-invalid={invalidTime||undefined} aria-describedby={invalidTime?'schedule-error':undefined} name="prepareAt" type="datetime-local" required step="60" value={time} disabled={!!busy||!list||!writable.length}
-            onChange={event=>{edit();setTime(event.target.value);}}/></div>
+        <div className="report-field"><label htmlFor="schedule-time">Preparation time ({zone})</label>
+          <input style={{minWidth:0,width:'100%'}} id="schedule-time" ref={dateInput} {...prepare.input} name="prepareAt" type="datetime-local" required step="60" value={time} disabled={!!busy||!list||!writable.length}
+            onChange={event=>{edit();setTime(event.target.value);}}/>{prepare.note}</div>
         <div className="report-field"><label htmlFor="schedule-frequency">Repeat</label>
           <select id="schedule-frequency" name="frequency" value={frequency} disabled={!!busy||!list||!writable.length}
             onChange={event=>{edit();setFrequency(event.target.value);}}>
@@ -232,13 +238,14 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
       </div>
       {repeating?<p className="report-hint" id="schedule-count-hint" style={{marginTop:'.6rem'}}>Choose 2–12 runs, including the first.
         {frequency==='monthly'?' In shorter months, the report runs on the last day if the chosen day is missing.':''}
-        {dates?<strong> Final run · {displayUtc(dates.at(-1))}</strong>:null}
+        {dates?<strong> Final run · {shown(dates.at(-1))}</strong>:null}
+        {zone==='UTC'?'':' Runs repeat on the UTC calendar at the same UTC time, so the date or time shown here can differ between runs.'}
       </p>:null}
       {reviewing?<div style={{background:'var(--mineral)',padding:'.9rem',marginTop:'.75rem'}}>
         <h3 tabIndex={-1} ref={reviewHeading}>Review {review.dates.length} runs for {selected.name}</h3>
-        <p>{frequencies[frequency]} · version {selected.version} · UTC</p>
-        <ol aria-label="Run dates (UTC)" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,15rem),1fr))',gap:'.5rem 1.8rem',paddingLeft:'1.6rem'}}>
-          {review.dates.map(date=><li key={date}><time dateTime={date}>{displayUtc(date)}</time></li>)}
+        <p>{frequencies[frequency]} · version {selected.version} · {zone}</p>
+        <ol aria-label={`Run dates (${zone})`} style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,15rem),1fr))',gap:'.5rem 1.8rem',paddingLeft:'1.6rem'}}>
+          {review.dates.map(date=><li key={date}><time dateTime={date}>{shown(date)}</time></li>)}
         </ol>
         <div style={rowActions}>
           <button type="button" disabled={!!busy} onClick={confirmSeries}>Confirm schedule</button>
@@ -257,10 +264,9 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
       {list.schedules.map(item=>{
         const description='schedule-'+item.scheduleId;
         return <li key={item.scheduleId} style={{borderTop:'1px solid var(--line)',paddingBlock:'.75rem'}}>
-          <div id={description}><strong>{reportName(item)}</strong> · version {item.reportVersion} · <time dateTime={item.dueAt}>{displayUtc(item.dueAt)}</time> · <strong>{statuses[item.status]}</strong>
+          <div id={description}><strong>{reportName(item)}</strong> · version {item.reportVersion} · <time dateTime={item.dueAt}>{zone==='UTC'?shown(item.dueAt):`${display.clock.format(new Date(item.dueAt))} (${zone})${repeatOffset(item.dueAt,zone)}`}</time> · <strong>{statuses[item.status]}</strong>
             {item.seriesId?<div>{frequencies[item.frequency]} · run {item.seriesIndex} of {item.seriesCount}</div>:null}
           </div>
-          {display.zone!=='UTC'?<p className="report-hint">{display.clock.format(new Date(item.dueAt))} ({display.zone})</p>:null}
           {item.status==='pending'&&canWrite?<div style={rowActions}>
             <button type="button" className="prod-secondary" aria-describedby={description} disabled={!!busy} onClick={()=>cancel(item)}>Cancel preparation</button>
             {item.seriesId?<button type="button" className="prod-secondary" aria-describedby={description} aria-expanded={cancelId===item.scheduleId}

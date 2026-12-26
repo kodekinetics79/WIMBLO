@@ -966,7 +966,7 @@ test('report settings localize timestamps and exact amounts without changing cal
   assert.ok(cells.includes(new Intl.NumberFormat('fr-CA',{style:'currency',currency:'EUR'}).format(1200.15)));
   assert.ok(cells.includes('120015'));assert.match(textOf(tree),/Default currency CAD/);
   const panel=await scheduleHarness(client,settings);
-  assert.ok(textOf(panel.render()).includes(expected));assert.match(textOf(panel.render()),/2024-03-01 01:30 UTC/);panel.unmount();
+  assert.ok(textOf(panel.render()).includes(expected));assert.match(textOf(panel.render()),/America\/Vancouver/);assert.doesNotMatch(textOf(panel.render()),/01:30 UTC/);panel.unmount();
 });
 
 test('report display falls back on malformed settings and keeps valid settings independent',()=>{

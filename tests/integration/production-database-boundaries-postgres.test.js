@@ -17,6 +17,9 @@ import {
   restoreTenantBackup,
   verifyRestore
 } from '../../server/persistence/index.js';
+import {createFundraisingReceiptService} from '../../server/production/fundraisingReceipts.js';
+import {createFundraisingStatementService} from '../../server/production/fundraisingStatements.js';
+import {createFundraisingDocumentService} from '../../server/production/fundraisingDocuments.js';
 import {createCrmReportScheduleService} from '../../server/production/crmReportScheduleService.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createCrmRepository} from '../../server/production/crmRepository.js';
@@ -101,7 +104,7 @@ test('migration 41 keeps legacy scope unknown and freezes scope with ready work 
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,41)})).applied.map(m=>m.version),[41]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,42)})).applied.map(m=>m.version),[42]);
   assert.deepEqual((await applyMigrations(s,{list:MIGRATIONS.slice(0,43)})).applied.map(m=>m.version),[43]);
-  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77]);
+  assert.deepEqual((await applyMigrations(s)).applied.map(m=>m.version),[44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80]);
   for(const sql of applicationRoleGrants(fixture.tenantRole))await s.query(sql);
  });
  const pool=fixture.makeTenantPool();
@@ -731,7 +734,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       assert.equal((await session.query("SELECT to_regclass('public.intelligence_policy_events') AS policy")).rows[0].policy,null);
       await session.query('DROP TABLE unexpected_intelligence_link');
       assert.deepEqual((await applyMigrations(session,{list:MIGRATIONS.slice(0,73)})).applied.map(entry=>entry.version),[73]);
-      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75,76,77]);
+      assert.deepEqual((await applyMigrations(session)).applied.map(entry=>entry.version),[74,75,76,77,78,79,80]);
       assert.equal((await session.query('SELECT count(*)::int AS n FROM intelligence_policy_events')).rows[0].n,0);
       assert.deepEqual(await existingPayment(),v69);
       const oldCase=await session.query('SELECT version,action,status,due_at,escalated FROM service_cases WHERE tenant_id=$1 AND case_id=$2',[activeTenant,legacyCase.caseId]);
@@ -749,7 +752,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
       const inventory=await session.query('SELECT public.wimblo_crm_merge_inventory_ok() AS valid');
       assert.equal(inventory.rows[0].valid,true);
     });
-    assert.equal(SCHEMA_VERSION,77);
+    assert.equal(SCHEMA_VERSION,80);
     const lifecycle=await fixture.owner.withAdminSession(session=>session.query('SELECT status,lifecycle_version FROM tenants WHERE tenant_id=$1',[closedTenant]));
     assert.deepEqual(lifecycle.rows[0],{status:'closed',lifecycle_version:2});
     const backfill=await fixture.owner.withAdminSession(session=>session.query('SELECT subject_type,party_id::text FROM crm_subjects WHERE tenant_id=$1 AND subject_id=$2',[activeTenant,partyId]));
@@ -759,7 +762,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
     for(const sql of controlPlaneRoleGrants(fixture.controlRole))await fixture.owner.withAdminSession(session=>session.query(sql));
     const tenantPool=fixture.makeTenantPool(),controlPool=fixture.makeControlPool();
     const certified=await certifyProductionPools({tenantPool,controlPool});
-    assert.equal(certified.schemaVersion,77);
+    assert.equal(certified.schemaVersion,80);
     for(const table of ['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events',
      'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues',
      'service_requests','service_queues','service_cases','service_case_tasks',
@@ -1786,6 +1789,17 @@ test('tenant logical backup restores and verifies every production CRM and found
   });
   await source.owner.withAdminSession(s=>s.query(`INSERT INTO fundraising_gift_imports(tenant_id,batch_id,actor_identity_id,source_sha256,review_token,summary)
     VALUES($1,$2,$3,repeat('b',64),$4,$5::jsonb)`,[tenantId,batchId,identityId,imported.reviewToken,JSON.stringify(imported)]));
+  // A giving statement and its replacement: the restore reloads both, in either order.
+  const allowed={authorize:async()=>({allowed:true})},fundraiser={tenantId,actorRole:'owner',actorIdentityId:identityId};
+  const receiptDesk=createFundraisingReceiptService({tenantPool:sourcePool,moduleService:allowed}),statementDesk=createFundraisingStatementService({tenantPool:sourcePool,moduleService:allowed});
+  await receiptDesk.approveReceiptProfile({...fundraiser,organizationName:'Recovery trust',address:'1 Example Road',taxIdentifier:'SYN-1',signatureLabel:'Treasurer',customFooter:'',approved:true,expectedProfileVersion:0});
+  await receiptDesk.approveReceiptPolicy({...fundraiser,jurisdictionCode:'US-CA',receiptWording:'Synthetic.',statementWording:'Synthetic.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'SYN-1',approved:true,expectedVersion:0});
+  const wanted={...fundraiser,partyId,basis:'calendar',year:2026},preview=await statementDesk.previewStatement(wanted);
+  const {statement:firstStatement}=await statementDesk.issueStatement({...wanted,requestId:randomUUID(),previewSha256:preview.previewSha256});
+  const {statement:secondStatement}=await statementDesk.reissueStatement({...wanted,statementId:firstStatement.statementId,requestId:randomUUID(),previewSha256:preview.previewSha256,reasonCode:'wording_error'});
+  // The stored PDF bytes of an issued document must come back from a restore unchanged.
+  const documentDesk=createFundraisingDocumentService({tenantPool:sourcePool,moduleService:allowed});
+  const storedPdf=await documentDesk.downloadPdf({...fundraiser,kind:'statement',documentId:secondStatement.statementId});
   const recognitionId=randomUUID();
   await source.owner.withAdminSession(s=>s.query(`INSERT INTO fundraising_recognition_events(
     tenant_id,gift_id,revision,recognition_id,request_id,actor_identity_id,action,party_id,kind,reason,expected_gift_version)
@@ -2411,11 +2425,17 @@ test('tenant logical backup restores and verifies every production CRM and found
   assert.equal(targetFactoryCalls,1);
   try{
    assert.equal(restored.verification.verified,true);
+   const pdfRow=await target.owner.withTransaction(tenantId,x=>x.query('SELECT content,content_sha256 FROM fundraising_document_files WHERE tenant_id=$1 AND document_id=$2',[tenantId,secondStatement.statementId]));
+   assert.equal(pdfRow.rows[0].content_sha256,storedPdf.contentSha256);
+   assert.deepEqual(pdfRow.rows[0].content,storedPdf.content);
+   await assert.rejects(()=>target.owner.withTransaction(tenantId,x=>x.query("UPDATE fundraising_document_files SET renderer_version='x' WHERE tenant_id=$1",[tenantId])),/append-only/);
    const evidence=await verifyRestore({manifest:backup.manifest,source:sourceRepository,restored:restored.repository});
    assert.equal(evidence.verified,true);
    assert.equal(evidence.tenantData.parties.count,2);
    assert.equal(evidence.tenantData.fundraising_gift_imports.count,1);
    assert.equal(evidence.tenantData.fundraising_recognition_events.count,2);
+   assert.equal(evidence.tenantData.fundraising_giving_statements.count,2);
+   assert.equal(evidence.tenantData.fundraising_giving_statement_gifts.count,2);
    assert.equal(evidence.tenantData.grant_evidence_files.count,1);
    assert.equal(evidence.tenantData.grant_gift_links.count,1);
    for(const table of ['event_sessions','event_registrations','event_ticket_types'])assert.equal(evidence.tenantData[table].count,1);

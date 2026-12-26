@@ -1,5 +1,5 @@
 import React, {useEffect, useId, useRef, useState} from 'react';
-import {validInstant, localValue, localToIso} from './taskDateTime.js';
+import {validInstant, localValue, localToIso, timeField, zoneOf, repeatOffset} from './taskDateTime.js';
 
 const statuses = {open: 'Open', in_progress: 'In progress', completed: 'Completed', cancelled: 'Cancelled'};
 const controlStyle = {width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', fontSize: '1rem', minHeight: 44};
@@ -11,9 +11,9 @@ function validTask(value, id) {
     && Object.hasOwn(statuses, value.status) && typeof value.ownerIdentityId === 'string' && value.ownerIdentityId.length > 0
     && validInstant(value.dueAt) && validInstant(value.reminderAt);
 }
-function draftFor(task) {
+function draftFor(task, zone) {
   return {title: task.title ?? '', details: task.details ?? '', status: task.status, ownerIdentityId: task.ownerIdentityId,
-    dueAt: localValue(task.dueAt), reminderAt: localValue(task.reminderAt)};
+    dueAt: localValue(task.dueAt, zone), reminderAt: localValue(task.reminderAt, zone)};
 }
 
 export default function TaskDetailsEditor(props) {
@@ -25,13 +25,13 @@ function canOwnTask(task, member) {
     && (!task.requiresWriterOwner || ['owner', 'admin', 'staff'].includes(member.role));
 }
 
-function TaskDetailsForm({client, task, members = [], writable = false, onSaved}) {
-  const [model, setModel] = useState(() => ({baseline: task, origins: task, draft: draftFor(task), dirty: false,
+function TaskDetailsForm({client, task, members = [], writable = false, timeZone, onSaved}) {
+  const [zone] = useState(() => zoneOf(timeZone));
+  const [model, setModel] = useState(() => ({baseline: task, origins: task, draft: draftFor(task, zone), dirty: false,
     review: null, current: null, busy: '', error: '', saved: ''}));
   const modelRef = useRef(model), scope = useRef(null), previousClient = useRef(client);
   const live = useRef(null), id = useId();
   live.current = {client, task, members, writable, onSaved};
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'device local time';
   const availableMembers = members.filter(member => canOwnTask(task, member));
   const update = changes => {modelRef.current = {...modelRef.current, ...changes}; setModel(modelRef.current);};
   const current = token => token?.active && scope.current === token && live.current.client === client && live.current.task.taskId === task.taskId;
@@ -53,7 +53,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
     if (task.version <= value.baseline.version) return;
     if (value.dirty || value.busy || value.review) {
       requireReview('This task changed elsewhere. Your draft is preserved. Reload and review before saving.');
-    } else update({baseline: task, origins: task, draft: draftFor(task), saved: '', error: ''});
+    } else update({baseline: task, origins: task, draft: draftFor(task, zone), saved: '', error: ''});
   }, [task]);
 
   function change(event) {
@@ -78,7 +78,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
       if (!live.current.members.some(member => member.identityId === draft.ownerIdentityId && canOwnTask(live.current.task, member))) throw new Error('Choose a current member as the task owner.');
       body = {expectedVersion: value.baseline.version, title: draft.title.trim(), details: draft.details.trim() || null,
         status: draft.status, ownerIdentityId: draft.ownerIdentityId,
-        dueAt: localToIso(draft.dueAt, value.origins.dueAt, 'Due date'), reminderAt: localToIso(draft.reminderAt, value.origins.reminderAt, 'Reminder')};
+        dueAt: localToIso(draft.dueAt, value.origins.dueAt, 'Due date', zone), reminderAt: localToIso(draft.reminderAt, value.origins.reminderAt, 'Reminder', zone)};
     } catch (error) {update({error: error.message}); return;}
     const token = scope.current, controller = new AbortController(); token.controller = controller;
     update({busy: 'saving'});
@@ -93,7 +93,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
         requireReview('The task or your access changed while saving. Reload the current task before continuing.'); return;
       }
       savedTask = result.task;
-      update({baseline: savedTask, origins: savedTask, draft: draftFor(savedTask), dirty: false, review: null, current: null, error: '', saved: 'Task saved.'});
+      update({baseline: savedTask, origins: savedTask, draft: draftFor(savedTask, zone), dirty: false, review: null, current: null, error: '', saved: 'Task saved.'});
     } catch (error) {
       if (!current(token)) return;
       if (error.status === 409) requireReview('This task changed elsewhere. Your draft is preserved. Reload and review before trying again.');
@@ -127,12 +127,15 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
     update({baseline: value.current, current: null, review: null, dirty: true, error: '', saved: ''});
   }
 
+  const saved = value => value ? localValue(value, zone) + repeatOffset(value, zone) : 'Not set';
+  const due = timeField(`${id}-due-note`, model.draft.dueAt, zone, {original: model.origins.dueAt, describedBy: `${id}-zone`});
+  const reminder = timeField(`${id}-reminder-note`, model.draft.reminderAt, zone, {original: model.origins.reminderAt, describedBy: `${id}-zone`});
   const currentTask = model.current;
   const ownerName = identityId => members.find(member => member.identityId === identityId)?.displayName || 'Owner is not in the current member list';
   return <section aria-label="Task details editor" style={{...gridStyle, overflowWrap: 'anywhere'}}>
     <h4>Task details</h4>
     <p>Saved version {model.baseline.version}. {!writable ? 'This task is read-only.' : 'Edit the selected saved task.'}</p>
-    <p id={`${id}-zone`}>Dates and times use your local time zone: {zone}. Leave a date blank to clear it. New times skipped or repeated by a clock change are not accepted.</p>
+    <p id={`${id}-zone`}>Dates and times use the workspace time zone: {zone}. Leave a date blank to clear it. A time skipped by a clock change is not accepted.</p>
     <p>Reminders appear in this record’s timeline.</p>
     {model.busy ? <p role="status">{model.busy === 'saving' ? 'Saving task…' : 'Loading current task…'}</p> : null}
     {model.error ? <p role="alert" className="prod-inline-error">{model.error}</p> : null}
@@ -148,8 +151,8 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
           <dt>Details</dt><dd style={{whiteSpace: 'pre-wrap'}}>{currentTask.details || 'No details'}</dd>
           <dt>Status</dt><dd>{statuses[currentTask.status]}</dd>
           <dt>Owner</dt><dd>{ownerName(currentTask.ownerIdentityId)}</dd>
-          <dt>Due date ({zone})</dt><dd>{localValue(currentTask.dueAt) || 'Not set'}</dd>
-          <dt>Reminder ({zone})</dt><dd>{localValue(currentTask.reminderAt) || 'Not set'}</dd>
+          <dt>Due date ({zone})</dt><dd>{saved(currentTask.dueAt)}</dd>
+          <dt>Reminder ({zone})</dt><dd>{saved(currentTask.reminderAt)}</dd>
         </dl>
         {writable ? <button type="button" disabled={Boolean(model.busy)} onClick={acceptReview}>I reviewed the current task</button> : null}
       </section> : null}
@@ -164,8 +167,10 @@ function TaskDetailsForm({client, task, members = [], writable = false, onSaved}
           {!availableMembers.some(member => member.identityId === model.draft.ownerIdentityId) ? <option value={model.draft.ownerIdentityId} disabled>Choose a current member</option> : null}
           {availableMembers.map(member => <option key={member.identityId} value={member.identityId}>{member.displayName} · {member.role}</option>)}
         </select></label>
-        <label>Due date and time ({zone})<input style={controlStyle} name="dueAt" type="datetime-local" step="0.001" aria-describedby={`${id}-zone`} value={model.draft.dueAt} onChange={change}/></label>
-        <label>Reminder date and time ({zone})<input style={controlStyle} name="reminderAt" type="datetime-local" step="0.001" aria-describedby={`${id}-zone`} value={model.draft.reminderAt} onChange={change}/></label>
+        <label>Due date and time ({zone})<input style={controlStyle} name="dueAt" type="datetime-local" step="0.001" {...due.input} value={model.draft.dueAt} onChange={change}/></label>
+        {due.note}
+        <label>Reminder date and time ({zone})<input style={controlStyle} name="reminderAt" type="datetime-local" step="0.001" {...reminder.input} value={model.draft.reminderAt} onChange={change}/></label>
+        {reminder.note}
         {writable ? <button disabled={Boolean(model.review) || !availableMembers.some(member => member.identityId === model.draft.ownerIdentityId)}>Save task details</button> : null}
       </fieldset>
     </form>

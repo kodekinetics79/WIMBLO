@@ -1,4 +1,5 @@
 import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
+import * as taskDates from '../src/production/taskDateTime.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -14,7 +15,7 @@ function harness(path,dependencies={'../../shared/peopleCsvMapping.js':peopleCsv
  let index=0,state=[],effects=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};
  const module={exports:{}},source=readFileSync(new URL('../'+path,import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id==='react'?mock:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);
  return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};
 }
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};

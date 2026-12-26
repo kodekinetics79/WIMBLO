@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessCommand,createHelperApi,scanCommand} from './EventHelperApi.js';
+import {repeatOffset,zoneOf} from './workspaceTime.js';
 import './Events.css';
 import './EventHelpers.css';
 
@@ -12,9 +13,10 @@ function reasonFor(status){
 }
 
 function Schedule({event}){
- const format=value=>new Intl.DateTimeFormat(undefined,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
+ const zone=zoneOf(event.timeZone);
+ const format=value=>new Intl.DateTimeFormat(undefined,{timeZone:zone,dateStyle:'medium',timeStyle:'short'}).format(new Date(value))+repeatOffset(value,zone);
  return <><span>{event.location}</span>
-  <span><time dateTime={event.startsAt}>{format(event.startsAt)}</time> – <time dateTime={event.endsAt}>{format(event.endsAt)}</time> UTC</span>
+  <span><time dateTime={event.startsAt}>{format(event.startsAt)}</time> – <time dateTime={event.endsAt}>{format(event.endsAt)}</time> {zone}</span>
  </>;
 }
 
