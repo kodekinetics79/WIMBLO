@@ -70,8 +70,143 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
+});
+
+const events=(state='enabled',caps={read:true,write:true,export:true})=>({code:'events',name:'Events',state,capabilities:caps});
+const volunteer=(state='enabled',caps={read:true,write:true,export:true})=>({code:'volunteer',name:'Volunteers',state,capabilities:caps});
+const readOnly={read:true,write:false,export:true};
+const engaged=['events','event_registrations','volunteer_signups','volunteer_hours'];
+const engagedOf=(modules,role)=>availableReportDatasets(modules,role).map(item=>item.dataset).filter(name=>engaged.includes(name));
+
+test('events and volunteer datasets follow their module state and the roles of the module screens',()=>{
+  assert.deepEqual(engagedOf([core(),events(),volunteer()],'owner'),engaged);
+  assert.deepEqual(engagedOf([core(),events(),volunteer()],'staff'),engaged);
+  assert.deepEqual(engagedOf([core(),events(),volunteer()],'viewer'),['events','event_registrations','volunteer_signups'],'hours are closed to viewers');
+  assert.deepEqual(engagedOf([core(),events('disabled'),volunteer('disabled')],'owner'),[]);
+  for(const state of ['suspended','retiring'])
+    assert.deepEqual(engagedOf([core(),events(state,readOnly),volunteer(state,readOnly)],'owner'),['events','event_registrations','volunteer_signups'],`${state} packs still read, except hours`);
+  assert.deepEqual(engagedOf([core(readOnly),events(),volunteer()],'owner'),['events','event_registrations','volunteer_signups'],'hours need a writable core');
+});
+
+test('none of the new datasets can be saved yet; export stays with owner and admin',()=>{
+  const modules=[core(),events(),volunteer()];
+  for(const dataset of engaged){
+    assert.deepEqual(reportAccessForDataset(modules,'owner',dataset),{dataset,canImport:true,canSave:false,canExport:true});
+    assert.equal(reportAccessForDataset(modules,'staff',dataset).canExport,false,`staff never exports ${dataset}`);
+  }
+});
+
+test('a paused module says so on screen, in words, and the offline preview leaves these datasets out',()=>{
+  const paused=/Events is paused\. These figures include only what was recorded before the pause\./;
+  const screen=modules=>{const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules,initialDashboard:{total:3}});choose(h.render(p),'events');return h.render(p);};
+  const tree=screen([core(),events('suspended',readOnly)]);
+  assert.match(textOf(find(tree,node=>node.props?.role==='status'&&/paused/.test(textOf(node)))),paused);
+  assert.doesNotMatch(textOf(screen([core(),events()])),/paused/);
+  assert.match(textOf(tree),/cannot be saved yet/);
+  const offline=hookHarness('src/production/ReportsWorkspace.jsx').render(props({synthetic:true},{modules:[core(),sales(),events(),volunteer()]}));
+  assert.deepEqual(optionsOf(offline).filter(name=>engaged.includes(name)),[]);
+});
+
+test('volunteer hours are dated by when the service started, sign-ups by when the shift starts',()=>{
+  const {volunteer_hours:hours,volunteer_signups:signups}=REPORT_DATASETS;
+  assert.deepEqual([hours.fields.startsAt.label,hours.dateBasis],['Service starts','Service start date (UTC)']);
+  assert.deepEqual([signups.fields.shiftStartsAt.label,signups.dateBasis],['Shift starts','Shift start date (UTC)']);
+});
+
+test('a paused Core is named on screen too, and a paused owning module is named first',()=>{
+  const screen=modules=>{const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules,initialDashboard:{total:3}});choose(h.render(p),'events');return h.render(p);};
+  const notice=modules=>{const node=find(screen(modules),item=>item.props?.role==='status'&&/paused/.test(textOf(item)));return node?textOf(node):'';};
+  const pausedCore={...core(readOnly),state:'suspended'};
+  assert.equal(notice([pausedCore,events()]),'Core CRM is paused. These figures include only what was recorded before the pause.');
+  assert.match(notice([pausedCore,events('suspended',readOnly)]),/^Events is paused\./);
+});
+
+test('event and volunteer timestamps are shown in UTC and labelled so, whatever the workspace time zone',()=>{
+  const clock=new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Auckland',dateStyle:'medium',timeStyle:'short'});
+  for(const dataset of engaged){
+    assert.match(REPORT_DATASETS[dataset].dateBasis,/\(UTC\)$/);
+    const text=formatReportCell(REPORT_DATASETS[dataset],dataset==='events'||dataset==='volunteer_hours'?'startsAt':dataset==='volunteer_signups'?'shiftStartsAt':'createdAt',
+      {startsAt:'2026-07-01T23:15:00.000Z',shiftStartsAt:'2026-07-01T23:15:00.000Z',createdAt:'2026-07-01T23:15:00.000Z'},{locale:'en-US',clock});
+    assert.match(text,/^Jul 1, 2026, 11:15\sPM UTC$/,dataset);
+  }
+});
+
+const payments=(state='enabled',caps={read:true,write:true,export:true})=>({code:'payments',name:'Payments',state,capabilities:caps});
+const marketing=(state='enabled',caps={read:true,write:true,export:true})=>({code:'marketing',name:'Marketing',state,capabilities:caps});
+const held=['payment_records','settlements','marketing_campaigns'];
+const heldOf=(modules,role)=>availableReportDatasets(modules,role).map(item=>item.dataset).filter(name=>held.includes(name));
+
+test('payment and campaign datasets follow their module state and the roles of the module screens',()=>{
+  const on=[core(),payments(),marketing()];
+  for(const role of ['owner','admin'])assert.deepEqual(heldOf(on,role),held,role);
+  assert.deepEqual(heldOf(on,'staff'),['marketing_campaigns'],'payments are closed to staff');
+  assert.deepEqual(heldOf(on,'viewer'),[]);
+  assert.deepEqual(heldOf([core(),payments('disabled',off),marketing('disabled',off)],'owner'),[]);
+  for(const state of ['suspended','retiring'])
+    assert.deepEqual(heldOf([core(),payments(state,readOnly),marketing(state,readOnly)],'owner'),held,`${state} packs still read`);
+  for(const dataset of held)assert.deepEqual(reportAccessForDataset(on,'owner',dataset),{dataset,canImport:true,canSave:false,canExport:true});
+  assert.equal(reportAccessForDataset(on,'staff','marketing_campaigns').canExport,false);
+});
+
+test('payment and campaign reports never say paid or sent, and name test records as tests',()=>{
+  assert.deepEqual(held.map(name=>REPORT_DATASETS[name].label),['Payment records','Settlements entered by staff','Marketing campaigns']);
+  assert.equal(REPORT_DATASETS.marketing_campaigns.fields.testRunAt.label,'Test run, no email sent');
+  for(const name of held){
+    const {fields,label,pulse,noun,dateBasis}=REPORT_DATASETS[name];
+    const words=[label,pulse,noun,dateBasis,...Object.values(fields).map(field=>field.label)].join(' | ');
+    assert.doesNotMatch(words,/\bpaid\b/i,name);
+    assert.doesNotMatch(words.replace('Test run, no email sent',''),/\bsent\b/i,name);
+    assert.match(dateBasis,/\(UTC\)$/,name);
+  }
+});
+
+const fixed={payment_records:'recordType',settlements:'recordType',marketing_campaigns:'emailDelivery'};
+
+test('the column that says a payment or send was only a test is always selected and sent',()=>{
+  for(const [dataset,column] of Object.entries(fixed)){
+    assert.deepEqual(SERVER_DATASETS[dataset].fixedColumns,[column],dataset);
+    assert.deepEqual(REPORT_DATASETS[dataset].fixedColumns,[column],dataset);
+    assert.equal(REPORT_DATASETS[dataset].defaultColumns[0],column,dataset);
+    assert.deepEqual(buildReportDefinition({dataset,columns:['status']}).definition.columns,[column,'status'],dataset);
+    assert.deepEqual(buildReportDefinition({dataset,columns:['status',column]}).definition.columns,['status',column],dataset);
+    const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:[core(),payments(),marketing()],initialDashboard:{total:1}});
+    let tree=h.render(p);choose(tree,dataset);tree=h.render(p);
+    const box=()=>named(tree,`column-${column}`).props;
+    assert.equal(box().checked,true,dataset);assert.equal(box().disabled,true,dataset);
+    box().onChange({target:{checked:false}});tree=h.render(p);
+    assert.equal(box().checked,true,dataset);
+    assert.match(textOf(tree),/always included/i,dataset);
+  }
+});
+
+test('payment amounts say they are the original amount and settlements offer numeric amounts',()=>{
+  const labels=dataset=>Object.fromEntries(Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.label]));
+  for(const name of ['originalAmountText','originalAmountMinor'])assert.match(labels('payment_records')[name],/^Original amount/);
+  assert.equal(labels('settlements').grossMinor,'Gross (smallest currency unit)');
+  assert.equal(labels('settlements').netMinor,'Net (smallest currency unit)');
+  assert.equal(labels('marketing_campaigns').changedAt,'Latest change');
+  assert.equal(labels('marketing_campaigns').emailDelivery,'Email sending');
+});
+
+test('a status filter offers the wording the report shows',()=>{
+  const expected={payment_records:['prepared','cancelled','Test only, no money moved'],
+    settlements:['Unmatched','Matched','Posted'].map(word=>`${word}, test only, no money moved`),marketing_campaigns:['draft','approved']};
+  for(const [dataset,choices] of Object.entries(expected)){
+    const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:[core(),payments(),marketing()],initialDashboard:{total:1}});
+    let tree=h.render(p);choose(tree,dataset);tree=h.render(p);
+    buttonLabelled(tree,'Add filter').props.onClick();tree=h.render(p);
+    named(tree,'filterField-0').props.onChange({target:{value:'status'}});tree=h.render(p);
+    const value=()=>named(tree,'filterValue-0');
+    assert.equal(value().type,'select',dataset);
+    assert.deepEqual(findAll(value(),node=>node.type==='option').map(node=>node.props.value),['',...choices],dataset);
+    named(tree,'filterOperator-0').props.onChange({target:{value:'contains'}});tree=h.render(p);
+    assert.equal(value().type,'input',dataset);
+    const built=operator=>buildReportDefinition({dataset,columns:['status'],filters:[{field:'status',operator,value:'sent'}]});
+    assert.equal(built('eq').ok,false,dataset);assert.match(built('eq').errors.filters[0],/choose/i);
+    assert.equal(built('contains').ok,true,dataset);
+  }
 });
 
 test('operators per field type follow the server rules',()=>{
@@ -830,7 +965,7 @@ test('report settings localize timestamps and exact amounts without changing cal
   assert.ok(cells.includes(new Intl.NumberFormat('fr-CA',{style:'currency',currency:'EUR'}).format(1200.15)));
   assert.ok(cells.includes('120015'));assert.match(textOf(tree),/Default currency CAD/);
   const panel=await scheduleHarness(client,settings);
-  assert.ok(textOf(panel.render()).includes(expected));assert.match(textOf(panel.render()),/2024-03-01 01:30 UTC/);panel.unmount();
+  assert.ok(textOf(panel.render()).includes(expected));assert.match(textOf(panel.render()),/America\/Vancouver/);assert.doesNotMatch(textOf(panel.render()),/01:30 UTC/);panel.unmount();
 });
 
 test('report display falls back on malformed settings and keeps valid settings independent',()=>{
@@ -1002,4 +1137,18 @@ test('Sales offers currency text with explicit units without converting old JPY 
   assert.equal(formatReportCell(spec,raw,{[raw]:120,currency:'JPY'},{columns:[raw,'currency']}),'—');
   assert.equal(formatReportCell(spec,raw,{[raw]:120},{columns:[raw]}),'120');
  }
+});
+
+test('membership and service datasets are offered only to the roles of those screens, and never while the module is off',()=>{
+  const pack=(code,state='enabled')=>({code,name:code,state,capabilities:state==='disabled'?off:{read:true,write:state==='enabled',export:true}});
+  const offered=(role,state)=>availableReportDatasets([core(),pack('membership',state),pack('service',state)],role).map(item=>item.dataset)
+    .filter(dataset=>['memberships','membership_dues','service_cases'].includes(dataset));
+  for(const state of ['enabled','suspended','retiring']){
+    assert.deepEqual(offered('owner',state),['memberships','membership_dues','service_cases'],state);
+    assert.deepEqual(offered('admin',state),['memberships','membership_dues','service_cases'],state);
+    assert.deepEqual(offered('staff',state),['memberships','service_cases'],state);
+    assert.deepEqual(offered('viewer',state),[],state);
+  }
+  assert.deepEqual(offered('owner','disabled'),[]);
+  for(const dataset of ['memberships','membership_dues','service_cases'])assert.equal(REPORT_DATASETS[dataset].savable,false,dataset);
 });

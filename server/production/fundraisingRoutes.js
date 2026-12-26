@@ -108,7 +108,12 @@ export function fundraisingGuards(deps={}){
     if(!Array.isArray(roles)||!roles.length||roles.some(role=>!READ_ROLES.includes(role)))throw new TypeError('Fundraising write guards require a list of known roles.');
     return [requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule('fundraising','write'),roleGate(roles,'write')];
   };
-  return Object.freeze({read,write,context});
+  // Same chain as a write, but it asks for the export capability, which a suspended pack keeps.
+  const exporting=roles=>{
+    if(!Array.isArray(roles)||!roles.length||roles.some(role=>!READ_ROLES.includes(role)))throw new TypeError('Fundraising export guards require a list of known roles.');
+    return [requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule('fundraising','export'),roleGate(roles,'export')];
+  };
+  return Object.freeze({read,write,export:exporting,context});
 }
 
 export function installFundraisingRoutes(app,{fundraisingService,requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule,receiptInstaller=null}={}){

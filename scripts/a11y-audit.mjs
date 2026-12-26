@@ -85,7 +85,7 @@ async function legacy(browser){
  if(await portOpen(API))throw new Error(`Port ${API} is already in use. Stop whatever is listening there; this audit needs it for its own API server.`);
  WEB=await freePort();
  start(process.execPath,['server/index.js'],{PORT:String(API),DB_PATH:join(data,'a11y.sqlite'),PLATFORM_DATA_DIR:join(data,'platform'),APP_ORIGIN:`http://127.0.0.1:${WEB}`});
- vite();
+ vite({VITE_WIMBLO_APP_MODE:'legacy'});
  try{
   await waitFor(API,'API server');await waitFor(WEB,'Vite');
   const context=await browser.newContext({viewport:{width:1440,height:900}});

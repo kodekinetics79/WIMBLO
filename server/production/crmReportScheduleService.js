@@ -2,7 +2,7 @@ import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
-import {createCrmReportingService,isWorkDataset,REPORT_DATASETS,requireDataset,validateReportDefinition} from './crmReportingService.js';
+import {createCrmReportingService,isWorkDataset,REPORT_DATASETS,requireDataset,roleAllows,validateReportDefinition} from './crmReportingService.js';
 
 const fail=(code,message)=>persistenceFail(code,message);
 const allowed=role=>role==='owner'||role==='admin';
@@ -61,6 +61,8 @@ export function createCrmReportScheduleService({tenantPool,moduleService,clock=(
   const {rows:[row]}=await session.query(`/*schedule:report*/ SELECT dataset,definition,version FROM crm_saved_reports
    WHERE tenant_id=$1 AND report_id=$2 AND state='active' AND kind='report' FOR SHARE`,[tenantId,reportId]);
   if(!row)fail(C.NOT_FOUND,'Saved report not found.');
+  // Before the version check: a role refusal at create must not differ from a missing report.
+  if(action==='schedule'&&Object.hasOwn(datasets,row.dataset)&&!roleAllows({actorRole},row.dataset,action,datasets))fail(C.NOT_FOUND,'Saved report not found.');
   if(Number(row.version)!==version)fail(C.CONFLICT,'Saved report version changed.');
   const definition=validateReportDefinition(row.definition,datasets);
   if(row.dataset!==definition.dataset)fail(C.CONFLICT,'Saved report dataset changed.');

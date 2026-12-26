@@ -25,7 +25,7 @@ const receipt=(over={})=>({receiptId,giftId,partyId,status:'prepared',receiptNum
 function recordingService(overrides={}){
   const calls=[];
   const make=name=>async input=>{calls.push([name,input]);return name==='getReceiptProfile'||name==='approveReceiptProfile'?{profileVersion:1,organizationName:'Hope'}:name==='listReceipts'?[receipt()]:receipt();};
-  const names=['getReceiptProfile','approveReceiptProfile','listReceipts','getReceipt','prepareReceipt','issueReceipt','voidReceipt','reissueReceipt'];
+  const names=['getReceiptProfile','approveReceiptProfile','listReceipts','getReceipt','prepareReceipt','issueReceipt','voidReceipt','reissueReceipt','getReceiptPolicy','approveReceiptPolicy'];
   const service=Object.fromEntries(names.map(n=>[n,make(n)]));
   return {calls,service:{...service,...overrides}};
 }
@@ -70,17 +70,17 @@ test('installer requires a router, a receipt service and the guard bundle',()=>{
   assert.throws(()=>installFundraisingReceiptRoutes(express.Router(),{receiptService:service,guards:{read:[pass],write:'nope'}}),TypeError);
 });
 
-test('mounts exactly the receipt routes of the plan, with the owner/admin list for the profile only',()=>{
+test('mounts exactly the receipt routes of the plan, with the owner/admin list for the profile and owner only for the policy',()=>{
   const mounted=[];
   const router=new Proxy({},{get:(target,method)=>(path,...handlers)=>{mounted.push({method:String(method).toUpperCase(),path,handlers:handlers.length});}});
   const stub=stubGuards('staff');
   installFundraisingReceiptRoutes(router,{receiptService:recordingService().service,guards:stub.guards});
   assert.deepEqual(mounted.map(r=>`${r.method} ${r.path}`).sort(),[
-    'GET /receipt-profile','GET /receipts','GET /receipts/:receiptId','POST /receipt-profile','POST /receipts',
+    'GET /receipt-policy','GET /receipt-profile','GET /receipts','GET /receipts/:receiptId','POST /receipt-policy','POST /receipt-profile','POST /receipts',
     'POST /receipts/:receiptId/issue','POST /receipts/:receiptId/reissue','POST /receipts/:receiptId/void'
   ].sort());
   assert.ok(mounted.every(r=>r.handlers>=2),'every route runs behind its guard chain');
-  assert.deepEqual(stub.writeCalls,[['owner','admin','staff'],['owner','admin']]);
+  assert.deepEqual(stub.writeCalls,[['owner','admin','staff'],['owner','admin'],['owner']]);
 });
 
 test('reads: profile, list with filters, and get by id use the session actor and tenant',async()=>{
@@ -206,4 +206,56 @@ test('persistence failures keep their statuses and unexpected failures are not l
   const {app}=buildApp({service:{...recordingService().service,getReceipt:async()=>{throw new Error('secret stack detail');}}});
   const leaked=await request(app,`/receipts/${receiptId}`);
   assert.equal(leaked.status,500);assert.doesNotMatch(JSON.stringify(leaked.body),/secret/);
+});
+
+test('reconciliation export runs behind the export guard, takes only basis, year and month, and passes the session for the audit',async()=>{
+  const calls=[],exportCalls=[];
+  const app=express();app.use(express.json());
+  const router=express.Router();
+  const stub=stubGuards('admin');
+  stub.guards.export=roles=>{exportCalls.push(roles);return [(req,res,next)=>{req.productionSession={tenantId,identityId:sessionIdentity,membership:{role:'admin'}};next();}];};
+  installFundraisingReceiptRoutes(router,{receiptService:recordingService().service,reconciliationService:{exportReconciliation:async input=>{calls.push(input);return {csv:'a\r\n',filename:'reconciliation-calendar-2026.csv',manifest:{status:'matched'}};}},guards:stub.guards});
+  app.use('/api/fundraising',router);
+  app.use((error,req,res,next)=>res.status(error.status||500).json({code:error.code??'ERROR'}));
+  const sent=await request(app,'/reconciliation-export',{method:'POST',body:{basis:'calendar',year:2026,month:3}});
+  assert.equal(sent.status,200);
+  assert.equal(sent.body.filename,'reconciliation-calendar-2026.csv');
+  assert.deepEqual(exportCalls,[['owner','admin']]);
+  const {auditSession,...input}=calls[0];
+  assert.deepEqual(input,{basis:'calendar',year:2026,month:3,tenantId,actorRole:'admin',actorIdentityId:sessionIdentity});
+  assert.equal(auditSession.identityId,sessionIdentity);
+  for(const body of [{basis:'calendar'},{basis:'weekly',year:2026},{basis:'calendar',year:2026,month:13},{basis:'calendar',year:'2026'},{basis:'calendar',year:2026,tenantId}]){
+    assert.equal((await request(app,'/reconciliation-export',{method:'POST',body})).status,400,JSON.stringify(body));
+  }
+  assert.equal(calls.length,1);
+});
+
+test('PDF routes run behind the export guard and answer the stored bytes, never cached, with their hash',async()=>{
+  const calls=[],exportCalls=[],bytes=Buffer.from('%PDF-synthetic');
+  const app=express();app.use(express.json());
+  const router=express.Router();
+  const stub=stubGuards('staff');
+  stub.guards.export=roles=>{exportCalls.push(roles);return [(req,res,next)=>{req.productionSession={tenantId,identityId:sessionIdentity,membership:{role:'staff'}};next();}];};
+  installFundraisingReceiptRoutes(router,{receiptService:recordingService().service,documentService:{downloadPdf:async input=>{calls.push(input);return {content:bytes,contentSha256:digest,filename:'receipt-R-1.pdf'};}},guards:stub.guards});
+  app.use('/api/fundraising',router);
+  app.use((error,req,res,next)=>res.status(error.status||500).json({code:error.code??'ERROR'}));
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const base=`http://127.0.0.1:${server.address().port}/api/fundraising`;
+    for(const [path,kind] of [['receipts','receipt'],['annual-receipts','annual_receipt'],['statements','statement']]){
+      const response=await fetch(`${base}/${path}/${receiptId}/pdf`,{method:'POST'});
+      assert.equal(response.status,200,path);
+      assert.equal(response.headers.get('content-type'),'application/pdf');
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.equal(response.headers.get('x-content-sha256'),digest);
+      assert.equal(response.headers.get('content-disposition'),'attachment; filename="receipt-R-1.pdf"');
+      assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes));
+      const {auditSession,...input}=calls.at(-1);
+      assert.deepEqual(input,{kind,documentId:receiptId,tenantId,actorRole:'staff',actorIdentityId:sessionIdentity});
+      assert.equal(auditSession.identityId,sessionIdentity);
+    }
+    assert.equal((await fetch(`${base}/receipts/not-an-id/pdf`,{method:'POST'})).status,400);
+  }finally{await new Promise(resolve=>server.close(resolve));}
+  assert.deepEqual(exportCalls,[['owner','admin','staff']]);
+  assert.equal(calls.length,3);
 });

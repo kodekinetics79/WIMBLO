@@ -203,6 +203,9 @@ test('fundraisingGuards returns the same ordered chains the core routes use, and
   const writeChain=guards.write(['owner','admin']);assert.ok(Array.isArray(writeChain)&&writeChain.length===5);
   assert.deepEqual(order.filter(item=>item.startsWith('module:')),['module:fundraising:read','module:fundraising:write'],'module guards are built for fundraising read and write');
   assert.throws(()=>fundraisingGuards({}),TypeError);
+  const exportChain=guards.export(['owner','admin']);assert.ok(Array.isArray(exportChain)&&exportChain.length===5);
+  assert.equal(order.at(-1),'module:fundraising:export','an export asks for the export capability, which a suspended pack keeps');
+  assert.throws(()=>guards.export([]),TypeError);
 
   const {calls,service}=stubService(),seen=[];
   const installer=(router,context)=>{

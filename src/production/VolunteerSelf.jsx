@@ -163,7 +163,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
     <div className="ev-info"><strong>{item.name}</strong><span>{item.location}</span>
      {item.reminderCount>0&&Date.parse(item.nextReminderAt)>Date.now()?<>
       <span className="ev-badge is-checked_in">{item.reminderCount} {item.reminderCount===1?'shift reminder':'shift reminders'}</span>
-      <small>Next shift <time dateTime={item.nextReminderAt}>{volunteerTime(item.nextReminderAt)}</time></small>
+      <small>Next shift <time dateTime={item.nextReminderAt}>{volunteerTime(item.nextReminderAt,undefined,item.timeZone)}</time></small>
      </>:null}
     </div>
     <button type="button" aria-label={'Open '+item.name} onClick={()=>load(item)}>Open opportunity</button>
@@ -194,7 +194,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
        {shift.reminderDue?<span className="ev-badge is-checked_in">Shift reminder</span>:null}
        {signup?<span className={'ev-badge is-'+signup.status}>{signup.status==='confirmed'?'Confirmed':'Waitlisted'}</span>:null}
       </div>
-      <span><time dateTime={shift.startsAt}>{volunteerTime(shift.startsAt)}</time> – <time dateTime={shift.endsAt}>{volunteerTime(shift.endsAt)}</time></span>
+      <span><time dateTime={shift.startsAt}>{volunteerTime(shift.startsAt,undefined,opportunity.timeZone)}</time> – <time dateTime={shift.endsAt}>{volunteerTime(shift.endsAt,undefined,opportunity.timeZone)}</time></span>
       {shift.leadMinutes?<small>Reminder interval · {shift.leadMinutes} {shift.leadMinutes===1?'minute':'minutes'} before start</small>:null}
       <small>{available?available+(available===1?' place available':' places available'):'No places available'}</small>
      </div>
@@ -203,7 +203,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
     </article>;
    })}
   </section>:null}
-  {dialog?.preference?<ReminderDialog {...{client,opportunity}} preference={dialog.preference} recovery={pending} pendingWrite={write}
+  {dialog?.preference?<ReminderDialog {...{client,opportunity}} timeZone={opportunity.timeZone} preference={dialog.preference} recovery={pending} pendingWrite={write}
    onClose={close} onSaved={(command,result)=>load(opportunity,{command,result})} onRefused={deny}/>:dialog?<SelfDialog {...{client,opportunity}} shift={dialog} recovery={pending} pendingWrite={write}
    onClose={close} onSaved={(command,result)=>load(opportunity,{command,result})} onRefused={deny}/>:null}
  </main>;

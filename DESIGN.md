@@ -259,7 +259,7 @@ Icon-only controls have consistent 36px geometry, six-pixel corners and hairline
 
 ## Legacy workspace surface pass (2026-12)
 
-The legacy workspace (`App.jsx`, `npm run dev`) is not the teal production shell above. Its roles live in `src/wimblo.css`; `src/design-system.css` (loaded last) finalises them.
+The legacy workspace (`App.jsx`, `npm run dev:legacy`) is not the teal production shell above. Its roles live in `src/wimblo.css`; `src/design-system.css` (loaded last) finalises them.
 
 - **Surfaces** are neutral graphite: canvas `#f7f7f5`, cards `#ffffff`, hairline `#e3e2de`. The warm cream and the peach selected-context tint are gone; `--selected-context` is a cool `#ebeef3`.
 - **Rail** is a light neutral (`--rail`), not a navy slab. The active item is a white step with a hairline and an accent icon. The Gather raster is replaced here by a flat inline-SVG mark (`Brand.jsx`); the raster stays only as favicon and in the production shell.

@@ -3,6 +3,10 @@ import {hasManagerGrant,requireCurrentGrant} from './crmManagerGrants.js';
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
+import {CAPABILITY_CATALOG} from './moduleService.js';
+import {ENGAGEMENT_DATASETS} from './reportDatasets/engagement.js';
+import {PAYMENT_MARKETING_DATASETS} from './reportDatasets/paymentsMarketing.js';
+import {MEMBERSHIP_SERVICE_DATASETS} from './reportDatasets/membershipService.js';
 
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
@@ -33,24 +37,43 @@ const salesSource=(raw,exact)=>spec=>{
 // Who may do what with a dataset is declared on the dataset itself, and requireDataset is the only reader of it.
 //  readRoles/exportRoles: who sees rows on screen and who pulls them out in bulk.
 //  recentAuth: every use needs a recent sign-in. savable/schedulable: whether a definition or a result may be kept.
-//  module: the pack that owns the table (null for core). source: the FROM clause every query of the dataset reads,
+//  module: the pack that owns the table (null for core). requiresEnabled (optional): a paused module refuses every
+//  use, as that module's own screen does, instead of staying readable. source: the FROM clause every query of the dataset reads,
 //  a fixed server string (or a function of the spec) that keeps tenant_id and the dataset's date column.
 const ROLES=Object.freeze([...READ_ROLES]);
 const roleList=(value,within)=>Array.isArray(value)&&value.every(role=>within.includes(role));
 const flag=value=>typeof value==='boolean';
 const name=value=>typeof value==='string'&&value.length>0;
-const DECLARATIONS={readRoles:value=>roleList(value,ROLES)&&value.length>0,exportRoles:(value,spec)=>roleList(value,spec.readRoles),recentAuth:flag,savable:flag,
+const FIELD_TYPES=['text','integer','date','id'];
+const validFields=fields=>Boolean(fields)&&Object.keys(fields).length>0&&Object.values(fields).every(spec=>name(spec?.column)&&FIELD_TYPES.includes(spec.type));
+const DECLARATIONS={table:name,id:name,date:name,fields:validFields,
+ readRoles:value=>roleList(value,ROLES)&&value.length>0,exportRoles:(value,spec)=>roleList(value,spec.readRoles),recentAuth:flag,savable:flag,
  // A stored schedule result is a lasting copy that is prepared with nobody signed in.
  schedulable:(value,spec)=>flag(value)&&!(value&&spec.recentAuth),
- module:value=>value===null||name(value),source:value=>name(value)||typeof value==='function'};
-export function defineReportDatasets(datasets){
- return Object.freeze(Object.fromEntries(Object.entries(datasets).map(([key,spec])=>{
-  for(const [declaration,valid] of Object.entries(DECLARATIONS))if(!valid(spec[declaration],spec))throw new TypeError(`Report dataset ${key} has a missing or invalid ${declaration} declaration.`);
-  return [key,Object.freeze({...spec,source:typeof spec.source==='function'?spec.source(spec):spec.source})];
- })));
+ requiresEnabled:value=>value===undefined||flag(value),datePlain:value=>value===undefined||flag(value),
+ adminOnlyColumn:value=>value===undefined||name(value),
+ // Columns, such as a test-only marker, that every result and file carries.
+ fixedColumns:(value,spec)=>value===undefined||(Array.isArray(value)&&new Set(value).size===value.length&&value.every(field=>Object.hasOwn(spec.fields,field))),
+ module:value=>value===null||CAPABILITY_CATALOG.some(pack=>pack.code===value),source:value=>name(value)||typeof value==='function'};
+// Takes one group of specs per dataset file, so a key declared twice stops start-up instead of replacing the first.
+export function defineReportDatasets(...groups){
+ const datasets={};
+ for(const [key,spec] of groups.flatMap(Object.entries)){
+  const invalid=declaration=>new TypeError(`Report dataset ${key} has a missing or invalid ${declaration} declaration.`);
+  if(Object.hasOwn(datasets,key))throw new TypeError(`Report dataset ${key} is declared twice.`);
+  for(const [declaration,valid] of Object.entries(DECLARATIONS))if(!valid(spec[declaration],spec))throw invalid(declaration);
+  // A misspelled declaration would otherwise be dropped without a word.
+  for(const declaration of Object.keys(spec))if(!Object.hasOwn(DECLARATIONS,declaration))throw new TypeError(`Report dataset ${key} has an unknown ${declaration} declaration.`);
+  const source=typeof spec.source==='function'?spec.source(spec):spec.source;
+  if(!name(source))throw invalid('source');
+  // Copies, so nothing that still holds the declared objects can widen a dataset later.
+  const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false}])=>[field,Object.freeze({column,type,plainDate})]));
+  datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fixedColumns:Object.freeze([...spec.fixedColumns??[]]),fields:Object.freeze(fields)});
+ }
+ return Object.freeze(datasets);
 }
 const open=(source,module=null)=>({source,module,readRoles:ROLES,exportRoles:['owner','admin'],recentAuth:false,savable:true,schedulable:true});
-// A new dataset file exports specs in this shape: import it above and spread it at the end of this list.
+// A new dataset file exports specs in this shape: import it above and name it in the groups after this one.
 export const REPORT_DATASETS=defineReportDatasets({
  parties:{table:'parties',id:'party_id',date:'created_at',...open('parties'),fields:{displayName:field('display_name','text'),status:field('status','text'),createdAt:field('created_at','date')}},
  leads:{table:'leads',id:'lead_id',date:'created_at',...open(salesSource('expected_value_cents','expected_value_text'),'sales'),fields:{source:field('source','text'),status:field('status','text'),expectedValueCents:field('expected_value_cents','integer'),expectedValueText:field('expected_value_text','text'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
@@ -61,7 +84,7 @@ export const REPORT_DATASETS=defineReportDatasets({
  pledges:{table:'fundraising_pledges',id:'pledge_id',date:'start_date',datePlain:true,...open('fundraising_pledges','fundraising'),fields:{name:field('name','text'),status:field('status','text'),frequency:field('frequency','text'),amountCents:field('amount_cents','integer'),installments:field('installments','integer'),currency:field('currency','text'),startDate:field('start_date','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),designationId:field('designation_id','id'),createdAt:field('created_at','date')}},
  grants:{table:'grant_applications',id:'grant_id',date:'application_deadline',datePlain:true,...open('grant_applications','grants'),fields:{name:field('name','text'),stage:field('stage','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),requestedCents:field('requested_cents','integer'),awardedCents:field('awarded_cents','integer'),applicationDeadline:field('application_deadline','date',true),submittedOn:field('submitted_on','date',true),decisionDate:field('decision_date','date',true),awardPeriodStart:field('award_period_start','date',true),awardPeriodEnd:field('award_period_end','date',true),funderPartyId:field('funder_party_id','id'),createdAt:field('created_at','date')}},
  grant_milestones:{table:'grant_milestones',id:'milestone_id',date:'due_date',datePlain:true,adminOnlyColumn:'admin_only',...open('grant_milestones','grants'),fields:{name:field('name','text'),kind:field('kind','text'),status:field('status','text'),dueDate:field('due_date','date',true),completedOn:field('completed_on','date',true),grantId:field('grant_id','id'),ownerIdentityId:field('owner_identity_id','id'),createdAt:field('created_at','date')}}
-});
+},ENGAGEMENT_DATASETS,PAYMENT_MARKETING_DATASETS,MEMBERSHIP_SERVICE_DATASETS);
 export const DATASET_MODULE=Object.freeze(Object.fromEntries(Object.entries(REPORT_DATASETS).flatMap(([key,{module}])=>module?[[key,module]]:[])));
 const OPERATORS=new Set(['eq','neq','contains','gte','lte']);
 // int4 columns. The other integer fields are bigint, where any safe integer fits.
@@ -102,7 +125,9 @@ export function validateReportDefinition(input,datasets=REPORT_DATASETS){
  });
  let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!knownKey(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
  let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');const from=Date.parse(`${range.from}T00:00:00Z`),to=Date.parse(`${range.to}T00:00:00Z`);if(to<from||(to-from)/86400000>366)fail('Report date range exceeds 366 days.');dateRange={from:range.from,to:range.to};}
- return {dataset:input.dataset,columns:[...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
+ // A dataset's fixed columns go into every result and file, whether or not the caller asked for them.
+ const fixed=spec.fixedColumns.filter(field=>!input.columns.includes(field));
+ return {dataset:input.dataset,columns:[...fixed,...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
 }
 
 // Report and dashboard day boundaries are UTC days, independent of the DB session TimeZone.
@@ -162,21 +187,25 @@ const mapRow=(spec,row)=>{const out={};for(const [name,{column,type}] of Object.
 // execute, save, update, list, dashboard, export, and a schedule's create, run and result.
 const ACTIONS={read:{module:'read'},write:{module:'write',needs:'savable'},export:{module:'export'},
  schedule:{module:'write',needs:'schedulable'},job:{module:'job',needs:'schedulable'},result:{module:'read',needs:'schedulable'}};
-// The same window as sessionService.isRecent, which the route guard uses.
-const RECENT_AUTH_MS=15*60_000;
+// The window of sessionService.isRecent, which the route guard uses. A test keeps the two together.
+export const RECENT_AUTH_MS=15*60_000;
 const signedInRecently=({auditSession:session,actorIdentityId,tenantId},clock)=>Boolean(session?.recentAuthenticatedAt)&&
  session.identityId===actorIdentityId&&session.tenantId===tenantId&&
  new Date(clock()).getTime()-new Date(session.recentAuthenticatedAt).getTime()<=RECENT_AUTH_MS;
-export async function requireDataset(input,dataset,action,{datasets=REPORT_DATASETS,allows,clock=()=>new Date()}={}){
- if(!knownKey(ACTIONS,action)||!knownKey(datasets,dataset))fail('Report dataset is invalid.');
- const spec=datasets[dataset],rule=ACTIONS[action],{actorRole}=input;
+export function roleAllows(input,dataset,action,datasets=REPORT_DATASETS){
+ const spec=datasets[dataset],{actorRole}=input;
  // Delegated staff export: hasManagerGrant limits it to people, tasks and activities.
  const delegated=action==='export'&&actorRole==='staff'&&spec.readRoles.includes(actorRole)&&hasManagerGrant(input.auditSession,'export',dataset);
  const roles=action==='export'?spec.exportRoles:spec.readRoles;
- if(!delegated&&(!roles.includes(actorRole)||(action==='write'&&!WRITE_ROLES.has(actorRole))))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized reporting role is required.');
+ return delegated||(roles.includes(actorRole)&&(action!=='write'||WRITE_ROLES.has(actorRole)));
+}
+export async function requireDataset(input,dataset,action,{datasets=REPORT_DATASETS,allows,clock=()=>new Date()}={}){
+ if(!knownKey(ACTIONS,action)||!knownKey(datasets,dataset))fail('Report dataset is invalid.');
+ const spec=datasets[dataset],rule=ACTIONS[action];
+ if(!roleAllows(input,dataset,action,datasets))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized reporting role is required.');
  if(rule.needs&&!spec[rule.needs])fail(rule.needs==='savable'?'This report cannot be saved.':'This report cannot be scheduled.');
  if(spec.recentAuth&&!signedInRecently(input,clock))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent authentication is required.');
- for(const code of ['core',...(spec.module?[spec.module]:[])])if(!await allows(code,rule.module))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
+ for(const code of ['core',...(spec.module?[spec.module]:[])])if(!await allows(code,spec.requiresEnabled?'write':rule.module))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
  return spec;
 }
 
@@ -185,7 +214,9 @@ const quote=value=>{const text=String(value??'');return /[",\r\n]/.test(text)?`"
 export function csvFromRows(rows,columns,{maxRows=10000,maxBytes=10*1024*1024}={}){
  if(!Array.isArray(rows)||rows.length>maxRows)fail('CSV export row limit was exceeded.');
  const lines=[columns.map(quote).join(',')];
- for(const row of rows)lines.push(columns.map(column=>quote(typeof row[column]==='number'?row[column]:formulaSafeText(row[column]))).join(','));
+ // A timestamp is written as UTC; String(date) would use the server's time zone.
+ const cell=value=>typeof value==='number'?value:formulaSafeText(value instanceof Date?value.toISOString():value);
+ for(const row of rows)lines.push(columns.map(column=>quote(cell(row[column]))).join(','));
  const csv=`${lines.join('\r\n')}\r\n`;if(Buffer.byteLength(csv,'utf8')>maxBytes)fail('CSV export byte limit was exceeded.');return {csv,rowCount:rows.length};
 }
 
@@ -203,12 +234,14 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
    compiled.values[0]=input.tenantId;
    return session.query(compiled.sql,compiled.values);
   });
-  const cap=EXPORT_ROLES.has(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(spec,row)),truncated};}
+  const cap=spec.exportRoles.includes(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(spec,row)),truncated};}
  async function saveReport(input){const definition=parseDefinition(input);await gate(input,definition.dataset,'write');const reportId=input.reportId??randomUUID(),name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:insert*/ INSERT INTO crm_saved_reports(tenant_id,report_id,name,kind,dataset,definition,owner_identity_id,created_at,updated_at) VALUES($1,$2,$3,'report',$4,$5::jsonb,$6,$7,$7) RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,reportId,name,definition.dataset,JSON.stringify(definition),input.actorIdentityId,now]));return mapReport(row);}
  async function updateReport(input){
   const definition=parseDefinition(input);if(!UUID.test(input.reportId)||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)fail('Report update identity is invalid.');
   const current=await tenantPool.withTenantSession(input.tenantId,async session=>(await session.query(`/*report:current*/ SELECT report_id,dataset,version,state FROM crm_saved_reports WHERE tenant_id=$1 AND report_id=$2 AND state='active'`,[input.tenantId,input.reportId])).rows[0]);
   if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report was not found.');
+  // A role that may not read this report is told what it would hear for one that does not exist.
+  if(knownKey(datasets,current.dataset)&&!roleAllows(input,current.dataset,'read',datasets))persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report was not found.');
   await gate(input,current.dataset,'write');if(definition.dataset!==current.dataset)await gate(input,definition.dataset,'write');
   const name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();
   const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:update*/ UPDATE crm_saved_reports SET name=$3,dataset=$4,definition=$5::jsonb,version=version+1,updated_at=$6 WHERE tenant_id=$1 AND report_id=$2 AND version=$7 AND dataset=$8 AND state='active' RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,input.reportId,name,definition.dataset,JSON.stringify(definition),now,input.expectedVersion,current.dataset]));
@@ -219,8 +252,8 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
   const limit=input.limit===undefined?50:input.limit;if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Report list limit is invalid.');
   const core=await moduleService.authorize({tenantId:input.tenantId,code:'core',action:'read'});if(!core?.allowed)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
   // Saved names and definitions on a dataset closed to this reader, by role, module or sign-in age, are left out.
-  const answers=new Map([['core',true]]),ask=moduleAllows(input.tenantId);
-  const allows=async(code,action)=>{if(!answers.has(code))answers.set(code,await ask(code,action));return answers.get(code);};
+  const answers=new Map([['core:read',true]]),ask=moduleAllows(input.tenantId);
+  const allows=async(code,action)=>{const key=`${code}:${action}`;if(!answers.has(key))answers.set(key,await ask(code,action));return answers.get(key);};
   const hidden=[];
   for(const dataset of Object.keys(datasets)){
    try{await requireDataset(input,dataset,'read',{datasets,clock,allows});}

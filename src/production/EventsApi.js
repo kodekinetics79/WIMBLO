@@ -69,7 +69,7 @@ function clean(value,title,max,min=1){
 }
 function utc(value){
  const date=new Date(value+':00Z');
- check(Number.isFinite(date.getTime())&&!value.startsWith('0000')&&date.toISOString().slice(0,16)===value,'Enter valid start and end dates and times in UTC.');
+ check(Number.isFinite(date.getTime())&&!value.startsWith('0000')&&date.toISOString().slice(0,16)===value,'Enter valid start and end dates and times.');
  return date.toISOString();
 }
 function capacity(value,limit,label){

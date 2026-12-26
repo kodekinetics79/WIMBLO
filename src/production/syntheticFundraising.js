@@ -34,6 +34,7 @@ const schedule=[['2026-10-01',30000,30000,'Received'],['2026-11-01',30000,20000,
   .map(([dueDate,amountCents,receivedCents,status])=>({dueDate,amountCents,receivedCents,balanceCents:amountCents-receivedCents,status}));
 const pledges=[{pledgeId:U(40),partyId:MORGAN,name:'Scholarship pledge (Synthetic)',amountCents:120000,currency:'USD',startDate:'2026-10-01',installments:4,frequency:'monthly',designationId:U(3),campaignId:null,
   status:'active',notes:null,createdByIdentityId:IDENTITY,version:1,receivedCents:50000,balanceCents:70000,overdueCents:10000,schedule}];
+const policy={version:1,jurisdictionCode:'US',wording:'Sample receipt wording for this evaluation. It is not legal text.',effectiveFrom:'2025-01-01',approvalReference:'SAMPLE'};
 const profile={profileVersion:1,organizationName:'Northstar Synthetic Foundation',address:'100 Example Street, Sample City',taxIdentifier:'00-0000000',signatureLabel:'Treasurer',
   customFooter:'Synthetic sample data for evaluation only.',approvedByIdentityId:IDENTITY,approvedAt:'2026-08-01T12:00:00.000Z'};
 const first=gifts[0],snapshot={
@@ -44,13 +45,13 @@ const first=gifts[0],snapshot={
   monetaryCents:first.amountCents,currency:'USD',noncashDescription:null,
   benefits:{assessment:'None provided',reviewed:true,classification:'Contribution',
     description:'No goods or services were provided in exchange for this contribution.',valueCents:0},
-    request:{},semantics:'cash',taxDeductibility:'Not determined'
+    request:{},semantics:'cash',taxDeductibility:'Not determined',policy
 };
 const receipts=[{receiptId:U(50),giftId:first.giftId,partyId:ATLAS,status:'issued',receiptNumber:'SYN-00000001',profileVersion:1,snapshot,snapshotSha256:'0123456789abcdef'.repeat(4),monetaryCents:first.amountCents,
   currency:'USD',issueDate:'2026-08-16',channel:'print',priorReceiptId:null,voidReason:null,version:2,createdAt:'2026-08-15T15:00:00.000Z'}];
 const annualSnapshotOf=(giftNumbers,calendarYear,preparedAt)=>{
   const rows=giftNumbers.map(number=>gifts.find(item=>item.giftId===U(20+number))),totalCents=rows.reduce((sum,row)=>sum+row.amountCents,0);
-  return {kind:'annual_employee',profile,recipient:{partyId:MORGAN,displayName:'Morgan Rivera (Synthetic)'},calendarYear,currency:'USD',giftCount:rows.length,totalCents,
+  return {kind:'annual_employee',profile,recipient:{partyId:MORGAN,displayName:'Morgan Rivera (Synthetic)'},calendarYear,currency:'USD',giftCount:rows.length,totalCents,policy,
     gifts:rows.map(({giftId,giftDate,amountCents})=>({giftId,giftDate,amountCents})).sort((a,b)=>a.giftId.localeCompare(b.giftId)),preparedAt};
 };
 const annualReceipt=(fields,giftNumbers,calendarYear,preparedAt)=>{
@@ -132,6 +133,8 @@ export function syntheticFundraisingResponse(data,verb,path,query){
   if(donorMatch)return {summary:donorSummary(data,donorMatch[1])};
   if(path==='/summary')return {summary:summarize(data,query)};
   if(path==='/receipt-profile')return {profile:data.profile};
+  if(path==='/receipt-policy')return {policy:null,history:[]};
+  if(path==='/statements')return {statements:[],nextCursor:null};
   if(path==='/receipts')return {receipts:data.receipts.filter(item=>(!query.get('status')||item.status===query.get('status'))&&(!query.get('giftId')||item.giftId===query.get('giftId')))};
   const receiptMatch=path.match(/^\/receipts\/([^/]+)$/);
   if(receiptMatch){const item=data.receipts.find(entry=>entry.receiptId===receiptMatch[1]);if(!item)throw Object.assign(new Error('Receipt not found.'),{status:404});return {receipt:item};}

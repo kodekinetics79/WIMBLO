@@ -70,6 +70,17 @@ async function accessibility(page, state) {
 
 // Real production UI/API/PG, empty disposable tenants, business records created in
 // the UI. No route fulfillment, synthetic success, database seeds or delivery stub.
+// Task times are typed in the workspace zone, not the browser's.
+async function useNewYorkWorkspace(page) {
+  assert.equal(await page.evaluate(async () => {
+    const me = await (await fetch('/api/auth/me')).json(), {settings} = await (await fetch('/api/crm/settings')).json();
+    const {version, brandingName, locale, defaultCurrency} = settings;
+    return (await fetch('/api/crm/settings', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': me.csrfToken},
+      body: JSON.stringify({expectedVersion: version, brandingName, locale, defaultCurrency, displayTimezone: 'America/New_York'})})).status;
+  }), 200);
+  await page.reload();
+}
+
 export async function runCoreTasks({root, chrome}) {
   let browser, harness, cleanupHarness, stopping = false;
   const journeys = [];
@@ -106,7 +117,7 @@ export async function runCoreTasks({root, chrome}) {
         const initial = await harness.tenantPool.withTenantSession(account.tenantId, session => session.query('SELECT (SELECT count(*)::int FROM parties) AS parties,(SELECT count(*)::int FROM crm_tasks) AS tasks'));
         assert.deepEqual(initial.rows[0], {parties: 0, tasks: 0});
         const page = await context.newPage();
-        await login(page, harness.origin, account.owner, 'owner'); await openPeople(page, mobile);
+        await login(page, harness.origin, account.owner, 'owner'); await useNewYorkWorkspace(page); await openPeople(page, mobile);
         await page.getByRole('heading', {name: 'No relationships yet', exact: true}).waitFor();
         const displayName = `Task journey ${viewport.name} ${randomUUID()}`;
         await page.getByRole('button', {name: 'Add relationship', exact: true}).click();

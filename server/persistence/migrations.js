@@ -19,6 +19,7 @@ import {serviceMigrations} from './serviceMigrations.js';
 import {paymentMigrations} from './paymentMigrations.js';
 import {intelligenceMigrations} from './intelligenceMigrations.js';
 import {fundraisingImportMigrations} from './fundraisingImportMigrations.js';
+import {fundraisingReceiptMigrations} from './fundraisingReceiptMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
 const migration=(version,name,statements)=>Object.freeze({version,name,statements:Object.freeze(statements.map(s=>s.trim())),checksum:sha256(canonicalJson([version,name,statements.map(s=>s.trim().replace(/\s+/g,' '))]))});
@@ -6358,7 +6359,8 @@ export const MIGRATIONS=Object.freeze([
  ...serviceMigrations(migration),
  ...paymentMigrations(migration),
  ...intelligenceMigrations(migration),
- ...fundraisingImportMigrations(migration)
+ ...fundraisingImportMigrations(migration),
+ ...fundraisingReceiptMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

@@ -1,6 +1,7 @@
 import React,{useMemo,useRef,useState} from 'react';
+import ReceiptPolicySettings from './ReceiptPolicySettings.jsx';
 import {specField} from './FundraisingFields.jsx';
-import {errorState,inlineError,loadingState,useFocusFirstError,useResource} from './FundraisingStates.jsx';
+import {approvalWarnings,errorState,inlineError,loadingState,useFocusFirstError,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
 import {validateFields} from './fundraisingForms.js';
 import {MONTHS} from './fundraisingLabels.js';
@@ -19,12 +20,12 @@ const PROFILE_FIELDS=[
 
 // First-run setup (currency and fiscal year start) and, afterwards, settings plus the receipt profile. Owner/admin only;
 // when the pack is suspended the current values are shown without any save control.
-export default function FundraisingSettings({client,settings,firstRun=false,canWrite=false,onSaved,onReload,seed=null}){
+export default function FundraisingSettings({client,settings,firstRun=false,canWrite=false,canApprovePolicy=false,onSaved,onReload,seed=null}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const [values,setValues]=useState(()=>({baseCurrency:settings?.baseCurrency||'',fiscalYearStartMonth:String(settings?.fiscalYearStartMonth??7),acknowledgementTaskEnabled:Boolean(settings?.acknowledgementTaskEnabled)}));
   const [errors,setErrors]=useState({}),[failure,setFailure]=useState(null),[busy,setBusy]=useState(false),[saved,setSaved]=useState(''),[tick,setTick]=useState(0),formRef=useRef(null),busyRef=useRef(false);
   const profile=useResource(signal=>firstRun?Promise.resolve(null):api.getReceiptProfile({signal}),[client,firstRun],seed&&'profile' in seed?seed.profile:undefined);
-  const [profileEdits,setProfileEdits]=useState({});
+  const [profileEdits,setProfileEdits]=useState({}),[profileWarnings,setProfileWarnings]=useState([]);
   const [profileErrors,setProfileErrors]=useState({}),[profileFailure,setProfileFailure]=useState(null),[profileSaved,setProfileSaved]=useState(''),[profileTick,setProfileTick]=useState(0),profileRef=useRef(null);
   useFocusFirstError(formRef,tick);useFocusFirstError(profileRef,profileTick);
   const current=profile.data,seeded={...Object.fromEntries(PROFILE_FIELDS.map(spec=>[spec.name,current?.[spec.name]??''])),approved:false,...profileEdits};
@@ -58,12 +59,12 @@ export default function FundraisingSettings({client,settings,firstRun=false,canW
     event?.preventDefault?.();
     if(!canWrite)return;
     const result=validateFields(profileFields,seeded);
-    setProfileErrors(result.errors);setProfileFailure(null);setProfileSaved('');
+    setProfileErrors(result.errors);setProfileFailure(null);setProfileSaved('');setProfileWarnings([]);
     if(!result.ok){setProfileTick(count=>count+1);return;}
     try{
       const {approved,...rest}=result.values;
       const next=await api.approveReceiptProfile({...rest,approved:true,expectedProfileVersion:current?.profileVersion??0});
-      profile.setData(next);setProfileEdits({});setProfileSaved(`Receipt profile version ${next.profileVersion} approved.`);
+      profile.setData(next);setProfileEdits({});setProfileWarnings(next.warnings||[]);setProfileSaved(`Receipt profile version ${next.profileVersion} approved.`);
     }catch(error){setProfileFailure(describeFundraisingError(error));setProfileTick(count=>count+1);}
   }
   const reload=()=>{setFailure(null);onReload?.();};
@@ -89,7 +90,9 @@ export default function FundraisingSettings({client,settings,firstRun=false,canW
             onValue:(name,value)=>setProfileEdits(edits=>({...edits,[name]:value}))}))}
           {canWrite?<div className="fr-actions"><button type="submit">Approve receipt profile</button></div>:null}
           {profileSaved?<p role="status">{profileSaved}</p>:null}
+          {approvalWarnings(profileWarnings)}
         </form>}
+      <ReceiptPolicySettings client={client} canApprove={canApprovePolicy} seed={seed?.receiptPolicy}/>
     </>}
   </section>;
 }

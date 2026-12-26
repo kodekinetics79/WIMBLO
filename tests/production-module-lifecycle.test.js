@@ -67,17 +67,18 @@ test('failed admission retains saved configuration for a later retry',async()=>{
 
 test('suspension permits read/export only; reviewed retirement disables routes without deleting retained state',async()=>{
  const f=poolFixture(),tenantId=randomUUID(),service=createModuleService({tenantPool:f.pool});
- const enabled=await service.enable({tenantId,code:'core',expectedVersion:0,reason:'launch'});
- const suspended=await service.suspend({tenantId,code:'core',expectedVersion:enabled.version,reason:'incident'});
- assert.equal((await service.authorize({tenantId,code:'core',action:'read'})).allowed,true);
- assert.equal((await service.authorize({tenantId,code:'core',action:'export'})).allowed,true);
- assert.equal((await service.authorize({tenantId,code:'core',action:'write'})).allowed,false);
- await assert.rejects(()=>service.beginRetirement({tenantId,code:'core',expectedVersion:suspended.version,reason:'retire',dependencyReview:false,exportReview:true}),/dependency review/i);
- const retiring=await service.beginRetirement({tenantId,code:'core',expectedVersion:suspended.version,reason:'retire',dependencyReview:true,exportReview:true});
- const disabled=await service.disable({tenantId,code:'core',expectedVersion:retiring.version,reason:'retained and disabled'});
- assert.equal(disabled.state,'disabled');assert.ok(f.rows.has('core'));
- assert.equal((await service.authorize({tenantId,code:'core',action:'read'})).allowed,false);
- const reenabled=await service.enable({tenantId,code:'core',expectedVersion:disabled.version,reason:'compatible re-enable'});assert.equal(reenabled.state,'enabled');
+ await service.enable({tenantId,code:'core',expectedVersion:0,reason:'launch core'});
+ const enabled=await service.enable({tenantId,code:'events',expectedVersion:0,reason:'launch'});
+ const suspended=await service.suspend({tenantId,code:'events',expectedVersion:enabled.version,reason:'incident'});
+ assert.equal((await service.authorize({tenantId,code:'events',action:'read'})).allowed,true);
+ assert.equal((await service.authorize({tenantId,code:'events',action:'export'})).allowed,true);
+ assert.equal((await service.authorize({tenantId,code:'events',action:'write'})).allowed,false);
+ await assert.rejects(()=>service.beginRetirement({tenantId,code:'events',expectedVersion:suspended.version,reason:'retire',dependencyReview:false,exportReview:true}),/dependency review/i);
+ const retiring=await service.beginRetirement({tenantId,code:'events',expectedVersion:suspended.version,reason:'retire',dependencyReview:true,exportReview:true});
+ const disabled=await service.disable({tenantId,code:'events',expectedVersion:retiring.version,reason:'retained and disabled'});
+ assert.equal(disabled.state,'disabled');assert.ok(f.rows.has('events'));
+ assert.equal((await service.authorize({tenantId,code:'events',action:'read'})).allowed,false);
+ const reenabled=await service.enable({tenantId,code:'events',expectedVersion:disabled.version,reason:'compatible re-enable'});assert.equal(reenabled.state,'enabled');
 });
 
 test('an enabled dependent prevents its required module from being suspended or retired',async()=>{
@@ -86,7 +87,7 @@ test('an enabled dependent prevents its required module from being suspended or 
  await service.enable({tenantId,code:'sales',expectedVersion:0,reason:'launch sales'});
  const events=f.events.length;
  await assert.rejects(()=>service.suspend({tenantId,code:'core',expectedVersion:core.version,reason:'unsafe suspension'}),/enabled dependent.*sales/i);
- await assert.rejects(()=>service.beginRetirement({tenantId,code:'core',expectedVersion:core.version,reason:'unsafe retirement',dependencyReview:true,exportReview:true}),/enabled dependent.*sales/i);
+ await assert.rejects(()=>service.beginRetirement({tenantId,code:'core',expectedVersion:core.version,reason:'unsafe retirement',dependencyReview:true,exportReview:true}),/core cannot be retired/i);
  assert.equal((await service.list(tenantId)).find(item=>item.code==='core').state,'enabled');
  assert.equal((await service.list(tenantId)).find(item=>item.code==='sales').state,'enabled');
  assert.equal(f.events.length,events);

@@ -81,6 +81,15 @@ test('only active owner/admin maintain queues, suspended sessions cannot write a
  assert.doesNotMatch(readOnly.html(),/New case/);await readOnly.click('Open case');
  assert.doesNotMatch(readOnly.html(),/Assign owner|Close case|Mark waiting/);
 });
+test('the queue name field warns that queue names appear in reports, on create and rename',async()=>{
+ const hint="Queue names appear in reports. Do not use a person's name or private details.";
+ for(const [action,row] of [['newQueue',null],['editQueue',queue]]){
+  const f=setup('ServiceDialog',()=>({}),{action,row,onClose(){},onSaved(){},onRefused(){}},'ServiceDialog');
+  const id=find(f.tree(),n=>n.type==='input'&&n.props.name==='name').props['aria-describedby'];
+  assert.ok(id,action);
+  assert.equal(find(f.tree(),n=>n.props.id===id)?.props.children,hint,action);
+ }
+});
 test('queue changes carry exact revisions without mutating retained names or accepting unchanged edits',()=>{
  const create=serviceCommand(access,'newQueue',null,fields);
  assert.equal(create.path,queueBase);assert.deepEqual(create.body,{requestId:create.body.requestId,expectedVersion:0,name:queue.name,description:queue.description,active:true});
@@ -128,6 +137,15 @@ test('history verifies the complete decision chain without rewriting retired or 
   await assert.rejects(createServiceApi({request:async()=>value}).detail(record.caseId,1));
  }
 });
+test('case deadlines read in the workspace zone on the list, the case and its history',async()=>{
+ const dueAt='2027-01-02T06:00:00.000Z',row={...record,version:2,dueAt},items=[event(row,'deadline'),event(record,'create')];
+ const h=session(path=>path.startsWith(casesBase+'/')?detail(row,items):data(path,row),{access:{...access,timeZone:'Asia/Riyadh'}});
+ await h.mount();assert.ok(h.html().includes('2027-01-02 09:00:00 Asia/Riyadh')||h.html().includes('2027-01-02 09:00 Asia/Riyadh'));
+ await h.click('Open case');
+ const shown=h.html().match(/2027-01-02 09:00(:00)? Asia\/Riyadh/g);assert.equal(shown?.length,2);
+ assert.doesNotMatch(h.html(),/06:00(:00)?(\.000)? UTC/);
+});
+
 test('one-character search retains same-name CRM IDs, excluding deceased and unavailable parties',async()=>{
  const org={...party,partyType:'organization',partyId:randomUUID()};let url;
  const api=createServiceApi({request:async path=>{url=path;return {parties:[party,org,{...party,status:'inactive'},{...party,person:{isDeceased:true}}]};}});

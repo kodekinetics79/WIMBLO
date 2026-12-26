@@ -234,6 +234,8 @@ test('Historical gift import reconciles one authorized CSV batch over HTTPS and 
  await t.test('receipt trail on a synthetic profile distinguishes preparation, issue, void and replacement from a changed gift',async receiptTest=>{
   await owner(base+'/receipt-profile',{organizationName:'Local Test Foundation',address:'1 Example Street',taxIdentifier:'00-0000000',
    signatureLabel:'Fixture treasurer',customFooter:'Test only',approved:true,expectedProfileVersion:0},201);
+  await owner(base+'/receipt-policy',{jurisdictionCode:'US-CA',receiptWording:'Synthetic receipt wording for tests only.',statementWording:'Synthetic statement wording for tests only.',
+   statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2025-01-01',approvalReference:'SYNTHETIC-TEST-1',approved:true,expectedVersion:0},201);
   const receipts=base+'/receipts';
   const terms={profileVersion:1,benefitsAssessment:'None provided',revenueClassification:'Contribution'};
   const {receipt:prepared}=await owner(receipts,{...terms,giftId:secondId},201);

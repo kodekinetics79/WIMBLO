@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {Readable} from 'node:stream';
-import {createS3BackupStorage,createBackupStorageFromEnv} from '../server/backupStorage.js';
+import {createS3BackupStorage,createBackupStorageFromEnv,backupCredentials} from '../server/backupStorage.js';
 const OWNER='ba32533b-5f2d-41e8-9765-5ee2ed5bca95',OTHER='f3f80b13-6ed9-49ae-a99e-576c245eec16';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 function fixture(options={}){const objects=new Map(),calls=[];let publicBucket=false,tamper=null;const client={async send(command){const i=command.input,type=command.constructor.name;calls.push({type,input:i});if(type==='GetBucketLocationCommand')return {LocationConstraint:null};if(type==='GetBucketAclCommand')return {Owner:{ID:'synthetic-owner'},Grants:[{Grantee:{ID:'synthetic-owner'},Permission:'FULL_CONTROL'}]};if(type==='GetPublicAccessBlockCommand')return {PublicAccessBlockConfiguration:{BlockPublicAcls:true,IgnorePublicAcls:true,BlockPublicPolicy:true,RestrictPublicBuckets:true}};if(type==='GetBucketPolicyStatusCommand')return {PolicyStatus:{IsPublic:publicBucket}};if(type==='GetBucketEncryptionCommand')return {ServerSideEncryptionConfiguration:{Rules:[{ApplyServerSideEncryptionByDefault:{SSEAlgorithm:'AES256'}}]}};if(type==='GetBucketVersioningCommand')return {Status:'Enabled'};if(type==='PutObjectCommand'){if(objects.has(i.Key))throw new Error('Immutable collision');const result=options.provider==='neon'?{}:{VersionId:'exact-version',ServerSideEncryption:'AES256'};objects.set(i.Key,{bytes:Buffer.from(i.Body),metadata:i.Metadata,version:result.VersionId??null});return result;}if(type==='DeleteObjectCommand'){objects.delete(i.Key);return {};}if(['HeadObjectCommand','GetObjectCommand'].includes(type)){const o=objects.get(i.Key);if(!o)throw new Error('Missing exact object');return {ServerSideEncryption:'AES256',ContentLength:o.bytes.length,VersionId:o.version,Metadata:o.metadata,...(type==='GetObjectCommand'?{Body:Readable.from([o.bytes])}:{}),...(tamper||{})};}throw new Error(type);}};const store=createS3BackupStorage({bucket:'synthetic-private-backups',namespace:'release-a',region:'us-east-1',privateConfirmed:true,...options,client});return {store,objects,calls,setPublic:v=>publicBucket=v,setTamper:v=>tamper=v};}
@@ -24,4 +24,15 @@ test('tenant recovery storage accepts the encrypted PostgreSQL logical archive f
  const f=fixture({provider:'neon',endpoint:'https://br-production.storage.c-11.us-east-1.aws.neon.tech',verifyBucketAccess:scope=>({private:true,bucket:scope.bucket,namespace:scope.namespace})});
  const bytes=Buffer.from('WIMBLO-PERSISTENCE-BACKUP\nsynthetic encrypted logical archive'),ref=await f.store.putImmutable({tenantId:OWNER,bytes,sha256:hash(bytes)});
  assert.equal(f.store.versioned,false);assert.deepEqual(await f.store.readVersion({...ref,tenantId:OWNER}),bytes);
+});
+
+test('backup credentials are one complete pair from one source, with only that source\'s session token',()=>{
+ const general={AWS_ACCESS_KEY_ID:'general-id',AWS_SECRET_ACCESS_KEY:'general-secret',AWS_SESSION_TOKEN:'general-token'};
+ const own={BACKUP_AWS_ACCESS_KEY_ID:'backup-id',BACKUP_AWS_SECRET_ACCESS_KEY:'backup-secret'};
+ assert.deepEqual(backupCredentials(general),{accessKeyId:'general-id',secretAccessKey:'general-secret',sessionToken:'general-token'});
+ assert.deepEqual(backupCredentials({...general,...own}),{accessKeyId:'backup-id',secretAccessKey:'backup-secret'});
+ assert.deepEqual(backupCredentials({...general,...own,BACKUP_AWS_SESSION_TOKEN:'backup-token'}),{accessKeyId:'backup-id',secretAccessKey:'backup-secret',sessionToken:'backup-token'});
+ assert.equal(backupCredentials({...general,BACKUP_AWS_SESSION_TOKEN:'backup-token'}).sessionToken,'general-token');
+ for(const half of Object.keys(own))assert.throws(()=>createBackupStorageFromEnv({...general,[half]:own[half],BACKUP_STORAGE_BUCKET:'private-backups',BACKUP_STORAGE_NAMESPACE:'backups',BACKUP_STORAGE_PRIVATE_CONFIRMED:'true',AWS_REGION:'us-east-1'}),
+  {message:'Off-host recovery credentials need BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY together, or neither.'},half);
 });

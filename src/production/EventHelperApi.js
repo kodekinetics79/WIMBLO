@@ -7,9 +7,10 @@ function check(ok){if(!ok)throw new Error('Could not verify check-in data.');}
 function unique(items,key){
  check(Array.isArray(items)&&items.every(item=>id(item[key]))&&new Set(items.map(item=>item[key])).size===items.length);
 }
-function summary({eventId,name,startsAt,endsAt,location,assignmentVersion}){
+// The workspace zone travels with the helper's own event; helpers read no settings.
+function summary({eventId,name,startsAt,endsAt,location,assignmentVersion,timeZone}){
  check(id(eventId)&&positive(assignmentVersion)&&text(name)&&text(location)&&instant(startsAt)&&instant(endsAt)&&Date.parse(startsAt)<Date.parse(endsAt));
- return {eventId,name,startsAt,endsAt,location,assignmentVersion};
+ return {eventId,name,startsAt,endsAt,location,assignmentVersion,...(text(timeZone)?{timeZone}:{})};
 }
 function adminPath(eventId){
  check(id(eventId));return '/events/'+eventId+'/helpers';

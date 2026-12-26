@@ -15,13 +15,15 @@ const tagOf=sql=>/\/\*([\w:-]+)\*\//.exec(sql)?.[1];
 const rows=list=>({rows:list,rowCount:list.length});
 
 const profileRow=(over={})=>({profile_version:1,organization_name:'Hope Foundation',address:'1 Main St, Springfield',tax_identifier:'12-3456789',signature_label:'Treasurer',custom_footer:'Thank you.',approved_by_identity_id:ACTOR,approved_at:'2026-12-01T00:00:00.000Z',...over});
+const policyRow=(over={})=>({policy_version:1,jurisdiction_code:'US-CA',receipt_wording:'Synthetic receipt wording for tests only.',statement_wording:'Synthetic statement wording for tests only.',
+  statement_title:'Giving statement',include_receipted_gifts:true,effective_from:'2026-01-01',approval_reference:'SYNTHETIC-TEST',approved_by_identity_id:ACTOR,approved_at:'2026-01-01T00:00:00.000Z',...over});
 const payroll=(n,over={})=>({gift_id:gid(n),party_id:PARTY,gift_date:`2026-0${1+n%9}-1${n%9}`,amount_cents:String(10000+n),currency:'USD',gift_type:'employee_giving',payment_method:'payroll',status:'posted',...over});
 const partyRow=(over={})=>({party_id:PARTY,display_name:'Ada Lovelace',party_type:'person',status:'active',...over});
 
 // A scripted in-memory database. It answers each tagged statement the way the SQL is written, so the service logic runs for real.
 function fakeDb(overrides={}){
   const state={
-    profiles:[profileRow()],parties:new Map([[PARTY,partyRow()]]),gifts:new Map([1,2,3].map(n=>[gid(n),payroll(n)])),
+    profiles:[profileRow()],policies:[policyRow()],parties:new Map([[PARTY,partyRow()]]),gifts:new Map([1,2,3].map(n=>[gid(n),payroll(n)])),
     annual:new Map(),annualGifts:[],individual:[],counter:null,events:[],hooks:{},...overrides
   };
   const calls=[];
@@ -32,6 +34,8 @@ function fakeDb(overrides={}){
   const respond=(sql,v)=>{
     switch(tagOf(sql)){
       case 'fr-annual:membership':return rows([{active:true}]);
+      case 'gate:tenant':return rows([{}]);
+      case 'policy:in-force':return rows(state.policies.slice(-1));
       case 'fr-annual:profile':{const p=[...state.profiles].sort((a,b)=>b.profile_version-a.profile_version)[0];return rows(p?[p]:[]);}
       case 'fr-annual:party-lock':case 'fr-annual:party-get':{const p=state.parties.get(v[1]);return rows(p?[p]:[]);}
       case 'fr-annual:eligible-summary':{
@@ -130,7 +134,7 @@ test('preview is read-only and returns the eligible gifts per currency with no b
   const {db,service}=setup();
   const result=await service.previewAnnualReceipt({...base('viewer'),partyId:PARTY,calendarYear:2026});
   assert.deepEqual(result,{partyId:PARTY,calendarYear:2026,eligible:[{currency:'USD',giftCount:3,totalCents:30006}],blockers:[]});
-  assert.deepEqual(db.tags(),['party-get','eligible-summary','issued-year','conflicts-annual','conflicts-individual']);
+  assert.deepEqual(db.tags(),['party-get','eligible-summary','issued-year','conflicts-annual','conflicts-individual','policy:in-force']);
   assert.equal(db.calls.some(c=>/\b(INSERT|UPDATE|DELETE)\b/i.test(c.sql)||/FOR (UPDATE|SHARE|NO KEY)/.test(c.sql)),false,'a preview never writes or locks');
   assert.equal(db.calls.some(c=>c.sql==='BEGIN'),false,'a preview is a read session, not a transaction');
   assert.equal(db.state.annual.size,0);assert.equal(db.state.events.length,0);
@@ -212,14 +216,14 @@ test('year, currency and ids are validated before any SQL: 1900..9998, not after
 test('prepare builds one snapshot from the eligible gifts, stores the gift rows and one event in a single transaction',async()=>{
   const {db,service}=setup();
   const receipt=await prepare(service);
-  assert.deepEqual(db.tags(),['membership','profile','party-lock','eligible-summary','issued-year','conflicts-annual','conflicts-individual','eligible-gifts','insert','gifts-insert','event']);
+  assert.deepEqual(db.tags(),['membership','gate:tenant','profile','policy:in-force','party-lock','eligible-summary','issued-year','conflicts-annual','conflicts-individual','eligible-gifts','insert','gifts-insert','event']);
   assert.equal(db.calls[0].sql,'BEGIN');assert.equal(db.calls.at(-1).sql,'COMMIT');
   assert.match(db.calls.find(c=>c.tag==='fr-annual:party-lock').sql,/FOR NO KEY UPDATE/);
   assert.equal(receipt.status,'prepared');assert.equal(receipt.receiptNumber,null);assert.equal(receipt.issueDate,null);assert.equal(receipt.channel,null);
   assert.deepEqual([receipt.partyId,receipt.partyName,receipt.calendarYear,receipt.currency,receipt.giftCount,receipt.monetaryCents,receipt.profileVersion,receipt.version],[PARTY,'Ada Lovelace',2026,'USD',3,30006,1,1]);
   assert.deepEqual(Object.keys(receipt).sort(),['annualReceiptId','calendarYear','channel','createdAt','currency','giftCount','issueDate','monetaryCents','partyId','partyName','priorReceiptId','profileVersion','receiptNumber','snapshot','snapshotSha256','status','version','voidReason'].sort());
   assert.equal(receipt.snapshotSha256,sha256(canonicalJson(receipt.snapshot)));assert.equal(receipt.snapshotSha256,receiptSnapshotSha256(receipt.snapshot));
-  assert.deepEqual(Object.keys(receipt.snapshot).sort(),['calendarYear','currency','giftCount','gifts','kind','preparedAt','profile','recipient','totalCents']);
+  assert.deepEqual(Object.keys(receipt.snapshot).sort(),['calendarYear','currency','giftCount','gifts','kind','policy','preparedAt','profile','recipient','totalCents']);
   assert.equal(receipt.snapshot.kind,'annual_employee');assert.deepEqual(receipt.snapshot.recipient,{partyId:PARTY,displayName:'Ada Lovelace'});
   assert.deepEqual(receipt.snapshot.gifts.map(g=>g.giftId),[gid(1),gid(2),gid(3)]);
   assert.deepEqual(receipt.snapshot.gifts[0],{giftId:gid(1),giftDate:'2026-02-11',amountCents:10001});
@@ -325,7 +329,7 @@ test('full lifecycle: prepare, issue with a number from the shared counter, void
   const prepared=await prepare(service);
   const mark=db.mark();
   const issued=await service.issueAnnualReceipt(issueInput(prepared));
-  assert.deepEqual(db.since(mark).filter(c=>c.tag).map(c=>c.tag.replace('fr-annual:','')),['membership','lock','gifts-lock','profile','party-get','eligible-gifts','issued-year','overlap-annual','overlap-individual','counter-ensure','counter-next','issue','event']);
+  assert.deepEqual(db.since(mark).filter(c=>c.tag).map(c=>c.tag.replace('fr-annual:','')),['membership','gate:tenant','lock','gifts-lock','profile','policy:in-force','party-get','eligible-gifts','issued-year','overlap-annual','overlap-individual','counter-ensure','counter-next','issue','event']);
   assert.match(db.since(mark).find(c=>c.tag==='fr-annual:lock').sql,/FOR UPDATE/);
   const lock=db.since(mark).find(c=>c.tag==='fr-annual:gifts-lock');
   assert.match(lock.sql,/ORDER BY a\.gift_id/);assert.match(lock.sql,/FOR UPDATE OF g/);
@@ -344,7 +348,7 @@ test('full lifecycle: prepare, issue with a number from the shared counter, void
 
   const mark2=db.mark();
   const replacement=await service.reissueAnnualReceipt({...base(),annualReceiptId:prepared.annualReceiptId,expectedVersion:3,reason:'Corrected address',profileVersion:1});
-  assert.deepEqual(db.since(mark2).filter(c=>c.tag).map(c=>c.tag.replace('fr-annual:','')),['membership','lock','replacement-issued','profile','party-lock','eligible-summary','issued-year','conflicts-annual','conflicts-individual','eligible-gifts','insert','gifts-insert','event']);
+  assert.deepEqual(db.since(mark2).filter(c=>c.tag).map(c=>c.tag.replace('fr-annual:','')),['membership','gate:tenant','lock','replacement-issued','profile','policy:in-force','party-lock','eligible-summary','issued-year','conflicts-annual','conflicts-individual','eligible-gifts','insert','gifts-insert','event']);
   assert.deepEqual([replacement.status,replacement.priorReceiptId,replacement.partyId,replacement.calendarYear,replacement.currency,replacement.giftCount],['prepared',prepared.annualReceiptId,PARTY,2026,'USD',3]);
   const insert=db.since(mark2).find(c=>c.tag==='fr-annual:insert');assert.deepEqual([insert.values[10],insert.values[11]],[prepared.annualReceiptId,'Corrected address']);
   assert.deepEqual([db.state.events.at(-1).action,db.state.events.at(-1).details.priorReceiptId],['receipt.reissue_prepared',prepared.annualReceiptId]);
@@ -615,10 +619,10 @@ test('every statement carries a statement marker, an explicit tenant predicate a
   await service.issueAnnualReceipt(issueInput(replacement));
   await service.listAnnualReceipts({...base('viewer'),partyId:PARTY,status:'issued',calendarYear:2026,limit:1});
   await service.getAnnualReceipt({...base('viewer'),annualReceiptId:replacement.annualReceiptId});
-  const business=db.calls.filter(c=>!['BEGIN','COMMIT','ROLLBACK'].includes(c.sql));
+  const business=db.calls.filter(c=>!['BEGIN','COMMIT','ROLLBACK'].includes(c.sql)&&c.tag!=='gate:tenant');
   assert.ok(business.length>40);
   for(const call of business){
-    assert.match(call.sql,/^\/\*fr-annual:[a-z-]+\*\//,`every statement is marked: ${call.sql.slice(0,60)}`);
+    assert.match(call.sql,/^\/\*(fr-annual|policy):[a-z-]+\*\//,`every statement is marked: ${call.sql.slice(0,60)}`);
     assert.equal(call.values[0],T,`${call.tag}: tenant must be the first bind`);
     if(call.tag!=='fr-annual:membership')assert.ok(/^\/\*[\w:-]+\*\/\s*INSERT INTO\s+\w+\s*\(tenant_id,/.test(call.sql)||/\btenant_id\s*=\s*\$1\b/.test(call.sql),`${call.tag}: statement lacks a tenant_id predicate`);
     const joins=(call.sql.match(/\bJOIN\b/g)??[]).length,scoped=(call.sql.match(/JOIN \w+ \w+ ON \w+\.tenant_id=\w+\.tenant_id/g)??[]).length;

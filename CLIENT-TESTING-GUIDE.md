@@ -20,7 +20,7 @@ npm run evaluate
 4. Leave that terminal open and visit [the local evaluator](http://127.0.0.1:4321) in your browser. The same running process serves the application and its data service. It is available only on this computer.
 5. When finished, press **Control+C** in the terminal. Your changes and saved test results remain available the next time you run `npm run evaluate` from the same folder.
 
-The shared archive includes the built application. If the launcher says the built app is missing, run `npm run build`, then `npm run evaluate`. If port 4321 is already in use, stop the other evaluator terminal or ask your IT contact to select another local port; do not change the host to expose the demo to a network. The launcher deliberately rejects production mode and nonlocal hosting/origins.
+The shared archive includes the built application. If the launcher says the built app is missing, run `npm run build:legacy`, then `npm run evaluate`. If port 4321 is already in use, stop the other evaluator terminal or ask your IT contact to select another local port; do not change the host to expose the demo to a network. The launcher deliberately rejects production mode and nonlocal hosting/origins.
 
 ## Sign in
 
