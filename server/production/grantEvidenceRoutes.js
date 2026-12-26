@@ -43,6 +43,11 @@ export function installGrantEvidenceRoutes(app,{service,requireTenantSession,req
   const result=await service.upload({grantId,metadata,bytes:req.body,auth:req.productionSession,refresh:recheck(req,res,write)});
   res.status(result.replayed?200:201).json(result);
  });
+ // No step-up: opening a grant must not ask for authentication just to draw its controls.
+ app.get(base,requireTenantSession,async(req,res)=>{
+  parse(z.object({}).strict(),req.query);
+  res.set('Cache-Control','private, no-store').json(await service.availability({...parse(ids,req.params),auth:req.productionSession}));
+ });
  app.get(base+'/:documentId',...read,async(req,res)=>{
   parse(z.object({}).strict(),req.query);
   const result=await service.download({...parse(ids.extend({documentId:id}),req.params),auth:req.productionSession,refresh:recheck(req,res,read)});
