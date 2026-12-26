@@ -7,6 +7,10 @@ import {cause} from './errorCause.js';
 export const TENANT_BACKUP_JOB_KIND='platform.tenant_backup';
 export const TENANT_BACKUP_DEFAULT_MAX_BYTES=5*1024*1024;
 export const TENANT_BACKUP_MAX_AGE_SECONDS=24*60*60;
+// Retried with the job queue's backoff (1 s doubling to 5 minutes), 25 attempts span about 84 minutes of waiting.
+const TENANT_BACKUP_ATTEMPTS=25;
+// The runbook's storage rule expires an archive at 35 days.
+const EXPIRY_WARNING_SECONDS=25*24*60*60;
 
 const fail=code=>{throw Object.assign(new Error(`Workspace backup failed: ${code}.`),{code});};
 const stderrLog=entry=>process.stderr.write(`${JSON.stringify(entry)}\n`);
@@ -26,7 +30,7 @@ export function createTenantBackupService({tenantPool,controlPool,jobRepository,
   const day=now().toISOString().slice(0,10);
   // Remembered only to avoid an insert on every poll; the unique job key is what prevents a second backup.
   if(scheduled.get(tenantId)===day)return;
-  await jobRepository.enqueue({tenantId,kind:TENANT_BACKUP_JOB_KIND,idempotencyKey:`tenant-backup:${day}`,payload:{day},priority:-10,maxAttempts:3});
+  await jobRepository.enqueue({tenantId,kind:TENANT_BACKUP_JOB_KIND,idempotencyKey:`tenant-backup:${day}`,payload:{day},priority:-10,maxAttempts:TENANT_BACKUP_ATTEMPTS});
   scheduled.set(tenantId,day);
  }
 
@@ -62,12 +66,13 @@ export function createTenantBackupService({tenantPool,controlPool,jobRepository,
  return Object.freeze({enqueueDue,run});
 }
 
-// Every workspace the control role can name: active ones, and any other that has a member or an invitation.
+// Every workspace the control role can name: active ones, and any other with a member, an invitation or an archive.
 export async function readBackupAges(session){
  const {rows}=await session.query(`WITH known AS (
    SELECT tenant_id FROM wimblo_platform.runnable_tenant_ids()
    UNION SELECT tenant_id FROM wimblo_platform.memberships
-   UNION SELECT tenant_id FROM wimblo_platform.invitations)
+   UNION SELECT tenant_id FROM wimblo_platform.invitations
+   UNION SELECT tenant_id FROM wimblo_platform.control_audit WHERE action='backup.verified')
   SELECT k.tenant_id::text AS tenant_id,s.status,
    (SELECT EXTRACT(EPOCH FROM now()-max(a.at))::float8 FROM wimblo_platform.control_audit a WHERE a.tenant_id=k.tenant_id AND a.action='backup.verified') AS age_seconds
   FROM known k CROSS JOIN LATERAL wimblo_platform.tenant_state(k.tenant_id) s ORDER BY 1`);
@@ -78,6 +83,11 @@ export function evaluateBackupAges(workspaces,{maxAgeSeconds=TENANT_BACKUP_MAX_A
  const active=workspaces.filter(row=>row.status==='active');
  const missing=active.filter(row=>row.ageSeconds===null).map(row=>row.tenantId);
  const stale=active.filter(row=>row.ageSeconds!==null&&!(row.ageSeconds<=maxAgeSeconds)).map(row=>row.tenantId);
+ const old=row=>row.ageSeconds!==null&&row.ageSeconds>EXPIRY_WARNING_SECONDS;
+ // The worker does not schedule these, so they are listed for an operator to run by hand, not judged.
+ const unscheduled=workspaces.filter(row=>row.status!=='active').map(row=>({tenantId:row.tenantId,status:row.status,
+  newestArchiveAgeDays:row.ageSeconds===null?null:Math.floor(row.ageSeconds/86400),
+  warning:row.ageSeconds===null?'no verified archive':old(row)?'newest archive is over 25 days old and expires at 35':null}));
  // Checking nothing is not a pass: it usually means the wrong database or role.
- return {valid:active.length>0&&!missing.length&&!stale.length,checked:active.length,missing,stale,inactive:workspaces.filter(row=>row.status!=='active')};
+ return {valid:active.length>0&&!missing.length&&!stale.length,checked:active.length,missing,stale,expiring:workspaces.filter(old).map(row=>row.tenantId),unscheduled};
 }

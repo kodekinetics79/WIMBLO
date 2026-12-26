@@ -36,6 +36,9 @@ function key32(value){
  return bytes.length===32&&bytes.toString('base64')===value;
 }
 
+// The worker has 512 MB and the archive is built in memory, so the size limit cannot be raised past this.
+export const TENANT_BACKUP_CEILING_BYTES=8*1024*1024;
+
 function integer(env,name,{min,max,defaultValue}){
  const raw=env[name]??String(defaultValue),value=Number(raw);
  if(!Number.isSafeInteger(value)||value<min||value>max)fail(`SaaS production ${name} must be an integer between ${min} and ${max}.`);
@@ -140,7 +143,9 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  });
  // Daily workspace backups are off unless switched on by name. The limit is the row size above which a backup is not started.
  if(![undefined,'','true','false'].includes(env.TENANT_BACKUP_ENABLED))fail('SaaS production TENANT_BACKUP_ENABLED must be true, false or unset.');
- const tenantBackup=Object.freeze({enabled:env.TENANT_BACKUP_ENABLED==='true',maxBytes:integer(env,'TENANT_BACKUP_MAX_BYTES',{min:1024,max:64*1024*1024,defaultValue:5*1024*1024})});
+ // The limit is only read while backups are on, so a bad value cannot stop a service that makes none. Empty means the default.
+ const backupsOn=env.TENANT_BACKUP_ENABLED==='true';
+ const tenantBackup=Object.freeze({enabled:backupsOn,maxBytes:integer(backupsOn?{TENANT_BACKUP_MAX_BYTES:env.TENANT_BACKUP_MAX_BYTES||undefined}:{},'TENANT_BACKUP_MAX_BYTES',{min:1024,max:TENANT_BACKUP_CEILING_BYTES,defaultValue:5*1024*1024})});
  const http=Object.freeze({host:'0.0.0.0',port:integer(env,'PORT',{min:1,max:65535,defaultValue:3000})});
  const objectStorage=documentsOff?Object.freeze({provider:'none'}):Object.freeze({
   provider:storageProvider,bucket:env.DOCUMENT_STORAGE_BUCKET,namespace:env.DOCUMENT_STORAGE_NAMESPACE,region:env.AWS_REGION,endpoint:null,privateConfirmed:true,

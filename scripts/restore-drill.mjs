@@ -31,15 +31,17 @@ const MONEY=Object.freeze({
 const refuse=message=>{throw Object.assign(new Error(message),{configuration:true});};
 const fail=(code,message)=>{throw Object.assign(new Error(message),{code,configuration:true});};
 
-// Placeholder people for the identifiers the archive refers to. Program access rows also need a helper's membership term.
+// Placeholder people for the identifiers the archive refers to. Access history restores only when the membership's version has
+// reached the one each grant records (volunteer and member access check this). The role is never helper: a helper placeholder
+// would make the drill re-run live exclusivity rules against history.
 export function placeholderPlan(dump,required){
  const terms=new Map();
- for(const table of ['event_helper_access','membership_access_events'])for(const row of dump.tenantData?.[table]??[]){
+ for(const table of ['event_helper_access','membership_access_events','volunteer_self_access'])for(const row of dump.tenantData?.[table]??[]){
   if(row.identity_id)terms.set(row.identity_id,Math.max(terms.get(row.identity_id)??1,Number(row.membership_version)||1));
  }
  return {
   identities:required.identityIds.map(identityId=>({identityId,email:`drill-${randomUUID()}@invalid.example`})),
-  memberships:required.membershipIdentityIds.map(identityId=>({identityId,role:terms.has(identityId)?'helper':'owner',version:terms.get(identityId)??1})),
+  memberships:required.membershipIdentityIds.map(identityId=>({identityId,role:'owner',version:terms.get(identityId)??1})),
   teamIds:[...(required.teamIds??[])]
  };
 }

@@ -219,7 +219,7 @@ export async function startWorkerRuntime({config,repository,handlers={},reportSc
  return {running,async close(){if(closed)return;closed=true;controller.abort();await running.catch(()=>{});signal?.removeEventListener?.('abort',abort);await closePools();}};
 }
 
-export async function main(env=process.env){
+export async function main(env=process.env,{createBackupStorage=createBackupStorageFromEnv,certifyPools=certifyProductionPools}={}){
  const config=resolveSaasRuntimeConfig(env,process.cwd()),overrides={max:config.limits.dbPoolMax};
  const tenantPool=poolFromEnv(env,overrides),controlPool=controlPoolFromEnv(env,overrides),repository=createJobRepository({tenantPool,leaseMs:config.limits.jobLeaseMs});
  const auditService=createSensitiveAuditService({tenantPool});
@@ -231,10 +231,10 @@ export async function main(env=process.env){
  const reportScheduleService=createCrmReportScheduleService({tenantPool,moduleService});
  let tenantBackups=null;
  if(config.tenantBackup.enabled){
-  const store=createBackupStorageFromEnv(env);
+  const store=createBackupStorage(env);
   tenantBackups=createTenantBackupService({tenantPool,controlPool,jobRepository:repository,store,encryptionKey:config.backupEncryptionKey,maxBytes:config.tenantBackup.maxBytes});
  }
- const runtime=await startWorkerRuntime({config,repository,reportScheduleService,backupScheduler:tenantBackups,handlers:createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService,tenantBackups}),tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyProductionPools({tenantPool,controlPool})});
+ const runtime=await startWorkerRuntime({config,repository,reportScheduleService,backupScheduler:tenantBackups,handlers:createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService,tenantBackups}),tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyPools({tenantPool,controlPool})});
  const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(fatal('Wimblo worker shutdown failed',error));process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
  return runtime;
 }

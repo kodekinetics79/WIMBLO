@@ -12,6 +12,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createBackupStorageFromEnv} from '../server/backupStorage.js';
 import {createPostgresPool,assertTenantId} from '../server/persistence/index.js';
+import {TENANT_BACKUP_CEILING_BYTES} from '../server/production/runtimeConfig.js';
 import {parsePostgresConnectionUrl} from '../server/persistence/databaseUrl.js';
 import {createJobRepository} from '../server/production/jobRepository.js';
 import {createTenantBackupService,readBackupAges,evaluateBackupAges,TENANT_BACKUP_DEFAULT_MAX_BYTES} from '../server/production/tenantBackupJobs.js';
@@ -20,6 +21,22 @@ import {fatal} from '../server/production/errorCause.js';
 const refuse=message=>{throw Object.assign(new Error(message),{configuration:true});};
 const USAGE='Usage: node scripts/backup-tenant.mjs check | list [tenant-id] | run <tenant-id>';
 
+// Each names one setting and never its value. Anything else the storage adapter refuses carries its own fixed text.
+const STORAGE_SETTINGS=[
+ ['BACKUP_STORAGE_PROVIDER',env=>['s3','neon','b2'].includes(env.BACKUP_STORAGE_PROVIDER||env.DOCUMENT_STORAGE_PROVIDER||'s3'),'must be s3, neon or b2'],
+ ['BACKUP_STORAGE_BUCKET',env=>!env.BACKUP_STORAGE_BUCKET||/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(env.BACKUP_STORAGE_BUCKET),'is not a valid bucket name'],
+ ['BACKUP_STORAGE_NAMESPACE',env=>/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(env.BACKUP_STORAGE_NAMESPACE||env.DOCUMENT_STORAGE_NAMESPACE||''),'must be letters, digits, hyphens or underscores'],
+ ['BACKUP_STORAGE_PRIVATE_CONFIRMED',env=>env.BACKUP_STORAGE_PRIVATE_CONFIRMED==='true','must be true']
+];
+function backupStorage(env,storageFactory){
+ if(env.BACKUP_STORAGE_BUCKET)for(const [name,valid,rule] of STORAGE_SETTINGS)if(!valid(env))refuse(`${name} ${rule}.`);
+ try{return storageFactory(env);}
+ catch(error){
+  if(error?.status!==503)throw error;
+  refuse(/region/i.test(error.message)?`BACKUP_AWS_REGION or AWS_REGION was refused: ${error.message}`:`Backup storage settings were refused: ${error.message}`);
+ }
+}
+
 export async function runBackupTenantCli({argv=process.argv.slice(2),env=process.env,write=text=>process.stdout.write(text),poolFactory=createPostgresPool,storageFactory=createBackupStorageFromEnv}={}){
  const [command,target,...extra]=argv;
  if(!['check','list','run'].includes(command)||extra.length||command==='run'&&!target||command==='check'&&target)refuse(USAGE);
@@ -27,7 +44,7 @@ export async function runBackupTenantCli({argv=process.argv.slice(2),env=process
  if(command==='run'&&env.BACKUP_CONFIRM!=='RUN_BACKUP')refuse('Running a backup requires BACKUP_CONFIRM=RUN_BACKUP.');
  const tenantId=target?assertTenantId(target):null;
  const maxBytes=Number(env.TENANT_BACKUP_MAX_BYTES||TENANT_BACKUP_DEFAULT_MAX_BYTES);
- if(!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>64*1024*1024)refuse('TENANT_BACKUP_MAX_BYTES must be an integer between 1024 and 67108864.');
+ if(command==='run'&&(!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>TENANT_BACKUP_CEILING_BYTES))refuse(`TENANT_BACKUP_MAX_BYTES must be an integer between 1024 and ${TENANT_BACKUP_CEILING_BYTES}.`);
  const connect=name=>{
   const url=parsePostgresConnectionUrl(env[name],{label:name,production:true,requireCredentials:true,invalid:refuse});
   return poolFactory({connectionString:url.toString(),applicationName:'wimblo-backup-operator',max:1,min:0});
@@ -46,7 +63,7 @@ export async function runBackupTenantCli({argv=process.argv.slice(2),env=process
    print({backups:rows.map(row=>({tenantId:row.tenant_id,at:new Date(row.at).toISOString(),action:row.action,...row.details}))});
    return 0;
   }
-  const store=storageFactory(env);
+  const store=backupStorage(env,storageFactory);
   if(!store)refuse('Running a backup requires BACKUP_STORAGE_BUCKET and the other backup storage settings.');
   const tenantPool=open('DATABASE_URL');
   const service=createTenantBackupService({tenantPool,controlPool,jobRepository:createJobRepository({tenantPool}),store,encryptionKey:env.BACKUP_ENCRYPTION_KEY,maxBytes});

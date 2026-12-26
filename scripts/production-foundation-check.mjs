@@ -77,13 +77,15 @@ export function describeUnprobedGates(report){
 
 // Workspace identifiers only: this goes to stderr so an operator can act on a blocked gate.
 export function describeWorkspaceBackups(report){
- if(!report)return 'Workspace backup age not checked: TENANT_BACKUP_ENABLED is not true.';
+ if(!report)return 'Workspace backup age NOT checked: TENANT_BACKUP_ENABLED is not true.';
  if(!Array.isArray(report.missing))return 'Workspace backup age could not be read.';
- return `Workspace backups: ${report.checked} active checked; none verified: ${report.missing.join(', ')||'-'}; older than 24 hours: ${report.stale.join(', ')||'-'}; not active and not judged: ${report.inactive.map(row=>`${row.tenantId} (${row.status})`).join(', ')||'-'}.`;
+ return `Workspace backups: ${report.checked} active checked; none verified: ${report.missing.join(', ')||'-'}; older than 24 hours: ${report.stale.join(', ')||'-'}; not scheduled and not judged: ${report.unscheduled.map(row=>`${row.tenantId} (${row.status}, ${row.newestArchiveAgeDays===null?'no archive':`newest ${row.newestArchiveAgeDays} days old`})`).join(', ')||'-'}; WARNING newest archive over 25 days old: ${report.expiring.join(', ')||'-'}.`;
 }
 
 export function redactedReadinessJson(report){
  const safe={scope:String(report.scope),status:report.status,gates:report.gates.map(gate=>({id:gate.id,status:gate.status,reason:gate.reason}))};
+ // The gate exists only when the shell has TENANT_BACKUP_ENABLED=true; its absence must not read as a pass.
+ if(!safe.gates.some(gate=>gate.id==='workspace-backups'))safe.workspaceBackups='backup age NOT checked';
  return JSON.stringify(safe,null,2);
 }
 

@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {resolveSaasRuntimeConfig} from '../server/production/runtimeConfig.js';
-import {createProductionJobHandlers,runWorker,startWorkerRuntime} from '../server/production/worker.js';
+import {createProductionJobHandlers,main,runWorker,startWorkerRuntime} from '../server/production/worker.js';
 import {
  TENANT_BACKUP_JOB_KIND,createTenantBackupService,evaluateBackupAges
 } from '../server/production/tenantBackupJobs.js';
-import {evaluateProductionFoundation} from '../scripts/production-foundation-check.mjs';
+import {describeWorkspaceBackups,evaluateProductionFoundation,redactedReadinessJson} from '../scripts/production-foundation-check.mjs';
 import {placeholderPlan} from '../scripts/restore-drill.mjs';
+import {runBackupTenantCli} from '../scripts/backup-tenant.mjs';
 
 const KEY='a'.repeat(64);
 const env=()=>({
@@ -24,8 +25,26 @@ test('workspace backups are off unless switched on by name, with a 5 MiB start l
  assert.deepEqual(resolveSaasRuntimeConfig(env(),'/srv/wimblo').tenantBackup,{enabled:false,maxBytes:5*1024*1024});
  assert.equal(resolveSaasRuntimeConfig({...env(),TENANT_BACKUP_ENABLED:'false'},'/srv/wimblo').tenantBackup.enabled,false);
  assert.deepEqual(resolveSaasRuntimeConfig({...env(),TENANT_BACKUP_ENABLED:'true',TENANT_BACKUP_MAX_BYTES:'2048'},'/srv/wimblo').tenantBackup,{enabled:true,maxBytes:2048});
+ assert.equal(resolveSaasRuntimeConfig({...env(),TENANT_BACKUP_ENABLED:'true',TENANT_BACKUP_MAX_BYTES:String(8*1024*1024)},'/srv/wimblo').tenantBackup.maxBytes,8*1024*1024);
  for(const TENANT_BACKUP_ENABLED of ['yes','1','TRUE'])assert.throws(()=>resolveSaasRuntimeConfig({...env(),TENANT_BACKUP_ENABLED},'/srv/wimblo'),/TENANT_BACKUP_ENABLED/);
- for(const TENANT_BACKUP_MAX_BYTES of ['0','1023',String(64*1024*1024+1),'5MB'])assert.throws(()=>resolveSaasRuntimeConfig({...env(),TENANT_BACKUP_MAX_BYTES},'/srv/wimblo'),/TENANT_BACKUP_MAX_BYTES/);
+ for(const TENANT_BACKUP_MAX_BYTES of ['0','1023',String(8*1024*1024+1),'5MB'])assert.throws(()=>resolveSaasRuntimeConfig({...env(),TENANT_BACKUP_ENABLED:'true',TENANT_BACKUP_MAX_BYTES},'/srv/wimblo'),/TENANT_BACKUP_MAX_BYTES/);
+});
+
+test('an empty size limit means the default, and a bad one stops nothing while backups are off',()=>{
+ for(const PROCESS_ROLE of ['worker','web']){
+  const config=changes=>resolveSaasRuntimeConfig({...env(),PROCESS_ROLE,TRUSTED_PROXY_CIDRS:'10.0.0.0/8',...changes},'/srv/wimblo').tenantBackup;
+  assert.deepEqual(config({TENANT_BACKUP_ENABLED:'true',TENANT_BACKUP_MAX_BYTES:''}),{enabled:true,maxBytes:5*1024*1024});
+  for(const TENANT_BACKUP_MAX_BYTES of ['','5MB','0',String(64*1024*1024)])assert.deepEqual(config({TENANT_BACKUP_MAX_BYTES}),{enabled:false,maxBytes:5*1024*1024});
+ }
+});
+
+test('the worker touches backup storage only when backups are switched on',async()=>{
+ const built=[];
+ const start=changes=>main({...env(),...changes},{createBackupStorage:()=>{built.push(changes);return {};},certifyPools:async()=>{throw new Error('stop before polling');}});
+ await assert.rejects(()=>start({}),/stop before polling/);
+ assert.deepEqual(built,[]);
+ await assert.rejects(()=>start({TENANT_BACKUP_ENABLED:'true'}),/stop before polling/);
+ assert.equal(built.length,1);
 });
 
 test('the backup handler is registered only when a backup service exists',()=>{
@@ -64,14 +83,14 @@ function world({status='active',estimate=100,storeError=null,auditError=null}={}
  return {tenantId,events,audit,jobs,logs,service,jobRepository};
 }
 
-test('one backup job per workspace and UTC day, at low priority with three attempts',async()=>{
+test('one backup job per workspace and UTC day, at low priority with 25 attempts',async()=>{
  const w=world();let at=new Date('2026-03-01T23:59:59.000Z');
  const service=w.service({now:()=>at});
  await service.enqueueDue({tenantId:w.tenantId});await service.enqueueDue({tenantId:w.tenantId});
  at=new Date('2026-03-02T00:00:00.000Z');await service.enqueueDue({tenantId:w.tenantId});
  assert.deepEqual(w.jobs.map(job=>[job.tenantId,job.kind,job.idempotencyKey,job.maxAttempts,job.priority,job.payload]),[
-  [w.tenantId,TENANT_BACKUP_JOB_KIND,'tenant-backup:2026-03-01',3,-10,{day:'2026-03-01'}],
-  [w.tenantId,TENANT_BACKUP_JOB_KIND,'tenant-backup:2026-03-02',3,-10,{day:'2026-03-02'}]
+  [w.tenantId,TENANT_BACKUP_JOB_KIND,'tenant-backup:2026-03-01',25,-10,{day:'2026-03-01'}],
+  [w.tenantId,TENANT_BACKUP_JOB_KIND,'tenant-backup:2026-03-02',25,-10,{day:'2026-03-02'}]
  ]);
 });
 
@@ -130,6 +149,18 @@ test('a worker that lost its lease uploads nothing and records nothing',async()=
  assert.deepEqual(w.audit,[]);
 });
 
+test('a lease lost while uploading records nothing',async()=>{
+ const w=world(),controller=new AbortController();
+ let stored;
+ const store={offHost:true,private:true,versioned:true,
+  async putImmutable({bytes}){stored=bytes;controller.abort();return {key:'backups/object',versionId:'v1'};},
+  async readVersion(){return stored;}
+ };
+ await assert.rejects(()=>w.service({store}).run({tenantId:w.tenantId,signal:controller.signal}),{code:'BACKUP_LEASE_LOST'});
+ assert.ok(stored);
+ assert.deepEqual(w.audit,[]);
+});
+
 const leased=(tenantId,kind)=>({tenantId,jobId:randomUUID(),kind,payload:{},version:2,attempts:1,maxAttempts:3,state:'leased',leaseOwner:'backup-worker'});
 
 test('a worker runs one backup at a time and keeps running other jobs beside it',async()=>{
@@ -184,13 +215,40 @@ test('backup age passes at exactly 24 hours and fails one second later, or when 
  assert.equal(report.checked,3);
 });
 
-test('finding no active workspace is a failed check, and inactive workspaces are listed',()=>{
+test('finding no active workspace is a failed check, and unscheduled workspaces are listed with their newest archive age',()=>{
  assert.equal(evaluateBackupAges([]).valid,false);
- const suspended={tenantId:randomUUID(),status:'suspended',ageSeconds:null};
+ const day=86400,row=(status,ageSeconds)=>({tenantId:randomUUID(),status,ageSeconds});
+ const suspended=row('suspended',null),closing=row('closing',25*day),held=row('legal_hold',25*day+1),active=row('active',5);
  assert.equal(evaluateBackupAges([suspended]).valid,false);
- const report=evaluateBackupAges([suspended,{tenantId:randomUUID(),status:'active',ageSeconds:5}]);
- assert.equal(report.valid,true);
- assert.deepEqual(report.inactive,[{tenantId:suspended.tenantId,status:'suspended',ageSeconds:null}]);
+ const report=evaluateBackupAges([suspended,closing,held,active]);
+ assert.equal(report.valid,true,'unscheduled workspaces are listed, not judged');
+ assert.deepEqual(report.unscheduled.map(item=>[item.tenantId,item.status,item.newestArchiveAgeDays,Boolean(item.warning)]),[
+  [suspended.tenantId,'suspended',null,true],[closing.tenantId,'closing',25,false],[held.tenantId,'legal_hold',25,true]]);
+ assert.deepEqual(report.expiring,[held.tenantId]);
+ const failing=row('active',26*day);
+ assert.deepEqual(evaluateBackupAges([failing]).expiring,[failing.tenantId]);
+ const line=describeWorkspaceBackups(evaluateBackupAges([closing,held,active]));
+ assert.ok(line.includes(closing.tenantId)&&line.includes('25 days'),line);
+ assert.ok(line.includes('WARNING'),line);
+});
+
+test('the operator output says plainly when the backup age was not checked',()=>{
+ const output=evidence=>JSON.parse(redactedReadinessJson(evaluateProductionFoundation(evidence)));
+ assert.equal(output({}).workspaceBackups,'backup age NOT checked');
+ assert.equal('workspaceBackups' in output({workspaceBackups:{valid:false}}),false);
+});
+
+test('a manual run with a bad storage setting names the setting and never its value',async()=>{
+ const good={...env(),BACKUP_CONFIRM:'RUN_BACKUP'};
+ const run=changes=>runBackupTenantCli({argv:['run',randomUUID()],env:{...good,...changes},write:()=>{},poolFactory:()=>({end:async()=>{}})});
+ for(const [name,value] of [['BACKUP_STORAGE_BUCKET','Bad_Value_1'],['BACKUP_STORAGE_NAMESPACE','bad/value'],['BACKUP_STORAGE_PRIVATE_CONFIRMED','nope-value'],['BACKUP_STORAGE_PROVIDER','ftp-value'],['AWS_REGION','mars-value-1']]){
+  await assert.rejects(()=>run({[name]:value}),error=>error.configuration===true&&error.message.includes(name)&&!error.message.includes(value),name);
+ }
+});
+
+test('a malformed size limit does not stop the age check',async()=>{
+ const pool={withAdminSession:async()=>[],end:async()=>{}};
+ assert.equal(await runBackupTenantCli({argv:['check'],env:{...env(),TENANT_BACKUP_MAX_BYTES:'5MB'},write:()=>{},poolFactory:()=>pool}),2);
 });
 
 test('the foundation check blocks on a stale workspace backup and omits the gate when backups are off',()=>{
@@ -200,12 +258,13 @@ test('the foundation check blocks on a stale workspace backup and omits the gate
  assert.equal(gate({valid:true}).status,'Pass');
 });
 
-test('the drill plans placeholder people only, with helper terms that satisfy program access rows',()=>{
- const [helper,owner,actorOnly,team]=[randomUUID(),randomUUID(),randomUUID(),randomUUID()];
- const plan=placeholderPlan({tenantData:{event_helper_access:[{identity_id:helper,actor_identity_id:owner,membership_version:4},{identity_id:helper,membership_version:7}]}},
-  {identityIds:[helper,owner,actorOnly],membershipIdentityIds:[helper,owner],teamIds:[team]});
- assert.deepEqual(plan.identities.map(row=>row.identityId),[helper,owner,actorOnly]);
+test('the drill plans placeholder people only, at the newest membership version any grant records',()=>{
+ const [helper,owner,actorOnly,volunteer,team]=[randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+ const plan=placeholderPlan({tenantData:{event_helper_access:[{identity_id:helper,actor_identity_id:owner,membership_version:4}],
+  membership_access_events:[{identity_id:helper,membership_version:7}],volunteer_self_access:[{identity_id:volunteer,membership_version:3}]}},
+  {identityIds:[helper,owner,actorOnly,volunteer],membershipIdentityIds:[helper,owner,volunteer],teamIds:[team]});
+ assert.deepEqual(plan.identities.map(row=>row.identityId),[helper,owner,actorOnly,volunteer]);
  assert.ok(plan.identities.every(row=>row.email.endsWith('@invalid.example')));
- assert.deepEqual(plan.memberships,[{identityId:helper,role:'helper',version:7},{identityId:owner,role:'owner',version:1}]);
+ assert.deepEqual(plan.memberships,[{identityId:helper,role:'owner',version:7},{identityId:owner,role:'owner',version:1},{identityId:volunteer,role:'owner',version:3}]);
  assert.deepEqual(plan.teamIds,[team]);
 });

@@ -34,7 +34,7 @@ function minio(){
 }
 
 async function fixture(t){
- const stamp=`${process.pid}_${randomBytes(5).toString('hex')}`,databases={source:`bkp_${stamp}`,drill:`bkp_drill_${stamp}`,used:`bkp_used_${stamp}`},tenantRole=`bkp_t_${stamp}`,controlRole=`bkp_c_${stamp}`,password=randomBytes(20).toString('hex'),pools=[],createdDbs=[],createdRoles=[];
+ const stamp=`${process.pid}_${randomBytes(5).toString('hex')}`,databases={source:`bkp_${stamp}`,drill:`bkp_drill_${stamp}`,worker:`bkp_worker_${stamp}`,used:`bkp_used_${stamp}`},tenantRole=`bkp_t_${stamp}`,controlRole=`bkp_c_${stamp}`,password=randomBytes(20).toString('hex'),pools=[],createdDbs=[],createdRoles=[];
  const admin=createPostgresPool({connectionString:BASE.toString(),max:1,acquireAttempts:1,connectionTimeoutMs:3000});
  const bucket=`wimblo-bkp-${stamp.replaceAll('_','-')}`,namespace='backup-integration',{client,shim}=minio();
  let bucketCreated=false;
@@ -79,7 +79,8 @@ async function fixture(t){
      VALUES($1,$2,$3,'2026-01-02',$4,'CAD','cash','cash',$5)`,[tenantId,giftId,partyId,amount,identityId]);
     await session.query("INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency) VALUES($1,$2,$3,$4,'CAD')",[tenantId,giftId,designationId,amount]);
    }
-   await session.query(`INSERT INTO sales_team_targets(tenant_id,team_id,team_name,team_version,member_ids,month,currency,target_cents,version,request_id,actor_identity_id)
+   // A workspace with no amounts has no row naming its member.
+   if(amounts.length)await session.query(`INSERT INTO sales_team_targets(tenant_id,team_id,team_name,team_version,member_ids,month,currency,target_cents,version,request_id,actor_identity_id)
     VALUES($1,$2,'Sales',1,ARRAY[$3::uuid],'2026-01-01','CAD',5000,1,$4,$3)`,[tenantId,teamId,identityId,randomUUID()]);
   });
   return {tenantId,identityId,partyId,marker};
@@ -164,14 +165,20 @@ test('daily backup: isolated per workspace, one per day across workers, checked,
  await t.test('the age check uses only verified backups and lists inactive workspaces',async()=>{
   const fresh=evaluateBackupAges(await f.controlPool.withAdminSession(readBackupAges));
   assert.equal(fresh.valid,true);
-  const old=await f.workspace('old',{amounts:[5]}),idle=await f.workspace('idle',{status:'suspended',amounts:[5]});
+  const old=await f.workspace('old',{amounts:[5]}),idle=await f.workspace('idle',{status:'suspended',amounts:[]});
   const record=(tenantId,action,hours)=>f.controlPool.withAdminSession(s=>s.query(`INSERT INTO wimblo_platform.control_audit(tenant_id,action,target_type,target_id,details,at) VALUES($1,$2,'tenant_backup',$3,'{}',now()-make_interval(hours=>$4))`,[tenantId,action,tenantId,hours]));
   await record(old.tenantId,'backup.verified',25);await record(old.tenantId,'backup.failed',0);
   const report=evaluateBackupAges(await f.controlPool.withAdminSession(readBackupAges));
   assert.equal(report.valid,false);
   assert.deepEqual(report.stale,[old.tenantId]);
   assert.deepEqual(report.missing,[]);
-  assert.deepEqual(report.inactive.map(row=>[row.tenantId,row.status]),[[idle.tenantId,'suspended']]);
+  assert.deepEqual(report.unscheduled.map(row=>[row.tenantId,row.status,row.newestArchiveAgeDays,row.warning]),[[idle.tenantId,'suspended',null,'no verified archive']]);
+  // An archive about to expire is named, including for a workspace left with no member or invitation.
+  await record(idle.tenantId,'backup.verified',26*24);
+  await f.owner.withAdminSession(s=>s.query('DELETE FROM wimblo_platform.memberships WHERE tenant_id=$1',[idle.tenantId]));
+  const aged=evaluateBackupAges(await f.controlPool.withAdminSession(readBackupAges));
+  assert.deepEqual(aged.unscheduled.map(row=>[row.tenantId,row.newestArchiveAgeDays,Boolean(row.warning)]),[[idle.tenantId,26,true]]);
+  assert.deepEqual(aged.expiring,[idle.tenantId]);
   const lines=[];
   assert.equal(await runBackupTenantCli({argv:['check'],env:f.env,poolFactory:f.poolFactory,write:line=>lines.push(line)}),2);
   assert.ok(lines.join('').includes(old.tenantId));
@@ -199,6 +206,66 @@ test('daily backup: isolated per workspace, one per day across workers, checked,
   assert.equal(printed.includes(KEY),false);
   assert.doesNotMatch(printed,/postgres/);
   references[a.tenantId]=ran;
+ });
+
+ // Workspace b's stored archive is the one the worker made, so it holds the worker's own leased job.
+ await t.test('an archive made by the worker restores, leased backup job and all',async()=>{
+  const reference=references[b.tenantId];
+  const archive=await f.store.readVersion({tenantId:b.tenantId,key:reference.key,versionId:reference.versionId});
+  const {dump}=readBackupManifest({archive,encryptionKey:KEY,expectedTenantId:b.tenantId});
+  assert.ok(JSON.stringify(dump).includes(TENANT_BACKUP_JOB_KIND));
+  const result=await runRestoreDrill({storageFactory:()=>f.store,write:()=>{},env:{NODE_ENV:'production',DRILL_CONFIRM:'RESTORE_INTO_DISPOSABLE_DATABASE',DRILL_DATABASE_URL:f.url(f.databases.worker),
+   BACKUP_ENCRYPTION_KEY:KEY,DRILL_TENANT_ID:b.tenantId,DRILL_OBJECT_KEY:reference.key,DRILL_OBJECT_VERSION:reference.versionId,DRILL_ARCHIVE_SHA256:reference.sha256}});
+  assert.equal(result.verified,true);
+  const jobs=await f.poolFor(f.databases.worker).withAdminSession(async s=>(await s.query('SELECT kind,state FROM wimblo_platform.durable_jobs WHERE tenant_id=$1',[b.tenantId])).rows);
+  assert.deepEqual(jobs,[{kind:TENANT_BACKUP_JOB_KIND,state:'leased'}]);
+ });
+
+ // A worker on a virtual clock: each idle poll moves time on by the poll interval, so minutes of backoff pass at once.
+ const onClock=async({workspaceId,outageMs,untilState,others=()=>{}})=>{
+  const start=Date.now();let now=start;
+  const clock=()=>new Date(now),jobRepository=createJobRepository({tenantPool:f.tenantPool,clock}),controller=new AbortController();
+  const store={...f.store,async putImmutable(input){if(now<start+outageMs)throw new Error('storage unreachable');return f.store.putImmutable(input);}};
+  const service=f.service({store,jobRepository,now:clock});
+  await service.enqueueDue({tenantId:workspaceId});
+  const state=async()=>(await f.owner.withAdminSession(s=>s.query('SELECT state FROM wimblo_platform.durable_jobs WHERE tenant_id=$1 AND kind=$2',[workspaceId,TENANT_BACKUP_JOB_KIND]))).rows[0].state;
+  let polls=0;
+  await runWorker({repository:jobRepository,signal:controller.signal,tenantIds:[workspaceId],pollIntervalMs:5000,workerId:'clock',
+   handlers:{[TENANT_BACKUP_JOB_KIND]:job=>service.run(job),'platform.noop':async()=>{}},log:()=>{},
+   sleepFn:async ms=>{// Time stands still while a job runs, or its lease would lapse in virtual seconds.
+    await new Promise(resolve=>setTimeout(resolve,20));const idle=await state()!=='leased';if(idle)now+=ms;await others({state,jobRepository});if(await state()===untilState||idle&&++polls>2000)controller.abort();}});
+  return {state:await state(),elapsed:now-start,clock};
+ };
+
+ await t.test('storage that is down for several minutes still gives one good backup that day, without holding up other jobs',async()=>{
+  const c=await f.workspace('gamma',{amounts:[11]});
+  let other=null,otherWhileWaiting=false;
+  const run=await onClock({workspaceId:c.tenantId,outageMs:7*60_000,untilState:'completed',others:async({state,jobRepository})=>{
+   if(!other&&await state()==='retry_wait')other=(await jobRepository.enqueue({tenantId:c.tenantId,kind:'platform.noop',idempotencyKey:'beside-backup',payload:{}})).jobId;
+   else if(other&&!otherWhileWaiting){
+    const done=await f.owner.withAdminSession(s=>s.query("SELECT 1 FROM wimblo_platform.durable_jobs WHERE job_id=$1 AND state='completed'",[other]));
+    if(done.rowCount)otherWhileWaiting=await state()!=='completed';
+   }
+  }});
+  assert.equal(run.state,'completed');
+  assert.ok(run.elapsed>=7*60_000);
+  assert.equal(otherWhileWaiting,true);
+  const actions=(await f.audit(c.tenantId)).map(row=>row.action);
+  assert.equal(actions.filter(action=>action==='backup.verified').length,1);
+  assert.equal(actions.at(-1),'backup.verified');
+ });
+
+ await t.test('storage that stays down ends in one dead letter after more than 80 minutes of retries',async()=>{
+  const d=await f.workspace('delta',{amounts:[13]});
+  const count=async()=>Number((await f.controlPool.withAdminSession(s=>s.query('SELECT wimblo_platform.dead_letter_count() AS n'))).rows[0].n);
+  const before=await count();
+  const lost=await onClock({workspaceId:d.tenantId,outageMs:Infinity,untilState:'dead_lettered'});
+  assert.equal(lost.state,'dead_lettered');
+  assert.ok(lost.elapsed>80*60_000,`${lost.elapsed}`);
+  assert.equal(await count(),before+1);
+  // A later good backup does not clear it: nothing in the application does.
+  await f.service().run({tenantId:d.tenantId});
+  assert.equal(await count(),before+1);
  });
 
  await t.test('a restore drill rebuilds one workspace in an empty database with the same counts and exact money',async()=>{
