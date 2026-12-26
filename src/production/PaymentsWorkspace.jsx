@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {accessFor,actionsFor,createPaymentsApi,eventNames,formatMoney,labels,titles,verifySaved} from './PaymentsApi.js';
 import {PaymentsDialog} from './PaymentsDialog.jsx';
 import PaymentsSettlements from './PaymentsSettlements.jsx';
@@ -71,9 +72,10 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [settlements,setSettlements]=useState(null),[guard,setGuard]=useState(false);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const writable=accessFor(access).write;
  async function load(target={},saved=null){
-  flight.current?.abort();setDialog(null);setPending(null);
+  flight.current?.abort();setDialog(null);setPending(null);hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView(previous=>({target,loading:true,provider:target.intentId?undefined:previous.provider}));
   const {intentId,q='',page=1}=target;
@@ -87,6 +89,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     // Verify current access before showing any prior review.
     const savedRequest=writable&&recoveryRef?.current;
     if(savedRequest){
+     hold.settle();
      const {kind,command}=savedRequest;
      if(kind==='source'){
       setGuard(true);setSettlements({id:command.settlementId});
@@ -104,7 +107,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
       const settled=list.provider==='disabled'&&page===1&&!q&&!list.intents.length
        &&await createSettlementsApi(client).list(1,signal).then(found=>found.settlements.length>0,()=>true);
       if(signal.aborted)return;
-      setView({target,list,provider:list.provider,settled});
+      hold.settle();setView({target,list,provider:list.provider,settled});
     }
     return;
    }
@@ -115,17 +118,18 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     detail=await api.detail(intentId,signal);if(signal.aborted)return;
     notice='The intent changed. Showing the latest test events.';
    }
-   setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
+   hold.settle();setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
   }catch(err){
    if(signal.aborted)return;
-   setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading&&!view.idle)focus.current?.focus();
+  if(free&&!view.loading&&!view.idle)focus.current?.focus();
  },[view,pending]);
  const {target={},list,detail,provider}=view,row=detail?.intent;
  // With no provider and no history, every control here would lead nowhere.

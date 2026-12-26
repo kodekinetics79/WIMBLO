@@ -235,6 +235,53 @@ Local certification runs the encrypted logical backup contract: create backup, a
 
 The production readiness RPO is 24 hours. The evidence timestamp may be at most 86,400 seconds old; exactly 86,400 seconds passes and 86,401 seconds blocks promotion. Before production acceptance, record private provider evidence for backup creation, immutable readback, fresh-environment restore, every CRM table's reconciliation, measured RTO, key custody, and retention. If `pg_dump` or provider snapshots are used, restore into a disposable target and compare tenant counts and CRM table checksums before declaring the drill successful.
 
+### Daily workspace backups
+
+The worker can make one encrypted archive per active workspace per UTC day. It is **off** until `TENANT_BACKUP_ENABLED=true` is set on the worker service. The database provider's own recovery (point-in-time restore) stays the primary way to recover; these archives are a second copy, one workspace at a time, held outside the database provider.
+
+**Accounts, memberships and uploaded file bytes are not in these archives.** Nor are passwords or MFA enrolments, invitations, Core teams, the control audit or sessions (only file metadata is kept). Connection keys are removed and pending notices are cancelled. An archive cannot rebuild a working service on its own: accounts and memberships need the database provider's recovery, and file bytes need the file bucket's own copy.
+
+How it behaves:
+
+- Job `platform.tenant_backup`, one per workspace per day, low priority, one backup running at a time per worker.
+- A backup counts only when `backup.verified` is in `wimblo_platform.control_audit` (object key, version, SHA-256, size, schema version): stored, read back by that exact version and compared. A failure writes `backup.failed` with a code only.
+- A workspace whose rows exceed `TENANT_BACKUP_MAX_BYTES` (default 5242880, the most allowed 8388608; empty means the default) is not started and fails with `BACKUP_TOO_LARGE`. The archive is built in memory and the worker has 512 MB. Measured peak memory of one backup, including about 95 MiB for the loaded process: 245 MiB for 4.9 MiB of rows, 372 MiB for 7.9 MiB. That left out the storage client's upload buffers and any jobs running beside it. It was not measured on Render: **do not set 8388608 before measuring peak memory on the real worker.**
+- A workspace that outgrows the limit is no longer backed up, by the worker or by `run`. Raise the setting while the workspace is under 8 MiB, after measuring on the real worker; past that, only the provider's recovery covers it until the export is changed. Meanwhile it fails once every day without a retry, adds one dead letter a day and is listed by `check` as stale. Its last good archive expires under the rule below, so keep a copy.
+- A job that fails in export, storage or recording is tried 25 times, waiting 1 second, doubling to 5 minutes: about 84 minutes of waiting, plus the time of each try. While a try runs, the same workspace's other jobs wait; they run between tries, and other workspaces' jobs keep running. After the last try it is dead-lettered and not scheduled again that day; run it by hand. The next day is scheduled normally.
+- If the worker dies during a backup (out of memory, restart, deploy) or loses its hold on the job (for example a database interruption), the job is taken again as soon as its lease expires, with no wait. After 3 tries lost that way, the next one loads nothing, records `BACKUP_WORKER_LOST` and dead-letters the job, so one workspace's backup can take the worker down at most 3 times a day. `run` it by hand only after finding the cause.
+- **A dead letter is permanent today.** The `dead-letters` readiness gate counts every dead-lettered job ever. No command clears one, a later good backup does not, and the count does not read `reviewed_at`. After one exhausted backup the gate stays Blocked until the count is changed (a database migration) or the owner clears the row in the database. A later migration is to stop counting rows that have `reviewed_at` set; it does not exist yet.
+- Suspended, legal-hold, export-pending and closing workspaces are **not scheduled**. Run `run <tenant-id>` for each at least every 3 weeks while the expiry rule is on; `check` lists them with the age of their newest archive. For a workspace on legal hold, also keep a separate copy of its archive and SHA-256 where the expiry rule does not reach (restoring from such a copy has not been tried).
+- An active workspace can lose its only good copy too, if its backup keeps failing for 35 days. `check` lists any workspace whose newest archive is over 25 days old under `expiring`.
+- Nothing sends an alert. Run the age check daily.
+
+Do not turn it on until a release restores rows that refer to an earlier row of the same table in the right order. Until then an archive with a replaced receipt or a sub-designation may not restore.
+
+Before turning it on (owner actions in the provider consoles):
+
+1. Keep a copy of `BACKUP_ENCRYPTION_KEY` outside Render. Without it no archive can be read.
+2. Do not set an expiry rule until someone is running the age check every day. Then set a bucket lifecycle rule under `namespaces/<BACKUP_STORAGE_NAMESPACE>/backups/` that removes backups 35 days after they are written, current and older versions alike. Each backup has its own name, so a rule for older versions only removes nothing. The application never removes a backup. State the retention in your privacy terms: erased people remain in archives until then.
+3. **Never set a bucket-default retention lock (Object Lock default retention) on the backup bucket.** It would also lock the readiness probe's test object. The probe removes that exact version, the storage refuses, and verification fails: the web service will not start, and backup writes and reads fail.
+4. The readiness probe needs delete rights under `namespaces/<BACKUP_STORAGE_NAMESPACE>/backups/readiness/`; a credential without them fails the probe. On AWS S3 an IAM policy can limit deletion to that prefix. For Backblaze we have not confirmed from its official documentation that one key can be limited that way, so assume a key that can delete there can delete any backup it reaches.
+
+Commands (operator environment, settings from the environment, `NODE_ENV=production`):
+
+- `node scripts/backup-tenant.mjs check` needs `CONTROL_DATABASE_URL`. Exits 0 when every active workspace has a verified backup no older than 24 hours, 2 when one is stale or missing or no active workspace is found. Workspaces that are not scheduled are listed under `unscheduled` with the age of their newest archive and a warning (no archive, or over 25 days). They and `expiring` do not change the exit code, so read the output, not only the code.
+- `node scripts/backup-tenant.mjs list [tenant-id]` needs `CONTROL_DATABASE_URL`. Newest 200 results, good and failed, with keys and versions, plus every verified archive of the last 35 days however many failures followed.
+- `BACKUP_CONFIRM=RUN_BACKUP node scripts/backup-tenant.mjs run <tenant-id>` also needs `DATABASE_URL`, `BACKUP_ENCRYPTION_KEY` and the `BACKUP_STORAGE_*` settings.
+- `npm run check:production-foundation` adds a `workspace-backups` gate when `TENANT_BACKUP_ENABLED=true` is in its environment, and names the workspaces on stderr. Without that setting its output says `backup age NOT checked`.
+
+### Restore drill
+
+Run one after turning backups on, then quarterly, from a checkout of the release that wrote the archive (same schema version).
+
+1. Create a new, empty database on a server you can destroy, never the production database or project. The drill refuses a database that has any table.
+2. Take the key and version from `backup-tenant.mjs list <tenant-id>`.
+3. Run `node scripts/restore-drill.mjs` with `NODE_ENV=production`, `DRILL_CONFIRM=RESTORE_INTO_DISPOSABLE_DATABASE`, `DRILL_DATABASE_URL` (its superuser or `BYPASSRLS` owner; `sslmode=verify-full` unless it is on this machine), `DRILL_TENANT_ID`, `DRILL_OBJECT_KEY`, `DRILL_OBJECT_VERSION`, optionally `DRILL_ARCHIVE_SHA256`, plus `BACKUP_ENCRYPTION_KEY` and the `BACKUP_STORAGE_*` settings. It never connects to the source database. Where the source URLs are also set, it refuses a target that names the same database.
+4. Record the printed result: row counts, exact money totals per currency and elapsed time. Compare them with what you expect for that day.
+5. Drop the database. It holds real workspace data. Never point a web or worker service at it. After a failed drill, drop it too and start with a new one.
+
+The drill makes placeholder people (each as `owner`, at the newest membership version any access grant records) and teams so that the data can load; it proves the data, not sign-in. A real recovery must restore identities and memberships from the provider's recovery first, and file bytes from the file bucket's copy.
+
 ## Attachment policy
 
 An attachment link is an active same-tenant metadata reference. It never grants byte access. Responses explicitly carry `accessPolicy.scope = tenant-metadata-reference` and `grantsByteAccess = false`; they expose no object key, bucket, credentials, or download URL. No SaaS byte upload/download route is enabled in this release. If a future preview/download feature introduces object ownership or ACLs, authorize the object independently before linking and again before serving bytes.

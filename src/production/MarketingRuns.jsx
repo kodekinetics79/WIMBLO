@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {canSimulate,createRunApi,runCommand} from './MarketingRunsApi.js';
 import {NO_EMAIL_PROVIDER} from '../../shared/providerNotices.js';
@@ -24,26 +25,28 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(false);
  const [pending,setPending]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null),focus=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  async function load(saved=null,manual=true){
-  flight.current?.controller.abort();
+  flight.current?.controller.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current={controller};setView({loading:true});
   try{
    const status=await createRunApi(client).status(campaign,signal,saved);
    if(signal.aborted)return;
+   hold.settle();
    if(current&&!status.current)onHistorical();
    onUnavailable?.(status.mode==='disabled'&&!status.run);
    setView({status,saved,manual});
   }catch(err){
    if(signal.aborted)return;
    if(denied(err)){onRefused(err.status);return;}
-   setView({saved,manual,error:(saved?'Simulation request accepted. ':'')+failure(err)});
+   hold.settle();setView({saved,manual,error:(saved?'Simulation request accepted. ':'')+failure(err)});
   }finally{if(!signal.aborted)flight.current=null;}
  }
  useEffect(()=>{
   load(null,false);return ()=>flight.current?.controller.abort();
  },[client,campaign.campaignId,campaign.version]);
- useEffect(()=>{if(!dialog&&(view.manual||pending))focus.current?.focus();},[view,pending,dialog]);
+ useEffect(()=>{const free=hold.claim();if(free&&!dialog&&(view.manual||pending))focus.current?.focus();},[view,pending,dialog]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  function close(){
   const command=flight.current?.command||pending;

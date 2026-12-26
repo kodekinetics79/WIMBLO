@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 
 const PAGE = 50;
@@ -34,6 +35,7 @@ const forbidden = error => [401, 403, 428].includes(error?.status);
 export default function DirectoryWorkspace({client, role, membership, writable = false}) {
   const [state, setState] = useState(initial);
   const session = useRef(null), destination = useRef(null);
+  const hold=useLoadFocus();
   const canSave = writable && ['owner', 'admin', 'staff', 'viewer'].includes(role);
   const managerBulk = role === 'staff' && membership?.role === role && membership.status === 'active' && membership.coreProfile === 'manager' && membership.coreBulk === true;
   const canBulk = writable && (['owner', 'admin'].includes(role) || managerBulk);
@@ -49,6 +51,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
   const fail = (error, patch = {}) => update(token, {busy: '', error, notice: '', focus: 'error', ...patch});
 
   async function fetchRows(scope, filters, offset = 0, notice = '', focus = 'results') {
+    // A notice reports a save, which always takes focus.
+    if (!notice) hold.start();
     update(scope, {filters: {...emptyFilters, ...filters}, applied: filters, offset, page: 'loading', selected: [],
       rows: [], hasMore: false, busy: '', error: '', notice, review: null});
     try {
@@ -58,9 +62,11 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       if (!Array.isArray(parties) || parties.length > PAGE || !parties.every(validRow)
         || new Set(parties.map(row => row.partyId)).size !== parties.length || typeof hasMore !== 'boolean'
         || (hasMore && !parties.length)) throw new Error();
-      update(scope, {page: 'ready', rows: parties, hasMore, focus});
+      if (!current(scope)) return;
+      update(scope, {page: 'ready', rows: parties, hasMore, focus: notice || hold.settle() ? focus : ''});
     } catch (cause) {
-      update(scope, {page: 'failed', focus: 'error', error: signInAgain(cause) || (forbidden(cause)
+      if (!current(scope)) return;
+      update(scope, {page: 'failed', focus: notice || hold.settle() ? 'error' : '', error: signInAgain(cause) || (forbidden(cause)
         ? 'You no longer have access to these results.' : 'We couldn’t load the directory. Reload the results to try again.')});
     }
   }

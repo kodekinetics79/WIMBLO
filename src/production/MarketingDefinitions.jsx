@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {mayManage} from './MarketingApi.js';
 import {definitionCommand,createDefinitionsApi,savedNotice} from './MarketingDefinitionsApi.js';
@@ -97,36 +98,41 @@ function failure(status){
 export default function MarketingDefinitions({kind,client,access,onRecovery}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const audience=kind==='audiences',canWrite=mayManage(access);
  const title=audience?'Audiences':'Templates';
  async function list(page=1,saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({loading:true});
   try{
    const data=await createDefinitionsApi(client).list(kind,page,signal);
    if(signal.aborted)return;
+   hold.settle();
    const notice=saved?savedNotice(data,saved):'';
    setView({list:data,notice});
   }catch(err){
-   if(!signal.aborted)setView({page,saved,error:(saved?'Save accepted. ':'')+failure(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({page,saved,error:(saved?'Save accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{list();return ()=>flight.current?.abort();},[client,kind]);
- useEffect(()=>{if(!view.loading)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&!view.loading)focus.current?.focus();},[view,pending]);
  async function preview(row,back,page=1,before=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start();
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({loading:true});
   try{
    const data=await createDefinitionsApi(client).preview(row,page,signal);
    if(signal.aborted)return;
+   hold.settle();
    if(before&&(data.sourceDigest!==before.sourceDigest||data.matchedCount!==before.matchedCount||data.eligibleCount!==before.eligibleCount)){
     setView({back,row,error:'The audience changed while you were reading. Reload the preview from the first page.'});return;
    }
    setView({back,preview:data});
   }catch(err){
    if(signal.aborted)return;
+   hold.settle();
    const reset=[401,403,404,409].includes(err?.status);
    setView({page:back,back,row:reset?null:row,error:failure(err?.status)});
   }

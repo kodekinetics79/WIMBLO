@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import ReportSchedules from './ReportSchedules.jsx';
 import CrossReports from './CrossReports.jsx';
 import {useWording} from './wording.jsx';
@@ -290,10 +291,12 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       setDashboard(result.dashboard);setDashboardFor(reportScope);setDashboardFailed('');
     }catch(e){if(e.name!=='AbortError'){setError(e.message);setDashboardFailed(reportScope);}}
   }
+  const hold=useLoadFocus();
   const savedReports=savedPage?.client===client?savedPage:{status:'loading',reports:[]};
   async function loadSavedReports(trail){
     if(importClient.current!==client)return;
     const paging=Array.isArray(trail),history=trail??[],before=history.at(-1);
+    if(paging)hold.start();
     const controller=new AbortController();
     reportsRequest.current?.abort();
     reportsRequest.current=controller;
@@ -305,7 +308,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       if(!Array.isArray(reports)||reports.length>100||typeof hasMore!=='boolean'||(hasMore&&!reports.length)
         ||reports.some(row=>!row||typeof row.reportId!=='string'||!UUID.test(row.reportId)||typeof row.name!=='string')
         ||new Set(reports.map(row=>row.reportId)).size!==reports.length||history.includes(reports.at(-1)?.reportId))throw new Error();
-      setSavedPage({client,status:'ready',reports,hasMore,history,focus:paging});
+      setSavedPage({client,status:'ready',reports,hasMore,history,focus:paging&&hold.settle()});
     }catch(error){
       if(controller.signal.aborted||reportsRequest.current!==controller)return;
       const retry=paging&&![401,403,404,409].includes(error?.status);

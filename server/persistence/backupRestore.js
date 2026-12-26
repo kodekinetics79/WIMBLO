@@ -121,13 +121,17 @@ async function assertControlPlanePrerequisites(dump,validate){
  return required;
 }
 
-/** @param {{repository:object, encryptionKey:string, now?:() => string}} options */
-export async function createTenantBackup({repository,encryptionKey,now=()=>new Date().toISOString()}={}){
+// beforeExport runs inside the same snapshot as the capture and may refuse it before any row is loaded.
+/** @param {{repository:object, encryptionKey:string, now?:() => string, beforeExport?:() => Promise<void>}} options */
+export async function createTenantBackup({repository,encryptionKey,now=()=>new Date().toISOString(),beforeExport=null}={}){
  if(!repository||typeof repository.exportTenant!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A repository implementing the persistence boundary is required.');
  const key=parseBackupKey(encryptionKey);
  try{
   const tenantId=assertTenantId(repository.tenantId);
-  const capture=async()=>({dump:await repository.exportTenant(),digest:await repository.snapshotDigest({forRecovery:true})});
+  const capture=async()=>{
+   if(beforeExport)await beforeExport();
+   return {dump:await repository.exportTenant(),digest:await repository.snapshotDigest({forRecovery:true})};
+  };
   const {dump,digest}=await (repository.withBackupSnapshot?repository.withBackupSnapshot(capture):capture());
   const payload=Buffer.from(canonicalJson(dump),'utf8');
   const manifest={

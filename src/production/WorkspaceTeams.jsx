@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceTeams.css';
 
@@ -64,6 +65,7 @@ function failure(cause, writing) {
 export default function WorkspaceTeams({client, role}) {
   const [state, setState] = useState(empty);
   const session = useRef(null), destination = useRef(null);
+  const hold=useLoadFocus();
   const current = token => token && session.current === token && !token.signal.aborted;
   function update(token, patch) {
     if (!current(token)) return;
@@ -72,6 +74,7 @@ export default function WorkspaceTeams({client, role}) {
   }
   async function load(token, focus = false) {
     if (!current(token) || token.state.busy || token.state.review) return;
+    if (focus) hold.start();
     update(token, {...empty, busy: 'Loading teams…'});
     try {
       const {teams, members, roles: managerRoles = []} = await client.request(path, {signal: token.signal});
@@ -80,9 +83,9 @@ export default function WorkspaceTeams({client, role}) {
       if (ids.size !== members.length || !Array.isArray(teams) || teams.length > 100
         || !teams.every(row => validTeam(row, ids)) || !unique(teams.map(row => row.teamId))) throw new Error();
       if (!validRoles(managerRoles, members)) throw new Error();
-      update(token, {teams, members, managerRoles, ready: true, busy: '', focus: focus ? 'heading' : ''});
+      update(token, {teams, members, managerRoles, ready: true, busy: '', focus: focus && hold.settle() ? 'heading' : ''});
     } catch (cause) {
-      update(token, {...empty, error: failure(cause, false), focus: focus ? 'message' : ''});
+      update(token, {...empty, error: failure(cause, false), focus: focus && hold.settle() ? 'message' : ''});
     }
   }
   useEffect(() => {
