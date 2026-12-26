@@ -192,6 +192,9 @@ try{
   const {runCoreAcceptance}=await import('../tests/e2e/core-acceptance.mjs');
   const result=await runCoreAcceptance({root,chrome,securityOnly:process.argv.includes('--core-security')});
   console.log(`CORE_ACCEPTANCE_RESULT ${JSON.stringify(result)}`);
+ }else if(process.argv.includes('--cross-reports')){
+  const {runCrossReports}=await import('../tests/e2e/cross-reports.mjs');
+  console.log(`CROSS_REPORTS_RESULT ${JSON.stringify(await runCrossReports({root,chrome}))}`);
  }else{
  const {runCoreJourney}=await import('../tests/e2e/core-journey.mjs');
  const result=await runCoreJourney({root,chrome});
