@@ -7,6 +7,7 @@ import {lower} from '../../shared/organizationWording.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {IMPORT_LIMITS,DEFAULT_PEOPLE_MAPPING,PEOPLE_IMPORT_FIELDS,readPeopleCsv,normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
+import './WorkspaceSystem.css';
 
 const today=()=>new Date().toISOString().slice(0,10);
 const yearStart=()=>`${new Date().getUTCFullYear()}-01-01`;
@@ -495,7 +496,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   const shown=preview&&preview.key===key?preview:null,stale=preview?.status==='stale';
   let validImportMapping=false;try{if(review.current){normalizePeopleMapping(review.current.mapping,review.current.headers);validImportMapping=true;}}catch{}
   return <section className="reports-workspace" aria-labelledby="reports-title">
-    <header><div><span className="prod-eyebrow">Governed insight</span><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
+    <header className="prod-page-head"><div><span className="prod-eyebrow">Governed insight</span><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
     {error?<p className="prod-inline-error" role="alert">{error}</p>:null}{saved?<p role="status">{saved}</p>:null}
     <div className="report-layout">
       <article><h2>{spec.pulse}</h2><p className="report-hint">Year to date</p>

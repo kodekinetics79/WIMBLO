@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceModules.css';
+import './WorkspaceSystem.css';
 
 // Plain descriptions only. Names, states, dependencies and allowed actions come from the server.
 const ABOUT = {

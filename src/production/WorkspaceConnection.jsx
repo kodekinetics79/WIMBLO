@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceConnection.css';
+import './WorkspaceSystem.css';
 
 const path = '/crm/connection';
 const emptyPage = {notices:[],cursors:[],nextCursor:null};

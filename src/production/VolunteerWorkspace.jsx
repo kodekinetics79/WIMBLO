@@ -11,6 +11,7 @@ import './Events.css';
 import './Volunteer.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import './WorkspaceSystem.css';
 
 export function OpportunityDetail({client,identityId,detail,pinned,access,act,refresh,back,heading,locale,timeZone}){
  const {terms}=useWording();
@@ -99,7 +100,7 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
  const reload=()=>load(view.key,view.saved);
  const listed=Boolean(view.list&&pages.loaded);
  return <section className="fr-workspace ev-workspace vol-workspace" aria-label={volunteer}>
-  <header className="ev-line">
+  <header className="ev-line prod-page-head">
    <div><span className="prod-eyebrow">Opportunities & shifts</span><h1 ref={title} tabIndex={-1}>{volunteer}</h1></div>
    {!access.write?<span className="prod-readonly">Read-only</span>:listed&&!pending?
     <button type="button" onClick={()=>setDialog({action:'create'})}>New opportunity</button>:null}

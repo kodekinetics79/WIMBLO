@@ -8,6 +8,7 @@ import {ServiceTask} from './ServiceTask.jsx';
 import './Service.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import './WorkspaceSystem.css';
 
 const events={create:'Created',assign:'Assignment changed',move:'Moved',wait:'Marked waiting',resume:'Resumed',close:'Closed',reopen:'Reopened',deadline:'Deadline changed',
  escalate:'Escalated','resolve-escalation':'Escalation resolved'};
@@ -130,7 +131,7 @@ export function ServiceSession({client,access}){
  function search(e){e.preventDefault();if(!filtersReady)return;return load({filters:{...filters,q:filters.q.trim()},page:1,search:true});}
  function history(page){return load({caseId:row.caseId,version:row.version,page});}
  return <section className="fr-workspace svc-workspace" aria-label="Service">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><h1>Service</h1><p>Track internal {many}, route work and review team decisions.</p></div>
    <div className="svc-labels"><span>Internal only</span>{!rights.write?<span>Read-only</span>:null}</div>
   </header>

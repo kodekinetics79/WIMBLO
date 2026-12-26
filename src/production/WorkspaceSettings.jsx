@@ -3,6 +3,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERMS, isTerm, resolveTerms, sameWording} from '../../shared/organizationWording.js';
 import {useWording} from './wording.jsx';
+import './WorkspaceSystem.css';
 
 const fields = [
   ['brandingName', 'Workspace name', 'Shown in the sidebar. The organization name stays the same.', 200],
@@ -160,7 +161,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
   const preview = status === 'loading' || status === 'failed' ? null : resolveTerms(draft.organizationType, draft.wording);
   const invalid = status === 'invalid' ? Object.entries(errors).filter(([, text]) => text) : [];
   return <section className="workspace-settings" aria-labelledby="workspace-settings-title">
-    <h1 id="workspace-settings-title">Workspace settings</h1>
+    <header className="prod-page-head"><div><h1 id="workspace-settings-title">Workspace settings</h1></div></header>
     {status === 'loading' ? <p role="status">Loading workspace settings…</p> :
       status === 'failed' ? <>
         <p className="prod-inline-error" tabIndex={-1} ref={message} role="alert">{error}</p>

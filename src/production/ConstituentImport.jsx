@@ -6,6 +6,7 @@ import {useWording} from './wording.jsx';
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
+import './WorkspaceSystem.css';
 
 const MAX_BYTES=1024*1024;
 const typesFor=({person,organization})=>({

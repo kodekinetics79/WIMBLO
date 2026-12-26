@@ -5,6 +5,7 @@ import GrantsPipeline from './GrantsPipeline.jsx';
 import {errorState,useResource} from './FundraisingStates.jsx';
 import {todayIso} from './fundraisingForms.js';
 import {createGrantsApi,grantsAccess} from './grantsApi.js';
+import './WorkspaceSystem.css';
 
 const TABS=[['pipeline','Pipeline'],['calendar','Calendar']];
 const focusLater=id=>{if(typeof document!=='undefined')setTimeout(()=>document.getElementById(id)?.focus(),0);};
@@ -24,7 +25,7 @@ export function GrantsSession({client,access,identityId=null,synthetic=false,see
     catch(error){if(error?.name==='AbortError')throw error;return [];}
   },[client],seed?.members);
   const [tab,setTab]=useState(initialTab||'pipeline'),[grantId,setGrantId]=useState(initialGrantId),active=TABS.some(([key])=>key===tab)?tab:'pipeline';
-  const header=<header className="fr-header"><div><span className="prod-eyebrow">Funding</span><h1 id="gr-title">Grants</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
+  const header=<header className="fr-header prod-page-head"><div><span className="prod-eyebrow">Funding</span><h1 id="gr-title">Grants</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
   const why=access.frozen?`Grants is ${access.state}: existing records stay visible; nothing can be added or changed until it is restored.`
     :['owner','admin','staff'].includes(access.role)?'Changes to grants are not enabled for this organization.':'Your role can view grants but not change them.';
   const banner=access.readOnly?<div className="prod-readonly-banner" role="status"><strong>Grants is read-only for this workspace.</strong> {why}</div>:null;

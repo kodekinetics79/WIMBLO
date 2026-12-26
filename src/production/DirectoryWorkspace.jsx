@@ -1,7 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
+import PartyAvatar from './PartyAvatar.jsx';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
+import './DirectoryWorkspace.css';
 
 const PAGE = 50;
 const base = '/crm/directory';
@@ -214,10 +217,15 @@ export default function DirectoryWorkspace({client, role, membership, writable =
   const locked = Boolean(busy || review || removing || state.page === 'loading');
   const showBulk = canBulk && !dirty && state.page === 'ready' && rows.some(row => row.status === 'active');
   return <section className="directory-workspace" aria-labelledby="directory-title">
-    <h1 id="directory-title">Lists &amp; views</h1>
+    <header className="prod-page-head directory-head">
+      <div>
+        <h1 id="directory-title">Lists &amp; views</h1>
+        <p>Filter {lower(terms.person.plural)} and {lower(terms.organization.plural)}, keep private views of those filters, and change tags or lists for a whole page at once.</p>
+      </div>
+    </header>
     <form aria-label="Directory filters" onSubmit={apply}>
       <fieldset disabled={locked}>
-        <legend>Filter relationships</legend>
+        <legend className="sr-only">Filter relationships</legend>
         <div className="directory-filters">
           <label>Relationship type<select name="type" value={filters.type} onChange={edit}>
             <option value="">All types</option><option value="person">{terms.person.singular}</option><option value="organization">{terms.organization.singular}</option>
@@ -226,16 +234,16 @@ export default function DirectoryWorkspace({client, role, membership, writable =
           <label>Tag<input name="tag" maxLength={80} value={filters.tag} onChange={edit}/></label>
           <label>List<input name="list" maxLength={80} value={filters.list} onChange={edit}/></label>
         </div>
-        <div className="directory-actions">
+        <div className="directory-actions directory-filter-actions">
           <button type="submit">Apply filters</button>
-          <button type="button" onClick={() => editable() && fetchRows(token, {})}>Clear filters</button>
+          <button type="button" className="directory-quiet" onClick={() => editable() && fetchRows(token, {})}>Clear filters</button>
         </div>
       </fieldset>
     </form>
     <section className="directory-views" aria-labelledby="directory-views-title">
       <h2 id="directory-views-title" {...focus('views')}>Private views</h2>
-      <p>Only you can open these views. Each view saves the filters above and shows current matches when you open it.</p>
-      {state.viewStatus === 'loading' ? <p role="status">Loading private views…</p> :
+      <p className="directory-hint">Only you can open these views. A view saves the filters above and shows current matches when you open it.</p>
+      {state.viewStatus === 'loading' ? <p role="status" className="directory-hint">Loading private views…</p> :
         state.viewStatus === 'failed' ? <>
           <p role="alert">Private views are unavailable.</p>
           <button type="button" disabled={locked} onClick={() => fetchViews(token)}>Retry private views</button>
@@ -244,12 +252,12 @@ export default function DirectoryWorkspace({client, role, membership, writable =
             <label>View name<input name="viewName" value={state.viewName} disabled={locked} maxLength={80} onChange={edit}/></label>
             <button type="submit" disabled={locked}>Save view</button>
           </form>}
-          {views.length === 50 && <p>You have 50 private views. Remove one to save another.</p>}
+          {views.length === 50 && <p className="directory-hint">You have 50 private views. Remove one to save another.</p>}
           {views.length ? <ul aria-label="Private views">{views.map(view => <li key={view.viewId}>
             <button type="button" disabled={locked} aria-label={'Open ' + view.name} onClick={() => editable() && fetchRows(token, view.filters)}>{view.name}</button>
-            {canSave && <button type="button" disabled={locked} aria-label={'Remove ' + view.name}
+            {canSave && <button type="button" className="directory-quiet" disabled={locked} aria-label={'Remove ' + view.name}
               onClick={() => editable() && update(token, {removing: view, focus: 'remove', error: '', notice: ''})}>Remove</button>}
-          </li>)}</ul> : <p>No private views yet.</p>}
+          </li>)}</ul> : <p className="directory-hint">{canSave ? 'No private views yet. Set the filters above, name the view and save it.' : 'No private views yet.'}</p>}
         </>}
       {removing && <div className="directory-review">
         <h3 {...focus('remove')}>Remove “{removing.name}”?</h3>
@@ -263,32 +271,36 @@ export default function DirectoryWorkspace({client, role, membership, writable =
     {state.error && <p className="prod-inline-error" role="alert" {...focus('error')}>{state.error}</p>}
     {state.notice && <p className="prod-notice" role="status" {...focus('notice')}>{state.notice}</p>}
     {busy && <p role="status">{busy}</p>}
-    {state.page === 'loading' ? <p role="status">Loading relationships…</p> :
+    {state.page === 'loading' ? <div role="status"><span className="sr-only">Loading relationships…</span>
+        <div className="directory-skeleton" aria-hidden="true">{[0, 1, 2, 3].map(row => <div key={row}><span/><span/><span/></div>)}</div></div> :
       state.page === 'failed' ? <button type="button" disabled={locked} onClick={() => fetchRows(token, state.applied)}>Reload results</button> :
       dirty ? <p role="status">Apply the filters to see matching relationships.</p> :
       <div className="directory-layout">
         <section aria-labelledby="directory-results">
-          <div className="directory-actions">
+          <div className="directory-actions directory-results-head">
             <h2 id="directory-results" {...focus('results')}>Relationships</h2>
             <span role="status">Page {offset / PAGE + 1} · {rows.length} {rows.length === 1 ? 'match' : 'matches'}</span>
           </div>
-          {showBulk && <p>Selections apply to this page only. <a href="#directory-bulk">Go to bulk changes</a></p>}
+          {showBulk && <p className="directory-hint">Selections apply to this page only. <a href="#directory-bulk">Go to bulk changes</a></p>}
           {rows.length ? <ul className="directory-rows" aria-label="Matching relationships">
             {rows.map(row => <li key={row.partyId}>
               <div className="directory-row-name">
-                {canBulk && row.status === 'active' ? <label>
-                  <input type="checkbox" aria-label={'Select ' + rowLabel(row)} checked={selected.includes(row)} disabled={locked}
-                    onChange={event => select(row, event.target.checked)}/>
-                  <strong>{rowLabel(row)}</strong>
-                </label> : <strong>{rowLabel(row)}</strong>}
-                <span>{row.partyType === 'person' ? terms.person.singular : terms.organization.singular}{row.status === 'inactive' && ' · Inactive'}</span>
+                <PartyAvatar party={row}/>
+                <div className="directory-row-id">
+                  {canBulk && row.status === 'active' ? <label>
+                    <input type="checkbox" aria-label={'Select ' + rowLabel(row)} checked={selected.includes(row)} disabled={locked}
+                      onChange={event => select(row, event.target.checked)}/>
+                    <strong>{rowLabel(row)}</strong>
+                  </label> : <strong>{rowLabel(row)}</strong>}
+                  <span>{row.partyType === 'person' ? terms.person.singular : terms.organization.singular}{row.status === 'inactive' && ' · Inactive'}</span>
+                </div>
               </div>
               <dl>
-                <dt>Tags</dt><dd>{row.tags.join(', ') || 'None'}</dd>
-                <dt>Lists</dt><dd>{row.lists.join(', ') || 'None'}</dd>
+                <div><dt>Tags</dt><dd>{row.tags.join(', ') || 'None'}</dd></div>
+                <div><dt>Lists</dt><dd>{row.lists.join(', ') || 'None'}</dd></div>
               </dl>
             </li>)}
-          </ul> : <p role="status">No relationships match these filters.</p>}
+          </ul> : <p role="status" className="directory-hint">No relationships match these filters. Clear the filters, or try a different name, tag or list.</p>}
           <div className="directory-actions">
             {offset > 0 && <button type="button" disabled={locked} onClick={() => editable() && fetchRows(token, state.applied, offset - PAGE)}>Previous page</button>}
             {state.hasMore && <button type="button" disabled={locked} onClick={() => editable() && fetchRows(token, state.applied, offset + PAGE)}>Next page</button>}

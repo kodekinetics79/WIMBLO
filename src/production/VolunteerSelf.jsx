@@ -7,6 +7,7 @@ import {ReminderDialog} from './VolunteerReminders.jsx';
 import {verifyReminder} from './VolunteerReminderApi.js';
 import './Events.css';
 import './VolunteerSelf.css';
+import './WorkspaceSystem.css';
 
 export {SelfDialog,VolunteerSelfAccess} from './VolunteerSelfDialog.jsx';
 
@@ -142,7 +143,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
  }
  const opportunity=view.data?.opportunity;
  return <main className="fr-workspace ev-workspace vs-workspace">
-  <header className="ev-line">
+  <header className="ev-line prod-page-head">
    <div><span className="prod-eyebrow">Wimblo · {memberships.find(m=>m.membershipId===current)?.tenantName||'Volunteer'}</span>
     <h1>My volunteer shifts</h1></div>
    <div className="ev-actions">

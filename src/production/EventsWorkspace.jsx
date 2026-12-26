@@ -7,6 +7,7 @@ import EventsDialog from './EventsDialog.jsx';
 import {activityLabels,createEventsApi,eventAccess,registrationLabels,saveMessage} from './EventsApi.js';
 import {zonedTime} from './workspaceTime.js';
 import './Events.css';
+import './WorkspaceSystem.css';
 
 // Scheduled times pass the workspace zone; recorded activity stamps pass none and stay UTC.
 function Time({value,locale,timeZone}){
@@ -153,7 +154,7 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
   setDialog(null);
  }
  return <section className="fr-workspace ev-workspace" aria-label="Events">
-  <header className="ev-line">
+  <header className="ev-line prod-page-head">
    <div><span className="prod-eyebrow">Registration & attendance</span><h1 ref={title} tabIndex={-1}>Events</h1></div>
    {!access.write?<span className="prod-readonly">Read-only</span>:view.events&&!recovery?<button type="button" onClick={()=>act('create')}>New event</button>:null}
   </header>

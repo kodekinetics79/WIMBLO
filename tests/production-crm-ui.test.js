@@ -359,14 +359,14 @@ test('workspace launchpad exposes only admitted destinations with differentiated
  for(const html of [owner,staff,viewer]){
   assert.match(html,/aria-labelledby="brief-workspaces-heading"/);
   assert.match(html,/id="brief-workspaces-heading">Workspaces<\/h2>/);
-  assert.match(html,/Open a permitted area to continue your work\./);
+  assert.match(html,/The areas your role can open/);
  }
- assert.match(owner,/>Open Payments workspace<\/strong>/);
- assert.match(staff,/>Open Marketing workspace<\/strong>/);
- assert.doesNotMatch(staff,/>Open Payments workspace<\/strong>/);
- assert.doesNotMatch(viewer,/>Open Payments workspace<\/strong>|>Open Marketing workspace<\/strong>/);
- for(const html of [owner,staff,viewer])assert.doesNotMatch(html,/>Open Service workspace<\/strong>/);
- assert.match(owner,/Open pipeline/);
+ assert.match(owner,/aria-label="Open Payments workspace"/);assert.match(owner,/<strong>Payments<\/strong>/);
+ assert.match(staff,/aria-label="Open Marketing workspace"/);
+ assert.doesNotMatch(staff,/Open Payments workspace/);
+ assert.doesNotMatch(viewer,/Open Payments workspace|Open Marketing workspace/);
+ for(const html of [owner,staff,viewer])assert.doesNotMatch(html,/Open Service workspace/);
+ assert.match(owner,/aria-label="Open pipeline"/);
  assert.match(owner,/Sales is read-only/);
  assert.match(owner,/aria-describedby="brief-sales-mode"/);
  assert.match(owner,/id="brief-sales-mode" aria-hidden="true">Read-only/);assert.match(owner,/aria-describedby="brief-sales-mode"/);
@@ -385,11 +385,11 @@ test('the operating brief only offers the pipeline when Sales can be read',()=>{
  for(const state of ['suspended','retiring']){
   const html=home({state,capabilities:['read','export']});
   assert.match(html,/Sales is read-only/);
-  assert.match(html,/Open pipeline/);
+  assert.match(html,/aria-label="Open pipeline"/);
  }
  const active=home({state:'enabled',capabilities:['read','write']});
  assert.match(active,/Sales pipeline/);
- assert.match(active,/Open pipeline/);
+ assert.match(active,/aria-label="Open pipeline"/);
 });
 
 test('production workspace renders an operating brief, escaped content and explicit read-only state',()=>{
@@ -408,9 +408,9 @@ test('retained-source navigation opens only the matching actual survivor returne
  const target={partyId:'target-party',displayName:'Saved survivor',partyType:'person',status:'active',version:2};
  const h=statefulComponent('src/production/CrmWorkspace.jsx'),props={client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:'people',initialParties:[sourceParty]};
  let tree=h.render(props);findNode(findNode(tree,node=>node.props?.className==='party-list'),node=>node.type==='button').props.onClick();
- tree=h.render(props);const detail=findNode(tree,node=>node.props?.party?.partyId===sourceParty.partyId);assert.equal(typeof detail.props.onOpenParty,'function');
- detail.props.onOpenParty(target.partyId,{...target,partyId:'mismatched'});assert.ok(findNode(h.render(props),node=>node.props?.party?.partyId===sourceParty.partyId));
- detail.props.onOpenParty(target.partyId,target);tree=h.render(props);assert.ok(findNode(tree,node=>node.props?.party?.partyId===target.partyId));
+ tree=h.render(props);const detail=findNode(tree,node=>node.props?.onOpenParty&&node.props.party?.partyId===sourceParty.partyId);assert.equal(typeof detail.props.onOpenParty,'function');
+ detail.props.onOpenParty(target.partyId,{...target,partyId:'mismatched'});assert.ok(findNode(h.render(props),node=>node.props?.onOpenParty&&node.props.party?.partyId===sourceParty.partyId));
+ detail.props.onOpenParty(target.partyId,target);tree=h.render(props);assert.ok(findNode(tree,node=>node.props?.onOpenParty&&node.props.party?.partyId===target.partyId));
  assert.match(renderToStaticMarkup(tree),/Saved survivor/);assert.match(renderToStaticMarkup(tree),/Retained source/);
 });
 
