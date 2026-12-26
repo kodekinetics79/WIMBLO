@@ -1,4 +1,5 @@
-import React,{useMemo,useRef,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {paymentStatusWords} from '../../shared/paymentStatus.js';
 import {refundForm} from './FundraisingRefund.jsx';
 import {GiftRecognition} from './FundraisingRecognition.jsx';
 import FundraisingActionDialog from './FundraisingActionDialog.jsx';
@@ -25,6 +26,23 @@ const eventLabels=gift=>({'gift.imported':`Historical ${lower(gift)} imported`,'
 const reasonField=gift=>({name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:`Recorded in the ${gift} history.`});
 function fiscalStartYear(gift){const label=gift.fiscalAssignment?.fiscalYearLabel,start=label?.split('–')[0]??gift.giftDate.slice(0,4);return String(Number(start));}
 
+// Loaded apart from the gift, so a paused Payments module or a failed call never hides the record.
+export function GiftPayment({client,gift,admin,onConfirm,blocked={},arrive}){
+  const api=useMemo(()=>createFundraisingApi(client),[client]),line=useRef(null),{terms}=useWording();
+  const resource=useResource(signal=>api.paymentStatus(gift.giftId,{signal}),[client,gift.giftId]);
+  const code=resource.data,failed=resource.status==='error';
+  useEffect(()=>{if(arrive.current&&resource.status!=='loading'){arrive.current=false;line.current?.focus();}},[resource.status]);
+  const text=failed?`Payment status unavailable${resource.error.kind==='reauth'?`. ${resource.error.message}`:''}`
+    :!code?'Checking payment status…':code==='refund_due'&&admin?'Refund due. Record the refund in Payments.':paymentStatusWords('gift',code);
+  // The retry button goes while the status is read again, so focus moves to the line first.
+  const retry=()=>{line.current?.focus();return resource.reload();};
+  return <div>
+    <p ref={line} tabIndex={-1} role="status" className="fr-note">{text}</p>
+    {failed||code==='unavailable'?<div className="fr-actions"><button type="button" className="prod-secondary" onClick={retry}>Retry payment status</button></div>
+      :code==='review'&&onConfirm?<div className="fr-actions"><button type="button" {...blocked} onClick={()=>blocked['aria-disabled']||onConfirm()}>{`Confirm ${lower(terms.gift.singular)} refund`}</button></div>:null}
+  </div>;
+}
+
 // One gift: facts, allocations, history and the actions the signed-in role may take. Every change carries the saved version;
 // a 409 from the server becomes a Reload prompt rather than a silent overwrite.
 export default function GiftDetail({client,access,giftId,reference,donors,locale,seed=null,timeZone,today=todayIn(timeZone),onClose,onChanged,fromRecognition=false}){
@@ -36,6 +54,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const [dialog,setDialog]=useState(null);
   // One request ID per set of refund details, so an unconfirmed save can be sent again without refunding twice.
   const refunds=useRef({ids:new Map(),unconfirmed:false});
+  // `checked` asks for the payment status again after a reload; `arrive` moves focus to it after a confirmed refund.
+  const [checked,setChecked]=useState(0),arrive=useRef(false);
   const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.personPartyId??gift.partyId]:[],terms);
   const gate=resourceGate(resource,{loading:`Opening the ${giftWord}…`});
   const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':`Back to ${lower(terms.gift.plural)}`}</button>:null;
@@ -45,7 +65,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   // Receipted gifts keep these buttons focusable (aria-disabled), so keyboard and screen-reader users meet the reason.
   const blocked=hasReceipt?{'aria-disabled':true,'aria-describedby':'fr-receipt-block'}:{};
   const close=()=>setDialog(null),done=updated=>{setDialog(null);resource.reload();onChanged?.(updated);};
-  const reload=()=>{setDialog(null);resource.reload();};
+  const reload=()=>{setDialog(null);setChecked(count=>count+1);resource.reload();};
   const donorName=names(gift.personPartyId??gift.partyId);
   const pathOf=id=>{const found=designations.find(item=>item.designationId===id);return found?designationPath(found,designations):'Unknown designation';};
   const refund=refundForm({gift,giftWord,today,locale,pathOf,reason:REASON});
@@ -59,15 +79,18 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       refunds.current.unconfirmed=true;
       throw Object.assign(new Error('The refund was not confirmed. Submit the same details again to check whether it was recorded.'),{status:0,code:'NETWORK_ERROR'});
     }
-    refunds.current.unconfirmed=false;done(updated);
+    refunds.current.unconfirmed=false;arrive.current=dialog==='confirm';done(updated);
   }
   const closeRefund=()=>{if(!refunds.current.unconfirmed)return close();refunds.current.unconfirmed=false;reload();};
+  const refundDialog=(title,form)=><FundraisingActionDialog title={title} idPrefix="fr-refund" description={form.description}
+     submitLabel={`Refund ${giftWord}`} onClose={closeRefund} onReload={reload} fields={form.fields} footer={form.footer} onSubmit={sendRefund}/>;
   const dialogs={
     void:<FundraisingActionDialog title={`Void ${giftWord}`} idPrefix="fr-void" description={`Voiding takes this ${giftWord} out of every total. It cannot be undone.`}
        fields={[REASON]} submitLabel={`Void ${giftWord}`} onClose={close} onReload={reload}
       onSubmit={async values=>done(await api.voidGift(gift.giftId,{expectedVersion:gift.version,reason:values.reason}))}/>,
-    refund:<FundraisingActionDialog title={`Refund ${giftWord}`} idPrefix="fr-refund" description={refund.description}
-       submitLabel={`Refund ${giftWord}`} onClose={closeRefund} onReload={reload} fields={refund.fields} footer={refund.footer} onSubmit={sendRefund}/>,
+    refund:refundDialog(`Refund ${giftWord}`,refund),
+    // The server does not say how much is missing, so the amount starts empty.
+    confirm:refundDialog(`Confirm ${giftWord} refund`,refundForm({gift,giftWord,today,locale,pathOf,reason:REASON,kind:'part'})),
     ack:<FundraisingActionDialog title={`Acknowledge ${giftWord}`} idPrefix="fr-ack" description={`Record that the ${donorWord} was thanked. ${acknowledgedOnce}.`}
        submitLabel="Record acknowledgement" onClose={close} onReload={reload}
       fields={[{name:'acknowledgedOn',label:'Acknowledged on',type:'date',required:true,value:today,min:gift.giftDate,max:today},
@@ -100,6 +123,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       <div><dt>Acknowledgement</dt><dd>{gift.acknowledgement?`${gift.acknowledgement.acknowledgedOn} by ${labelOf(ACK_CHANNELS,gift.acknowledgement.channel)}`:'Not acknowledged'}</dd></div>
       <div><dt>Receipt</dt><dd>{gift.activeReceipt?.receiptNumber||(hasReceipt?'Issued':'None')}</dd></div>
     </dl>
+    {client.synthetic?null:<GiftPayment key={`${gift.giftId}:${gift.version}:${checked}`} client={client} gift={gift} admin={access.isAdminRole} arrive={arrive}
+      blocked={blocked} onConfirm={access.canAdmin&&posted&&gift.giftType!=='in_kind'?()=>setDialog('confirm'):null}/>}
     {posted&&(access.canWrite||access.canAdmin)?<div className="fr-actions" role="group" aria-label={`${giftTerm} actions`}>
       {access.canWrite&&posted?<button type="button" {...blocked} onClick={()=>hasReceipt||setDialog('correct')}>{`Correct ${giftWord}`}</button>:null}
       {access.canWrite&&posted&&!gift.acknowledgement&&!isFee?<button type="button" onClick={()=>setDialog('ack')}>{`Acknowledge ${giftWord}`}</button>:null}

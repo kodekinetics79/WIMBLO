@@ -3,7 +3,7 @@ const words={
  unpaid:['Not paid','No payment linked'],
  part_paid:['Part paid',null],
  paid:['Paid','Payment linked'],
- refund_due:['Holding more than is owed','Holding more than the gift amount'],
+ refund_due:['Holding more than is owed','Refund due'],
  nothing_due:['Nothing owed','Nothing owed'],
  settled_zero:['Settled, nothing held','Settled, nothing held'],
  disputed:['Payment disputed','Payment disputed'],

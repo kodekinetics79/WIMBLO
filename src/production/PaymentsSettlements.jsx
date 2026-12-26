@@ -282,7 +282,9 @@ export default function PaymentsSettlements({client,access,provider,sources,init
     <Statement row={row}/><Breakdown row={row}/>
     <p>{row.status==='unmatched'?'Unmatched simulated funds. No capture is linked and nothing has been posted.':
      row.status==='matched'?'Review the capture before posting. Adjustments are paused until the match is removed or the payout is posted.':
-     'The simulated payout is posted internally. The match cannot be removed. Refunds, disputes and losses can still be recorded on the capture.'}</p>
+     'The simulated payout is posted internally. The match cannot be removed. Refunds, disputes, releases and losses can still be recorded on the capture.'}</p>
+    {[['refundedMinor','Refunded'],['lostMinor','Lost']].map(([key,word])=>detail.afterPosting?.[key]?
+     <p key={key}>{word} after posting, not reconciled to a bank batch: {formatMoney({...row,amountMinor:detail.afterPosting[key]})}</p>:null)}
     {source?<><Source detail={source}/><div><button type="button" className="prod-secondary" disabled={comparing} onClick={()=>onIntent(row.intentId)}>Review intent</button></div></>:null}
     <small>No funds move. No accounting or donation records change.</small>
     {writable&&row.status!=='posted'?<div className="fr-actions">
