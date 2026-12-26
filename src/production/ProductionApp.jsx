@@ -8,21 +8,28 @@ import './production.css';
 import {SIGN_IN_AGAIN_MESSAGE,signInAgain} from '../../shared/signInAgain.js';
 import {WordingProvider} from './wording.jsx';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
+import PasswordReset,{StillSignedIn} from './PasswordReset.jsx';
+import FundraisingDialog from './FundraisingDialog.jsx';
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 
-// An invitation link carries its code in the fragment, which browsers never send to a server.
+// Invitation and reset links carry their code in the fragment, which browsers never send to a server.
 // Take it and clear the address bar before any request. The code is kept in memory only.
-function takeInvitation(){
+function takeLinkCode(name,view){
  if(typeof window==='undefined')return '';
- const code=new URLSearchParams(window.location?.hash?.slice(1)).get('invitation');
+ const code=new URLSearchParams(window.location?.hash?.slice(1)).get(name);
  if(code===null)return '';
- window.history.replaceState(window.history.state,'',window.location.pathname+'?view=accept-invitation');
+ window.history.replaceState(window.history.state,'',window.location.pathname+'?view='+view);
  return code;
 }
+const takeInvitation=()=>takeLinkCode('invitation','accept-invitation');
+const takeReset=()=>takeLinkCode('reset','reset-password');
 
-function SignIn({client,onReady,message='',invitation='',onInvitationUsed}){
+function SignIn({client,onReady,message='',invitation='',onInvitationUsed,leaveGuard}){
  const [step,setStep]=useState(invitation?'invitation':'password'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[challenge,setChallenge]=useState(''),[code,setCode]=useState(''),[enrollment,setEnrollment]=useState(null),[recovery,setRecovery]=useState(null),[recoveryReset,setRecoveryReset]=useState(false),[reproofPassword,setReproofPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{if(invitation&&step==='password')setStep('invitation');},[invitation]);
+ // Unsaved recovery codes are on screen: a pasted link asks before it replaces them.
+ const [leaving,setLeaving]=useState(null);
+ useEffect(()=>{if(step!=='recovery'||!leaveGuard)return;leaveGuard.current=proceed=>setLeaving(()=>proceed);return()=>{leaveGuard.current=null;};},[step]);
  async function submit(event){event.preventDefault();setBusy(true);setError('');try{
   if(step==='challenge'){const result=await client.request('/auth/mfa/verify',{method:'POST',body:{challengeToken:challenge,code}});client.setCsrf?.(result.csrfToken);await onReady();return;}
   if(step==='confirm'){const result=await client.request('/auth/mfa/confirm',{method:'POST',body:{code}});setEnrollment(null);setCode('');setRecovery(result.recoveryCodes||[]);setStep('recovery');return;}
@@ -46,12 +53,12 @@ function SignIn({client,onReady,message='',invitation='',onInvitationUsed}){
    client.setCsrf?.(csrfToken);if(step==='invitation'&&invitation)onInvitationUsed();setEmail('');setError('');setStep('enroll');
   }}/>
  </main>;
- if(step==='recovery')return <main className="prod-auth"><section><span className="prod-eyebrow">Account recovery</span><h1>Save these recovery codes</h1><p>Each code works once. Store them outside Wimblo before signing in again.</p>{error?<p role="alert" className="prod-inline-error">{error}</p>:null}<ul className="recovery-codes">{recovery.map(value=><li key={value}><code>{value}</code></li>)}</ul><button disabled={busy} onClick={acknowledgeRecovery}>{busy?'Securing session…':'I saved the codes · sign in again'}</button></section></main>;
+ if(step==='recovery')return <main className="prod-auth"><section><span className="prod-eyebrow">Account recovery</span><h1>Save these recovery codes</h1><p>Each code works once. Store them outside Wimblo before signing in again.</p>{error?<p role="alert" className="prod-inline-error">{error}</p>:null}<ul className="recovery-codes">{recovery.map(value=><li key={value}><code>{value}</code></li>)}</ul><button disabled={busy} onClick={acknowledgeRecovery}>{busy?'Securing session…':'I saved the codes · sign in again'}</button>{leaving?<FundraisingDialog title="Leave without saving your codes?" description="They are shown only now." onClose={()=>setLeaving(null)} idPrefix="setup-leave"><div className="fr-actions"><button type="button" className="prod-secondary" data-autofocus onClick={()=>setLeaving(null)}>Stay on this page</button><button type="button" onClick={()=>{setLeaving(null);leaving();}}>Leave without saving</button></div></FundraisingDialog>:null}</section></main>;
  if(step==='enroll')return <main className="prod-auth"><section><span className="prod-eyebrow">Required security</span><h1>Set up multi-factor authentication</h1><p>Your customer workspace stays closed until an authenticator is enrolled.</p>{error?<p role="alert" className="prod-inline-error">{error}</p>:null}<button disabled={busy} onClick={beginEnrollment}>{busy?'Preparing…':'Begin secure setup'}</button></section></main>;
  return <main className="prod-auth"><section className="prod-auth-story"><span className="prod-wordmark"><i>W</i>Wimblo</span><h1>{step==='confirm'?'Confirm your authenticator':'Customer work, in one clear operating brief.'}</h1><p>{step==='confirm'?`Enter the current code for ${enrollment?.issuer||'Wimblo'}.`:'See what changed, what needs action, and what can safely happen next.'}</p></section><form onSubmit={submit}><span className="prod-eyebrow">Secure workspace</span><h2>{step==='challenge'?'Verify your sign-in':step==='confirm'?'Confirm setup':'Sign in to Wimblo'}</h2>{message?<p role="alert" className="prod-inline-error">{message}</p>:null}{error?<p role="alert" className="prod-inline-error">{error}</p>:null}{step==='password'&&invitation?<p role="status">Already have an account? Sign in first and your invitation opens. Otherwise choose Accept invitation.</p>:null}{step==='confirm'&&enrollment?<fieldset className="prod-mfa-setup"><legend>Add Wimblo to your authenticator</legend><p><a href={enrollment.otpauthUrl} aria-label="Open Wimblo setup in your authenticator app">Open authenticator setup</a>, or copy the manual key.</p><label>Manual setup key<input aria-label="Manual setup key" readOnly value={enrollment.secret}/></label></fieldset>:null}{step==='password'?<><label>Email address<input type="email" autoComplete="username" required value={email} onChange={event=>setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event=>setPassword(event.target.value)}/></label></>:<label>{step==='confirm'?'Six-digit authenticator code':'Authenticator or recovery code'}<input autoComplete="one-time-code" required value={code} onChange={event=>setCode(event.target.value)} maxLength={step==='confirm'?6:17} inputMode={step==='confirm'?'numeric':undefined}/></label>}{recoveryReset?<fieldset><legend>Reset recovery delivery</legend><p>To protect your recovery codes, re-enter your password. Wimblo will invalidate every undelivered code and create a new set.</p><label>Password<input name="reproofPassword" type="password" autoComplete="current-password" required value={reproofPassword} onChange={event=>setReproofPassword(event.target.value)}/></label><button type="button" disabled={busy||!reproofPassword} onClick={resetRecoveryDelivery}>Reset recovery delivery</button></fieldset>:<button disabled={busy}>{busy?'Checking…':step==='confirm'?'Confirm authenticator':step==='challenge'?'Verify and continue':'Enter workspace'}</button>}{step==='password'&&!client.synthetic?<div className="auth-setup-options">
    <button className="prod-text" type="button" disabled={busy} onClick={()=>openSetup('invitation')}>Accept invitation</button>
    <button className="prod-text" type="button" disabled={busy} onClick={()=>openSetup('first-owner')}>Set up first owner</button>
-  </div>:null}{step!=='password'?<button type="button" className="prod-text" disabled={busy} onClick={()=>{if(busy)return;setEnrollment(null);setChallenge('');setStep('password');setCode('');setRecoveryReset(false);setReproofPassword('');setError('');}}>Start sign-in again</button>:null}</form></main>;
+  </div>:null}{step==='password'&&!client.synthetic?<details className="auth-forgot"><summary>Forgotten password?</summary><p>Wimblo does not send reset emails. Ask your workspace owner to contact the person who runs your Wimblo service. After checking who you are, they can give you a link that works once.</p></details>:null}{step!=='password'?<button type="button" className="prod-text" disabled={busy} onClick={()=>{if(busy)return;setEnrollment(null);setChallenge('');setStep('password');setCode('');setRecoveryReset(false);setReproofPassword('');setError('');}}>Start sign-in again</button>:null}</form></main>;
 }
 
 // Shown after any reply saying the sign-in is too old for that action, until it is dismissed or the person signs in
@@ -94,8 +101,8 @@ function SignInBanner({count,onDismiss}){
 
 export default function ProductionApp({client=productionApi,mode='production'}={}){
  if(mode==='production'&&client.synthetic)throw new Error('Production mode refuses synthetic evaluation data.');
- const [invitation,setInvitation]=useState(takeInvitation);
- const [helperView,setHelperView]=useState('events');
+ const [invitation,setInvitation]=useState(takeInvitation),[resetCode,setResetCode]=useState(takeReset);
+ const [helperView,setHelperView]=useState('events'),[fromReset,setFromReset]=useState(false);
  const [state,setState]=useState('checking'),[stale,setStale]=useState(0),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null),leaveGuard=useRef(null),leaving=useRef(false);
  async function bootstrap(){leaving.current=false;setStale(0);setHelperView('events');const current=++generation.current;pending.current?.abort();const controller=new AbortController();pending.current=controller;setError('');try{const restored=await client.restore({signal:controller.signal});if(current!==generation.current)return;const [tenants,capabilities]=await Promise.all([client.request('/auth/tenants',{signal:controller.signal}),restored.membership?.role==='helper'?{modules:[]}:client.request('/modules',{signal:controller.signal})]);if(current!==generation.current)return;setSession(restored);setMemberships(tenants.memberships||[]);setModules(capabilities.modules||[]);setState('workspace');}catch(e){if(e.name==='AbortError')return;if(e.status===401){client.clear?.();setState('signed-out');return;}setError(e.message);setState('error');}}
  useEffect(()=>{bootstrap();return()=>{generation.current++;pending.current?.abort();};},[client]);
@@ -103,7 +110,16 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  // A link pasted into an open tab changes only the fragment, so the page does not reload.
  useEffect(()=>{
   if(typeof window==='undefined'||!window.addEventListener)return;
-  const pasted=()=>{const code=takeInvitation();if(!code)return;setInvitation(code);window.dispatchEvent(new Event('popstate'));};
+  const pasted=()=>{
+   const before=window.location.pathname+window.location.search,reset=takeReset();
+   if(reset){
+    if(!leaveGuard.current){setResetCode(reset);return;}
+    // The address stays with the unsaved codes unless the person agrees to leave them.
+    window.history.replaceState(window.history.state,'',before);
+    leaveGuard.current(()=>{window.history.replaceState(window.history.state,'',window.location.pathname+'?view=reset-password');setResetCode(reset);});
+    return;
+   }
+   const code=takeInvitation();if(!code)return;setInvitation(code);window.dispatchEvent(new Event('popstate'));};
   window.addEventListener('hashchange',pasted);
   return()=>window.removeEventListener('hashchange',pasted);
  },[]);
@@ -124,10 +140,15 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  async function signOut(){leaving.current=true;try{await client.request('/auth/logout',{method:'POST',body:{}});generation.current++;client.clear?.();setInvitation('');setSession(null);setModules([]);setState('signed-out');}catch(e){if(e.status===401){generation.current++;client.clear?.();setInvitation('');setSession(null);setModules([]);setState('signed-out');return;}leaving.current=false;setError('Sign-out was not confirmed. Your secure session may still be active. Try again before leaving this browser.');setState('logout-error');}}
  function recoverySaved(){generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setExpired('Recovery codes saved. Sign in again to continue.');setState('signed-out');}
  async function reset(){generation.current++;pending.current?.abort();setSession(null);setMemberships([]);setModules([]);setState('checking');if(typeof window!=='undefined')window.history.replaceState({},'',window.location.pathname);await client.reset?.();setWorkspaceKey(value=>value+1);await bootstrap();}
+ // The server ended this person's sessions if the reset went through, so the session is read again on the way out.
+ function closeReset(){setResetCode('');window.history.replaceState({},'',window.location.pathname);setFromReset(true);setState('checking');bootstrap();}
+ useEffect(()=>{if(state==='signed-out')setFromReset(false);},[state]);
+ if(resetCode)return <PasswordReset key={resetCode} client={client} code={resetCode} onClose={closeReset}/>;
  if(state==='checking')return <main className="prod-state prod-boot" role="status"><span className="prod-skeleton"/>Restoring your secure workspace…</main>;
- if(state==='signed-out')return <SignIn client={client} onReady={()=>{setExpired('');return bootstrap();}} message={expired} invitation={invitation} onInvitationUsed={invitationUsed}/>;
+ if(state==='signed-out')return <SignIn client={client} onReady={()=>{setExpired('');return bootstrap();}} message={expired} invitation={invitation} onInvitationUsed={invitationUsed} leaveGuard={leaveGuard}/>;
  if(state==='logout-error')return <main className="prod-state prod-error"><h1>Sign-out not confirmed</h1><p role="alert">{error}</p><button onClick={signOut}>Try sign-out again</button><button onClick={()=>{setError('');setState('workspace');}}>Return to workspace</button></main>;
  if(state==='error')return <main className="prod-state prod-error"><h1>Workspace unavailable</h1><p role="alert">{error}</p><button onClick={bootstrap}>Try again</button></main>;
+ if(fromReset&&state==='workspace')return <StillSignedIn identity={session.identity} onSignOut={signOut} onStay={()=>setFromReset(false)}/>;
  // Actions that need a recent sign-in are refused until the person signs in again. The banner is said over whichever
  // screen is open, which stays as it was. Signing out, which the person must do next, does clear anything not saved.
  const banner=stale?<SignInBanner count={stale} onDismiss={dismissSignIn}/>:null;
@@ -147,5 +168,5 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  }
  // A module read can return after a workspace switch or sign-out; only the workspace that asked may update the menu.
  const shown=generation.current,onModulesChanged=list=>{if(generation.current===shown)setModules(list);};
- return <WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} banner={banner} client={client} session={session} memberships={memberships} modules={modules} onModulesChanged={onModulesChanged} invitationCode={invitation} onInvitationAccepted={signal=>{setInvitation('');return refreshMemberships(signal);}} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>;
+ return <WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} leaveGuard={leaveGuard} banner={banner} client={client} session={session} memberships={memberships} modules={modules} onModulesChanged={onModulesChanged} invitationCode={invitation} onInvitationAccepted={signal=>{setInvitation('');return refreshMemberships(signal);}} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>;
 }
