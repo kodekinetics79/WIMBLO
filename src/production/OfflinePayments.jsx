@@ -13,6 +13,11 @@ const denied=err=>[401,403,404].includes(err?.status)&&err.code!==SIGN_IN_AGAIN;
 const TITLES={record:'Record payment',correct:'Correct payment',return:'Record money returned',void:'Void payment'};
 const SAVED={record:'Payment recorded.',correct:'Payment corrected.',return:'Money returned was recorded.',void:'Payment voided.'};
 const SUBMIT={record:'Record payment',correct:'Save correction',return:'Record return',void:'Confirm void'};
+// What the money is for, in the words of each kind.
+const KINDS={
+ dues:{source:'this term',module:'Membership',back:'Back to dues',earlier:'from earlier dues in another currency'},
+ registration:{source:'this registration',module:'Events',back:null,earlier:'in another currency'}
+};
 
 // The amount above counts only money recorded by hand. These statuses cannot arise without a linked provider payment.
 function providerLinked({status,heldMinor,dueMinor,heldOther}){
@@ -35,14 +40,15 @@ function startingFields(action,list,payment){
  return {reason:''};
 }
 
-export default function OfflinePayments({client,access,enrollment,term,onBack,onRecovery,onRefused,children}){
+export default function OfflinePayments({client,access,source,about,onBack,onRecovery,onRefused,children}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(null),[warning,setWarning]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null),warned=useRef(null),stale=useRef(false);
  const sender=useRef(null),dismissed=useRef(false);
  const hold=useLoadFocus();
- const {enrollmentId}=enrollment,{termVersion}=term;
- async function load(page=1,{notice='',trail=null}={}){
+ const words=KINDS[source.kind],forRegistration=source.kind==='registration';
+ // `quiet` leaves focus where it is: the registration screen holds it when this panel first loads.
+ async function load(page=1,{notice='',trail=null,quiet=false}={}){
   read.current?.abort();hold.start(!notice);const controller=new AbortController(),{signal}=controller;
   read.current=controller;setView({loading:true,page});
   try{
@@ -53,9 +59,9 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
     hold.settle();setView({history,page});
     return;
    }
-   const data=await api.list(enrollmentId,termVersion,page,signal);
+   const data=await api.list(source,page,signal);
    if(signal.aborted)return;
-   hold.settle();setView({data,page,notice});
+   hold.settle();setView({data,page,notice,quiet});
   }catch(err){
    if(signal.aborted)return;
    if(denied(err)){onRefused(err.status);return;}
@@ -63,8 +69,9 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
    hold.settle();setView({page,trail,error:(notice?'Change accepted. ':'')+message});
   }
  }
- useEffect(()=>{load();return ()=>{read.current?.abort();write.current?.controller.abort();};},[client,enrollmentId,termVersion]);
- useEffect(()=>{if(hold.claim()&&!dialog&&!view.loading)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{load(1,{quiet:forRegistration});return ()=>{read.current?.abort();write.current?.controller.abort();};},
+  [client,source.enrollmentId,source.termVersion,source.eventId,source.registrationId]);
+ useEffect(()=>{if(hold.claim()&&!dialog&&!view.loading&&!(view.quiet&&!pending))focus.current?.focus();},[view,pending]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  useEffect(()=>{
   if(warning)warned.current?.focus();
@@ -86,7 +93,7 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
   e.preventDefault();if(write.current)return;
   const {action,payment,list,fields}=dialog,retrying=Boolean(pending);
   let command;
-  try{command=pending?.command||paymentCommand(action,{enrollmentId,termVersion,list,payment},fields,Boolean(warning));}
+  try{command=pending?.command||paymentCommand(action,{source,list,payment},fields,Boolean(warning));}
   catch(err){setError({text:err.message});return;}
   const controller=new AbortController(),{signal}=controller;
   write.current={command,controller};setBusy(true);setError(null);onRecovery(true);
@@ -107,7 +114,7 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
    if(!unsure&&[400,403,409].includes(err?.status)){
     // Nothing was saved, so the next try may be a new request.
     onRecovery(false);setPending(null);
-    // Someone else changed this term, so closing the form reads it again.
+    // Someone else changed this, so closing the form reads it again.
     stale.current=err.status===409;
     if(err.code==='PAYMENT_DUPLICATE')setWarning(err.message);
     else{
@@ -132,11 +139,11 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
  const changeable=data&&data.status!=='unavailable';
  const trail=(paymentId,n=1)=>load(page,{trail:{paymentId,page:n}});
  const action=dialog?.action;
- return <section className="mb-stack" aria-label="Payments for this term">
+ return <section className="mb-stack" aria-label={'Payments for '+words.source}>
   <div className="mb-line">
    <h4 ref={data&&!view.notice&&!pending?focus:history?focus:null} tabIndex={-1}>{history?'Payment history':'Payments'}</h4>
    {pending||busy?null:history?<button type="button" className="prod-secondary" onClick={()=>load(page)}>Back to payments</button>:
-    <button type="button" className="prod-secondary" onClick={onBack}>Back to dues</button>}
+    words.back?<button type="button" className="prod-secondary" onClick={onBack}>{words.back}</button>:null}
   </div>
   {children}
   {view.loading?<p role="status">Checking payments…</p>:null}
@@ -146,18 +153,20 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
   </div>:null}
   {view.notice&&!pending?<p role="status" className="fr-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
   {pending&&!dialog?<div role="alert" className="fr-note mb-stack" ref={focus} tabIndex={-1}>
-   Save unconfirmed. Resume the original request before leaving Membership.
+   Save unconfirmed. Resume the original request before leaving {words.module}.
    <div><button type="button" onClick={()=>setDialog(pending.dialog)}>Resume save</button></div>
   </div>:null}
   {data&&!pending?<>
    {data.currency?<strong>{providerLinked(data)?'Recorded by hand:':'Paid'} {money(data.currency,data.heldMinor)} of {money(data.currency,data.dueMinor)}</strong>:null}
-   {providerLinked(data)?<p>A provider payment is linked to this term. It is not included in this amount.</p>:null}
-   {data.heldOther.map(other=><p key={other.currency}>Also holding {money(other.currency,other.heldMinor)} from earlier dues in another currency.</p>)}
+   {providerLinked(data)?<p>A provider payment is linked to {words.source}. It is not included in this amount.</p>:null}
+   {data.heldOther.map(other=><p key={other.currency}>Also holding {money(other.currency,other.heldMinor)} {words.earlier}.</p>)}
    {data.heldOther.length&&data.dueMinor>0&&data.status!=='unavailable'&&access.writable?
     <p>To record {data.currency}, first record that money as returned, or void it if it was entered by mistake.</p>:null}
+   {forRegistration&&data.currency&&data.heldMinor>data.dueMinor?
+    <p className="fr-note">You are holding {money(data.currency,data.heldMinor-data.dueMinor)} more than is owed. Record money returned if you give it back.</p>:null}
    {data.status==='unavailable'?<p>Payments is paused, so these payments can only be read.</p>:null}
-   {access.writable?null:<p>Membership is paused. Turn it on to record a payment.</p>}
-   <div className="mb-labels"><span>{paymentStatusWords('dues',data.status)}</span></div>
+   {access.writable?null:<p>{words.module} is paused. Turn it on to record a payment.</p>}
+   <div className="mb-labels"><span>{paymentStatusWords(source.kind,data.status)}</span></div>
    {data.canRecord?<div className="fr-actions"><button type="button" onClick={()=>open('record')}>Record payment</button></div>:null}
    {data.payments.length?<ul className="mb-list" aria-label="Payments">{data.payments.map(row=>{
     const about='mb-pay-'+row.paymentId,live=changeable&&row.status==='received';
@@ -176,7 +185,7 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
       <button type="button" className="prod-secondary" aria-describedby={about} onClick={()=>trail(row.paymentId)}>History</button>
      </div>
     </li>;
-   })}</ul>:<p>No payments recorded for this term.</p>}
+   })}</ul>:<p>No payments recorded for {words.source}.</p>}
    <div className="fr-actions">
     {page>1?<button type="button" className="prod-secondary" onClick={()=>load(page-1)}>Newer payments</button>:null}
     {data.hasMore?<button type="button" onClick={()=>load(page+1)}>Older payments</button>:null}
@@ -197,8 +206,7 @@ export default function OfflinePayments({client,access,enrollment,term,onBack,on
   </>:null}
   {dialog?<FundraisingDialog title={TITLES[action]} idPrefix="mb-payment" onClose={close}>
    <form className="mb-form" noValidate onSubmit={submit}>
-    <strong>{enrollment.partyName} · {term.planName}</strong>
-    <span>Term {term.termVersion} · {term.startsOn} through {term.endsOn} inclusive</span>
+    {about}
     {dialog.payment?<div className="mb-identity"><strong>{money(dialog.payment.currency,dialog.payment.amountMinor)}</strong><Details row={dialog.payment}/></div>:null}
     {action==='void'?<p>Use this only if the payment was entered by mistake. If money was given back, record money returned instead.</p>:null}
     {action==='return'?<p>This records money you already gave back or a cheque that bounced. It does not send money.</p>:null}

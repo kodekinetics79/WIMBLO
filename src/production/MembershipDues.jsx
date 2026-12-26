@@ -171,7 +171,9 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     {data.hasMore?<button type="button" onClick={()=>load(page+1)}>Older dues terms</button>:null}
    </div>
   </>:null}
-  {paying?<OfflinePayments key={paying.termVersion} client={client} access={access} enrollment={enrollment} term={paying}
+  {paying?<OfflinePayments key={paying.termVersion} client={client} access={access}
+   source={{kind:'dues',enrollmentId:enrollment.enrollmentId,termVersion:paying.termVersion}}
+   about={<><strong>{enrollment.partyName} · {paying.planName}</strong><span>Term {paying.termVersion} · {paying.startsOn} through {paying.endsOn} inclusive</span></>}
    onBack={()=>load(page)} onRecovery={onRecovery} onRefused={onRefused}><Term term={paying}/></OfflinePayments>:null}
   {trail?<section className="mb-stack" aria-label="Dues history">
    <div className="mb-line">
