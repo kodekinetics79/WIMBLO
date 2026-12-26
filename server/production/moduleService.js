@@ -92,14 +92,16 @@ export const CAPABILITY_CATALOG=Object.freeze([
   tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
   ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
-  migrations:['69','70','71','72','87'],routes:[
+  migrations:['69','70','71','72','87','88'],routes:[
+   '/api/payments/offline','/api/payments/offline/:paymentId','/api/payments/offline/:paymentId/correct',
+   '/api/payments/offline/:paymentId/return','/api/payments/offline/:paymentId/void','/api/payment-status',
    '/api/payments/settlements/:settlementId/source','/api/payments/settlements/:settlementId/candidates',
    '/api/payments/settlements','/api/payments/settlements/:settlementId','/api/payments/settlements/:settlementId/match',
    '/api/payments/settlements/:settlementId/unmatch','/api/payments/settlements/:settlementId/post',
    '/api/payments/intents/:intentId/refund','/api/payments/intents/:intentId/dispute',
    '/api/payments/intents/:intentId/release','/api/payments/intents/:intentId/loss','/api/payments/intents','/api/payments/intents/:intentId',
    '/api/payments/intents/:intentId/cancel','/api/payments/intents/:intentId/simulate'],
-  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events','payment_offline_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('intelligence','Intelligence',['core'],implementation.available({
   migrations:['73'],routes:['/api/intelligence/policy','/api/intelligence/priorities','/api/intelligence/priorities/:taskId'],
   tables:['intelligence_policy_events','intelligence_requests'],ui:['src/production/IntelligenceWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'

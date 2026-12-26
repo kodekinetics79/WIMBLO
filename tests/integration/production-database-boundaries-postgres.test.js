@@ -766,7 +766,7 @@ test('bypassing migration owner upgrades populated schemas while runtime roles r
     for(const table of ['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events',
      'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues',
      'service_requests','service_queues','service_cases','service_case_tasks',
-     'payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events',
+     'payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events',
      'intelligence_requests','intelligence_policy_events']){
      const rights=await tenantPool.withTenantSession(activeTenant,s=>s.query(`SELECT
        has_table_privilege($1,'SELECT') AS can_read,has_table_privilege($1,'INSERT') AS can_insert,
