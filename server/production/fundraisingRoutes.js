@@ -49,7 +49,7 @@ const correctionSchema=z.object({
   externalRef:note(200),notes:note(8000),allocations:allocations.optional()
 }).strict();
 const voidSchema=z.object({expectedVersion:version,reason}).strict();
-const refundSchema=z.object({expectedVersion:version,reason,refundDate:date}).strict();
+const refundSchema=z.object({expectedVersion:version,reason,refundDate:date,requestId:uuid.optional(),amountCents:cents.optional(),allocations:allocations.optional()}).strict();
 const acknowledgementSchema=z.object({expectedVersion:version,acknowledgedOn:date,channel:z.enum(ACKNOWLEDGEMENT_CHANNELS),notes:note(2000)}).strict();
 const fiscalAssignmentSchema=z.object({expectedVersion:version,fiscalStartYear:z.number().int().min(1900).max(9998),reason:reason}).strict();
 const pledgeSchema=z.object({

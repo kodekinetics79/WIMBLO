@@ -1,4 +1,5 @@
-import React,{useMemo,useState} from 'react';
+import React,{useMemo,useRef,useState} from 'react';
+import {refundForm} from './FundraisingRefund.jsx';
 import {GiftRecognition} from './FundraisingRecognition.jsx';
 import FundraisingActionDialog from './FundraisingActionDialog.jsx';
 import FundraisingDialog from './FundraisingDialog.jsx';
@@ -29,6 +30,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const acknowledgedOnce=isBuiltIn(giftTerm)?`${aGift[0].toUpperCase()+aGift.slice(1)} is acknowledged once`:`${terms.gift.plural} are acknowledged once each`;
   const resource=useResource(signal=>api.getGift(giftId,{signal}),[client,giftId],seed?.detail);
   const [dialog,setDialog]=useState(null);
+  // One request ID per set of refund details, so an unconfirmed save can be sent again without refunding twice.
+  const refunds=useRef({ids:new Map(),unconfirmed:false});
   const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.personPartyId??gift.partyId]:[],terms);
   const gate=resourceGate(resource,{loading:`Opening the ${giftWord}…`});
   const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':`Back to ${lower(terms.gift.plural)}`}</button>:null;
@@ -41,14 +44,26 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const reload=()=>{setDialog(null);resource.reload();};
   const donorName=names(gift.personPartyId??gift.partyId);
   const pathOf=id=>{const found=designations.find(item=>item.designationId===id);return found?designationPath(found,designations):'Unknown designation';};
+  const refund=refundForm({gift,giftWord,today,locale,pathOf,reason:REASON});
+  async function sendRefund(values){
+    const body=refund.body(values),key=JSON.stringify(body),{ids}=refunds.current;
+    if(!ids.has(key))ids.set(key,crypto.randomUUID());
+    let updated;
+    try{updated=await api.refundGift(gift.giftId,{...body,requestId:ids.get(key)});}
+    catch(error){
+      if(error?.name==='AbortError'||(error?.status>=400&&error.status<500))throw error;
+      refunds.current.unconfirmed=true;
+      throw Object.assign(new Error('The refund was not confirmed. Submit the same details again to check whether it was recorded.'),{status:0,code:'NETWORK_ERROR'});
+    }
+    refunds.current.unconfirmed=false;done(updated);
+  }
+  const closeRefund=()=>{if(!refunds.current.unconfirmed)return close();refunds.current.unconfirmed=false;reload();};
   const dialogs={
     void:<FundraisingActionDialog title={`Void ${giftWord}`} idPrefix="fr-void" description={`Voiding takes this ${giftWord} out of every total. It cannot be undone.`}
        fields={[REASON]} submitLabel={`Void ${giftWord}`} onClose={close} onReload={reload}
       onSubmit={async values=>done(await api.voidGift(gift.giftId,{expectedVersion:gift.version,reason:values.reason}))}/>,
-    refund:<FundraisingActionDialog title={`Refund ${giftWord}`} idPrefix="fr-refund" description={`A refund takes this ${giftWord} out of every total. It cannot be undone.`}
-       submitLabel={`Refund ${giftWord}`} onClose={close} onReload={reload}
-      fields={[REASON,{name:'refundDate',label:'Refund date',type:'date',required:true,min:gift.giftDate,max:today,help:`On or after the ${giftWord} date and not in the future.`}]}
-      onSubmit={async values=>done(await api.refundGift(gift.giftId,{expectedVersion:gift.version,reason:values.reason,refundDate:values.refundDate}))}/>,
+    refund:<FundraisingActionDialog title={`Refund ${giftWord}`} idPrefix="fr-refund" description={refund.description}
+       submitLabel={`Refund ${giftWord}`} onClose={closeRefund} onReload={reload} fields={refund.fields} footer={refund.footer} onSubmit={sendRefund}/>,
     ack:<FundraisingActionDialog title={`Acknowledge ${giftWord}`} idPrefix="fr-ack" description={`Record that the ${donorWord} was thanked. ${acknowledgedOnce}.`}
        submitLabel="Record acknowledgement" onClose={close} onReload={reload}
       fields={[{name:'acknowledgedOn',label:'Acknowledged on',type:'date',required:true,defaultToday:true,min:gift.giftDate,max:today},
@@ -97,14 +112,16 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
     <h3>Financial history</h3>
     {adjustments?.length?<div className="fr-table-wrap"><table className="fr-table"><caption>Linked financial adjustments</caption>
       <thead><tr><th scope="col">Kind</th><th scope="col">Effective date</th><th scope="col">Original posted fact</th><th scope="col">Current effective fact</th><th scope="col">Reason</th></tr></thead>
-      <tbody>{adjustments.map(item=><tr key={item.adjustmentId}><th scope="row">{item.kind==='correction'?'Correction':item.kind==='void'?'Void':'Refund'}</th><td>{item.effectiveDate}</td>
+      <tbody>{adjustments.map(item=><tr key={item.adjustmentId}><th scope="row">{item.kind==='correction'?'Correction':item.kind==='void'?'Void':item.afterFacts?.status==='posted'?'Part refund':'Refund'}</th><td>{item.effectiveDate}</td>
         <td>{formatMoney(item.beforeFacts?.amountCents,gift.currency,locale)} on {item.beforeFacts?.giftDate||'unknown date'}</td>
-        <td>{formatMoney(item.afterFacts?.amountCents,gift.currency,locale)} · {item.afterFacts?.status||'corrected'}</td><td>{item.reason}</td></tr>)}</tbody></table></div>
+        <td>{item.kind==='refund'?`${money(item.amountCents)} refunded · ${money(item.afterFacts?.status==='refunded'?0:item.afterFacts?.amountCents)} remains`
+          :`${money(item.afterFacts?.amountCents)} · ${item.afterFacts?.status||'corrected'}`}</td><td>{item.reason}</td></tr>)}</tbody></table></div>
       :<p>No financial adjustments. The posted {giftWord} remains the current effective fact.</p>}
     <h3>History</h3>
     {events.length?<ol className="fr-history">{events.map(event=><li key={event.eventId}><strong>{EVENT_LABELS[event.action]||event.action}</strong> <time dateTime={event.at}>{String(event.at).slice(0,16).replace('T',' ')}</time>
       {event.action==='gift.imported'&&access.canAdmin&&event.details?.batchId?
         <p>Find this batch under Import {lower(terms.gift.plural)} → Review earlier batches. Batch ID <code style={{overflowWrap:'anywhere'}}>{event.details.batchId}</code></p>:null}
+      {event.details?.refundedCents?<p>Refunded {money(event.details.refundedCents)}. {money(event.details.remainingCents)} remained.</p>:null}
       {event.details?.reason?<p>Reason: {event.details.reason}</p>:null}{event.details?.changedFields?.length?<p>Changed: {event.details.changedFields.join(', ')}</p>:null}</li>)}</ol>:<p>No history recorded.</p>}
     <h3>Receipts</h3>
     {receipts.length?<ul className="fr-receipt-list">{receipts.map(item=>

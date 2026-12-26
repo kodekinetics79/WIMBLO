@@ -17,6 +17,7 @@ const {assertUuid,optionalUuid}=rules;
 const GIFT_COLUMNS=`gift_id,party_id,gift_date::text AS gift_date,amount_cents::text AS amount_cents,currency,gift_type,payment_method,gift_kind,status,status_reason,
   refund_date::text AS refund_date,campaign_id,pledge_id,external_ref,notes,acknowledged_on::text AS acknowledged_on,acknowledgement_channel,acknowledgement_notes,
   recorded_by_identity_id,version,created_at,updated_at`;
+const ADJUSTMENT_COLUMNS='adjustment_id,gift_id,kind,effective_date::text AS effective_date,amount_cents::text AS amount_cents,currency,before_facts,after_facts,reason,actor_identity_id,created_at';
 const PLEDGE_COLUMNS=`pledge_id,party_id,name,amount_cents::text AS amount_cents,currency,start_date::text AS start_date,installments,frequency,designation_id,campaign_id,
   status,notes,created_by_identity_id,version`;
 const PLEDGE_PROVENANCE_COLUMNS=`import_source_sha256,import_external_ref,import_idempotency_key,pledge_request_sha256`;
@@ -68,6 +69,8 @@ const mapGift=(row,allocations=[],activeReceipt=null)=>({
 const mapFiscalAssignment=row=>row?{assignmentId:row.assignment_id,giftId:row.gift_id,assignmentVersion:Number(row.assignment_version),fiscalStartYear:Number(row.fiscal_start_year),
   fiscalStartMonth:Number(row.fiscal_start_month),fiscalYearLabel:rules.fiscalYearRange(`${String(row.fiscal_start_year).padStart(4,'0')}-${String(row.fiscal_start_month).padStart(2,'0')}-01`,Number(row.fiscal_start_month)).label,
   previousAssignmentId:row.previous_assignment_id??null,reason:row.reason,assignedByIdentityId:row.assigned_by_identity_id,assignedAt:row.assigned_at}:null;
+const mapAdjustment=row=>({adjustmentId:row.adjustment_id,giftId:row.gift_id,kind:row.kind,effectiveDate:row.effective_date,amountCents:safe(row.amount_cents,'Adjustment amount'),currency:row.currency,
+  beforeFacts:row.before_facts,afterFacts:row.after_facts,reason:row.reason,actorIdentityId:row.actor_identity_id,createdAt:row.created_at});
 const mapEvent=row=>({eventId:row.event_id,targetType:row.target_type,targetId:row.target_id,action:row.action,actorIdentityId:row.actor_identity_id??null,details:row.details??{},at:row.at});
 const mapReceipt=row=>({receiptId:row.receipt_id,giftId:row.gift_id,partyId:row.party_id,status:row.status,receiptNumber:row.receipt_number??null,profileVersion:Number(row.profile_version),
   snapshot:row.snapshot??null,snapshotSha256:row.snapshot_sha256??null,monetaryCents:safe(row.monetary_cents??0,'Receipt amount'),currency:row.currency,issueDate:row.issue_date??null,
@@ -94,10 +97,9 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   async function appendAdjustment(session,{tenant,giftId,kind,effectiveDate,amountCents,currency,beforeFacts,afterFacts,reason,actor}){
     const {rows:[row]}=await session.query(`/*fr-adjustment:insert*/ INSERT INTO fundraising_gift_adjustments(tenant_id,adjustment_id,gift_id,kind,effective_date,amount_cents,currency,before_facts,after_facts,reason,actor_identity_id,created_at)
       VALUES($1,$2,$3,$4,$5::date,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12::timestamptz)
-      RETURNING adjustment_id,gift_id,kind,effective_date::text AS effective_date,amount_cents::text AS amount_cents,currency,before_facts,after_facts,reason,actor_identity_id,created_at`,
+      RETURNING ${ADJUSTMENT_COLUMNS}`,
       [tenant,randomUUID(),giftId,kind,effectiveDate,amountCents,currency,JSON.stringify(beforeFacts),JSON.stringify(afterFacts),reason,actor,now()]);
-    return row?{adjustmentId:row.adjustment_id,giftId:row.gift_id,kind:row.kind,effectiveDate:row.effective_date,amountCents:safe(row.amount_cents,'Adjustment amount'),currency:row.currency,
-      beforeFacts:row.before_facts,afterFacts:row.after_facts,reason:row.reason,actorIdentityId:row.actor_identity_id,createdAt:row.created_at}:null;
+    return row?mapAdjustment(row):null;
   }
   const ids=input=>({tenant:assertUuid(input?.tenantId,'Tenant ID'),actor:assertUuid(input?.actorIdentityId,'Actor identity ID'),auditSession:input?.auditSession??null});
 
@@ -151,9 +153,10 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   async function lockGift(session,tenant,giftId,expected){
     const {rows:[row]}=await session.query(`/*fr-gift:lock*/ SELECT ${GIFT_COLUMNS} FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2 FOR UPDATE`,[tenant,giftId]);
     if(!row)notFound('Gift was not found.');
-    if(Number(row.version)!==expected)conflict('Gift version conflict. Reload before retrying.');
+    if(expected!==undefined)requireVersion(row,expected);
     return row;
   }
+  function requireVersion(row,expected){if(Number(row.version)!==expected)conflict('Gift version conflict. Reload before retrying.');}
   async function insertAllocations(session,tenant,giftId,currency,allocations){
     await session.query(
       `/*fr-allocation:insert*/ INSERT INTO fundraising_gift_allocations(tenant_id,gift_id,designation_id,amount_cents,currency)
@@ -280,29 +283,83 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       [tenant,giftId]);
     if(annual.length)refuse('This gift is part of an issued annual receipt. Void the annual receipt first.');
   }
-  async function changeStatus(input,{action,transition,extra=()=>({})}){
+  // "Today" for a part refund is the workspace's calendar day.
+  async function workspaceToday(session,tenant){
+    const {rows:[core]}=await session.query(`/*fr-workspace:zone*/ SELECT config->>'displayTimezone' AS zone FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'`,[tenant]);
+    return new Intl.DateTimeFormat('en-CA',{timeZone:core?.zone||'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now()));
+  }
+  // A linked grant or sponsorship counts the amount it was linked at, so the gift cannot shrink under it.
+  async function refuseIfLinked(session,tenant,giftId){
+    const {rows:grant}=await session.query('/*fr-gift:grant-link*/ SELECT 1 AS ok FROM grant_gift_links WHERE tenant_id=$1 AND gift_id=$2 AND unlinked_at IS NULL LIMIT 1',[tenant,giftId]);
+    if(grant.length)refuse('This gift is linked to a grant. Remove the grant link first, then record the refund.');
+    const {rows:[sponsorship]}=await session.query('/*fr-gift:sponsorship-link*/ SELECT public.wimblo_crm_event_gift_in_use(gift_id) AS used FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2',[tenant,giftId]);
+    if(sponsorship?.used)refuse('This gift is linked to an event sponsorship. Remove the sponsorship link first, then record the refund.');
+  }
+  // The same request from the same person returns what it saved the first time. The gift row is already locked,
+  // so a twin request waits here until the first one has committed its event.
+  async function replayedRefund(session,{tenant,giftId,actor,requestId,requestSha256,row}){
+    const {rows:[event]}=await session.query(
+      `/*fr-refund:replay*/ SELECT actor_identity_id,details FROM fundraising_events WHERE tenant_id=$1 AND target_type='gift' AND target_id=$2 AND action='gift.refunded' AND details->>'requestId'=$3`,[tenant,giftId,requestId]);
+    if(!event)return null;
+    if(event.actor_identity_id!==actor||event.details.requestSha256!==requestSha256)conflict('This refund request ID was already used for a different request.');
+    const {rows:[saved]}=await session.query(
+      `/*fr-refund:adjustment*/ SELECT ${ADJUSTMENT_COLUMNS} FROM fundraising_gift_adjustments WHERE tenant_id=$1 AND gift_id=$2 AND adjustment_id=$3`,[tenant,giftId,event.details.adjustmentId]);
+    return {gift:(await hydrate(session,tenant,[row]))[0],adjustment:mapAdjustment(saved)};
+  }
+
+  async function changeStatus(input,{action,transition}){
     const {tenant,actor,auditSession}=ids(input),giftId=assertUuid(input.giftId,'Gift ID'),expected=rules.expectedVersion(input.expectedVersion);
-    const reason=rules.requireReason(input.reason),details=extra();
+    const reason=rules.requireReason(input.reason),refunding=transition==='refunded';
+    const refundDate=refunding?rules.assertIsoDate(input.refundDate,'Refund date'):null;
+    const requestId=refunding&&input.requestId!==undefined?assertUuid(input.requestId,'Request ID'):null;
+    const amountCents=refunding?input.amountCents:undefined,allocations=refunding?input.allocations:undefined;
+    const requestSha256=requestId&&sha256(canonicalJson({request:'fundraising.gift.refund',version:1,giftId,expectedVersion:expected,refundDate,reason,amountCents:amountCents??null,
+      allocations:allocations?[...allocations].sort((a,b)=>String(a.designationId).localeCompare(String(b.designationId))):null}));
     return tenantPool.withTransaction(tenant,async session=>{
       if(audit)await audit.assertActor(session,tenant,actor,auditSession);else await requireActiveMembership(session,tenant,actor,auditSession);
-      const row=await lockGift(session,tenant,giftId,expected);
+      const row=await lockGift(session,tenant,giftId);
+      if(requestId){const replay=await replayedRefund(session,{tenant,giftId,actor,requestId,requestSha256,row});if(replay)return replay;}
+      requireVersion(row,expected);
       rules.assertGiftTransition(row.status,transition);
       await refuseIfReceipted(session,tenant,giftId);
-      if(transition==='refunded')rules.assertRefundDate(details.refundDate,row.gift_date,today());
+      const held=currentOf(row,await loadAllocations(session,tenant,[giftId]));
+      if(amountCents!==undefined&&amountCents!==held.amountCents)
+        return partialRefund(session,{tenant,actor,giftId,expected,row,current:held,reason,refundDate,requestId,requestSha256,amountCents,allocations});
+      if(allocations!==undefined)fail('A full refund leaves no allocations. Enter the amount for a part refund.');
+      if(refunding)rules.assertRefundDate(refundDate,row.gift_date,today());
       const stamp=now(),{rows:[updated]}=await session.query(
         `/*fr-gift:status*/ UPDATE fundraising_gifts SET status=$3,status_reason=$4,status_changed_at=$5::timestamptz,refund_date=$6::date,version=version+1,updated_at=$5::timestamptz
          WHERE tenant_id=$1 AND gift_id=$2 AND version=$7 AND status='posted' RETURNING ${GIFT_COLUMNS}`,
-        [tenant,giftId,transition,reason,stamp,details.refundDate??null,expected]);
+        [tenant,giftId,transition,reason,stamp,refundDate,expected]);
       if(!updated)conflict('Gift version conflict. Reload before retrying.');
-      await appendEvent(session,{tenant,targetType:'gift',targetId:giftId,action,actor,details:{reason,fromStatus:row.status,toStatus:transition,fromVersion:expected,toVersion:Number(updated.version),...details}});
-      const current=currentOf(row,await loadAllocations(session,tenant,[giftId])),afterFacts={...current,status:transition};
-      const adjustment=await appendAdjustment(session,{tenant,giftId,kind:transition==='voided'?'void':'refund',effectiveDate:details.refundDate??today(),amountCents:current.amountCents,
-        currency:current.currency,beforeFacts:current,afterFacts,reason,actor});
+      const adjustment=await appendAdjustment(session,{tenant,giftId,kind:refunding?'refund':'void',effectiveDate:refundDate??today(),amountCents:held.amountCents,
+        currency:held.currency,beforeFacts:held,afterFacts:{...held,status:transition},reason,actor});
+      await appendEvent(session,{tenant,targetType:'gift',targetId:giftId,action,actor,details:{reason,fromStatus:row.status,toStatus:transition,fromVersion:expected,toVersion:Number(updated.version),
+        ...(refunding?{refundDate,refundedCents:held.amountCents,remainingCents:0}:{}),...(requestId?{requestId,requestSha256,adjustmentId:adjustment.adjustmentId}:{})}});
       return {gift:(await hydrate(session,tenant,[updated]))[0],adjustment};
     });
   }
+  // The gift stays posted at what remains, so every total that sums posted gifts subtracts the refund once.
+  async function partialRefund(session,{tenant,actor,giftId,expected,row,current,reason,refundDate,requestId,requestSha256,amountCents,allocations}){
+    if(!requestId)fail('A part refund requires a request ID.');
+    const plan=rules.planPartialRefund(current,{amountCents,allocations});
+    rules.assertRefundDate(refundDate,row.gift_date,await workspaceToday(session,tenant));
+    await refuseIfLinked(session,tenant,giftId);
+    const {rows:[updated]}=await session.query(
+      `/*fr-gift:update*/ UPDATE fundraising_gifts SET amount_cents=$3,version=version+1,updated_at=$4::timestamptz
+       WHERE tenant_id=$1 AND gift_id=$2 AND version=$5 AND status='posted' RETURNING ${GIFT_COLUMNS}`,[tenant,giftId,plan.remainingCents,now(),expected]);
+    if(!updated)conflict('Gift version conflict. Reload before retrying.');
+    await session.query('/*fr-allocation:delete*/ DELETE FROM fundraising_gift_allocations WHERE tenant_id=$1 AND gift_id=$2',[tenant,giftId]);
+    await insertAllocations(session,tenant,giftId,current.currency,plan.allocations);
+    await settleDeferredChecks(session);
+    const adjustment=await appendAdjustment(session,{tenant,giftId,kind:'refund',effectiveDate:refundDate,amountCents:plan.refundedCents,currency:current.currency,
+      beforeFacts:current,afterFacts:{...current,amountCents:plan.remainingCents,allocations:plan.allocations,status:'posted'},reason,actor});
+    await appendEvent(session,{tenant,targetType:'gift',targetId:giftId,action:'gift.refunded',actor,details:{reason,refundDate,refundedCents:plan.refundedCents,remainingCents:plan.remainingCents,
+      fromVersion:expected,toVersion:Number(updated.version),requestId,requestSha256,adjustmentId:adjustment.adjustmentId}});
+    return {gift:(await hydrate(session,tenant,[updated]))[0],adjustment};
+  }
   const voidGift=input=>changeStatus(input,{action:'gift.voided',transition:'voided'});
-  const refundGift=input=>changeStatus(input,{action:'gift.refunded',transition:'refunded',extra:()=>({refundDate:rules.assertIsoDate(input.refundDate,'Refund date')})});
+  const refundGift=input=>changeStatus(input,{action:'gift.refunded',transition:'refunded'});
 
   async function acknowledgeGift(input){
     const {tenant,actor,auditSession}=ids(input),giftId=assertUuid(input.giftId,'Gift ID'),expected=rules.expectedVersion(input.expectedVersion);
@@ -379,10 +436,9 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
         `/*fr-gift:receipts*/ SELECT receipt_id,gift_id,party_id,status,receipt_number,profile_version,snapshot,snapshot_sha256,monetary_cents::text AS monetary_cents,currency,
            issue_date::text AS issue_date,issue_channel,prior_receipt_id,void_reason,version,created_at
          FROM fundraising_receipts WHERE tenant_id=$1 AND gift_id=$2 ORDER BY created_at,receipt_id`,[tenant,id]);
-      const {rows:adjustments}=await session.query(`/*fr-gift:adjustments*/ SELECT adjustment_id,gift_id,kind,effective_date::text AS effective_date,amount_cents::text AS amount_cents,currency,before_facts,after_facts,reason,actor_identity_id,created_at
+      const {rows:adjustments}=await session.query(`/*fr-gift:adjustments*/ SELECT ${ADJUSTMENT_COLUMNS}
         FROM fundraising_gift_adjustments WHERE tenant_id=$1 AND gift_id=$2 ORDER BY created_at,adjustment_id`,[tenant,id]);
-      return {gift,events:events.map(mapEvent),receipts:receipts.map(mapReceipt),adjustments:adjustments.map(row=>({adjustmentId:row.adjustment_id,giftId:row.gift_id,kind:row.kind,effectiveDate:row.effective_date,
-        amountCents:safe(row.amount_cents,'Adjustment amount'),currency:row.currency,beforeFacts:row.before_facts,afterFacts:row.after_facts,reason:row.reason,actorIdentityId:row.actor_identity_id,createdAt:row.created_at}))};
+      return {gift,events:events.map(mapEvent),receipts:receipts.map(mapReceipt),adjustments:adjustments.map(mapAdjustment)};
     });
   }
 

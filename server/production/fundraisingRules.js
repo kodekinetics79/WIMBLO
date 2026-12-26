@@ -163,6 +163,19 @@ export function assertRefundDate(refundDate,giftDate,today){
   if(refundDate>today)fail('Refund date cannot be in the future.');
   return refundDate;
 }
+// Part of a posted gift. `allocations` is what REMAINS: a refund takes money out of designations the gift already has,
+// so none may be added or grow. The whole gift amount is a full refund and is not handled here.
+export function planPartialRefund(gift,{amountCents,allocations}={}){
+  assertCents(amountCents,'Refund amount');
+  if(amountCents>gift.amountCents)refuse('A refund cannot be more than the gift amount.');
+  if(amountCents===gift.amountCents)fail('A part refund must be less than the gift amount.');
+  if(gift.giftType==='in_kind')refuse('An in-kind gift can only be refunded in full.');
+  if(allocations===undefined)fail('A part refund requires the allocations that remain.');
+  const remainingCents=gift.amountCents-amountCents,remaining=validateAllocations(allocations,remainingCents);
+  const held=new Map(gift.allocations.map(item=>[item.designationId,item.amountCents]));
+  if(remaining.some(item=>!(item.amountCents<=held.get(item.designationId))))refuse('After a refund, each designation can keep at most what it held. A refund cannot add a designation or raise one.');
+  return {refundedCents:amountCents,remainingCents,allocations:remaining};
+}
 export function assertAcknowledgeable(gift,acknowledgedOn,today){
   if(gift.status!=='posted')refuse('Only posted gifts can be acknowledged.');
   if(gift.giftType==='fee_payment')refuse('Fee payments are not acknowledged.');

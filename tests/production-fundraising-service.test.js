@@ -640,3 +640,55 @@ test('a pledge gift is capacity checked before insertion and a second pledge lin
 test('a stale version is not marked as a business refusal, so the workspace asks for a reload',async()=>{
   await assert.rejects(stateChange('voidGift',{reason:'x',expectedVersion:9}).run(),error=>error.code===PERSISTENCE_CODES.CONFLICT&&error.detail.refusal===undefined);
 });
+
+// ---- repository: part refunds ----------------------------------------------
+
+const requestId=randomUUID(),adjustmentId=randomUUID();
+const partRefund=(over={},handlers={})=>{
+  const f=scripted(correctionHandlers({'fr-gift:allocations':[{gift_id:giftId,designation_id:d1,amount_cents:'10000',currency:'USD'}],
+    'fr-refund:replay':[],'fr-gift:grant-link':[],'fr-gift:sponsorship-link':[{used:false}],'fr-workspace:zone':[],
+    'fr-gift:update':[giftRow({version:2,amount_cents:'7500'})],...handlers}));
+  return {f,run:()=>createFundraisingRepository({tenantPool:f.pool,clock}).refundGift({...base,actorRole:'owner',giftId,expectedVersion:1,reason:'Part back',refundDate:'2026-06-10',
+    requestId,amountCents:2500,allocations:[{designationId:d1,amountCents:7500}],...over})};
+};
+const wrote=f=>f.names().filter(name=>['fr-gift:update','fr-gift:status','fr-allocation:delete','fr-adjustment:insert','fr-event:insert'].includes(name));
+const refusal=pattern=>error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,pattern);assert.equal(error.detail.refusal,error.message);return true;};
+
+test('a part refund lowers the posted gift, replaces allocations and appends one refund adjustment for the refunded cents',async()=>{
+  const {f,run}=partRefund();
+  assert.equal((await run()).gift.amountCents,7500);assertScoped(f.calls);
+  assert.deepEqual(wrote(f),['fr-gift:update','fr-allocation:delete','fr-adjustment:insert','fr-event:insert']);
+  const update=f.calls.find(call=>call.sql.includes('/*fr-gift:update*/'));
+  assert.doesNotMatch(update.sql.split('WHERE')[0],/status=|refund_date=/);assert.ok(update.values.includes(7500));
+  const adjustment=f.calls.find(call=>call.sql.includes('/*fr-adjustment:insert*/'));
+  assert.deepEqual([adjustment.values[3],adjustment.values[4],adjustment.values[5]],['refund','2026-06-10',2500]);
+  assert.equal(JSON.parse(adjustment.values[8]).status,'posted');
+  const details=JSON.parse(f.calls.find(call=>call.sql.includes('/*fr-event:insert*/')).values[6]);
+  assert.deepEqual([details.requestId,details.refundedCents,details.remainingCents,details.fromVersion,details.toVersion],[requestId,2500,7500,1,2]);
+});
+
+test('a part refund needs a request id and allocations, and a full refund takes none',async()=>{
+  for(const over of [{requestId:undefined},{allocations:undefined},{amountCents:undefined},{amountCents:10000},{amountCents:0}]){
+    const {f,run}=partRefund(over);
+    await assert.rejects(run(),INVALID,JSON.stringify(over));assert.deepEqual(wrote(f),[]);
+  }
+});
+
+test('a part refund is refused while a grant or sponsorship link or a receipt holds the gift',async()=>{
+  for(const [handlers,pattern] of [[{'fr-gift:grant-link':[{ok:1}]},/remove the grant link first/i],[{'fr-gift:sponsorship-link':[{used:true}]},/remove the sponsorship link first/i],
+    [{'fr-receipt:issued':[{ok:1}]},/void the receipt/i]]){
+    const {f,run}=partRefund({},handlers);
+    await assert.rejects(run(),refusal(pattern));assert.deepEqual(wrote(f),[]);
+  }
+});
+
+test('a replayed refund request returns the saved adjustment; another body or person conflicts',async()=>{
+  const first=partRefund();await first.run();
+  const details=JSON.parse(first.f.calls.find(call=>call.sql.includes('/*fr-event:insert*/')).values[6]);
+  const saved={'fr-gift:lock':[lockedGift({version:2,amount_cents:'7500'})],'fr-refund:replay':[{actor_identity_id:actorIdentityId,details}],
+    'fr-refund:adjustment':[{adjustment_id:details.adjustmentId,gift_id:giftId,kind:'refund',effective_date:'2026-06-10',amount_cents:'2500',currency:'USD',before_facts:{},after_facts:{},reason:'Part back',actor_identity_id:actorIdentityId,created_at:NOW}]};
+  const replay=partRefund({},saved),result=await replay.run();
+  assert.deepEqual([result.gift.amountCents,result.adjustment.amountCents],[7500,2500]);assert.deepEqual(wrote(replay.f),[]);
+  await assert.rejects(partRefund({reason:'Changed'},saved).run(),CONFLICT);
+  await assert.rejects(partRefund({},{...saved,'fr-refund:replay':[{actor_identity_id:otherActor,details}]}).run(),CONFLICT);
+});
