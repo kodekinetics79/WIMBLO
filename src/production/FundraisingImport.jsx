@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import FundraisingReceiptCheck from './FundraisingReceiptCheck.jsx';
 import FundraisingImportHistory from './FundraisingImportHistory.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
@@ -230,6 +231,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
   invalidate();setter(value);
  }
  function issue(e){
+  if(signInAgain(e))return signInAgain(e);
   if(e.status===401||e.status===403)return 'Sign in again with owner or administrator access, then review the same file.';
   if(e.code==='CONFLICT_REFUSED')return e.message;
   if(e.status===409)return 'The source, records or review changed. Review the original file again and check for previously posted gifts.';

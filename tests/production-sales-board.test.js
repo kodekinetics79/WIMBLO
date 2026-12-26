@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import * as salesMoney from '../shared/salesMoney.js';
 import {formatMoney} from '../src/production/fundraisingMoney.js';
@@ -33,7 +35,7 @@ function harness(name,props){
  },useRef(initial){return state[index++]??={current:initial};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}};
  const module={exports:{}};
  const code=transformSync(readFileSync(new URL('../src/production/'+name+'.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id.endsWith('salesMoney.js')?salesMoney:id==='./fundraisingMoney.js'?{formatMoney}:id==='react'?mock:{__esModule:true,default:()=>null};
+ const require=id=>id.endsWith('salesMoney.js')?salesMoney:id==='./fundraisingMoney.js'?{formatMoney}:id==='react'?mock:wordingModules[id]??{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  function tree(){index=0;effects.length=0;return module.exports.default(props);}
  return {
@@ -568,4 +570,19 @@ test('a malformed scaled amount cannot crash a card or authorize a stage change'
  const h=harness('PipelineBoard',{client});await h.mount();
  assert.match(h.html(),/Pipeline unavailable/);
  assert.equal(h.button('Move opportunity'),null);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in while moving an opportunity is not reported as lost permission',async()=>{
+ const h=await live(async()=>{throw staleSignIn();});
+ await h.button('Move opportunity').props.onClick();await flush();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/no longer have permission/);
+});
+test('a stale sign-in during pipeline setup or editing is not reported as lost permission',async()=>{
+ for(const props of [{},{pipeline:existing}]){
+  const h=harness('PipelineSetup',{...props,client:{request:async()=>{throw staleSignIn();}}});
+  change(h.input('Pipeline name'),'Spring');
+  await h.submit();
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/no longer have permission/);
+ }
 });

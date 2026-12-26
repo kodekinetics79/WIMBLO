@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -171,4 +172,10 @@ test('a marked business refusal shows its reason and does not ask for a reload',
  const h=setup(n=>{if(n===1)return blank;throw Object.assign(new Error(reason),{status:409,code:'CONFLICT_REFUSED'});});
  await h.open();h.select();await h.submit();
  assert.match(h.html(),/That recognition already exists\./);assert.doesNotMatch(h.html(),/Recognition or eligibility changed/);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on recognition shows the shared sentence, not a role requirement',async()=>{
+ const h=setup(()=>{throw staleSignIn();},{directory:true});h.select();await h.click('Show recognition');
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/administrator or owner access/);
 });

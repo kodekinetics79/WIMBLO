@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
@@ -156,4 +157,10 @@ test('milestones and linked gifts use labeled fields and full IDs distinguish sa
  }
  assert.ok(html.includes('Gift '+giftIds[1]+'</li>'));
  assert.match(html,/<th scope="row">Grant report<\/th>/);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in while uploading evidence shows the shared sentence, not a permission claim',async()=>{
+ const h=setup(()=>{throw staleSignIn();});await h.submit();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/with permission/);
 });

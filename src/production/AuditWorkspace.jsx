@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const names = new Map([
   ['sales.pipeline.updated', 'Sales pipeline updated'],
@@ -76,7 +77,7 @@ export default function AuditWorkspace({client}) {
         const response = await client.listAuditEvents({cursor: request.cursors.at(-1), signal});
         if (!signal.aborted) setResult({request, ...readPage(response, request.cursors)});
       } catch (error) {
-        if (!signal.aborted) setResult({request, error: problem(error?.status), denied: [401, 403].includes(error?.status)});
+        if (!signal.aborted) setResult({request, error: signInAgain(error) || problem(error?.status), denied: [401, 403].includes(error?.status)});
       }
     }
     fetchPage();

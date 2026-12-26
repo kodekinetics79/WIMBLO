@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -328,4 +329,33 @@ test('signing out forgets the invitation code, whether or not the server still h
       assert.equal(h.render().props.invitation,'',expired?'after an ended session':'after sign-out');
     });
   }
+});
+
+test('a stale sign-in is announced over the open workspace without replacing it, and a new sign-in clears it',async()=>{
+  const workspace=()=>null,active={membershipId:'current',tenantId:'org',identityId:'recipient',status:'active'};let notify;
+  const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),subscribeSession:listener=>{notify=listener;},
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:[active]}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+  h.render();await flush();const before=h.render();
+  assert.equal(find(before,node=>node.props.role==='alert'),null);
+  notify({type:'sign-in-again'});
+  const after=h.render(),alert=find(after,node=>node.props.role==='alert');
+  assert.equal(alert.props.children,SIGN_IN_AGAIN_MESSAGE);
+  // The workspace stays the first child, under the same key, so React keeps it and what was typed in it.
+  const kept=after.props.children[0];
+  assert.equal(kept.type,before.type);assert.equal(kept.key,before.key);
+  assert.equal(kept.props.children.key,before.props.children.key);
+});
+
+test('setting up an authenticator with a stale sign-in returns to the password form and says why',async()=>{
+  const client={restore:async()=>{throw Object.assign(new Error(),{status:401});},setCsrf(){},
+    request:async path=>{if(path==='/auth/mfa/enroll')throw Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});return {mfaEnrollmentRequired:true,csrfToken:'t'};}};
+  const h=harness('ProductionApp',{client});
+  h.render();await flush();const signIn=h.render();
+  const screen=()=>h.render(signIn.type,signIn.props);
+  await find(screen(),node=>node.type==='form').props.onSubmit({preventDefault(){}});
+  const begin=find(screen(),node=>node.type==='button'&&node.props.children==='Begin secure setup');assert.ok(begin);
+  await begin.props.onClick();
+  const html=renderToStaticMarkup(screen());
+  assert.ok(html.includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(html,/Begin secure setup/);assert.match(html,/type="password"/);
 });

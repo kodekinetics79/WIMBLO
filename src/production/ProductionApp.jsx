@@ -5,6 +5,7 @@ import {VolunteerSelfWorkspace} from './VolunteerSelf.jsx';
 import {HelperWorkspace} from './EventHelpers.jsx';
 import CrmWorkspace from './CrmWorkspace.jsx';
 import './production.css';
+import {SIGN_IN_AGAIN_MESSAGE,signInAgain} from '../../shared/signInAgain.js';
 import {WordingProvider} from './wording.jsx';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
@@ -30,7 +31,7 @@ function SignIn({client,onReady,message='',invitation='',onInvitationUsed}){
   if(result.mfaEnrollmentRequired){client.setCsrf?.(result.csrfToken);setStep('enroll');return;}
   await onReady();
  }catch(e){if(step==='confirm'&&e.status===429)setRecoveryReset(true);setError(e.message);}finally{setBusy(false);}}
- async function beginEnrollment(){setBusy(true);setError('');try{setEnrollment(await client.request('/auth/mfa/enroll',{method:'POST',body:{}}));setStep('confirm');}catch(e){setError(e.message);}finally{setBusy(false);}}
+ async function beginEnrollment(){setBusy(true);setError('');try{setEnrollment(await client.request('/auth/mfa/enroll',{method:'POST',body:{}}));setStep('confirm');}catch(e){if(signInAgain(e))setStep('password');setError(signInAgain(e)||e.message);}finally{setBusy(false);}}
  async function acknowledgeRecovery(){setBusy(true);setError('');try{await client.request('/auth/mfa/recovery/ack',{method:'POST',body:{}});setEnrollment(null);setRecovery(null);setStep('password');setCode('');}catch(e){setError(e.message);}finally{setBusy(false);}}
  async function resetRecoveryDelivery(){setBusy(true);setError('');try{const result=await client.request('/auth/mfa/recovery/reset',{method:'POST',body:{password:reproofPassword}});client.setCsrf?.(result.csrfToken);setEnrollment(null);setCode('');setReproofPassword('');setRecoveryReset(false);setRecovery(result.recoveryCodes||[]);setStep('recovery');}catch(e){setError(e.message);}finally{setBusy(false);}}
  function openSetup(next){
@@ -57,10 +58,10 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  if(mode==='production'&&client.synthetic)throw new Error('Production mode refuses synthetic evaluation data.');
  const [invitation,setInvitation]=useState(takeInvitation);
  const [helperView,setHelperView]=useState('events');
- const [state,setState]=useState('checking'),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null),leaveGuard=useRef(null),leaving=useRef(false);
- async function bootstrap(){leaving.current=false;setHelperView('events');const current=++generation.current;pending.current?.abort();const controller=new AbortController();pending.current=controller;setError('');try{const restored=await client.restore({signal:controller.signal});if(current!==generation.current)return;const [tenants,capabilities]=await Promise.all([client.request('/auth/tenants',{signal:controller.signal}),restored.membership?.role==='helper'?{modules:[]}:client.request('/modules',{signal:controller.signal})]);if(current!==generation.current)return;setSession(restored);setMemberships(tenants.memberships||[]);setModules(capabilities.modules||[]);setState('workspace');}catch(e){if(e.name==='AbortError')return;if(e.status===401){client.clear?.();setState('signed-out');return;}setError(e.message);setState('error');}}
+ const [state,setState]=useState('checking'),[stale,setStale]=useState(false),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null),leaveGuard=useRef(null),leaving=useRef(false);
+ async function bootstrap(){leaving.current=false;setStale(false);setHelperView('events');const current=++generation.current;pending.current?.abort();const controller=new AbortController();pending.current=controller;setError('');try{const restored=await client.restore({signal:controller.signal});if(current!==generation.current)return;const [tenants,capabilities]=await Promise.all([client.request('/auth/tenants',{signal:controller.signal}),restored.membership?.role==='helper'?{modules:[]}:client.request('/modules',{signal:controller.signal})]);if(current!==generation.current)return;setSession(restored);setMemberships(tenants.memberships||[]);setModules(capabilities.modules||[]);setState('workspace');}catch(e){if(e.name==='AbortError')return;if(e.status===401){client.clear?.();setState('signed-out');return;}setError(e.message);setState('error');}}
  useEffect(()=>{bootstrap();return()=>{generation.current++;pending.current?.abort();};},[client]);
- useEffect(()=>client.subscribeSession?.(event=>{if(event.type!=='expired'||leaving.current)return;generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setError('');setExpired('Your session expired. Sign in again to continue.');setState('signed-out');}),[client]);
+ useEffect(()=>client.subscribeSession?.(event=>{if(event.type==='sign-in-again')setStale(true);if(event.type!=='expired'||leaving.current)return;generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setError('');setExpired('Your session expired. Sign in again to continue.');setState('signed-out');}),[client]);
  // A link pasted into an open tab changes only the fragment, so the page does not reload.
  useEffect(()=>{
   if(typeof window==='undefined'||!window.addEventListener)return;
@@ -88,20 +89,23 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  if(state==='signed-out')return <SignIn client={client} onReady={()=>{setExpired('');return bootstrap();}} message={expired} invitation={invitation} onInvitationUsed={invitationUsed}/>;
  if(state==='logout-error')return <main className="prod-state prod-error"><h1>Sign-out not confirmed</h1><p role="alert">{error}</p><button onClick={signOut}>Try sign-out again</button><button onClick={()=>{setError('');setState('workspace');}}>Return to workspace</button></main>;
  if(state==='error')return <main className="prod-state prod-error"><h1>Workspace unavailable</h1><p role="alert">{error}</p><button onClick={bootstrap}>Try again</button></main>;
+ // Actions that need a recent sign-in are refused until the person signs in again. It is said over whichever screen
+ // is open, which stays as it was, so nothing typed is lost.
+ const announce=view=>stale?<>{view}<p role="alert" className="prod-inline-error prod-sign-in-again">{SIGN_IN_AGAIN_MESSAGE}</p></>:view;
  if(session?.membership?.role==='helper'){
   const options={client,session,memberships,onSwitchTenant:switchTenant,onSignOut:signOut};
   const onCheckIn=()=>setHelperView('events'),onSecurity=()=>setHelperView('security');
-  if(helperView==='security')return <main className="production-main"><button type="button" className="prod-secondary" onClick={()=>leaveGuard.current?leaveGuard.current(onCheckIn):onCheckIn()}>Back to check-in</button><Suspense fallback={<p role="status">Loading…</p>}><AccountSecurity client={client} onRecoverySaved={recoverySaved} leaveGuard={leaveGuard}/></Suspense></main>;
+  if(helperView==='security')return announce(<main className="production-main"><button type="button" className="prod-secondary" onClick={()=>leaveGuard.current?leaveGuard.current(onCheckIn):onCheckIn()}>Back to check-in</button><Suspense fallback={<p role="status">Loading…</p>}><AccountSecurity client={client} onRecoverySaved={recoverySaved} leaveGuard={leaveGuard}/></Suspense></main>);
   // A link opens here for helpers too. Accepting clears the code, so the view holds the confirmation on screen.
-  if(helperView==='invitation'||(invitation&&helperView==='events'))return <main className="production-main"><button type="button" className="prod-secondary" onClick={()=>{setInvitation('');onCheckIn();}}>Back to check-in</button>
+  if(helperView==='invitation'||(invitation&&helperView==='events'))return announce(<main className="production-main"><button type="button" className="prod-secondary" onClick={()=>{setInvitation('');onCheckIn();}}>Back to check-in</button>
    <InvitationAcceptance key={session.membership.membershipId} client={client} signedIn email={session.identity.normalizedEmail} code={invitation} onAccepted={signal=>{setHelperView('invitation');setInvitation('');return refreshMemberships(signal);}}/>
-  </main>;
-  if(helperView==='membership')return <MemberSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>;
-  if(helperView==='volunteer')return <VolunteerSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>;
-  return <HelperWorkspace key={session.membership.membershipId} {...options} onSecurity={onSecurity}
-   onVolunteer={()=>setHelperView('volunteer')} onMembership={()=>setHelperView('membership')}/>;
+  </main>);
+  if(helperView==='membership')return announce(<MemberSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>);
+  if(helperView==='volunteer')return announce(<VolunteerSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>);
+  return announce(<HelperWorkspace key={session.membership.membershipId} {...options} onSecurity={onSecurity}
+   onVolunteer={()=>setHelperView('volunteer')} onMembership={()=>setHelperView('membership')}/>);
  }
  // A module read can return after a workspace switch or sign-out; only the workspace that asked may update the menu.
  const shown=generation.current,onModulesChanged=list=>{if(generation.current===shown)setModules(list);};
- return <WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onModulesChanged={onModulesChanged} invitationCode={invitation} onInvitationAccepted={signal=>{setInvitation('');return refreshMemberships(signal);}} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>;
+ return announce(<WordingProvider key={session.membership.membershipId+':'+workspaceKey} client={client}><CrmWorkspace key={workspaceKey} client={client} session={session} memberships={memberships} modules={modules} onModulesChanged={onModulesChanged} invitationCode={invitation} onInvitationAccepted={signal=>{setInvitation('');return refreshMemberships(signal);}} onSwitchTenant={switchTenant} onSignOut={signOut} onRecoverySaved={recoverySaved} synthetic={mode==='synthetic-evaluation'} onReset={reset}/></WordingProvider>);
 }

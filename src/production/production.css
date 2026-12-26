@@ -621,3 +621,4 @@
 @media (forced-colors:active){
  .fr-workspace .fr-tabs button.is-active{border-color:Highlight;outline:2px solid Highlight}
 }
+.prod-sign-in-again{position:fixed;inset-inline:16px;bottom:16px;z-index:50;max-width:640px;margin:0 auto;border:1px solid var(--alert)}

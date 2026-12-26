@@ -1,4 +1,5 @@
 import React,{useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const newStage=(name,probability,kind='open')=>({stageId:crypto.randomUUID(),name,kind,probability:String(probability)});
 const initialStages=()=>[newStage('Discovery',20),newStage('Proposal',60),newStage('Won',100,'won'),newStage('Lost',0,'lost')];
@@ -73,7 +74,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
    if(editing&&![400,422].includes(e.status)){
     setReload(true);
     if(e.status===409)setError('The pipeline changed or a stage has recorded history. Reload the pipeline. Stages with history keep their original names.');
-    else if([401,403].includes(e.status))setError('You no longer have permission to edit this pipeline. Reload to check your access.');
+    else if([401,403].includes(e.status))setError(signInAgain(e)||'You no longer have permission to edit this pipeline. Reload to check your access.');
     else setError('We could not confirm the changes. Reload the pipeline to check the saved settings.');
    }else if(additional&&retry&&[400,401,403,409,422].includes(e.status)){
     // A concurrent edit may prevent replay even though the initial create succeeded.
@@ -81,7 +82,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
     setError('The first request may have succeeded. Check for the saved pipeline before creating another.');
    }else if(additional&&e.status===409){
     setError('Use a unique pipeline name. If the problem continues, reload and check your default pipeline.');
-   }else if(!retry&&[400,403,422].includes(e.status))setError(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.');
+   }else if(!retry&&[400,403,422].includes(e.status))setError(signInAgain(e)||(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.'));
    else{
     setRetry(body);
     setError('We could not confirm setup. Retry with the same settings to open the saved pipeline or finish creating it.');

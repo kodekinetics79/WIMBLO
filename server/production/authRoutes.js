@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {memberChange,memberPage,passwordRule} from './identityService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
+import {refuseStaleSignIn} from './recentSignIn.js';
 
 const cookieValue=(header,name)=>String(header||'').split(';').map(value=>value.trim()).map(value=>value.split('=')).find(([key])=>key===name)?.slice(1).join('=')||null;
 const forbidden=message=>persistenceFail(PERSISTENCE_CODES.ISOLATION,message);
@@ -15,7 +16,7 @@ export function requireTenantSession(sessionService){return requireIdentitySessi
 export function requireCsrf(sessionService,appOrigin){
  return (req,res,next)=>{try{if(res.locals)res.locals.denial='csrf';if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');if(!sessionService.verifyCsrf(req.productionSession,req.get('X-CSRF-Token')))return forbidden('CSRF verification failed.');if(res.locals)delete res.locals.denial;next();}catch(error){next(error);}};
 }
-export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession))return forbidden('Recent authentication is required.');next();}catch(error){next(error);}};}
+export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession))refuseStaleSignIn();next();}catch(error){next(error);}};}
 
 export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next()}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
@@ -75,10 +76,7 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
  const recipient=(req,res,next)=>{
   if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
   if(!cookieValue(req.headers.cookie,sessionService.cookieName))return next();
-  return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>{
-   if(denial)return next(denial);
-   try{if(!sessionService.isRecent(req.productionSession))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent authentication is required.',{signInAgain:true});next();}catch(failure){next(failure);}
-  }));
+  return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>denial?next(denial):recent(req,res,next)));
  };
  // Account security acts only on the signed-in identity: no route or body carries an identity ID.
  const account='/api/auth/account';

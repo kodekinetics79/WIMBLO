@@ -7,6 +7,7 @@ import {CAPABILITY_CATALOG} from './moduleService.js';
 import {ENGAGEMENT_DATASETS} from './reportDatasets/engagement.js';
 import {PAYMENT_MARKETING_DATASETS} from './reportDatasets/paymentsMarketing.js';
 import {MEMBERSHIP_SERVICE_DATASETS} from './reportDatasets/membershipService.js';
+import {refuseStaleSignIn} from './recentSignIn.js';
 
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
@@ -204,7 +205,7 @@ export async function requireDataset(input,dataset,action,{datasets=REPORT_DATAS
  const spec=datasets[dataset],rule=ACTIONS[action];
  if(!roleAllows(input,dataset,action,datasets))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized reporting role is required.');
  if(rule.needs&&!spec[rule.needs])fail(rule.needs==='savable'?'This report cannot be saved.':'This report cannot be scheduled.');
- if(spec.recentAuth&&!signedInRecently(input,clock))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent authentication is required.');
+ if(spec.recentAuth&&!signedInRecently(input,clock))refuseStaleSignIn();
  for(const code of ['core',...(spec.module?[spec.module]:[])])if(!await allows(code,spec.requiresEnabled?'write':rule.module))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
  return spec;
 }

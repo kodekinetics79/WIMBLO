@@ -8,6 +8,8 @@ const invalid=()=>persistenceFail(C.INVALID,'Invalid notice request.');
 
 export function installCrmNoticeRoutes(app,{noticeService,requireTenantSession,requireCsrf,requireRecentAuthentication}={}){
  const guards=[requireTenantSession,requireRecentAuthentication];
+ // A write checks CSRF before the sign-in age, so a forged request learns nothing from the answer.
+ const writes=[requireTenantSession,requireCsrf,requireRecentAuthentication];
  if([...guards,requireCsrf].some(fn=>typeof fn!=='function')||
     ['list','dispatch','retry'].some(name=>typeof noticeService?.[name]!=='function')){
   throw new TypeError('Notice routes require a service, tenant, recent authentication and CSRF guards.');
@@ -24,11 +26,11 @@ export function installCrmNoticeRoutes(app,{noticeService,requireTenantSession,r
   if(!parsed.success)invalid();
   res.json(await noticeService.list(req.productionSession,parsed.data));
  });
- app.post(path+'/dispatch',...guards,requireCsrf,owner,async(req,res)=>{
+ app.post(path+'/dispatch',...writes,owner,async(req,res)=>{
   if(!empty.safeParse(req.body).success)invalid();
   res.json(await noticeService.dispatch(req.productionSession));
  });
- app.post(path+'/:eventId/retry',...guards,requireCsrf,owner,async(req,res)=>{
+ app.post(path+'/:eventId/retry',...writes,owner,async(req,res)=>{
   const parsed=retry.safeParse(req.body),{eventId}=req.params;
   if(!z.string().uuid().safeParse(eventId).success||!parsed.success)invalid();
   res.json(await noticeService.retry(req.productionSession,eventId,parsed.data));

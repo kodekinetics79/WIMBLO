@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const PAGE = 50;
 const base = '/crm/directory';
@@ -59,8 +60,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
         || (hasMore && !parties.length)) throw new Error();
       update(scope, {page: 'ready', rows: parties, hasMore, focus});
     } catch (cause) {
-      update(scope, {page: 'failed', focus: 'error', error: forbidden(cause)
-        ? 'You no longer have access to these results.' : 'We couldn’t load the directory. Reload the results to try again.'});
+      update(scope, {page: 'failed', focus: 'error', error: signInAgain(cause) || (forbidden(cause)
+        ? 'You no longer have access to these results.' : 'We couldn’t load the directory. Reload the results to try again.')});
     }
   }
 
@@ -171,7 +172,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       }
       update(token, {busy: '', review: {preview, body}, focus: 'review'});
     } catch (cause) {
-      if (forbidden(cause)) return invalidate('Check your access and sign in again before previewing changes.');
+      if (forbidden(cause)) return invalidate(signInAgain(cause) || 'Check your access and sign in again before previewing changes.');
       if (cause?.status === 409 || cause?.status === 404)
         return invalidate('The records or your access changed. Reload the results and review a new selection.');
       fail('We couldn’t preview these changes. Check the selection and try again.');
@@ -189,7 +190,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       await fetchRows(token, token.state.applied, 0,
         'Changes saved. ' + result.changedCount + ' changed, ' + result.unchangedCount + ' unchanged.', 'notice');
     } catch (cause) {
-      if (forbidden(cause)) return invalidate('Check your access and sign in again. Reload the results before trying again.');
+      if (forbidden(cause)) return invalidate(signInAgain(cause) || 'Check your access and sign in again. Reload the results before trying again.');
       invalidate(cause?.status === 409 ? 'The review expired or the records changed. Reload the results and preview again.'
         : 'We couldn’t confirm the changes. Reload the results and check the records before trying again.');
     }

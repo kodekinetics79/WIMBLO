@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import {createPortal} from 'react-dom';
 import {formatSalesAmount,isSalesCurrency,salesScaleFields} from '../../shared/salesMoney.js';
 import './QuoteDrafts.css';
@@ -109,7 +110,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
    if(!validHistory(result,opportunity,before))throw new Error('Invalid draft history');
    setHistory({...result,trail});
   }catch(e){
-   if(!controller.signal.aborted)setError(e?.status===403?'Quote drafts are unavailable with your current access.':'Could not verify the draft history. Reload drafts to try again.');
+   if(!controller.signal.aborted)setError(signInAgain(e)||(e?.status===403?'Quote drafts are unavailable with your current access.':'Could not verify the draft history. Reload drafts to try again.'));
   }finally{finish(controller);}
  }
  function begin(){
@@ -163,10 +164,10 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
     setError('The opportunity, catalog or draft changed. Reload drafts and check current catalog prices. If the opportunity changed, close this dialog and refresh the pipeline.');
    }else if(replay||!e?.status||e.status===408||e.status>=500||e.code==='UNREADABLE_RESPONSE'){
     pending.current=request;setRetry(request);
-    setError(e?.status===401||e?.status===403?
+    setError(signInAgain(e)?'The save is still unconfirmed. '+signInAgain(e):e?.status===401||e?.status===403?
      'The save is still unconfirmed. Check your access before retrying. You can close this dialog and reopen Quote drafts on this page.':
      'Could not confirm this save. Retry the same request or close this dialog and reopen Quote drafts on this page.');
-   }else setError(e.status===401||e.status===403?'Check your access before saving a draft.':'Could not save the draft. Review the items and quantities.');
+   }else setError(signInAgain(e)||(e.status===401||e.status===403?'Check your access before saving a draft.':'Could not save the draft. Review the items and quantities.'));
   }finally{finish(controller);}
  }
  if(!enabled)return null;
