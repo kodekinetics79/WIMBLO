@@ -196,6 +196,8 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
     input:{tenantName:'New owner workspace',slug:'new-'+randomUUID(),ownerEmail:email,
      databaseRegion:'us-east-1',storageRegion:'us-east-1'}
    }),
+   // Operator commands run on the server with the control role and the web runtime's secret.
+   controlPool,sessionSecret:config.sessionSecret,
    grantMembership:input=>repository.createMembership({...input,membershipId:randomUUID()}),
    revokeSessions:input=>repository.revokeSessions(input)};
  }catch(error){

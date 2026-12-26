@@ -143,6 +143,45 @@ Closing it needs delivery straight to the invited address, or another proof that
 
 The page removes the code from the address bar before its first request, but the original visit may remain in browser-wide history. If the invitation is unused, that entry works for up to 72 hours. Revoke the invitation if a link may have been seen.
 
+## Operator password reset
+
+Wimblo sends no reset email and has no "forgot password" form that takes an address. Only an operator with command-line access to the server can start a reset. The link works once, for 30 minutes. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+
+Who operators are, how identity is checked and the 30-minute limit still need the owner's decision.
+
+Before running the command, and in writing:
+
+1. Call the person back on a number you already hold. Do not use a number given in the request.
+2. Get confirmation from the owner of their workspace.
+3. Record who asked, who confirmed and when.
+
+Run on the server, with the settings taken from the service's private configuration and never typed into a shared file or ticket:
+
+```
+NODE_ENV=production RESET_PASSWORD_CONFIRM=RESET_PASSWORD \
+CONTROL_DATABASE_URL=... SESSION_SECRET=... APP_ORIGIN=https://... \
+RESET_PASSWORD_EMAIL=person@example.org RESET_PASSWORD_OPERATOR_LABEL="your name" \
+node scripts/reset-password.mjs
+```
+
+- `CONTROL_DATABASE_URL` is the control role, not the migration owner; the command refuses a superuser or `BYPASSRLS` role. `SESSION_SECRET` and `APP_ORIGIN` must be the web service's own, or the link will not work.
+- Optional: `RESET_PASSWORD_OPERATOR_IDENTITY_ID`, your Wimblo identity, recorded as the actor.
+- The output holds the link once. Give it to the person over a channel you trust. It cannot be shown again.
+- Running the command again cancels the earlier link. `RESET_PASSWORD_ACTION=cancel` cancels without issuing another. Any password or security change also voids an open link.
+- The command refuses a suspended or closed account.
+- It refuses an account without two-step verification, because whoever holds the link could then enrol their own authenticator. After the identity check, and only then, add `RESET_PASSWORD_WITHOUT_TWO_STEP=ALLOW_ACCOUNT_WITHOUT_TWO_STEP`.
+- The audit rows are `identity.password_reset.issued`, `.cancelled` and `.completed` in `wimblo_platform.control_audit`.
+
+The person opens the link, sets a new password, then signs in and passes two-step verification with their authenticator or a recovery code. A lost authenticator with no recovery code is not handled by this command, and no command handles it yet. Do not edit the database by hand.
+
+### An email address someone else already claimed
+
+With invitation links, whoever issued an invitation could have created the account for that address (see "Owner invitation links"). The real holder of the address cannot accept an invitation over it and needs the operator. Check that they control the address as well as their identity.
+
+- If the account has no two-step verification, issue a reset with the second confirmation above. They choose a password and enrol their own authenticator.
+- If the claimant already enrolled two-step verification, a password reset is not enough: the sign-in still asks for the claimant's authenticator. Nothing in the product resolves this yet; escalate it.
+- A reset keeps the account's existing memberships. After signing in, the person checks their workspace list, and the owner of any workspace they should not be in removes them.
+
 ## Worker polling and database idle cost
 
 The worker (`server/production/worker.js`) never stops polling. Each idle cycle it asks for the runnable tenant list through the control-only function (cached for 5 seconds) and runs one tenant-scoped claim transaction per runnable tenant, then sleeps for the idle poll interval. `JOB_IDLE_POLL_MS` sets that interval: default 1000, accepted range 250 to 60000, not set in `render.yaml` (so 1000 applies). While work is being claimed the worker waits a shorter 50 ms busy interval between passes instead. At the default, an idle worker therefore sends at least one transaction per runnable tenant per second, around the clock (read from `runWorker` and `createTenantIdCache`; not measured).

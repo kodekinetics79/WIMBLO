@@ -689,3 +689,12 @@ test('Core provisioned first owner must enroll before accessing a new workspace'
   assert.equal(record.replay,401);
  }
 });
+
+test('Operator password reset by one-time link at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--password-reset'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('PASSWORD_RESET_RESULT '));
+ assert.ok(line,'Requires an executed reset journey');
+ const proof=JSON.parse(line.slice('PASSWORD_RESET_RESULT '.length));
+ assert.deepEqual(proof.viewports,[1440,320]);
+ for(const key of ['reset','sessionsEnded','secondFactor','reuseRefused','keyboard','axe'])assert.equal(proof[key],true,key);
+});

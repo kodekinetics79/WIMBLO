@@ -38,6 +38,7 @@ import {installSalesTargetRoutes} from './salesTargets.js';
 import {installSalesCatalogRoutes} from './salesCatalog.js';
 import {installCrmRoutes} from './crmRoutes.js';
 import {installProductionAuthRoutes} from './authRoutes.js';
+import {createPasswordResets,derivePasswordResetSecret} from './passwordReset.js';
 import {installModuleRoutes} from './moduleRoutes.js';
 import {createFundraisingRepository} from './fundraisingRepository.js';
 import {createFundraisingService} from './fundraisingService.js';
@@ -129,6 +130,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
  const moduleService=createModuleService({tenantPool,auditService,clock:()=>new Date(nowMs(clock))});
  const identityService=createIdentityService({repository,tenantPool,moduleService,deliverInvitation,invitationLinkOrigin:config.invitationDelivery==='link'?config.appOrigin:null,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
+ const passwordResetService=createPasswordResets({repository,secret:derivePasswordResetSecret(config.sessionSecret),passwordHash,clock:()=>new Date(nowMs(clock))});
  const jobRepository=createJobRepository({tenantPool,clock:()=>new Date(nowMs(clock))});
  const crmRepository=createCrmRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingRepository=createFundraisingRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
@@ -138,7 +140,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  return {
   controlRepository,
-  identityService,
+  identityService,passwordResetService,
   mfaService:createGlobalMfaService({repository,key:config.mfaEncryptionKey,clock:()=>nowMs(clock),issuer:'Wimblo'}),
   sessionService:createSessionService({repository,clock:()=>nowMs(clock),cookieName:config.cookieName}),
   moduleService,
@@ -281,6 +283,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
   app.post(path,rateLimit({limit:30,rejectAtCapacity:true}),rateLimit({keyFor:accountKey,rejectAtCapacity:true}));
  }
+ const resets=resolved.passwordResetService??null;
+ if(resets)app.post('/api/auth/password-reset/complete',rateLimit({rejectAtCapacity:true,keyFor:ipKey}),rateLimit({limit:5,rejectAtCapacity:true,keyFor:req=>{const id=resets.resetIdOf(req.body?.token);return id?`reset:${id}`:ipKey(req);}}));
  const invitationIssueLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
  const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:`ip:${req.ip||'unknown'}`});
  // Password proof on a signed-in account is limited like sign-in: by address and by account.
@@ -288,7 +292,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  const accountProofRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
  // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
  const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
- const account=installProductionAuthRoutes(app,{securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ const account=installProductionAuthRoutes(app,{passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
  if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
  if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
   ...account,service:resolved.volunteerReminderService,selfService:resolved.volunteerSelfService
