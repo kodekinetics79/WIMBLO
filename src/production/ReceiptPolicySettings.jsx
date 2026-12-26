@@ -7,7 +7,7 @@ import {validateFields} from './fundraisingForms.js';
 const FIELDS=[
   {name:'jurisdictionCode',label:'Jurisdiction code',type:'text',required:true,maxLength:6,help:'Country, or country and region, for example US or US-CA.',
     validate:value=>/^[A-Za-z]{2}(-[A-Za-z0-9]{1,3})?$/.test(value)?null:'Use a code such as US or US-CA.'},
-  {name:'receiptWording',label:'Receipt wording',type:'textarea',required:true,maxLength:4000,help:'Printed on every receipt, exactly as approved.'},
+  {name:'receiptWording',label:'Receipt wording',type:'textarea',required:true,maxLength:4000,help:'Printed on every receipt, exactly as approved. Wimblo adds no tax sentence of its own, so include one here if your organization needs it.'},
   {name:'statementTitle',label:'Statement title',type:'text',required:true,maxLength:120},
   {name:'statementWording',label:'Statement wording',type:'textarea',required:true,maxLength:4000},
   {name:'includeReceiptedGifts',label:'Statements list gifts that already have a receipt',type:'checkbox'},

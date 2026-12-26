@@ -51,6 +51,15 @@ function drawnPages(pdf){
   });
 }
 
+test('a receipt prints the fixed tax line only where its stored record carries one',async()=>{
+  const words=async document=>drawnPages(await renderDocumentPdf(document)).flat().join('\n');
+  const earlier=receipt('Riley Morgan');
+  assert.match(await words(earlier),/Tax treatment: Not determined\./);
+  const {taxDeductibility,...snapshot}=earlier.snapshot;
+  const current=await words({...earlier,snapshot});
+  assert.doesNotMatch(current,/Tax treatment|undefined/);assert.match(current,/Approved synthetic words\./);
+});
+
 test('the same snapshot gives the same bytes, here and in another process',async()=>{
   const here=[];
   for(const document of [receipt(),annual,statement()]){
@@ -116,4 +125,12 @@ test('a Persian name keeps its zero-width non-joiner; elsewhere invisible charac
   // The non-joiner takes effect: the letters around it are drawn differently than when they run together.
   assert.notEqual(sha(await renderDocumentPdf(receipt('می\u200cروم'))),sha(await renderDocumentPdf(receipt('میروم'))));
   for(const name of ['Ri\u200cley','رضا\u200dزاده','رضا\u200fزاده'])await assert.rejects(()=>renderDocumentPdf(receipt(name)),refused,JSON.stringify(name));
+});
+
+test('HUF and PKR documents print two decimals, as the amounts are stored',async()=>{
+  for(const currency of ['HUF','PKR']){
+    const base=receipt('Riley Morgan');
+    const words=drawnPages(await renderDocumentPdf({...base,snapshot:{...base.snapshot,currency}})).flat().join('\n');
+    assert.match(words,new RegExp(`${currency} 1,234\\.56|1,234\\.56 ${currency}`),currency);
+  }
 });

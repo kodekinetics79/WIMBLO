@@ -767,6 +767,30 @@ test('first-run setup uppercases and validates the currency, then PUTs settings 
   assert.equal(saved[0].version,1);
 });
 
+test('setup does not accept a currency without two decimals; a saved one still loads and saves',async()=>{
+  const client=stubClient({'PUT /fundraising/settings':{settings:{...settings,baseCurrency:'JPY'}}}),h=hookHarness('src/production/FundraisingSettings.jsx');
+  let props={client,settings:unconfigured,firstRun:true,canWrite:true},tree=h.render(props);
+  for(const code of ['jpy','krw','kwd','bhd','tnd']){
+    change(tree,'baseCurrency',code);tree=h.render(props);await setupForm(tree).props.onSubmit({preventDefault(){}});tree=h.render(props);
+    assert.match(textOf(find(tree,node=>node.props?.id==='fr-settings-baseCurrency-error')),/two decimal places/,code);
+  }
+  assert.equal(client.calls.length,0);
+  const later=hookHarness('src/production/FundraisingSettings.jsx');
+  props={client,settings:{...settings,baseCurrency:'JPY'},canWrite:true,seed:{profile}};tree=later.render(props);
+  const form=find(tree,node=>node.type==='form'&&node.props['aria-labelledby']!=='fr-profile-title');
+  await form.props.onSubmit({preventDefault(){}});await flush();
+  assert.equal(client.calls.length,1);
+});
+
+test('setup accepts two-decimal currencies that formatting data shows without decimals',async()=>{
+  for(const code of ['HUF','PKR','IDR','COP']){
+    const client=stubClient({'PUT /fundraising/settings':{settings:{...settings,baseCurrency:code}}}),h=hookHarness('src/production/FundraisingSettings.jsx');
+    const props={client,settings:unconfigured,firstRun:true,canWrite:true};let tree=h.render(props);
+    change(tree,'baseCurrency',code.toLowerCase());tree=h.render(props);await setupForm(tree).props.onSubmit({preventDefault(){}});await flush();
+    assert.equal(client.calls.length,1,code);
+  }
+});
+
 test('a 409 while saving setup becomes a Reload prompt that re-reads settings',async()=>{
   const reloads=[],client=stubClient({'PUT /fundraising/settings':refusal(409,'Settings changed.','CONFLICT')}),h=hookHarness('src/production/FundraisingSettings.jsx');
   const props={client,settings:unconfigured,firstRun:true,canWrite:true,onReload:()=>reloads.push(1)};
@@ -837,6 +861,9 @@ test('the receipt register lists status as text and the print view is read-only,
   assert.match(prepared,/Northstar Foundation/);assert.match(prepared,/Prepared, not yet issued/);assert.match(prepared,/\$125\.00/);assert.match(prepared,new RegExp('a'.repeat(64)));
   assert.match(prepared,/Tax treatment: Not determined/);assert.match(prepared,/Treasurer/);assert.match(prepared,/Print receipt/);
   assert.doesNotMatch(prepared,/<input|<textarea|<select|contenteditable/);
+  const {taxDeductibility,...withoutLine}=receiptSnapshot;
+  const current=html(ReceiptPrintView,{receipt:{...receipt,snapshot:withoutLine},locale:'en-US'});
+  assert.doesNotMatch(current,/Tax treatment|undefined/);
   assert.match(html(ReceiptPrintView,{receipt:{...receipt,status:'issued',receiptNumber:'R-00000001',issueDate:'2026-11-05'},locale:'en-US'}),/Receipt R-00000001 · issued 2026-11-05/);
   const voided=html(ReceiptPrintView,{receipt:{...receipt,status:'voided',receiptNumber:'R-00000001',voidReason:'Wrong donor'},locale:'en-US'});
   assert.match(voided,/Voided/);assert.match(voided,/must not be used/);assert.match(voided,/Wrong donor/);
@@ -1085,4 +1112,21 @@ test('approval warnings about text a PDF cannot draw are shown in words as a sta
   change(tree,'effectiveFrom','2026-02-01');change(tree,'approvalReference','REF-2');tree=policyHarness.render(policyProps);
   await find(tree,node=>node.type==='form').props.onSubmit({preventDefault(){}});await flush();
   assert.ok(statusTexts(policyHarness.render(policyProps)).includes(policyWarning),'policy warning');
+});
+
+test('HUF and PKR amounts are shown with two decimals, as they are stored',()=>{
+  for(const code of ['HUF','PKR'])assert.match(formatMoney(123456,code,'en-US'),/1,234\.56$/,code);
+});
+
+test('settings on a saved currency without two decimals carry a standing notice and stay usable',()=>{
+  const {default:Settings}=bundle('src/production/FundraisingSettings.jsx');
+  const show=(baseCurrency,canWrite=true)=>html(Settings,{client:stubClient({}),settings:{...settings,baseCurrency},canWrite,seed:{profile}});
+  for(const canWrite of [true,false])assert.match(show('JPY',canWrite),/Amounts in JPY are kept and shown to two decimal places\./);
+  assert.match(show('JPY'),/Save settings/);
+  for(const code of ['USD','HUF'])assert.doesNotMatch(show(code),/to two decimal places/,code);
+});
+
+test('the receipt policy wording field says Wimblo adds no tax sentence of its own',()=>{
+  const {default:Policy}=bundle('src/production/ReceiptPolicySettings.jsx');
+  assert.match(html(Policy,{client:stubClient({}),canApprove:true,seed:{policy:null,history:[]}}),/Wimblo adds no tax sentence of its own, so include one here if your organization needs it\./);
 });

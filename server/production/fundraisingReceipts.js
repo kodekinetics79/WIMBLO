@@ -140,8 +140,8 @@ export function buildReceiptSnapshot({profile,party,gift,allocations,request,pol
     benefits:outcome.benefits,
     request:normalized,
     semantics:outcome.semantics,
-    taxDeductibility:'Not determined',
-    ...(policy?{policy:receiptPolicyFacts(policy)}:{})
+    // Where the organization's approved wording applies, that is what the receipt says; nothing fixed is added beside it.
+    ...(policy?{policy:receiptPolicyFacts(policy)}:{taxDeductibility:'Not determined'})
   };
   if(Buffer.byteLength(JSON.stringify(snapshot),'utf8')>SNAPSHOT_LIMIT_BYTES)persistenceFail(PERSISTENCE_CODES.INVALID,'Receipt exceeds the storage limit.');
   return snapshot;
@@ -395,6 +395,8 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       const policy=await requirePolicyInForce(session,tenant);
       if(stored.policy?.version!==policy.policyVersion)refuse(STALE_POLICY_MESSAGE);
       const current=await deriveSnapshot(session,tenant,{request:stored.request,gift,profile,policy});
+      // A draft reviewed while every receipt carried a fixed tax line issues exactly as it was reviewed.
+      if(stored.taxDeductibility)current.taxDeductibility=stored.taxDeductibility;
       if(receiptSnapshotSha256(current)!==row.snapshot_sha256)refuse('Profile or source records changed. Prepare and review a new receipt.');
       if(row.prior_receipt_id){
         const prior=await readReceiptRow(session,tenant,row.prior_receipt_id,{tag:'receipt:lock-prior',lock:true});

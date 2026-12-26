@@ -45,7 +45,7 @@ const first=gifts[0],snapshot={
   monetaryCents:first.amountCents,currency:'USD',noncashDescription:null,
   benefits:{assessment:'None provided',reviewed:true,classification:'Contribution',
     description:'No goods or services were provided in exchange for this contribution.',valueCents:0},
-    request:{},semantics:'cash',taxDeductibility:'Not determined',policy
+    request:{},semantics:'cash',policy
 };
 const receipts=[{receiptId:U(50),giftId:first.giftId,partyId:ATLAS,status:'issued',receiptNumber:'SYN-00000001',profileVersion:1,snapshot,snapshotSha256:'0123456789abcdef'.repeat(4),monetaryCents:first.amountCents,
   currency:'USD',issueDate:'2026-08-16',channel:'print',priorReceiptId:null,voidReason:null,version:2,createdAt:'2026-08-15T15:00:00.000Z'}];

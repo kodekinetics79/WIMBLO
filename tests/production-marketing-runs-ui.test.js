@@ -6,6 +6,9 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {runCommand,createRunApi} from '../src/production/MarketingRunsApi.js';
+import {NO_EMAIL_PROVIDER} from '../shared/providerNotices.js';
+
+const notice=/Not available yet: no email provider is connected\./g;
 
 function component(react=React,source='MarketingWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -69,18 +72,29 @@ test('the test command binds only the approved version and exact digest, never m
  for(const change of [{role:'staff'},{writable:false},{admin:false}])assert.throws(()=>runCommand({...access,...change},approved,true,status));
  assert.throws(()=>runCommand(access,draft,true,status));assert.throws(()=>runCommand(access,approved,false,status));
 });
-test('disabled delivery and staff views expose zero sent without a simulation button',async()=>{
- for(const [data,role] of [[{...status,mode:'disabled'},'owner'],[status,'staff'],[{...status,eligible:false},'admin']]){
+test('staff and ineligible views expose zero sent without a simulation button',async()=>{
+ for(const [data,role] of [[status,'staff'],[{...status,eligible:false},'admin']]){
   const h=panel(()=>data,{access:{...access,role}});await h.mount();
   assert.equal(h.calls[0].path,path+'?version=2');assert.match(h.html(),/<dt>Sent<\/dt><dd>0<\/dd>/);
   assert.doesNotMatch(h.html(),/Run simulation|Confirm simulation/);
-  assert.match(h.html(),data.mode==='disabled'?/Delivery disabled/:/Test only/);
+  assert.match(h.html(),/Test only/);
  }
+});
+test('without an email provider a campaign with no run shows one plain sentence and no controls',async()=>{
+ assert.equal(NO_EMAIL_PROVIDER,'Not available yet: no email provider is connected.');
+ const reported=[];
+ const h=panel(()=>({...status,mode:'disabled'}),{onUnavailable:value=>reported.push(value)});await h.mount();
+ const html=h.html();
+ assert.equal(html.match(notice)?.length,1);assert.match(html,/<p[^>]*role="status"[^>]*>Not available yet/);
+ assert.doesNotMatch(html,/<button|<dl|Delivery disabled|Review required/);
+ assert.deepEqual(reported,[true]);
+ const connected=[],test=panel(()=>status,{onUnavailable:value=>connected.push(value)});await test.mount();
+ assert.deepEqual(connected,[false]);assert.doesNotMatch(test.html(),notice);
 });
 test('an existing test run remains visible after later withdrawal or disabled test mode',async()=>{
  const h=panel(()=>({...completed,mode:'disabled',current:false,eligible:false}),{current:false,access:{...access,role:'staff'}});
  await h.mount();const html=h.html();
- assert.match(html,/Simulation completed/);assert.match(html,/Delivery disabled/);assert.match(html,/<dt>Simulated<\/dt><dd>1<\/dd>/);
+ assert.match(html,/Simulation completed/);assert.equal(html.match(notice)?.length,1);assert.match(html,/<dt>Simulated<\/dt><dd>1<\/dd>/);
  assert.ok(html.includes(run.runId)&&html.includes(event.eventId));assert.doesNotMatch(html,/Run simulation|delivered/i);
 });
 test('invalid event and status data cannot imply delivery or enable a second attempt',async()=>{

@@ -274,7 +274,17 @@ test('eligible gift types: in-kind is valued at zero, sponsorship allows an expl
   assert.equal(cash.snapshot.benefits.assessment,'Provided');assert.equal(cash.snapshot.benefits.valueCents,5000);assert.equal(cash.snapshot.benefits.description,'Gala dinner');
   const none=await prepare(setup().service);
   assert.equal(none.snapshot.benefits.valueCents,0);assert.equal(none.snapshot.benefits.assessment,'None provided');
-  assert.equal(none.snapshot.taxDeductibility,'Not determined');
+  // The organization's approved receipt wording is frozen with the receipt, so no fixed tax line is added beside it.
+  assert.equal('taxDeductibility' in none.snapshot,false);
+});
+
+test('a draft reviewed before the fixed tax line was removed still issues exactly as reviewed',async()=>{
+  const {db,service}=setup();
+  const prepared=await prepare(service),row=db.state.receipts.get(prepared.receiptId);
+  const earlier={...prepared.snapshot,taxDeductibility:'Not determined'};
+  Object.assign(row,{snapshot:JSON.stringify(earlier),snapshot_sha256:receiptSnapshotSha256(earlier)});
+  const issued=await service.issueReceipt(issueInput({...prepared,snapshotSha256:row.snapshot_sha256}));
+  assert.equal(issued.status,'issued');assert.deepEqual(issued.snapshot,earlier);assert.equal(issued.snapshotSha256,row.snapshot_sha256);
 });
 
 test('issue refuses a digest mismatch, stale version, repeated issue, future or early dates and wrong channel confirmations',async()=>{

@@ -202,3 +202,14 @@ test('access refusal hides current addresses and an unmounted read cannot presen
  unmount();finish(preview);await request;
  assert.ok(late.calls.at(-1).signal.aborted);assert.doesNotMatch(late.html(),/a@example.test|Approve campaign/);
 });
+
+test('results controls are left out when the test run panel reports that no email provider is connected',async()=>{
+ const h=workspace(path=>path.startsWith(base+'?')?list(approved):path.startsWith(base+'/')?detail(approved):route(path));
+ await h.mount();await h.click('Open campaign');
+ const part=name=>find(h.tree(),n=>n.type?.name===name);
+ assert.ok(part('MarketingResults'));
+ part('MarketingRuns').props.onUnavailable(true);
+ assert.ok(!part('MarketingResults'));assert.ok(part('MarketingRuns'));
+ part('MarketingRuns').props.onUnavailable(false);
+ assert.ok(part('MarketingResults'));
+});
