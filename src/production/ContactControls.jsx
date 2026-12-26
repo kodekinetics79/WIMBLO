@@ -42,7 +42,7 @@ export default function ContactControls({client,partyId,contact,writable=false,o
         expectedVersion:open.version,reason:reason.trim(),action:open.action,...(correcting?{value:typed}:{})}});
       // Making one contact main changes another, so the whole list is read again.
       let next=null;try{next=await list();}catch{/* The change is saved; the old list stays until a reload. */}
-      update({...closed,notice:'Changes saved.'+(result.consentWasGiven?' They agreed for the old address. Ask again for the new one.':'')
+      update({...closed,notice:'Changes saved.'+(result.consentWasGiven?' They agreed for the old one. Ask again for the new one.':'')
         +(next?'':' Reload the page to see the saved contacts.')});
       focus('[data-notice]');
       if(next)onChanged?.(next);
