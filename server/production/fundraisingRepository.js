@@ -3,6 +3,7 @@ import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persist
 import * as rules from './fundraisingRules.js';
 import {refuse} from './fundraisingRules.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
+import {inGroup,recordedColumns,recordedFields} from './partyGroup.js';
 
 // Fundraising core persistence. Every statement names tenant_id explicitly and binds it as $1: row-level security is
 // the second line of defence, never the only one. Dates are cast to text and bigint money to text in SQL so the driver
@@ -52,6 +53,7 @@ const mapDesignation=row=>({designationId:row.designation_id,name:row.name,depar
 const mapPledgeStored=row=>({pledgeId:row.pledge_id,partyId:row.party_id,name:row.name,amountCents:safe(row.amount_cents,'Pledge amount'),currency:row.currency,
   startDate:row.start_date,installments:Number(row.installments),frequency:row.frequency,designationId:row.designation_id??null,campaignId:row.campaign_id??null,
   status:row.status,notes:row.notes??null,createdByIdentityId:row.created_by_identity_id??null,version:Number(row.version),
+  ...recordedFields(row),
   ...(row.import_source_sha256?{importSourceSha256:row.import_source_sha256,externalRef:row.import_external_ref,importIdempotencyKey:row.import_idempotency_key,requestSha256:row.pledge_request_sha256}: {})});
 const mapGift=(row,allocations=[],activeReceipt=null)=>({
   giftId:row.gift_id,partyId:row.party_id,giftDate:row.gift_date,amountCents:safe(row.amount_cents,'Gift amount'),currency:row.currency,giftType:row.gift_type,
@@ -60,7 +62,8 @@ const mapGift=(row,allocations=[],activeReceipt=null)=>({
   acknowledgement:row.acknowledged_on?{acknowledgedOn:row.acknowledged_on,channel:row.acknowledgement_channel??null,notes:row.acknowledgement_notes??null}:null,
   allocations:allocations.map(item=>({designationId:item.designation_id,amountCents:safe(item.amount_cents,'Allocation amount'),currency:item.currency})),
   activeReceipt:activeReceipt?{receiptId:activeReceipt.receipt_id,receiptNumber:activeReceipt.receipt_number??null}:null,
-  recordedByIdentityId:row.recorded_by_identity_id,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at
+  recordedByIdentityId:row.recorded_by_identity_id,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at,
+  ...recordedFields(row)
 });
 const mapFiscalAssignment=row=>row?{assignmentId:row.assignment_id,giftId:row.gift_id,assignmentVersion:Number(row.assignment_version),fiscalStartYear:Number(row.fiscal_start_year),
   fiscalStartMonth:Number(row.fiscal_start_month),fiscalYearLabel:rules.fiscalYearRange(`${String(row.fiscal_start_year).padStart(4,'0')}-${String(row.fiscal_start_month).padStart(2,'0')}-01`,Number(row.fiscal_start_month)).label,
@@ -159,9 +162,9 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   }
   // Locks the pledge row, then refuses a gift that would take posted receipts past the pledge amount. The lock is what makes the race safe.
   async function checkPledgeCapacity(session,tenant,{pledgeId,partyId,currency,amountCents,excludeGiftId=null}){
-    const {rows:[pledge]}=await session.query(`/*fr-pledge:lock*/ SELECT ${PLEDGE_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=$2 FOR UPDATE`,[tenant,pledgeId]);
+    const {rows:[pledge]}=await session.query(`/*fr-pledge:lock*/ SELECT ${PLEDGE_COLUMNS},public.wimblo_crm_party_group(party_id) AS donor_ids FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=$2 FOR UPDATE`,[tenant,pledgeId]);
     if(!pledge)fail('The pledge was not found.');
-    if(pledge.party_id!==partyId)fail('A gift can only be applied to a pledge from the same donor.');
+    if(!(pledge.donor_ids??[pledge.party_id]).includes(partyId))fail('A gift can only be applied to a pledge from the same donor.');
     if(pledge.currency!==currency)fail('The gift currency must match the pledge currency.');
     const {rows:[sum]}=await session.query(
       `/*fr-pledge:received*/ SELECT COALESCE(SUM(amount_cents),0)::text AS received_cents FROM fundraising_gifts
@@ -348,8 +351,8 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     const cursor=decodeCursor(options.cursor,tenant,filter),asOf=cursor?.asOf??now();
     return tenantPool.withTenantSession(tenant,async session=>{
       const {rows}=await session.query(
-        `/*fr-gift:list*/ SELECT ${GIFT_COLUMNS} FROM fundraising_gifts
-         WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2) AND ($3::uuid IS NULL OR campaign_id=$3) AND ($4::text IS NULL OR status=$4)
+        `/*fr-gift:list*/ SELECT ${GIFT_COLUMNS},${recordedColumns('fundraising_gifts')} FROM fundraising_gifts
+         WHERE tenant_id=$1 AND ($2::uuid IS NULL OR ${inGroup('party_id',2)}) AND ($3::uuid IS NULL OR campaign_id=$3) AND ($4::text IS NULL OR status=$4)
            AND ($5::date IS NULL OR gift_date>=$5::date) AND ($6::date IS NULL OR gift_date<=$6::date) AND created_at<=$7::timestamptz
            AND ($8::date IS NULL OR (gift_date,gift_id)<($8::date,$9::uuid))
          ORDER BY gift_date DESC,gift_id DESC LIMIT $10`,
@@ -363,7 +366,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   async function getGift(tenantId,giftId){
     const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(giftId,'Gift ID');
     return tenantPool.withTenantSession(tenant,async session=>{
-      const {rows:[row]}=await session.query(`/*fr-gift:get*/ SELECT ${GIFT_COLUMNS} FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2`,[tenant,id]);
+      const {rows:[row]}=await session.query(`/*fr-gift:get*/ SELECT ${GIFT_COLUMNS},${recordedColumns('fundraising_gifts')} FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2`,[tenant,id]);
       if(!row)notFound('Gift was not found.');
       const [gift]=await hydrate(session,tenant,[row]);
       const {rows:events}=await session.query(
@@ -388,9 +391,10 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(giftId,'Gift ID');
     const {rows:[row]}=await tenantPool.withTenantSession(tenant,session=>session.query(
       `/*fr-gift:job*/ SELECT gift_id,party_id,status,(acknowledged_on IS NOT NULL) AS acknowledged,recorded_by_identity_id,amount_cents::text AS amount_cents,currency,
-         gift_date::text AS gift_date,version FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2`,[tenant,id]));
+         gift_date::text AS gift_date,version,${recordedColumns('fundraising_gifts')} FROM fundraising_gifts WHERE tenant_id=$1 AND gift_id=$2`,[tenant,id]));
     return row?{giftId:row.gift_id,partyId:row.party_id,status:row.status,acknowledged:row.acknowledged===true,recordedByIdentityId:row.recorded_by_identity_id,
-      amountCents:safe(row.amount_cents,'Gift amount'),currency:row.currency,giftDate:row.gift_date,version:Number(row.version)}:null;
+      amountCents:safe(row.amount_cents,'Gift amount'),currency:row.currency,giftDate:row.gift_date,version:Number(row.version),
+      ...(row.person_party_id?{personPartyId:row.person_party_id}:{})}:null;
   }
 
   // ---- settings -----------------------------------------------------------
@@ -542,14 +546,14 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
       `/*fr-pledge:gifts*/ SELECT gift_id,party_id,pledge_id,status,gift_type,gift_date::text AS gift_date,amount_cents::text AS amount_cents FROM fundraising_gifts
        WHERE tenant_id=$1 AND pledge_id=ANY($2::uuid[])`,[tenant,rows.map(row=>row.pledge_id)]);
     return rows.map(row=>{
-      const stored=mapPledgeStored(row),result=rules.pledgeSchedule(stored,linked.filter(item=>item.pledge_id===row.pledge_id).map(giftForSchedule),asOf);
+      const stored=mapPledgeStored(row),result=rules.pledgeSchedule(stored,linked.filter(item=>item.pledge_id===row.pledge_id).map(item=>giftForSchedule({...item,party_id:row.party_id})),asOf);
       return {...stored,receivedCents:result.receivedCents,balanceCents:result.balanceCents,overdueCents:result.overdueCents,schedule:result.schedule};
     });
   }
   async function getPledge(tenantId,pledgeId,{asOf=null}={}){
     const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(pledgeId,'Pledge ID'),at=asOfOf(asOf);
     return tenantPool.withTenantSession(tenant,async session=>{
-      const {rows:[row]}=await session.query(`/*fr-pledge:get*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=$2`,[tenant,id]);
+      const {rows:[row]}=await session.query(`/*fr-pledge:get*/ SELECT ${PLEDGE_VIEW_COLUMNS},${recordedColumns('fundraising_pledges')} FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=$2`,[tenant,id]);
       if(!row)notFound('Pledge was not found.');
       return (await pledgeViews(session,tenant,[row],at))[0];
     });
@@ -558,7 +562,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
     const tenant=assertUuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=offsetOf(offset),party=optionalUuid(partyId,'Donor'),state=enumOrNull(status,rules.PLEDGE_STATUSES,'Pledge status'),at=asOfOf(asOf);
     return tenantPool.withTenantSession(tenant,async session=>{
       const {rows}=await session.query(
-        `/*fr-pledge:list*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND ($2::uuid IS NULL OR party_id=$2) AND ($3::text IS NULL OR status=$3)
+        `/*fr-pledge:list*/ SELECT ${PLEDGE_VIEW_COLUMNS},${recordedColumns('fundraising_pledges')} FROM fundraising_pledges WHERE tenant_id=$1 AND ($2::uuid IS NULL OR ${inGroup('party_id',2)}) AND ($3::text IS NULL OR status=$3)
          ORDER BY start_date DESC,pledge_id LIMIT $4 OFFSET $5`,[tenant,party,state,take,skip]);
       return pledgeViews(session,tenant,rows,at);
     });
@@ -686,20 +690,24 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
         `/*fr-summary:donor*/ SELECT COALESCE(SUM(gift.amount_cents),0)::text AS lifetime_cents,COUNT(*)::int AS gift_count,MIN(gift.gift_date)::text AS first_gift_date,MAX(gift.gift_date)::text AS last_gift_date,
            COALESCE(MAX(gift.amount_cents),0)::text AS largest_gift_cents,
            COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$4::int),0)::text AS current_cents,
-           COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$5::int),0)::text AS previous_cents
+           COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$5::int),0)::text AS previous_cents,
+           ARRAY(SELECT earlier.display_name FROM parties earlier WHERE earlier.tenant_id=$1 AND ${inGroup('earlier.party_id',2)} AND earlier.status='merged'
+             AND (EXISTS(SELECT 1 FROM fundraising_gifts own WHERE own.tenant_id=$1 AND own.party_id=earlier.party_id) OR EXISTS(SELECT 1 FROM fundraising_pledges own WHERE own.tenant_id=$1 AND own.party_id=earlier.party_id))
+           ORDER BY 1) AS earlier_names
          FROM fundraising_gifts gift
          LEFT JOIN (SELECT DISTINCT ON (gift_id) gift_id,fiscal_start_year FROM fundraising_fiscal_assignments WHERE tenant_id=$1 ORDER BY gift_id,assignment_version DESC) fa
            ON fa.gift_id=gift.gift_id
-         WHERE gift.tenant_id=$1 AND gift.party_id=$2 AND gift.status='posted' AND gift.gift_type NOT IN ('fee_payment','in_kind') AND gift.gift_date<=$3::date`,
+         WHERE gift.tenant_id=$1 AND ${inGroup('gift.party_id',2)} AND gift.status='posted' AND gift.gift_type NOT IN ('fee_payment','in_kind') AND gift.gift_date<=$3::date`,
         [tenant,party,at,Number(current.start.slice(0,4)),Number(previous.start.slice(0,4)),startMonth]);
       const {rows:open}=await session.query(
-        `/*fr-pledge:open*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND party_id=$2 AND status IN ('active','paused')`,[tenant,party]);
+        `/*fr-pledge:open*/ SELECT ${PLEDGE_VIEW_COLUMNS} FROM fundraising_pledges WHERE tenant_id=$1 AND ${inGroup('party_id',2)} AND status IN ('active','paused')`,[tenant,party]);
       const pledges=await pledgeViews(session,tenant,open,at);
       return {
         partyId:party,currency:settings?.baseCurrency??null,lifetimeCents:safe(row.lifetime_cents,'Lifetime total'),giftCount:Number(row.gift_count),
         firstGiftDate:row.first_gift_date??null,lastGiftDate:row.last_gift_date??null,largestGiftCents:safe(row.largest_gift_cents,'Largest gift'),
         currentFiscalYear:{label:current.label,totalCents:safe(row.current_cents,'Fiscal year total')},previousFiscalYear:{label:previous.label,totalCents:safe(row.previous_cents,'Fiscal year total')},
-        openPledgeBalanceCents:pledges.reduce((total,item)=>total+item.balanceCents,0),overduePledgeCents:pledges.reduce((total,item)=>total+item.overdueCents,0)
+        openPledgeBalanceCents:pledges.reduce((total,item)=>total+item.balanceCents,0),overduePledgeCents:pledges.reduce((total,item)=>total+item.overdueCents,0),
+        ...(row.earlier_names?.length?{earlierNames:row.earlier_names}:{})
       };
     });
   }

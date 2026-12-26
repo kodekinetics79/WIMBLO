@@ -114,6 +114,13 @@ const parseQuery=(req)=>{
   if(!Number.isSafeInteger(offset)||offset<0)persistenceFail(PERSISTENCE_CODES.INVALID,'Offset must be zero or a positive integer.');
   return {type:type??null,search:typeof req.query.search==='string'?req.query.search.trim()||null:null,limit,offset};
 };
+// Pickers leave merged records out on the server, so they cannot use up the limit.
+const parseExcludeMerged=(req)=>{
+  const value=req.query.excludeMerged;
+  if(value===undefined)return {};
+  if(!['true','false'].includes(value))persistenceFail(PERSISTENCE_CODES.INVALID,'Exclude merged must be true or false.');
+  return {excludeMerged:value==='true'};
+};
 const relationshipFilterSchema=z.object({partyId:uuid.optional(),direction:z.enum(['both','from','to']).optional()});
 const parseSalesQuery=(req,allowedStatuses)=>{
   const status=req.query.status;
@@ -182,7 +189,7 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
   }
   const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId,auditSession:req.productionSession});
 
-  app.get('/api/crm/parties',...read,async(req,res)=>res.json({parties:await crmService.listParties({...parseQuery(req),...context(req)})}));
+  app.get('/api/crm/parties',...read,async(req,res)=>res.json({parties:await crmService.listParties({...parseQuery(req),...parseExcludeMerged(req),...context(req)})}));
   app.get('/api/crm/parties/:partyId',...read,async(req,res)=>res.json({party:await crmService.getParty({partyId:req.params.partyId,...context(req)})}));
   app.post('/api/crm/people',...write,async(req,res)=>res.status(201).json({party:await crmService.createPerson({...parse(personSchema,req.body),...context(req)})}));
   app.post('/api/crm/organizations',...write,async(req,res)=>res.status(201).json({party:await crmService.createOrganization({...parse(organizationSchema,req.body),...context(req)})}));

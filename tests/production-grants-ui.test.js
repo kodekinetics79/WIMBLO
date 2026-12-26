@@ -356,6 +356,7 @@ test('the funder picker searches parties but shows only organizations and offers
   input.props.onChange({target:{value:'riv'}});tree=h.render(props);
   h.effects().at(-1).fn();await flush();tree=h.render(props);
   assert.match(client.calls[0].path,/^\/crm\/parties\?/);assert.equal(queryOf(client.calls[0].path).search,'riv');assert.equal(queryOf(client.calls[0].path).type,'organization');
+  assert.equal(queryOf(client.calls[0].path).excludeMerged,'true','merged records are left out before the limit');
   const text=textOf(tree);
   assert.match(text,/Riverbend Community Fund/);assert.match(text,/Harbor Trust/);assert.doesNotMatch(text,/Morgan Rivera/,'a person can never be a funder');
   assert.doesNotMatch(renderToStaticMarkup(tree),/Create|Add (a )?(funder|organization)|New organization/i);
@@ -1049,4 +1050,12 @@ test('grants source stays inside the house rules: no network, storage, dialogs, 
   assert.ok(grants.length>100,'grants CSS block exists');
   assert.doesNotMatch(grants,/#[0-9a-fA-F]{3,8}\b|rgba?\(|gradient|box-shadow/);
   assert.deepEqual([...new Set([...grants.matchAll(/max-width:(\d+)px/g)].map(match=>match[1]))].sort(),['700','900']);
+});
+
+test('pipeline and grant detail name a merged funder as it is now and say which record holds the grant',()=>{
+  const merged={funderName:'Old Funder',funderPersonId:ID(11),funderRecordedName:'Old Funder',funderPersonName:'New Funder'};
+  const {default:Pipeline}=bundle('src/production/GrantsPipeline.jsx');
+  assert.match(html(Pipeline,pipelineProps(stubClient({}),{seed:{pipeline:{grants:[grant(merged)],nextCursor:null}}})),/<td>New Funder<div>Recorded under Old Funder<\/div><\/td>/);
+  const markup=detailMarkup({},{detail:detail({grant:grant(merged)}),reconciliation:reconciliation()});
+  assert.match(markup,/<p>New Funder<\/p>/);assert.match(markup,/Recorded under Old Funder, an earlier record of this organization/);
 });

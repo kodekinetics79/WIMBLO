@@ -28,7 +28,8 @@ function recipientSearch(client,activeOnly){
  }};
 }
 
-function verifyEntries(entries,partyId){
+// `person` is who the requested record is now, when it has since been merged.
+function verifyEntries(entries,partyId,person=partyId){
  check(Array.isArray(entries)&&entries.length<=(partyId?10:50));
  const ids=new Set();
  for(const entry of entries){
@@ -38,7 +39,7 @@ function verifyEntries(entries,partyId){
   if(entry.status==='withdrawn')check(stamp(entry.withdrawnAt)&&validReason(entry.reason));
   else check(entry.withdrawnAt===null&&entry.reason===null);
   if(partyId){
-   check(entry.partyId===partyId&&id(entry.giftId)&&typeof entry.giftDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(entry.giftDate));
+   check((entry.partyId===partyId||entry.partyId===person)&&id(entry.giftId)&&typeof entry.giftDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(entry.giftDate));
    check(entry.externalRef===null||text(entry.externalRef));
   }
  }
@@ -50,7 +51,8 @@ function verifyLedger(data,gift,saved){
  const open=new Set();
  for(const entry of data.entries){
   if(entry.status==='withdrawn')continue;
-  const key=entry.partyId+'/'+entry.kind;
+  // A credit two records of one person both hold is listed twice and counted once.
+  const key=entry.countedElsewhere?entry.recognitionId:entry.partyId+'/'+entry.kind;
   check(!open.has(key));open.add(key);
   if(entry.status==='active'&&data.giftVersion===gift.version)check(canGrant(gift)&&(entry.kind!=='soft_credit'||entry.partyId!==gift.partyId));
  }
@@ -69,7 +71,7 @@ function verifyLedger(data,gift,saved){
 }
 
 function Entry({entry,showGift=false}){
- const {terms}=useWording(),giftWord=terms.gift.singular;
+ const {terms}=useWording(),giftWord=terms.gift.singular,person=lower(terms.person.singular);
  return <>
   <div><strong>{entry.displayName}</strong> · {kinds[entry.kind]} · <strong>{statuses[entry.status]}</strong></div>
   <div id={'fr-rec-id-'+entry.recognitionId}>Record ID <code>{entry.partyId}</code></div>
@@ -77,7 +79,9 @@ function Entry({entry,showGift=false}){
   <div>Added <time dateTime={entry.createdAt}>{entry.createdAt.slice(0,10)}</time>
    {entry.withdrawnAt?<> · Withdrawn <time dateTime={entry.withdrawnAt}>{entry.withdrawnAt.slice(0,10)}</time> · {entry.reason}</>:null}
   </div>
-  {entry.status==='ineligible'?<p>This {lower(giftWord)} or recipient no longer qualifies. The original record remains in history.</p>:null}
+  {entry.recordedName?<div>Recorded under {entry.recordedName}, an earlier record of this {person}.</div>:null}
+  {entry.countedElsewhere?<p>This is a second copy of a credit this {person} already holds, so it is never counted again. The original record remains in history.</p>:
+   entry.status==='ineligible'?<p>This {lower(giftWord)} or recipient no longer qualifies. The original record remains in history.</p>:null}
  </>;
 }
 
@@ -233,7 +237,7 @@ export function RecognitionDirectory({client,access,renderGift}){
    const result=await createFundraisingApi(client).listRecognition({partyId,limit:10,offset},{signal});
    if(signal.aborted)return;
    check(result.partyId===partyId&&typeof result.hasMore==='boolean');
-   verifyEntries(result.entries,partyId);
+   verifyEntries(result.entries,partyId,result.personPartyId);
    check(!result.hasMore||result.entries.length===10);
    setPage({...result,offset});
   }catch(e){

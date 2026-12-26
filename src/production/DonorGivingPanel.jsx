@@ -19,7 +19,7 @@ export default function DonorGivingPanel({client,partyId,locale,seed}){
   else if(!summary.giftCount&&!summary.openPledgeBalanceCents)body=<p>No {lower(terms.gift.plural)} recorded for this {lower(terms.donor.singular)}.</p>;
   else{
     const money=cents=>formatMoney(cents,summary.currency,locale);
-    body=<dl className="fr-facts">
+    body=<>{summary.earlierNames?<p>Includes giving recorded under {summary.earlierNames.join(', ')}.</p>:null}<dl className="fr-facts">
       <div><dt>Lifetime giving</dt><dd className="fr-num">{money(summary.lifetimeCents)}</dd></div><div><dt>{terms.gift.plural}</dt><dd>{summary.giftCount}</dd></div>
       <div><dt>First {giftWord}</dt><dd>{summary.firstGiftDate||'—'}</dd></div><div><dt>Last {giftWord}</dt><dd>{summary.lastGiftDate||'—'}</dd></div>
       <div><dt>Largest {giftWord}</dt><dd className="fr-num">{money(summary.largestGiftCents)}</dd></div>
@@ -27,7 +27,7 @@ export default function DonorGivingPanel({client,partyId,locale,seed}){
       <div><dt>Fiscal year {summary.previousFiscalYear?.label}</dt><dd className="fr-num">{money(summary.previousFiscalYear?.totalCents)}</dd></div>
       <div><dt>Open pledge balance</dt><dd className="fr-num">{money(summary.openPledgeBalanceCents)}</dd></div>
       {summary.overduePledgeCents>0?<div><dt>Overdue pledge amount</dt><dd className="fr-num"><span aria-hidden="true">! </span>{money(summary.overduePledgeCents)} overdue</dd></div>:null}
-    </dl>;
+    </dl></>;
   }
   return <section className="fr-donor-panel" aria-labelledby="fr-donor-title"><h3 id="fr-donor-title">Giving</h3>{body}</section>;
 }

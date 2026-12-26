@@ -4,6 +4,7 @@ import {PDF_SIZES,pdfWarnings} from './fundraisingPdf.js';
 import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
+import {inGroup,recordedColumns,recordedFields} from './partyGroup.js';
 
 // Fundraising receipts: profile approval, prepare, issue, void, reissue, list and get.
 // Rules are ported from the legacy register (server/receipts.js) onto the typed tables of the fundraising pack plan.
@@ -168,7 +169,8 @@ const mapReceipt=row=>({
   receiptId:row.receipt_id,giftId:row.gift_id,partyId:row.party_id,status:row.status,receiptNumber:row.receipt_number??null,profileVersion:Number(row.profile_version),
   snapshot:verifiedSnapshot(row),snapshotSha256:row.snapshot_sha256,monetaryCents:dbCents(row.monetary_cents,'Receipt value'),currency:row.currency,
   issueDate:dateText(row.issue_date),channel:row.issue_channel??null,priorReceiptId:row.prior_receipt_id??null,voidReason:row.void_reason??null,
-  version:Number(row.version),createdAt:instant(row.created_at)
+  version:Number(row.version),createdAt:instant(row.created_at),
+  ...recordedFields(row)
 });
 
 export function createFundraisingReceiptService({tenantPool,moduleService,auditService=null,clock=()=>new Date()}={}){
@@ -247,7 +249,6 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
       [tenant,gift.partyId]
     );
     if(!partyRow)notFound('Party was not found.');
-    if(partyRow.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
     const allocations=allocationRows.map(r=>({designationId:r.designation_id,amountCents:dbCents(r.amount_cents,'Allocation amount')}));
     return buildReceiptSnapshot({profile,party:{partyId:partyRow.party_id,displayName:partyRow.display_name,partyType:partyRow.party_type},gift,allocations,request,policy});
   }
@@ -339,8 +340,8 @@ export function createFundraisingReceiptService({tenantPool,moduleService,auditS
     const limit=input.limit===undefined?50:input.limit;
     if(!Number.isSafeInteger(limit)||limit<1||limit>100)invalid('Limit must be between 1 and 100.');
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*receipt:list*/ SELECT ${RECEIPT_COLUMNS} FROM fundraising_receipts
-       WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2) AND ($3::uuid IS NULL OR party_id=$3) AND ($4::uuid IS NULL OR gift_id=$4)
+      `/*receipt:list*/ SELECT ${RECEIPT_COLUMNS},${recordedColumns('fundraising_receipts')} FROM fundraising_receipts
+       WHERE tenant_id=$1 AND ($2::text IS NULL OR status=$2) AND ($3::uuid IS NULL OR ${inGroup('party_id',3)}) AND ($4::uuid IS NULL OR gift_id=$4)
        ORDER BY created_at DESC,receipt_id DESC LIMIT $5`,
       [tenant,status,partyId,giftId,limit]
     ));

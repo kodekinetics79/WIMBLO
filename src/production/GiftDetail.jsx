@@ -29,7 +29,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const acknowledgedOnce=isBuiltIn(giftTerm)?`${aGift[0].toUpperCase()+aGift.slice(1)} is acknowledged once`:`${terms.gift.plural} are acknowledged once each`;
   const resource=useResource(signal=>api.getGift(giftId,{signal}),[client,giftId],seed?.detail);
   const [dialog,setDialog]=useState(null);
-  const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.partyId]:[],terms);
+  const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.personPartyId??gift.partyId]:[],terms);
   const gate=resourceGate(resource,{loading:`Opening the ${giftWord}…`});
   const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':`Back to ${lower(terms.gift.plural)}`}</button>:null;
   if(gate)return <section aria-label={giftTerm}>{back}{gate}</section>;
@@ -39,7 +39,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const blocked=hasReceipt?{'aria-disabled':true,'aria-describedby':'fr-receipt-block'}:{};
   const close=()=>setDialog(null),done=updated=>{setDialog(null);resource.reload();onChanged?.(updated);};
   const reload=()=>{setDialog(null);resource.reload();};
-  const donorName=names(gift.partyId);
+  const donorName=names(gift.personPartyId??gift.partyId);
   const pathOf=id=>{const found=designations.find(item=>item.designationId===id);return found?designationPath(found,designations):'Unknown designation';};
   const dialogs={
     void:<FundraisingActionDialog title={`Void ${giftWord}`} idPrefix="fr-void" description={`Voiding takes this ${giftWord} out of every total. It cannot be undone.`}
@@ -72,8 +72,8 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
       <h2 id="fr-gift-title">{giftTerm} of {money(gift.amountCents)}</h2></div>{statusBadge(gift.status,GIFT_STATUSES)}</header>
     {gift.status!=='posted'?<p className="fr-note">This {giftWord} is {gift.status}{gift.statusReason?`: ${gift.statusReason}`:''}{gift.refundDate?` (refunded ${gift.refundDate})`:''}. It no longer counts toward totals.</p>:null}
     <dl className="fr-facts">
-      <div><dt>{terms.donor.singular}</dt><dd>{donorName}</dd></div>
-       <div><dt>Transaction date</dt><dd>{gift.giftDate}</dd></div><div><dt>Reporting fiscal year</dt><dd>{gift.fiscalAssignment?.fiscalYearLabel||'From transaction date'}</dd></div>
+      <div><dt>{terms.donor.singular}</dt><dd>{donorName}{gift.recordedName?<div>Recorded under {gift.recordedName}, an earlier record of this {donorWord}.</div>:null}</dd></div>
+      <div><dt>Transaction date</dt><dd>{gift.giftDate}</dd></div><div><dt>Reporting fiscal year</dt><dd>{gift.fiscalAssignment?.fiscalYearLabel||'From transaction date'}</dd></div>
       <div><dt>Type</dt><dd>{labelOf(GIFT_TYPES,gift.giftType)}</dd></div><div><dt>Payment method</dt><dd>{labelOf(PAYMENT_METHODS,gift.paymentMethod)}</dd></div>
       <div><dt>Kind</dt><dd>{labelOf(GIFT_KINDS,gift.giftKind)}</dd></div><div><dt>Campaign</dt><dd>{campaigns.find(item=>item.campaignId===gift.campaignId)?.name||'No campaign'}</dd></div>
       <div><dt>External reference</dt><dd>{gift.externalRef||'None'}</dd></div><div><dt>Notes</dt><dd>{gift.notes||'None'}</dd></div>

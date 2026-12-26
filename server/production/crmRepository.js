@@ -340,10 +340,11 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     return mapParty(row);
   }
 
-  async function listParties(tenantId,{type=null,search=null,limit=50,offset=0}={}){
+  async function listParties(tenantId,{type=null,search=null,limit=50,offset=0,excludeMerged=false}={}){
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset);
     if(type!==null)oneOf(type,PARTY_TYPES,'Party type');
     if(search!==null&&search!==undefined)text(search,'Search',100);
+    if(typeof excludeMerged!=='boolean')fail('Exclude merged must be true or false.');
     const values=[tenant,type,typeof search==='string'?search.replace(/[\\%_]/g,'\\$&'):search,take,skip];
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
       `/*party:list*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date,pe.is_deceased,
@@ -351,7 +352,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
        FROM parties p
        LEFT JOIN people pe ON pe.tenant_id=p.tenant_id AND pe.party_id=p.party_id
        LEFT JOIN organizations o ON o.tenant_id=p.tenant_id AND o.party_id=p.party_id
-       WHERE p.tenant_id=$1 AND ($2::text IS NULL OR p.party_type=$2) AND ($3::text IS NULL OR p.display_name ILIKE '%' || $3 || '%' ESCAPE '\\')
+       WHERE p.tenant_id=$1 AND ($2::text IS NULL OR p.party_type=$2) AND ($3::text IS NULL OR p.display_name ILIKE '%' || $3 || '%' ESCAPE '\\')${excludeMerged?" AND p.status<>'merged'":''}
        ORDER BY p.display_name,p.party_id
        LIMIT $4 OFFSET $5`,
       values

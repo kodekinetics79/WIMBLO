@@ -74,7 +74,7 @@ export function GiftLinkDialog({client,grant,giftLinks=[],today,locale,seedGifts
     :remaining===0?'The award is fully linked. There is no room for another '+giftWord+'.'
     :!validVersion(grant.version)?'Reload the grant to check its current award.':null;
   const gifts=useGiftPages(client,grant,seedGifts,!awardBlock);
-  const candidates=awardBlock?[]:gifts.items.filter(item=>item.giftType==='grant'&&item.status==='posted'&&item.partyId===grant.funderPartyId&&
+  const candidates=awardBlock?[]:gifts.items.filter(item=>item.giftType==='grant'&&item.status==='posted'&&(item.personPartyId??item.partyId)===(grant.funderPersonId??grant.funderPartyId)&&
     item.currency===grant.currency&&item.giftDate<=today&&!item.pledgeId&&!linked.has(item.giftId)&&Number.isSafeInteger(item.amountCents)&&item.amountCents>0);
   const eligible=candidates.filter(item=>item.amountCents<=remaining&&validVersion(item.version));
   const overLimit=candidates.some(item=>item.amountCents>remaining);

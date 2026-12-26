@@ -24,7 +24,9 @@ export default function FundraisingGifts({client,access,currency,settings,refere
   const rangeError=filters.from&&filters.to&&filters.from>filters.to?'The start date must be on or before the end date.':'';
   const resource=useResource(signal=>api.listGifts(giftQuery(applied),{signal}),[client,applied],seed?.gifts);
   const {terms}=useWording(),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural);
-  const names=useDonorNames(donors,(resource.data?.gifts||[]).map(item=>item.partyId),terms);
+  const names=useDonorNames(donors,(resource.data?.gifts||[]).map(item=>item.personPartyId??item.partyId),terms);
+  const donorOf=item=>names(item.personPartyId??item.partyId);
+  const viewLabel=item=>`View ${giftWord} of ${formatMoney(item.amountCents,currency,locale)} from ${donorOf(item)}${item.recordedName?`, recorded under ${item.recordedName}`:''}`;
   const campaigns=reference?.campaigns||[],designations=reference?.designations||[],campaignName=id=>campaigns.find(item=>item.campaignId===id)?.name||(id?'Unknown campaign':'No campaign');
   const money=cents=>formatMoney(cents,currency,locale);
   const set=event=>setFilters(current=>({...current,[event.target.name]:event.target.value}));
@@ -71,11 +73,13 @@ export default function FundraisingGifts({client,access,currency,settings,refere
         <th scope="col">Receipt</th>
         <th scope="col">Acknowledgement</th>
         <th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-      <tbody>{gifts.map(item=><tr key={item.giftId}><td>{item.giftDate}</td><td>{names(item.partyId)}</td><td className="fr-num">{money(item.amountCents)}</td><td>{labelOf(GIFT_TYPES,item.giftType)}</td>
+      <tbody>{gifts.map(item=><tr key={item.giftId}><td>{item.giftDate}</td>
+        <td>{donorOf(item)}{item.recordedName?<div>Recorded under {item.recordedName}</div>:null}</td>
+        <td className="fr-num">{money(item.amountCents)}</td><td>{labelOf(GIFT_TYPES,item.giftType)}</td>
         <td>{campaignName(item.campaignId)}</td><td>{statusBadge(item.status,GIFT_STATUSES)}</td><td>{item.activeReceipt?.receiptNumber||'None'}</td>
         <td>{item.acknowledgement?`Acknowledged ${item.acknowledgement.acknowledgedOn}`:'Not acknowledged'}</td>
-        <td><button type="button" className="prod-secondary" aria-label={`View ${giftWord} of ${money(item.amountCents)} from ${names(item.partyId)}`}
-           onClick={()=>setView({name:'detail',giftId:item.giftId})}>View</button></td></tr>)}</tbody>
+        <td><button type="button" className="prod-secondary" aria-label={viewLabel(item)}
+          onClick={()=>setView({name:'detail',giftId:item.giftId})}>View</button></td></tr>)}</tbody>
     </table></div>:null}
     {gifts.length?<p role="status">Showing {gifts.length} {gifts.length===1?giftWord:giftsWord}{resource.data.asOf?` as of ${resource.data.asOf}`:''}.</p>:null}
     {inlineError(more.error)}

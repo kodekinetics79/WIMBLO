@@ -56,7 +56,7 @@ export default function GrantsPipeline({client,access,locale,today,seed=null,onO
         <th scope="col">Next milestone</th>
         <th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{grants.map(item=><tr key={item.grantId}>
-        <th scope="row">{item.name}</th><td>{item.funderName}</td><td>{statusBadge(item.stage,GRANT_STAGES)}</td>
+        <th scope="row">{item.name}</th><td>{item.funderPersonName??item.funderName}{item.funderRecordedName?<div>Recorded under {item.funderRecordedName}</div>:null}</td><td>{statusBadge(item.stage,GRANT_STAGES)}</td>
         <td className="fr-num">{money(item.requestedCents,item.currency)}</td><td className="fr-num">{Number.isSafeInteger(item.awardedCents)?money(item.awardedCents,item.currency):'Not awarded'}</td>
         <td>{item.applicationDeadline}{['prospect','preparing'].includes(item.stage)&&item.applicationDeadline<today?<> <span className="fr-flag"><span aria-hidden="true">!</span> Deadline passed</span></>:null}</td>
         <td>{item.nextMilestoneDue?`${item.nextMilestoneDue}${item.openMilestoneCount?` (${item.openMilestoneCount} open)`:''}`:'None'}</td>
