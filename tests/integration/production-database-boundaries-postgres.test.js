@@ -2584,7 +2584,7 @@ test('tenant logical backup restores and verifies every production CRM and found
      'UPDATE membership_access_events SET assigned=false','DELETE FROM membership_access_events',
      'UPDATE membership_renewal_requests SET requested=false','DELETE FROM membership_renewal_requests',
      'UPDATE membership_dues SET amount_minor=1','DELETE FROM membership_dues',
-     'TRUNCATE payment_source_events,membership_dues,membership_renewal_requests,membership_access_events,membership_terms,membership_plans,membership_requests']){
+     'TRUNCATE payment_source_events,payment_offline_events,membership_dues,membership_renewal_requests,membership_access_events,membership_terms,membership_plans,membership_requests']){
     await assert.rejects(()=>target.owner.withTransaction(tenantId,s=>s.query(sql)),
      error=>error.detail?.pgCode==='42501'&&/immutable/i.test(error.message));
    }
