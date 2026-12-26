@@ -1,8 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {intelligenceAccess,intelligenceApi} from './IntelligenceApi.js';
 import {useWording} from './wording.jsx';
 import './Intelligence.css';
+import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 
 export function Time({value,precise=false}){
@@ -25,8 +27,10 @@ export function IntelligenceSession({client,access}){
  const [checking,setChecking]=useState(null),[saving,setSaving]=useState(false);
  const [pending,setPending]=useState(null);
  const active=useRef(null),cursor=useRef(1),decision=useRef(null),retry=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const {write}=intelligenceAccess(access),api=intelligenceApi(client);
  const {policy,list,verified}=view;
+ const {terms}=useWording();
 
  function cancel(){
   const op=active.current;
@@ -38,20 +42,23 @@ export function IntelligenceSession({client,access}){
  function unknown(body){
   retry.current=body;setPending(body);setSaving(false);setView({});close();
  }
- function fail(status,accepted=false,confirmed){
+ function fail(status,accepted=false,confirmed,takeFocus=true){
+  hold.settle();
   setChecking(null);setSaving(false);close();
   // Keep opt-out available only after this read confirmed administrator access.
   const retain=write&&confirmed?.enabled&&![401,403,404].includes(status);
-  setView({policy:retain?confirmed:null,error:(accepted?'Setting saved. ':'')+message(status),focus:true});
+  setView({policy:retain?confirmed:null,error:(accepted?'Setting saved. ':'')+message(status),focus:takeFocus});
  }
  function begin(type,body){
   cancel();
-  const op={type,body,controller:new AbortController()};
+  // Only a read the person asked for is compared; an action shows its own result.
+  if(type!=='read'&&type!=='poll')hold.start(false);
+  const op={type,body,takeFocus:type==='poll'?hold.keep():true,controller:new AbortController()};
   active.current=op;
   op.timer=window.setTimeout(()=>{
    if(active.current!==op)return;
    cancel();
-   if(type==='save')unknown(body);else fail(undefined,false,op.confirmed);
+   if(type==='save')unknown(body);else fail(undefined,false,op.confirmed,op.takeFocus);
   },10000);
   return op.controller.signal;
  }
@@ -62,6 +69,7 @@ export function IntelligenceSession({client,access}){
  async function refresh(page=1,quiet=false,saved=null){
   if(document.hidden||retry.current||active.current?.type==='save')return;
   if(quiet&&active.current)return;
+  if(!quiet)hold.start(!saved);
   const signal=begin(quiet?'poll':'read');
   if(!quiet){setChecking(null);setView({loading:true});}
   try{
@@ -69,21 +77,21 @@ export function IntelligenceSession({client,access}){
    if(decision.current&&decision.current.expectedVersion!==current.version)close();
    if(saved&&current.version<saved.version)throw new Error();
    if(!current.enabled){
-    cursor.current=1;setView({policy:current,focus:!quiet});return;
+    hold.settle();cursor.current=1;setView({policy:current,focus:!quiet});return;
    }
    active.current.confirmed=current;
    let data=await api.list(page,current.version,signal);if(signal.aborted)return;
    if(!data.items.length&&page>1){
     data=await api.list(1,current.version,signal);if(signal.aborted)return;
    }
-   cursor.current=data.page;
+   hold.settle();cursor.current=data.page;
    setView(previous=>{
     const checked=previous.verified;
     const keep=quiet&&checked?.policyVersion===current.version&&data.items.some(item=>matches(item,checked.item))&&
      Date.parse(data.asOf)-Date.parse(checked.verifiedAt)<300000;
     return {policy:current,list:data,verified:keep?checked:null,focus:!quiet};
    });
-  }catch(err){if(!signal.aborted)fail(err?.status,Boolean(saved),active.current?.confirmed);}
+  }catch(err){if(!signal.aborted)fail(err?.status,Boolean(saved),active.current?.confirmed,active.current?.takeFocus);}
   finally{finish(signal);}
  }
  async function verify(item){
@@ -141,9 +149,10 @@ export function IntelligenceSession({client,access}){
   };
  },[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(view.focus||pending)focus.current?.focus();
+  if(free&&(view.focus||pending))focus.current?.focus();
  },[view,pending]);
 
  return <section className="fr-workspace intel" aria-label="Intelligence">
@@ -179,7 +188,7 @@ export function IntelligenceSession({client,access}){
     <button type="button" className="prod-secondary" onClick={()=>refresh(list.page)}>Refresh priorities</button>
    </div>
    <small>Updated <Time value={list.asOf}/>{list.hasMore||list.page>1?' · Page '+list.page:null}</small>
-   {list.items.length?<><p>To edit a task, open its record in People &amp; organizations or Sales.</p>
+   {list.items.length?<><p>To edit a task, open its record in {terms.person.plural} &amp; {lower(terms.organization.plural)} or Sales.</p>
     <ol className="intel-list" aria-label="Tasks in due order">
      {list.items.map(item=>{
       const checked=matches(verified?.item,item);

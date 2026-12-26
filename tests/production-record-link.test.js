@@ -1,11 +1,12 @@
-import test from 'node:test';
 import {wordingModules} from './wording-test-support.js';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as recordLink from '../src/production/recordLink.js';
+import {resolveTerms} from '../shared/organizationWording.js';
 
 const {readLink,linkPath}=recordLink;
 const A='20000000-0000-4000-8000-00000000000a',B='20000000-0000-4000-8000-00000000000b',FAR='20000000-0000-4000-8000-00000000000f';
@@ -45,12 +46,12 @@ const modules=[{code:'core',state:'enabled',capabilities:{read:true,write:true}}
 const session={identity:{identityId:'identity',displayName:'Staff User'},membership:{membershipId:'membership',tenantId:'tenant',role:'staff'}};
 const relationship=()=>null,relationshipModule={__esModule:true,default:relationship};
 
-async function open(path,respond,role='staff'){
+async function open(path,respond,role='staff',dependencies={}){
  const page=browser(path),calls=[],priorWindow=globalThis.window,priorDocument=globalThis.document;
  globalThis.window=page.window;
  globalThis.document={activeElement:null,body:{},getElementById:()=>({focus(){}})};
  const client={request:async url=>{calls.push(url);return respond(url);}};
- const render=workspace({'./RelationshipWorkspace.jsx':relationshipModule});
+ const render=workspace({'./RelationshipWorkspace.jsx':relationshipModule,...dependencies});
  const props={client,session:{...session,membership:{...session.membership,role}},memberships:[],modules};
  let tree;
  const settle=async()=>{for(let pass=0;pass<4;pass++){tree=render(props);await flush();}tree=render(props);return tree;};
@@ -290,5 +291,42 @@ test('Back and Forward to a link wait for the unsaved-changes prompt',async()=>{
   asked[0]();guard.current=null;await app.settle();
   assert.equal(app.page.current(),`/?view=people&id=${B}`);
   assert.equal(app.shown(),B);
+ }finally{app.close();}
+});
+
+// Settings arrive after the workspace has opened the link, and the sidebar then takes the workspace's words.
+test('new workspace words relabel the sidebar without reopening the link',async()=>{
+ let terms=resolveTerms();
+ const wording={'./wording.jsx':{useWording:()=>({organizationType:'charity',terms,apply(){}})}};
+ for(const path of [`/?view=people&id=${FAR}`,'/?view=nowhere']){
+  terms=resolveTerms();
+  const app=await open(path,directory,'staff',wording);
+  try{
+   element(app)?.props.onCreationFocused();await app.settle();
+   const calls=[...app.calls],address=app.page.current(),notice=app.html().match(/role="alert">[^<]*/g);
+   terms=resolveTerms('charity',{person:{singular:'Fellow',plural:'Fellows'},organization:{singular:'Guild',plural:'Guilds'}});
+   await app.settle();
+   assert.match(app.html(),/Fellows &amp; guilds|Fellows &amp; Guilds/,path);
+   assert.deepEqual(app.calls,calls,`${path}: no extra request`);
+   assert.equal(app.page.current(),address,path);
+   assert.equal(element(app)?.props.focusAfterCreate??false,false,`${path}: no new focus request`);
+   assert.deepEqual(app.html().match(/role="alert">[^<]*/g),notice,`${path}: the notice is unchanged`);
+  }finally{app.close();}
+ }
+});
+
+test('new workspace words do not restart a linked record that is still loading',async()=>{
+ let terms=resolveTerms(),release;
+ const held=new Promise(resolve=>release=resolve);
+ const app=await open(`/?view=people&id=${FAR}`,url=>url===`/crm/parties/${FAR}`?held:directory(url),'staff',
+  {'./wording.jsx':{useWording:()=>({organizationType:'charity',terms,apply(){}})}});
+ try{
+  const requests=()=>app.calls.filter(url=>url===`/crm/parties/${FAR}`).length;
+  const before=requests();assert.ok(before);
+  terms=resolveTerms('charity',{person:{singular:'Fellow',plural:'Fellows'}});
+  await app.settle();
+  assert.equal(requests(),before,'the request in flight is left to finish');
+  release({party:party(FAR,'Far Away')});await app.settle();
+  assert.equal(app.shown(),FAR);
  }finally{app.close();}
 });

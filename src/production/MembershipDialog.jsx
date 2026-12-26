@@ -1,10 +1,14 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
-import {createMembershipApi,memberCommand,nextDay,titles,renewable} from './MembershipApi.js';
+import {createMembershipApi,memberCommand,nextDay,actionTitles,renewable} from './MembershipApi.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const confirm={create:'Save plan',edit:'Save plan',retire:'Confirm retirement',reopen:'Confirm reopening',
  enroll:'Confirm enrollment',renew:'Confirm renewal',cancel:'Confirm cancellation'};
 export function MemberPicker({client,party,onChange,onRefused,disabled}){
+ const {terms}=useWording();
+ const one=lower(terms.member.singular),many=lower(terms.member.plural);
  const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[view,setView]=useState(null);
  const input=useRef(null);
  const search=query.trim();
@@ -27,17 +31,17 @@ export function MemberPicker({client,party,onChange,onRefused,disabled}){
  function page(value){setView(null);setOffset(value);input.current?.focus();}
  if(party)return <div className="mb-identity">
   <strong>{party.displayName}</strong><small>CRM record ID <code>{party.partyId}</code></small>
-  <div><button type="button" className="prod-secondary" disabled={disabled} onClick={()=>{reset();onChange(null);}}>Change member</button></div>
+  <div><button type="button" className="prod-secondary" disabled={disabled} onClick={()=>{reset();onChange(null);}}>{`Change ${one}`}</button></div>
  </div>;
  return <div className="mb-identity">
-  <label>Find a member<input ref={input} type="search" maxLength={100} autoComplete="off" disabled={disabled} value={query}
-   placeholder="Person or organization" onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
+  <label>{terms.member.singular==='Member'?'Find a member':'Find '+many}<input ref={input} type="search" maxLength={100} autoComplete="off" disabled={disabled} value={query}
+   placeholder={`${terms.person.singular} or ${lower(terms.organization.singular)}`} onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
   <small role="status">{!search?'Enter at least one character of a CRM name.':!view?'Searching…':view.error?'Search unavailable. Edit your search to try again.':
    view.rows.length?'Choose the matching record by name and ID.':'No active records on this page.'}</small>
-  {view?.rows?.length?<ul className="mb-list mb-options" aria-label="Matching members">
+  {view?.rows?.length?<ul className="mb-list mb-options" aria-label={`Matching ${many}`}>
    {view.rows.map(match=><li key={match.partyId}>
     <button type="button" disabled={disabled} className="prod-secondary" onClick={()=>{reset();onChange(match);}}>
-     <strong>{match.displayName}</strong><small>{match.partyType} · <code>{match.partyId}</code></small>
+     <strong>{match.displayName}</strong><small>{terms[match.partyType]?lower(terms[match.partyType].singular):match.partyType} · <code>{match.partyId}</code></small>
     </button>
    </li>)}
   </ul>:null}
@@ -49,6 +53,7 @@ export function MemberPicker({client,party,onChange,onRefused,disabled}){
 }
 
 export function MembershipDialog({client,access,action,row,recovery,onClose,onRefused,onSaved}){
+ const {terms}=useWording();
  const enroll=action==='enroll',renew=action==='renew',term=enroll||renew||action==='cancel';
  const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',reason:'',startsOn:'',endsOn:'',party:null,plan:null});
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -89,7 +94,7 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
  async function submit(e){
   e.preventDefault();if(flight.current)return;
   let command;
-  try{command=pending||memberCommand(access,action,row,fields);}
+  try{command=pending||memberCommand(access,action,row,fields,terms);}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={command,controller};setBusy(true);setError('');
@@ -98,8 +103,10 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
    result=await createMembershipApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400&&!pending)setError('Check the fields and dates before saving again.');
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400&&!pending)setError('Check the fields and dates before saving again.');
    else if(err?.status===400){onRefused(400);return;}
    else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
@@ -109,10 +116,11 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
  const plan=pending?.plan||fields.plan;
  const values=pending?.body||fields;
  const destructive=action==='retire'||action==='cancel';
- return <FundraisingDialog title={titles[action]} idPrefix="mb-change" onClose={close}>
-  <form aria-label={titles[action]} className="mb-form" onSubmit={submit}>
+ return <FundraisingDialog title={actionTitles(terms)[action]} idPrefix="mb-change" onClose={close}>
+  <form aria-label={actionTitles(terms)[action]} className="mb-form" onSubmit={submit}>
    {row?<div className="mb-identity">
     <strong>{row.partyName||row.name}</strong>
+    {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     {row.partyId?<><small>CRM record ID <code>{row.partyId}</code></small>
      <span>{row.planName} · {row.startsOn} through {row.endsOn} inclusive</span></>:null}
     <small>{row.enrollmentId?'Enrollment':'Plan'} ID <code>{row.enrollmentId||row.planId}</code> · Version {row.version}</small>
@@ -127,7 +135,7 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
     {action==='create'||action==='edit'?<>
      <label>Plan name<input data-autofocus="" maxLength={120} {...bind('name')}/></label>
      <label>Description<input maxLength={500} {...bind('description')} required={false}/></label>
-     <small>Choose dates for each member when enrolling. No fee or automatic renewal is set here.</small>
+     <small>Choose dates for each {lower(terms.member.singular)} when enrolling. No fee or automatic renewal is set here.</small>
     </>:null}
     {action==='retire'?<p>Retiring this plan blocks new enrollments and renewals. Existing terms keep their original dates and access.</p>:null}
     {action==='reopen'?<p>Reopening makes this plan available for new enrollments and renewals. Existing terms stay unchanged.</p>:null}

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {mayManage} from './MarketingApi.js';
 import {createDefinitionsApi} from './MarketingDefinitionsApi.js';
@@ -146,33 +147,39 @@ function Recipients({data}){
 export default function MarketingCampaigns({client,access,onRecovery}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const canWrite=mayManage(access);
  const [recoveringRun,setRecoveringRun]=useState(false);
+ // The campaign version the server said has no email provider and no earlier run: it has no results to window.
+ const [noResults,setNoResults]=useState('');
  function recoverRun(locked){setRecoveringRun(locked);onRecovery(locked);}
  function markHistorical(){setView(old=>({...old,detail:{...old.detail,current:false}}));}
- function start(){
-  flight.current?.abort();flight.current=new AbortController();setView({loading:true});
+ function start(saved){
+  hold.start(!saved||saved===view.saved);flight.current?.abort();flight.current=new AbortController();setView({loading:true});
   return flight.current.signal;
  }
  async function load(target={},saved=null){
   const {campaignId,version,page=1,back=1}=target;
-  const signal=start(),api=createCampaignApi(client);
+  const signal=start(saved),api=createCampaignApi(client);
   try{
    if(!campaignId){
     const list=await api.list(page,signal);
-    if(!signal.aborted)setView({list,back:page});
+    if(signal.aborted)return;
+    hold.settle();setView({list,back:page});
     return;
    }
    const detail=await api.detail(campaignId,version,page,signal);
    if(signal.aborted)return;
+   hold.settle();
    const notice=saved?confirmSaved(detail,saved):'';
    setView({detail,back,notice});
   }catch(err){
-   if(!signal.aborted)setView({target,saved,back,error:(saved?'Save accepted. ':'')+failure(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({target,saved,back,error:(saved?'Save accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
- useEffect(()=>{if(!view.loading)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&!view.loading)focus.current?.focus();},[view,pending]);
  const {list,detail,preview,back}=view,row=detail?.campaign;
  const historical=detail&&!detail.current;
  const target=(version=row.version,page=1)=>({campaignId:row.campaignId,version,page,back});
@@ -187,9 +194,11 @@ export default function MarketingCampaigns({client,access,onRecovery}){
   const signal=start();
   try{
    const live=await createCampaignApi(client).preview(detail,page,signal,before);
-   if(!signal.aborted)setView({detail,preview:live,back});
+   if(signal.aborted)return;
+   hold.settle();setView({detail,preview:live,back});
   }catch(err){
-   if(!signal.aborted)setView({back,target:target(),error:failure(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({back,target:target(),error:failure(err?.status)});
   }
  }
  const snapshot=row?.status==='approved';
@@ -258,8 +267,9 @@ export default function MarketingCampaigns({client,access,onRecovery}){
     <button type="button" disabled={recoveringRun} className="prod-secondary" onClick={()=>setDialog({})}>Edit campaign</button>
    </div>:null}
    {snapshot?<MarketingRuns key={row.campaignId+'-'+row.version} {...{client,access}} campaign={row} current={detail.current}
-    onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}/>:null}
-   {snapshot&&!recoveringRun?<MarketingResults key={'results-'+row.campaignId+'-'+row.version} client={client} campaign={row} onRefused={refuse}/>:null}
+    onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}
+    onUnavailable={off=>setNoResults(off?row.campaignId+'-'+row.version:'')}/>:null}
+   {snapshot&&!recoveringRun&&noResults!==row.campaignId+'-'+row.version?<MarketingResults key={'results-'+row.campaignId+'-'+row.version} client={client} campaign={row} onRefused={refuse}/>:null}
    {recipients?<section className="mk-recipient-review mk-stack" aria-label={snapshot?'Recipient snapshot':'Live preview'}>
     <h3 ref={preview?focus:null} tabIndex={-1}>{snapshot?'Recipient snapshot':'Live preview'}</h3>
     {snapshot?<>

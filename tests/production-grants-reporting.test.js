@@ -55,7 +55,7 @@ test('date ranges and plain-date filters on the new datasets compare plain dates
 test('id and integer fields filter exactly; money columns come back as numbers',async()=>{
  const funder=randomUUID(),{service,calls}=reporting({rows:[{_id:randomUUID(),name:'G',requested_cents:'250000',awarded_cents:null}]});
  const result=await service.executeReport({tenantId,actorRole:'viewer',definition:{dataset:'grants',columns:['name','requestedCents','awardedCents'],filters:[{field:'funderPartyId',operator:'eq',value:funder},{field:'requestedCents',operator:'gte',value:1000}]}});
- assert.match(calls[0].sql,/funder_party_id=\$2::uuid AND requested_cents>=\$3/);
+ assert.match(calls[0].sql,/funder_party_id=ANY\(\(SELECT public\.wimblo_crm_party_group\(\$2::uuid\)\)::uuid\[\]\) AND requested_cents>=\$3/);
  assert.deepEqual(result.rows,[{name:'G',requestedCents:250000,awardedCents:null}]);
  assert.throws(()=>validateReportDefinition({dataset:'grants',columns:['name'],filters:[{field:'funderPartyId',operator:'contains',value:'x'}]}),/filter/i);
 });

@@ -89,7 +89,7 @@ async function checkManagementNavigation(page,mobile,options){
 export async function runWorkspaceGuide(options){
  return runWorkspace(options,async(page,viewer,account,mobile)=>{
   const brief=page.locator('.operating-brief');
-  const guide=page.getByRole('region',{name:'Start with'});
+  const guide=page.getByRole('region',{name:'Quick guide'});
   const chooser=guide.getByLabel('Choose a task');
   const preview=page.getByRole('region',{name:'Directory preview'});
   await preview.getByText('No relationships yet',{exact:true}).waitFor();

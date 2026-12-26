@@ -771,6 +771,14 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 @media (forced-colors:active){
  .fr-workspace .fr-tabs button.is-active{border-color:Highlight;outline:2px solid Highlight}
 }
+.prod-sticky-head{position:sticky;top:0;z-index:10}
+.prod-sticky-head>.prod-topbar{position:relative}
+.prod-sign-in-again{position:sticky;top:0;z-index:9;display:flex;gap:12px;align-items:center;justify-content:space-between;margin:0;border:0;border-bottom:1px solid var(--alert);border-radius:0;font-size:.8125rem}
+.prod-sign-in-again p{margin:0}
+.prod-sign-in-again button{flex:none}
+@media (max-width:700px){.prod-sticky-head{display:contents}.prod-sign-in-again button{min-height:44px}}
+@media print{.prod-sign-in-again{display:none}}
+@media (min-width:901px){.production-shell:has(.prod-sign-in-again) .directory-bulk{top:11rem}}
 .prod-time-note{margin:0;font-size:.8125rem;color:var(--muted)}
 .prod-time-note.prod-inline-error{color:var(--alert)}
 input[type=datetime-local][aria-invalid=true]{border:2px solid var(--alert)}

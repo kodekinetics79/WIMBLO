@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {currentName,inGroup,personColumn,recordedColumns,recordedFields,requireUnmerged} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Active event access is required.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The event, ticket type, person or registration was not found.');
@@ -29,16 +30,15 @@ async function detail(db,tenantId,eventId){
  const {rows:tickets}=await db.query(`/*events:tickets*/ SELECT t.ticket_type_id,t.name,t.capacity,${totals}
   FROM event_ticket_types t LEFT JOIN event_registrations r ON r.tenant_id=t.tenant_id AND r.event_id=t.event_id AND r.ticket_type_id=t.ticket_type_id
   WHERE t.tenant_id=$1 AND t.event_id=$2 GROUP BY t.ticket_type_id,t.name,t.capacity ORDER BY t.name,t.ticket_type_id`,scope);
- const {rows:registrations}=await db.query(`/*events:registrations*/ SELECT r.registration_id,r.ticket_type_id,r.party_id,p.display_name,
-  r.status,r.version,r.created_at,r.checked_in_at,r.cancelled_at FROM event_registrations r
-  JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=r.party_id
+ const {rows:registrations}=await db.query(`/*events:registrations*/ SELECT r.registration_id,r.ticket_type_id,r.party_id,${currentName('r.party_id','display_name')},
+  r.status,r.version,r.created_at,r.checked_in_at,r.cancelled_at,${recordedColumns('r')} FROM event_registrations r
   WHERE r.tenant_id=$1 AND r.event_id=$2 ORDER BY r.queue_number`,scope);
  const {rows:activities}=await db.query(`/*events:history*/ SELECT activity_id,action,registration_id,actor_identity_id,at
   FROM event_activities WHERE tenant_id=$1 AND event_id=$2 ORDER BY at DESC,(action='promoted') DESC,activity_id`,scope);
  return {event,
   ticketTypes:tickets.map(t=>({ticketTypeId:t.ticket_type_id,name:t.name,capacity:t.capacity,...counts(t)})),
   registrations:registrations.map(r=>({registrationId:r.registration_id,ticketTypeId:r.ticket_type_id,partyId:r.party_id,
-   displayName:r.display_name,status:r.status,version:r.version,createdAt:iso(r.created_at),checkedInAt:iso(r.checked_in_at),cancelledAt:iso(r.cancelled_at)})),
+   displayName:r.display_name,status:r.status,version:r.version,createdAt:iso(r.created_at),checkedInAt:iso(r.checked_in_at),cancelledAt:iso(r.cancelled_at),...recordedFields(r)})),
   history:activities.map(a=>({activityId:a.activity_id,action:a.action,registrationId:a.registration_id,actorIdentityId:a.actor_identity_id,at:iso(a.at)}))
  };
 }
@@ -74,13 +74,14 @@ async function register(ctx,event,{partyId,ticketTypeId}){
  const {rows:[ticket]}=await db.query(`/*events:ticket*/ SELECT capacity FROM event_ticket_types
   WHERE tenant_id=$1 AND event_id=$2 AND ticket_type_id=$3`,[tenantId,eventId,ticketTypeId]);
  if(!ticket)missing();
+ await requireUnmerged(db,tenantId,partyId);
  await requireActivePerson(db,tenantId,partyId);
  // The event row is locked. Preserve queue positions across cancellations and
  // re-registration. Keep the bigint sequence exact all the way back to SQL.
  const {rows:[seats]}=await db.query(`/*events:occupancy*/ SELECT
   count(*) FILTER (WHERE status IN ('confirmed','checked_in')) AS taken,
   count(*) FILTER (WHERE status IN ('confirmed','checked_in') AND ticket_type_id=$3) AS ticket_taken,
-  bool_or(party_id=$4 AND status<>'cancelled') AS duplicate,coalesce(max(queue_number),0)+1 AS next_queue
+  bool_or(${inGroup('party_id',4)} AND status<>'cancelled') AS duplicate,coalesce(max(queue_number),0)+1 AS next_queue
   FROM event_registrations WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId,ticketTypeId,partyId]);
  if(seats.duplicate)conflict('This person already has an active registration.');
  // A previously inactive waiter may now qualify for a seat left vacant
@@ -111,7 +112,7 @@ async function promote(ctx,event,limit=1){
     row_number() OVER (PARTITION BY r.ticket_type_id ORDER BY r.queue_number) AS ticket_position
    FROM event_registrations r
    JOIN event_ticket_types t ON t.tenant_id=r.tenant_id AND t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
-   JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=r.party_id
+   JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=(public.wimblo_crm_party_group(r.party_id))[1]
    JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
    LEFT JOIN occupied o ON o.ticket_type_id=r.ticket_type_id
    WHERE r.tenant_id=$1 AND r.event_id=$2 AND r.status='waitlisted' AND ${eligiblePerson}
@@ -138,7 +139,7 @@ async function change(ctx,{action,registrationId,body},result){
  if(!event)missing();
  let registration;
  if(action==='cancel'||action==='check-in'){
-  const {rows}=await db.query(`/*events:registration*/ SELECT party_id,status,version FROM event_registrations
+  const {rows}=await db.query(`/*events:registration*/ SELECT ${personColumn('party_id','person_party_id')},status,version FROM event_registrations
    WHERE tenant_id=$1 AND event_id=$2 AND registration_id=$3 FOR UPDATE`,[tenantId,eventId,registrationId]);
   registration=rows[0];
   if(!registration)missing();
@@ -162,7 +163,7 @@ async function change(ctx,{action,registrationId,body},result){
  const values=[tenantId,eventId,registrationId,body.expectedVersion,at];
  if(action==='check-in'){
   if(registration.status!=='confirmed')conflict('Only confirmed registrations can check in.');
-  await requireActivePerson(db,tenantId,registration.party_id);
+  await requireActivePerson(db,tenantId,registration.person_party_id);
   await write(db,`/*events:check-in*/ UPDATE event_registrations SET status='checked_in',checked_in_at=$5::timestamptz,version=version+1
    WHERE tenant_id=$1 AND event_id=$2 AND registration_id=$3 AND version=$4 AND status='confirmed'`,values);
   return activity('checked_in',registrationId);

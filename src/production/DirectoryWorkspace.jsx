@@ -1,5 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
 import PartyAvatar from './PartyAvatar.jsx';
+import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 import './DirectoryWorkspace.css';
 
 const PAGE = 50;
@@ -33,8 +37,10 @@ const validCounts = (result, size) => result?.selectedCount === size
 const forbidden = error => [401, 403, 428].includes(error?.status);
 
 export default function DirectoryWorkspace({client, role, membership, writable = false}) {
+  const {terms} = useWording();
   const [state, setState] = useState(initial);
   const session = useRef(null), destination = useRef(null);
+  const hold=useLoadFocus();
   const canSave = writable && ['owner', 'admin', 'staff', 'viewer'].includes(role);
   const managerBulk = role === 'staff' && membership?.role === role && membership.status === 'active' && membership.coreProfile === 'manager' && membership.coreBulk === true;
   const canBulk = writable && (['owner', 'admin'].includes(role) || managerBulk);
@@ -50,6 +56,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
   const fail = (error, patch = {}) => update(token, {busy: '', error, notice: '', focus: 'error', ...patch});
 
   async function fetchRows(scope, filters, offset = 0, notice = '', focus = 'results') {
+    // A notice reports a save, which always takes focus.
+    if (!notice) hold.start();
     update(scope, {filters: {...emptyFilters, ...filters}, applied: filters, offset, page: 'loading', selected: [],
       rows: [], hasMore: false, busy: '', error: '', notice, review: null});
     try {
@@ -59,10 +67,12 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       if (!Array.isArray(parties) || parties.length > PAGE || !parties.every(validRow)
         || new Set(parties.map(row => row.partyId)).size !== parties.length || typeof hasMore !== 'boolean'
         || (hasMore && !parties.length)) throw new Error();
-      update(scope, {page: 'ready', rows: parties, hasMore, focus});
+      if (!current(scope)) return;
+      update(scope, {page: 'ready', rows: parties, hasMore, focus: notice || hold.settle() ? focus : ''});
     } catch (cause) {
-      update(scope, {page: 'failed', focus: 'error', error: forbidden(cause)
-        ? 'You no longer have access to these results.' : 'We couldn’t load the directory. Reload the results to try again.'});
+      if (!current(scope)) return;
+      update(scope, {page: 'failed', focus: notice || hold.settle() ? 'error' : '', error: signInAgain(cause) || (forbidden(cause)
+        ? 'You no longer have access to these results.' : 'We couldn’t load the directory. Reload the results to try again.')});
     }
   }
 
@@ -85,7 +95,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
     return () => {session.current = null; controller.abort();};
   }, [client, role, writable, canBulk, membership?.membershipId]);
   useEffect(() => {
-    if (state.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && state.focus) destination.current?.focus();
   }, [state]);
   const focus = name => state.focus === name ? {ref: destination, tabIndex: -1} : {};
 
@@ -173,7 +184,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       }
       update(token, {busy: '', review: {preview, body}, focus: 'review'});
     } catch (cause) {
-      if (forbidden(cause)) return invalidate('Check your access and sign in again before previewing changes.');
+      if (forbidden(cause)) return invalidate(signInAgain(cause) || 'Check your access and sign in again before previewing changes.');
       if (cause?.status === 409 || cause?.status === 404)
         return invalidate('The records or your access changed. Reload the results and review a new selection.');
       fail('We couldn’t preview these changes. Check the selection and try again.');
@@ -191,7 +202,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       await fetchRows(token, token.state.applied, 0,
         'Changes saved. ' + result.changedCount + ' changed, ' + result.unchangedCount + ' unchanged.', 'notice');
     } catch (cause) {
-      if (forbidden(cause)) return invalidate('Check your access and sign in again. Reload the results before trying again.');
+      if (forbidden(cause)) return invalidate(signInAgain(cause) || 'Check your access and sign in again. Reload the results before trying again.');
       invalidate(cause?.status === 409 ? 'The review expired or the records changed. Reload the results and preview again.'
         : 'We couldn’t confirm the changes. Reload the results and check the records before trying again.');
     }
@@ -209,7 +220,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
     <header className="prod-page-head directory-head">
       <div>
         <h1 id="directory-title">Lists &amp; views</h1>
-        <p>Filter people and organizations, keep private views of those filters, and change tags or lists for a whole page at once.</p>
+        <p>Filter {lower(terms.person.plural)} and {lower(terms.organization.plural)}, keep private views of those filters, and change tags or lists for a whole page at once.</p>
       </div>
     </header>
     <form aria-label="Directory filters" onSubmit={apply}>
@@ -217,7 +228,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
         <legend className="sr-only">Filter relationships</legend>
         <div className="directory-filters">
           <label>Relationship type<select name="type" value={filters.type} onChange={edit}>
-            <option value="">All types</option><option value="person">Person</option><option value="organization">Organization</option>
+            <option value="">All types</option><option value="person">{terms.person.singular}</option><option value="organization">{terms.organization.singular}</option>
           </select></label>
           <label>Search by name<input name="search" type="search" maxLength={200} value={filters.search} onChange={edit}/></label>
           <label>Tag<input name="tag" maxLength={80} value={filters.tag} onChange={edit}/></label>
@@ -281,7 +292,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
                       onChange={event => select(row, event.target.checked)}/>
                     <strong>{rowLabel(row)}</strong>
                   </label> : <strong>{rowLabel(row)}</strong>}
-                  <span>{row.partyType === 'person' ? 'Person' : 'Organization'}{row.status === 'inactive' && ' · Inactive'}</span>
+                  <span>{row.partyType === 'person' ? terms.person.singular : terms.organization.singular}{row.status === 'inactive' && ' · Inactive'}</span>
                 </div>
               </div>
               <dl>

@@ -1,8 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {accessFor,actionsFor,createPaymentsApi,eventNames,formatMoney,labels,titles,verifySaved} from './PaymentsApi.js';
 import {PaymentsDialog} from './PaymentsDialog.jsx';
 import PaymentsSettlements from './PaymentsSettlements.jsx';
+import {createSettlementsApi} from './PaymentsSettlementApi.js';
+import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 import './Payments.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
@@ -11,6 +16,7 @@ function Summary({row,children,showPrepared=false}){
   <div className="pay-headline">
    <div className="pay-contact">
     <strong>{row.partyName}</strong>
+    {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     <span>{labels[row.status]}</span>
     <small>Version {row.version}</small>
    </div>
@@ -29,13 +35,14 @@ function Summary({row,children,showPrepared=false}){
 }
 const balanceLabels={availableMinor:'Available',capturedMinor:'Captured',refundedMinor:'Refunded',disputedMinor:'In dispute',lostMinor:'Lost'};
 function TestBalances({row,balances,provider}){
+ const {terms}=useWording();
  return <section className="pay-balances pay-stack" aria-label="Test balances">
   <h3>Test balances</h3>
   <dl className={formatMoney(row).length>12?'pay-totals pay-wide':'pay-totals'}>{Object.entries(balanceLabels).map(([key,label])=>
    <div key={key}><dt>{label}</dt><dd>{formatMoney({...row,amountMinor:balances[key]})}</dd></div>)}
   </dl>
-  <p>Simulations leave gifts and receipts unchanged.</p>
-  {provider==='disabled'?<p>The test provider is disabled. Only history is available.</p>:
+  <p>Simulations leave {lower(terms.gift.singular)==='payment'?'receipts':`${lower(terms.gift.plural)} and receipts`} unchanged.</p>
+  {provider==='disabled'?null:
    balances.disputedMinor?<p>One dispute is open. Release the full amount or record it as lost.{balances.availableMinor?' Refunds can use the available balance.':''}</p>:
    !balances.availableMinor?<p>No test balance remains available.</p>:null}
  </section>;
@@ -70,9 +77,10 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [settlements,setSettlements]=useState(null),[guard,setGuard]=useState(false);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const writable=accessFor(access).write;
  async function load(target={},saved=null){
-  flight.current?.abort();setDialog(null);setPending(null);
+  flight.current?.abort();setDialog(null);setPending(null);hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView(previous=>({target,loading:true,provider:target.intentId?undefined:previous.provider}));
   const {intentId,q='',page=1}=target;
@@ -86,6 +94,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     // Verify current access before showing any prior review.
     const savedRequest=writable&&recoveryRef?.current;
     if(savedRequest){
+     hold.settle();
      const {kind,command}=savedRequest;
      if(kind==='source'){
       setGuard(true);setSettlements({id:command.settlementId});
@@ -97,7 +106,14 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
       setPending(command);
       setView({provider:list.provider,target:{intentId:command.row?.intentId}});
      }
-    }else setView({target,list,provider:list.provider});
+    }else{
+      // A capture can be recorded with no intent, so look before treating an empty list as nothing to show.
+      // A failed look counts as some, so a way to the records is never hidden.
+      const settled=list.provider==='disabled'&&page===1&&!q&&!list.intents.length
+       &&await createSettlementsApi(client).list(1,signal).then(found=>found.settlements.length>0,()=>true);
+      if(signal.aborted)return;
+      hold.settle();setView({target,list,provider:list.provider,settled});
+    }
     return;
    }
    let detail=await api.detail(intentId,signal,page,target.history);if(signal.aborted)return;
@@ -107,19 +123,22 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     detail=await api.detail(intentId,signal);if(signal.aborted)return;
     notice='The intent changed. Showing the latest test events.';
    }
-   setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
+   hold.settle();setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
   }catch(err){
    if(signal.aborted)return;
-   setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading&&!view.idle)focus.current?.focus();
+  if(free&&!view.loading&&!view.idle)focus.current?.focus();
  },[view,pending]);
  const {target={},list,detail,provider}=view,row=detail?.intent;
+ // With no provider and no history, every control here would lead nowhere.
+ const nothing=provider==='disabled'&&!settlements&&!pending&&list?.page===1&&!list.intents.length&&!selection.q&&!view.settled;
  function showPage(page){
   // Only retain newer event rows while viewing the same version.
   const previous=target.history?.newer||[];
@@ -147,11 +166,12 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    <div><p>Internal intents and test events</p><h1>Payments</h1></div>
    <div className="pay-provider">
     <span>No money collected.</span>
-    {provider?<span>{provider==='test'?'Test only':'Provider disabled'}</span>:null}
+    {provider==='test'?<span>Test only</span>:null}
     {!writable?<span>Read-only</span>:null}
    </div>
   </header>
-  {provider&&!pending?<div className="fr-tabs" role="group" aria-label="Payments views">
+  {provider==='disabled'?<p className="fr-note" role="status">{NO_PAYMENT_PROVIDER}</p>:null}
+  {provider&&!pending&&!nothing?<div className="fr-tabs" role="group" aria-label="Payments views">
    <button type="button" disabled={guard||Boolean(dialog)} className={!settlements?'is-active':''} aria-pressed={!settlements} onClick={()=>openIntents()}>Intents</button>
    <button type="button" disabled={guard||Boolean(dialog)||Boolean(view.loading)} className={settlements?'is-active':''} aria-pressed={Boolean(settlements)} onClick={()=>openSettlements()}>Settlements</button>
   </div>:null}
@@ -168,10 +188,10 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    Save unconfirmed. Resume this request before leaving Payments.
    <div><button type="button" onClick={()=>setDialog(pending.action)}>Resume save</button></div>
   </div>:null}
-  {!pending&&!view.error&&!target.intentId?<section className="pay-panel pay-stack" aria-label="Payment intents">
+  {!pending&&!view.error&&!target.intentId&&!nothing?<section className="pay-panel pay-stack" aria-label="Payment intents">
    <div className="pay-line">
     <h2>Payment intents</h2>
-    {writable?<button type="button" disabled={!provider||Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New intent</button>:null}
+    {writable&&provider==='test'?<button type="button" disabled={Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New intent</button>:null}
    </div>
    <p className="pay-guidance">Use CRM contacts only. Never enter card or bank details. Preparing an intent does not create a donation or receipt.</p>
    <form role="search" className="pay-search" aria-label="Payment intents" onSubmit={search}>
@@ -209,12 +229,13 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
      {row.status==='simulated'?<TestBalances row={row} balances={detail.balances} provider={provider}/>:null}
     </Summary>
     {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'A test checkout can record one local simulation. No external account is used.':
-     'Checkout simulation is unavailable. This prepared record can be cancelled.'}</p>:null}
+     'This prepared record can be cancelled.'}</p>:null}
     {detail.settlement?<div className="pay-stack">
-     <p>{detail.settlement.status==='posted'?'Posted internally. This test capture is locked.':'Matched to a simulated payout. Unmatch it before adjusting the capture.'}</p>
+     <p>{detail.settlement.status==='posted'?'Posted internally. Refunds, disputes and losses can still be recorded.':'Matched to a simulated payout. Unmatch or post it before adjusting the capture.'}</p>
      <small>Settlement ID <code>{detail.settlement.settlementId}</code> · Version {detail.settlement.version}</small>
      <div><button type="button" className="prod-secondary" onClick={()=>openSettlements(detail.settlement.settlementId)}>Review settlement</button></div>
-    </div>:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
+    </div>:null}
+    {detail.settlement?.status==='matched'?null:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
      <button type="button" key={action} className={action==='cancel'||index>0?'prod-secondary':''} onClick={()=>setDialog(action)}>{titles[action]}</button>)}</div>}
    </div>
    <EventHistory {...detail} onPage={showPage} focus={target.history?focus:null}/>

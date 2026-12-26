@@ -54,7 +54,7 @@ test('MFA verification is limited per challenge regardless of source address',as
 });
 
 test('bulk CRM prefixes are throttled before body parsing so an oversized body is refused by the limiter first',async t=>{
- for(const [path,type] of [['/api/crm/exports','application/json'],['/api/crm/reports/execute','application/json'],['/api/crm/imports/preview','text/csv']]){
+ for(const [path,type] of [['/api/crm/exports','application/json'],['/api/crm/reports/execute','application/json'],['/api/crm/cross-reports/members_giving/run','application/json'],['/api/crm/cross-reports/members_giving/export','application/json'],['/api/crm/imports/preview','text/csv']]){
   const f=await start(t),big='x'.repeat(2_000_000);let last;
   for(let index=0;index<60;index++)last=await f.request(path,{method:'POST',headers:{'Content-Type':type},body:'{}'});
   assert.equal(last.status,401,`${path} stays authentication-gated within the window`);
@@ -68,6 +68,15 @@ test('bulk CRM prefixes carry a low per-identity limit that does not cross ident
  let last;for(let index=0;index<20;index++){last=await call('identity-a');assert.notEqual(last.status,429,`request ${index+1} is within the identity limit`);}
  assert.equal((await call('identity-a')).status,429);assert.equal((await call('identity-a','/api/crm/exports')).status,429,'exports share the identity bulk budget');
  assert.notEqual((await call('identity-b')).status,429);
+});
+
+test('running and exporting a cross-module report each count against one person',async t=>{
+ for(const path of ['/api/crm/cross-reports/members_giving/run','/api/crm/cross-reports/members_giving/export']){
+  // A server per route, so that the limit reached is the person's and not the address's.
+  const f=await start(t),call=()=>f.request(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'csrf',Origin:ORIGIN,Cookie:'wimblo_session=as-identity-a'},body:'{}'});
+  for(let index=0;index<20;index++)assert.notEqual((await call()).status,429,`${path} request ${index+1}`);
+  assert.equal((await call()).status,429,`${path} is limited per person`);
+ }
 });
 
 test('GET /ready shares one probe per window across concurrent callers and reprobes after the window',async t=>{

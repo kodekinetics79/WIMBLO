@@ -14,6 +14,8 @@ import FundraisingStatements from './FundraisingStatements.jsx';
 import {errorState,inlineError,loadingState,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 
 const TABS=[['overview','Overview'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],['statements','Statements'],
@@ -28,12 +30,14 @@ export default function FundraisingWorkspace(props){
 
 // Everything behind the capability check. Settings load first: until they exist every gift, campaign and pledge route
 // answers CONFLICT, so an unconfigured organization sees setup (owner/admin) or a plain explanation (everyone else).
-function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today}){
+function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),donors=useMemo(()=>createDonorDirectory(client,seed?.donors),[client]);
   const settings=useResource(signal=>api.getSettings({signal}),[client],seed?.settings);
   const configured=settings.data?.configured===true;
   const reference=useResource(async signal=>configured?{campaigns:await api.listAllCampaigns(null,{signal}),designations:await api.listAllDesignations(null,{signal})}:NO_REFERENCE,[client,configured],seed?.reference);
   const [tab,setTab]=useState(initialTab||'overview');
+  const {terms}=useWording();
+  const tabWords={gifts:terms.gift.plural,import:`Import ${lower(terms.gift.plural)}`};
   const canImport=access.canAdmin&&!synthetic&&!client.synthetic;
   const canRecognize=access.canWrite&&!synthetic&&!client.synthetic;
   const tabs=TABS.filter(([key])=>key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
@@ -47,9 +51,9 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
   if(settings.status==='error'&&settings.data===null)return <section className="fr-workspace" aria-labelledby="fr-title">{header}{errorState(settings.error,{onRetry:settings.reload})}</section>;
   if(!configured)return <section className="fr-workspace" aria-labelledby="fr-title">{header}{banner}
     {access.canAdmin?<FundraisingSettings client={client} settings={settings.data} firstRun canWrite onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>
-      :<section className="prod-empty fr-state"><h2>Fundraising is not set up yet</h2><p>An owner or admin must finish fundraising setup before gifts can be recorded.</p></section>}</section>;
+      :<section className="prod-empty fr-state"><h2>Fundraising is not set up yet</h2><p>An owner or admin must finish fundraising setup before {lower(terms.gift.plural)} can be recorded.</p></section>}</section>;
 
-  const shared={client,access:{...access,canRecognize},currency:settings.data.baseCurrency,locale,today,seed,reference:reference.data||NO_REFERENCE,donors};
+  const shared={client,access:{...access,canRecognize},currency:settings.data.baseCurrency,locale,today,timeZone,seed,reference:reference.data||NO_REFERENCE,donors};
   const move=(key,event)=>{
     const index=tabs.findIndex(([name])=>name===active),next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index-1+tabs.length)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:null;
     if(next===null)return;
@@ -61,7 +65,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
     {reference.status==='error'?inlineError(reference.error,{onReload:reference.reload}):null}
     <div role="tablist" aria-label="Fundraising sections" className="fr-tabs">
       {tabs.map(([key,label])=><button key={key} type="button" role="tab" id={`fr-tab-${key}`} aria-selected={active===key} aria-controls={`fr-panel-${key}`} tabIndex={active===key?0:-1}
-        className={active===key?'is-active':''} onClick={()=>setTab(key)} onKeyDown={event=>move(key,event)}>{label}</button>)}
+        className={active===key?'is-active':''} onClick={()=>setTab(key)} onKeyDown={event=>move(key,event)}>{tabWords[key]||label}</button>)}
     </div>
     <div role="tabpanel" id={`fr-panel-${active}`} aria-labelledby={`fr-tab-${active}`} tabIndex={0} className="fr-panel">
       {active==='overview'?<><FundraisingOverview {...shared}/>{access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic?<FundraisingReconciliation client={client} locale={locale} today={today}/>:null}</>

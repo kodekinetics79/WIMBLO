@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
@@ -30,6 +31,7 @@ function setup(respond,{access=writer,download=false,initial=null,item=paper}={}
  let index=0,pending=initial;
  const state=[],calls=[],done=[];
  const {EvidenceUploadDialog,EvidenceDownload}=component('GrantsEvidence',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=index++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[index++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
  const request=async(path,options)=>{calls.push({path,...options});return respond(calls.length,options);};
@@ -158,6 +160,12 @@ test('milestones and linked gifts use labeled fields and full IDs distinguish sa
  assert.match(html,/<th scope="row">Grant report<\/th>/);
 });
 
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in while uploading evidence shows the shared sentence, not a permission claim',async()=>{
+ const h=setup(()=>{throw staleSignIn();});await h.submit();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/with permission/);
+});
+
 test('uploads are offered only while the server says so; downloads stay',()=>{
  const Detail=component('GrantsDetail').default;
  const detail={grant,events:[],giftLinks:[],milestones:[],documents:[paper]};
@@ -168,4 +176,14 @@ test('uploads are offered only while the server says so; downloads stay',()=>{
  assert.match(off,/File uploads are not available yet\.[^<]*<button type="button"[^>]*>Retry<\/button>/);
  assert.ok(off.includes('Download evidence Local report'));assert.ok(off.includes('Register document'));
  assert.doesNotMatch(render(null),/Upload evidence|not available yet/);
+});
+
+test('a stale sign-in on download or on an upload retry shows the shared sentence and keeps the request',async()=>{
+ const download=setup(()=>{throw staleSignIn();},{download:true});await download.click();
+ assert.ok(download.html().includes(SIGN_IN_AGAIN_MESSAGE),download.html());assert.doesNotMatch(download.html(),/with permission/);
+ const h=setup(n=>{if(n===1)fail(503);throw staleSignIn();});await h.submit();const held=h.pending();await h.submit();
+ assert.match(h.html(),/The upload is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+ assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);assert.doesNotMatch(h.html(),/with permission/);
+ assert.ok(h.pending());assert.equal(h.pending().requestId??h.pending().query.requestId,held.requestId??held.query.requestId);
+ assert.equal(h.calls[1].query.requestId,h.calls[0].query.requestId);
 });

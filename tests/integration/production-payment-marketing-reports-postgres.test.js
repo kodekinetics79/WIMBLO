@@ -8,8 +8,11 @@ import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createCrmReportingService} from '../../server/production/crmReportingService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
 // The payment, settlement and marketing campaign report datasets against the module screens' own APIs, over HTTPS and PostgreSQL.
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -34,6 +37,9 @@ const DATASETS={
 // The column of each dataset that the server adds whatever the caller asks for.
 const FIXED={payment_records:'recordType',settlements:'recordType',marketing_campaigns:'emailDelivery'};
 const PAYMENT=['payment_records','settlements'];
+// The settlement net columns are headed in words in the file; every other column by its key.
+const HEADERS={netText:'Net as entered (text)',netMinor:'Net as entered (smallest currency unit)'};
+const headerLine=columns=>columns.map(column=>HEADERS[column]??column).join(',');
 // MARK goes into typed text that must never leave. NAME goes into campaign names, which leave in the name column only.
 const MARK='ZQMARK',NAME='ZQNAME';
 const settlementWords=status=>({unmatched:'Unmatched',matched:'Matched',posted:'Posted'})[status]+', test only, no money moved';
@@ -177,7 +183,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    ...[a.owner.identityId,tested.sourceDigest,posted.requestId,tested.campaignId,kwd.intentId,posted.settlementId].map(value=>new RegExp(value))];
   for(const dataset of Object.keys(DATASETS)){
    const file=await exported(owner,dataset);
-   assert.equal(file.split('\r\n')[0],DATASETS[dataset].join(','),dataset);
+   assert.equal(file.split('\r\n')[0],headerLine(DATASETS[dataset]),dataset);
    assert.equal(file.trim().split('\r\n').length-1,expected[dataset].length,dataset);
    const onScreen=JSON.stringify((await service.executeReport({...caller(a.owner,tenantId),definition:definition(dataset)})).rows);
    for(const pattern of forbidden){assert.doesNotMatch(file,pattern,dataset);assert.doesNotMatch(onScreen,pattern,dataset);}
@@ -199,7 +205,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  await t.test('the server keeps the fixed column whatever columns the caller asks for',async()=>{
   for(const [dataset,column,value] of [['payment_records','status',/^Test only$/],['settlements','netText',/^Test only$/],['marketing_campaigns','testRunAt',/no email sent$/i]]){
    const asked={columns:[column]},fixed=FIXED[dataset];
-   assert.equal((await exported(owner,dataset,asked)).split('\r\n')[0],`${fixed},${column}`);
+   assert.equal((await exported(owner,dataset,asked)).split('\r\n')[0],headerLine([fixed,column]));
    for(const row of await shown(dataset,asked))assert.match(row[fixed],value,dataset);
   }
  });
@@ -211,9 +217,9 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
   await set(new Date(Date.now()-3_600_000).toISOString());
   try{
    for(const dataset of Object.keys(DATASETS)){
-    await run(owner,dataset,{},403);
-    await count(owner,dataset,days(-1),days(1),403);
-    await exported(owner,dataset,{},403);
+    for(const refused of [await run(owner,dataset,{},403),await exported(owner,dataset,{},403),
+     await owner(`/api/crm/dashboard?dataset=${dataset}&from=${days(-1)}&to=${days(1)}`,undefined,403)])
+     assert.deepEqual(refused,signInAgain,dataset);
    }
   }finally{await set(original.stamp);}
   assert.equal((await run(owner,'payment_records')).rows.length,4);
@@ -237,9 +243,11 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    await staff('/api/crm/reports',body,dataset==='marketing_campaigns'?400:403);
    await viewer('/api/crm/reports',body,403);
    const stale={...caller(a.owner,tenantId,16*60_000),definition:definition(dataset)};
-   await assert.rejects(()=>service.executeReport(stale),{status:403},dataset);
-   await assert.rejects(()=>service.exportReport(stale),{status:403},dataset);
-   await assert.rejects(()=>service.dashboard({...stale,dataset,from:days(-1),to:days(1)}),{status:403},dataset);
+   // The service marks the refusal; the HTTPS answer built from that mark is asserted above.
+   const old={status:403,detail:{signInAgain:true}};
+   await assert.rejects(()=>service.executeReport(stale),old,dataset);
+   await assert.rejects(()=>service.exportReport(stale),old,dataset);
+   await assert.rejects(()=>service.dashboard({...stale,dataset,from:days(-1),to:days(1)}),old,dataset);
   }
   for(const api of [owner,staff,viewer])assert.deepEqual((await api('/api/crm/reports')).reports,[]);
  });
@@ -248,7 +256,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
   for(const dataset of Object.keys(DATASETS)){
    assert.deepEqual((await run(other,dataset)).rows,[],dataset);
    assert.equal(await count(other,dataset,days(-1),days(1)),0,dataset);
-   assert.equal(await exported(other,dataset),DATASETS[dataset].join(',')+'\r\n',dataset);
+   assert.equal(await exported(other,dataset),headerLine(DATASETS[dataset])+'\r\n',dataset);
   }
   await settle('USD',2,100,0,0,other);
   assert.deepEqual((await run(other,'settlements')).rows.map(row=>row.netText),['USD 1.00']);

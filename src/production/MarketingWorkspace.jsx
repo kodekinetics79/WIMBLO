@@ -1,8 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createMarketingApi,decisionCommand,decisionsFor,mayManage,verifyDecision} from './MarketingApi.js';
 import MarketingDefinitions from './MarketingDefinitions.jsx';
 import MarketingCampaigns from './MarketingCampaigns.jsx';
+import {zonedTime} from './workspaceTime.js';
 import './Marketing.css';
 import './WorkspaceSystem.css';
 
@@ -19,11 +21,11 @@ const instructions={
  release:'Remove the block. Consent stays withdrawn until a new documented grant is recorded.'
 };
 const statuses={unknown:'Unknown',granted:'Granted',withdrawn:'Withdrawn'};
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
 
 function Identity({contact}){
  return <div className="mk-identity">
   <strong>{contact.partyName}</strong>
+  {contact.recordedName?<div>Recorded under {contact.recordedName}</div>:null}
   <span><bdi>{contact.email}</bdi></span>
   <small>Contact ID <code>{contact.contactId}</code></small>
  </div>;
@@ -31,6 +33,7 @@ function Identity({contact}){
 
 function Status({contact}){
  return <div className="mk-labels">
+  {contact.held?<span className="mk-block">Do not contact</span>:null}
   <span>{contact.primary?'Primary':'Secondary'}</span>
   <span>{contact.active?'Active':'Inactive'}</span>
   <span>{statuses[contact.consent]}</span>
@@ -62,8 +65,10 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
    result=await createMarketingApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400){
+   // A refusal with its own sentence, such as a merged record or a hold: it says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'||err?.code==='CONFLICT_REFUSED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400){
     setPending(null);setError('Check your reason before submitting this decision again.');
    }else{
     setPending(command);setError('Save unconfirmed. Retry the original decision to verify the result.');
@@ -90,6 +95,9 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
 }
 
 function permissionsNote(row){
+ if(row.held)return 'This person is marked do not contact. They are left out of every audience. A yes cannot be recorded until contact is allowed again on their record.';
+ if(row.recordedName)return 'This address belongs to an earlier record. It is not used for email. You can withdraw or suppress it here; record new permission on the current record.';
+ if(row.earlierWithdrawal)return 'Email permission was withdrawn or blocked on an earlier record of this person.';
  if(!row.active)return 'This record or address is unavailable for a new grant or release.';
  if(row.suppressed)return 'Suppression blocks this address. Releasing it leaves consent withdrawn.';
  if(!row.primary)return 'Only a primary address can receive a new grant.';
@@ -109,6 +117,7 @@ export function MarketingSession({client,access}){
  const [view,setView]=useState({loading:true}),[query,setQuery]=useState(''),[selection,setSelection]=useState({q:'',page:1});
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null),results=useRef(null);
+ const hold=useLoadFocus();
  const canWrite=mayManage(access);
  const [section,setSection]=useState('permissions'),[recovering,setRecovering]=useState(false);
  const locked=Boolean(pending||recovering);
@@ -118,7 +127,7 @@ export function MarketingSession({client,access}){
   if(next==='permissions')return load();
  }
  async function load(target={},saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setDialog(null);setPending(null);setView({target,loading:true});
   const {q='',page=1,contactId,version}=target;
@@ -127,11 +136,13 @@ export function MarketingSession({client,access}){
    if(!contactId){
     setSelection({q,page});
     const data=await api.list(q,page,signal);
-    if(!signal.aborted)setView({target,list:data});
+    if(signal.aborted)return;
+    hold.settle();setView({target,list:data});
     return;
    }
    const detail=await api.detail(contactId,page,signal);
    if(signal.aborted)return;
+   hold.settle();
    if(version!==undefined&&detail.contact.version!==version){
     setView({target:{contactId},error:'Decision history changed while you were reading it. Reload to review the latest entries.'});return;
    }
@@ -139,14 +150,15 @@ export function MarketingSession({client,access}){
    setView({target,detail,notice});
   }catch(err){
    if(signal.aborted)return;
-   setView({target,saved,error:(saved?'Decision accepted. Reload to confirm the latest permission. ':'')+failure(err?.status)});
+   hold.settle();setView({target,saved,error:(saved?'Decision accepted. Reload to confirm the latest permission. ':'')+failure(err?.status)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading&&!view.idle)(feedback.current||heading.current||(!view.target?.search?results.current:null))?.focus();
+  if(free&&!view.loading&&!view.idle)(feedback.current||heading.current||(!view.target?.search?results.current:null))?.focus();
  },[view,pending]);
  function changeQuery(e){
   flight.current?.abort();setQuery(e.target.value);setView({idle:true});
@@ -228,7 +240,7 @@ export function MarketingSession({client,access}){
      <ol className="mk-list">{detail.events.map(item=><li key={item.version} className="mk-identity">
       <div className="mk-line">
        <strong>{labels[item.action][2]}</strong>
-       <time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time>
+       <time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time>
       </div>
       {item.contactVersion!==contact.contactVersion?<div className="mk-identity">
        <strong>Earlier contact version</strong>

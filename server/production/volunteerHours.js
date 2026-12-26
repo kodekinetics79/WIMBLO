@@ -1,5 +1,6 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {cursorScope,decodeCursor,pageOf,readPage} from './volunteerPages.js';
+import {recordedColumns,recordedFields} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Volunteer hours require authorized staff access.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The volunteer opportunity or signup was not found.');
@@ -35,10 +36,11 @@ async function history(db,tenantId,opportunityId,query){
  const [afterShift,afterQueue]=decodeCursor(cursor,scope,['id','number'])??[null,null];
  const {rows}=await db.query(`/*volunteer-hours:list*/ SELECT v.shift_id,v.signup_id,v.party_id,v.status,v.version,
   v.queue_number::text AS queue_number,p.display_name,s.name AS shift_name,s.starts_at,s.ends_at,
-  (p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased) IS TRUE AS eligible
+  (p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased) IS TRUE AS eligible,
+  ${recordedColumns('v')}
   FROM volunteer_signups v JOIN volunteer_shifts s USING(tenant_id,opportunity_id,shift_id)
-  JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
-  LEFT JOIN people person ON person.tenant_id=v.tenant_id AND person.party_id=v.party_id
+  JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=(public.wimblo_crm_party_group(v.party_id))[1]
+  LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND ($3::uuid IS NULL OR v.signup_id=$3)
    AND ($4::uuid IS NULL OR (v.shift_id>=$4 AND (v.shift_id>$4 OR v.queue_number>$5::bigint)))
    AND (v.status='confirmed' OR EXISTS (SELECT 1 FROM volunteer_hour_events e WHERE e.tenant_id=v.tenant_id
@@ -59,7 +61,7 @@ async function history(db,tenantId,opportunityId,query){
  return {approvedMinutes:Number(sum.approved),pendingMinutes:Number(sum.pending),
   ...pageOf(rows,limit,scope,r=>[r.shift_id,r.queue_number],r=>({
    signup:{signupId:r.signup_id,shiftId:r.shift_id,partyId:r.party_id,displayName:r.display_name,status:r.status,
-    eligible:r.eligible,version:r.version},
+    eligible:r.eligible,version:r.version,...recordedFields(r)},
    shift:{shiftId:r.shift_id,name:r.shift_name,startsAt:iso(r.starts_at),endsAt:iso(r.ends_at)},
    record:bySignup.get(r.shift_id+':'+r.signup_id)??null}))};
 }
@@ -130,8 +132,8 @@ export function createVolunteerHoursService({tenantPool,moduleService,auditServi
    const {rows:[entry]}=await db.query(`/*volunteer-hours:signup*/ SELECT v.status,v.version,s.starts_at,s.ends_at,
     (p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased) AS eligible
     FROM volunteer_signups v JOIN volunteer_shifts s USING(tenant_id,opportunity_id,shift_id)
-    JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=v.party_id
-    JOIN people person ON person.tenant_id=v.tenant_id AND person.party_id=v.party_id
+    JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=(public.wimblo_crm_party_group(v.party_id))[1]
+    JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
     WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND v.shift_id=$3 AND v.signup_id=$4 FOR UPDATE OF v FOR SHARE OF p,person`,scope);
    if(!entry)missing();
    // Resubmission can change the submitter. Match the actor of the latest

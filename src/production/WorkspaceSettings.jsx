@@ -1,4 +1,6 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERMS, isTerm, resolveTerms, sameWording} from '../../shared/organizationWording.js';
 import {useWording} from './wording.jsx';
 import './WorkspaceSystem.css';
@@ -72,6 +74,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
   const [read, setRead] = useState(0);
   const [state, setState] = useState({status: 'loading'});
   const scope = useRef(null), message = useRef(null), form = useRef(null);
+  const hold=useLoadFocus();
   const {apply} = useWording();
   const {status, draft, errors = {}, error} = state;
   const saving = status === 'saving', blocked = status === 'reload';
@@ -80,17 +83,21 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
     const controller = new AbortController();
     const token = {controller, saving: false};
     scope.current = token;
+    hold.start();
     setState({status: 'loading'});
     async function load() {
       try {
         const result = await client.request('/crm/settings', {signal: controller.signal});
         if (controller.signal.aborted) return;
         const saved = verified(result);
+        hold.settle();
         setState({status: 'ready', draft: saved, saved});
         onApplied?.(saved);
         apply(saved);
       } catch (cause) {
-        if (!controller.signal.aborted) setState({status: 'failed', error: cause?.status === 403 ? denied : 'We couldn’t load workspace settings.'});
+        if (controller.signal.aborted) return;
+        hold.settle();
+        setState({status: 'failed', error: signInAgain(cause) || (cause?.status === 403 ? denied : 'We couldn’t load workspace settings.')});
       }
     }
     load();
@@ -98,6 +105,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
   }, [client, writable, read, onApplied, apply]);
 
   useEffect(() => {
+    if (!hold.claim()) return;
     if (error || status === 'saved' || status === 'invalid') message.current?.focus();
     else if (read && status === 'ready') form.current?.querySelector('input')?.focus();
   }, [status, error, read]);
@@ -142,6 +150,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
       if (scope.current !== token) return;
       const status = cause?.status;
       const error = status === 409 ? 'Workspace settings changed since you opened this page.'
+        : signInAgain(cause) ? signInAgain(cause)
         : status === 403 || status === 401 ? denied
         : status === 400 ? 'The settings weren’t accepted. Check the name, locale, currency, time zone and words.'
         : 'We couldn’t confirm whether the changes were saved.';

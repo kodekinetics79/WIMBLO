@@ -39,7 +39,7 @@ export function localDatabaseUrl(value=process.env.WIMBLO_FOUNDATION_VERIFY_PG_U
 }
 
 // Only identities, memberships and requested module entitlements are provisioned. All business records start empty.
-export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false}={}){
+export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false,clock=null}={}){
  const base=localDatabaseUrl();
  const stamp=`${process.pid}_${randomBytes(8).toString('hex')}`;
  const database=`wimblo_browser_${stamp}`,tenantRole=`wimblo_browser_t_${stamp}`,controlRole=`wimblo_browser_c_${stamp}`;
@@ -163,7 +163,7 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
   }
   // Reopen the same loopback origin with newly constructed services and pools.
   // Fixtures retain their own database handles for independent assertions.
-  const attach=(target,controlPool,tenantPool,adapter=paymentProvider)=>target.on('request',createProductionApp({paymentProvider:adapter,marketingProvider,config,controlPool,tenantPool,deliverInvitation,noticeReceiver:inbox?.receive??noticeReceiver,objectStoreForTenant:documents.objectStoreForTenant,scanDocument:documents.scanDocument,log:event=>securityEvents.push(event)}));
+  const attach=(target,controlPool,tenantPool,adapter=paymentProvider)=>target.on('request',createProductionApp({...(clock?{clock}:{}),paymentProvider:adapter,marketingProvider,config,controlPool,tenantPool,deliverInvitation,noticeReceiver:inbox?.receive??noticeReceiver,objectStoreForTenant:documents.objectStoreForTenant,scanDocument:documents.scanDocument,log:event=>securityEvents.push(event)}));
   attach(server,controlPool,tenantPool);
   async function restartWeb({disablePayments=false}={}){
    assert.equal(typeof disablePayments,'boolean');
@@ -189,13 +189,22 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
     await session.query('UPDATE wimblo_platform.mfa_settings SET secret_ciphertext=$2 WHERE identity_id=$1',[identityId,protector.encrypt(JSON.stringify(payload),identityId)]);
    });}finally{await db.end();}
   }
-  return {origin,accounts,mfaKey,rewindAuthenticator,tenantPool,restartWeb,paymentProvider,paymentReceipts,marketingProvider,marketingReceipts,inbox,securityEvents,database,schemaVersion:SCHEMA_VERSION,cleanup,
+  // Make this identity's sign-ins older than the 15 minute step-up window, as waiting would.
+  async function ageSignIns(identityId){
+   const url=localDatabaseUrl();url.pathname='/'+database;
+   const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
+   try{await db.withAdminSession(session=>session.query("UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=recent_authenticated_at-interval '16 minutes' WHERE identity_id=$1",[identityId]));}
+   finally{await db.end();}
+  }
+  return {origin,accounts,mfaKey,rewindAuthenticator,ageSignIns,tenantPool,restartWeb,paymentProvider,paymentReceipts,marketingProvider,marketingReceipts,inbox,securityEvents,database,schemaVersion:SCHEMA_VERSION,cleanup,
    provisionOwner:({email,actorIdentityId})=>provisionTenant({
     adminPool:owner,actor:{identityId:actorIdentityId,label:'Disposable setup fixture'},
     invitationSecret:deriveInvitationSecret(config.sessionSecret),
     input:{tenantName:'New owner workspace',slug:'new-'+randomUUID(),ownerEmail:email,
      databaseRegion:'us-east-1',storageRegion:'us-east-1'}
    }),
+   // Operator commands run on the server with the control role and the web runtime's secret.
+   controlPool,sessionSecret:config.sessionSecret,
    grantMembership:input=>repository.createMembership({...input,membershipId:randomUUID()}),
    revokeSessions:input=>repository.revokeSessions(input)};
  }catch(error){

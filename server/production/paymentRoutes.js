@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(1).max(2147483646);
@@ -21,10 +22,10 @@ function parse(schema,input){
  if(!result.success)persistenceFail(C.INVALID,'Check the amount, currency and source.');
  return result.data;
 }
-function admin(req,res,next){
+const admin=roleCheck((req,res,next)=>{
  if(!['owner','admin'].includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Payments requires administrator access.');
  next();
-}
+});
 function noQuery(req,res,next){
  if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected payment parameters.');
  next();

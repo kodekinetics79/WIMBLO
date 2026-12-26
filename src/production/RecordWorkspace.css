@@ -11,7 +11,7 @@
 .records-record .record-status{margin:0;color:var(--selected-ink);font-size:.8125rem}
 article.records-record .record-jump{flex:0 0 auto;margin-inline-start:auto}
 
-.records-record :is(.record-section,.person-section,.relationship-links,.relationship-saved-work,.fr-donor-panel,.relationship-profile,.relationship-workflows>form){border:0;border-radius:0;background:transparent;padding:0;box-shadow:none}
+.records-record :is(.record-section,.person-section,.relationship-links,.relationship-saved-work,.fr-donor-panel,.relationship-profile,.contact-permissions,.relationship-workflows>form){border:0;border-radius:0;background:transparent;padding:0;box-shadow:none}
 .records-record h3{position:relative;margin:0 0 .75rem;padding-top:.75rem;border-top:1px solid color-mix(in srgb,var(--ink) 12%,transparent);font-size:1rem;font-weight:600;line-height:1.3;color:var(--ink)}
 .records-record h3::before{content:'';position:absolute;inset-block-start:-1px;inset-inline-start:0;width:24px;height:2px;background:var(--river)}
 .records-record h4{margin:0;font-size:1rem;font-weight:500;color:var(--ink)}
@@ -24,6 +24,24 @@ article.records-record .record-jump{flex:0 0 auto;margin-inline-start:auto}
 .records-record .record-contacts li{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem 1rem;padding:.625rem 0;border-bottom:1px solid var(--line)}
 .records-record .record-contacts li span{font-weight:500;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .records-record .record-contacts li small{color:var(--muted);font-size:.8125rem;text-transform:capitalize}
+
+/* Edit details, contact corrections and contact permissions */
+.records-record .record-contacts .relationship-details{flex:1 0 100%;gap:.5rem}
+.records-record .relationship-details form{max-width:36rem;padding-block:.5rem}
+.records-record .contact-permissions{gap:.75rem}
+.records-record .contact-permissions h3{margin-bottom:0}
+.records-record .contact-permissions>p{color:var(--secondary-ink)}
+.records-record .contact-permissions ul{gap:0;border-top:1px solid var(--line)}
+.records-record .contact-permissions ul>li{padding:.75rem 0;border-top:0;border-bottom:1px solid var(--line)}
+.records-record .contact-permissions :is(strong,.contact-state,.contact-held){font-weight:500}
+.records-record .contact-permissions form{max-width:36rem}
+.records-record .contact-permissions summary{display:flex;align-items:center;color:var(--river);font-size:.8125rem;font-weight:500}
+.records-record .contact-permissions ol{padding-inline-start:1.25rem;color:var(--secondary-ink);font-size:.8125rem;line-height:1.5}
+.records-record :is(.relationship-details,.contact-permissions) label{font-weight:500}
+.records-record.records-record :is(.relationship-details,.contact-permissions) :is(input:not([type=checkbox]),textarea){padding:.5rem .75rem;border-color:var(--field-border);font-size:1rem}
+.records-record.records-record :is(.relationship-details,.contact-permissions) button{padding:.5rem 1rem;color:var(--river);font-weight:500}
+.records-record .relationship-details .details-field>p{color:var(--secondary-ink);font-size:.8125rem}
+.records-record.records-record :is(.relationship-details,.contact-permissions) [aria-invalid=true]{border-color:var(--alert)}
 
 .records-record .relationship-workflows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.75rem 2rem;margin:0}
 .records-record .relationship-workflows>form{display:grid;align-content:start;gap:.75rem;min-width:0}

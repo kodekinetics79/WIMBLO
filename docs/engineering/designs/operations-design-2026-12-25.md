@@ -28,7 +28,7 @@ Existing facts used throughout [code]:
 | Inviter opens the link and creates the account as the invitee | **Same limit.** Audit names the issuer; the role is capped at admin, staff or viewer |
 | Link is used to take over an existing account | Refused today: an existing account must be signed in, recently verified, and prove its password |
 | Issuer loses the owner role before acceptance | Refused today: `verifyManagedInvitation` re-checks the issuer under lock |
-| Caller learns whether an email has an account | Creation gives the same answer either way; acceptance failures are generic |
+| Caller learns whether an email has an account | Creation gives the same answer either way. Not closed for whoever issues an invitation: they hold its link, and using it while signed out is refused with 409 when the email already has an account and creates one when it does not (runbook, "Owner invitation links") |
 
 **The limit to state to the owner.** The token is signed, not encrypted, so its holder can decode the invited email. Typing the email catches mistakes; it is not proof of identity. For a new account, whoever holds the link can use it. A person whose email is claimed this way cannot later register it themselves, and needs the operator.
 ### Decisions

@@ -1,4 +1,5 @@
 import {installMetrics} from '../prometheusMetrics.js';
+import {MERGED_MESSAGE} from './partyGroup.js';
 import {createCrmDirectoryService} from './crmDirectoryService.js';
 import {installCrmDirectoryRoutes} from './crmDirectoryRoutes.js';
 import {createCrmCustomizationService} from './crmCustomizationService.js';
@@ -20,6 +21,7 @@ import express from 'express';
 import helmet from 'helmet';
 import {join} from 'node:path';
 import {createHash,createHmac} from 'node:crypto';
+import {isIPv6} from 'node:net';
 import {hashPassword as passwordHash,verifyPassword} from './passwordHash.js';
 import {createControlRepository} from './controlRepository.js';
 import {createIdentityService} from './identityService.js';
@@ -37,7 +39,9 @@ import {installGiftImportRoutes} from './fundraisingImport.js';
 import {installSalesTargetRoutes} from './salesTargets.js';
 import {installSalesCatalogRoutes} from './salesCatalog.js';
 import {installCrmRoutes} from './crmRoutes.js';
+import {installCrmCrossReportRoutes} from './crmCrossReportRoutes.js';
 import {installProductionAuthRoutes} from './authRoutes.js';
+import {createPasswordResets,derivePasswordResetSecret} from './passwordReset.js';
 import {installModuleRoutes} from './moduleRoutes.js';
 import {createFundraisingRepository} from './fundraisingRepository.js';
 import {createFundraisingService} from './fundraisingService.js';
@@ -78,6 +82,8 @@ import {installMarketingCampaignRoutes} from './marketingCampaignRoutes.js';
 import {createMarketingDefinitionService} from './marketingDefinitions.js';
 import {installMarketingDefinitionRoutes} from './marketingDefinitionRoutes.js';
 import {createMarketingService} from './marketingService.js';
+import {createContactPermissionService} from './contactPermissionService.js';
+import {installContactPermissionRoutes} from './contactPermissionRoutes.js';
 import {installMarketingRoutes} from './marketingRoutes.js';
 import {createVolunteerReminderService} from './volunteerReminders.js';
 import {installVolunteerReminderRoutes} from './volunteerReminderRoutes.js';
@@ -97,6 +103,7 @@ import {installEventFollowUpRoutes} from './eventFollowUpRoutes.js';
 import {createEventHelperService} from './eventHelpers.js';
 import {installEventHelperRoutes,ordinaryTenantSession} from './eventHelperRoutes.js';
 import {installEventsRoutes} from './eventsRoutes.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 import {createGrantsRepository} from './grantsRepository.js';
 import {createGrantsService,giftReaderFor} from './grantsService.js';
 import {createGrantEvidenceService} from './grantEvidence.js';
@@ -106,11 +113,24 @@ import {createGrantsSummary} from './grantsSummary.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 import {installOperatorAuditRoutes} from './operatorAuditRoutes.js';
 
+// The key a source address is counted under. One host usually holds a whole IPv6 /64, so that is one key; IPv4, also in its IPv4-mapped form, stays one per address.
+export function addressKey(ip){
+ const address=String(ip||'unknown').split('%')[0];
+ if(!isIPv6(address))return `ip:${address}`;
+ // The URL parser writes every spelling of an IPv6 address one way.
+ const [head,tail='']=new URL(`http://[${address}]`).hostname.slice(1,-1).split('::');
+ const left=head?head.split(':'):[],right=tail?tail.split(':'):[];
+ const groups=[...left,...Array(8-left.length-right.length).fill('0'),...right];
+ if(groups.slice(0,6).join(':')==='0:0:0:0:0:ffff')return `ip:${address}`;
+ return `ip:${groups.slice(0,4).join(':')}::/64`;
+}
+
+const ipKey=req=>addressKey(req.ip);
 const nowMs=clock=>{const value=clock();const date=value instanceof Date?value:new Date(value);if(Number.isNaN(date.getTime()))throw new TypeError('Production clock is invalid.');return date.getTime();};
 const derivedSecret=(secret,purpose)=>createHmac('sha256',secret).update(`wimblo/${purpose}/v1`).digest('base64url');
 
 // shortcut: counters live in this process, so every limit multiplies by the instance count. render.yaml pins numInstances: 1; move the counters to the database before raising it.
-function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor=req=>req.ip||'unknown',rejectAtCapacity=false,onRefuse=()=>{}}){
+function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor=ipKey,rejectAtCapacity=false,onRefuse=()=>{}}){
  const buckets=new Map();let capacityReportedUntil=0;
  return (req,res,next)=>{
   const time=nowMs(clock),key=String(keyFor(req));let bucket=buckets.get(key);
@@ -129,6 +149,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
  const moduleService=createModuleService({tenantPool,auditService,clock:()=>new Date(nowMs(clock))});
  const identityService=createIdentityService({repository,tenantPool,moduleService,deliverInvitation,invitationLinkOrigin:config.invitationDelivery==='link'?config.appOrigin:null,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
+ const passwordResetService=createPasswordResets({repository,secret:derivePasswordResetSecret(config.sessionSecret),passwordHash,clock:()=>new Date(nowMs(clock))});
  const jobRepository=createJobRepository({tenantPool,clock:()=>new Date(nowMs(clock))});
  const crmRepository=createCrmRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingRepository=createFundraisingRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
@@ -138,7 +159,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  return {
   controlRepository,
-  identityService,
+  identityService,passwordResetService,
   mfaService:createGlobalMfaService({repository,key:config.mfaEncryptionKey,clock:()=>nowMs(clock),issuer:'Wimblo'}),
   sessionService:createSessionService({repository,clock:()=>nowMs(clock),cookieName:config.cookieName}),
   moduleService,
@@ -163,6 +184,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   marketingCampaignService:createMarketingCampaignService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingDefinitionService:createMarketingDefinitionService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingService:createMarketingService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  contactPermissionService:createContactPermissionService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerReminderService:createVolunteerReminderService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -187,12 +209,11 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
 }
 
 const READY_CACHE_MS=5_000,SAFE_CODE=/^[A-Z0-9_]{1,64}$/;
-const ipKey=req=>`ip:${req.ip||'unknown'}`;
 const accountKey=req=>{const email=req.body?.email;return typeof email==='string'&&email.trim()?`account:${email.trim().toLowerCase().slice(0,320)}`:ipKey(req);};
 const challengeKey=req=>{const token=req.body?.challengeToken;return typeof token==='string'&&token?`challenge:${createHash('sha256').update(token.slice(0,4096)).digest('base64url')}`:ipKey(req);};
 const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
-const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
+const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/cross-reports/:key/run','/api/crm/cross-reports/:key/export','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
 export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,noticeReceiver=null,log=stderrSink,metrics=null}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
@@ -247,7 +268,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   next();
  });
  const bulkIpLimit=rateLimit({limit:60,rejectAtCapacity:true,keyFor:ipKey});
- const bulkIdentityLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession?.identityId||req.ip||'unknown'}`});
+ const bulkIdentityLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:ipKey(req)});
  app.post(BULK_PATHS,bulkIpLimit);
  app.use('/api/crm/imports',express.raw({limit:'1mb',type:'text/csv'}));
  // Allow all 50 profile text values and both label sets in UTF-8 without raising other request limits.
@@ -281,14 +302,20 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
   app.post(path,rateLimit({limit:30,rejectAtCapacity:true}),rateLimit({keyFor:accountKey,rejectAtCapacity:true}));
  }
+ const resets=resolved.passwordResetService??null;
+ if(resets){
+  // A full address table drops its oldest entry instead of refusing, so a flood cannot lock a genuine link out. Only a link we signed is counted per link, so junk cannot fill that table.
+  const perLink=rateLimit({limit:5,rejectAtCapacity:true,keyFor:req=>`reset:${resets.resetIdOf(req.body?.token)}`});
+  app.post('/api/auth/password-reset/complete',rateLimit({}),(req,res,next)=>resets.resetIdOf(req.body?.token)?perLink(req,res,next):next());
+ }
  const invitationIssueLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
- const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:`ip:${req.ip||'unknown'}`});
+ const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:ipKey(req)});
  // Password proof on a signed-in account is limited like sign-in: by address and by account.
  app.use(['/api/auth/account/password','/api/auth/account/recovery-codes'],rateLimit({}));
  const accountProofRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
  // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
  const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
- const account=installProductionAuthRoutes(app,{securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ const account=installProductionAuthRoutes(app,{passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
  if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
  if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
   ...account,service:resolved.volunteerReminderService,selfService:resolved.volunteerSelfService
@@ -321,6 +348,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.marketingCampaignService)installMarketingCampaignRoutes(app,{...connectionGuards,service:resolved.marketingCampaignService,requireModule});
  if(resolved.marketingDefinitionService)installMarketingDefinitionRoutes(app,{...connectionGuards,service:resolved.marketingDefinitionService,requireModule});
  if(resolved.marketingService)installMarketingRoutes(app,{...connectionGuards,service:resolved.marketingService,requireModule});
+ if(resolved.contactPermissionService)installContactPermissionRoutes(app,{...connectionGuards,service:resolved.contactPermissionService});
  if(resolved.volunteerHoursService)installVolunteerHourRoutes(app,{...connectionGuards,service:resolved.volunteerHoursService});
  if(resolved.volunteerService)installVolunteerRoutes(app,{...connectionGuards,service:resolved.volunteerService,requireModule});
  if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,requireModule});
@@ -345,9 +373,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.crmNoticeService)installCrmNoticeRoutes(app,{...connectionGuards,noticeService:resolved.crmNoticeService});
  if(resolved.crmReportScheduleService)installCrmReportScheduleRoutes(app,{scheduleService:resolved.crmReportScheduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmService)installCrmRoutes(app,{tenantPool,auditCursorSecret:config.sessionSecret?derivedSecret(config.sessionSecret,'crm-audit-cursor'):null,crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
+ if(tenantPool&&resolved.moduleService&&resolved.auditService)installCrmCrossReportRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,clock:()=>new Date(nowMs(clock))});
  if(typeof config.root==='string')app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));
- app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:'Sign in again to continue.',code:'SIGN_IN_AGAIN'}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
+ app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.survivorPartyId==='string'?{error:MERGED_MESSAGE,code:'PARTY_MERGED',survivorPartyId:error.detail.survivorPartyId}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status===409&&error.detail?.mergeNotSaved===true?{error:'Request was refused.',code:'MERGE_NOT_SAVED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:SIGN_IN_AGAIN_MESSAGE,code:SIGN_IN_AGAIN}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path,event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'?'mfa_failed':route==='/api/auth/password-reset/complete'?'password_reset_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
   if(event)emit(req,res,event,status,SAFE_CODE.test(error?.code)?error.code:safe.code);
   res.status(status).json(safe);});
  return app;

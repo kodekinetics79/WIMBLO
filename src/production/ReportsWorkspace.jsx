@@ -1,5 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import ReportSchedules from './ReportSchedules.jsx';
+import CrossReports from './CrossReports.jsx';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {formatMoney} from './fundraisingMoney.js';
@@ -64,10 +66,11 @@ export const REPORT_DATASETS=Object.freeze({
       ['originalAmountText','Original amount with currency (text)','text'],['originalAmountMinor','Original amount (smallest currency unit)','integer'],['currency','Currency','text'],
       ['currencyScale','Currency decimal places','integer'],['createdAt','Created','date']])}),
   settlements:Object.freeze({label:'Settlements entered by staff',pack:'payments',pulse:'Settlement pulse',noun:'settlements entered by staff',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Settlement entry date (UTC)',
+    note:'Amounts are as entered. Refunds, losses and disputes recorded after posting are not shown.',
     fixedColumns:['recordType'],defaultColumns:['recordType','status','grossText','netText','createdAt'],
     fields:fields([['recordType','Record type','text'],['status','Status','text',['Unmatched','Matched','Posted'].map(word=>`${word}, test only, no money moved`)],
-      ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net (text)','text'],
-      ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
+      ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net as entered (text)','text'],
+      ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net as entered (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
       ['createdAt','Entered','date'],['postedAt','Posted','date']])}),
   marketing_campaigns:Object.freeze({label:'Marketing campaigns',pack:'marketing',pulse:'Campaign pulse',noun:'marketing campaigns',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Latest change date (UTC)',
     fixedColumns:['emailDelivery'],defaultColumns:['emailDelivery','name','status','recipientCount','testRunAt'],
@@ -82,15 +85,20 @@ export const REPORT_DATASETS=Object.freeze({
     fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
-export function reportDatasets({person,organization,donor,gift,opportunity}){
+export function reportDatasets({person,organization,donor,gift,opportunity,volunteer,case:cases}){
   const worded=(spec,changes,labels={})=>({...spec,...changes,fields:Object.fromEntries(Object.entries(spec.fields)
     .map(([name,field])=>[name,labels[name]?{...field,label:labels[name]}:field]))});
   const base=REPORT_DATASETS,donorId=`${donor.singular} ID`,giftDate=`${gift.singular} date`;
   // A renamed dataset carries its own mid-sentence form, so a saved word such as NGOs keeps its capitals.
   const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
   const personId={partyId:`${person.singular} ID`};
+  const steward=volunteer.singular==='Volunteer'?null:lower(volunteer.singular),matters=cases.singular==='Case'&&cases.plural==='Cases'?null:`service ${lower(cases.plural)}`;
+  const signups=steward&&`${steward} shift sign-ups`,hours=steward&&`${steward} hour entries`;
   return {...base,
-    event_registrations:worded(base.event_registrations,{},personId),volunteer_signups:worded(base.volunteer_signups,{},personId),volunteer_hours:worded(base.volunteer_hours,{},personId),memberships:worded(base.memberships,{},personId),
+    event_registrations:worded(base.event_registrations,{},personId),memberships:worded(base.memberships,{},personId),payment_records:worded(base.payment_records,{},personId),
+    volunteer_signups:worded(base.volunteer_signups,steward?{label:`${volunteer.singular} shift sign-ups`,noun:signups,caption:signups}:{},personId),
+    volunteer_hours:worded(base.volunteer_hours,steward?{label:`${volunteer.singular} hours`,noun:hours,caption:`${steward} hours`}:{},personId),
+    service_cases:worded(base.service_cases,matters?{label:`Service ${lower(cases.plural)}`,noun:matters,caption:matters,pulse:`${cases.singular} pulse`}:{}),
     parties:worded(base.parties,named(base.parties,`${person.plural} and ${lower(organization.plural)}`,`${lower(person.plural)} and ${lower(organization.plural)}`)),
     opportunities:worded(base.opportunities,named(base.opportunities,opportunity.plural,lower(opportunity.plural))),
     gifts:worded(base.gifts,{...named(base.gifts,gift.plural,lower(gift.plural)),pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},
@@ -290,10 +298,12 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       setDashboard(result.dashboard);setDashboardFor(reportScope);setDashboardFailed('');
     }catch(e){if(e.name!=='AbortError'){setError(e.message);setDashboardFailed(reportScope);}}
   }
+  const hold=useLoadFocus();
   const savedReports=savedPage?.client===client?savedPage:{status:'loading',reports:[]};
   async function loadSavedReports(trail){
     if(importClient.current!==client)return;
     const paging=Array.isArray(trail),history=trail??[],before=history.at(-1);
+    if(paging)hold.start();
     const controller=new AbortController();
     reportsRequest.current?.abort();
     reportsRequest.current=controller;
@@ -305,7 +315,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       if(!Array.isArray(reports)||reports.length>100||typeof hasMore!=='boolean'||(hasMore&&!reports.length)
         ||reports.some(row=>!row||typeof row.reportId!=='string'||!UUID.test(row.reportId)||typeof row.name!=='string')
         ||new Set(reports.map(row=>row.reportId)).size!==reports.length||history.includes(reports.at(-1)?.reportId))throw new Error();
-      setSavedPage({client,status:'ready',reports,hasMore,history,focus:paging});
+      setSavedPage({client,status:'ready',reports,hasMore,history,focus:paging&&hold.settle()});
     }catch(error){
       if(controller.signal.aborted||reportsRequest.current!==controller)return;
       const retry=paging&&![401,403,404,409].includes(error?.status);
@@ -316,7 +326,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
     loadSavedReports();
     return()=>{reportsRequest.current?.abort();reportsRequest.current=null;};
   },[client]);
-  useEffect(()=>{if(savedReports.focus)reportsHeading.current?.focus();},[savedReports.history]);
+  useEffect(()=>{const free=hold.claim();if(free&&savedReports.focus)reportsHeading.current?.focus();},[savedReports.history]);
   function openSavedReport(report){
     const definition=report.definition;
     if(!options.some(item=>item.dataset===definition?.dataset)||!Array.isArray(definition.filters??[])||definition.filters?.some(filter=>!filter)
@@ -498,6 +508,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
           <select id="report-dataset" name="dataset" value={dataset} onChange={chooseDataset} aria-describedby={showPipelineScope?'report-pipeline-scope':undefined}>
             {options.map(item=><option key={item.dataset} value={item.dataset}>{item.label}</option>)}</select></div>:null}
         {pausedModule?<p role="status">{pausedModule} is paused. These figures include only what was recorded before the pause.</p>:null}
+        {spec.note?<p className="report-hint">{spec.note}</p>:null}
         {showPipelineScope?<p id="report-pipeline-scope" className="report-hint">This report covers all pipelines you can access, regardless of your Sales board selection. Use the text column to show amounts with their currency. Cents columns and filters apply only to two-decimal currencies. Amounts with unknown units stay blank.</p>:null}
         <fieldset className="report-columns" aria-describedby={buildErrors?.columns?'report-columns-error':undefined}><legend>Columns</legend>
           {Object.entries(spec.fields).map(([name,field])=><label key={name} className="report-check">
@@ -567,7 +578,8 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions.map(({dataset,canSave,canExport})=>[dataset,canSave,canExport])])} client={client} savedReports={savedReports}
         options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={datasets} refreshReports={loadSavedReports}
         renderResult={result=>previewTable({spec:datasets[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
-      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open People &amp; organizations and select Import CSV.</p>
+      {offline?null:<CrossReports key={JSON.stringify([role,membership?.membershipId,modules.map(item=>[item.code,item.state])])} client={client} modules={modules}/>}
+      <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open {terms.person.plural} &amp; {organizations} and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
           <p className="report-hint">Choose a different source column for each {people} field. Unselected columns are not imported.</p>

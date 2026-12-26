@@ -84,7 +84,7 @@ export function createGrantsJobHandlers({grantsRepository,crmRepository,moduleSe
     const refusal=ineligible(current,job.payload);
     // Grant edits do not advance the milestone or enqueue a replacement. Roll back and
     // let this job retry with a fresh title and subject unless the milestone itself is stale.
-    if(!refusal&&(current.grantName!==milestone.grantName||current.funderPartyId!==milestone.funderPartyId)){
+    if(!refusal&&(current.grantName!==milestone.grantName||current.funderPartyId!==milestone.funderPartyId||current.funderPersonId!==milestone.funderPersonId)){
      persistenceFail(PERSISTENCE_CODES.CONFLICT,'Grant changed during reminder delivery.',{reason:'grant_changed'});
     }
     if(refusal||current.ownerIdentityId!==milestone.ownerIdentityId||
@@ -96,7 +96,7 @@ export function createGrantsJobHandlers({grantsRepository,crmRepository,moduleSe
    }
    try{
     // dueAt stays null: a date-only value would shift across time zones, so the due date lives in the title.
-    await crmRepository.createTask({tenantId,taskId:jobId,subjectId:milestone.funderPartyId,ownerIdentityId:milestone.ownerIdentityId,
+    await crmRepository.createTask({tenantId,taskId:jobId,subjectId:milestone.funderPersonId??milestone.funderPartyId,ownerIdentityId:milestone.ownerIdentityId,
      actorIdentityId:milestone.ownerIdentityId,title,[WORKER_TASK_GUARD]:guard});
    }catch(error){
     if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.reminderSuppression)return suppressed(error.detail.reminderSuppression);
@@ -107,7 +107,7 @@ export function createGrantsJobHandlers({grantsRepository,crmRepository,moduleSe
     if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.pgCode==='23505'){const delivered=await replay();if(delivered)return delivered;}
     throw error;
    }
-   return {outcome:'delivered',replayed:false,taskId:jobId,milestoneId,subjectId:milestone.funderPartyId};
+   return {outcome:'delivered',replayed:false,taskId:jobId,milestoneId,subjectId:milestone.funderPersonId??milestone.funderPartyId};
   }
  });
 }

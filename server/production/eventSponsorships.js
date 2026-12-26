@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
+import {inGroup,recordedColumns,recordedFields,requireUnmerged} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Current sponsorship access is required.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The event, sponsorship, organization or gift was not found.');
@@ -31,8 +32,8 @@ async function requireOrganization({db,tenantId},partyId){
 async function agreements({db,tenantId,eventId,currency,at},sponsorshipId=null){
  const scope=[tenantId,eventId,sponsorshipId];
  const {rows}=await db.query(`/*sponsor:agreements*/ SELECT s.sponsorship_id,s.party_id,p.display_name,s.title,s.currency,s.amount_cents,s.benefits,
-  (${activeOrganization}) AS organization_active
-  FROM event_sponsorships s JOIN parties p ON p.tenant_id=s.tenant_id AND p.party_id=s.party_id
+  (${activeOrganization}) AS organization_active,${recordedColumns('s')}
+  FROM event_sponsorships s JOIN parties p ON p.tenant_id=s.tenant_id AND p.party_id=(public.wimblo_crm_party_group(s.party_id))[1]
   WHERE s.tenant_id=$1 AND s.event_id=$2 AND ($3::uuid IS NULL OR s.sponsorship_id=$3)
   ORDER BY s.at DESC,s.sponsorship_id`,scope);
  if(sponsorshipId&&!rows.length)missing();
@@ -43,7 +44,7 @@ async function agreements({db,tenantId,eventId,currency,at},sponsorshipId=null){
   const amountCents=Number(row.amount_cents);
   items.set(row.sponsorship_id,{sponsorshipId:row.sponsorship_id,partyId:row.party_id,displayName:row.display_name,organizationActive:row.organization_active===true,
    title:row.title,amountCents,version:1,receivedCents:0,reservedCents:0,balanceCents:amountCents,
-   benefits:row.benefits.map(name=>({name,completed:false})),links:[]});
+   benefits:row.benefits.map(name=>({name,completed:false})),links:[],...recordedFields(row)});
   active.set(row.sponsorship_id,new Map());
  }
  const {rows:history}=await db.query(`/*sponsor:history*/ SELECT a.sponsorship_id,a.version,a.action,a.benefit_index,a.completed,
@@ -84,7 +85,7 @@ async function agreements({db,tenantId,eventId,currency,at},sponsorshipId=null){
  return [...items.values()];
 }
 
-const linkable=`g.party_id=$2 AND g.currency=$3 AND g.status='posted' AND g.gift_type='sponsorship'
+const linkable=`${inGroup('g.party_id',2)} AND g.currency=$3 AND g.status='posted' AND g.gift_type='sponsorship'
  AND g.gift_kind='one_time' AND g.pledge_id IS NULL AND g.amount_cents<=$4::bigint
  AND NOT EXISTS (SELECT 1 FROM grant_gift_links l WHERE l.tenant_id=g.tenant_id AND l.gift_id=g.gift_id AND l.unlinked_at IS NULL)
  AND NOT public.wimblo_crm_event_gift_in_use(g.gift_id)`;
@@ -111,9 +112,10 @@ async function create(ctx,id,body){
  const {db,tenantId,eventId,event,currency,actor,at}=ctx;
  if(event.status!=='open')conflict('A sponsorship can only be added to an open event.');
  if(body.currency!==currency)conflict('The sponsorship must use the configured fundraising currency.');
+ await requireUnmerged(db,tenantId,body.partyId);
  await requireOrganization(ctx,body.partyId);
  const {rows:[duplicate]}=await db.query(`/*sponsor:duplicate*/ SELECT 1 FROM event_sponsorships
-  WHERE tenant_id=$1 AND event_id=$2 AND party_id=$3 AND lower(btrim(title))=lower(btrim($4)) LIMIT 1`,
+  WHERE tenant_id=$1 AND event_id=$2 AND ${inGroup('party_id',3)} AND lower(btrim(title))=lower(btrim($4)) LIMIT 1`,
  [tenantId,eventId,body.partyId,body.title]);
  if(duplicate)conflict('This organization already has a sponsorship with that title for the event.');
  await insert(db,`/*sponsor:create*/ INSERT INTO event_sponsorships
@@ -128,7 +130,7 @@ async function append(ctx,id,action,body){
  const [item]=await agreements(ctx,id);
  if(item.version!==body.expectedVersion)stale();
  // Preserve the ability to correct an old link after a refund or retirement.
- if(action!=='unlink')await requireOrganization(ctx,item.partyId);
+ if(action!=='unlink')await requireOrganization(ctx,item.personPartyId??item.partyId);
  const version=item.version+1;
  let gift=null;
  if(action==='benefit'){
@@ -182,7 +184,7 @@ export function createEventSponsorshipService({tenantPool,moduleService,auditSer
  function eligible({auth,eventId,sponsorshipId,offset=0}){
   return access(auth,eventId,'eligible',async ctx=>{
    const [item]=await agreements(ctx,sponsorshipId);
-   await requireOrganization(ctx,item.partyId);
+   await requireOrganization(ctx,item.personPartyId??item.partyId);
    const {rows}=await ctx.db.query(`/*sponsor:eligible*/ SELECT g.gift_id,g.amount_cents,g.gift_date::text AS gift_date,g.version
     FROM fundraising_gifts g WHERE g.tenant_id=$1 AND ${linkable}
     ORDER BY g.gift_date DESC,g.gift_id LIMIT 51 OFFSET $5`,[ctx.tenantId,item.partyId,ctx.currency,available(item),offset]);

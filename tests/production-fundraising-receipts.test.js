@@ -135,6 +135,13 @@ test('prepare builds a deterministic snapshot in one transaction with the contra
   assert.equal(db.state.events[0].details.snapshotSha256,receipt.snapshotSha256);assert.equal(db.state.events[0].details.giftId,GIFT);
 });
 
+test('a gift recorded on a record that was later merged is receipted to that record, under its name',async()=>{
+  const {db,service}=setup({db:fakeDb({parties:new Map([[PARTY,partyRow({status:'merged',display_name:'Ada Earlier'})]])})});
+  const receipt=await prepare(service);
+  assert.deepEqual([receipt.partyId,receipt.snapshot.recipient.displayName],[PARTY,'Ada Earlier']);
+  assert.deepEqual(db.calls.filter(call=>call.tag==='party:get').map(call=>call.values[1]),[PARTY],'only the gift\'s own person is read');
+});
+
 test('snapshot is deterministic regardless of allocation order or object key order and its hash is pinned',()=>{
   const profile={profileVersion:1,organizationName:'Hope Foundation',address:'1 Main St',taxIdentifier:'12-3456789',signatureLabel:'Treasurer',customFooter:'',approvedByIdentityId:'00000000-0000-4000-8000-000000000001',approvedAt:'2026-12-01T00:00:00.000Z'};
   const party={partyId:'00000000-0000-4000-8000-000000000002',displayName:'Ada Lovelace',partyType:'person'};
@@ -235,7 +242,7 @@ test('eligibility matrix ported from the legacy receipts register',async()=>{
   await expectRefused('no allocations',{allocations:[],status:PERSISTENCE_CODES.INVALID});
   await expectRefused('zero allocation',{allocations:[{designation_id:D1,amount_cents:'10000'},{designation_id:D2,amount_cents:'0'}],status:PERSISTENCE_CODES.INVALID});
   await expectRefused('in-kind type with cash method',{gift:{gift_type:'in_kind',payment_method:'check'},input:{noncashDescription:'Laptop',benefitsAssessment:undefined,revenueClassification:undefined},status:PERSISTENCE_CODES.INVALID});
-  await expectRefused('merged party',{party:{status:'merged'},status:PERSISTENCE_CODES.CONFLICT});
+  // A merged record is no longer refused here: staff may receipt its existing gift, in the gift's own person.
   await expectRefused('no approved profile',{profiles:[],status:PERSISTENCE_CODES.CONFLICT});
   await expectRefused('stale profile version',{profiles:[profileRow({profile_version:1}),profileRow({profile_version:2})],status:PERSISTENCE_CODES.CONFLICT});
   await expectRefused('unknown profile version',{input:{profileVersion:7},status:PERSISTENCE_CODES.CONFLICT});
@@ -274,7 +281,17 @@ test('eligible gift types: in-kind is valued at zero, sponsorship allows an expl
   assert.equal(cash.snapshot.benefits.assessment,'Provided');assert.equal(cash.snapshot.benefits.valueCents,5000);assert.equal(cash.snapshot.benefits.description,'Gala dinner');
   const none=await prepare(setup().service);
   assert.equal(none.snapshot.benefits.valueCents,0);assert.equal(none.snapshot.benefits.assessment,'None provided');
-  assert.equal(none.snapshot.taxDeductibility,'Not determined');
+  // The organization's approved receipt wording is frozen with the receipt, so no fixed tax line is added beside it.
+  assert.equal('taxDeductibility' in none.snapshot,false);
+});
+
+test('a draft reviewed before the fixed tax line was removed still issues exactly as reviewed',async()=>{
+  const {db,service}=setup();
+  const prepared=await prepare(service),row=db.state.receipts.get(prepared.receiptId);
+  const earlier={...prepared.snapshot,taxDeductibility:'Not determined'};
+  Object.assign(row,{snapshot:JSON.stringify(earlier),snapshot_sha256:receiptSnapshotSha256(earlier)});
+  const issued=await service.issueReceipt(issueInput({...prepared,snapshotSha256:row.snapshot_sha256}));
+  assert.equal(issued.status,'issued');assert.deepEqual(issued.snapshot,earlier);assert.equal(issued.snapshotSha256,row.snapshot_sha256);
 });
 
 test('issue refuses a digest mismatch, stale version, repeated issue, future or early dates and wrong channel confirmations',async()=>{

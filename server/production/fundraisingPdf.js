@@ -17,7 +17,7 @@ const unsupported=()=>refuse('A name or wording cannot be drawn correctly in a P
 const RIGHT_TO_LEFT=/^[\p{Script=Arabic}\p{Script=Inherited} .,:'\-،؛؟]+$/u;
 const LEFT_TO_RIGHT=/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}\p{Script=Inherited}]*$/u;
 
-const money=(cents,currency)=>{
+export const money=(cents,currency)=>{
   const digits=String(Math.abs(cents)).padStart(3,'0');
   return `${currency} ${cents<0?'-':''}${digits.slice(0,-2).replace(/\B(?=(\d{3})+$)/g,',')}.${digits.slice(-2)}`;
 };
@@ -163,7 +163,7 @@ const LAYOUTS={
       page.fact('Goods or services provided',benefits.description);
       if(typeof benefits.valueCents==='number')page.fact('Value of goods or services',money(benefits.valueCents,currency));
     }
-    page.text(`Tax treatment: ${snapshot.taxDeductibility}.`);
+    if(snapshot.taxDeductibility)page.text(`Tax treatment: ${snapshot.taxDeductibility}.`);
     close(page,snapshot,snapshotSha256,{signature:true});
   },
   annual_receipt(page,{snapshot,receiptNumber,issuedOn,snapshotSha256}){

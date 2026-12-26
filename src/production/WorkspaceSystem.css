@@ -290,6 +290,8 @@
 .production-main .report-check{display:flex;flex-direction:row;align-items:center;gap:8px;font-weight:400;color:var(--ink)}
 .production-main .report-check input[type=checkbox]{flex:none;width:1.1rem;min-width:1.1rem;height:1.1rem;min-height:0;margin:0;padding:0}
 .production-main .report-check span{min-width:0;overflow-wrap:break-word}
+.production-main .report-builder form.report-builder{padding:0;border:0;border-radius:0;background:none}
+.production-main .report-check input[type=radio]{flex:none;width:1.1rem;min-width:1.1rem;height:1.1rem;min-height:0;margin:0;padding:0;accent-color:var(--river)}
 .production-main .report-hint{color:var(--muted);font-size:.75rem}
 .production-main .reports-workspace button:disabled,.production-main .reports-workspace .prod-actions button:disabled{background:var(--surface-subtle);border:1px solid var(--line);color:var(--muted)}
 .production-main .reports-workspace .prod-actions{gap:8px}

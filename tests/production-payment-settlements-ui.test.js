@@ -14,7 +14,9 @@ const capture={provider:'test',intent:{intentId,version:3,status:'simulated',amo
 const linked={...capture,settlement:{settlementId,status:'matched',version:2}};
 const actor={role:'admin',admin:true,writable:true};
 const detail=settlement=>({settlement,page:1,hasMore:false,events:['create','match','post'].slice(0,settlement.version).map((action,i)=>
- ({action,version:i+1,actorIdentityId,at:createdAt,intentId:i?intentId:null,intentVersion:i?3:null})).reverse()});
+ ({action,version:i+1,actorIdentityId,at:createdAt,intentId:i?intentId:null,intentVersion:i?3:null})).reverse(),
+ // The server sends what happened since posting with every posted settlement.
+ ...(settlement.status==='posted'?{afterPosting:{refundedMinor:0,lostMinor:0,disputedMinor:0}}:{})});
 const run=(action,row,candidate,access=actor,provider='test')=>settlementCommand(access,provider,action,row,candidate,fields);
 test('independent explicit payout inputs enforce exact currency units, zero net and arithmetic without rounding',()=>{
  assert.deepEqual(buildSettlement(fields),amounts);
@@ -65,4 +67,27 @@ test('a replay must identify the exact internal posting and version, even across
   await assert.rejects(api({...saved,...patch}).save(command));
  assert.match(verifyReceipt(detail(posted),{command,result:saved}),/posted/i);
  assert.throws(()=>verifyReceipt(detail({...posted,postingId:randomUUID()}),{command,result:saved}));
+});
+
+test('a posted settlement carries the money taken back since posting, checked strictly',async()=>{
+ const api=result=>createSettlementsApi({request:async()=>result});
+ const after={refundedMinor:100,lostMinor:5,disputedMinor:7};
+ assert.deepEqual((await api({...detail(posted),afterPosting:after}).detail(settlementId,1)).afterPosting,after);
+ for(const bad of [undefined,null,{},{...after,refundedMinor:-1},{...after,lostMinor:1.5},{...after,disputedMinor:'7'},
+  {...after,refundedMinor:12346-2001+1}]){
+  await assert.rejects(api({...detail(posted),afterPosting:bad}).detail(settlementId,1),undefined,JSON.stringify(bad));
+ }
+});
+test('a posted capture must show exactly what was taken back since posting',()=>{
+ const after={refundedMinor:100,lostMinor:5,disputedMinor:7};
+ const now={...capture,intent:{...capture.intent,version:6},settlement:{settlementId,status:'posted',version:3},
+  balances:{capturedMinor:12346,refundedMinor:2101,lostMinor:5,availableMinor:10233,disputedMinor:7}};
+ checkMatch(posted,now,after);
+ assert.throws(()=>checkMatch(posted,now));
+ assert.throws(()=>checkMatch(posted,{...now,intent:{...now.intent,version:2}},after));
+ assert.throws(()=>checkMatch(posted,{...now,settlement:null},after));
+ for(const key of ['capturedMinor','refundedMinor','lostMinor','disputedMinor'])
+  assert.throws(()=>checkMatch(posted,{...now,balances:{...now.balances,[key]:now.balances[key]+1}},after),undefined,key);
+ // Until it is posted, nothing may differ.
+ assert.throws(()=>checkMatch(matched,{...now,settlement:linked.settlement},after));
 });

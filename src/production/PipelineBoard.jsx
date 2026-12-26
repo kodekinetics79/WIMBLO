@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import {formatMoney} from './fundraisingMoney.js';
 import QuoteDrafts from './QuoteDrafts.jsx';
 import StageHistory from './StageHistory.jsx';
@@ -8,6 +9,8 @@ import SalesForecast from './SalesForecast.jsx';
 import {isSalesCurrency,formatSalesAmount,salesScaleFields} from '../../shared/salesMoney.js';
 import SalesOwner,{salesDirectory} from './SalesOwner.jsx';
 import './PipelineBoard.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 
 const PAGE_SIZE=100,BOARD_LIMIT=1000;
@@ -29,15 +32,15 @@ async function loadPipelinePages(client,signal){
  }
 }
 
-async function loadOpportunityPages(client,signal,pipelineId,status=''){
+async function loadOpportunityPages(client,signal,terms,pipelineId,status=''){
  const all=[],prefix=status?'status='+encodeURIComponent(status)+'&':'';
  for(let offset=0;offset<=BOARD_LIMIT;offset+=PAGE_SIZE){
   const limit=offset===BOARD_LIMIT?1:PAGE_SIZE;
   const result=await client.request('/crm/opportunities?'+prefix+'limit='+limit+'&offset='+offset+'&pipelineId='+encodeURIComponent(pipelineId),{signal});
   const page=result?.opportunities;
-  if(!Array.isArray(page)||page.length>limit)throw new Error('We could not verify the opportunities list.');
+  if(!Array.isArray(page)||page.length>limit)throw new Error('We could not verify the '+lower(terms.opportunity.plural)+' list.');
   if(offset===BOARD_LIMIT&&page.length){
-   const error=new Error('This board exceeds the '+BOARD_LIMIT+'-opportunity display limit. Narrow it by status before continuing.');
+   const error=new Error('This board exceeds the '+BOARD_LIMIT+'-'+lower(terms.opportunity.singular)+' display limit. Narrow it by status before continuing.');
    error.code='BOARD_LIMIT';
    throw error;
   }
@@ -48,14 +51,14 @@ async function loadOpportunityPages(client,signal,pipelineId,status=''){
 }
 
 // A crossed page boundary or a board/record mismatch makes totals unsafe to show.
-function verifyBoard(primary,opportunities,live){
+function verifyBoard(primary,opportunities,live,terms){
  const stages=new Set(primary.stages.map(stage=>stage.stageId));
  const seen=new Set();
  for(const item of opportunities){
   if(!item?.opportunityId||!Number.isSafeInteger(item.amountCents)||item.amountCents<0||
    seen.has(item.opportunityId)||!stages.has(item.stageId)||
    ((live||item.pipelineId!==undefined)&&item.pipelineId!==primary.pipelineId)){
-   throw new Error('The opportunity list changed while loading. Reload it before using the forecast.');
+   throw new Error('The '+lower(terms.opportunity.singular)+' list changed while loading. Reload it before using the forecast.');
   }
   seen.add(item.opportunityId);
  }
@@ -76,6 +79,8 @@ function stageTotal(cards){
 }
 
 export default function PipelineBoard({client,readOnly=false,canConfigure=false,initialData=null}){
+ const {terms}=useWording();
+ const one=lower(terms.opportunity.singular),many=lower(terms.opportunity.plural);
  const [data,setData]=useState(initialData),[status,setStatus]=useState(initialData?'ready':'loading');
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[overLimit,setOverLimit]=useState(false);
  const [moving,setMoving]=useState(null),[saving,setSaving]=useState(false),[uncertain,setUncertain]=useState(false);
@@ -109,9 +114,9 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
    if(targetId&&!selected)throw new Error('The selected pipeline is no longer available. Choose another pipeline or try again.');
    // Keep the selector available when one pipeline needs a narrower status filter.
    setData({pipelines,pipeline:selected,opportunities:[]});
-   const opportunities=selected?await loadOpportunityPages(client,signal,selected.pipelineId,filter):[];
+   const opportunities=selected?await loadOpportunityPages(client,signal,terms,selected.pipelineId,filter):[];
    if(current!==generation.current)return;
-   if(selected)verifyBoard(selected,opportunities,live);
+   if(selected)verifyBoard(selected,opportunities,live,terms);
    setData({pipelines,pipeline:selected,opportunities});
    setActiveStatus(filter);setOpportunityStatus(filter);setStatus('ready');
   }catch(e){
@@ -159,14 +164,14 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
    setData(board=>({...board,opportunities:leavesFilter
     ?board.opportunities.filter(item=>item.opportunityId!==saved.opportunityId)
     :board.opportunities.map(item=>item.opportunityId===saved.opportunityId?saved:item)}));
-   setNotice((leavesFilter?'Opportunity':saved.name)+' moved to '+target.name+'.');
+   setNotice((leavesFilter?terms.opportunity.singular:saved.name)+' moved to '+target.name+'.');
   }catch(e){
    if(current!==generation.current)return;
    if([401,403].includes(e.status)){
-    queuedFilter.current=null;setData(null);setStatus('error');setError('You no longer have permission to move opportunities.');
+    queuedFilter.current=null;setData(null);setStatus('error');setError(signInAgain(e)||`You no longer have permission to move ${many}.`);
    }else{
     setUncertain(true);
-    setError(e.status===409?'The opportunity or pipeline changed. Reload the latest settings before moving it.':'We could not confirm the move. Reload the pipeline to check its current stage.');
+    setError(e.status===409?`The ${one} or pipeline changed. Reload the latest settings before moving it.`:'We could not confirm the move. Reload the pipeline to check its current stage.');
    }
   }finally{
    if(current===generation.current){
@@ -243,7 +248,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
   if(loading)return loadingPanel;
   if(failed)return errorPanel;
   if(live&&!readOnly)return <PipelineSetup client={client} onReady={created}/>;
-  return <section className="prod-empty"><h1>No pipeline yet</h1><p>Set up a sales pipeline before adding opportunities.</p></section>;
+  return <section className="prod-empty"><h1>No pipeline yet</h1><p>Set up a sales pipeline before adding {many}.</p></section>;
  }
  return <section className="pipeline-workspace" aria-labelledby="pipeline-title">
   <header className="prod-page-head"><div><span className="prod-eyebrow">Sales</span><h1 id="pipeline-title">{pipeline.name}</h1></div>{!writable?<span className="prod-readonly">{retired?'Retired pipeline':'Sales is read-only'}</span>:null}
@@ -272,7 +277,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
    ownerControls={{...ownerControls,blocked:protectQuote||failed||uncertain||Boolean(moving)}} interactionLocked={Boolean(activeId)||Boolean(editing)||loading} onConverted={()=>load(undefined,activeStatus?'open':'')}/>:null}
   {loading?loadingPanel:failed?errorPanel:<>
    {live&&!retired&&!activeStatus&&!uncertain?<SalesForecast opportunities={data.opportunities} stages={stages}/>:null}
-   {activeStatus?<><p className="prod-notice" role="status">Showing {activeStatus[0].toUpperCase()+activeStatus.slice(1)} opportunities.</p>
+   {activeStatus?<><p className="prod-notice" role="status">Showing {activeStatus[0].toUpperCase()+activeStatus.slice(1)} {many}.</p>
     {!editing?<form className="prod-actions" aria-label="Pipeline status filter" onSubmit={event=>{event.preventDefault();load(undefined,opportunityStatus);}}>
      <label>Status<select name="opportunityStatus" disabled={Boolean(activeId)} value={opportunityStatus} onChange={event=>setOpportunityStatus(event.target.value)}>
       <option value="">All statuses</option><option value="open">Open</option><option value="won">Won</option><option value="lost">Lost</option>
@@ -283,7 +288,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
     const cards=data.opportunities.filter(item=>item.stageId===stage.stageId);
     return <section className="pipeline-stage" key={stage.stageId} aria-labelledby={'stage-'+stage.stageId}>
      <header className="pipeline-stage-head"><h2 id={'stage-'+stage.stageId}>{stage.name}</h2><p>Stage default: {stage.probability}%</p>
-      <p className="pipeline-stage-total">{stageTotal(cards)?<strong>{stageTotal(cards)}</strong>:null}<span>{cards.length} {cards.length===1?'opportunity':'opportunities'}</span></p></header>
+      <p className="pipeline-stage-total">{stageTotal(cards)?<strong>{stageTotal(cards)}</strong>:null}<span>{cards.length} {cards.length===1?one:many}</span></p></header>
      <div className="pipeline-cards">{cards.map(item=><article className="opportunity-card" key={item.opportunityId}>
       <strong>{item.name}</strong><span>{isSalesCurrency(item.currency,item.currencyScale)?(item.currencyScale===0||item.currencyScale===3?item.currency+' '+formatSalesAmount(item.amountCents,item.currency):formatMoney(item.amountCents,item.currency)):item.currency+' requires review. Amount hidden. Check the original currency and amount.'}</span>
       {Number.isInteger(item.probability)?<span>Win probability: {item.probability}%</span>:null}
@@ -295,10 +300,10 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
        onChange={event=>setMoving(event.target.value===item.stageId?null:{id:item.opportunityId,stageId:event.target.value})}>
        {stages.map(option=><option value={option.stageId} key={option.stageId}>{option.name}</option>)}
       </select></label>
-      {!writable||!isSalesCurrency(item.currency,item.currencyScale)?null:<button onClick={()=>move(item)} disabled={locked||!moving||moving.id!==item.opportunityId||moving.stageId===item.stageId}>Move opportunity</button>}
+      {!writable||!isSalesCurrency(item.currency,item.currencyScale)?null:<button onClick={()=>move(item)} disabled={locked||!moving||moving.id!==item.opportunityId||moving.stageId===item.stageId}>{`Move ${one}`}</button>}
       {live&&isSalesCurrency(item.currency,item.currencyScale)?<QuoteDrafts setPendingQuoteCount={setPendingQuoteCount} client={client} opportunity={item} readOnly={!writable||locked||item.status!=='open'}/>:null}
       {live?<StageHistory client={client} opportunity={item} stages={stages}/>:null}
-     </article>)}{!cards.length?<p className="stage-empty">No opportunities in this stage.</p>:null}</div>
+     </article>)}{!cards.length?<p className="stage-empty">No {many} in this stage.</p>:null}</div>
     </section>;
    })}</div>
   </>}

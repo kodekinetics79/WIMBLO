@@ -3,8 +3,8 @@
 .party-workspace .party-layout{display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr);gap:0 2rem;margin-top:1.5rem;align-items:start}
 .party-workspace .party-list{display:block;border-top:1px solid var(--line);min-width:0}
 .party-workspace .party-list button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.75rem;width:100%;min-height:56px;padding:.5rem .75rem;text-align:left;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;position:relative}
-.party-workspace .party-list button:hover{background:var(--surface-subtle);color:var(--ink)}
-.party-workspace .party-list button.active{background:var(--selected-context);color:var(--selected-ink);box-shadow:none;border-color:var(--line)}
+.party-workspace .party-list button:enabled:hover:hover{background:var(--surface-subtle);color:var(--ink)}
+.party-workspace .party-list button.active,.party-workspace .party-list button.active:enabled:hover{background:var(--selected-context);color:var(--selected-ink);box-shadow:none;border-color:var(--line)}
 .party-workspace .party-list button.active::before{content:'';position:absolute;inset-block:8px;inset-inline-start:0;width:2px;background:var(--river);border-radius:2px}
 .party-workspace .party-list button:focus-visible{outline-offset:-3px}
 .party-workspace .party-list button:not(:has(.party-avatar)){display:block}

@@ -7,7 +7,7 @@ import {PERSISTENCE_CODES} from '../server/persistence/index.js';
 import {
   MAX_MONEY_CENTS,parseMoneyToCents,assertCents,assertIsoDate,validateAllocations,normalizeGiftInput,giftRequestHash,
   assertGiftTransition,requireReason,assertRefundDate,assertAcknowledgeable,planCorrection,
-  pledgeSchedule,fiscalYearLabel,fiscalYearRange
+  pledgeSchedule,fiscalYearLabel,fiscalYearRange,planPartialRefund
 } from '../server/production/fundraisingRules.js';
 
 const invalid=code=>error=>{assert.equal(error.code,code);return true;};
@@ -227,4 +227,20 @@ test('fiscalYearRange returns inclusive bounds whose edges carry the same label 
     const before=new Date(Date.parse(range.start+'T00:00:00Z')-86400000).toISOString().slice(0,10),after=new Date(Date.parse(range.end+'T00:00:00Z')+86400000).toISOString().slice(0,10);
     assert.notEqual(fiscalYearLabel(before,startMonth),range.label);assert.notEqual(fiscalYearLabel(after,startMonth),range.label);
   }
+});
+
+test('a part refund leaves exact cents in the designations the gift already has and never moves or raises money',()=>{
+  const gift={amountCents:10000,giftType:'cash',allocations:[{designationId:d1,amountCents:6000},{designationId:d2,amountCents:4000}]};
+  const plan=(amountCents,allocations,over={})=>planPartialRefund({...gift,...over},{amountCents,allocations});
+  assert.deepEqual(plan(1,[{designationId:d2,amountCents:4000},{designationId:d1,amountCents:5999}]),
+    {refundedCents:1,remainingCents:9999,allocations:[{designationId:d1,amountCents:5999},{designationId:d2,amountCents:4000}].sort((a,b)=>a.designationId.localeCompare(b.designationId))});
+  assert.deepEqual(plan(6000,[{designationId:d2,amountCents:4000}]).allocations,[{designationId:d2,amountCents:4000}]);
+  for(const amount of [0,-1,1.5,'100',undefined])assert.throws(()=>plan(amount,[{designationId:d1,amountCents:6000},{designationId:d2,amountCents:4000}]),INVALID,String(amount));
+  assert.throws(()=>plan(1000,undefined),INVALID);
+  assert.throws(()=>plan(1000,[{designationId:d1,amountCents:6000}]),INVALID,'must add up to what remains');
+  assert.throws(()=>plan(10000,[]),INVALID,'the whole amount is a full refund, not a part');
+  assert.throws(()=>plan(10001,[{designationId:d1,amountCents:1}]),CONFLICT);
+  assert.throws(()=>plan(1000,[{designationId:d3,amountCents:9000}]),CONFLICT,'another designation');
+  assert.throws(()=>plan(1000,[{designationId:d1,amountCents:7000},{designationId:d2,amountCents:2000}]),CONFLICT,'a designation cannot grow');
+  assert.throws(()=>plan(1000,[{designationId:d1,amountCents:9000}],{giftType:'in_kind',allocations:[{designationId:d1,amountCents:10000}]}),CONFLICT);
 });

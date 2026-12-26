@@ -1,4 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceTeams.css';
 import './WorkspaceSystem.css';
 
@@ -51,6 +53,7 @@ function validTeam(row, members) {
     && unique(row.identityIds) && row.identityIds.every(identity => members.has(identity));
 }
 function failure(cause, writing) {
+  if (signInAgain(cause)) return signInAgain(cause);
   if ([401, 403, 428].includes(cause?.status)) return 'Only owners with a recent sign-in can manage teams. Check your access and sign in again.';
   if (cause?.code === 'CORE_MEMBER_LIMIT') return 'This workspace exceeds the limit of 500 active members for team management.';
   if (cause?.code === 'CORE_TEAM_LIMIT') return 'This workspace has reached the limit of 100 teams, including archived teams.';
@@ -63,6 +66,7 @@ function failure(cause, writing) {
 export default function WorkspaceTeams({client, role}) {
   const [state, setState] = useState(empty);
   const session = useRef(null), destination = useRef(null);
+  const hold=useLoadFocus();
   const current = token => token && session.current === token && !token.signal.aborted;
   function update(token, patch) {
     if (!current(token)) return;
@@ -71,6 +75,7 @@ export default function WorkspaceTeams({client, role}) {
   }
   async function load(token, focus = false) {
     if (!current(token) || token.state.busy || token.state.review) return;
+    if (focus) hold.start();
     update(token, {...empty, busy: 'Loading teams…'});
     try {
       const {teams, members, roles: managerRoles = []} = await client.request(path, {signal: token.signal});
@@ -79,9 +84,9 @@ export default function WorkspaceTeams({client, role}) {
       if (ids.size !== members.length || !Array.isArray(teams) || teams.length > 100
         || !teams.every(row => validTeam(row, ids)) || !unique(teams.map(row => row.teamId))) throw new Error();
       if (!validRoles(managerRoles, members)) throw new Error();
-      update(token, {teams, members, managerRoles, ready: true, busy: '', focus: focus ? 'heading' : ''});
+      update(token, {teams, members, managerRoles, ready: true, busy: '', focus: focus && hold.settle() ? 'heading' : ''});
     } catch (cause) {
-      update(token, {...empty, error: failure(cause, false), focus: focus ? 'message' : ''});
+      update(token, {...empty, error: failure(cause, false), focus: focus && hold.settle() ? 'message' : ''});
     }
   }
   useEffect(() => {
@@ -93,7 +98,8 @@ export default function WorkspaceTeams({client, role}) {
     return () => {session.current = null; controller.abort();};
   }, [client, role]);
   useEffect(() => {
-    if (state.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && state.focus) destination.current?.focus();
   }, [state]);
 
   if (role !== 'owner') return null;

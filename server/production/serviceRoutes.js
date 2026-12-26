@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(1).max(2147483646);
@@ -30,10 +31,10 @@ function parse(schema,input){
  return result.data;
 }
 function roles(...allowed){
- return (req,res,next)=>{
+ return roleCheck((req,res,next)=>{
   if(!allowed.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Service requires current staff access.');
   next();
- };
+ });
 }
 function noQuery(req,res,next){
  if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected case parameters.');

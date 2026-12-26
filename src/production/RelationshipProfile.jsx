@@ -1,5 +1,9 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import './RelationshipProfile.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const types={text:'Text',number:'Number',date:'Date',boolean:'Yes or no'};
 const safeText=text=>typeof text==='string'&&!/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(text);
@@ -58,6 +62,7 @@ const initial={fields:[],profile:null,draft:{},fieldLabel:'',fieldType:'text',bu
 
 export default function RelationshipProfile({client,party,writable=false,administrator=false,disabled=false}){
   const {partyId,status}=party;
+  const {terms}=useWording();
   const path='/crm/parties/'+encodeURIComponent(partyId)+'/profile';
   const editable=writable&&status==='active';
   const [state,setState]=useState(initial);
@@ -72,15 +77,18 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     if(!current(token))return;
     token.state={...token.state,...patch};setState(token.state);
   }
+  const hold=useLoadFocus();
   async function load(token,reload=false){
     if(!current(token)||token.state.busy)return;
+    hold.start();
     update(token,{...initial,busy:'Loading profile…'});
     try{
       const options={signal:token.controller.signal};
       const [{fields},{profile}]=await Promise.all([client.request('/crm/fields',options),client.request(path,options)]);
       if(!fieldsValid(fields)||!profileValid(profile,partyId,fields))throw new Error();
+      if(reload&&current(token))hold.settle();
       update(token,{fields,profile,draft:toDraft(profile),busy:'',notice:reload?'Profile reloaded.':''});
-    }catch{update(token,{busy:'',error:'The relationship profile is unavailable. Reload to try again.'});}
+    }catch{if(current(token))hold.settle();update(token,{busy:'',error:'The relationship profile is unavailable. Reload to try again.'});}
   }
   useEffect(()=>{
     const token={client,partyId,status,writable,administrator,state:initial,controller:new AbortController()};
@@ -88,6 +96,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     return()=>{scope.current=null;token.controller.abort();};
   },[client,partyId,status,writable,administrator]);
   useEffect(()=>{
+    if(!hold.claim())return;
     if(state.invalid)section.current?.querySelector('[aria-invalid="true"]')?.focus();
     else if(state.error||state.notice)feedback.current?.focus();
   },[state.error,state.notice,state.invalid]);
@@ -140,7 +149,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     }catch(e){
       const rejected=e?.status===400;
       const error=e?.status===409?(creating?'The workspace field list changed. Check available labels and the 50-field limit.':'This profile changed elsewhere.')
-        :[401,403].includes(e?.status)?'Check your access and sign in again before editing.'
+        :signInAgain(e)?signInAgain(e):[401,403].includes(e?.status)?'Check your access and sign in again before editing.'
           :rejected?'Check your entries and try again.':'We could not confirm the change.';
       update(token,{busy:'',locked:!rejected,error:error+(rejected?'':' Your draft is shown below. Reloading discards unsaved changes.')});
     }
@@ -182,7 +191,7 @@ export default function RelationshipProfile({client,party,writable=false,adminis
     {profile&&editable&&administrator?<form aria-label="Create custom field" onSubmit={event=>submit(event,true)} noValidate>
       <fieldset disabled={blocked||fields.length>=50}>
         <legend>Create custom field</legend>
-        <p>{fields.length>=50?'This workspace has reached the limit of 50 custom fields.':'New fields are available on all people and organizations in this workspace.'}</p>
+        <p>{fields.length>=50?'This workspace has reached the limit of 50 custom fields.':`New fields are available on all ${lower(terms.person.plural)} and ${lower(terms.organization.plural)} in this workspace.`}</p>
         <div className="profile-grid">
           <label>Field label<input name="fieldLabel" maxLength={80} value={fieldLabel} onChange={change} aria-invalid={invalid==='fieldLabel'||undefined}
             aria-describedby={invalid==='fieldLabel'?'profile-error':undefined}/></label>

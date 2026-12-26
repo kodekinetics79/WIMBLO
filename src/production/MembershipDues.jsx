@@ -1,21 +1,24 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor} from './MembershipApi.js';
 import {currencies,formatDues,duesCommand,createDuesApi,verifyDuesSaved} from './MembershipDuesApi.js';
 import {salesScale} from '../../shared/salesMoney.js';
 import './MembershipDues.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 const amount=row=>row.currency+' '+formatDues(row.amountMinor,row.currency);
-const format=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'});
 const denied=err=>[401,403,404].includes(err?.status);
-function Decision({item}){
+function Decision({item,access}){
  return <div className="mb-identity">
   <div className="mb-line">
    <strong>{amount(item)}</strong>
    <div className="mb-labels"><span>{item.status==='void'?'Void':'Assessed'}</span><span>Decision {item.version}</span></div>
   </div>
   <p>{item.reason}</p>
-  <small>Recorded by <code>{item.actorIdentityId}</code> · <time dateTime={item.at}>{format.format(new Date(item.at))} UTC</time></small>
+  <small>Recorded by <code>{item.actorIdentityId}</code> · <time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time></small>
  </div>;
 }
 function Term({term}){
@@ -25,22 +28,26 @@ function Term({term}){
  </div>;
 }
 export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
+ const {terms}=useWording(),gift=lower(terms.gift.singular);
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [fields,setFields]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  const allowed=Boolean(access?.admin&&['owner','admin'].includes(access.role)),writable=accessFor(access).plans;
  async function load(page=1,saved=null,history=null,manual=true){
-  read.current?.abort();const controller=new AbortController(),{signal}=controller;
+  read.current?.abort();hold.start(!saved||saved===view.saved);const controller=new AbortController(),{signal}=controller;
   read.current=controller;setView({loading:true});
   try{
    const api=createDuesApi(client);
    if(history){
     const trail=await api.history(enrollment,history.term,history.page,signal);
-    if(!signal.aborted)setView({trail,term:history.term,page,manual});
+    if(signal.aborted)return;
+    hold.settle();setView({trail,term:history.term,page,manual});
     return;
    }
    const data=await api.list(enrollment,page,signal);
    if(signal.aborted)return;
+   hold.settle();
    const notice=saved?verifyDuesSaved(data,saved):'';
    setView({data,page,notice,manual});
   }catch(err){
@@ -48,14 +55,14 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    if(denied(err)){onRefused(err.status);return;}
    const message=err?.status===409?'This enrollment changed. Refresh enrollment to review the current terms.':
     'Could not verify the latest decisions. Refresh dues before continuing.';
-   setView({page,saved,manual,error:(saved?'Change accepted. ':'')+message});
+   hold.settle();setView({page,saved,manual,error:(saved?'Change accepted. ':'')+message});
   }
  }
  useEffect(()=>{
   if(allowed)load(1,null,null,false);
   return ()=>{read.current?.abort();write.current?.controller.abort();};
  },[client,enrollment.enrollmentId,enrollment.version,allowed]);
- useEffect(()=>{if(!chosen&&(pending||view.manual))focus.current?.focus();},[pending,chosen,view]);
+ useEffect(()=>{const free=hold.claim();if(free&&!chosen&&(pending||view.manual))focus.current?.focus();},[pending,chosen,view]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  if(!allowed)return null;
  function open(term){
@@ -105,7 +112,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    <h3 ref={view.notice||view.error||pending||trail?null:focus} tabIndex={-1}>Membership dues</h3>
    {!pending&&!view.loading&&!trail?<button type="button" className="prod-secondary" onClick={()=>load(page,view.saved)}>Refresh dues</button>:null}
   </div>
-  <p>Internal assessments only. No payment is collected, no gift or receipt is created, and program access stays unchanged.</p>
+  <p>Internal assessments only. No payment is collected, {gift==='payment'?'no receipt':`no ${gift} or receipt`} is created, and program access stays unchanged.</p>
   {view.loading?<p role="status">Checking dues…</p>:null}
   {view.error?<p role="alert" className="prod-inline-error" ref={focus} tabIndex={-1}>{view.error}</p>:null}
   {view.notice&&!pending?<p role="status" className="fr-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
@@ -125,7 +132,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     const assessed=item.assessment?.status==='assessed';
     return <li key={item.termVersion} className="mb-stack">
      <Term term={item}/>
-     {item.assessment?<Decision item={item.assessment}/>:<span>Not assessed</span>}
+     {item.assessment?<Decision item={item.assessment} access={access}/>:<span>Not assessed</span>}
      <div className="fr-actions">
       {writable&&(assessed||assess)?<button type="button" className={assessed?'prod-secondary':''} aria-describedby={'mb-dues-'+item.termVersion}
        onClick={()=>open(item)}>{assessed?'Void dues':'Assess dues'}</button>:null}
@@ -146,7 +153,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    </div>
    <Term term={term}/>
    <small>Page {trail.page} · Newest decision first</small>
-   <ol className="mb-list">{trail.events.map(item=><li key={item.version}><Decision item={item}/></li>)}</ol>
+   <ol className="mb-list">{trail.events.map(item=><li key={item.version}><Decision item={item} access={access}/></li>)}</ol>
    <div className="fr-actions">
     {trail.page>1?<button type="button" className="prod-secondary" onClick={()=>history(term,trail.page-1)}>Newer decisions</button>:null}
     {trail.hasMore?<button type="button" onClick={()=>history(term,trail.page+1)}>Older decisions</button>:null}
@@ -155,6 +162,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
   {chosen?<FundraisingDialog title={voiding?'Void dues':'Assess dues'} idPrefix="mb-assessment" onClose={close}>
    <form className="mb-form" onSubmit={submit}>
     <strong>{enrollment.partyName} · {chosen.planName}</strong>
+    {enrollment.recordedName?<div>Recorded under {enrollment.recordedName}</div>:null}
     <small>CRM record ID <code>{enrollment.partyId}</code></small>
     <span>Term {chosen.termVersion} · {chosen.startsOn} through {chosen.endsOn} inclusive</span>
     {voiding?<>

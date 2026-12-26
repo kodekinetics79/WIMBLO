@@ -6,6 +6,7 @@ import {MIMEType,TextDecoder} from 'node:util';
 import {createCrmAuditService} from './crmAuditService.js';
 import {createCrmSettingsService} from './crmSettingsService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const uuid=z.string().uuid();
 const partySchema=z.object({
@@ -38,6 +39,14 @@ const relationshipSchema=z.object({
 }).strict();
 const relationshipUpdateSchema=z.object({expectedVersion:z.number().int().min(1),status:z.enum(['active','ended']),effectiveTo:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),reason:z.string().trim().min(10).max(1000)}).strict();
 const salesText=max=>z.string().trim().min(1).max(max).refine(value=>!value.includes('\0'));
+const correction={expectedVersion:z.number().int().min(1),reason:salesText(1000).refine(value=>value.length>=10)};
+const optionalDetail=max=>salesText(max).nullable().optional();
+const detailsSchema=z.object({...correction,displayName:salesText(200).optional(),changes:z.object({
+  firstName:salesText(120).optional(),middleName:optionalDetail(120),lastName:salesText(160).optional(),preferredName:optionalDetail(160),
+  birthDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),deceased:z.boolean().optional(),
+  legalName:salesText(240).optional(),domain:optionalDetail(253),industry:optionalDetail(120)}).strict()}).strict();
+const contactCorrectionSchema=z.object({...correction,action:z.enum(['correct','make_primary','retire','restore']),value:salesText(500).optional()}).strict()
+  .refine(body=>(body.action==='correct')===(body.value!==undefined));
 const salesDate=z.iso.date().refine(value=>!value.startsWith('0000'));
 const currencyScale=z.union([z.literal(0),z.literal(3)]).optional();
 const salesCurrency=z.string().trim().regex(/^[A-Za-z]{3}$/);
@@ -113,6 +122,13 @@ const parseQuery=(req)=>{
   if(!Number.isSafeInteger(offset)||offset<0)persistenceFail(PERSISTENCE_CODES.INVALID,'Offset must be zero or a positive integer.');
   return {type:type??null,search:typeof req.query.search==='string'?req.query.search.trim()||null:null,limit,offset};
 };
+// Pickers leave merged records out on the server, so they cannot use up the limit.
+const parseExcludeMerged=(req)=>{
+  const value=req.query.excludeMerged;
+  if(value===undefined)return {};
+  if(!['true','false'].includes(value))persistenceFail(PERSISTENCE_CODES.INVALID,'Exclude merged must be true or false.');
+  return {excludeMerged:value==='true'};
+};
 const relationshipFilterSchema=z.object({partyId:uuid.optional(),direction:z.enum(['both','from','to']).optional()});
 const parseSalesQuery=(req,allowedStatuses)=>{
   const status=req.query.status;
@@ -129,32 +145,32 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
   if(!app||typeof app.get!=='function')throw new TypeError('CRM routes require an Express app.');
   if(!crmService||typeof crmService!=='object')throw new TypeError('CRM routes require crmService.');
   for(const [name,value] of [['requireTenantSession',requireTenantSession],['requireCsrf',requireCsrf],['requireRecentAuthentication',requireRecentAuthentication]])if(typeof value!=='function')throw new TypeError(`CRM routes require ${name}.`);
-  const readRole=(req,res,next)=>{
+  const readRole=roleCheck((req,res,next)=>{
     const role=req.productionSession?.membership?.role;
     if(!['owner','admin','staff','viewer'].includes(role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM read role is required.');
     next();
-  };
-  const writeRole=(req,res,next)=>{
+  });
+  const writeRole=roleCheck((req,res,next)=>{
     const role=req.productionSession?.membership?.role;
     if(!['owner','admin','staff'].includes(role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM write role is required.');
     next();
-  };
-  const exportRole=(req,res,next)=>{
+  });
+  const exportRole=roleCheck((req,res,next)=>{
     if(!['owner','admin'].includes(req.productionSession?.membership?.role)&&
        !hasManagerGrant(req.productionSession,'export',req.body?.definition?.dataset)){
       return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM export role is required.');
     }
     next();
-  };
-  const importRole=(req,res,next)=>{
+  });
+  const importRole=roleCheck((req,res,next)=>{
     if(!['owner','admin'].includes(req.productionSession?.membership?.role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized CRM import role is required.');
     next();
-  };
+  });
   const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,writeRole];
-  const pipelineAdmin=(req,res,next)=>{
+  const pipelineAdmin=roleCheck((req,res,next)=>{
     if(!['owner','admin'].includes(req.productionSession?.membership?.role))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Pipeline administration is unavailable.');
     next();
-  };
+  });
   const exporter=[requireTenantSession,requireCsrf,requireRecentAuthentication,exportRole];
   const importer=[requireTenantSession,requireCsrf,requireRecentAuthentication,importRole];
   const read=[requireTenantSession,readRole];
@@ -181,7 +197,7 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
   }
   const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId,auditSession:req.productionSession});
 
-  app.get('/api/crm/parties',...read,async(req,res)=>res.json({parties:await crmService.listParties({...parseQuery(req),...context(req)})}));
+  app.get('/api/crm/parties',...read,async(req,res)=>res.json({parties:await crmService.listParties({...parseQuery(req),...parseExcludeMerged(req),...context(req)})}));
   app.get('/api/crm/parties/:partyId',...read,async(req,res)=>res.json({party:await crmService.getParty({partyId:req.params.partyId,...context(req)})}));
   app.post('/api/crm/people',...write,async(req,res)=>res.status(201).json({party:await crmService.createPerson({...parse(personSchema,req.body),...context(req)})}));
   app.post('/api/crm/organizations',...write,async(req,res)=>res.status(201).json({party:await crmService.createOrganization({...parse(organizationSchema,req.body),...context(req)})}));
@@ -193,6 +209,8 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     res.json({relationships:await crmService.listRelationships({...parseQuery(req),partyId,direction,...context(req)})});
   });
   app.post('/api/crm/relationships',...write,async(req,res)=>res.status(201).json({relationship:await crmService.createRelationship({...parse(relationshipSchema,req.body),...context(req)})}));
+  app.patch('/api/crm/parties/:partyId/details',...write,async(req,res)=>res.json({party:await crmService.updateDetails({...parse(detailsSchema,req.body),partyId:parse(uuid,req.params.partyId),...context(req)})}));
+  app.patch('/api/crm/contacts/:contactId',...write,async(req,res)=>res.json(await crmService.updateContact({...parse(contactCorrectionSchema,req.body),contactId:parse(uuid,req.params.contactId),...context(req)})));
   app.patch('/api/crm/relationships/:relationshipId',...write,async(req,res)=>res.json({relationship:await crmService.updateRelationship({...parse(relationshipUpdateSchema,req.body),relationshipId:parse(uuid,req.params.relationshipId),...context(req)})}));
   app.get('/api/crm/pipelines',...read,async(req,res)=>res.json({pipelines:await crmService.listPipelines({...parseSalesQuery(req,[]),...context(req)})}));
   app.patch('/api/crm/pipelines/default',...write,async(req,res)=>{

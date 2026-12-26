@@ -23,10 +23,11 @@ const safeAmount=(value,label)=>{if(!Number.isSafeInteger(value)||value<0)persis
 const sum=(total,value,label)=>safeAmount(total+safeAmount(value,label),label);
 
 // The fundraising pack stays the only reader of its tables: gifts are read through its service, which authorizes fundraising itself.
-// Its getGift answers {gift,events,receipts}; grants only needs the gift. A missing fundraising service means no reader (links forbidden, reconciliation unavailable).
+// Its getGift answers {gift,events,receipts}; grants only needs the gift, and from getSettings only the base currency. A missing fundraising service means no reader (links forbidden, reconciliation unavailable).
 export function giftReaderFor(fundraisingService){
   if(!fundraisingService||typeof fundraisingService.getGift!=='function')return null;
-  return Object.freeze({getGift:async input=>(await fundraisingService.getGift(input))?.gift??null});
+  return Object.freeze({getGift:async input=>(await fundraisingService.getGift(input))?.gift??null,
+    getBaseCurrency:async input=>(await fundraisingService.getSettings?.(input))?.baseCurrency??null});
 }
 
 export function createGrantsService({repository,moduleService,giftReader=null,summary=null,clock=()=>new Date()}={}){
@@ -52,6 +53,19 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     return detail.grant;
   }
 
+  // {baseCurrency} when fundraising has saved one and this caller may read it; otherwise nothing.
+  async function workspaceCurrency({tenantId,actorRole,actorIdentityId}){
+    try{
+      const baseCurrency=await giftReader?.getBaseCurrency?.({tenantId,actorRole,actorIdentityId});
+      return baseCurrency?{baseCurrency}:{};
+    }catch(error){
+      if(error?.code===PERSISTENCE_CODES.ISOLATION)return {};
+      throw error;
+    }
+  }
+  // Only this service may say what the base currency is, so a supplied value is dropped.
+  const withCurrency=async({baseCurrency,...input})=>({...input,...(input.currency===undefined?{}:await workspaceCurrency(input))});
+
   async function reconciliation(input){
     if(!isUuid(input.grantId))invalid('Grant ID is invalid.');
     const asOf=asOfOf(input),grant=await getGrantRow(input),links=await repository.listActiveGiftLinks(input.tenantId,input.grantId);
@@ -70,7 +84,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
         if(error?.code===PERSISTENCE_CODES.NOT_FOUND){drift.push({linkId:item.linkId,giftId:item.giftId,reason:'gift_missing'});continue;}
         throw error;
       }
-      const posted=gift.status==='posted',sameParty=gift.partyId===grant.funderPartyId,sameCurrency=gift.currency===grant.currency,isGrant=gift.giftType==='grant';
+      const posted=gift.status==='posted',sameParty=(gift.personPartyId??gift.partyId)===(grant.funderPersonId??grant.funderPartyId),sameCurrency=gift.currency===grant.currency,isGrant=gift.giftType==='grant';
       const flag=(failed,reason)=>{if(failed)drift.push({linkId:item.linkId,giftId:item.giftId,reason});};
       flag(!posted,'gift_not_posted');flag(gift.amountCents!==item.amountCentsAtLink,'amount_changed');flag(!sameParty,'party_changed');flag(!sameCurrency,'currency_changed');flag(!isGrant,'type_changed');
       if(posted&&isGrant&&sameParty&&sameCurrency&&gift.giftDate<=asOf)receivedCents=sum(receivedCents,gift.amountCents,'Received amount');
@@ -101,7 +115,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     assertGiftLinkable({gift,grant,linkedCents,activeLinks:links.length,today:today()});
     if(typeof repository.giftHasActiveGrantLink==='function'&&await repository.giftHasActiveGrantLink(input.tenantId,input.giftId))persistenceFail(PERSISTENCE_CODES.CONFLICT,'This gift is already linked to another grant award.');
     const {tenantId,actorIdentityId,actorRole}=input;
-    return repository.createGiftLink({tenantId,actorIdentityId,actorRole,grantId:input.grantId,expectedGrantVersion,gift:{giftId:gift.giftId,partyId:gift.partyId,amountCents:gift.amountCents,currency:gift.currency,giftType:gift.giftType,status:gift.status,giftDate:gift.giftDate}});
+    return repository.createGiftLink({tenantId,actorIdentityId,actorRole,grantId:input.grantId,expectedGrantVersion,gift:{giftId:gift.giftId,partyId:gift.partyId,...(gift.personPartyId?{personPartyId:gift.personPartyId}:{}),amountCents:gift.amountCents,currency:gift.currency,giftType:gift.giftType,status:gift.status,giftDate:gift.giftDate}});
   }
 
   function milestoneWindow(input){
@@ -111,10 +125,10 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
   }
 
   return Object.freeze({
-    listGrants:read(input=>repository.listGrants(input.tenantId,{stage:input.stage,funderPartyId:input.funderPartyId,deadlineFrom:input.deadlineFrom,deadlineTo:input.deadlineTo,limit:input.limit,cursor:input.cursor,includeAdmin:includeAdmin(input)})),
-    getGrant:read(async input=>found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:includeAdmin(input)}),'Grant was not found.')),
-    createGrant:write(input=>repository.createGrant(input)),
-    updateGrant:write(input=>repository.updateGrant(input)),
+    listGrants:read(async input=>({...await repository.listGrants(input.tenantId,{stage:input.stage,funderPartyId:input.funderPartyId,deadlineFrom:input.deadlineFrom,deadlineTo:input.deadlineTo,limit:input.limit,cursor:input.cursor,includeAdmin:includeAdmin(input)}),...await workspaceCurrency(input)})),
+    getGrant:read(async input=>({...found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:includeAdmin(input)}),'Grant was not found.'),...await workspaceCurrency(input)})),
+    createGrant:write(async input=>repository.createGrant(await withCurrency(input))),
+    updateGrant:write(async input=>repository.updateGrant(await withCurrency(input))),
     changeStage:write(input=>repository.transitionStage({...input,route:'stage'})),
     reopenGrant:write(input=>repository.transitionStage({...input,route:'reopen'}),ADMIN_ROLES),
     amendAward:write(input=>repository.amendAward(input)),

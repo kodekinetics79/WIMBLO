@@ -18,6 +18,8 @@ function fixture(currency,currencyScale){
  const deal={...stored,opportunity_id:opportunityId,amount_cents:'1001',name:conversion.name,status:'open'};
  const events=[];
  const query=async(sql,args)=>{
+  if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
+  if(sql.includes('/*party:group*/'))return {rows:[{party_id:args[1],survivor_id:args[1],party_type:'person'}],rowCount:1};
   const one=row=>({rows:[row],rowCount:1});
   if(sql.includes('/*sales:writer*/'))return one({role:'staff'});
   if(sql.includes('/*pipeline-stage:get*/'))return one({pipeline_id:pipelineId,kind:'open',pipeline_version:1,probability:35});

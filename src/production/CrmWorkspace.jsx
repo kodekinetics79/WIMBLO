@@ -6,6 +6,8 @@ import RelationshipWorkspace from './RelationshipWorkspace.jsx';
 import {linkPath,readLink} from './recordLink.js';
 import PartyRowLabel from './PartyRowLabel.jsx';
 import PartyAvatar from './PartyAvatar.jsx';
+import {useWording} from './wording.jsx';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 const ConstituentImport=lazy(()=>import('./ConstituentImport.jsx'));
 const DirectoryWorkspace=lazy(()=>import('./DirectoryWorkspace.jsx'));
@@ -34,16 +36,16 @@ const GrantsWorkspace=lazy(()=>import('./GrantsWorkspace.jsx'));
 
 const moduleAllows=(module,action)=>Array.isArray(module?.capabilities)?module.capabilities.includes(action):module?.capabilities?.[action]===true;
 const PARTY_PAGE_SIZE=100,PARTY_DIRECTORY_LIMIT=1000;
-const partyKindLabel=party=>party.partyType+(party.importRetiredAt?' · Import reversed':'');
+const partyKindLabel=(party,terms)=>(terms[party.partyType]?lower(terms[party.partyType].singular):party.partyType)+(party.importRetiredAt?' · Import reversed':'');
 const FOCUSABLE='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 
-export function navigationForModules(modules,role){
+export function navigationForModules(modules,role,terms=resolveTerms()){
  const byCode=new Map((modules||[]).map(item=>[item.code,item])),core=byCode.get('core'),sales=byCode.get('sales'),fundraising=byCode.get('fundraising'),grants=byCode.get('grants'),roleWrites=['owner','admin','staff'].includes(role);
  const intelligence=byCode.get('intelligence'),payments=byCode.get('payments'),service=byCode.get('service'),membership=byCode.get('membership'),marketing=byCode.get('marketing'),events=byCode.get('events'),volunteer=byCode.get('volunteer');
  const items=[];
  if(moduleAllows(core,'read'))items.push(
   {key:'home',label:'Operating brief',writable:roleWrites&&moduleAllows(core,'write')},
-  {key:'people',label:'People & organizations',writable:roleWrites&&moduleAllows(core,'write')},
+  {key:'people',label:`${terms.person.plural} & ${lower(terms.organization.plural)}`,writable:roleWrites&&moduleAllows(core,'write')},
   {key:'work',label:'Work timeline',writable:roleWrites&&moduleAllows(core,'write')},
   {key:'reports',label:'Reports & data',writable:roleWrites&&moduleAllows(core,'write')}
  );
@@ -86,7 +88,7 @@ export function navigationForModules(modules,role){
  }
  if(['owner','admin','staff','viewer'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')&&moduleAllows(volunteer,'read')&&volunteer.state!=='disabled'){
   const writable=roleWrites&&volunteer.state==='enabled'&&moduleAllows(core,'write')&&moduleAllows(volunteer,'write');
-  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'volunteer',label:'Volunteer',readOnly:!writable,writable,state:volunteer.state});
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'volunteer',label:terms.volunteer.singular,readOnly:!writable,writable,state:volunteer.state});
  }
  return items;
 }
@@ -167,6 +169,7 @@ function NavigationRail({brandingName,organizationName,synthetic,groups,route,na
 }
 
 function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,searchState,searchResults,clearSearch,selectParty,navigate,labels,memberships,membershipId,onSwitchTenant,synthetic,onReset,routeLabel,groupLabel}){
+ const {terms}=useWording(),both=`${lower(terms.person.plural)} and ${lower(terms.organization.plural)}`;
  return <header className="prod-topbar">
   <button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button>
   <div className="prod-topbar-context" aria-label={`Current workspace: ${routeLabel}`}>
@@ -176,10 +179,10 @@ function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,se
    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
    onKeyDown={event=>{if(event.key!=='Escape')return;event.preventDefault();clearSearch();event.currentTarget.querySelector('input')?.focus();}}>
    <WorkspaceIcon name="search" size={18}/>
-   <input aria-label="Search people and organizations" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder="Search people and organizations"/>
+   <input aria-label={`Search ${both}`} value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder={`Search ${both}`}/>
    {searchState==='loading'?<small role="status">Searching…</small>:null}
    {query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">
-    {!searchResults.length?<p>No matching people or organizations.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result)}</small></button>)}
+    {!searchResults.length?<p>No matching {lower(terms.person.plural)} or {lower(terms.organization.plural)}.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result,terms)}</small></button>)}
    </div>:null}
   </div>
   <label className="prod-org-switch"><WorkspaceIcon name="organization"/><span className="sr-only">Organization</span><select value={membershipId} onChange={event=>onSwitchTenant?.(event.target.value)}>{memberships.map((item,index)=><option value={item.membershipId} key={item.membershipId}>{labels[index]}</option>)}</select></label>
@@ -188,9 +191,9 @@ function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,se
 }
 
 function renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources}){
- const access={role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable),timeZone:config?.displayTimezone};
+ const access={role:session.membership.role,admin:['owner','admin'].includes(session.membership.role),writable:Boolean(writable),timeZone:config?.displayTimezone,locale:config?.locale};
  const admitted=key=>navigation.some(item=>item.key===key);
- if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic}/>;
+ if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic} timeZone={config?.displayTimezone}/>;
  if(route==='service'&&admitted('service'))return <ServiceWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='payments'&&admitted('payments'))return <PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/>;
  if(route==='intelligence'&&admitted('intelligence'))return <IntelligenceWorkspace key={membershipId} client={client} access={access}/>;
@@ -219,48 +222,53 @@ function organizationLabels(memberships,current,brand){
  return labels.map((label,index)=>duplicates.has(label.normalize('NFKC').toLowerCase())?memberships[index].tenantId:label);
 }
 
-const taskGuides={
+// Only the built-in words have their own sentence with an article; any other word uses a plural, which needs none.
+const taskGuides=terms=>{
+ const gift=terms.gift,cases=terms.case;
+ return {
  intelligence:['Review my priorities','Open Intelligence','Check that priorities are enabled','Review tasks due today or overdue','Verify the source before acting'],
- people:['Find a contact','Open people & organizations','Search by name','Check the contact details','Review the relationship history'],
+ people:['Find a contact',`Open ${lower(terms.person.plural)} & ${lower(terms.organization.plural)}`,'Search by name','Check the contact details','Review the relationship history'],
  sales:['Review a deal','Go to Sales','Choose a pipeline','Open a deal','Check its stage and owner'],
- fundraising:['Review a gift','Go to Fundraising','Find the donor','Open the gift record','Check the amount and designation'],
+ fundraising:[gift.singular==='Gift'?'Review a gift':`Review ${lower(gift.plural)}`,'Go to Fundraising',`Find the ${lower(terms.donor.singular)}`,`Open the ${lower(gift.singular)} record`,'Check the amount and designation'],
  grants:['Review a grant','Go to Grants','Find the application','Check its status','Review the award and milestones'],
  payments:['Review a payment intent','Open Payments','Search by contact name','Check the amount and currency','Review test events. No funds move.'],
  events:['Review attendance','Go to Events','Choose an event','Open the registration list','Check attendance and waitlist status'],
- volunteer:['Check shift coverage','Go to Volunteer','Choose an opportunity','Find the shift','Compare signups with capacity'],
- service:['Review a case','Go to Service','Choose a queue','Open a case','Check the owner and deadline'],
- membership:['Check a membership','Go to Membership','Find the member','Review the current term','Check renewal history'],
+ volunteer:['Check shift coverage',`Go to ${terms.volunteer.singular}`,'Choose an opportunity','Find the shift','Compare signups with capacity'],
+ service:[cases.singular==='Case'?'Review a case':`Review ${lower(cases.plural)}`,'Go to Service','Choose a queue',cases.singular==='Case'?'Open a case':`Open the ${lower(cases.singular)}`,'Check the owner and deadline'],
+ membership:['Check a membership','Go to Membership',`Find the ${lower(terms.member.singular)}`,'Review the current term','Check renewal history'],
  marketing:['Check email permissions','Go to Marketing','Search by name or email','Open the contact','Review the permission history'],
  reports:['Find a report','Open reports','Choose a report','Check the filters','Review the results']
 };
+};
 
 // Launch the same admitted routes as the sidebar, without inventing data or access.
-const workspaceActions={
- sales:'Review opportunities and confirm stage changes.',
- fundraising:'Review gifts and designations.',
+const workspaceActions=terms=>({
+ sales:`Review ${lower(terms.opportunity.plural)} and confirm stage changes.`,
+ fundraising:`Review ${lower(terms.gift.plural)} and designations.`,
  grants:'Review applications and milestones.',
  marketing:'Review email permissions.',
  membership:'Review terms and renewals.',
  events:'Review registrations and attendance.',
  volunteer:'Check shift coverage.',
- service:'Review cases and deadlines.',
+ service:`Review ${lower(terms.case.plural)} and deadlines.`,
  payments:'Review payment intent records.',
  intelligence:'Review priorities and source details.',
  reports:'Review records and reports.'
-};
+});
 function WorkspaceLaunchpad({navigation,navigate}){
- const links=navigation.filter(item=>Object.hasOwn(workspaceActions,item.key));
+ const {terms}=useWording(),actions=workspaceActions(terms);
+ const links=navigation.filter(item=>Object.hasOwn(actions,item.key));
  if(!links.length)return null;
  return <section className="brief-launchpad" aria-labelledby="brief-workspaces-heading">
   <div className="prod-section-head"><h2 id="brief-workspaces-heading">Workspaces</h2><p>The areas your role can open</p></div>
   <div className="brief-workspace-links">
    {links.map(item=>{
-    const name=item.key==='sales'?'Sales pipeline':item.label;
-    return <button type="button" className="brief-workspace-link" key={item.key} aria-label={item.key==='sales'?'Open Sales pipeline':`Open ${name} workspace`}
+    const name=item.key==='sales'?'Pipeline':item.label;
+    return <button type="button" className="brief-workspace-link" key={item.key} aria-label={item.key==='sales'?'Open pipeline':`Open ${name} workspace`}
      aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
      onClick={()=>navigate(item.key)}>
      <WorkspaceIcon name={item.key} size={18}/>
-     <span className="brief-workspace-copy"><strong>{name}</strong><small>{item.key==='sales'&&item.readOnly?'Sales is read-only. Review opportunities by stage.':workspaceActions[item.key]}</small></span>
+     <span className="brief-workspace-copy"><strong>{name}</strong><small>{item.key!=='sales'?actions[item.key]:item.readOnly?`Sales is read-only. Review ${lower(terms.opportunity.plural)} by stage.`:'Sales pipeline · Review stages and ownership.'}</small></span>
      {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`} aria-hidden="true">Read-only</span>:<span/>}
      <WorkspaceIcon name="next" size={16}/>
     </button>;
@@ -271,15 +279,16 @@ function WorkspaceLaunchpad({navigation,navigate}){
 
 function TaskGuide({navigation,navigate}){
  const [choice,setChoice]=useState('people');
- const options=navigation.filter(item=>Object.hasOwn(taskGuides,item.key));
+ const {terms}=useWording(),guides=taskGuides(terms);
+ const options=navigation.filter(item=>Object.hasOwn(guides,item.key));
  const selected=options.find(item=>item.key===choice)||options[0];
  if(!selected)return null;
- const [,action,...steps]=taskGuides[selected.key];
- return <section className="brief-guide" aria-label="Start with">
-  <div className="prod-section-head"><h2>Start with</h2></div>
+ const [,action,...steps]=guides[selected.key];
+ return <section className="brief-guide" aria-label="Quick guide">
+  <div className="prod-section-head"><h2>Quick guide</h2></div>
   <label>Choose a task
    <select value={selected.key} onChange={event=>setChoice(event.target.value)}>
-    {options.map(item=><option key={item.key} value={item.key}>{taskGuides[item.key][0]}</option>)}
+    {options.map(item=><option key={item.key} value={item.key}>{guides[item.key][0]}</option>)}
    </select>
   </label>
   <div aria-live="polite" aria-atomic="true">
@@ -291,7 +300,8 @@ function TaskGuide({navigation,navigate}){
 
 export function GuidedTips({route,dismiss}){
  const [index,setIndex]=useState(0);
- const [name,,...tips]=taskGuides[route];
+ const {terms}=useWording();
+ const [name,,...tips]=taskGuides(terms)[route];
  const last=index===tips.length-1;
  return <section className="guided-tips" aria-label="Task guide">
   <div aria-live="polite" aria-atomic="true">
@@ -312,6 +322,7 @@ export function GuidedTips({route,dismiss}){
 
 export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
  const [type,setType]=useState('all');
+ const {terms}=useWording();
  const rows=parties.filter(item=>type==='all'||item.partyType===type).slice(0,5);
  const ready=status==='ready';
  // These counts describe exactly the loaded, access-scoped rows behind this preview.
@@ -331,7 +342,7 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
     </div>:null}
    </div>
    <div className="brief-filter" role="group" aria-label="Filter preview">
-    {Object.entries({all:'All',person:'People',organization:'Organizations'}).map(([key,label])=>
+    {Object.entries({all:'All',person:terms.person.plural,organization:terms.organization.plural}).map(([key,label])=>
      <button key={key} aria-describedby={ready?`directory-preview-${key}-count directory-preview-scope`:undefined} aria-pressed={type===key} onClick={()=>setType(key)}>
       <span className="brief-mix-label">{key!=='all'?<span aria-hidden="true" className={`brief-mix-key brief-mix-${key}`}/>:null}{label}</span>
       {ready?<strong id={`directory-preview-${key}-count`} className="brief-mix-count" aria-hidden="true">{counts[key]}</strong>:<span className="brief-mix-count" aria-hidden="true">—</span>}
@@ -344,10 +355,10 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
     :status!=='ready'?<div><p role="status" className="sr-only">Loading relationships…</p>{[1,2,3,4,5].map(row=><span className="brief-placeholder" aria-hidden="true" key={row}/>)}</div>
     :<div aria-live="polite" className="brief-preview">
      {rows.length?rows.map(party=><button className="brief-row" key={party.partyId} onClick={()=>open(party)}>
-      <PartyAvatar party={party}/><strong>{party.displayName}</strong><small>{partyKindLabel(party)}</small><WorkspaceIcon name="next"/>
+      <PartyAvatar party={party}/><strong>{party.displayName}</strong><small>{partyKindLabel(party,terms)}</small><WorkspaceIcon name="next"/>
      </button>):<div className="brief-empty">
       <strong>{parties.length?'No matches in this preview':'No relationships yet'}</strong>
-      <p>{parties.length?'Try another filter or search by name.':'People and organizations will appear here once added.'}</p>
+      <p>{parties.length?'Try another filter or search by name.':`${terms.person.plural} and ${lower(terms.organization.plural)} will appear here once added.`}</p>
      </div>}
      {more?<small className="brief-preview-note">Preview limited to loaded records. Search by name to find others.</small>:null}
     </div>}
@@ -377,8 +388,8 @@ function RecordUnavailable({onHome}){
  return <section className="prod-state"><h1 ref={heading} tabIndex={-1}>Record not available</h1><p>This record is not available to you, or it no longer exists.</p><button type="button" onClick={onHome}>Go to Home</button></section>;
 }
 
-function workspaceNavigation(modules,role,synthetic){
- const items=navigationForModules(modules,role);
+function workspaceNavigation(modules,role,synthetic,terms){
+ const items=navigationForModules(modules,role,terms);
  const core=modules.find(item=>item.code==='core');
  if(['owner','admin','staff','viewer'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
   items.splice(items.findIndex(item=>item.key==='people')+1,0,{key:'directory',label:'Lists & views',writable:moduleAllows(core,'write')});
@@ -392,8 +403,11 @@ function workspaceNavigation(modules,role,synthetic){
  return items;
 }
 
-export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
+export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed,leaveGuard:sharedGuard,banner=null}){
+ const {terms}=useWording();
+ // Routing reads the list without the workspace's words: settings arrive later, and they must not reopen the link.
  const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic),[modules,session.membership.role,synthetic]);
+ const labelled=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic,terms),[modules,session.membership.role,synthetic,terms]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
@@ -427,14 +441,14 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  const paymentAccess=navigation.find(item=>item.key==='payments');
  const paymentVersion=modules.find(item=>item.code==='payments')?.version;
  const gifts=modules.find(item=>item.code==='fundraising');
- const terms=modules.find(item=>item.code==='membership');
+ const membershipModule=modules.find(item=>item.code==='membership');
  const gift=gifts?.state==='enabled'&&moduleAllows(gifts,'read');
- const dues=terms?.state==='enabled'&&moduleAllows(terms,'read');
+ const dues=membershipModule?.state==='enabled'&&moduleAllows(membershipModule,'read');
  const paymentSources=useMemo(()=>({gift,dues}),[gift,dues]);
  const paymentRecovery=useMemo(()=>({current:null}),[
   client,session.identity.identityId,session.membership.tenantId,membershipId,
   session.membership.role,session.membership.version,session.membership.status,
-  core?.version,paymentVersion,paymentAccess?.state,paymentAccess?.writable,gift,dues,gifts?.version,terms?.version
+  core?.version,paymentVersion,paymentAccess?.state,paymentAccess?.writable,gift,dues,gifts?.version,membershipModule?.version
  ]);
  const applySettings=useMemo(()=>settings=>setApplied({settings,client,membershipId}),[client,membershipId]);
  const config=applied&&applied.client===client&&applied.membershipId===membershipId&&!(core?.version>applied.settings.version)?applied.settings:core?.config;
@@ -468,8 +482,8 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    },0);
   }
  }
- // Set by Account security while unsaved recovery codes are on screen.
- const leaveGuard=useRef(null);
+ // Set by Account security while unsaved recovery codes are on screen. The app shares it, so a pasted link asks too.
+ const ownGuard=useRef(null),leaveGuard=sharedGuard??ownGuard;
  function guarded(move){
   if(!leaveGuard.current)return move();
   if(!navRef.current?.classList.contains('is-open'))return leaveGuard.current(move);
@@ -592,16 +606,16 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  // The record already on screen needs no loading state, which would discard anything typed into it.
  const pendingLink=linked&&!(linked.status==='loading'&&selected?.partyId===linked.id)?linked.status:null;
  const recordsUnavailable=<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>;
- const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
+ const groups=groupNavigation(labelled),currentItem=labelled.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
  const compactRail=railCollapsed&&!mobile;
  return <div className={['production-shell',compactRail&&'prod-nav-collapsed',railMoving&&'prod-rail-animating'].filter(Boolean).join(' ')}><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
  <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
   onSignOut={()=>guarded(()=>onSignOut?.())} identity={session.identity} roleLabel={roleLabel} mobile={mobile} drawer={drawer} navRef={navRef} closeDrawer={closeDrawer} onDrawerKeyDown={trapDrawerFocus} collapsed={compactRail} onToggleRail={toggleRail}/>
  <div className="prod-main-shell" aria-hidden={mobile&&drawer||undefined} inert={mobile&&drawer} onKeyDown={trapDrawerFocus}>
-  <WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
+  <div className="prod-sticky-head"><WorkspaceTopbar drawer={drawer} menuRef={menuRef} closeDrawer={closeDrawer} setDrawer={setDrawer} query={query} setQuery={setQuery}
    searchState={searchState} searchResults={searchResults} clearSearch={clearSearch} selectParty={selectParty} navigate={navigate}
    labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={id=>guarded(()=>onSwitchTenant?.(id))} synthetic={synthetic} onReset={onReset}
-   routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>
+   routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>{banner}</div>
   <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{guided?.route===route&&guided.membershipId===membershipId&&navigation.some(item=>item.key===route)?
  <GuidedTips key={route} route={route} dismiss={dismissTips}/>:null}<div className="prod-route" key={route}><Suspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
  <header className="prod-page-head">
@@ -616,15 +630,15 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  <div className="brief-columns">
   <DirectoryPreview parties={parties} status={partyStatus} more={partyHasMore} onRetry={loadParties}
    open={party=>{selectParty(party);navigate('people');}} onBrowse={()=>navigate('people')}/>
-  <TaskGuide navigation={navigation} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
+  <TaskGuide navigation={labelled} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
  </div>
- <WorkspaceLaunchpad navigation={navigation} navigate={navigate}/>
-</section>:route==='people'?<section className="party-workspace"><header className="prod-page-head"><div><h1>People &amp; organizations</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
+ <WorkspaceLaunchpad navigation={labelled} navigate={navigate}/>
+</section>:route==='people'?<section className="party-workspace"><header className="prod-page-head"><div><h1>{terms.person.plural} &amp; {lower(terms.organization.plural)}</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
   {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}
   <button onClick={()=>{setCreation(null);setCreating(true);}}>Add relationship</button></div>:null}</header>
- {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'&&!selected?<Loading/>:partyStatus==='error'&&!selected?recordsUnavailable:!parties.length&&!selected?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first person or organization when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{partyStatus==='loading'?<Loading/>:partyStatus==='error'?recordsUnavailable:null}{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><PartyRowLabel party={party} kind={partyKindLabel(party)}/></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
+ {importing?<ConstituentImport key={membershipId} client={client} permitted={canImport} initialReversalBatchId={importBatch} onClose={closeImport} onApplied={loadParties}/>:creating?<RelationshipCreate client={client} writable={writable} onCancel={()=>setCreating(false)} onCreated={created=>{setParties(current=>[created,...current.filter(row=>row.partyId!==created.partyId)]);choosePerson(created);setCreation({partyId:created.partyId,message:`Relationship created: ${created.displayName}.`,focus:true});setCreating(false);}}/>:partyStatus==='loading'&&!selected?<Loading/>:partyStatus==='error'&&!selected?recordsUnavailable:!parties.length&&!selected?<section className="prod-empty"><h2>No relationships yet</h2><p>Create the first {lower(terms.person.singular)} or {lower(terms.organization.singular)} when you have confirmed details.</p></section>:<div className="party-layout"><div className="party-list">{partyStatus==='loading'?<Loading/>:partyStatus==='error'?recordsUnavailable:null}{parties.map(party=><button key={party.partyId} className={selected?.partyId===party.partyId?'active':''} onClick={()=>choosePerson(party)}><PartyRowLabel party={party} kind={partyKindLabel(party,terms)}/></button>)}{partyHasMore?<button type="button" disabled={partyPaging} onClick={loadMoreParties}>{partyPaging?'Loading…':'Load more relationships'}</button>:null}</div>{selected?<div className="constituent-directory-detail">
  {canImport&&selected.status==='active'&&!selected.importRetiredAt?<p className="constituent-party-id">Record ID for CSV linking <code>{selected.partyId}</code></p>:null}
- <RelationshipWorkspace key={selected.partyId} timeZone={config?.displayTimezone} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} locale={config?.locale} focusAfterCreate={focusName===selected.partyId||creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>{setFocusName(null);setCreation(current=>current?{...current,focus:false}:null);}} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId} timeZone={config?.displayTimezone} locale={config?.locale}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} code={invitationCode} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
+ <RelationshipWorkspace key={selected.partyId} timeZone={config?.displayTimezone} administrator={['owner','admin'].includes(session.membership.role)} client={client} party={selected} fundraising={navigation.some(item=>item.key==='fundraising')?{readable:true}:null} writable={Boolean(writable)} signedInIdentityId={session.identity.identityId} locale={config?.locale} focusAfterCreate={focusName===selected.partyId||creation?.partyId===selected.partyId&&creation.focus} onCreationFocused={()=>{setFocusName(null);setCreation(current=>current?{...current,focus:false}:null);}} onOpenParty={(partyId,target)=>{if(target?.partyId!==partyId)return;choosePerson(target);setFocusName(partyId);setParties(current=>current.some(item=>item.partyId===partyId)?current.map(item=>item.partyId===partyId?target:item):[target,...current]);}} onSaved={updated=>{setSelected(current=>current?.partyId===updated.partyId?updated:current);setParties(current=>current.map(item=>item.partyId===updated.partyId?updated:item));}}/></div>:null}</div>}</section>:route==='sales'&&sales?<>{!synthetic?<SalesCatalog client={client} readOnly={!writable}/>:null}{!synthetic&&['owner','admin'].includes(session.membership.role)?<SalesTargets key={membershipId} client={client} readOnly={!writable}/>:null}<PipelineBoard client={client} readOnly={!writable} canConfigure={['owner','admin'].includes(session.membership.role)}/></>:route==='work'?selected?<RecordTimeline client={client} subjectId={selected.partyId} timeZone={config?.displayTimezone} locale={config?.locale}/>:<section className="prod-empty"><h1>Select a relationship first</h1><button onClick={()=>navigate('people')}>Open relationships</button></section>:route==='accept-invitation'?<InvitationAcceptance key={membershipId} client={client} signedIn={true} email={session.identity.normalizedEmail} code={invitationCode} onAccepted={onInvitationAccepted}/>:route==='directory'&&navigation.some(item=>item.key==='directory')?<DirectoryWorkspace key={membershipId} membership={session.membership} client={client} role={session.membership.role} writable={Boolean(writable)}/>:route==='settings'&&navigation.some(item=>item.key==='settings')?<>
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
  {!synthetic?<WorkspaceModules key={'modules-'+membershipId} client={client} onChanged={onModulesChanged}/>:null}
  {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role}/>:null}

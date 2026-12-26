@@ -2,6 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createEventsApi,eventCommand} from './EventsApi.js';
 import {timeField,utcWall,zoneOf} from './workspaceTime.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
@@ -43,6 +45,8 @@ function EventFields({fields,set,zone}){
 }
 
 export function PeopleSearch({client,person,choose}){
+ const {terms}=useWording();
+ const one=lower(terms.person.singular),many=lower(terms.person.plural);
  const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[page,setPage]=useState(null),[retry,setRetry]=useState(0);
  const search=query.trim();
  useEffect(()=>{
@@ -58,26 +62,27 @@ export function PeopleSearch({client,person,choose}){
  },[client,search,offset,retry,person]);
  if(person)return <div className="ev-person">
   <strong>{person.displayName}</strong><small>Record ID <code>{person.partyId}</code></small>
-  <button type="button" className="prod-secondary" onClick={()=>{setPage(null);choose(null);}}>Change person</button>
+  <button type="button" className="prod-secondary" onClick={()=>{setPage(null);choose(null);}}>{`Change ${one}`}</button>
  </div>;
  const current=page?.search===search&&page.offset===offset?page:null;
  return <div>
-  <label>Find a person<input type="search" autoComplete="off" maxLength={100} value={query} data-autofocus="" aria-describedby="ev-search-help"
+  <label>{terms.person.singular==='Person'?'Find a person':'Find '+many}<input type="search" autoComplete="off" maxLength={100} value={query} data-autofocus="" aria-describedby="ev-search-help"
    onChange={e=>{setQuery(e.target.value);setOffset(0);}}/></label>
-  <p id="ev-search-help" role="status">{!search?'Enter at least one character to search active CRM people.':!current?'Searching…':current.error?'Search failed.':
+  <p id="ev-search-help" role="status">{!search?`Enter at least one character to search active CRM ${many}.`:!current?'Searching…':current.error?'Search failed.':
     current.people.length?current.people.length+' active matches on this page.':'No active matches on this page.'}</p>
   {current?.error?<button type="button" onClick={()=>{setPage(null);setRetry(n=>n+1);}}>Retry search</button>:null}
-  {current?.people?.length?<ul className="ev-matches" aria-label="Matching people">{current.people.map(match=><li key={match.partyId}>
+  {current?.people?.length?<ul className="ev-matches" aria-label={`Matching ${many}`}>{current.people.map(match=><li key={match.partyId}>
    <button className="prod-secondary" type="button" onClick={()=>choose(match)}><strong>{match.displayName}</strong><small>Record ID <code>{match.partyId}</code></small></button>
   </li>)}</ul>:null}
   <div className="fr-actions">
-   {offset>0?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset-8)}>Previous people</button>:null}
-   {current?.next?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset+8)}>More people</button>:null}
+   {offset>0?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset-8)}>{`Previous ${many}`}</button>:null}
+   {current?.next?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset+8)}>{`More ${many}`}</button>:null}
   </div>
  </div>;
 }
 
 function FormContent({action,client,detail,registration,fields,set,zone}){
+ const {terms}=useWording();
  if(action==='create')return <EventFields fields={fields} set={set} zone={zone}/>;
  const {event,ticketTypes}=detail;
  if(action==='register'){
@@ -94,18 +99,20 @@ function FormContent({action,client,detail,registration,fields,set,zone}){
  if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
  return <>
   <div className="ev-person"><strong>{registration.displayName}</strong>
+   {registration.recordedName?<div>Recorded under {registration.recordedName}</div>:null}
    <small>Record ID <code>{registration.partyId}</code></small>
    <small>Registration ID <code>{registration.registrationId}</code></small>
    <span>{ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.name} · {event.name}</span>
   </div>
   {action==='cancel'?<>
-   <p>Any released place goes to the first eligible person on the waitlist.</p>
+   <p>Any released place goes to the first eligible {lower(terms.person.singular)} on the waitlist.</p>
    <label>Cancellation reason<textarea data-autofocus="" required minLength={3} maxLength={500} rows={3} value={fields.reason} onChange={e=>set('reason',e.target.value)}/></label>
   </>:<p>{registration.status==='checked_in'?'This attendee has already checked in. Confirm to verify their status again.':'After check-in, this registration cannot be cancelled.'}</p>}
  </>;
 }
 
 export default function EventsDialog({action,client,detail,registration,access,recovery,timeZone,onClose,onSaved,onReload}){
+ const {terms}=useWording();
  // An open form keeps the zone it opened with, also when a kept request is resumed.
  const [zone]=useState(()=>zoneOf(recovery?.zone??timeZone));
  const [fields,setFields]=useState(recovery?.fields??{name:'',location:'',startsAt:'',endsAt:'',capacity:'',ticketTypes:[{name:'General admission',capacity:''}],
@@ -128,7 +135,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
   let command;
   try{
    command=pending||eventCommand(action,detail,registration,
-    action==='create'?{...fields,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)}:fields);
+    action==='create'?{...fields,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)}:fields,terms);
   }
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
@@ -138,7 +145,9 @@ export default function EventsDialog({action,client,detail,registration,access,r
    result=await createEventsApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(err?.status)){
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([400,401,403,404,409].includes(err?.status)){
     setPending(null);setStale(err.status!==400);
     if(err.status===400)setError('Check the form values and try again.');
     else if(err.status===409)setError('This event changed or the attendee is already registered. Reload and review the roster.');

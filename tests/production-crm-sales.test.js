@@ -26,6 +26,8 @@ const opportunityId=randomUUID();
 function scriptedPool(responder){
   const calls=[];
   const session={async query(sql,values=[]){
+   if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
+   if(sql.includes('/*party:group*/'))return {rows:[{party_id:values[1],survivor_id:values[1],party_type:'person'}],rowCount:1};
     const text=String(sql).trim();
     calls.push({sql:text,values});
     if(['BEGIN','COMMIT','ROLLBACK'].includes(text))return {rows:[],rowCount:0};
@@ -168,6 +170,8 @@ test('concurrent default setup serializes and returns the one existing pipeline'
   const makeSession=()=>{
     let releaseLock=()=>{};
     return {async query(sql,values=[]){
+     if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
+     if(sql.includes('/*party:group*/'))return {rows:[{party_id:values[1],survivor_id:values[1],party_type:'person'}],rowCount:1};
       const text=String(sql).trim();calls.push({sql:text,values});
       if(text==='BEGIN')return {rows:[],rowCount:0};
       if(['COMMIT','ROLLBACK'].includes(text)){releaseLock();return {rows:[],rowCount:0};}

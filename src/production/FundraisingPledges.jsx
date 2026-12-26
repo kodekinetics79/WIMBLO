@@ -8,11 +8,14 @@ import {changedOnly} from './fundraisingForms.js';
 import {useDonorNames} from './fundraisingDonors.js';
 import {PLEDGE_FREQUENCIES,PLEDGE_STATUSES,labelOf} from './fundraisingLabels.js';
 import {centsToDecimal,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
+import {useWording} from './wording.jsx';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+
 
 const PAGE=100;
 
-export const pledgeFields=(reference,pledge=null)=>[
-  ...(pledge?[]:[{name:'donor',label:'Donor',type:'donor',required:true}]),
+export const pledgeFields=(reference,pledge=null,donor='Donor')=>[
+  ...(pledge?[]:[{name:'donor',label:donor,type:'donor',required:true}]),
   {name:'name',label:'Pledge name',type:'text',required:true,maxLength:250,value:pledge?.name},
   {name:'amount',label:'Total pledged',type:'money',required:true,value:pledge?centsToDecimal(pledge.amountCents):'',help:pledge?'Cannot be lowered below what has been received.':undefined},
   {name:'startDate',label:'First installment due',type:'date',required:true,value:pledge?.startDate},
@@ -35,7 +38,8 @@ export default function FundraisingPledges({client,access,currency,reference,don
   const [status,setStatus]=useState(''),[dialog,setDialog]=useState(null),[more,setMore]=useState({busy:false,error:null});
   const [historical,setHistorical]=useState(null),[historicalError,setHistoricalError]=useState(''),[historicalBusy,setHistoricalBusy]=useState(false);
   const resource=useResource(signal=>api.listPledges({status,limit:PAGE},{signal}),[client,status],seed?.pledges);
-  const names=useDonorNames(donors,(resource.data||[]).map(item=>item.partyId)),money=cents=>formatMoney(cents,currency,locale);
+  const {terms}=useWording(),donorWord=lower(terms.donor.singular);
+  const names=useDonorNames(donors,(resource.data||[]).map(item=>item.personPartyId??item.partyId),terms),money=cents=>formatMoney(cents,currency,locale);
   const gate=resourceGate(resource,{loading:'Opening pledges…'}),pledges=resource.data||[];
   const close=()=>setDialog(null),saved=()=>{setDialog(null);resource.reload();};
   async function importHistorical(event){
@@ -43,7 +47,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
     if(historicalBusy)return;
     const externalRef=historical?.externalRef?.trim(),notes=historical?.notes?.trim()||'';
     if(!historical?.donor||!historical?.name?.trim()||!historical?.amount||!historical?.startDate||!historical?.importSourceSha256?.trim()||!externalRef){
-      setHistoricalError('Choose a donor and enter the original pledge terms, source reference and SHA-256 digest.');return;
+      setHistoricalError(`Choose ${isBuiltIn(terms.donor.singular)?an(donorWord):`from ${lower(terms.donor.plural)}`} and enter the original pledge terms, source reference and SHA-256 digest.`);return;
     }
     setHistoricalBusy(true);setHistoricalError('');
     try{
@@ -61,14 +65,14 @@ export default function FundraisingPledges({client,access,currency,reference,don
     try{const page=await api.listPledges({status,limit:PAGE,offset:pledges.length});resource.setData([...pledges,...page]);setMore({busy:false,error:null});}
     catch(error){setMore({busy:false,error:describeFundraisingError(error)});}
   }
-  const create=<FundraisingActionDialog title="Record pledge" idPrefix="fr-pledge" client={client} submitLabel="Record pledge" fields={pledgeFields(reference)} onClose={close} onReload={onReload}
+  const create=<FundraisingActionDialog title="Record pledge" idPrefix="fr-pledge" terms={terms} client={client} submitLabel="Record pledge" fields={pledgeFields(reference,null,terms.donor.singular)} onClose={close} onReload={onReload}
     onSubmit={async values=>{
       await api.createPledge({partyId:values.donor.partyId,name:values.name,amountCents:values.amount,startDate:values.startDate,installments:values.installments,frequency:values.frequency,
         ...(values.designationId?{designationId:values.designationId}:{}),...(values.campaignId?{campaignId:values.campaignId}:{}),...(values.notes?{notes:values.notes}:{})});
       saved();
     }}/>;
-  const editing=dialog?.pledge,edit=editing?<FundraisingActionDialog title="Edit pledge" idPrefix="fr-pledge-edit" client={client} submitLabel="Save pledge"
-     fields={pledgeFields(reference,editing)}
+  const editing=dialog?.pledge,edit=editing?<FundraisingActionDialog title="Edit pledge" idPrefix="fr-pledge-edit" terms={terms} client={client} submitLabel="Save pledge"
+     fields={pledgeFields(reference,editing,terms.donor.singular)}
      onClose={close} onReload={()=>{close();resource.reload();}}
     onSubmit={async values=>{
       const next={name:values.name,amountCents:values.amount,startDate:values.startDate,installments:values.installments,frequency:values.frequency,
@@ -92,7 +96,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
       :<div className="fr-table-wrap"><table className="fr-table"><caption>Pledges with applied receipts and remaining commitment</caption>
         <thead><tr>
         <th scope="col">Pledge</th>
-        <th scope="col">Donor</th>
+        <th scope="col">{terms.donor.singular}</th>
         <th scope="col">Pledged</th>
         <th scope="col">Applied receipts</th>
         <th scope="col">Remaining commitment</th>
@@ -101,7 +105,8 @@ export default function FundraisingPledges({client,access,currency,reference,don
         <th scope="col">Schedule</th>{access.canWrite?
         <th scope="col"><span className="sr-only">Actions</span></th>:null}</tr></thead>
         <tbody>{pledges.map(item=><tr key={item.pledgeId}><th scope="row">{item.name}<br/><small>{labelOf(PLEDGE_FREQUENCIES,item.frequency)}, {item.installments} installments from {item.startDate}</small></th>
-          <td>{names(item.partyId)}</td><td className="fr-num">{money(item.amountCents)}</td><td className="fr-num">{money(item.receivedCents)}</td><td className="fr-num">{money(item.balanceCents)}</td>
+          <td>{names(item.personPartyId??item.partyId)}{item.recordedName?<div>Recorded under {item.recordedName}</div>:null}</td>
+          <td className="fr-num">{money(item.amountCents)}</td><td className="fr-num">{money(item.receivedCents)}</td><td className="fr-num">{money(item.balanceCents)}</td>
           <td className="fr-num">{item.overdueCents>0?<><strong>{money(item.overdueCents)}</strong> <span className="fr-flag"><span aria-hidden="true">!</span> Overdue</span></>:money(0)}</td>
           <td>{statusBadge(item.status,PLEDGE_STATUSES)}</td>
           <td><details><summary>Installments ({item.schedule?.length||0})</summary>
@@ -117,10 +122,10 @@ export default function FundraisingPledges({client,access,currency,reference,don
     {historical?<FundraisingDialog title="Import historical pledge" description="Record the original commitment separately from cash receipts. Its source identity and terms cannot be rewritten." idPrefix="fr-pledge-import"
     onClose={()=>!historicalBusy&&setHistorical(null)}>
       <form className="fr-form" aria-label="Historical pledge import" onSubmit={importHistorical}>
-       <label>Donor search<input type="search" aria-label="Donor search" value={historical.donor?.displayName||''} maxLength={200} disabled={historicalBusy}
-       onChange={event=>setHistorical(old=>({...old,donor:event.target.value.trim()?{displayName:event.target.value,partyId:old.donor?.partyId}:null}))} placeholder="Enter the donor name or known record ID" />
+       <label>{terms.donor.singular} search<input type="search" aria-label={`${terms.donor.singular} search`} value={historical.donor?.displayName||''} maxLength={200} disabled={historicalBusy}
+       onChange={event=>setHistorical(old=>({...old,donor:event.target.value.trim()?{displayName:event.target.value,partyId:old.donor?.partyId}:null}))} placeholder={`Enter the ${donorWord} name or known record ID`} />
        </label>
-       <label>Donor record ID<input name="partyId" aria-label="Donor record ID" value={historical.donor?.partyId||''} maxLength={36} disabled={historicalBusy}
+       <label>{terms.donor.singular} record ID<input name="partyId" aria-label={`${terms.donor.singular} record ID`} value={historical.donor?.partyId||''} maxLength={36} disabled={historicalBusy}
        onChange={event=>setHistorical(old=>({...old,donor:{displayName:old.donor?.displayName||'',partyId:event.target.value.trim()}}))} placeholder="Lowercase UUID" required />
        </label>
        <label>Original pledge name<input name="name" aria-label="Original pledge name" value={historical.name} maxLength={250} disabled={historicalBusy} onChange={historicalChange} required /></label>

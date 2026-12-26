@@ -1,4 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 import './AuditWorkspace.css';
 
 const names = new Map([
@@ -61,9 +63,10 @@ export default function AuditWorkspace({client}) {
   const [request, setRequest] = useState({client, cursors: []});
   const [result, setResult] = useState(null);
   const destination = useRef(null);
+  const hold=useLoadFocus();
   const page = request.client === client && result?.request === request ? result : null;
   const {cursors} = request;
-  const load = next => setRequest({client, cursors: next, focus: true});
+  const load = next => {hold.start(); setRequest({client, cursors: next, focus: true});};
 
   useEffect(() => {
     if (request.client !== client) {
@@ -75,9 +78,13 @@ export default function AuditWorkspace({client}) {
     async function fetchPage() {
       try {
         const response = await client.listAuditEvents({cursor: request.cursors.at(-1), signal});
-        if (!signal.aborted) setResult({request, ...readPage(response, request.cursors)});
+        if (signal.aborted) return;
+        hold.settle();
+        setResult({request, ...readPage(response, request.cursors)});
       } catch (error) {
-        if (!signal.aborted) setResult({request, error: problem(error?.status), denied: [401, 403].includes(error?.status)});
+        if (signal.aborted) return;
+        hold.settle();
+        setResult({request, error: signInAgain(error) || problem(error?.status), denied: [401, 403].includes(error?.status)});
       }
     }
     fetchPage();
@@ -85,7 +92,8 @@ export default function AuditWorkspace({client}) {
   }, [client, request]);
 
   useEffect(() => {
-    if (page?.request.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && page?.request.focus) destination.current?.focus();
   }, [page]);
 
   return <section className="audit-workspace" aria-labelledby="audit-title">

@@ -7,6 +7,8 @@ import {CAPABILITY_CATALOG} from './moduleService.js';
 import {ENGAGEMENT_DATASETS} from './reportDatasets/engagement.js';
 import {PAYMENT_MARKETING_DATASETS} from './reportDatasets/paymentsMarketing.js';
 import {MEMBERSHIP_SERVICE_DATASETS} from './reportDatasets/membershipService.js';
+import {refuseStaleSignIn} from './recentSignIn.js';
+import {inGroup,requireUnmerged} from './partyGroup.js';
 
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
@@ -16,6 +18,8 @@ const VIEW_ROW_CAP=100;
 // plainDate marks true SQL date columns; every other 'date' field is a timestamptz compared as a UTC day. An 'id' field is a uuid (eq/neq only).
 // A dataset flagged datePlain has a SQL date as its range/dashboard column, so those windows use plain ::date comparisons.
 const field=(column,type,plainDate=false)=>Object.freeze({column,type,plainDate});
+// Money stays on the record it was recorded on, so filtering by a person covers every record merged into them.
+const donorField=column=>Object.freeze({column,type:'id',plainDate:false,person:true});
 // Resolve units before filtering, sorting and limiting. Only fixed server
 // identifiers and validated ISO codes enter these expressions. PostgreSQL
 // numeric multiplication preserves trailing zeros even for large integers.
@@ -54,6 +58,8 @@ const DECLARATIONS={table:name,id:name,date:name,fields:validFields,
  adminOnlyColumn:value=>value===undefined||name(value),
  // Columns, such as a test-only marker, that every result and file carries.
  fixedColumns:(value,spec)=>value===undefined||(Array.isArray(value)&&new Set(value).size===value.length&&value.every(field=>Object.hasOwn(spec.fields,field))),
+ // CSV header words by field; a column without one is headed by its key.
+ csvHeaders:(value,spec)=>value===undefined||Object.entries(value).every(([field,words])=>Object.hasOwn(spec.fields,field)&&typeof words==='string'&&words.trim().length>0),
  module:value=>value===null||CAPABILITY_CATALOG.some(pack=>pack.code===value),source:value=>name(value)||typeof value==='function'};
 // Takes one group of specs per dataset file, so a key declared twice stops start-up instead of replacing the first.
 export function defineReportDatasets(...groups){
@@ -67,7 +73,7 @@ export function defineReportDatasets(...groups){
   const source=typeof spec.source==='function'?spec.source(spec):spec.source;
   if(!name(source))throw invalid('source');
   // Copies, so nothing that still holds the declared objects can widen a dataset later.
-  const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false}])=>[field,Object.freeze({column,type,plainDate})]));
+  const fields=Object.fromEntries(Object.entries(spec.fields).map(([field,{column,type,plainDate=false,person}])=>[field,Object.freeze({column,type,plainDate,...(person?{person}:{})})]));
   datasets[key]=Object.freeze({...spec,source,readRoles:Object.freeze([...spec.readRoles]),exportRoles:Object.freeze([...spec.exportRoles]),fixedColumns:Object.freeze([...spec.fixedColumns??[]]),fields:Object.freeze(fields)});
  }
  return Object.freeze(datasets);
@@ -80,9 +86,9 @@ export const REPORT_DATASETS=defineReportDatasets({
  opportunities:{table:'opportunities',id:'opportunity_id',date:'created_at',...open(salesSource('amount_cents','amount_text'),'sales'),fields:{name:field('name','text'),status:field('status','text'),amountCents:field('amount_cents','integer'),amountText:field('amount_text','text'),currency:field('currency','text'),probability:field('probability','integer'),expectedCloseDate:field('expected_close_date','date',true),createdAt:field('created_at','date')}},
  tasks:{table:'crm_tasks',id:'task_id',date:'created_at',...open('crm_tasks'),fields:{title:field('title','text'),status:field('status','text'),dueAt:field('due_at','date'),completedAt:field('completed_at','date'),createdAt:field('created_at','date')}},
  activities:{table:'crm_activities',id:'activity_id',date:'occurred_at',...open('crm_activities'),fields:{activityType:field('activity_type','text'),summary:field('summary','text'),occurredAt:field('occurred_at','date'),createdAt:field('created_at','date')}},
- gifts:{table:'fundraising_gifts',id:'gift_id',date:'gift_date',datePlain:true,...open('fundraising_gifts','fundraising'),fields:{giftType:field('gift_type','text'),paymentMethod:field('payment_method','text'),giftKind:field('gift_kind','text'),status:field('status','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),amountCents:field('amount_cents','integer'),giftDate:field('gift_date','date',true),acknowledgedOn:field('acknowledged_on','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),pledgeId:field('pledge_id','id'),createdAt:field('created_at','date')}},
- pledges:{table:'fundraising_pledges',id:'pledge_id',date:'start_date',datePlain:true,...open('fundraising_pledges','fundraising'),fields:{name:field('name','text'),status:field('status','text'),frequency:field('frequency','text'),amountCents:field('amount_cents','integer'),installments:field('installments','integer'),currency:field('currency','text'),startDate:field('start_date','date',true),partyId:field('party_id','id'),campaignId:field('campaign_id','id'),designationId:field('designation_id','id'),createdAt:field('created_at','date')}},
- grants:{table:'grant_applications',id:'grant_id',date:'application_deadline',datePlain:true,...open('grant_applications','grants'),fields:{name:field('name','text'),stage:field('stage','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),requestedCents:field('requested_cents','integer'),awardedCents:field('awarded_cents','integer'),applicationDeadline:field('application_deadline','date',true),submittedOn:field('submitted_on','date',true),decisionDate:field('decision_date','date',true),awardPeriodStart:field('award_period_start','date',true),awardPeriodEnd:field('award_period_end','date',true),funderPartyId:field('funder_party_id','id'),createdAt:field('created_at','date')}},
+ gifts:{table:'fundraising_gifts',id:'gift_id',date:'gift_date',datePlain:true,...open('fundraising_gifts','fundraising'),fields:{giftType:field('gift_type','text'),paymentMethod:field('payment_method','text'),giftKind:field('gift_kind','text'),status:field('status','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),amountCents:field('amount_cents','integer'),giftDate:field('gift_date','date',true),acknowledgedOn:field('acknowledged_on','date',true),partyId:donorField('party_id'),campaignId:field('campaign_id','id'),pledgeId:field('pledge_id','id'),createdAt:field('created_at','date')}},
+ pledges:{table:'fundraising_pledges',id:'pledge_id',date:'start_date',datePlain:true,...open('fundraising_pledges','fundraising'),fields:{name:field('name','text'),status:field('status','text'),frequency:field('frequency','text'),amountCents:field('amount_cents','integer'),installments:field('installments','integer'),currency:field('currency','text'),startDate:field('start_date','date',true),partyId:donorField('party_id'),campaignId:field('campaign_id','id'),designationId:field('designation_id','id'),createdAt:field('created_at','date')}},
+ grants:{table:'grant_applications',id:'grant_id',date:'application_deadline',datePlain:true,...open('grant_applications','grants'),fields:{name:field('name','text'),stage:field('stage','text'),currency:field('currency','text'),externalRef:field('external_ref','text'),requestedCents:field('requested_cents','integer'),awardedCents:field('awarded_cents','integer'),applicationDeadline:field('application_deadline','date',true),submittedOn:field('submitted_on','date',true),decisionDate:field('decision_date','date',true),awardPeriodStart:field('award_period_start','date',true),awardPeriodEnd:field('award_period_end','date',true),funderPartyId:donorField('funder_party_id'),createdAt:field('created_at','date')}},
  grant_milestones:{table:'grant_milestones',id:'milestone_id',date:'due_date',datePlain:true,adminOnlyColumn:'admin_only',...open('grant_milestones','grants'),fields:{name:field('name','text'),kind:field('kind','text'),status:field('status','text'),dueDate:field('due_date','date',true),completedOn:field('completed_on','date',true),grantId:field('grant_id','id'),ownerIdentityId:field('owner_identity_id','id'),createdAt:field('created_at','date')}}
 },ENGAGEMENT_DATASETS,PAYMENT_MARKETING_DATASETS,MEMBERSHIP_SERVICE_DATASETS);
 export const DATASET_MODULE=Object.freeze(Object.fromEntries(Object.entries(REPORT_DATASETS).flatMap(([key,{module}])=>module?[[key,module]]:[])));
@@ -93,6 +99,9 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const exactKeys=(object,allowed)=>{for(const key of Object.keys(object))if(!allowed.has(key))fail('Report definition contains an unknown key.');};
 const knownKey=(fields,key)=>typeof key==='string'&&Object.hasOwn(fields,key);
+// The longest period any report covers, checked here and by the cross-module reports.
+export const REPORT_RANGE_MESSAGE='Report date range exceeds 366 days.';
+export const reportRangeTooLong=(from,to)=>Date.parse(`${to}T00:00:00Z`)-Date.parse(`${from}T00:00:00Z`)>366*86_400_000;
 const isoDate=value=>{
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith('0000-'))return false;
  const date=new Date(value);
@@ -124,7 +133,7 @@ export function validateReportDefinition(input,datasets=REPORT_DATASETS){
   return {field:filter.field,operator:filter.operator,value:filter.value};
  });
  let sort=null;if(input.sort!==undefined){if(!input.sort||typeof input.sort!=='object'||Array.isArray(input.sort))fail('Report sort is invalid.');exactKeys(input.sort,new Set(['field','direction']));if(!knownKey(spec.fields,input.sort.field)||!['asc','desc'].includes(input.sort.direction))fail('Report sort is invalid.');sort={field:input.sort.field,direction:input.sort.direction};}
- let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');const from=Date.parse(`${range.from}T00:00:00Z`),to=Date.parse(`${range.to}T00:00:00Z`);if(to<from||(to-from)/86400000>366)fail('Report date range exceeds 366 days.');dateRange={from:range.from,to:range.to};}
+ let dateRange=null;if(input.dateRange!==undefined){const range=input.dateRange;if(!range||typeof range!=='object'||Array.isArray(range))fail('Report date range is invalid.');exactKeys(range,new Set(['from','to']));if(!isoDate(range.from)||!isoDate(range.to))fail('Report date range is invalid.');if(range.to<range.from||reportRangeTooLong(range.from,range.to))fail(REPORT_RANGE_MESSAGE);dateRange={from:range.from,to:range.to};}
  // A dataset's fixed columns go into every result and file, whether or not the caller asked for them.
  const fixed=spec.fixedColumns.filter(field=>!input.columns.includes(field));
  return {dataset:input.dataset,columns:[...fixed,...input.columns],filters:normalizedFilters,...(sort?{sort}:{}),...(dateRange?{dateRange}:{})};
@@ -168,7 +177,7 @@ function compile(definition,{datasets,limit=1001,actorRole,visibility}={}){
  }
  for(const filter of def.filters){
   const fieldSpec=spec.fields[filter.field],column=fieldSpec.column,index=values.push(filter.operator==='contains'?escapeLike(filter.value):filter.value);
-  where.push(fieldSpec.type==='date'?dateExpression(fieldSpec,filter.operator,index):fieldSpec.type==='id'?`${column}${filter.operator==='eq'?'=':'<>'}$${index}::uuid`:filter.operator==='eq'?`${column}=$${index}`:filter.operator==='neq'?`${column}<>$${index}`:filter.operator==='contains'?`${column} ILIKE '%' || $${index} || '%' ESCAPE '\\'`:filter.operator==='gte'?`${column}>=$${index}`:`${column}<=$${index}`);
+  where.push(fieldSpec.type==='date'?dateExpression(fieldSpec,filter.operator,index):fieldSpec.person?`${filter.operator==='eq'?'':'NOT '}${inGroup(column,index)}`:fieldSpec.type==='id'?`${column}${filter.operator==='eq'?'=':'<>'}$${index}::uuid`:filter.operator==='eq'?`${column}=$${index}`:filter.operator==='neq'?`${column}<>$${index}`:filter.operator==='contains'?`${column} ILIKE '%' || $${index} || '%' ESCAPE '\\'`:filter.operator==='gte'?`${column}>=$${index}`:`${column}<=$${index}`);
  }
  if(def.dateRange){const from=values.push(def.dateRange.from),to=values.push(def.dateRange.to);where.push(rangeExpression(spec,from,to));}
  // Plain date columns are read as ISO text so the Node process time zone can never shift a calendar date.
@@ -204,16 +213,16 @@ export async function requireDataset(input,dataset,action,{datasets=REPORT_DATAS
  const spec=datasets[dataset],rule=ACTIONS[action];
  if(!roleAllows(input,dataset,action,datasets))persistenceFail(PERSISTENCE_CODES.ISOLATION,'An authorized reporting role is required.');
  if(rule.needs&&!spec[rule.needs])fail(rule.needs==='savable'?'This report cannot be saved.':'This report cannot be scheduled.');
- if(spec.recentAuth&&!signedInRecently(input,clock))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Recent authentication is required.');
+ if(spec.recentAuth&&!signedInRecently(input,clock))refuseStaleSignIn();
  for(const code of ['core',...(spec.module?[spec.module]:[])])if(!await allows(code,spec.requiresEnabled?'write':rule.module))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Reporting capability is unavailable.');
  return spec;
 }
 
 export const formulaSafeText=value=>{const text=String(value??'');return /^[\s]*[=+\-@]/.test(text)||/^[\t\r\n]/.test(text)?`'${text}`:text;};
 const quote=value=>{const text=String(value??'');return /[",\r\n]/.test(text)?`"${text.replaceAll('"','""')}"`:text;};
-export function csvFromRows(rows,columns,{maxRows=10000,maxBytes=10*1024*1024}={}){
+export function csvFromRows(rows,columns,{maxRows=10000,maxBytes=10*1024*1024,headers={}}={}){
  if(!Array.isArray(rows)||rows.length>maxRows)fail('CSV export row limit was exceeded.');
- const lines=[columns.map(quote).join(',')];
+ const lines=[columns.map(column=>quote(headers[column]??column)).join(',')];
  // A timestamp is written as UTC; String(date) would use the server's time zone.
  const cell=value=>typeof value==='number'?value:formulaSafeText(value instanceof Date?value.toISOString():value);
  for(const row of rows)lines.push(columns.map(column=>quote(cell(row[column]))).join(','));
@@ -235,14 +244,22 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
    return session.query(compiled.sql,compiled.values);
   });
   const cap=spec.exportRoles.includes(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(spec,row)),truncated};}
- async function saveReport(input){const definition=parseDefinition(input);await gate(input,definition.dataset,'write');const reportId=input.reportId??randomUUID(),name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:insert*/ INSERT INTO crm_saved_reports(tenant_id,report_id,name,kind,dataset,definition,owner_identity_id,created_at,updated_at) VALUES($1,$2,$3,'report',$4,$5::jsonb,$6,$7,$7) RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,reportId,name,definition.dataset,JSON.stringify(definition),input.actorIdentityId,now]));return mapReport(row);}
+ // A report may keep naming a record that was merged away. A person filter that adds one is refused with the current record.
+ async function refuseEarlierRecords(tenantId,definition,kept=[]){
+  const added=definition.filters.filter(filter=>datasets[definition.dataset].fields[filter.field].person&&!kept.includes(filter.value));
+  if(added.length)await tenantPool.withTenantSession(tenantId,async session=>{
+   for(const filter of added)await requireUnmerged(session,tenantId,filter.value);
+  });
+ }
+ async function saveReport(input){const definition=parseDefinition(input);await gate(input,definition.dataset,'write');await refuseEarlierRecords(input.tenantId,definition);const reportId=input.reportId??randomUUID(),name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:insert*/ INSERT INTO crm_saved_reports(tenant_id,report_id,name,kind,dataset,definition,owner_identity_id,created_at,updated_at) VALUES($1,$2,$3,'report',$4,$5::jsonb,$6,$7,$7) RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,reportId,name,definition.dataset,JSON.stringify(definition),input.actorIdentityId,now]));return mapReport(row);}
  async function updateReport(input){
   const definition=parseDefinition(input);if(!UUID.test(input.reportId)||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)fail('Report update identity is invalid.');
-  const current=await tenantPool.withTenantSession(input.tenantId,async session=>(await session.query(`/*report:current*/ SELECT report_id,dataset,version,state FROM crm_saved_reports WHERE tenant_id=$1 AND report_id=$2 AND state='active'`,[input.tenantId,input.reportId])).rows[0]);
+  const current=await tenantPool.withTenantSession(input.tenantId,async session=>(await session.query(`/*report:current*/ SELECT report_id,dataset,definition,version,state FROM crm_saved_reports WHERE tenant_id=$1 AND report_id=$2 AND state='active'`,[input.tenantId,input.reportId])).rows[0]);
   if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report was not found.');
   // A role that may not read this report is told what it would hear for one that does not exist.
   if(knownKey(datasets,current.dataset)&&!roleAllows(input,current.dataset,'read',datasets))persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report was not found.');
   await gate(input,current.dataset,'write');if(definition.dataset!==current.dataset)await gate(input,definition.dataset,'write');
+  await refuseEarlierRecords(input.tenantId,definition,(current.definition?.filters??[]).map(filter=>filter.value));
   const name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();
   const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:update*/ UPDATE crm_saved_reports SET name=$3,dataset=$4,definition=$5::jsonb,version=version+1,updated_at=$6 WHERE tenant_id=$1 AND report_id=$2 AND version=$7 AND dataset=$8 AND state='active' RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,input.reportId,name,definition.dataset,JSON.stringify(definition),now,input.expectedVersion,current.dataset]));
   if(!row)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Saved report version conflict.');return mapReport(row);
@@ -305,7 +322,8 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
    const compiled=compile(definition,{datasets,limit:10001,actorRole:input.actorRole,visibility});compiled.values[0]=input.tenantId;
    const {rows}=await session.query(compiled.sql,compiled.values);
    if(rows.length>10000)fail('CSV export row limit was exceeded.');
-   return {...csvFromRows(rows.map(row=>mapRow(datasets[definition.dataset],row)),definition.columns),filename:`wimblo-${definition.dataset}.csv`};
+   const spec=datasets[definition.dataset];
+   return {...csvFromRows(rows.map(row=>mapRow(spec,row)),definition.columns,{headers:spec.csvHeaders}),filename:`wimblo-${definition.dataset}.csv`};
   };
   if(audit){
    const {result}=await audit.run({tenantId:input.tenantId,actorIdentityId:input.actorIdentityId,action:'export.report.generated',targetType:'report_dataset',targetId:definition.dataset,details:{dataset:definition.dataset,columns:definition.columns},auditSession:input.auditSession,write:generate});

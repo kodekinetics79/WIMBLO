@@ -41,6 +41,8 @@ The Blueprint asks for these. Both services read them from the `wimblo-saas-prod
 | `AWS_ACCESS_KEY_ID` | Storage access key. |
 | `AWS_SECRET_ACCESS_KEY` | Storage secret key. |
 
+`TENANT_BACKUP_ENABLED` is not in the Blueprint, because a change to `render.yaml` can redeploy the live service. Add it by hand on the worker only. Empty or `false`: no scheduled backup. `true`: the worker backs up each active workspace daily; read "Daily workspace backups" in the runbook first. Any other value stops start-up.
+
 The Blueprint already sets `NODE_ENV`, `WIMBLO_RUNTIME`, `PROCESS_ROLE`, `TRUSTED_PROXY_PROVIDER=render`, `SESSION_COOKIE_NAME`, `DB_POOL_MAX`, `JOB_CONCURRENCY`, `JOB_LEASE_MS`, `DOCUMENT_STORAGE_PROVIDER=s3`, `DOCUMENT_STORAGE_NAMESPACE`, `BACKUP_STORAGE_PROVIDER`, `BACKUP_STORAGE_NAMESPACE`, `AWS_REGION` and `BACKUP_AWS_REGION`. Documents work only with `s3`; `none` turns them off (below), and start-up refuses anything else.
 
 Do not add `TRUSTED_PROXY_CIDRS`: Render mode refuses it. Never add `MIGRATION_DATABASE_URL` to Render.
@@ -95,6 +97,9 @@ Render itself sets `RENDER` and `RENDER_EXTERNAL_HOSTNAME`; do not type them in.
 1. From your own machine, set `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` and run `npm run migrate:saas:production`. Repeat before any release that changes the database. Web and worker refuse to start on an older database.
 2. Apply the Blueprint, type in the values above, and deploy the web service and the worker. The web service also refuses to start if either bucket fails its privacy checks.
 3. Create the first organization in the empty database, once, from your own machine: `npm run bootstrap:saas:production` with `MIGRATION_DATABASE_URL`, `BOOTSTRAP_CONFIRM=CREATE_INITIAL_TENANT`, `BOOTSTRAP_TENANT_NAME`, `BOOTSTRAP_OWNER_EMAIL`, `BOOTSTRAP_OWNER_NAME`, `BOOTSTRAP_OWNER_PASSWORD` (14 bytes or more), `BOOTSTRAP_DATABASE_REGION` and `BOOTSTRAP_STORAGE_REGION`. The storage region must match `AWS_REGION`. Further organizations use `npm run provision:tenant`; see the runbook.
+
+   For steps 1 and 3, never type a secret on the command line: it stays in shell history and the process list. Read each database URL and `BOOTSTRAP_OWNER_PASSWORD` with a silent prompt (`read -rs`), `export` it, and `unset` it afterwards; see "Operator commands and secrets" in the runbook.
+
 4. Sign in, set up the authenticator, and keep the recovery codes.
 
 A wrong or missing setting stops start-up with a message naming the setting, never its value. When documents are off, the web log begins with a line naming what is missing.
@@ -111,7 +116,7 @@ The cost: a database outage does not mark the service unhealthy. Point an extern
 ## Known gaps
 
 - **No file scanner.** Uploads stay off. The application only talks to a ClamAV scanner on the same machine (`CLAMAV_SOCKET_PATH`, or `CLAMAV_HOST` with `CLAMAV_PORT`), and the Blueprint provides none.
-- **No scheduled backup.** The backup bucket is checked at start-up, but nothing writes database backups to it on a schedule. Set up backups with your database provider and test a restore.
+- **A scheduled backup is off until you turn it on** (`TENANT_BACKUP_ENABLED`). It holds one archive per workspace without accounts, memberships or file bytes, refuses a workspace larger than `TENANT_BACKUP_MAX_BYTES`, and sends no alert. Your database provider's recovery stays the primary route: set it up and test a restore.
 - **No email.** Invitations are not sent for you (see "Owner invitation links" above), and there is no self-service password reset.
 - **Payments and marketing sending** have no provider connected.
 - **Workspace connection change notices** have no receiver.

@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import React from 'react';
 import {transformSync} from 'esbuild';
 import * as organizationWording from '../shared/organizationWording.js';
+import * as signInAgain from '../shared/signInAgain.js';
 const charity={organizationType:'charity',defaultCurrency:'USD',locale:'en-US',terms:organizationWording.resolveTerms(),apply(){}};
 // A directory row's name and avatar live in their own small components, so the loaders render the real ones.
 function local(name){
@@ -10,5 +11,6 @@ function local(name){
  new Function('require','module','exports',code)(id=>id==='react'?React:id.endsWith('.jsx')?local(id.slice(2)):{},module,module.exports);
  return module.exports;
 }
-export const wordingModules={'./PartyRowLabel.jsx':local('PartyRowLabel.jsx'),'./PartyAvatar.jsx':local('PartyAvatar.jsx'),'../../shared/organizationWording.js':organizationWording,
+export const wordingModules={'./PartyRowLabel.jsx':local('PartyRowLabel.jsx'),'./PartyAvatar.jsx':local('PartyAvatar.jsx'),'../../shared/signInAgain.js':signInAgain,
+ '../../shared/organizationWording.js':organizationWording,
  './wording.jsx':{useWording:()=>charity,WordingProvider:({children})=>children}};

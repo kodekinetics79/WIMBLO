@@ -12,9 +12,10 @@ import {wordingModules} from './wording-test-support.js';
 const root=new URL('../',import.meta.url);
 const source=path=>readFileSync(new URL(path,root),'utf8');
 import * as workspaceTime from '../src/production/workspaceTime.js';
+import {loadFocusModule} from './load-focus-module.js';
 function component(path){
  const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id.endsWith('salesMoney.js')?{isSalesCurrency}:id==='./fundraisingMoney.js'?{formatMoney}:id==='./workspaceTime.js'?workspaceTime:id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]||{__esModule:true,default:()=>null};
+ const require=id=>id==='./loadFocus.js'?loadFocusModule(React):id.endsWith('salesMoney.js')?{isSalesCurrency}:id==='./fundraisingMoney.js'?{formatMoney}:id==='./workspaceTime.js'?workspaceTime:id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]||{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  return module.exports;
 }
@@ -22,7 +23,7 @@ function statefulComponent(path,dependencies={}){let index=0,state=[],effects=[]
  const i=index++,old=state[i];
  if(!deps||!old||old.deps?.length!==deps.length||deps.some((item,j)=>!Object.is(old.deps[j],item)))state[i]={deps,value:fn()};
  return state[i].value;
-},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code,require=id=>id==='react'?mock:id.endsWith('.css')?{}:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
+},lazy(){return()=>null;}};const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code,require=id=>id==='./loadFocus.js'?loadFocusModule(mock):id==='react'?mock:id.endsWith('.css')?{}:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};new Function('require','module','exports',code)(require,module,module.exports);return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};}
 const findNode=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const found=findNode(child,predicate);if(found)return found;}return null;};
 const workspaceModule=component('src/production/CrmWorkspace.jsx'),CrmWorkspace=workspaceModule.default,{navigationForModules,groupNavigation}=workspaceModule;
 const PipelineBoard=component('src/production/PipelineBoard.jsx').default;
@@ -309,7 +310,7 @@ test('the guide only suggests permitted work and the preview describes the loade
  assert.match(owner,/Review a payment intent/);
  assert.match(owner,/Directory preview/);
  assert.match(owner,/Jules Sample/);
- assert.doesNotMatch(owner,/Recent relationships|Open Sales pipeline/);
+ assert.doesNotMatch(owner,/Recent relationships|Open pipeline/);
  assert.match(owner,/Add relationship/);
  assert.match(owner,/Import CSV/);
  assert.match(viewer,/Find a contact/);
@@ -365,7 +366,7 @@ test('workspace launchpad exposes only admitted destinations with differentiated
  assert.doesNotMatch(staff,/Open Payments workspace/);
  assert.doesNotMatch(viewer,/Open Payments workspace|Open Marketing workspace/);
  for(const html of [owner,staff,viewer])assert.doesNotMatch(html,/Open Service workspace/);
- assert.match(owner,/aria-label="Open Sales pipeline"/);
+ assert.match(owner,/aria-label="Open pipeline"/);
  assert.match(owner,/Sales is read-only/);
  assert.match(owner,/aria-describedby="brief-sales-mode"/);
  assert.match(owner,/id="brief-sales-mode" aria-hidden="true">Read-only/);assert.match(owner,/aria-describedby="brief-sales-mode"/);
@@ -379,16 +380,16 @@ test('the operating brief only offers the pipeline when Sales can be read',()=>{
  for(const sales of [{state:'disabled',capabilities:[]},null,{state:'disabled',capabilities:['read']},{state:'enabled',capabilities:[]}]){
   const html=home(sales);
   assert.match(html,/Find a contact/);
-  assert.doesNotMatch(html,/Sales|Pipeline pulse|Opportunity movement|Open Sales pipeline/);
+  assert.doesNotMatch(html,/Sales|Pipeline pulse|Opportunity movement|Open pipeline/);
  }
  for(const state of ['suspended','retiring']){
   const html=home({state,capabilities:['read','export']});
   assert.match(html,/Sales is read-only/);
-  assert.match(html,/aria-label="Open Sales pipeline"/);
+  assert.match(html,/aria-label="Open pipeline"/);
  }
  const active=home({state:'enabled',capabilities:['read','write']});
  assert.match(active,/Sales pipeline/);
- assert.match(active,/aria-label="Open Sales pipeline"/);
+ assert.match(active,/aria-label="Open pipeline"/);
 });
 
 test('production workspace renders an operating brief, escaped content and explicit read-only state',()=>{

@@ -5,10 +5,12 @@
 // By decision they stay readable while Core or their module is paused, as paused modules do in reports.
 // No export may look like real money or a real send: each dataset has a fixed column that says so, added by the server.
 const EXPORT_ROLES=['owner','admin'];
+// Filtering by a person finds rows recorded under records merged into theirs; the ID shown stays the recorded one.
+const PARTY=['party_id','id',true];
 const dataset=(module,table,id,date,source,fixed,fields,readRoles=EXPORT_ROLES)=>({
  table,id,date,module,source:`(${source}) AS ${table}`,
  readRoles,exportRoles:EXPORT_ROLES,recentAuth:true,savable:false,schedulable:false,fixedColumns:[fixed],
- fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type]])=>[name,{column,type}]))
+ fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type,person]])=>[name,{column,type,...(person?{person}:{})}]))
 });
 // Exact text from whole minor units: numeric multiplication keeps trailing zeros and large integers.
 const money=column=>`CASE x.currency_scale WHEN 0 THEN x.currency||' '||x.${column}::text
@@ -25,10 +27,10 @@ export const PAYMENT_MARKETING_DATASETS=Object.freeze({
     x.party_id,${money('amount_minor')} AS amount_text,x.amount_minor,x.currency,x.currency_scale::bigint AS currency_scale,o.at AS created_at
    FROM ${latest('payment_intents','intent_id')}`,
   'recordType',
-  {recordType:['record_type','text'],status:['status','text'],partyId:['party_id','id'],originalAmountText:['amount_text','text'],
+  {recordType:['record_type','text'],status:['status','text'],partyId:PARTY,originalAmountText:['amount_text','text'],
    originalAmountMinor:['amount_minor','integer'],currency:['currency','text'],currencyScale:['currency_scale','integer'],createdAt:['created_at','date']}),
  // Entered by staff, not received from a provider. Posting is final, so a posted version's time is the posting time.
- settlements:dataset('payments','settlements','settlement_id','created_at',
+ settlements:Object.freeze({...dataset('payments','settlements','settlement_id','created_at',
   `SELECT x.tenant_id,x.settlement_id,'Test only' AS record_type,initcap(x.status)||', test only, no money moved' AS status,
     ${['gross','fee','refund','loss','net'].map(part=>`${money(part+'_minor')} AS ${part}_text`).join(',')},
     x.gross_minor,x.net_minor,x.currency,x.currency_scale::bigint AS currency_scale,o.at AS created_at,
@@ -39,6 +41,8 @@ export const PAYMENT_MARKETING_DATASETS=Object.freeze({
    refundText:['refund_text','text'],lossText:['loss_text','text'],netText:['net_text','text'],grossMinor:['gross_minor','integer'],
    netMinor:['net_minor','integer'],currency:['currency','text'],currencyScale:['currency_scale','integer'],
    createdAt:['created_at','date'],postedAt:['posted_at','date']}),
+  // CSV header words for columns that need them; every other column is headed by its key.
+  csvHeaders:Object.freeze({netText:'Net as entered (text)',netMinor:'Net as entered (smallest currency unit)'})}),
  // A test run belongs to one version of a campaign: editing the campaign leaves it behind, as on the campaign screen.
  marketing_campaigns:dataset('marketing','marketing_campaigns','campaign_id','changed_at',
   `SELECT c.tenant_id,c.campaign_id,c.name,c.status,c.recipient_count::bigint AS recipient_count,

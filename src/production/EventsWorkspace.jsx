@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {EventFollowUps} from './EventFollowUps.jsx';
 import {EventSponsorships} from './EventSponsorships.jsx';
 import {EventHelperAccess} from './EventHelpers.jsx';
@@ -32,7 +33,7 @@ function Attendees({detail,write,act,locale}){
  const [query,setQuery]=useState(''),[filter,setFilter]=useState('');
  const tickets=new Map(detail.ticketTypes.map(t=>[t.ticketTypeId,t.name]));
  const needle=query.trim().toLowerCase();
- const rows=detail.registrations.filter(row=>(!filter||filter===row.status)&&(!needle||row.displayName.toLowerCase().includes(needle)||row.partyId.includes(needle)));
+ const rows=detail.registrations.filter(row=>(!filter||filter===row.status)&&(!needle||row.displayName.toLowerCase().includes(needle)||row.recordedName?.toLowerCase().includes(needle)||row.partyId.includes(needle)));
  return <section className="ev-panel" aria-label="Attendees">
   <div className="ev-line"><h3>Attendees</h3>
    {write?<button type="button" onClick={()=>act('register')}>Register attendee</button>:null}
@@ -52,6 +53,7 @@ function Attendees({detail,write,act,locale}){
     return <li key={row.registrationId} className="ev-line">
      <div className="ev-info" id={rowId}>
       <div className="ev-title"><strong>{row.displayName}</strong><Badge status={row.status}/></div>
+      {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
       <span>{tickets.get(row.ticketTypeId)} · <Time value={row.checkedInAt||row.cancelledAt||row.createdAt} locale={locale}/></span>
       <small>Record ID <code>{row.partyId}</code></small>
       <small>Registration ID <code>{row.registrationId}</code></small>
@@ -100,6 +102,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
     return <li key={item.activityId} className="ev-line"><div className="ev-info">
      <strong>{activityLabels[item.action]}{row?' · '+row.displayName:''}</strong>
      {row?<small>Registration ID <code>{row.registrationId}</code></small>:null}
+     {row?.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     </div><Time value={item.at} locale={locale}/></li>;
    })}</ol>
   </section>
@@ -111,8 +114,9 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
 export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[recovery,setRecovery]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null),title=useRef(null);
+ const hold=useLoadFocus();
  async function load(eventId=null,saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setDialog(null);setRecovery(null);setView({eventId,loading:true});
   try{
@@ -120,23 +124,27 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
    if(eventId){
     const detail=await api.detail(eventId,signal);
     if(signal.aborted)return;
+    hold.settle();
     const notice=saved?saveMessage(saved.command,saved.result,detail):'';
     setView({detail,eventId,notice});
    }else{
     const events=await api.list(signal);
-    if(!signal.aborted)setView({events});
+    if(signal.aborted)return;
+    hold.settle();setView({events});
    }
   }catch(e){
    if(signal.aborted)return;
+   hold.settle();
    const message=[401,403].includes(e?.status)?'Check your sign-in and access to Events.':e?.status===404?'This event could not be found.':'Could not verify the event data. Try again.';
    setView({eventId,saved,error:(saved?'Your change was accepted. Reload to verify the latest roster. ':'')+message});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(view.loading)return;
+  if(!free||view.loading)return;
   (feedback.current||heading.current||title.current)?.focus();
  },[view,recovery]);
  const reload=()=>load(view.eventId,view.saved);

@@ -47,9 +47,10 @@ export function createHelperApi(client){
    const event=summary(result.event);
    check(event.eventId===eventId&&event.assignmentVersion===assignmentVersion);
    unique(result.attendees,'registrationId');
-   const attendees=result.attendees.map(({registrationId,displayName,ticketName,status,version})=>{
+   const attendees=result.attendees.map(({registrationId,displayName,ticketName,status,version,recordedName})=>{
     check(text(displayName)&&text(ticketName)&&['confirmed','checked_in'].includes(status)&&positive(version));
-    return {registrationId,displayName,ticketName,status,version};
+    check(recordedName===undefined||text(recordedName));
+    return {registrationId,displayName,ticketName,status,version,...(recordedName?{recordedName}:{})};
    });
    return {event,attendees};
   },

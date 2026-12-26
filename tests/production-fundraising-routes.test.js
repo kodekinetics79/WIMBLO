@@ -146,6 +146,15 @@ test('write bodies are strict: unknown keys, wrong types and a client-supplied a
   assert.equal(calls.length,0);
 });
 
+test('a part refund body reaches the service with its amount, remaining allocations and request id',async()=>{
+  const {calls,service}=stubService(),{app}=buildApp({service,role:'admin'});
+  const body={expectedVersion:1,reason:'part back',refundDate:'2026-06-10',requestId:randomUUID(),amountCents:100,allocations:[{designationId,amountCents:9900}]};
+  assert.equal((await request(app,`/gifts/${giftId}/refund`,{method:'POST',body})).status,200);
+  for(const [key,value] of Object.entries(body))assert.deepEqual(calls[0][1][key],value,key);
+  for(const bad of [{amountCents:1.5},{amountCents:'100'},{requestId:'nope'},{allocations:[]}])assert.equal((await request(app,`/gifts/${giftId}/refund`,{method:'POST',body:{...body,...bad}})).status,400,JSON.stringify(bad));
+  assert.equal(calls.length,1);
+});
+
 test('POST /gifts requires an Idempotency-Key and answers 201 for a new gift and 200 for a replay',async()=>{
   const {calls,service}=stubService(),{app}=buildApp({service});
   assert.equal((await request(app,'/gifts',{method:'POST',body:giftBody})).status,400);
@@ -245,7 +254,7 @@ function buildSystem({role='staff',modules=modulesFor()}={}){
     ['fr-gift:insert',[gift]],['fr-allocation:insert',[]],['fr-event:insert',[]],['fr-gift:allocations',[{gift_id:giftId,designation_id:designationId,amount_cents:'10000',currency:'USD'}]],['fr-gift:active-receipts',[]],['fr-fiscal:latest',[]],
     ['fr-gift:list',[gift]],['fr-gift:get',[gift]],['fr-gift:events',[]],['fr-gift:receipts',[]],['fr-gift:adjustments',[]],['fr-adjustment:insert',[{adjustment_id:randomUUID(),gift_id:giftId,kind:'void',effective_date:'2026-06-15',amount_cents:'10000',before_facts:{},after_facts:{},reason:'duplicate',actor_identity_id:identityId,created_at:'2026-06-15T12:00:00.000Z'}]],['fr-pledge:open',[]],
     ['fr-summary:donor',[{lifetime_cents:'0',gift_count:0,first_gift_date:null,last_gift_date:null,largest_gift_cents:'0',current_cents:'0',previous_cents:'0'}]],
-    ['fr-gift:lock',[gift]],['fr-receipt:issued',[]],['fr-annual-receipt:issued',[]],['fr-gift:status',[{...gift,status:'voided',status_reason:'duplicate',version:2}]]
+    ['fr-gift:lock',[gift]],['fr-receipt:issued',[]],['fr-annual-receipt:issued',[]],['fr-workspace:zone',[]],['fr-gift:status',[{...gift,status:'voided',status_reason:'duplicate',version:2}]]
   ];
   const session={async query(sql,values=[]){
     const text=String(sql).trim();calls.push({sql:text,values});

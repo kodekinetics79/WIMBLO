@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {resolveTerms} from '../../shared/organizationWording.js';
 
 // Donor names for gift and pledge rows. The routes return partyId only, and the CRM has no batch lookup, so names are
 // fetched per distinct id (four at a time, 50 per request burst) into a directory owned by one workspace instance.
@@ -25,12 +26,12 @@ export function createDonorDirectory(client,seed={}){
   };
 }
 
-export function useDonorNames(directory,ids){
+export function useDonorNames(directory,ids,terms=resolveTerms()){
   const [,setVersion]=useState(0),key=[...new Set(ids)].sort().join(',');
   useEffect(()=>{
     const controller=new AbortController(),off=directory.subscribe(()=>setVersion(value=>value+1));
     directory.lookup(ids,controller.signal);
     return()=>{off();controller.abort();};
   },[directory,key]);
-  return id=>directory.nameOf(id)||'Donor';
+  return id=>directory.nameOf(id)||terms.donor.singular;
 }

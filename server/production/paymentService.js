@@ -2,9 +2,11 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {canonicalJson,PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
+import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 import {disabledPaymentProvider,verifyPaymentEvent} from './providers/paymentProvider.js';
 import {createPaymentAccess,paymentOnce,requirePaymentParty,paymentIntent,paymentEvents,listPaymentIntents,
  savePayment,storedPaymentEvent,paymentBalances,paymentTestEnabled,linkedSettlement,paymentAdjustmentLocked} from './paymentRepository.js';
+import {recordedFields,requireUnmerged} from './partyGroup.js';
 
 const invalid=()=>persistenceFail(C.ISOLATION,'Unrecognized payment simulation evidence.');
 const conflict=()=>persistenceFail(C.CONFLICT,'Review the current payment intent before continuing.');
@@ -26,7 +28,7 @@ const money=row=>({amountMinor:Number(row.amount_minor),currency:row.currency,cu
 const present=row=>({
  intentId:row.intent_id,partyId:row.party_id,partyName:row.party_name,partyActive:row.party_active,
  partyVersionCurrent:row.current_party_version===row.party_version,
- version:row.version,...money(row),status:row.status,createdAt:iso(row.created_at),updatedAt:iso(row.at)
+ version:row.version,...money(row),status:row.status,createdAt:iso(row.created_at),updatedAt:iso(row.at),...recordedFields(row)
 });
 const eventView=row=>({eventId:row.event_id,type:row.type,...money(row),at:iso(row.at)});
 
@@ -76,6 +78,8 @@ export function createPaymentService(options){
   const {requestId}=body;
   let intent,event;
   if(action==='prepare'){
+   if(mode!=='test')persistenceFail(C.CONFLICT,NO_PAYMENT_PROVIDER,{refusal:NO_PAYMENT_PROVIDER});
+   await requireUnmerged(ctx.db,ctx.tenantId,body.partyId);
    await requirePaymentParty(ctx,body.partyId,body.partyVersion);
    intent={...body,intentId:randomUUID(),version:1,status:'prepared'};
   }else{

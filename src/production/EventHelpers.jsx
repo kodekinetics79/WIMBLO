@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessCommand,createHelperApi,scanCommand} from './EventHelperApi.js';
 import {repeatOffset,zoneOf} from './workspaceTime.js';
@@ -60,6 +61,7 @@ export function HelperDialog({client,event,helper,attendee,recovery,onDone,onDen
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <p><strong>{event.name}</strong></p>
    {attendee?<div className="ev-info"><strong>{attendee.displayName}</strong><span>{attendee.ticketName}</span>
+    {attendee.recordedName?<div>Recorded under {attendee.recordedName}</div>:null}
     <small>Registration ID <code>{attendee.registrationId}</code></small>
     {attendee.status==='checked_in'?<p>Already checked in. Confirm to verify this entry again.</p>:null}
    </div>:<>
@@ -86,8 +88,9 @@ function Resume({onResume}){
 export function EventHelperAccess({client,event,access}){
  const [open,setOpen]=useState(false),[view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client,event.eventId]);
- useEffect(()=>{feedback.current?.focus();},[view]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view]);
  if(!access.admin||client?.synthetic)return null;
  function deny(status,saved=false){
   if(status===401||status===403){
@@ -96,12 +99,13 @@ export function EventHelperAccess({client,event,access}){
   setDialog(null);setPending(null);
  }
  async function load(saved){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({loading:true});setDialog(null);setPending(null);
   try{
    const helpers=await createHelperApi(client).helpers(event.eventId,signal);
    if(signal.aborted)return;
+   hold.settle();
    let notice='';
    if(saved){
     const row=helpers.find(h=>h.identityId===saved.identityId);
@@ -111,6 +115,7 @@ export function EventHelperAccess({client,event,access}){
    setView({helpers,notice});
   }catch(err){
    if(signal.aborted)return;
+   hold.settle();
    if(err?.status===401||err?.status===403)return deny(err.status,Boolean(saved));
    setView({error:saved?'Change accepted. Refresh helpers to verify current access.':'Could not verify the list of helpers. Try again.'});
   }finally{if(flight.current===controller)flight.current=null;}
@@ -154,7 +159,7 @@ export function HelperRoster({data,back,refresh,select,heading}){
  const [query,setQuery]=useState('');
  const {event,attendees}=data;
  const needle=query.trim().toLowerCase();
- const filtered=attendees.filter(row=>row.displayName.toLowerCase().includes(needle)||row.registrationId.toLowerCase().includes(needle));
+ const filtered=attendees.filter(row=>row.displayName.toLowerCase().includes(needle)||row.recordedName?.toLowerCase().includes(needle)||row.registrationId.toLowerCase().includes(needle));
  return <section className="ev-stack" aria-label="Check-in roster">
   <div className="ev-actions">
    <button type="button" className="prod-secondary" onClick={back}>Back to events</button>
@@ -168,6 +173,7 @@ export function HelperRoster({data,back,refresh,select,heading}){
     <div className="ev-info" id={'eh-row-'+row.registrationId}>
      <div className="ev-title"><strong>{row.displayName}</strong>
       <span className={'ev-badge is-'+row.status}>{row.status==='confirmed'?'Confirmed':'Checked in'}</span></div>
+     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <span>{row.ticketName}</span>
      <small>Registration ID <code>{row.registrationId}</code></small>
     </div>
@@ -181,6 +187,7 @@ export function HelperRoster({data,back,refresh,select,heading}){
 export function HelperSession({client,session,memberships,onSwitchTenant,onSignOut,onSecurity,onVolunteer,onMembership}){
  const [view,setView]=useState({loading:true}),[selected,setSelected]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const active=useRef(null),scan=useRef(null),poll=useRef(null),departed=useRef(false);
  const page=typeof document==='undefined'?null:document;
  const timers=page?.defaultView;
@@ -197,6 +204,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
   setView(next);setSelected(null);setPending(null);
  }
  function deny(status){
+  hold.settle();
   if(scan.current&&(!status||status>=500)){
    clear({error:'Could not verify event access. Recheck access before resuming this save.',recover:true},true);
    return;
@@ -209,6 +217,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
  async function load(event=null,saved=null,quiet=false){
   if(departed.current||page?.visibilityState==='hidden')return;
   active.current=event?{eventId:event.eventId,assignmentVersion:event.assignmentVersion}:null;
+  if(quiet)hold.keep();else hold.start(!saved);
   if(quiet)stopRead();
   else clear({loading:true},Boolean(event&&!saved));
   const request=new AbortController(),{signal}=request;
@@ -220,7 +229,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
    if(!event){
     const events=await api.list(signal);
     if(signal.aborted)return;
-    setView({events,quiet});
+    hold.settle();setView({events,quiet});
     if(events.length)scheduleRecheck();
     return;
    }
@@ -230,6 +239,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
    const command=scan.current?.command;
    if(command&&(command.eventId!==data.event.eventId||command.body.assignmentVersion!==data.event.assignmentVersion||
     !data.attendees.some(a=>a.registrationId===command.registrationId)))return deny(409);
+   hold.settle();
    if(quiet){
     // Keep the search box, keyboard focus and dialog mounted. Names always come from this fresh roster.
     setSelected(id=>data.attendees.some(a=>a.registrationId===id)?id:null);
@@ -262,7 +272,7 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
    scan.current?.controller?.abort();scan.current=null;
   };
  },[client,current]);
- useEffect(()=>{if(!view.loading&&!view.quiet)(feedback.current||heading.current)?.focus();},[view]);
+ useEffect(()=>{const free=hold.claim();if(free&&!view.loading&&!view.quiet)(feedback.current||heading.current)?.focus();},[view]);
  function leave(callback){
   departed.current=true;active.current=null;clear({loading:true});callback();
  }
