@@ -33,13 +33,14 @@ export function draftRemainder(draft){
 
 const normalizedAllocations=list=>list.map(item=>`${item.designationId}:${item.amountCents}`).sort().join('|');
 
-export function validateGiftDraft(draft,{currency,locale,gift=null,terms=resolveTerms()}={}){
+export function validateGiftDraft(draft,{currency,locale,gift=null,refunded=false,terms=resolveTerms()}={}){
   const errors={},money=cents=>formatMoney(Math.abs(cents),currency,locale);
   const donorWord=lower(terms.donor.singular),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural),aGift=withArticle(giftWord);
   if(!draft.donor?.partyId)errors.donor=`Choose the ${donorWord}.`;
   if(!isoDate(draft.giftDate))errors.giftDate='Enter a real date.';
   const amount=parseMoneyToCents(draft.amount);
   if(!amount.ok)errors.amount=amount.message;
+  else if(refunded&&amount.cents>gift.amountCents)errors.amount=`Part of this ${giftWord} was refunded, so its amount cannot be raised. Record a new ${giftWord} instead.`;
   const rows=draft.allocations.map(row=>parseMoneyToCents(row.amount)),seen=new Set(),allocations=[];
   draft.allocations.forEach((row,index)=>{
     if(!row.designationId)errors[`a${index}d`]='Choose a designation.';

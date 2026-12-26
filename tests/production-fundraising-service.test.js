@@ -20,7 +20,8 @@ const INVALID=code(PERSISTENCE_CODES.INVALID),CONFLICT=code(PERSISTENCE_CODES.CO
 
 // A scripted pool: every statement carries a /*marker*/, and the test supplies the rows for the markers it expects.
 function scripted(handlers={}){
-  const calls=[],all={'membership:active':[{active:true}],'fr-fiscal:latest':[],'fr-gift:fiscal-version':[],'fr-adjustment:insert':[{adjustment_id:randomUUID(),gift_id:giftId,kind:'correction',effective_date:'2026-06-01',amount_cents:'10000',before_facts:{},after_facts:{},reason:'x',actor_identity_id:actorIdentityId,created_at:NOW}],'fr-gift:adjustments':[],...handlers};
+  const calls=[],all={'membership:active':[{active:true}],'fr-fiscal:latest':[],'fr-gift:fiscal-version':[],'fr-adjustment:insert':[{adjustment_id:randomUUID(),gift_id:giftId,kind:'correction',effective_date:'2026-06-01',amount_cents:'10000',before_facts:{},after_facts:{},reason:'x',actor_identity_id:actorIdentityId,created_at:NOW}],'fr-gift:adjustments':[],
+    'fr-gift:refunded':[],'fr-gift:grant-link':[],'fr-gift:sponsorship-link':[{used:false}],'fr-workspace:zone':[],...handlers};
   const session={async query(sql,values=[]){
     const text=String(sql).trim();calls.push({sql:text,values});
     if(['BEGIN','COMMIT','ROLLBACK'].includes(text)||text.includes('/*fr-constraints:immediate*/'))return {rows:[],rowCount:0};
@@ -639,4 +640,99 @@ test('a pledge gift is capacity checked before insertion and a second pledge lin
 
 test('a stale version is not marked as a business refusal, so the workspace asks for a reload',async()=>{
   await assert.rejects(stateChange('voidGift',{reason:'x',expectedVersion:9}).run(),error=>error.code===PERSISTENCE_CODES.CONFLICT&&error.detail.refusal===undefined);
+});
+
+// ---- repository: part refunds ----------------------------------------------
+
+const requestId=randomUUID(),adjustmentId=randomUUID();
+const partRefund=(over={},handlers={})=>{
+  const f=scripted(correctionHandlers({'fr-gift:allocations':[{gift_id:giftId,designation_id:d1,amount_cents:'10000',currency:'USD'}],
+    'fr-refund:replay':[],'fr-gift:grant-link':[],'fr-gift:sponsorship-link':[{used:false}],'fr-workspace:zone':[],
+    'fr-allocation:update':{rows:[],rowCount:1},'fr-gift:update':[giftRow({version:2,amount_cents:'7500'})],...handlers}));
+  return {f,run:()=>createFundraisingRepository({tenantPool:f.pool,clock}).refundGift({...base,actorRole:'owner',giftId,expectedVersion:1,reason:'Part back',refundDate:'2026-06-10',
+    requestId,amountCents:2500,allocations:[{designationId:d1,amountCents:7500}],...over})};
+};
+const wrote=f=>f.names().filter(name=>['fr-gift:update','fr-gift:status','fr-allocation:update','fr-allocation:delete','fr-adjustment:insert','fr-event:insert'].includes(name));
+const refusal=pattern=>error=>{assert.equal(error.code,PERSISTENCE_CODES.CONFLICT);assert.match(error.message,pattern);assert.equal(error.detail.refusal,error.message);return true;};
+
+test('a part refund lowers the posted gift, lowers its allocations in place and appends one refund adjustment for the refunded cents',async()=>{
+  const {f,run}=partRefund();
+  assert.equal((await run()).gift.amountCents,7500);assertScoped(f.calls);
+  // In place: PostgreSQL refuses removing a line of a gift held by a merged record, so lines are only replaced when one drops to nothing.
+  assert.deepEqual(wrote(f),['fr-gift:update','fr-allocation:update','fr-adjustment:insert','fr-event:insert']);
+  assert.deepEqual(f.calls.find(call=>call.sql.includes('/*fr-allocation:update*/')).values,[tenantId,giftId,d1,7500]);
+  const update=f.calls.find(call=>call.sql.includes('/*fr-gift:update*/'));
+  assert.doesNotMatch(update.sql.split('WHERE')[0],/status=|refund_date=/);assert.ok(update.values.includes(7500));
+  const adjustment=f.calls.find(call=>call.sql.includes('/*fr-adjustment:insert*/'));
+  assert.deepEqual([adjustment.values[3],adjustment.values[4],adjustment.values[5]],['refund','2026-06-10',2500]);
+  assert.equal(JSON.parse(adjustment.values[8]).status,'posted');
+  const details=JSON.parse(f.calls.find(call=>call.sql.includes('/*fr-event:insert*/')).values[6]);
+  assert.deepEqual([details.requestId,details.refundedCents,details.remainingCents,details.fromVersion,details.toVersion],[requestId,2500,7500,1,2]);
+});
+
+test('a part refund needs a request id and allocations, and a full refund takes none',async()=>{
+  for(const over of [{requestId:undefined},{allocations:undefined},{amountCents:undefined},{amountCents:10000},{amountCents:0}]){
+    const {f,run}=partRefund(over);
+    await assert.rejects(run(),INVALID,JSON.stringify(over));assert.deepEqual(wrote(f),[]);
+  }
+});
+
+test('a part refund is refused while a grant or sponsorship link or a receipt holds the gift',async()=>{
+  for(const [handlers,pattern] of [[{'fr-gift:grant-link':[{ok:1}]},/remove the grant link first/i],[{'fr-gift:sponsorship-link':[{used:true}]},/remove the sponsorship link first/i],
+    [{'fr-receipt:issued':[{ok:1}]},/void the receipt/i]]){
+    const {f,run}=partRefund({},handlers);
+    await assert.rejects(run(),refusal(pattern));assert.deepEqual(wrote(f),[]);
+  }
+});
+
+test('a replayed refund request returns the saved adjustment; another body or person conflicts',async()=>{
+  const first=partRefund();await first.run();
+  const details=JSON.parse(first.f.calls.find(call=>call.sql.includes('/*fr-event:insert*/')).values[6]);
+  const saved={'fr-gift:lock':[lockedGift({version:2,amount_cents:'7500'})],'fr-refund:replay':[{actor_identity_id:actorIdentityId,details}],
+    'fr-refund:adjustment':[{adjustment_id:details.adjustmentId,gift_id:giftId,kind:'refund',effective_date:'2026-06-10',amount_cents:'2500',currency:'USD',before_facts:{},after_facts:{},reason:'Part back',actor_identity_id:actorIdentityId,created_at:NOW}]};
+  const replay=partRefund({},saved),result=await replay.run();
+  assert.deepEqual([result.gift.amountCents,result.adjustment.amountCents],[7500,2500]);assert.deepEqual(wrote(replay.f),[]);
+  await assert.rejects(partRefund({reason:'Changed'},saved).run(),CONFLICT);
+  await assert.rejects(partRefund({},{...saved,'fr-refund:replay':[{actor_identity_id:otherActor,details}]}).run(),CONFLICT);
+});
+
+// ---- corrections after a refund or a link, and "today" in the workspace time zone -----------------------------
+
+const amountPatch=amountCents=>({reason:'keyed wrong',amountCents,allocations:[{designationId:d1,amountCents:6000},{designationId:d2,amountCents:amountCents-6000}]});
+const amended=amountCents=>({'fr-gift:update':[giftRow({version:2,amount_cents:String(amountCents)})]});
+const notWritten=f=>assert.deepEqual(wrote(f),[]);
+
+test('a refunded gift cannot be corrected upwards; lowering it and keeping the amount stay allowed',async()=>{
+  const refunded={'fr-gift:refunded':[{ok:1}]};
+  const raised=correct(refunded,amountPatch(12000));
+  await assert.rejects(raised.run(),refusal(/part of this gift was refunded.*cannot be raised.*record a new gift/i));notWritten(raised.f);
+  assert.equal((await correct({...refunded,...amended(9000)},amountPatch(9000)).run()).gift.amountCents,9000);
+  await correct(refunded,{giftDate:'2026-06-02',reason:'keyed the wrong day'}).run();
+});
+
+test('a correction that changes the amount of a linked gift is refused; one that keeps it is not',async()=>{
+  for(const [handlers,pattern] of [[{'fr-gift:grant-link':[{ok:1}]},/remove the grant link first/i],[{'fr-gift:sponsorship-link':[{used:true}]},/remove the sponsorship link first/i]]){
+    for(const amountCents of [9000,12000]){
+      const changed=correct(handlers,amountPatch(amountCents));
+      await assert.rejects(changed.run(),refusal(pattern));notWritten(changed.f);
+    }
+    await correct(handlers,{giftDate:'2026-06-02',reason:'keyed the wrong day'}).run();
+    await correct(handlers,{reason:'split moved',amountCents:10000,allocations:[{designationId:d1,amountCents:5000},{designationId:d2,amountCents:5000}]}).run();
+  }
+});
+
+// Los Angeles at 18:00 is already the next day in UTC; Karachi at 02:00 is still the day before.
+const zones=[['America/Los_Angeles','2026-06-16T01:00:00.000Z','2026-06-15','2026-06-16'],['Asia/Karachi','2026-06-15T21:00:00.000Z','2026-06-16','2026-06-17']];
+const atZone=(zone,instant,handlers)=>{const f=scripted({'fr-gift:lock':[lockedGift()],'fr-gift:allocations':allocationRows,'fr-receipt:issued':[],'fr-annual-receipt:issued':[],
+  'fr-workspace:zone':[{zone}],'fr-gift:status':[giftRow({version:2,status:'refunded'})],'fr-event:insert':{rows:[],rowCount:1},'fr-gift:active-receipts':[],...handlers});
+  return createFundraisingRepository({tenantPool:f.pool,clock:()=>new Date(instant)});};
+const act={...base,actorRole:'owner',giftId,expectedVersion:1};
+
+test('a full refund and an acknowledgement accept the workspace day and refuse its tomorrow',async()=>{
+  for(const [zone,instant,day,next] of zones){
+    const refundOn=refundDate=>atZone(zone,instant).refundGift({...act,reason:'r',refundDate});
+    const thank=acknowledgedOn=>atZone(zone,instant).acknowledgeGift({...act,acknowledgedOn,channel:'email'});
+    await refundOn(day);await thank(day);
+    await assert.rejects(refundOn(next),INVALID,`${zone} ${next}`);await assert.rejects(thank(next),INVALID,`${zone} ${next}`);
+  }
 });

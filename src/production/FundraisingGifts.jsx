@@ -2,6 +2,7 @@ import React,{useMemo,useState} from 'react';
 import GiftDetail from './GiftDetail.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import GiftEntryForm from './GiftEntryForm.jsx';
+import {todayIn} from './fundraisingForms.js';
 import {checkField,selectField,textField} from './FundraisingFields.jsx';
 import {emptyState,inlineError,resourceGate,statusBadge,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
@@ -18,7 +19,7 @@ const PAGE=25,NONE={status:'',campaignId:'',from:'',to:'',donor:null};
 const giftQuery=({donor,...rest})=>({...rest,...(donor?.partyId?{partyId:donor.partyId}:{}),limit:PAGE});
 
 // Gift register: filters, cursor paging (the server returns an opaque cursor), a gift detail view and the entry form.
-export default function FundraisingGifts({client,access,currency,settings,reference,donors,locale,seed=null,today,onReloadAll}){
+export default function FundraisingGifts({client,access,currency,settings,reference,donors,locale,seed=null,today,timeZone,onReloadAll}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const [filters,setFilters]=useState(NONE),[applied,setApplied]=useState(NONE),[view,setView]=useState({name:'list'}),[more,setMore]=useState({busy:false,error:null});
   const rangeError=filters.from&&filters.to&&filters.from>filters.to?'The start date must be on or before the end date.':'';
@@ -44,8 +45,9 @@ export default function FundraisingGifts({client,access,currency,settings,refere
   const back=()=>{setView({name:'list'});resource.reload();};
 
   if(view.name==='entry')return <section aria-label={isBuiltIn(terms.gift.singular)?`Record ${an(giftWord)}`:`New ${giftWord}`}><button type="button" className="prod-secondary" onClick={back}>{`Back to ${giftsWord}`}</button>
-    <GiftEntryForm client={client} settings={settings} designations={designations} campaigns={campaigns} locale={locale} today={today} onCancel={back} onReload={onReloadAll}/></section>;
-  if(view.name==='detail')return <GiftDetail client={client} access={access} giftId={view.giftId} reference={reference} donors={donors} locale={locale} today={today} seed={seed} onClose={back} onChanged={()=>resource.reload()}/>;
+    <GiftEntryForm client={client} settings={settings} designations={designations} campaigns={campaigns} locale={locale} today={today||todayIn(timeZone)} onCancel={back} onReload={onReloadAll}/></section>;
+  if(view.name==='detail')return <GiftDetail client={client} access={access} giftId={view.giftId} reference={reference} donors={donors} locale={locale} today={today} timeZone={timeZone}
+    seed={seed} onClose={back} onChanged={()=>resource.reload()}/>;
 
   const gate=resourceGate(resource,{loading:`Opening ${giftsWord}…`}),gifts=resource.data?.gifts||[],filtered=Object.values(applied).some(Boolean);
   return <section className="fr-gifts" aria-labelledby="fr-gifts-title">
