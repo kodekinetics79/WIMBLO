@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import * as salesMoney from '../shared/salesMoney.js';
 import assert from 'node:assert/strict';
@@ -24,7 +26,7 @@ function harness({readOnly=false,synthetic=false,respond}={}){
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
 
@@ -162,4 +164,13 @@ test('team selector has an explicit label and reports explain when to refresh',a
  await h.click('Team targets');
  assert.equal(h.field('targetTeam').props['aria-label'],'Team');
  assert.match(h.html(),/Snapshot.*Load targets.*moving.*assigning/);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on sales targets asks for a new sign-in, on load and on save',async()=>{
+ const load=harness({respond:async()=>{throw staleSignIn();}});await load.click('Team targets');
+ assert.ok(load.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(load.html(),/Check your access/);
+ const save=harness({respond:async(path,{method})=>{if(method==='POST')throw staleSignIn();return report(path);}});
+ await edit(save);await save.click('Save target');
+ assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(save.html(),/Access changed|Verify your access/);
 });

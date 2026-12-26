@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import * as salesMoney from '../shared/salesMoney.js';
 import assert from 'node:assert/strict';
@@ -626,4 +627,11 @@ test('search results and the missing-name message use the workspace words, witho
  assert.match(renderToStaticMarkup(h.render()),/<strong>Elena Good<\/strong> · contact · /);
  await h.click('Convert lead');
  assert.match(renderToStaticMarkup(h.render()),/Enter a name of up to 200 characters for the Order\./);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in when creating a lead shows the shared sentence and keeps what was typed',async()=>{
+ const h=harness({respond:async(path,options)=>{if(options.method==='POST')throw staleSignIn();}});
+ await prepare(h);await h.click('Create lead');await h.flush();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.equal(h.field('leadSource').props.value,' Referral ');
 });

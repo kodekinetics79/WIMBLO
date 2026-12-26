@@ -1,8 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const MAX_BYTES=1048576;
 const types={'application/pdf':'application/pdf','image/png':'image/png','image/jpeg':'image/jpeg','text/plain':'text/plain;charset=utf-8','text/csv':'text/csv;charset=utf-8'};
-const errorText=error=>error.status===409?'This document changed elsewhere. Your selected file is preserved. Reload and review before retrying.':error.status===403?'You do not have permission for this document action.':error.status===503?'Private document storage or scanning is unavailable. No document was published.':error.message||'The document request failed. Try again.';
+const errorText=error=>signInAgain(error)||(error.status===409?'This document changed elsewhere. Your selected file is preserved. Reload and review before retrying.':error.status===403?'You do not have permission for this document action.':error.status===503?'Private document storage or scanning is unavailable. No document was published.':error.message||'The document request failed. Try again.');
 
 export default function RelationshipDocuments(props){return <Documents key={props.subjectId} {...props}/>;}
 function Documents({client,subjectId,writable=false,administrator=false}){

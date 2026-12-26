@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import SalesOwner from './SalesOwner.jsx';
 import {useWording} from './wording.jsx';
@@ -181,7 +182,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
     pending.current=request;setReplay(request);
     setError('The save could not be confirmed. Keep this page open and retry the same request to check the result.');
    }else{
-    setError(e.status===401||e.status===403?'Check your access and sign in again if needed.':'Could not save. Check the '+constituent+', stage and details, then try again.');
+    setError(signInAgain(e)||(e.status===401||e.status===403?'Check your access and sign in again if needed.':'Could not save. Check the '+constituent+', stage and details, then try again.'));
    }
    return;
   }finally{
