@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as taskDates from '../src/production/taskDateTime.js';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
@@ -14,7 +15,7 @@ import * as peopleCsvMapping from '../shared/peopleCsvMapping.js';
 import {wordingModules} from './wording-test-support.js';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0));
-function harness(path){let index=0,state=[],effects=[],cleanups=[];const mock={...React,useContext:context=>context._currentValue,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code;new Function('require','module','exports',code)(id=>id==='react'?mock:id.endsWith('/peopleCsvMapping.js')?peopleCsvMapping:wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);return{render(props){index=0;effects=[];return module.exports.default(props);},commit(){for(const cleanup of cleanups)cleanup?.();cleanups=effects.map(effect=>effect());}};}
+function harness(path){let index=0,state=[],effects=[],cleanups=[];const mock={...React,useContext:context=>context._currentValue,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};const module={exports:{}},code=transformSync(readFileSync(new URL(path,root),'utf8'),{loader:'jsx',format:'cjs'}).code;new Function('require','module','exports',code)(id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:id.endsWith('/peopleCsvMapping.js')?peopleCsvMapping:wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);return{render(props){index=0;effects=[];return module.exports.default(props);},commit(){for(const cleanup of cleanups)cleanup?.();cleanups=effects.map(effect=>effect());}};}
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
 const byName=(tree,name)=>find(tree,node=>node.props?.name===name),byButton=(tree,label)=>find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes(label));
 

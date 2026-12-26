@@ -104,6 +104,21 @@ export function createFundraisingApi(client){
 
     getReceiptProfile:async options=>(await get('/receipt-profile',null,options)).profile??null,
     approveReceiptProfile:async(body,options)=>(await send('POST','/receipt-profile',body,options)).profile,
+    getReceiptPolicy:async options=>{const body=await get('/receipt-policy',null,options);return {policy:body.policy??null,history:body.history||[]};},
+    approveReceiptPolicy:async(body,options)=>(await send('POST','/receipt-policy',body,options)).policy,
+
+    // Giving statements. Preview writes nothing; get also says whether the listed gifts have changed since.
+    downloadPdf:(collection,id,options)=>send('POST',`/${collection}/${id}/pdf`,undefined,{...options,response:'blob'}),
+    exportReconciliation:(body,options)=>send('POST','/reconciliation-export',body,options),
+    previewStatement:(body,options)=>send('POST','/statements/preview',body,options),
+    async listStatements(values,options){
+      const result=await get('/statements',values,options);
+      return {statements:result.statements||[],nextCursor:result.nextCursor??null};
+    },
+    getStatement:(id,options)=>get(`/statements/${id}`,null,options),
+    issueStatement:(body,options)=>send('POST','/statements',body,options),
+    voidStatement:async(id,body,options)=>(await send('POST',`/statements/${id}/void`,body,options)).statement,
+    reissueStatement:(id,body,options)=>send('POST',`/statements/${id}/reissue`,body,options),
     listReceipts:async(values,options)=>(await get('/receipts',values,options)).receipts||[],
     getReceipt:async(id,options)=>(await get(`/receipts/${id}`,null,options)).receipt,
     prepareReceipt:async(body,options)=>(await send('POST','/receipts',body,options)).receipt,

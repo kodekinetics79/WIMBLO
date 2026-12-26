@@ -91,7 +91,8 @@ export function createEventHelperService({tenantPool,moduleService,auditService,
    }
    await auditService.assertActor(db,tenantId,actor,auth);
    const verify=manage?'public.wimblo_crm_customization_role($2) AS verified_role':'public.wimblo_crm_event_helper_version($2) AS membership_version';
-   const {rows:[current]}=await db.query(`/*helper:actor*/ SELECT wimblo_platform.membership_role($1,$2) AS role,${verify}
+   const {rows:[current]}=await db.query(`/*helper:actor*/ SELECT wimblo_platform.membership_role($1,$2) AS role,${verify},
+     (SELECT config->>'displayTimezone' FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core') AS display_timezone
     FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='events' AND state='enabled' FOR SHARE`,[tenantId,actor]);
    if(current?.role!==role)denied();
    if(manage){if(current.verified_role!==role)denied();}
@@ -104,7 +105,7 @@ export function createEventHelperService({tenantPool,moduleService,auditService,
    const audit=(transactionKey,action,targetType,targetId,details)=>auditService.recordInTransaction(db,{
     tenantId,actorIdentityId:actor,auditSession:auth,transactionKey,action,targetType,targetId,details
    });
-   return work({db,tenantId,actor,membershipVersion:current.membership_version,audit,at:new Date(clock()).toISOString()});
+   return work({db,tenantId,actor,zoned:current.display_timezone?{timeZone:current.display_timezone}:{},membershipVersion:current.membership_version,audit,at:new Date(clock()).toISOString()});
   });
  }
 
@@ -139,21 +140,21 @@ export function createEventHelperService({tenantPool,moduleService,auditService,
  }
 
  function list({auth}){
-  return access(auth,false,async({db,tenantId,actor,membershipVersion})=>{
+  return access(auth,false,async({db,tenantId,actor,membershipVersion,zoned})=>{
    const {rows}=await db.query(`/*helper:events*/ WITH latest AS (
      SELECT DISTINCT ON (event_id) event_id,version,assigned,membership_version FROM event_helper_access
      WHERE tenant_id=$1 AND identity_id=$2 ORDER BY event_id,version DESC
     ) SELECT e.event_id,e.name,e.location,e.starts_at,e.ends_at,a.version AS assignment_version
     FROM latest a JOIN event_sessions e ON e.tenant_id=$1 AND e.event_id=a.event_id
     WHERE a.assigned AND a.membership_version=$3 AND e.status='open' ORDER BY e.starts_at,e.event_id`,[tenantId,actor,membershipVersion]);
-   return {events:rows.map(r=>eventView(r,r.assignment_version))};
+   return {events:rows.map(r=>({...eventView(r,r.assignment_version),...zoned}))};
   });
  }
 
  function roster({auth,eventId,assignmentVersion}){
   return access(auth,false,async ctx=>{
    const event=await assignedEvent(ctx,eventId,assignmentVersion,false);
-   return {event,attendees:await attendees(ctx,eventId)};
+   return {event:{...event,...ctx.zoned},attendees:await attendees(ctx,eventId)};
   });
  }
 

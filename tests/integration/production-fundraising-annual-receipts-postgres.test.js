@@ -118,6 +118,9 @@ const prepareAnnual=(tenant,actor,partyId)=>annual.prepareAnnualReceipt({...call
 const issueAnnual=(tenant,actor,receipt,over={})=>annual.issueAnnualReceipt({...caller(tenant,actor),annualReceiptId:receipt.annualReceiptId,expectedVersion:receipt.version,preparationDigest:receipt.snapshotSha256,issueDate:ISSUE_DATE,channel:'print',printed:true,handSigned:true,...over});
 const approveProfile=tenant=>individual.approveReceiptProfile({...caller(tenant,tenant===tenantA?actorA:actorB,'owner'),organizationName:'Hope Foundation',address:'1 Main St',taxIdentifier:'12-3456789',signatureLabel:'Treasurer',customFooter:'',approved:true,expectedProfileVersion:0});
 
+const approvePolicy=tenant=>individual.approveReceiptPolicy({...caller(tenant,tenant===tenantA?actorA:actorB,'owner'),...{jurisdictionCode:'US-CA',receiptWording:'Synthetic receipt wording for tests only.',statementWording:'Synthetic statement wording for tests only.',
+  statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'SYNTHETIC-TEST-1',approved:true,expectedVersion:0}});
+
 before(async()=>{
   fixture=await disposableDatabase();
   await fixture.owner.withAdminSession(session=>applyMigrations(session));
@@ -131,6 +134,24 @@ before(async()=>{
   await approveProfile(tenantB);
 });
 after(async()=>{await fixture?.cleanup();});
+
+test('without an approved policy the preview says so, preparing is refused and direct SQL cannot issue',async()=>{
+  const {partyId}=await seedPayrollParty(tenantA,actorA,designationA);
+  const preview=await annual.previewAnnualReceipt({...caller(tenantA,actorA,'viewer'),partyId,calendarYear:YEAR});
+  assert.deepEqual(preview.blockers.map(blocker=>blocker.code),['NO_POLICY']);
+  await assert.rejects(prepareAnnual(tenantA,actorA,partyId),{code:PERSISTENCE_CODES.CONFLICT,message:/approve a receipt policy/});
+  const receiptId=randomUUID();
+  await assert.rejects(tenantPool.withTransaction(tenantA,session=>session.query(
+    `INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,status,receipt_number,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,
+       issue_date,issue_channel,printed,hand_signed,prepared_by_identity_id,issued_by_identity_id)
+     VALUES($1,$2,$3,$4,'USD','issued','R-DIRECT-1',1,'{"policy":{"version":1}}',$5,100,1,current_date,'print',true,true,$6,$6)`,
+    [tenantA,receiptId,partyId,YEAR,'a'.repeat(64),actorA])),{code:PERSISTENCE_CODES.CONFLICT,message:/approved receipt policy in force/});
+  await approvePolicy(tenantA);
+  await approvePolicy(tenantB);
+  const receipt=await prepareAnnual(tenantA,actorA,partyId);
+  assert.equal(receipt.snapshot.policy.version,1);
+  assert.equal((await issueAnnual(tenantA,actorA,receipt)).status,'issued');
+});
 
 test('both tables exist at the current schema version with forced row-level security, one tenant policy each, and no delete grant',async()=>{
   assert.ok(SCHEMA_VERSION>=24);

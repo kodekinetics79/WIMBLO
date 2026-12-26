@@ -621,3 +621,6 @@
 @media (forced-colors:active){
  .fr-workspace .fr-tabs button.is-active{border-color:Highlight;outline:2px solid Highlight}
 }
+.prod-time-note{margin:0;font-size:.8125rem;color:var(--muted)}
+.prod-time-note.prod-inline-error{color:var(--alert)}
+input[type=datetime-local][aria-invalid=true]{border:2px solid var(--alert)}

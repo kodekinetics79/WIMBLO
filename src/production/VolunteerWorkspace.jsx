@@ -9,7 +9,7 @@ import {createVolunteerApi,verifyVolunteerSave,volunteerAccess} from './Voluntee
 import './Events.css';
 import './Volunteer.css';
 
-export function OpportunityDetail({client,identityId,detail,pinned,access,act,refresh,back,heading,locale}){
+export function OpportunityDetail({client,identityId,detail,pinned,access,act,refresh,back,heading,locale,timeZone}){
  const {opportunity}=detail,{opportunityId}=opportunity;
  const [hoursRecovery,setHoursRecovery]=useState(false),[accessRecovery,setAccessRecovery]=useState(false);
  const [reminderRecovery,setReminderRecovery]=useState(false),[revision,setRevision]=useState(0);
@@ -33,10 +33,10 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
    <h3>Shifts</h3>
    {open&&access.write&&!recovering?<button type="button" onClick={()=>act({action:'shift'})}>Add shift</button>:null}
   </div>
-  <ShiftList key={'shifts-'+opportunityId} {...{client,opportunity,pinned,revision,act,locale}} write={access.write&&!recovering}/>
-  {access.write&&scheduled&&!accessRecovery&&!hoursRecovery?<VolunteerReminders key={'reminders-'+opportunityId}
+  <ShiftList key={'shifts-'+opportunityId} {...{client,opportunity,pinned,revision,act,locale,timeZone}} write={access.write&&!recovering}/>
+  {access.write&&scheduled&&!accessRecovery&&!hoursRecovery?<VolunteerReminders timeZone={timeZone} key={'reminders-'+opportunityId}
    {...{access,client,opportunity}} onRecovery={setReminderRecovery}/>:null}
-  {access.write&&identityId&&scheduled&&!accessRecovery&&!reminderRecovery?<VolunteerHours key={opportunityId}
+  {access.write&&identityId&&scheduled&&!accessRecovery&&!reminderRecovery?<VolunteerHours timeZone={timeZone} key={opportunityId}
    {...{client,access,identityId,detail,locale}} onChanged={()=>setRevision(value=>value+1)} onRecovery={setHoursRecovery}/>:null}
   {access.admin&&!hoursRecovery&&!reminderRecovery?<VolunteerSelfAccess key={'access-'+opportunityId} {...{client,opportunity,access}} onRecovery={setAccessRecovery}/>:null}
   <HistoryList key={'history-'+opportunityId} {...{client,opportunityId,locale}}/>
@@ -47,7 +47,7 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
  </section>;
 }
 
-export function VolunteerSession({client,locale,access,identityId}){
+export function VolunteerSession({client,locale,timeZone,access,identityId}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),title=useRef(null),heading=useRef(null),feedback=useRef(null);
  // The opportunity list is separate from `view`, so loading more never moves focus.
@@ -124,15 +124,15 @@ export function VolunteerSession({client,locale,access,identityId}){
     </li>)}</ul>}
    <LoadMore pages={pages} noun="opportunities" one="opportunity"/>
   </div>:null}
-  {!pending&&view.detail?<OpportunityDetail detail={view.detail} pinned={view.pinned} {...{access,locale,heading,client,identityId}} act={setDialog} refresh={reload} back={()=>load()}/>:null}
-  {dialog?<VolunteerDialog {...dialog} {...{client,access,locale}}
+  {!pending&&view.detail?<OpportunityDetail detail={view.detail} pinned={view.pinned} {...{access,locale,timeZone,heading,client,identityId}} act={setDialog} refresh={reload} back={()=>load()}/>:null}
+  {dialog?<VolunteerDialog {...dialog} {...{client,access,locale,timeZone}}
    detail={view.detail&&{...view.detail,shifts:dialog.shift?[dialog.shift]:[],signups:dialog.signup?[dialog.signup]:[]}} onClose={close} onReload={reload}
    onSaved={(command,result)=>load(result.opportunityId,{command,result})}/>:null}
  </section>;
 }
 
-export default function VolunteerWorkspace({client,session,readOnly,locale}){
+export default function VolunteerWorkspace({client,session,readOnly,locale,timeZone}){
  const access=volunteerAccess(session,readOnly);
  if(!access.read||client.synthetic)return <section aria-label="Volunteer"><h1>Volunteer</h1><p role="alert">Volunteer scheduling is unavailable in this workspace.</p></section>;
- return <VolunteerSession key={session.membership.membershipId+':'+session.membership.role+':'+access.write} {...{access,client,locale}} identityId={session.identity?.identityId}/>;
+ return <VolunteerSession key={session.membership.membershipId+':'+session.membership.role+':'+access.write} {...{access,client,locale,timeZone}} identityId={session.identity?.identityId}/>;
 }

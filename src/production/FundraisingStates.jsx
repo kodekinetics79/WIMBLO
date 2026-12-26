@@ -61,3 +61,14 @@ export function useFocusFirstError(formRef,tick){
     (formRef.current?.querySelector('[aria-invalid="true"]')||formRef.current?.querySelector('[role="alert"]'))?.focus?.();
   },[tick]);
 }
+
+// A dialog that changes a record removes the button that opened it, so focus would fall to <body>. Call expect(key) with
+// the key the saved record will have; once that record is on screen, focus moves to the element holding the ref.
+export function useFocusOnArrival(currentKey){
+  const ref=useRef(null),pending=useRef(null);
+  useEffect(()=>{if(pending.current===currentKey&&currentKey&&ref.current){pending.current=null;ref.current.focus();}},[currentKey]);
+  return [ref,key=>{pending.current=key;}];
+}
+
+// Warnings returned by an approval. The region is always there, so a warning that arrives is announced.
+export const approvalWarnings=warnings=><div role="status">{(warnings||[]).map(text=><p key={text} className="prod-notice">{text}</p>)}</div>;

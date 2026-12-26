@@ -935,7 +935,8 @@ test('fundraising styles are flat, tokenized and use only the product breakpoint
 test('fundraising source has no float money maths, raw HTML, browser storage, direct fetch or blocking dialogs',()=>{
   const files=['fundraisingMoney.js','fundraisingApi.js','fundraisingForms.js','fundraisingGiftDraft.js','fundraisingDonors.js','fundraisingLabels.js','FundraisingWorkspace.jsx','FundraisingSettings.jsx','FundraisingOverview.jsx',
     'FundraisingGifts.jsx','GiftDetail.jsx','GiftEntryForm.jsx','FundraisingPledges.jsx','FundraisingCampaigns.jsx','FundraisingDesignations.jsx','FundraisingReceipts.jsx','FundraisingReceiptDialogs.jsx',
-    'ReceiptPrintView.jsx','DonorGivingPanel.jsx','FundraisingDialog.jsx','FundraisingActionDialog.jsx','FundraisingDonorPicker.jsx','FundraisingFields.jsx','FundraisingStates.jsx'];
+    'ReceiptPrintView.jsx','DonorGivingPanel.jsx','FundraisingDialog.jsx','FundraisingActionDialog.jsx','FundraisingDonorPicker.jsx','FundraisingFields.jsx','FundraisingStates.jsx',
+    'FundraisingPdfDownload.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx'];
   for(const file of files){
     const text=source(`src/production/${file}`);
     assert.doesNotMatch(text,/dangerouslySetInnerHTML|\.innerHTML\s*=|localStorage|sessionStorage/,file);
@@ -1048,4 +1049,40 @@ test('retyping the same pledge total does not ask for a reason; a different tota
   const reason=pledgeFields(null,stored).find(spec=>spec.name==='reason'),values={startDate:'2026-01-31',installments:'4',frequency:'monthly',status:'active'};
   for(const amount of ['1000',' 1000 ','1000.0','1000.00'])assert.equal(reason.when({...values,amount}),false,amount);
   assert.equal(reason.when({...values,amount:'1000.01'}),true);assert.equal(reason.when({...values,amount:'1000',status:'paused'}),true);
+});
+
+test('a draft receipt prepared under no policy or an earlier one is labelled superseded and offers no issue button',()=>{
+  const {default:Receipts}=bundle('src/production/FundraisingReceipts.jsx');
+  const current={policy:{policyVersion:2},history:[]};
+  const drawn=(policyVersion,{policy=current,selectedId=receipt.receiptId,status='prepared'}={})=>{
+    const item={...receipt,status,snapshot:{...receipt.snapshot,policy:policyVersion?{version:policyVersion,wording:'Synthetic words.'}:undefined}};
+    return html(Receipts,{client:stubClient({}),access:fundraisingAccess(packs.enabled,'staff'),currency:'USD',locale:'en-US',seed:{receipts:[item],profile,policy,selectedId,annualReceipts:[]}});
+  };
+  for(const stale of [drawn(1),drawn(null),drawn(1,{policy:{policy:null,history:[]}})]){
+    assert.doesNotMatch(stale,/>Issue receipt</);assert.match(stale,/Superseded\./);assert.match(stale,/Prepare a new receipt/);
+  }
+  assert.match(drawn(2),/>Issue receipt</);assert.doesNotMatch(drawn(2),/Superseded/);
+  assert.match(drawn(1,{selectedId:null}),/Superseded/);assert.doesNotMatch(drawn(2,{selectedId:null}),/Superseded/);
+  assert.doesNotMatch(drawn(1,{status:'issued'}),/Superseded/);
+});
+
+test('approval warnings about text a PDF cannot draw are shown in words as a status',async()=>{
+  const warning='Receipt footer cannot be drawn in a PDF.';
+  const statusTexts=tree=>findAll(tree,node=>node.props?.role==='status').map(textOf).join(' ');
+  const profileClient=stubClient({'POST /fundraising/receipt-profile':{profile:{...profile,profileVersion:2,warnings:[warning]}}});
+  const settingsHarness=hookHarness('src/production/FundraisingSettings.jsx'),props={client:profileClient,settings,canWrite:true,seed:{profile}};
+  let tree=settingsHarness.render(props);
+  find(tree,node=>node.props?.name==='approved').props.onChange({target:{name:'approved',type:'checkbox',checked:true}});tree=settingsHarness.render(props);
+  await find(tree,node=>node.type==='form'&&node.props['aria-labelledby']==='fr-profile-title').props.onSubmit({preventDefault(){}});await flush();
+  assert.ok(statusTexts(settingsHarness.render(props)).includes(warning),'profile warning');
+
+  const stored={policyVersion:1,jurisdictionCode:'US',receiptWording:'Words.',statementWording:'Words.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2026-01-01',approvalReference:'REF'};
+  const policyWarning='Statement wording cannot be drawn in a PDF.';
+  const policyClient=stubClient({'POST /fundraising/receipt-policy':{policy:{...stored,policyVersion:2,warnings:[policyWarning]}},'GET /fundraising/receipt-policy':{policy:stored,history:[stored]}});
+  const policyHarness=hookHarness('src/production/ReceiptPolicySettings.jsx'),policyProps={client:policyClient,canApprove:true,seed:{policy:stored,history:[stored]}};
+  tree=policyHarness.render(policyProps);
+  find(tree,node=>node.props?.name==='approved').props.onChange({target:{name:'approved',type:'checkbox',checked:true}});tree=policyHarness.render(policyProps);
+  change(tree,'effectiveFrom','2026-02-01');change(tree,'approvalReference','REF-2');tree=policyHarness.render(policyProps);
+  await find(tree,node=>node.type==='form').props.onSubmit({preventDefault(){}});await flush();
+  assert.ok(statusTexts(policyHarness.render(policyProps)).includes(policyWarning),'policy warning');
 });

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {utcLabel} from './ServiceAttention.js';
+import {timeField,toLocal,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createServiceApi,serviceCommand,actionTitle} from './ServiceApi.js';
 
@@ -14,7 +14,7 @@ const instructions={
  resume:'Return the case to open work. This keeps its current owner and queue.',
  close:'Retain the deadline in history and clear any escalation. No message will be sent.',
  reopen:'Reopen this case in the same queue without a deadline or escalation.',
- deadline:'Use UTC. Waiting does not pause a deadline. A past time marks the case overdue.',
+ deadline:'Waiting does not pause a deadline. A past time marks the case overdue.',
  removeDeadline:'Remove this deadline. The earlier time remains in case history.',
  escalate:'Flag this case for attention. Its owner, queue and deadline stay unchanged.',
  'resolve-escalation':'Clear this escalation while keeping the case in its current status.'
@@ -66,7 +66,8 @@ export function ContactPicker({client,party,onChange,onRefused,disabled}){
 
 export function ServiceDialog({client,access,action,row,recovery,onClose,onRefused,onSaved}){
  const create=action==='create',route=create||action==='move',assign=action==='assign',queueAction=action.endsWith('Queue');
- const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',reason:'',subject:'',party:null,queue:null,dueAt:row?.dueAt?.slice(0,-1)||''});
+ const [zone]=useState(()=>zoneOf(access.timeZone));
+ const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',reason:'',subject:'',party:null,queue:null,dueAt:toLocal(row?.dueAt,zone)});
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [options,setOptions]=useState({loading:route||assign});
  const flight=useRef(null),read=useRef(null),feedback=useRef(null);
@@ -104,7 +105,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
  async function submit(e){
   e.preventDefault();if(flight.current)return;
   let command;
-  try{command=pending||serviceCommand(access,action,row,fields);}
+  try{command=pending||serviceCommand(access,action,row,action==='deadline'?{...fields,dueAt:utcWall(fields.dueAt,zone,row.dueAt)}:fields);}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={command,controller};setBusy(true);setError('');
@@ -120,6 +121,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
  }
+ const due=timeField('svc-deadline-note',fields.dueAt,zone,{original:row?.dueAt});
  const destructive=action==='retireQueue'||action==='close'||action==='removeDeadline';
  const values=pending?.body||fields;
  const label=create?'Queue':'Destination queue';
@@ -132,14 +134,14 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
      {assign&&row.ownerIdentityId?<small>Current owner ID <code>{row.ownerIdentityId}</code></small>:null}</>:null}
     <small>{row.caseId?'Case':'Queue'} ID <code>{row.caseId||row.queueId}</code> · Version {row.version}</small>
    </div>:null}
-   {row?.dueAt?<span>Recorded deadline <time dateTime={row.dueAt}>{utcLabel(row.dueAt)}</time></span>:null}
+   {row?.dueAt?<span>Recorded deadline <time dateTime={row.dueAt}>{zonedStamp(row.dueAt,zone)}</time></span>:null}
    {instructions[action]?<p>{instructions[action]}</p>:null}
    {pending?<div className="svc-identity">
     {pending.party?<><strong>{pending.party.displayName}</strong><small>CRM record ID <code>{pending.party.partyId}</code></small></>:null}
     {pending.queue?<span>{pending.queue.name} · Queue version {pending.queue.version} · <code>{pending.queue.queueId}</code></span>:null}
     {assign?<span>{pending.owner?pending.owner.displayName+' · '+pending.owner.identityId:'Remove assignment'}</span>:null}
     {values.name?<><strong>{values.name}</strong><p>{values.description}</p></>:null}
-    {values.dueAt?<strong>New deadline · {utcLabel(values.dueAt)}</strong>:null}
+    {values.dueAt?<strong>New deadline · {zonedStamp(values.dueAt,zone)}</strong>:null}
     {values.subject?<strong>{values.subject}</strong>:null}
     {values.reason?<p>{values.reason}</p>:null}
    </div>:<>
@@ -148,8 +150,11 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
      <small id="svc-queue-name-hint">Queue names appear in reports. Do not use a person's name or private details.</small>
      <label>Description<input maxLength={500} {...bind('description')} required={false}/></label>
     </>:null}
-    {action==='deadline'?<label>Deadline (UTC)<input data-autofocus="" type="datetime-local" step="0.001"
-     min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')}/></label>:null}
+    {action==='deadline'?<>
+     <label>Deadline ({zone})<input data-autofocus="" type="datetime-local" step="0.001"
+      min="0001-01-01T00:00" max="9999-12-31T23:59:59.999" {...bind('dueAt')} {...due.input}/></label>
+     {due.note}
+    </>:null}
     {create?<label>Subject<input data-autofocus="" maxLength={160} {...bind('subject')}/></label>:null}
     {options.loading?<p role="status">Checking current choices…</p>:null}
     {options.failed?<button type="button" onClick={()=>load(options.page)}>Reload choices</button>:null}
