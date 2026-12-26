@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {EventFollowUps} from './EventFollowUps.jsx';
 import {EventSponsorships} from './EventSponsorships.jsx';
 import {EventHelperAccess} from './EventHelpers.jsx';
@@ -110,8 +111,9 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
 export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[recovery,setRecovery]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null),title=useRef(null);
+ const hold=useLoadFocus();
  async function load(eventId=null,saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setDialog(null);setRecovery(null);setView({eventId,loading:true});
   try{
@@ -119,23 +121,27 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
    if(eventId){
     const detail=await api.detail(eventId,signal);
     if(signal.aborted)return;
+    hold.settle();
     const notice=saved?saveMessage(saved.command,saved.result,detail):'';
     setView({detail,eventId,notice});
    }else{
     const events=await api.list(signal);
-    if(!signal.aborted)setView({events});
+    if(signal.aborted)return;
+    hold.settle();setView({events});
    }
   }catch(e){
    if(signal.aborted)return;
+   hold.settle();
    const message=[401,403].includes(e?.status)?'Check your sign-in and access to Events.':e?.status===404?'This event could not be found.':'Could not verify the event data. Try again.';
    setView({eventId,saved,error:(saved?'Your change was accepted. Reload to verify the latest roster. ':'')+message});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(view.loading)return;
+  if(!free||view.loading)return;
   (feedback.current||heading.current||title.current)?.focus();
  },[view,recovery]);
  const reload=()=>load(view.eventId,view.saved);

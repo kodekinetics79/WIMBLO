@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,formatMoney} from './PaymentsApi.js';
 import {sourceApi,sourceCommand,verifySourceResult} from './PaymentsSourcesApi.js';
@@ -23,6 +24,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
   return recovery?.kind==='source'&&recovery.command.settlementId===row.settlementId?recovery.command:null;
  });
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const {state,results,kind}=view,link=state?.link;
  const gift=sources.gift===true&&row.currencyScale===2,dues=sources.dues===true;
  const canRecover=accessFor(access).write;
@@ -30,27 +32,30 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
  const eligible=row.status==='posted'&&!row.refundMinor&&!row.lossMinor;
  const api=sourceApi(client,row,sources);
  async function read(filter,page=1,saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setReview(null);setView({loading:true});
   try{
    if(filter){
     const data=await api.candidates(filter,page,signal);
-    if(!signal.aborted)setView({kind:filter,state,results:data,focus:true});
+    if(signal.aborted)return;
+    hold.settle();setView({kind:filter,state,results:data,focus:true});
    }else{
     const current=await api.get(signal);if(signal.aborted)return;
+    hold.settle();
     const notice=saved?verifySourceResult(current,saved.command,saved.result):'';
     setView({state:current,notice,focus:Boolean(saved)});
    }
   }catch(err){
-   if(!signal.aborted)setView({error:(saved?'Change accepted. ':'')+message(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({error:(saved?'Change accepted. ':'')+message(err?.status)});
   }finally{if(!signal.aborted)flight.current=null;}
  }
  useEffect(()=>{
   if(eligible&&accessFor(access).read&&(gift||dues))read();
   return ()=>flight.current?.abort();
  },[client,row.settlementId,gift,dues,eligible]);
- useEffect(()=>{if(view.focus||view.error||pending)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&(view.focus||view.error||pending))focus.current?.focus();},[view,pending]);
  function select(item,linked){
   if(!writable||flight.current)return;
   const command=sourceCommand(row,sources,state,item,linked);

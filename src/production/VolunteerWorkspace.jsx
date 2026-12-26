@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {VolunteerReminders} from './VolunteerReminders.jsx';
 import {VolunteerSelfAccess} from './VolunteerSelf.jsx';
 import {VolunteerHours} from './VolunteerHours.jsx';
@@ -50,17 +51,19 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
 export function VolunteerSession({client,locale,timeZone,access,identityId}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),title=useRef(null),heading=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  // The opportunity list is separate from `view`, so loading more never moves focus.
  const pages=usePages((cursor,signal)=>createVolunteerApi(client).list(cursor,signal),row=>row.opportunityId);
  async function load(key=null,saved=null){
-  flight.current?.abort();pages.stop();
+  flight.current?.abort();pages.stop();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setDialog(null);setPending(null);setView({loading:true,key,saved});
   try{
    const api=createVolunteerApi(client);
    if(!key){
     await pages.reload();
-    if(!signal.aborted)setView({list:true});
+    if(signal.aborted)return;
+    hold.settle();setView({list:true});
     return;
    }
    const opportunity=await api.opportunity(key,signal);
@@ -71,9 +74,11 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
     pinned=proof.shifts[0]??null;
    }
    // A verified save is reported once: only an error view keeps it, to check again.
-   if(!signal.aborted)setView({detail:{opportunity},key,notice,pinned});
+   if(signal.aborted)return;
+   hold.settle();setView({detail:{opportunity},key,notice,pinned});
   }catch(err){
    if(signal.aborted)return;
+   hold.settle();
    const reason=[401,403].includes(err?.status)?'Sign out and sign in again, then check your access to Volunteer.':
     err?.status===404?'This opportunity is unavailable.':'Could not verify the volunteer schedule. Reload to try again.';
    setView({key,saved,error:(saved?'Change accepted. Reload to verify the latest schedule. ':'')+reason});
@@ -81,9 +86,10 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
  }
  useEffect(()=>{load();return ()=>{flight.current?.abort();pages.stop();};},[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(!view.loading)(feedback.current||heading.current||title.current)?.focus();
+  if(free&&!view.loading)(feedback.current||heading.current||title.current)?.focus();
  },[view,pending]);
  function close(request){setPending(request?{...dialog,recovery:request}:null);setDialog(null);}
  const reload=()=>load(view.key,view.saved);

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor} from './MembershipApi.js';
 import {accessCommand,createMemberSelfApi,requestCommand,sameGrant,verifyRequest} from './MemberSelfApi.js';
@@ -18,13 +19,15 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  const allowed=Boolean(access?.admin&&['owner','admin'].includes(access.role)),writable=accessFor(access).plans;
  async function load(saved=null){
-  read.current?.abort();const controller=new AbortController(),{signal}=controller;
+  read.current?.abort();hold.start(!saved||saved===view.saved);const controller=new AbortController(),{signal}=controller;
   read.current=controller;setView({loading:true});
   try{
    const data=await createMemberSelfApi(client).helpers(enrollment.enrollmentId,signal);
    if(signal.aborted)return;
+   hold.settle();
    let notice='';
    if(saved){
     const account=data.helpers.find(item=>item.identityId===saved.identityId);
@@ -37,14 +40,14 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
   }catch(err){
    if(signal.aborted)return;
    if(denied(err?.status)){onRefused(err.status);return;}
-   setView({saved,error:(saved?'Change accepted. ':'')+'Could not verify helper accounts. Refresh member access.'});
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+'Could not verify helper accounts. Refresh member access.'});
   }
  }
  useEffect(()=>{
   if(allowed)load();
   return ()=>{read.current?.abort();write.current?.controller.abort();};
  },[client,enrollment.enrollmentId,enrollment.version,allowed]);
- useEffect(()=>{if(pending||view.notice||view.error)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&(pending||view.notice||view.error))focus.current?.focus();},[view,pending]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  if(!allowed)return null;
  function open(item){setReason('');setError('');setChosen(item);}
@@ -123,6 +126,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),timer=useRef(null),held=useRef(null),focus=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  const paused=useRef(false),left=useRef(false),blurred=useRef(false);
  const current=session.membership.membershipId;
  const page=typeof document==='undefined'?null:document,win=page?.defaultView;
@@ -136,6 +140,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
   setView({...next,holding:Boolean(held.current)});
  }
  function deny(status,saved){
+  hold.settle();
   if(held.current&&(!status||status>=500)){
    clear({error:'Could not verify access. Refresh memberships to recover your request.'},true);return;
   }
@@ -148,6 +153,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  }
  async function load(saved=null,quiet=false){
   if(left.current||paused.current||page?.visibilityState==='hidden')return;
+  if(!quiet)hold.start(!saved);
   if(quiet)stop();else clear({loading:true},true);
   const controller=new AbortController(),{signal}=controller;
   read.current=controller;
@@ -156,6 +162,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
   try{
    const data=await createMemberSelfApi(client).list(signal);
    if(signal.aborted)return;
+   hold.settle();
    const command=held.current;
    if(command){
     const row=data.enrollments.find(r=>sameGrant(command,r));
@@ -191,7 +198,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
    left.current=true;stop();write.current?.abort();held.current=null;
   };
  },[client,current]);
- useEffect(()=>{if(!chosen&&(!view.quiet||pending))focus.current?.focus();},[pending,chosen,view]);
+ useEffect(()=>{const free=hold.claim();if(free&&!chosen&&(!view.quiet||pending))focus.current?.focus();},[pending,chosen,view]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  function leave(callback){left.current=true;clear({loading:true});callback();}
  function close(){

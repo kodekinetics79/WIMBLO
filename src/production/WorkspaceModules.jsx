@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import './WorkspaceModules.css';
 
 // Plain descriptions only. Names, states, dependencies and allowed actions come from the server.
@@ -70,6 +71,7 @@ function failure(cause) {
 export default function WorkspaceModules({client, onChanged}) {
   const [state, setState] = useState({status: 'loading'});
   const scope = useRef(null), message = useRef(null), reason = useRef(null);
+  const hold=useLoadFocus();
   const {status, modules = [], open, errors = {}, error, notice, saving, stale, focus} = state;
 
   async function load(token, after = {}) {
@@ -78,11 +80,16 @@ export default function WorkspaceModules({client, onChanged}) {
       const result = await client.request('/modules', after.notice ? {} : {signal: token.signal});
       if (token.signal.aborted && !after.notice) return;
       if (!validList(result?.modules)) throw new Error();
-      if (!token.signal.aborted) setState({status: 'ready', modules: result.modules, ...after});
+      // A notice reports a save, which always takes focus.
+      if (!token.signal.aborted) {
+        const free = !after.focus || after.notice || hold.settle();
+        setState({status: 'ready', modules: result.modules, ...after, focus: free ? after.focus : null});
+      }
       onChanged?.(result.modules);
     } catch (cause) {
       if (token.signal.aborted) return;
-      setState({status: 'failed', focus: after.focus ? {to: 'message'} : null,
+      const free = after.focus && (after.notice || hold.settle());
+      setState({status: 'failed', focus: free ? {to: 'message'} : null,
         error: [401, 403].includes(cause?.status) ? denied
           : (after.notice ? 'The change was saved. ' : '') + 'We couldn’t load modules.'});
     }
@@ -90,6 +97,7 @@ export default function WorkspaceModules({client, onChanged}) {
   function start(after) {
     scope.current?.abort();
     scope.current = new AbortController();
+    if (after?.focus) hold.start();
     setState({status: 'loading'});
     load(scope.current, after);
   }

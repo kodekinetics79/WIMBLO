@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {DEFAULT_ORGANIZATION_TYPE, MAX_TERM_LENGTH, ORGANIZATION_TYPES, TERMS, isTerm, resolveTerms, sameWording} from '../../shared/organizationWording.js';
 import {useWording} from './wording.jsx';
 
@@ -71,6 +72,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
   const [read, setRead] = useState(0);
   const [state, setState] = useState({status: 'loading'});
   const scope = useRef(null), message = useRef(null), form = useRef(null);
+  const hold=useLoadFocus();
   const {apply} = useWording();
   const {status, draft, errors = {}, error} = state;
   const saving = status === 'saving', blocked = status === 'reload';
@@ -79,17 +81,21 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
     const controller = new AbortController();
     const token = {controller, saving: false};
     scope.current = token;
+    hold.start();
     setState({status: 'loading'});
     async function load() {
       try {
         const result = await client.request('/crm/settings', {signal: controller.signal});
         if (controller.signal.aborted) return;
         const saved = verified(result);
+        hold.settle();
         setState({status: 'ready', draft: saved, saved});
         onApplied?.(saved);
         apply(saved);
       } catch (cause) {
-        if (!controller.signal.aborted) setState({status: 'failed', error: cause?.status === 403 ? denied : 'We couldn’t load workspace settings.'});
+        if (controller.signal.aborted) return;
+        hold.settle();
+        setState({status: 'failed', error: cause?.status === 403 ? denied : 'We couldn’t load workspace settings.'});
       }
     }
     load();
@@ -97,6 +103,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
   }, [client, writable, read, onApplied, apply]);
 
   useEffect(() => {
+    if (!hold.claim()) return;
     if (error || status === 'saved' || status === 'invalid') message.current?.focus();
     else if (read && status === 'ready') form.current?.querySelector('input')?.focus();
   }, [status, error, read]);

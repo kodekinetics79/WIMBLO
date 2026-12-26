@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor} from './MembershipApi.js';
 import {currencies,formatDues,duesCommand,createDuesApi,verifyDuesSaved} from './MembershipDuesApi.js';
@@ -28,19 +29,22 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
  const [view,setView]=useState({loading:true}),[chosen,setChosen]=useState(null),[pending,setPending]=useState(null);
  const [fields,setFields]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  const allowed=Boolean(access?.admin&&['owner','admin'].includes(access.role)),writable=accessFor(access).plans;
  async function load(page=1,saved=null,history=null,manual=true){
-  read.current?.abort();const controller=new AbortController(),{signal}=controller;
+  read.current?.abort();hold.start(!saved||saved===view.saved);const controller=new AbortController(),{signal}=controller;
   read.current=controller;setView({loading:true});
   try{
    const api=createDuesApi(client);
    if(history){
     const trail=await api.history(enrollment,history.term,history.page,signal);
-    if(!signal.aborted)setView({trail,term:history.term,page,manual});
+    if(signal.aborted)return;
+    hold.settle();setView({trail,term:history.term,page,manual});
     return;
    }
    const data=await api.list(enrollment,page,signal);
    if(signal.aborted)return;
+   hold.settle();
    const notice=saved?verifyDuesSaved(data,saved):'';
    setView({data,page,notice,manual});
   }catch(err){
@@ -48,14 +52,14 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    if(denied(err)){onRefused(err.status);return;}
    const message=err?.status===409?'This enrollment changed. Refresh enrollment to review the current terms.':
     'Could not verify the latest decisions. Refresh dues before continuing.';
-   setView({page,saved,manual,error:(saved?'Change accepted. ':'')+message});
+   hold.settle();setView({page,saved,manual,error:(saved?'Change accepted. ':'')+message});
   }
  }
  useEffect(()=>{
   if(allowed)load(1,null,null,false);
   return ()=>{read.current?.abort();write.current?.controller.abort();};
  },[client,enrollment.enrollmentId,enrollment.version,allowed]);
- useEffect(()=>{if(!chosen&&(pending||view.manual))focus.current?.focus();},[pending,chosen,view]);
+ useEffect(()=>{const free=hold.claim();if(free&&!chosen&&(pending||view.manual))focus.current?.focus();},[pending,chosen,view]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  if(!allowed)return null;
  function open(term){

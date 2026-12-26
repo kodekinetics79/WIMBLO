@@ -5,6 +5,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import * as peopleCsv from '../shared/peopleCsvMapping.js';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {loadFocusModule} from './load-focus-module.js';
 
 const batchId='11111111-1111-4111-8111-111111111111';
 const review={batchId,entityType:'organizations',reversedCount:2,reviewedToken:'actor-bound-review-token',expiresAt:'2099-01-01T00:00:00.000Z'};
@@ -17,7 +18,7 @@ function harness({respond,permitted=true,synthetic=false}={}){
  let index=0,state=[],cleanups=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){const i=index++;if(!(i in cleanups))cleanups[i]=fn();}};
  const module={exports:{}},source=readFileSync(new URL('../src/production/ConstituentImport.jsx',import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id==='react'?mock:id==='../../shared/peopleCsvMapping.js'?peopleCsv:{__esModule:true,default:()=>null},module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(mock):id==='react'?mock:id==='../../shared/peopleCsvMapping.js'?peopleCsv:{__esModule:true,default:()=>null},module,module.exports);
  const calls=[],applied=[],closed=[];
  const props={permitted,client:{synthetic,request:async(path,options)=>{calls.push([path,options]);return respond?respond(path,options,calls):{review};}},onApplied:r=>applied.push(r),onClose(){closed.push(true);}};
  return {unmount(){for(const cleanup of cleanups)cleanup?.();},render(){index=0;return module.exports.default(props);},calls,applied,closed};

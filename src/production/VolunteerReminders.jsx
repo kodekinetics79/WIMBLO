@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
@@ -79,6 +80,7 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
  const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [now,setNow]=useState(()=>Date.now());
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const enabled=access.write&&!client?.synthetic&&opportunity.shiftCount>0;
  const pages=usePages((cursor,signal)=>createReminderApi(client).list(opportunity,{cursor},signal),row=>row.shiftId);
  function clear(next){
@@ -86,7 +88,7 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
  }
  // A saved change is checked against its own rule before the list is shown.
  async function load(saved=null){
-  flight.current?.abort();pages.stop();
+  flight.current?.abort();pages.stop();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;clear({saved,checking:Boolean(saved)});
   try{
@@ -94,11 +96,12 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
     const {items}=await createReminderApi(client).list(opportunity,{shiftId:saved.command.shiftId},signal);
     if(signal.aborted)return;
     const notice=verifyReminder(items,saved.command,saved.result);
-    setView({notice,pinned:items[0]});
+    hold.settle();setView({notice,pinned:items[0]});
    }
    await pages.reload();
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status)});
   }
  }
  useEffect(()=>{
@@ -114,7 +117,7 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
   const timer=setTimeout(()=>setNow(Date.now()),Math.min(2147483647,Math.max(1,Math.min(...starts)-Date.now())));
   return ()=>clearTimeout(timer);
  },[enabled,pages.items,view.pinned,pages.loaded,now,opportunity.status]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(request){
   onRecovery?.(Boolean(request));setPending(request?{...dialog,recovery:request}:null);setDialog(null);

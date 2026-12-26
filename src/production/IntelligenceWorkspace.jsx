@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {intelligenceAccess,intelligenceApi} from './IntelligenceApi.js';
 import {useWording} from './wording.jsx';
@@ -24,6 +25,7 @@ export function IntelligenceSession({client,access}){
  const [checking,setChecking]=useState(null),[saving,setSaving]=useState(false);
  const [pending,setPending]=useState(null);
  const active=useRef(null),cursor=useRef(1),decision=useRef(null),retry=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const {write}=intelligenceAccess(access),api=intelligenceApi(client);
  const {policy,list,verified}=view;
 
@@ -38,6 +40,7 @@ export function IntelligenceSession({client,access}){
   retry.current=body;setPending(body);setSaving(false);setView({});close();
  }
  function fail(status,accepted=false,confirmed){
+  hold.settle();
   setChecking(null);setSaving(false);close();
   // Keep opt-out available only after this read confirmed administrator access.
   const retain=write&&confirmed?.enabled&&![401,403,404].includes(status);
@@ -45,6 +48,8 @@ export function IntelligenceSession({client,access}){
  }
  function begin(type,body){
   cancel();
+  // Only a read the person asked for is compared; an action shows its own result.
+  if(type!=='read'&&type!=='poll')hold.start(false);
   const op={type,body,controller:new AbortController()};
   active.current=op;
   op.timer=window.setTimeout(()=>{
@@ -61,6 +66,7 @@ export function IntelligenceSession({client,access}){
  async function refresh(page=1,quiet=false,saved=null){
   if(document.hidden||retry.current||active.current?.type==='save')return;
   if(quiet&&active.current)return;
+  if(!quiet)hold.start(!saved);
   const signal=begin(quiet?'poll':'read');
   if(!quiet){setChecking(null);setView({loading:true});}
   try{
@@ -68,14 +74,14 @@ export function IntelligenceSession({client,access}){
    if(decision.current&&decision.current.expectedVersion!==current.version)close();
    if(saved&&current.version<saved.version)throw new Error();
    if(!current.enabled){
-    cursor.current=1;setView({policy:current,focus:!quiet});return;
+    hold.settle();    cursor.current=1;setView({policy:current,focus:!quiet});return;
    }
    active.current.confirmed=current;
    let data=await api.list(page,current.version,signal);if(signal.aborted)return;
    if(!data.items.length&&page>1){
     data=await api.list(1,current.version,signal);if(signal.aborted)return;
    }
-   cursor.current=data.page;
+   hold.settle();cursor.current=data.page;
    setView(previous=>{
     const checked=previous.verified;
     const keep=quiet&&checked?.policyVersion===current.version&&data.items.some(item=>matches(item,checked.item))&&
@@ -140,9 +146,10 @@ export function IntelligenceSession({client,access}){
   };
  },[client]);
  useEffect(()=>{
+  const free=hold.claim();
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
-  if(view.focus||pending)focus.current?.focus();
+  if(free&&(view.focus||pending))focus.current?.focus();
  },[view,pending]);
 
  return <section className="fr-workspace intel" aria-label="Intelligence">

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
 import './SalesTargets.css';
@@ -48,6 +49,7 @@ export default function SalesTargets({client,readOnly=false}){
  const [busy,setBusy]=useState(''),[retry,setRetry]=useState(null),[stale,setStale]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
  const current=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const report=data?.client===client&&data.month===month&&data.currency===currency?data:null;
  const team=report?.teams.find(t=>t.teamId===teamId),prior=report?.targets.find(t=>t.teamId===teamId);
  const locked=Boolean(busy||retry||stale);
@@ -55,7 +57,7 @@ export default function SalesTargets({client,readOnly=false}){
   setOpen(false);setData(null);setRetry(null);setStale(false);setBusy('');setNotice('');setError('');setTeamId('');setValue('');
   return ()=>{current.current?.abort();current.current=null;};
  },[client,readOnly]);
- useEffect(()=>{if(open&&error)feedback.current?.focus();},[open,error]);
+ useEffect(()=>{const free=hold.claim();if(free&&open&&error)feedback.current?.focus();},[open,error]);
  // Loads the report that was waiting for the workspace currency.
  useEffect(()=>{if(open&&defaultCurrency&&chosen===null&&!data)load();},[defaultCurrency]);
  if(!client||client.synthetic)return null;
@@ -66,6 +68,7 @@ export default function SalesTargets({client,readOnly=false}){
   if(!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month))return setError('Choose a target month.');
   if(awaiting)return;
   if(salesScale(currency)===null)return setError('Enter a supported currency code.');
+  hold.start(!message);
   const controller=new AbortController();
   current.current=controller;setBusy('Loading targets…');
   try{
@@ -74,7 +77,8 @@ export default function SalesTargets({client,readOnly=false}){
    if(!validReport(result,month,currency))throw new Error('Invalid target report.');
    setData({...result,client});
   }catch(e){
-   if(!controller.signal.aborted)setError([401,403].includes(e.status)?'Check your access to Sales targets.':'Could not verify the report. Load targets again.');
+   if(controller.signal.aborted)return;
+   hold.settle();setError([401,403].includes(e.status)?'Check your access to Sales targets.':'Could not verify the report. Load targets again.');
   }finally{
    if(current.current===controller){current.current=null;setBusy('');}
   }

@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import './WorkspaceConnection.css';
 
 const path = '/crm/connection';
@@ -61,6 +62,7 @@ function failure(cause,writing) {
 export default function WorkspaceConnection({client,role}) {
   const [state,setState]=useState(initial);
   const session=useRef(null),destination=useRef(null),credential=useRef('');
+  const hold=useLoadFocus();
   const current=token=>token && token===session.current && !token.signal.aborted;
   function update(token,patch) {
     if(!current(token))return;
@@ -79,22 +81,24 @@ export default function WorkspaceConnection({client,role}) {
   }
   async function changePage(cursors) {
     if(!current(token)||token.state!==state||locked||!ready)return;
+    hold.start();
     update(token,{busy:'Loading notices…'});
     try{
       const page=await history(token,cursors);
-      update(token,{...page,focus:'history'});
-    }catch(cause){update(token,{...initial,error:failure(cause,false),focus:'message'});}
+      update(token,{...page,focus:hold.settle()?'history':''});
+    }catch(cause){update(token,{...initial,error:failure(cause,false),focus:hold.settle()?'message':''});}
   }
   async function load(token,manual=false) {
     if(!current(token)||token.state.busy||token.state.review||credential.current)return;
+    if(manual)hold.start();
     update(token,{...initial,busy:'Checking connection…'});
     try{
       const {connection,receiverAvailable}=await client.request(path,{signal:token.signal});
       if(!current(token))return;
       if((connection!==null&&!validConnection(connection))||typeof receiverAvailable!=='boolean')throw new Error();
       const page=connection?await history(token):emptyPage;
-      update(token,{ready:true,connection,receiver:receiverAvailable,...page,focus:manual?'heading':''});
-    }catch(cause){update(token,{...initial,error:failure(cause,false),focus:manual?'message':''});}
+      update(token,{ready:true,connection,receiver:receiverAvailable,...page,focus:manual&&hold.settle()?'heading':''});
+    }catch(cause){update(token,{...initial,error:failure(cause,false),focus:manual&&hold.settle()?'message':''});}
   }
   useEffect(()=>{
     if(role!=='owner')return;

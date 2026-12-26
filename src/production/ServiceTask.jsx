@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createServiceApi} from './ServiceApi.js';
 import {timeField,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
@@ -28,9 +29,10 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
  const [pending,setPending]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [zone]=useState(()=>zoneOf(access.timeZone));
  const read=useRef(null),write=useRef(null),focus=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  const allowed=accessFor(access).read&&!client.synthetic;
  async function load(saved=null,manual=true){
-  read.current?.abort();const controller=new AbortController(),{signal}=controller;
+  read.current?.abort();hold.start(!saved||saved===view.saved);const controller=new AbortController(),{signal}=controller;
   read.current=controller;setView({loading:true});
   try{
    const [task,roster]=await Promise.all([
@@ -38,18 +40,18 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
     createServiceApi(client).members(signal)
    ]);
    if(signal.aborted)return;
-   setView({task,roster,manual,notice:saved?'Core task linked.':''});
+   hold.settle();setView({task,roster,manual,notice:saved?'Core task linked.':''});
   }catch(err){
    if(signal.aborted)return;
    if(conflict(err)){onRefused(err.status);return;}
-   setView({error:(saved?'Task accepted. ':'')+'Could not verify the Core task. Refresh the follow-up to check its current status.',saved,manual});
+   hold.settle();setView({error:(saved?'Task accepted. ':'')+'Could not verify the Core task. Refresh the follow-up to check its current status.',saved,manual});
   }
  }
  useEffect(()=>{
   if(allowed)load(null,false);
   return ()=>{read.current?.abort();write.current?.controller.abort();};
  },[client,row.caseId,row.version,allowed]);
- useEffect(()=>{if(!dialog&&(view.manual||pending))focus.current?.focus();},[pending,dialog,view]);
+ useEffect(()=>{const free=hold.claim();if(free&&!dialog&&(view.manual||pending))focus.current?.focus();},[pending,dialog,view]);
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  if(!allowed)return null;
  const roster=view.roster||[];
