@@ -30,9 +30,9 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
  const delivers=typeof deliverInvitation==='function',showsLink=!delivers&&linkOrigin!==null;
  const deliveryAvailable=delivers||showsLink;
 
- function requireFreshMfa(session){
+ function requireFreshMfa(session,detail){
   const age=now().getTime()-Date.parse(session?.mfaVerifiedAt);
-  if(!Number.isFinite(age)||age<0||age>15*60_000)persistenceFail(C.ISOLATION,'Recent MFA is required.');
+  if(!Number.isFinite(age)||age<0||age>15*60_000)persistenceFail(C.ISOLATION,'Recent MFA is required.',detail);
  }
 
  async function listManagedInvitations({session,sessionToken,page={}}){
@@ -72,7 +72,7 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
  }
 
  async function acceptManagedInvitation({session,sessionToken,body}){
-  if(session)requireFreshMfa(session);
+  if(session)requireFreshMfa(session,{signInAgain:true});
   const {email,token,password,displayName}=parse(accept,body);
   if(!session&&(!displayName||!password.trim()||password.length>256||[...password].length<14))invalid();
   const claims=verifyToken(token,kind);

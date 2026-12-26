@@ -255,3 +255,77 @@ test('a signed-in recipient gets the code in the workspace, a pasted link is cle
 test('the workspace hands the code to the acceptance screen only',()=>{
   assert.match(source('CrmWorkspace'),/<InvitationAcceptance[^>]*code=\{invitationCode\}/);
 });
+
+const refusedWith=(status,code='REQUEST_REFUSED')=>()=>{throw Object.assign(new Error('Request was refused.'),{status,code});};
+const alertText=h=>renderToStaticMarkup(find(h.render(),node=>node.props?.role==='alert'));
+
+test('a signed-in person whose sign-in is too old is told to sign out, sign in and open the link again',async()=>{
+  const h=recipient({signedIn:true,reply:refusedWith(403,'SIGN_IN_AGAIN')});h.props.code=linkCode;delete h.fields.token;
+  h.fields.email.value=email;await h.submit();
+  assert.match(alertText(h),/Sign out, sign in again, then open the invitation link again\./);
+  assert.doesNotMatch(h.html(),/name="token"/,'another code would not help');
+  // A code typed by hand has no link to open again.
+  const typed=recipient({signedIn:true,reply:refusedWith(403,'SIGN_IN_AGAIN')});typed.fields.email.value=email;await typed.submit();
+  assert.match(alertText(typed),/Sign out, sign in again, then accept the invitation again\./);
+  for(const [status,signedIn] of [[403,true],[409,true],[403,false]]){
+    const other=recipient({signedIn,reply:refusedWith(status)});other.fields.email.value=email;await other.submit();
+    assert.match(alertText(other),/couldn’t accept this invitation/,String(status));
+  }
+});
+
+test('after a refused link the person can enter another code without reloading',async()=>{
+  const h=recipient({reply:refusedWith(409)});h.props.code=linkCode;delete h.fields.token;
+  assert.doesNotMatch(h.html(),/name="token"/);
+  await h.submit();
+  const input=find(h.render(),node=>node.props?.name==='token');
+  assert.ok(input,'a code field appears');assert.ok(!input.props.required);
+  assert.match(h.html(),/Leave it empty to try the code from your link again/);
+  // A mistyped password must not lose the code from the link.
+  h.fields.token=h.form.elements.token={value:''};h.fields.password.value=password;await h.submit();
+  assert.equal(h.requests[1].body.token,linkCode);
+  h.fields.token=h.form.elements.token={value:' another.code '};h.fields.password.value=password;await h.submit();
+  assert.equal(h.requests[2].body.token,'another.code');assert.equal(h.fields.token.value,'');
+});
+
+const person={identityId:'recipient',normalizedEmail:email};
+const seat=(role,membershipId='current')=>({membershipId,identityId:'recipient',tenantId:membershipId,status:'active',role});
+
+test('a signed-in helper with an invitation link gets the acceptance screen and can return to check-in',async()=>{
+  const {window,listeners}=browser('#invitation='+linkCode);
+  const Invite=()=>null,Helper=()=>null,active=seat('helper');
+  let list=[active];
+  const client={restore:async()=>({identity:person,membership:active}),request:async()=>({memberships:list})};
+  await withWindow(window,async()=>{
+    const h=harness('ProductionApp',{client},{'./InvitationAcceptance.jsx':Invite,'./EventHelpers.jsx':Helper});
+    h.render();await flush();
+    const panel=()=>find(h.render(),node=>node.type===Invite);
+    assert.ok(panel(),'the invitation is offered to a helper');
+    assert.equal(panel().props.code,linkCode);assert.equal(panel().props.signedIn,true);assert.equal(panel().props.email,email);
+    list=[active,seat('staff','new')];
+    await panel().props.onAccepted();
+    // The screen stays so its confirmation can be read.
+    assert.ok(panel());assert.equal(panel().props.code,'');
+    find(h.render(),node=>node.type==='button'&&node.props.children==='Back to check-in').props.onClick();
+    assert.equal(panel(),null);
+    window.location.hash='#invitation=second.code';listeners.hashchange();
+    assert.equal(panel().props.code,'second.code');
+    find(h.render(),node=>node.type==='button'&&node.props.children==='Back to check-in').props.onClick();
+    assert.equal(panel(),null,'leaving drops the code');
+  });
+});
+
+test('signing out forgets the invitation code, whether or not the server still had the session',async()=>{
+  for(const expired of [false,true]){
+    const {window}=browser('#invitation='+linkCode);
+    const workspace=()=>null,active=seat('staff');
+    const client={restore:async()=>({identity:person,membership:active}),clear(){},
+      request:async path=>{if(path==='/auth/logout'&&expired)throw Object.assign(new Error(),{status:401});return {modules:[]};}};
+    await withWindow(window,async()=>{
+      const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+      h.render();await flush();
+      assert.equal(h.render().props.children.props.invitationCode,linkCode);
+      await h.render().props.children.props.onSignOut();
+      assert.equal(h.render().props.invitation,'',expired?'after an ended session':'after sign-out');
+    });
+  }
+});

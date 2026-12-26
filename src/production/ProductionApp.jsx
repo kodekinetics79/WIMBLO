@@ -92,6 +92,10 @@ export default function ProductionApp({client=productionApi,mode='production'}={
   const options={client,session,memberships,onSwitchTenant:switchTenant,onSignOut:signOut};
   const onCheckIn=()=>setHelperView('events'),onSecurity=()=>setHelperView('security');
   if(helperView==='security')return <main className="production-main"><button type="button" className="prod-secondary" onClick={()=>leaveGuard.current?leaveGuard.current(onCheckIn):onCheckIn()}>Back to check-in</button><Suspense fallback={<p role="status">Loading…</p>}><AccountSecurity client={client} onRecoverySaved={recoverySaved} leaveGuard={leaveGuard}/></Suspense></main>;
+  // A link opens here for helpers too. Accepting clears the code, so the view holds the confirmation on screen.
+  if(helperView==='invitation'||(invitation&&helperView==='events'))return <main className="production-main"><button type="button" className="prod-secondary" onClick={()=>{setInvitation('');onCheckIn();}}>Back to check-in</button>
+   <InvitationAcceptance key={session.membership.membershipId} client={client} signedIn email={session.identity.normalizedEmail} code={invitation} onAccepted={signal=>{setHelperView('invitation');setInvitation('');return refreshMemberships(signal);}}/>
+  </main>;
   if(helperView==='membership')return <MemberSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>;
   if(helperView==='volunteer')return <VolunteerSelfWorkspace key={session.membership.membershipId} {...options} onCheckIn={onCheckIn} onSecurity={onSecurity}/>;
   return <HelperWorkspace key={session.membership.membershipId} {...options} onSecurity={onSecurity}

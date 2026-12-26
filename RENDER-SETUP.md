@@ -105,3 +105,5 @@ This setting belongs to the PostgreSQL SaaS web service, not the SQLite service 
 | `INVITATION_DELIVERY` | Unset, or `link` | Unset (or empty): invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. Any other value stops startup. |
 
 The link is built from `APP_ORIGIN`, which must be an exact HTTPS origin. Wimblo sends no email: anyone who has the link can use it, it works once and ends after 72 hours. A lost link cannot be shown again; revoke the invitation and create another.
+
+Before turning this on, read the accepted limit under "Owner invitation links" in `docs/operations/WIMBLO-CRM-RUNBOOK.md`: the issuer can learn whether an email already has an account.

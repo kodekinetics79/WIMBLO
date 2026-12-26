@@ -12,7 +12,7 @@ test('helper sign-in bypasses CRM bootstrap and switches roles only on a fresh s
  const state=[],calls=[],crm=()=>null,helper=()=>null,portal=()=>null,member=()=>null;
  const mock={...React,useState(initial){
   const i=index++;
-  if(!(i in state))state[i]=initial;
+  if(!(i in state))state[i]=typeof initial==='function'?initial():initial;
   return [state[i],next=>{state[i]=typeof next==='function'?next(state[i]):next;}];
  },useRef(initial){const i=index++;return state[i]??={current:initial};},
  useEffect(fn){if(!effect)effect=fn;else listener=fn;}};

@@ -215,3 +215,27 @@ test('link mode refuses to start without an exact https origin',()=>{
  for(const invitationLinkOrigin of ['http://workspace.example','http://localhost:3000','https://workspace.example/','workspace.example',''])
   assert.throws(()=>createWorkspaceInvitations({linkOrigin:invitationLinkOrigin}),/exact HTTPS origin/,invitationLinkOrigin);
 });
+
+// Refusal bodies are generic, so the acceptance screen needs its own code to say "sign in again".
+test('a stale signed-in acceptance carries a sign-in-again code and no other refusal does',async t=>{
+  const f=await fixture(t,{link:true});
+  const stale=new Date(f.now-900001).toISOString();
+  const refused=async()=>{const response=await f.accept({},'viewer');return [response.status,(await response.json()).code];};
+  f.viewer.recentAuthenticatedAt=stale;
+  assert.deepEqual(await refused(),[403,'SIGN_IN_AGAIN']);
+  f.viewer.recentAuthenticatedAt=start;f.viewer.mfaVerifiedAt=stale;
+  assert.deepEqual(await refused(),[403,'SIGN_IN_AGAIN']);
+  f.viewer.mfaVerifiedAt=start;
+  const csrf=await f.accept({},'viewer',{'X-CSRF-Token':'no'});
+  assert.deepEqual([csrf.status,(await csrf.json()).code],[403,'REQUEST_REFUSED']);
+});
+
+test('the default services hand the app origin to invitations only when link delivery is on',()=>{
+  const never=()=>assert.fail('Building the app must not require an open database.');
+  const pool={healthy:never,withAdminSession:never,withTenantSession:never,withTransaction:never,end:never};
+  const build=invitationDelivery=>createProductionApp({controlPool:pool,tenantPool:pool,config:{processRole:'web',invitationDelivery,
+    appOrigin:'http://crm.example.test',cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),
+    network:{trustedProxyCidrs:['127.0.0.1/32']},limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000},publicMetadata:()=>({mode:'saas',processRole:'web'})}});
+  assert.throws(()=>build('link'),/exact HTTPS origin/);
+  assert.doesNotThrow(()=>build(null));
+});
