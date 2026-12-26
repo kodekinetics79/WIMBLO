@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {productionApi,productionRequest,setProductionCsrf,clearProductionSession,subscribeProductionSession,ProductionApiError} from '../src/production/productionApi.js';
+import {productionApi,productionRequest,hasProductionCsrf,setProductionCsrf,clearProductionSession,subscribeProductionSession,ProductionApiError} from '../src/production/productionApi.js';
 import {wordingModules} from './wording-test-support.js';
 
 const root=new URL('../',import.meta.url);
@@ -56,6 +56,18 @@ test('a central 401 signal clears CSRF and tells the app to discard cached custo
  global.fetch=async()=>new Response(JSON.stringify({error:'Session expired',code:'AUTHENTICATION_REQUIRED'}),{status:401,headers:{'Content-Type':'application/json'}});
  try{setProductionCsrf('secret');await assert.rejects(()=>productionRequest('/crm/parties'));assert.deepEqual(events,[{type:'expired'}]);}
  finally{unsubscribe();global.fetch=original;clearProductionSession();}
+});
+
+test('a refusal of a request sent under an earlier session does not end the current one',async()=>{
+ const original=global.fetch,events=[],unsubscribe=subscribeProductionSession(event=>events.push(event));let answer;
+ global.fetch=()=>new Promise(resolve=>{answer=resolve;});
+ try{
+  setProductionCsrf('first-workspace');const late=productionRequest('/modules');
+  setProductionCsrf('second-workspace');
+  answer(new Response('{}',{status:401,headers:{'Content-Type':'application/json'}}));
+  await assert.rejects(late,{status:401});
+  assert.deepEqual(events,[]);assert.equal(hasProductionCsrf(),true);
+ }finally{global.fetch=original;unsubscribe();clearProductionSession();}
 });
 
 test('ProductionApp unmounts cached customer UI and renders session-expired sign-in on central 401',async()=>{

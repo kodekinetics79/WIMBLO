@@ -171,6 +171,17 @@ test('pause text names the self-service that stops and claims nothing about othe
  assert.match(await pausedCard('intelligence'),/Hidden from the menu/);
 });
 
+test('a paused module that left the menu because Core is paused does not say its records can be viewed',async()=>{
+ const cards=code=>ready(()=>({modules:[module_('core','CRM Core','suspended',['enable']),module_(code,NAMES[code],'suspended',['enable'])]})).then(h=>h.html().split('<li>').at(-1));
+ for(const code of ['service','events','membership','payments']){
+  const html=await cards(code);
+  assert.match(html,/Hidden from the menu until CRM Core is on\. Records can still be exported\./,code);assert.doesNotMatch(html,/can be viewed/,code);
+ }
+ assert.match(await cards('marketing'),/Hidden from the menu until CRM Core is on\. Only campaigns can be exported\./);
+ assert.match(await cards('volunteer'),/Hidden from the menu until CRM Core is on\. Sign-ups can be exported, hours cannot\./);
+ assert.match(await cards('sales'),/Records can be viewed and exported/);
+});
+
 test('Core states what is true of it now and why it cannot be paused',async()=>{
  const on=await ready(()=>({modules:list(['enabled',['suspend','retire']])}));
  assert.match(on.html(),/Other modules need it, so it cannot be retired or turned off\./);
@@ -231,10 +242,11 @@ function shell(){
   useRef(initial){return state[index++]??={current:initial};},
   useEffect(fn){effects.push(fn);}
  };
- let tenant='a';
+ let tenant='a',refusal=null;
  const client={synthetic:false,clear(){},setCsrf(){},subscribeSession(next){listener=next;return()=>{};},
   restore:async()=>({identity:{identityId:'me'},membership:{membershipId:tenant,role:'owner'}}),
   async request(path,options={}){
+   if(path==='/auth/tenant'&&refusal)throw refusal;
    if(path==='/auth/tenant'){tenant=options.body.membershipId;return {};}
    if(path==='/auth/logout')return new Promise((resolve,reject)=>{logout={resolve,reject};});
    return path==='/modules'?{modules:[module_(tenant,'Workspace '+tenant,'enabled',[])]}:{memberships:[]};
@@ -255,6 +267,7 @@ function shell(){
   async start(){render();for(const effect of effects)effect();await tick();return workspace();},
   signIn:()=>find(render(),node=>typeof node.props?.message==='string')?.props.message,
   expire:()=>listener({type:'expired'}),
+  refuseSwitch:error=>{refusal=error;},
   logout:()=>logout
  };
 }
@@ -282,5 +295,19 @@ test('a session that expires is still reported, also after a sign-out that faile
  const app=shell(),before=await app.start(),leaving=before.onSignOut();
  app.logout().reject(fail(500));await leaving;
  app.expire();
+ assert.match(app.signIn(),/session expired/);
+});
+
+test('a read refused while switching workspace does not say the session expired',async()=>{
+ const app=shell(),before=await app.start(),switching=before.onSwitchTenant('b');
+ app.expire();await switching;
+ assert.equal(app.workspace().modules[0].code,'b');
+ app.expire();
+ assert.match(app.signIn(),/session expired/,'a real expiry after the switch still shows');
+});
+
+test('a switch refused because the session ended says so',async()=>{
+ const app=shell(),before=await app.start();app.refuseSwitch(fail(401));
+ await before.onSwitchTenant('b');
  assert.match(app.signIn(),/session expired/);
 });

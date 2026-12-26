@@ -31,9 +31,12 @@ const STOPS = {events: 'Helper check-in', membership: 'Member self-service', vol
 // Where only part of a paused module's records can be exported: the sentence for the panel and for the card.
 const PARTLY = {marketing: ['campaigns only from Reports & data', 'Only campaigns can be exported.'],
   volunteer: ['sign-ups from Reports & data, but not hours while it is paused', 'Sign-ups can be exported, hours cannot.']};
-const note = ({code, state}) => { if (state !== 'suspended' && state !== 'retiring') return null;
+// These leave the menu while Core is not on; Sales, Fundraising and Grants stay readable.
+const NEEDS_CORE_ON = new Set(['service', 'events', 'membership', 'marketing', 'payments', 'volunteer']);
+const note = ({code, state}, coreOff) => { if (state !== 'suspended' && state !== 'retiring') return null;
   if (code === 'intelligence') return state === 'suspended' ? 'Hidden from the menu until resumed.' : 'Hidden from the menu.';
   const off = STOPS[code] ? ` ${STOPS[code]} is off.` : '';
+  if (coreOff && NEEDS_CORE_ON.has(code)) return `Hidden from the menu until ${coreOff} is on. ${PARTLY[code]?.[1] ?? 'Records can still be exported.'}${off}`;
   if (state === 'retiring') return (code === 'core' ? 'Read-only. Turn it back on to make changes.' : 'Read-only until it is turned off.') + off;
   if (PARTLY[code]) return `Records can be viewed, not added or changed. ${PARTLY[code][1]}${off}`;
   return `Records can be viewed${EXPORTS.has(code) ? ' and exported' : ''}, not added or changed.${off}`; };
@@ -104,6 +107,7 @@ export default function WorkspaceModules({client, onChanged}) {
 
   const names = new Map(modules.map(item => [item.code, item.name]));
   const stateOf = code => modules.find(item => item.code === code)?.state;
+  const coreOff = modules.find(item => item.code === 'core' && item.state !== 'enabled')?.name;
   const id = (item, action) => `module-${item.code}-${action}`;
 
   function choose(item, action) {
@@ -185,7 +189,7 @@ export default function WorkspaceModules({client, onChanged}) {
           <div className="module-heading"><h3>{item.name}</h3><strong>{STATES[item.state]}</strong></div>
           <p>{ABOUT[item.code]}</p>
           {TESTING[item.code] && <p className="module-testing">{TESTING[item.code]}</p>}
-          {note(item) && <p>{note(item)}</p>}
+          {note(item, coreOff) && <p>{note(item, coreOff)}</p>}
           <p>{item.dependencies.length ? `Needs: ${item.dependencies.map(code => names.get(code) ?? code).join(', ')}`
             : 'Needs nothing else. Other modules need it, so it cannot be retired or turned off.'}</p>
           {item.state === 'enabled' && dependants.length > 0 && <p>To pause {item.name}, first pause or turn off: {dependants.join(', ')}.</p>}
