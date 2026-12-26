@@ -116,3 +116,12 @@ test('the browser job shares the journeys between machines and every journey sti
  const all=inPart();assert.equal(seen.every(()=>all()),true,'without a part every journey runs');
  for(const wrong of ['','3/2','0/2','1','all'])assert.throws(()=>inPart(wrong),/E2E_PART/);
 });
+
+test('the database job runs every integration file once, split into two parts',()=>{
+ const job=workflow.slice(workflow.indexOf('\n  database:'));
+ assert.match(job,/fail-fast: false\n\s+matrix:\n\s+part: \['1\/2', '2\/2'\]\n\s+env:\n\s+DB_PART: \$\{\{ matrix\.part \}\}/);
+ assert.match(job,/- run: npm run verify:postgres-boundaries\n(?!\s+if:)/,'both parts run their share');
+ assert.match(scripts['verify:postgres-boundaries'],/--test-shard=\$\{DB_PART:-1\/1\} /,'without a part, all files run');
+ for(const name of ['verify:postgres-foundation','test:postgres','verify:postgres'])
+  assert.match(job,new RegExp(`- run: npm run ${name}\\n\\s+if: matrix\\.part == '1/2'`),`${name} runs once`);
+});
