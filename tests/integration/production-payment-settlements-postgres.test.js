@@ -270,12 +270,14 @@ test('Local reconciliation matches one simulated capture and posts exactly once 
   await admin(path,post(2,5),409);
   await owner(path,post(3,5),409);
   await owner(url+'/unmatch',action(3),409);
-  await owner(source+'/refund',{...action(5),amountMinor:1},409);
-  await admin(source+'/dispute',{...action(5),amountMinor:1},409);
-  await locked();
   await unchanged(before,count);
   const duplicate=await owner(directory,{...input,requestId:randomUUID()});
   await owner(detail(duplicate.settlementId)+'/match',match(intentId,5),409);
+  // After posting the money can be refunded; the posted settlement itself does not change.
+  await owner(source+'/refund',{...action(5),amountMinor:1});
+  const refunded=await owner(url);
+  assert.deepEqual(refunded.settlement,view.settlement);
+  assert.deepEqual(refunded.afterPosting,{refundedMinor:1,lostMinor:0,disputedMinor:0});
  });
 
  await t.test('two settlements compete for the same capture, and explicit unmatch frees it for correction and rematching',async()=>{

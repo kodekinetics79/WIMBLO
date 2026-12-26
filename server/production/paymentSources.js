@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {createPaymentAccess,paymentOnce,paymentTestEnabled,currentSettlement,paymentIntent,currentPaymentSource,
- paymentCandidates,paymentSourceFacts,paymentSourceInUse,savePaymentSource} from './paymentRepository.js';
+ paymentCandidates,paymentSourceFacts,paymentSourceInUse,savePaymentSource,paymentBalances} from './paymentRepository.js';
 
 const conflict=()=>persistenceFail(C.CONFLICT,'Review the current settlement and source before continuing.');
 const denied=()=>persistenceFail(C.ISOLATION,'The source module is unavailable.');
@@ -18,14 +18,19 @@ async function review(ctx,settlementId){
  const row=await currentSettlement(ctx,settlementId);
  if(row.status!=='posted'||!row.posting_id)conflict();
  const intent=await paymentIntent(ctx,row.intent_id);
- if(intent.status!=='simulated'||row.intent_version!==intent.version||row.currency!==intent.currency||
+ // Refunds, disputes and losses after posting add payment versions to the posted one.
+ if(intent.status!=='simulated'||row.intent_version>intent.version||row.currency!==intent.currency||
     row.currency_scale!==intent.currency_scale||row.gross_minor!==intent.amount_minor)conflict();
+ const balances=await paymentBalances(ctx,{intentId:row.intent_id,version:intent.version,status:intent.status,
+  amountMinor:Number(intent.amount_minor)});
+ const heldMinor=balances.capturedMinor-balances.refundedMinor-balances.lostMinor;
  const last=await currentPaymentSource(ctx,settlementId);
  const link=last?.linked?{kind:last.kind,sourceId:last.source_id,termVersion:last.term_version,
   sourceVersion:last.source_version,version:last.version}:null;
- return {version:last?.version??0,link,at:new Date(last?.at??row.at).toISOString(),
-  payment:{partyId:intent.party_id,currency:row.currency,currencyScale:row.currency_scale,grossMinor:Number(row.gross_minor)},
-  eligible:intent.party_active&&Number(row.refund_minor)===0&&Number(row.loss_minor)===0};
+ return {version:last?.version??0,link,
+  at:new Date(Math.max(new Date(last?.at??row.at),new Date(intent.at))).toISOString(),
+  payment:{partyId:intent.party_id,currency:row.currency,currencyScale:row.currency_scale,heldMinor,intentVersion:intent.version},
+  eligible:intent.party_linkable&&balances.disputedMinor===0&&heldMinor>0};
 }
 
 async function apply(ctx,settlementId,body){
@@ -45,7 +50,7 @@ async function apply(ctx,settlementId,body){
      link.sourceVersion!==body.sourceVersion)conflict();
  }
  const version=expectedVersion+1;
- await savePaymentSource(ctx,settlementId,version,body);
+ await savePaymentSource(ctx,settlementId,version,body,prior.payment);
  await ctx.audit(requestId,linked?'payments.source_linked':'payments.source_unlinked',
   'payment_settlement',settlementId,{version,kind,linked});
  return {settlementId,version,linked};
@@ -89,7 +94,8 @@ export function createPaymentSourceService(options){
   const parsed=command.safeParse(body);
   if(!parsed.success)invalid();
   return access(auth,'write',async ctx=>{
-   if(!await available(ctx,parsed.data.kind))denied();
+   // A paused source module takes no new link, but an existing one can still be released.
+   if(parsed.data.linked&&!await available(ctx,parsed.data.kind))denied();
    return paymentOnce(ctx,{action:'source',settlementId,body:parsed.data},async()=>{
     if(!paymentTestEnabled(options.provider))persistenceFail(C.CONFLICT,'Payment simulation is disabled.');
     return apply(ctx,settlementId,parsed.data);

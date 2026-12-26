@@ -92,7 +92,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
   tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
   ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
-  migrations:['69','70','71','72'],routes:[
+  migrations:['69','70','71','72','87'],routes:[
    '/api/payments/settlements/:settlementId/source','/api/payments/settlements/:settlementId/candidates',
    '/api/payments/settlements','/api/payments/settlements/:settlementId','/api/payments/settlements/:settlementId/match',
    '/api/payments/settlements/:settlementId/unmatch','/api/payments/settlements/:settlementId/post',

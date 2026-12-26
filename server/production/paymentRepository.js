@@ -72,7 +72,8 @@ export async function requirePaymentParty({db,tenantId},partyId,version){
  if(!row.active||row.version!==version)persistenceFail(C.CONFLICT,'Check the current CRM record before continuing.');
 }
 
-const display=`SELECT i.*,original.at AS created_at,p.display_name AS party_name,own.version AS current_party_version,${active} AS party_active,${recordedColumns('i')}
+const display=`SELECT i.*,original.at AS created_at,p.display_name AS party_name,own.version AS current_party_version,${active} AS party_active,
+ (p.status<>'merged' AND p.import_retired_at IS NULL) AS party_linkable,${recordedColumns('i')}
  FROM latest i JOIN payment_intents original
  ON original.tenant_id=i.tenant_id AND original.intent_id=i.intent_id AND original.version=1
  JOIN parties own ON own.tenant_id=i.tenant_id AND own.party_id=i.party_id
@@ -143,17 +144,32 @@ export async function storedPaymentEvent(db,{tenantId,eventId}){
  return event;
 }
 
-// Mirror the settlement trigger before invoking the test adapter. An
-// unmatch committed while this transaction waited on the gate can be
-// visible now but still too late to authorize this adjustment's timestamp.
+// Mirror the payment trigger before invoking the test adapter. Before posting,
+// an unmatch committed while this transaction waited on the gate can be visible
+// now but still too late to authorize this adjustment's timestamp. After posting
+// changes are open again, never dated before the posting.
 export async function paymentAdjustmentLocked({db,tenantId,at},intentId,currentVersion){
- const {rows}=await db.query(`/*payments:adjustment-lock*/ SELECT 1 FROM payment_settlements m
+ const {rows}=await db.query(`/*payments:adjustment-lock*/ SELECT 1 FROM payment_postings p
+  WHERE p.tenant_id=$1 AND p.intent_id=$2 AND p.intent_version<=$3 AND p.at>$4::timestamptz
+  UNION ALL SELECT 1 FROM payment_settlements m
   WHERE m.tenant_id=$1 AND m.intent_id=$2 AND m.action='match' AND m.intent_version<=$3
+   AND NOT EXISTS(SELECT 1 FROM payment_postings p WHERE p.tenant_id=$1 AND p.intent_id=$2 AND p.intent_version<=$3)
    AND NOT EXISTS(SELECT 1 FROM payment_settlements u
     WHERE u.tenant_id=m.tenant_id AND u.settlement_id=m.settlement_id
      AND u.version=m.version+1 AND u.action='unmatch' AND u.at<=$4::timestamptz) LIMIT 1`,
  [tenantId,intentId,currentVersion,at]);
  return rows.length>0;
+}
+
+// What was refunded, lost or is still disputed since the posting.
+export async function paymentAfterPosting({db,tenantId},intentId,intentVersion){
+ const {rows:[row]}=await db.query(`/*payments:after-posting*/ SELECT
+  COALESCE(SUM(amount_minor) FILTER (WHERE type='refund'),0) AS refunded_minor,
+  COALESCE(SUM(amount_minor) FILTER (WHERE type='loss'),0) AS lost_minor,
+  COALESCE(SUM(CASE WHEN type='dispute' THEN amount_minor
+                    WHEN type IN ('release','loss') THEN -amount_minor ELSE 0 END),0) AS disputed_minor
+  FROM payment_events WHERE tenant_id=$1 AND intent_id=$2 AND intent_version>$3`,[tenantId,intentId,intentVersion]);
+ return {refundedMinor:Number(row.refunded_minor),lostMinor:Number(row.lost_minor),disputedMinor:Number(row.disputed_minor)};
 }
 
 export async function linkedSettlement({db,tenantId},intentId){
@@ -225,61 +241,69 @@ export async function paymentSourceInUse({db,tenantId},{kind,sourceId,termVersio
  return rows.length>0;
 }
 
-// Keep candidate filtering, selected-source review and final verification on
-// the same predicates. Do not project gift references, notes or payment data.
-const giftFacts={
- projection:`g.gift_id AS source_id,NULL::integer AS term_version,g.version AS source_version,
-  'Gift · '||to_char(g.gift_date,'YYYY-MM-DD') AS label,g.amount_cents AS amount_minor,g.currency,2 AS currency_scale`,
- from:'fundraising_gifts g',
- tenant:'g.tenant_id=$1',
- eligible:`${inGroup('g.party_id',2)} AND g.currency=$3 AND $4::integer=2 AND g.amount_cents=$5 AND g.status='posted'
-  AND g.gift_type NOT IN ('in_kind','fee_payment') AND g.payment_method<>'in_kind'
-  AND g.gift_date<=(transaction_timestamp() AT TIME ZONE 'UTC')::date`,
- owned:"e.kind='gift' AND e.gift_id=g.gift_id",
- specific:'g.gift_id=$6',
- order:'g.gift_date DESC,g.gift_id'
-};
-const duesFacts={
- projection:`d.enrollment_id AS source_id,d.term_version,d.version AS source_version,
+// Candidate listing, selected-source review and the database guard all ask
+// wimblo_crm_payment_due what a record is owed. Do not project gift references,
+// notes or payment data. $1 tenant, $2 payer, $3 currency, $4 scale, $5 held.
+const due=(kind,id,part)=>`LATERAL (SELECT * FROM public.wimblo_crm_payment_due('${kind}',${id},${part}) OFFSET 0) due`;
+const owes='due.linkable AND due.due_minor=$5::bigint AND due.currency=$3::text AND due.currency_scale=$4::integer';
+// Start from the payer's records so the plan holds before statistics catch up.
+const members='unnest((SELECT public.wimblo_crm_party_group($2::uuid))) AS member(party_id)';
+const giftProjection=`g.gift_id AS source_id,NULL::integer AS term_version,g.version AS source_version,
+  'Gift · '||to_char(g.gift_date,'YYYY-MM-DD') AS label,g.amount_cents AS amount_minor,g.currency,2 AS currency_scale`;
+const duesProjection=`d.enrollment_id AS source_id,d.term_version,d.version AS source_version,
   'Membership dues · '||to_char(t.starts_on,'YYYY-MM-DD')||' to '||to_char(t.ends_on,'YYYY-MM-DD') AS label,
-  d.amount_minor,d.currency,d.currency_scale`,
- from:`membership_dues d JOIN membership_terms t
-  ON t.tenant_id=d.tenant_id AND t.enrollment_id=d.enrollment_id AND t.version=d.term_version`,
- tenant:'d.tenant_id=$1',
- eligible:`${inGroup('t.party_id',2)} AND d.currency=$3 AND d.currency_scale=$4 AND d.amount_minor=$5 AND d.status='assessed'
-  AND t.action IN ('enroll','renew') AND NOT EXISTS(SELECT 1 FROM membership_terms c
-   WHERE c.tenant_id=t.tenant_id AND c.enrollment_id=t.enrollment_id AND c.action='cancel')
-  AND NOT EXISTS(SELECT 1 FROM membership_dues n WHERE n.tenant_id=d.tenant_id AND n.enrollment_id=d.enrollment_id
-   AND n.term_version=d.term_version AND n.version>d.version)`,
- owned:"e.kind='dues' AND e.enrollment_id=d.enrollment_id AND e.term_version=d.term_version",
- specific:'d.enrollment_id=$6 AND d.term_version=$7 ORDER BY d.version DESC LIMIT 1',
- order:'t.starts_on DESC,d.enrollment_id,d.term_version DESC'
+  d.amount_minor,d.currency,d.currency_scale`;
+const facts={
+ gift:{
+  candidates:`SELECT ${giftProjection} FROM ${members}
+   CROSS JOIN LATERAL (SELECT * FROM fundraising_gifts g WHERE g.tenant_id=$1 AND g.party_id=member.party_id
+    AND g.status='posted' AND g.amount_cents=$5::bigint OFFSET 0) g
+   CROSS JOIN ${due('gift','g.gift_id','NULL')}`,
+  item:`SELECT ${giftProjection},(${owes} AND ${inGroup('g.party_id',2)}) IS TRUE AS eligible
+   FROM fundraising_gifts g LEFT JOIN ${due('gift','g.gift_id','NULL')} ON true WHERE g.tenant_id=$1 AND g.gift_id=$6`,
+  owned:"e.kind='gift' AND e.gift_id=g.gift_id",
+  order:'g.gift_date DESC,g.gift_id'
+ },
+ dues:{
+  candidates:`SELECT ${duesProjection} FROM ${members}
+   CROSS JOIN LATERAL (SELECT * FROM membership_terms t WHERE t.tenant_id=$1 AND t.party_id=member.party_id
+    AND t.action IN ('enroll','renew') OFFSET 0) t
+   CROSS JOIN LATERAL (SELECT * FROM membership_dues d WHERE d.tenant_id=$1 AND d.enrollment_id=t.enrollment_id
+    AND d.term_version=t.version ORDER BY d.version DESC LIMIT 1) d
+   CROSS JOIN ${due('dues','d.enrollment_id','d.term_version::text')}`,
+  item:`SELECT ${duesProjection},(${owes} AND ${inGroup('t.party_id',2)}) IS TRUE AS eligible
+   FROM membership_dues d JOIN membership_terms t
+    ON t.tenant_id=d.tenant_id AND t.enrollment_id=d.enrollment_id AND t.version=d.term_version
+   LEFT JOIN ${due('dues','d.enrollment_id','d.term_version::text')} ON true
+   WHERE d.tenant_id=$1 AND d.enrollment_id=$6 AND d.term_version=$7 ORDER BY d.version DESC LIMIT 1`,
+  owned:"e.kind='dues' AND e.enrollment_id=d.enrollment_id AND e.term_version=d.term_version",
+  order:'t.starts_on DESC,d.enrollment_id,d.term_version DESC'
+ }
 };
-const facts=kind=>kind==='dues'?duesFacts:giftFacts;
-const sourceParams=(tenantId,payment)=>[tenantId,payment.partyId,payment.currency,payment.currencyScale,payment.grossMinor];
+const sourceParams=(tenantId,payment)=>[tenantId,payment.partyId,payment.currency,payment.currencyScale,payment.heldMinor];
 
 export async function paymentCandidates({db,tenantId},payment,kind,page){
- const f=facts(kind);
- const {rows}=await db.query(`/*payments:source-candidates*/ SELECT ${f.projection} FROM ${f.from}
-  WHERE ${f.tenant} AND ${f.eligible} AND NOT EXISTS(SELECT 1 FROM payment_source_events e
+ const f=facts[kind];
+ const {rows}=await db.query(`/*payments:source-candidates*/ ${f.candidates}
+  WHERE ${owes} AND NOT EXISTS(SELECT 1 FROM payment_source_events e
    WHERE e.tenant_id=$1 AND ${f.owned} AND ${ownedSource})
   ORDER BY ${f.order} LIMIT 26 OFFSET $6`,[...sourceParams(tenantId,payment),(page-1)*25]);
  return rows;
 }
 
 export async function paymentSourceFacts({db,tenantId},payment,{kind,sourceId,termVersion},lock=false){
- const f=facts(kind),args=[...sourceParams(tenantId,payment),sourceId];
+ const args=[...sourceParams(tenantId,payment),sourceId];
  if(kind==='dues')args.push(termVersion);
- const {rows:[row]}=await db.query(`/*payments:source-item*/ SELECT ${f.projection},(${f.eligible}) IS TRUE AS eligible
-  FROM ${f.from} WHERE ${f.tenant} AND ${f.specific}${lock&&kind==='gift'?' FOR SHARE OF g':''}`,args);
+ const {rows:[row]}=await db.query(`/*payments:source-item*/ ${facts[kind].item}${lock&&kind==='gift'?' FOR SHARE OF g':''}`,args);
  return row;
 }
 
-export async function savePaymentSource({db,tenantId,actor,at},settlementId,version,body){
+export async function savePaymentSource({db,tenantId,actor,at},settlementId,version,body,payment){
  const {kind,sourceId,termVersion,sourceVersion,linked,requestId}=body;
  await insertPayment(db,`/*payments:source-save*/ INSERT INTO payment_source_events
-  (tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+  (tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,at,
+   intent_version,held_minor)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
  [tenantId,settlementId,version,kind,kind==='gift'?sourceId:null,kind==='dues'?sourceId:null,
-  termVersion,sourceVersion,linked,actor,requestId,at]);
+  termVersion,sourceVersion,linked,actor,requestId,at,linked?payment.intentVersion:null,linked?payment.heldMinor:null]);
 }
