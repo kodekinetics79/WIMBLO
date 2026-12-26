@@ -8,7 +8,7 @@ import {createFundraisingApi} from './fundraisingApi.js';
 import {centsToDecimal} from './fundraisingMoney.js';
 import './FundraisingImport.css';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const header='external_ref,party_id,gift_date,amount_cents,currency,payment_method,designation_id,pledge_id,receipt_status';
@@ -320,7 +320,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
   <details><summary>CSV format and eligibility</summary>
    <p>Use UTF-8, up to 64 KiB, with the original header in this exact order.</p><code>{header}</code>
    <p>Use a unique, stable external reference and one active {donorWord} per row. Copy lowercase record IDs from Find record IDs. Use YYYY-MM-DD dates through today in UTC, positive whole cents and the organization currency.</p>
-   <p>The campaign template adds an optional campaign_id. Use the split allocation template if {an(giftWord)} supports two or more active designations. Leave designation_id and pledge_id blank on that row; in split_allocations enter each lowercase designation ID followed by whole cents, separated by a colon, with semicolons between allocations. Their total must equal the {giftWord} amount. Leave split_allocations blank for one designation.</p>
+   <p>The campaign template adds an optional campaign_id. Use the split allocation template {isBuiltIn(terms.gift.singular)?`if ${an(giftWord)} supports`:`for ${giftsWord} that support`} two or more active designations. Leave designation_id and pledge_id blank on that row; in split_allocations enter each lowercase designation ID followed by whole cents, separated by a colon, with semicolons between allocations. Their total must equal the {giftWord} amount. Leave split_allocations blank for one designation.</p>
    <p>Split {giftsWord} cannot be linked to a pledge in this import.</p>
    <p>Use cash, check, credit_card or ach. Leave pledge_id blank unless applying the {giftWord} to an outstanding pledge. Only {giftsWord} without prior receipts qualify. Set receipt_status to none.</p>
   </details>

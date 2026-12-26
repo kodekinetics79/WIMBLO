@@ -5,7 +5,7 @@ import {createFundraisingApi} from './fundraisingApi.js';
 import {SUMMARY_GROUPS,labelOf} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 // Giving summary (GET /fundraising/summary): posted gifts only, fee payments excluded unless asked, cash and in-kind apart.
@@ -19,6 +19,7 @@ export default function FundraisingOverview({client,currency,seed=null,locale}){
   const money=cents=>formatMoney(cents,currency,locale),summary=resource.data,gate=resourceGate(resource,{loading:'Calculating giving…'});
   const group=labelOf(SUMMARY_GROUPS,filters.groupBy);
   const {terms}=useWording();
+  const newGift=isBuiltIn(terms.gift.singular)?an(lower(terms.gift.singular)):`new ${lower(terms.gift.plural)}`;
   return <section className="fr-overview" aria-labelledby="fr-overview-title">
     <h2 id="fr-overview-title">Giving summary</h2>
     <form className="fr-filters" aria-label="Summary filters" onSubmit={event=>event.preventDefault()}>
@@ -27,7 +28,7 @@ export default function FundraisingOverview({client,currency,seed=null,locale}){
       {textField({prefix:'fr-sum',name:'to',label:'To',type:'date',value:filters.to,onChange:set,min:filters.from||undefined,error:rangeError||undefined})}
       {checkField({prefix:'fr-sum',name:'includeFees',label:'Include fee payments',checked:filters.includeFees,onChange:set})}
     </form>
-    {gate||(!summary?.rows?.length?emptyState(`No posted ${lower(terms.gift.plural)} in this range`,`Change the dates or grouping, or record ${an(lower(terms.gift.singular))}.`)
+    {gate||(!summary?.rows?.length?emptyState(`No posted ${lower(terms.gift.plural)} in this range`,`Change the dates or grouping, or record ${newGift}.`)
       :<div className="fr-table-wrap" tabIndex={0} role="region" aria-label="Giving summary table"><table className="fr-table">
         <caption>Giving by {group.toLowerCase()}</caption>
         <thead><tr><th scope="col">{group}</th><th scope="col">{terms.gift.plural}</th><th scope="col">{terms.donor.plural}</th><th scope="col">Cash</th><th scope="col">In-kind</th><th scope="col">Total</th></tr></thead>

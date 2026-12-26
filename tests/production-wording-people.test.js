@@ -193,7 +193,7 @@ const messages=[
  ['no eligible gift',t=>thrown(()=>sponsorApi.sponsorCommand({...sponsorProps,action:'link',sponsor:{...sponsorProps.sponsor,organizationActive:true}},{gift:null},t)),'Choose an eligible Boon.','Choose an eligible gift.'],
  ...[['link','Boon linked.','Gift linked.',true],['unlink','Boon unlinked.','Gift unlinked.',false]].map(([action,renamed,plain,linked])=>['gift '+action+'ed',
   t=>sponsorApi.verifySponsorSave({sponsorships:[{sponsorshipId:id,version:1,links:[{giftId:id,linked}]}]},{action,body:{giftId:id}},{sponsorshipId:id,version:1},t),renamed,plain]),
- ['registration without a person',t=>thrown(()=>eventsApi.eventCommand('register',registerDetail,null,{person:null},t)),'Select a Patron from the results.','Select a person from the results.'],
+ ['registration without a person',t=>thrown(()=>eventsApi.eventCommand('register',registerDetail,null,{person:null},t)),'Select one of the Patrons from the results.','Select a person from the results.'],
  ['registered twice',t=>thrown(()=>eventsApi.eventCommand('register',registerDetail,null,{person:{partyId:id},ticketTypeId:id},t)),'This Patron is already registered or waitlisted.','This person is already registered or waitlisted.'],
  ['payment intent without a contact',t=>thrown(()=>payments.paymentCommand({admin:true,role:'owner',writable:true},'test','prepare',null,{party:null},undefined,t)),'Choose an active CRM Patron or Ngo.','Choose an active CRM person or organization.']
 ];

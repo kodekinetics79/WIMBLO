@@ -1,6 +1,6 @@
 // Pure draft model for the gift form: what the user typed (money as text) in, the exact route payload (integer cents) out.
 import {allocationRemainder,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
-import {lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
 
 export const MAX_ALLOCATIONS=100;
 
@@ -48,7 +48,8 @@ export function validateGiftDraft(draft,{currency,locale,gift=null,terms=resolve
     if(!rows[index].ok)errors[`a${index}a`]=rows[index].message;
     else if(row.designationId)allocations.push({designationId:row.designationId,amountCents:rows[index].cents});
   });
-  if(!draft.allocations.length||draft.allocations.length>MAX_ALLOCATIONS)errors.allocations=`${aGift[0].toUpperCase()+aGift.slice(1)} needs between 1 and ${MAX_ALLOCATIONS} allocations.`;
+  if(!draft.allocations.length||draft.allocations.length>MAX_ALLOCATIONS)errors.allocations=isBuiltIn(terms.gift.singular)?`${aGift[0].toUpperCase()+aGift.slice(1)} needs between 1 and ${MAX_ALLOCATIONS} allocations.`
+    :`Enter between 1 and ${MAX_ALLOCATIONS} allocations for this ${giftWord}.`;
   const remainder=draftRemainder(draft);
   if(!errors.allocations&&amount.ok&&rows.every(row=>row.ok)&&!remainder.balanced){
     errors.allocations=remainder.remainingCents>0?`Allocate the full amount: ${money(remainder.remainingCents)} remaining.`:`Over-allocated by ${money(remainder.remainingCents)}.`;

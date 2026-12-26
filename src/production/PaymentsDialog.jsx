@@ -124,7 +124,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
      <strong>{row.partyName}</strong>
      <small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>
      <p>Available to simulate <strong>{formatMoney({...row,amountMinor:totals.availableMinor})}</strong></p>
-     <small>Test only. No money moves and no {giftWord} or receipt changes.</small>
+     <small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>
     </div>}
     <label>Amount<input ref={partial?editor:null} name="amount" type="text" autoComplete="off" inputMode="decimal" required maxLength={40}
      aria-describedby="pay-precision" value={fields.amount} onChange={e=>update('amount',e.target.value)}/></label>
@@ -138,7 +138,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     </div>
     <strong className="pay-amount">{formatMoney({...item,amountMinor})}</strong>
     <p>{descriptions[action]}</p>
-    {adjusting?<small>Test only. No money moves and no {giftWord} or receipt changes.</small>:null}
+    {adjusting?<small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>:null}
    </div>}
    {busy?<p role="status">Saving…</p>:null}
    {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}

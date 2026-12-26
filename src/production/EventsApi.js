@@ -1,4 +1,4 @@
-import {lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
 export const registrationLabels={confirmed:'Confirmed',waitlisted:'Waitlisted',checked_in:'Checked in',cancelled:'Cancelled'};
 export const activityLabels={created:'Event created',registered:'Registration confirmed',waitlisted:'Added to waitlist',promoted:'Promoted from waitlist',
  cancelled:'Registration cancelled',checked_in:'Checked in',closed:'Event closed'};
@@ -101,7 +101,7 @@ export function eventCommand(action,detail,registration,fields,terms=resolveTerm
  if(action==='close')return command('/close',{expectedVersion:event.version});
  if(action==='register'){
   const partyId=fields.person?.partyId,ticketTypeId=fields.ticketTypeId;
-  check(id(partyId),`Select ${withArticle(lower(terms.person.singular))} from the results.`);
+  check(id(partyId),isBuiltIn(terms.person.singular)?`Select ${withArticle(lower(terms.person.singular))} from the results.`:`Select one of the ${lower(terms.person.plural)} from the results.`);
   check(detail.ticketTypes.some(t=>t.ticketTypeId===ticketTypeId),'Select a ticket type.');
   check(!detail.registrations.some(r=>r.partyId===partyId&&r.status!=='cancelled'),`This ${lower(terms.person.singular)} is already registered or waitlisted.`);
   return command('/registrations',{partyId,ticketTypeId});

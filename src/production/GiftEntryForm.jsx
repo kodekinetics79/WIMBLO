@@ -7,7 +7,7 @@ import {blankDraft,draftFromGift,draftRemainder,MAX_ALLOCATIONS,validateGiftDraf
 import {GIFT_KINDS,GIFT_TYPES,PAYMENT_METHODS,designationOptions} from './fundraisingLabels.js';
 import {centsToDecimal,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const defaultKey=()=>crypto.randomUUID();
@@ -110,7 +110,7 @@ export default function GiftEntryForm({client,settings,designations=[],campaigns
       {textField({prefix:PREFIX,name:'externalRef',label:'External reference',value:draft.externalRef,onChange:change,error:errors.externalRef,maxLength:200,help:'Check number or processor reference.'})}
     </div>
     {areaField({prefix:PREFIX,name:'notes',label:'Notes',value:draft.notes,onChange:change,error:errors.notes,maxLength:8000})}
-    {options.length?null:<p className="fr-note" role="status">No active designations exist yet. Add one on the Designations tab before recording {an(giftWord)}.</p>}
+    {options.length?null:<p className="fr-note" role="status">No active designations exist yet. Add one on the Designations tab before recording {isBuiltIn(giftTerm)?an(giftWord):`new ${lower(terms.gift.plural)}`}.</p>}
     <fieldset className="fr-allocations" aria-describedby={`${PREFIX}-remaining`}><legend>Allocation</legend>
       {draft.allocations.map((row,index)=><div className="fr-allocation-row" key={index}>
         {selectField({prefix:PREFIX,name:`allocationDesignation-${index}`,label:`Designation ${index+1}`,value:row.designationId,onChange:event=>changeRow(index,'designationId',event.target.value),

@@ -9,7 +9,7 @@ import {useDonorNames} from './fundraisingDonors.js';
 import {PLEDGE_FREQUENCIES,PLEDGE_STATUSES,labelOf} from './fundraisingLabels.js';
 import {centsToDecimal,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const PAGE=100;
@@ -47,7 +47,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
     if(historicalBusy)return;
     const externalRef=historical?.externalRef?.trim(),notes=historical?.notes?.trim()||'';
     if(!historical?.donor||!historical?.name?.trim()||!historical?.amount||!historical?.startDate||!historical?.importSourceSha256?.trim()||!externalRef){
-      setHistoricalError(`Choose ${an(donorWord)} and enter the original pledge terms, source reference and SHA-256 digest.`);return;
+      setHistoricalError(`Choose ${isBuiltIn(terms.donor.singular)?an(donorWord):`from ${lower(terms.donor.plural)}`} and enter the original pledge terms, source reference and SHA-256 digest.`);return;
     }
     setHistoricalBusy(true);setHistoricalError('');
     try{

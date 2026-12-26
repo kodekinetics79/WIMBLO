@@ -4,7 +4,7 @@ import {createFundraisingApi} from './fundraisingApi.js';
 import {formatMoney,sumCents} from './fundraisingMoney.js';
 import {createGrantsApi} from './grantsApi.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const REASON={name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Recorded in the grant history.'};
@@ -111,10 +111,10 @@ export function GiftLinkDialog({client,grant,giftLinks=[],today,locale,seedGifts
     }
     onDone(`${terms.gift.singular} linked.`);
   }
-  return <GrantsFormDialog key={grant.grantId+'-'+grant.version} title={`Link ${aGift}`} idPrefix="gr-link" client={client} onClose={onClose} onReload={onReload}
+  return <GrantsFormDialog key={grant.grantId+'-'+grant.version} title={`Link ${isBuiltIn(terms.gift.singular)?aGift:giftsWord}`} idPrefix="gr-link" client={client} onClose={onClose} onReload={onReload}
     submitLabel={`Link ${giftWord}`} intro={intro} blocked={blocked} onSubmit={submit}
-    description={`${aGift[0].toUpperCase()+aGift.slice(1)} counts toward this grant once linked. Fundraising records are never changed by linking.`}
-    fields={[{name:'giftId',label:terms.gift.singular,type:'select',required:true,options,placeholder:`Choose ${aGift}`,validate,disabled:stale||Boolean(awardBlock)}]}/>;
+    description={`${isBuiltIn(terms.gift.singular)?`${aGift[0].toUpperCase()+aGift.slice(1)} counts`:`${terms.gift.plural} count`} toward this grant once linked. Fundraising records are never changed by linking.`}
+    fields={[{name:'giftId',label:terms.gift.singular,type:'select',required:true,options,placeholder:`Choose ${isBuiltIn(terms.gift.singular)?aGift:`from ${giftsWord}`}`,validate,disabled:stale||Boolean(awardBlock)}]}/>;
 }
 
 export function GiftUnlinkDialog({client,link,onClose,onDone,onReload}){

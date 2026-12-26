@@ -4,7 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,formatMoney} from './PaymentsApi.js';
 import {sourceApi,sourceCommand,verifySourceResult} from './PaymentsSourcesApi.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 function Reference({item}){
@@ -29,7 +29,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
  });
  const flight=useRef(null),focus=useRef(null);
  const hold=useLoadFocus();
- const {terms}=useWording(),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural),aGift=an(giftWord);
+ const {terms}=useWording(),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural),changed=isBuiltIn(terms.gift.singular)?an(giftWord):giftsWord;
  const {state,results,kind}=view,link=state?.link;
  const gift=sources.gift===true&&row.currencyScale===2,dues=sources.dues===true;
  const canRecover=accessFor(access).write;
@@ -98,7 +98,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
    {eligible&&(gift||dues)&&!review&&!busy&&(!pending||view.error)?
     <button type="button" className="prod-secondary" onClick={()=>read()}>Refresh comparison</button>:null}
   </div>
-  <p>This simulation does not confirm payment, settle a debt or change {aGift}. Compare the full gross amount before fees.</p>
+  <p>This simulation does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}. Compare the full gross amount before fees.</p>
   {!eligible?<p>Only simulated payouts without refunds or losses can be compared.</p>:
    !gift&&!dues?<p>{sources.gift?terms.gift.singular+' comparison requires a two-decimal currency.':'Membership or Fundraising access is required to compare records.'}</p>:
    view.loading?<p role="status">Checking the comparison…</p>:
@@ -143,7 +143,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
    </>}
   {review?<FundraisingDialog title={review.command.body.linked?'Review comparison':'Remove comparison'} idPrefix="pay-source-dialog" onClose={close}>
    <form className="pay-form" onSubmit={save}>
-    <p>Simulation only. This does not confirm payment, settle a debt or change {aGift}.</p>
+    <p>Simulation only. This does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}.</p>
     <div className="pay-identity">
      <strong>{partyName}</strong>
      <small>Internal posting ID <code>{row.postingId}</code></small>

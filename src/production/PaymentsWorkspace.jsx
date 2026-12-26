@@ -39,7 +39,7 @@ function TestBalances({row,balances,provider}){
   <dl className={formatMoney(row).length>12?'pay-totals pay-wide':'pay-totals'}>{Object.entries(balanceLabels).map(([key,label])=>
    <div key={key}><dt>{label}</dt><dd>{formatMoney({...row,amountMinor:balances[key]})}</dd></div>)}
   </dl>
-  <p>Simulations leave {lower(terms.gift.plural)} and receipts unchanged.</p>
+  <p>Simulations leave {lower(terms.gift.singular)==='payment'?'receipts':`${lower(terms.gift.plural)} and receipts`} unchanged.</p>
   {provider==='disabled'?null:
    balances.disputedMinor?<p>One dispute is open. Release the full amount or record it as lost.{balances.availableMinor?' Refunds can use the available balance.':''}</p>:
    !balances.availableMinor?<p>No test balance remains available.</p>:null}

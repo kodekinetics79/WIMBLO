@@ -393,7 +393,9 @@ function workspaceNavigation(modules,role,synthetic,terms){
 
 export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,invitationCode='',onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed,leaveGuard:sharedGuard,banner=null}){
  const {terms}=useWording();
- const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic,terms),[modules,session.membership.role,synthetic,terms]);
+ // Routing reads the list without the workspace's words: settings arrive later, and they must not reopen the link.
+ const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic),[modules,session.membership.role,synthetic]);
+ const labelled=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic,terms),[modules,session.membership.role,synthetic,terms]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
@@ -592,7 +594,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  // The record already on screen needs no loading state, which would discard anything typed into it.
  const pendingLink=linked&&!(linked.status==='loading'&&selected?.partyId===linked.id)?linked.status:null;
  const recordsUnavailable=<section className="prod-state prod-error"><h2>Records unavailable</h2><button onClick={loadParties}>Try again</button></section>;
- const groups=groupNavigation(navigation),currentItem=navigation.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
+ const groups=groupNavigation(labelled),currentItem=labelled.find(item=>item.key===route),currentGroup=groups.find(group=>group.items.some(item=>item.key===route));
  const compactRail=railCollapsed&&!mobile;
  return <div className={['production-shell',compactRail&&'prod-nav-collapsed',railMoving&&'prod-rail-animating'].filter(Boolean).join(' ')}><a className="prod-skip" href="#production-main">Skip to workspace</a>{mobile&&drawer?<button className="prod-scrim" aria-label="Close navigation" onClick={closeDrawer}/>:null}
  <NavigationRail brandingName={brandingName} organizationName={organizationName} synthetic={synthetic} groups={groups} route={route} navigate={navigate}
@@ -613,11 +615,11 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    <button className="brief-primary" onClick={()=>{navigate('people');setCreating(true);}}><WorkspaceIcon name="add"/>Add relationship</button>
   </div>:null}
  </header>
- <WorkspaceLaunchpad navigation={navigation} navigate={navigate}/>
+ <WorkspaceLaunchpad navigation={labelled} navigate={navigate}/>
  <div className="brief-columns">
   <DirectoryPreview parties={parties} status={partyStatus} more={partyHasMore} onRetry={loadParties}
    open={party=>{selectParty(party);navigate('people');}} onBrowse={()=>navigate('people')}/>
-  <TaskGuide navigation={navigation} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
+  <TaskGuide navigation={labelled} navigate={next=>{navigate(next);setGuided({route:next,membershipId});}}/>
  </div>
 </section>:route==='people'?<section className="party-workspace"><header><div><span className="prod-eyebrow">Relationships</span><h1>{terms.person.plural} &amp; {lower(terms.organization.plural)}</h1></div>{!importing&&!creating&&writable?<div className="constituent-directory-actions">
   {canImport?<button type="button" className="prod-secondary" ref={importButton} onClick={()=>{setCreation(null);setImportBatch('');}}>Import CSV</button>:null}

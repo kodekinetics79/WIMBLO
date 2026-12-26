@@ -9,7 +9,7 @@ import {useDonorNames} from './fundraisingDonors.js';
 import {GIFT_STATUSES,GIFT_TYPES,labelOf} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const PAGE=25,NONE={status:'',campaignId:'',from:'',to:'',donor:null};
@@ -41,7 +41,7 @@ export default function FundraisingGifts({client,access,currency,settings,refere
   }
   const back=()=>{setView({name:'list'});resource.reload();};
 
-  if(view.name==='entry')return <section aria-label={`Record ${an(giftWord)}`}><button type="button" className="prod-secondary" onClick={back}>{`Back to ${giftsWord}`}</button>
+  if(view.name==='entry')return <section aria-label={isBuiltIn(terms.gift.singular)?`Record ${an(giftWord)}`:`New ${giftWord}`}><button type="button" className="prod-secondary" onClick={back}>{`Back to ${giftsWord}`}</button>
     <GiftEntryForm client={client} settings={settings} designations={designations} campaigns={campaigns} locale={locale} today={today} onCancel={back} onReload={onReloadAll}/></section>;
   if(view.name==='detail')return <GiftDetail client={client} access={access} giftId={view.giftId} reference={reference} donors={donors} locale={locale} today={today} seed={seed} onClose={back} onChanged={()=>resource.reload()}/>;
 

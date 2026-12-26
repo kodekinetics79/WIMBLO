@@ -11,7 +11,7 @@ import {useDonorNames} from './fundraisingDonors.js';
 import {ACK_CHANNELS,GIFT_KINDS,GIFT_STATUSES,GIFT_TYPES,PAYMENT_METHODS,designationPath,labelOf,RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const eventLabels=gift=>({'gift.imported':`Historical ${lower(gift)} imported`,'gift.created':`${gift} recorded`,'gift.corrected':`${gift} corrected`,'gift.voided':`${gift} voided`,
@@ -26,6 +26,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const {terms}=useWording(),giftTerm=terms.gift.singular,giftWord=lower(giftTerm),donorWord=lower(terms.donor.singular);
   const REASON=reasonField(giftWord),EVENT_LABELS=eventLabels(giftTerm),aGift=an(giftWord);
+  const acknowledgedOnce=isBuiltIn(giftTerm)?`${aGift[0].toUpperCase()+aGift.slice(1)} is acknowledged once`:`${terms.gift.plural} are acknowledged once each`;
   const resource=useResource(signal=>api.getGift(giftId,{signal}),[client,giftId],seed?.detail);
   const [dialog,setDialog]=useState(null);
   const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.partyId]:[],terms);
@@ -48,7 +49,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
        submitLabel={`Refund ${giftWord}`} onClose={close} onReload={reload}
       fields={[REASON,{name:'refundDate',label:'Refund date',type:'date',required:true,min:gift.giftDate,max:today,help:`On or after the ${giftWord} date and not in the future.`}]}
       onSubmit={async values=>done(await api.refundGift(gift.giftId,{expectedVersion:gift.version,reason:values.reason,refundDate:values.refundDate}))}/>,
-    ack:<FundraisingActionDialog title={`Acknowledge ${giftWord}`} idPrefix="fr-ack" description={`Record that the ${donorWord} was thanked. ${aGift[0].toUpperCase()+aGift.slice(1)} is acknowledged once.`}
+    ack:<FundraisingActionDialog title={`Acknowledge ${giftWord}`} idPrefix="fr-ack" description={`Record that the ${donorWord} was thanked. ${acknowledgedOnce}.`}
        submitLabel="Record acknowledgement" onClose={close} onReload={reload}
       fields={[{name:'acknowledgedOn',label:'Acknowledged on',type:'date',required:true,defaultToday:true,min:gift.giftDate,max:today},
         {name:'channel',label:'Channel',type:'select',required:true,options:ACK_CHANNELS,placeholder:'Choose a channel'},{name:'notes',label:'Notes',type:'textarea',maxLength:2000}]}

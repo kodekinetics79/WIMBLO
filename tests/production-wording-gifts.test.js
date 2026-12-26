@@ -82,7 +82,7 @@ const money={amountMinor:100,currency:'USD',currencyScale:2};
 const intent={intentId:id(80),...money,partyId:donor.partyId,partyName:'Avery Lane',partyActive:true,partyVersionCurrent:true,version:2,status:'simulated',
  createdAt:'2026-12-04T11:00:00.000Z',updatedAt:'2026-12-04T11:00:00.000Z'};
 
-// Words that start with a vowel also prove that "a" becomes "an".
+// A word the workspace typed gets a sentence with no article: "a" or "an" cannot be chosen for it.
 const words={gift:{singular:'Offering',plural:'Offerings'},donor:{singular:'Ally',plural:'Allies'},
  person:{singular:'Individual',plural:'Individuals'},organization:{singular:'Agency',plural:'Agencies'}};
 const oldWords=/\b(gifts?|donors?|persons?|people|organi[sz]ations?)\b/i;
@@ -107,21 +107,21 @@ const cases=[
  {file:'FundraisingGifts',props:{client:client(),access,currency:'USD',reference,donors,seed:{gifts:{gifts:[],nextCursor:null}}},
   expect:['No offerings match','Record the first offering to start the register.']},
  {file:'FundraisingGifts',props:{client:client(),access,currency:'USD',reference,donors,seed:{gifts:{gifts:[],nextCursor:null}}},
-  act:h=>h.click(/^Record /),expect:['Record an offering','Back to offerings']},
+  act:h=>h.click(/^Record /),expect:['New offering','Back to offerings']},
  {file:'FundraisingImport',props:{client:client(),currency:'USD',access,reference},
-  expect:['Import historical offerings','Record up to 100 offerings in USD.','if an offering supports','equal the offering amount','Only offerings without prior receipts','one active ally per row','Offering CSV file','Expected offering count','Offering import']},
+  expect:['Import historical offerings','Record up to 100 offerings in USD.','split allocation template for offerings that','equal the offering amount','Only offerings without prior receipts','one active ally per row','Offering CSV file','Expected offering count','Offering import']},
  {file:'FundraisingImport',props:{client:client(()=>preview),currency:'USD',access,reference},
   act:async h=>{h.change('giftFile',{files:[new File([csv],'history.csv')]});h.change('giftCount',{value:'1'});h.change('giftTotal',{value:'1234'});await h.submit();},
   expect:['Review offerings','Offering count','Offering total','Offering details','Ally ID','may duplicate another offering','same ally, date and amount as posted offering','I approve posting these offerings','Post offerings','Offering reconciliation']},
  {file:'FundraisingImportHistory',props:{client:client(()=>({batches:[{batchId:id(90),createdAt:'2026-12-20T09:00:00.000Z',count:2,currency:'USD',totalCents:5}],hasMore:false})),currency:'USD',access},
   act:h=>h.click('Review earlier batches'),expect:['2 offerings ·']},
- {file:'FundraisingOverview',props:{client:client(),currency:'USD',seed:{summary:{rows:[]}}},expect:['No posted offerings in this range','record an offering.']},
+ {file:'FundraisingOverview',props:{client:client(),currency:'USD',seed:{summary:{rows:[]}}},expect:['No posted offerings in this range','record new offerings.']},
  {file:'FundraisingOverview',props:{client:client(),currency:'USD',seed:{summary:{rows:[{key:'a',label:'Annual',giftCount:1,donorCount:1}],totals:{}}}},expect:['Offerings','Allies']},
  {file:'FundraisingPledges',props:{client:client(),access,currency:'USD',reference,donors,seed:{pledges:[pledge]}},
   act:h=>h.click('Import historical pledge'),expect:['Ally','Ally search','Enter the ally name or known record ID','Ally record ID']},
  {file:'FundraisingRecognition',name:'RecognitionDirectory',props:{client:client(),access},expect:['open the original offering in Offerings.']},
  {file:'FundraisingRecognition',name:'GiftRecognition',props:{client:client(()=>({giftId:id(30),giftVersion:3,revision:0,entries:[]})),access,gift:posted,onReload:nothing},
-  act:async h=>{h.click('Manage recognition');await tick();},expect:['Offering recognition','Recognize an individual or agency','honor or remember the ally.']},
+  act:async h=>{h.click('Manage recognition');await tick();},expect:['Offering recognition','Recognize from individuals or agencies','honor or remember the ally.']},
  {file:'FundraisingSettings',props:{client:client(),firstRun:true,canWrite:true},
   expect:['Every offering is recorded','task for each new offering','currency offerings are recorded in']},
  {file:'FundraisingWorkspace',props:{client:client(),role:'owner',modules:['core','fundraising'].map(code=>({code,state:'enabled',capabilities:{read:true,write:true,export:true}})),
@@ -132,7 +132,7 @@ const cases=[
    'Historical offering imported','Offering recorded','Offering corrected','Offering voided','Offering refunded','Offering acknowledged','under Import offerings','No receipts for this offering.']},
  {file:'GiftDetail',props:{client:client(),access,giftId:id(30),reference,donors,seed:{detail:{gift,receipts:[],events:[]}}},expect:['This offering is voided.']},
  {file:'GiftEntryForm',props:{client:client(),settings:{baseCurrency:'USD'},designations:[],today:'2026-12-11'},
-  expect:['Record offering','Offering date','Offering amount','Offering type','Offering kind','Enter the offering amount','before recording an offering.']},
+  expect:['Record offering','Offering date','Offering amount','Offering type','Offering kind','Enter the offering amount','before recording new offerings.']},
  {file:'GiftEntryForm',props:{client:client(),designations:[designation],gift:{...posted,acknowledgement:{acknowledgedOn:'2026-11-03'}}},
   expect:['Correct offering','Ally','The ally cannot change after acknowledgement.','Recorded in the offering history.']},
  {file:'GrantsDetail',props:{client:client(),access:grantAccess,grantId:id(100),today:'2026-12-11',onClose:nothing,
@@ -143,10 +143,10 @@ const cases=[
    seed:{detail:{grant:{...grant,stage:'submitted'},milestones:[],documents:[],giftLinks:[],events:[]}}},expect:['Offerings can be linked once the grant is awarded.']},
  {file:'GrantsEditDialog',props:{client:client(),today:'2026-12-11',onClose:nothing},expect:['Offerings can only be linked to a grant']},
  {file:'GrantsGiftDialogs',name:'GiftLinkDialog',props:{client:client(),grant,today:'2026-12-11',locale:'en-US',seedGifts:[],onClose:nothing},
-  expect:['Link an offering','Link offering','An offering counts toward','Choose an offering','No eligible posted grant offerings','Offerings applied to a pledge']},
+  expect:['Link offerings','Link offering','Offerings count toward','Choose from offerings','No eligible posted grant offerings','Offerings applied to a pledge']},
  {file:'GrantsGiftDialogs',name:'GiftUnlinkDialog',props:{client:client(),link,onClose:nothing},expect:['Unlink offering','The offering stops counting']},
  {file:'GrantsStageDialog',props:{client:client(),grant,access:grantAccess,mode:'award',onClose:nothing},expect:['offerings already linked to this grant.']},
- {file:'PaymentsSources',props:{client:client(),access:grantAccess,provider:'test',sources:{gift:true},row,onGuard:nothing},expect:['or change an offering.']},
+ {file:'PaymentsSources',props:{client:client(),access:grantAccess,provider:'test',sources:{gift:true},row,onGuard:nothing},expect:['or change offerings.']},
  {file:'PaymentsSources',props:{client:client(),access:grantAccess,provider:'test',sources:{gift:true},row:{...row,currencyScale:3},onGuard:nothing},
   expect:['Offering comparison requires a two-decimal currency.']},
  {file:'PaymentsSources',props:{client:client(path=>path.includes('candidates')?{candidates:[],page:1,hasMore:false}
@@ -164,6 +164,12 @@ const cases=[
     :{provider:'test',intents:[intent],page:1,hasMore:false}),access:grantAccess},
   act:async h=>{await h.settle();await h.click('Open intent');await tick();},expect:['Simulations leave offerings and receipts unchanged.']}
 ];
+cases.push(
+ {file:'FundraisingPledges',props:{client:client(),access,currency:'USD',reference,donors,seed:{pledges:[pledge]}},
+  act:async h=>{h.click('Import historical pledge');await h.element(node=>node.props?.['aria-label']==='Historical pledge import').props.onSubmit({preventDefault(){}});},expect:['Choose from allies and enter the original pledge terms']},
+ {file:'GiftDetail',props:{client:client(),access,giftId:id(30),reference,donors,seed:{detail:{gift:posted,receipts:[],events:[]}}},
+  act:h=>h.click(/^Acknowledge offering$/i),expect:['Offerings are acknowledged once each.']}
+);
 const unnamed={...donors,nameOf:()=>null};
 const drift=DRIFT_REASONS.map(item=>({linkId:link.linkId,reason:item.value}));
 cases.push(
@@ -192,7 +198,7 @@ const donorField=[{name:'donor',label:'Donor',type:'donor',required:true}];
 for(const [name,read,charity,renamed] of [
  ['required donor field',t=>validateFields(donorField,{},t).errors.donor,'Choose the donor.','Choose the ally.'],
  ['draft donor',t=>draftErrors({},t).donor,'Choose the donor.','Choose the ally.'],
- ['draft allocations',t=>draftErrors({},t).allocations,'A gift needs between 1 and 100 allocations.','An offering needs between 1 and 100 allocations.'],
+ ['draft allocations',t=>draftErrors({},t).allocations,'A gift needs between 1 and 100 allocations.','Enter between 1 and 100 allocations for this offering.'],
  ['draft in-kind method',t=>draftErrors({},t).paymentMethod,'An in-kind gift must use the in-kind method, and only in-kind gifts can.','An in-kind offering must use the in-kind method, and only in-kind offerings can.'],
  ['draft in-kind pledge',t=>draftErrors({},t).pledgeId,'In-kind gifts and fee payments cannot be applied to a pledge.','In-kind offerings and fee payments cannot be applied to a pledge.'],
  ['draft pledge choice',t=>draftErrors({giftType:'cash',giftKind:'pledge_payment',pledgeId:''},t).pledgeId,'Choose the pledge this gift pays.','Choose the pledge this offering pays.'],
@@ -211,6 +217,7 @@ for(const file of new Set(cases.map(spec=>spec.file)))test(`${file} uses the wor
  for(const spec of cases.filter(item=>item.file===file)){
   const out=await render(spec,words);
   for(const text of spec.expect)assert.ok(out.toLowerCase().includes(text.toLowerCase()),`${file}: missing "${text}" in: ${out}`);
+  assert.doesNotMatch(out,/\b(a|an) (offering|ally|individual|agency)\b/i,file);
   // The grant funder is chosen elsewhere; overview panels owned by other screens are not read here.
   if(file!=='FundraisingWorkspace'){// The prior-receipt comparison is a receipt screen and keeps its words.
     const rest=out.split('Compare prior receipts')[0].replace(workspace,''),hit=rest.match(oldWords);
@@ -220,4 +227,30 @@ for(const file of new Set(cases.map(spec=>spec.file)))test(`${file} uses the wor
 test('the fundraising tabs use the workspace words',async()=>{
  const out=await render(cases.find(spec=>spec.file==='FundraisingWorkspace'),words);
  assert.doesNotMatch(out,/\bGifts\b|Import gifts/);
+});
+
+const source=(link,extra={})=>({file:'PaymentsSources',props:{client:client(()=>({settlementId:row.settlementId,eligible:true,version:1,link})),
+ access:grantAccess,provider:'test',sources:{gift:true},row,onGuard:nothing},...extra});
+const linked={kind:'gift',sourceId:id(30),termVersion:null,sourceVersion:3,version:1,current:true};
+
+test('a built-in word keeps its article',async()=>{
+ const wording={gift:{singular:'Contribution',plural:'Contributions'}};
+ const button=cases.find(spec=>spec.file==='FundraisingGifts'&&spec.act);
+ assert.match(await render({...button,props:{...button.props}},wording),/Record a contribution/);
+ assert.match(await render(source(linked),wording),/or change a contribution\./);
+});
+
+// The small business preset calls a gift a "Payment", which already means something else on the payments screens.
+test('payments screens do not say "payment" twice when a gift is called a payment',async()=>{
+ const wording={gift:{singular:'Payment',plural:'Payments'}};
+ const screens=file=>cases.find(spec=>spec.file===file&&(file!=='PaymentsDialog'||spec.name==='PaymentsDialog'));
+ for(const [spec,expect] of [
+  [source(linked),'This simulation does not confirm payment or settle a debt. Compare'],
+  [source(linked,{act:async h=>{await h.settle();await h.click('Remove comparison');}}),'Simulation only. This does not confirm payment or settle a debt.'],
+  [screens('PaymentsWorkspace'),'Simulations leave receipts unchanged.'],
+  [screens('PaymentsDialog'),'No money moves and no receipt changes.']
+ ]){
+  const out=await render(spec,wording);
+  assert.ok(out.includes(expect),`${spec.file}: missing "${expect}" in: ${out}`);
+ }
 });

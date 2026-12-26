@@ -5,7 +5,7 @@ import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import './FundraisingRecognition.css';
 import {useWording} from './wording.jsx';
-import {lower,withArticle as an} from '../../shared/organizationWording.js';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
 
 
 const kinds={soft_credit:'Soft credit',in_honor:'In honor of',in_memory:'In memory of'};
@@ -197,7 +197,7 @@ export function GiftRecognition({client,access,gift,onReload}){
       <select id="fr-rec-type" value={kind} onChange={e=>{setKind(e.target.value);setError('');}}>
        {Object.entries(kinds).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></div>
-     <FundraisingDonorPicker client={activeClient} inputId="fr-rec-party" label={`Recognize ${an(person)} or ${organization}`} value={party} onChange={p=>{setParty(p);setError('');}}/>
+     <FundraisingDonorPicker client={activeClient} inputId="fr-rec-party" label={isBuiltIn(terms.person.singular)&&isBuiltIn(terms.organization.singular)?`Recognize ${an(person)} or ${organization}`:`Recognize from ${lower(terms.person.plural)} or ${lower(terms.organization.plural)}`} value={party} onChange={p=>{setParty(p);setError('');}}/>
      <small>Choose another active record for soft credit. A tribute can honor or remember the {donorWord}.</small>
      <button type="submit">Add recognition</button>
     </form>:null}
