@@ -29,3 +29,5 @@ export const mergedInto=root=>`ARRAY(WITH RECURSIVE tree(id) AS (SELECT ${root}:
 export const recordedFields=row=>row.recorded_name?{recordedName:row.recorded_name,personPartyId:row.person_party_id}:{};
 // Who a column's record is now: itself, or the record it was merged into.
 export const personColumn=(column,as)=>`(public.wimblo_crm_party_group(${column}))[1] AS ${as}`;
+// The name of the record a column's record is now.
+export const currentName=(column,as)=>`(SELECT person.display_name FROM parties person WHERE person.tenant_id=$1 AND person.party_id=(public.wimblo_crm_party_group(${column}))[1]) AS ${as}`;

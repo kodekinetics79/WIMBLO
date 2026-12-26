@@ -10,6 +10,7 @@ import {createFundraisingRepository} from '../../server/production/fundraisingRe
 import {createFundraisingService} from '../../server/production/fundraisingService.js';
 import {createFundraisingSummary} from '../../server/production/fundraisingSummary.js';
 import {createFundraisingStatementService} from '../../server/production/fundraisingStatements.js';
+import {createFundraisingReconciliationService} from '../../server/production/fundraisingReconciliation.js';
 import {createAnnualReceiptService} from '../../server/production/fundraisingAnnualReceipts.js';
 import {createFundraisingReceiptService} from '../../server/production/fundraisingReceipts.js';
 import {listRecognition,readRecognition,writeRecognition} from '../../server/production/fundraisingRecognition.js';
@@ -235,6 +236,9 @@ test('giving after a merge is read as one person and counted once',async t=>{
   for(const p of [old,kept])assert.deepEqual((await f.money.grants.listGrants({...w.input,funderPartyId:p})).grants.map(g=>g.grantId),[grant]);
   const view=(await f.money.grants.getGrant({...w.input,grantId:grant})).grant;
   assert.deepEqual([view.funderPartyId,view.funderPersonId,view.funderRecordedName],[old,kept,'Funder']);
+  assert.equal(view.funderPersonName,'Funder Now');
+  const search=async excludeMerged=>(await createCrmRepository({tenantPool:f.tenantPool}).listParties(w.T,{search:'Funder',limit:1,excludeMerged})).map(z=>z.partyId);
+  assert.deepEqual([await search(false),await search(true)],[[old],[kept]]);
   const link=async giftId=>{const current=(await f.money.grants.getGrant({...w.input,grantId:grant})).grant;
    return w.run(()=>f.money.grants.linkGift({...w.input,grantId:grant,giftId,expectedGiftVersion:1,expectedGrantVersion:current.version}));};
   await assert.rejects(()=>link(unrelated),/funder/);
@@ -271,5 +275,84 @@ test('giving after a merge is read as one person and counted once',async t=>{
   assert.deepEqual(await donor(f,v,lone),alone);
   assert.deepEqual(await donor(f,v,second.partyId),target);
   assert.equal('earlierNames' in await repo.getDonorSummary(v.T,lone),false);
+ });
+});
+
+const issueFor=(f,w,partyId,previewSha256)=>w.run(()=>f.money.statements.issueStatement({...w.input,partyId,basis:'calendar',year:2025,previewSha256,requestId:randomUUID()}));
+
+test('the gaps a merge opens in recognition, statements, exports and names',async t=>{
+ const f=await fixture(t),{repo}=f.money;
+
+ await t.test('a credit both records hold on a voided gift is still marked as a second copy',async()=>{
+  const w=await f.world(),a=(await w.person('Twice Earlier')).partyId,b=(await w.person('Twice Now')).partyId,g=(await w.person('Giver')).partyId;
+  const gift=await w.gift(g,100);await w.credit(gift,a);await w.credit(gift,b);await w.merge(a,b);
+  await w.run(()=>repo.voidGift({tenantId:w.T,actorIdentityId:w.A,giftId:gift,expectedVersion:1,reason:'Entered in error'}));
+  for(const entries of [await credits(f,w,b),(await w.tx(s=>readRecognition(s,{tenantId:w.T,giftId:gift}))).entries]){
+   assert.deepEqual(entries.map(e=>e.status),['ineligible','ineligible']);
+   assert.equal(entries.filter(e=>e.countedElsewhere).length,1);
+  }
+ });
+ await t.test('a credit both records hold on the gift of the person they merged into is marked too',async()=>{
+  const w=await f.world(),a=(await w.person('Self One')).partyId,c=(await w.person('Self Two')).partyId,g=(await w.person('Self Giver')).partyId;
+  const gift=await w.gift(g,100);await w.credit(gift,a);await w.credit(gift,c);await w.merge(a,g);await w.merge(c,g);
+  const entries=await credits(f,w,g);
+  assert.deepEqual(entries.map(e=>e.status),['ineligible','ineligible']);
+  assert.equal(entries.filter(e=>e.countedElsewhere).length,1);
+ });
+ await t.test('two issued statements: the earlier one is named and has to be voided before the survivor\'s is replaced',async()=>{
+  const w=await f.world(),a=(await w.person('Stated Earlier')).partyId,b=(await w.person('Stated Now')).partyId;
+  await w.gift(a,10);await w.gift(b,20);
+  const earlier=await issueFor(f,w,a,(await statementFor(f,w,a)).previewSha256),own=await issueFor(f,w,b,(await statementFor(f,w,b)).previewSha256);
+  await w.merge(a,b);
+  const both=await statementFor(f,w,b);
+  assert.deepEqual(both.blockers.map(z=>z.code),['EARLIER_ISSUED','ALREADY_ISSUED']);
+  assert.match(both.blockers[0].message,/void the earlier statement first/i);
+  const replace=previewSha256=>w.run(()=>f.money.statements.reissueStatement({...w.input,statementId:own.statement.statementId,partyId:b,basis:'calendar',year:2025,previewSha256,requestId:randomUUID(),reasonCode:'other'}));
+  await assert.rejects(()=>replace(both.previewSha256),/void the earlier statement first/i);
+  await assert.rejects(()=>issueFor(f,w,b,both.previewSha256),/void the earlier statement first/i);
+  await w.run(()=>f.money.statements.voidStatement({...w.input,statementId:earlier.statement.statementId,reasonCode:'other'}));
+  const cleared=await statementFor(f,w,b);
+  assert.deepEqual(cleared.blockers.map(z=>z.code),['ALREADY_ISSUED']);
+  assert.equal((await replace(cleared.previewSha256)).statement.cashCents,30);
+ });
+ await t.test('a statement issue that waits on a merge of its donor is refused',async()=>{
+  const w=await f.world(),a=(await w.person('Racing Earlier')).partyId,b=(await w.person('Racing Now')).partyId;
+  await w.gift(a,10);await w.gift(b,20);
+  const preview=await statementFor(f,w,a);
+  const [{r}]=await w.q('SELECT public.wimblo_crm_merge_review_v2($1,$2) r',[a,b]);
+  let merged,issue,settled=false;
+  const committed=new Promise(resolve=>{merged=resolve;});
+  const merging=w.tx(async s=>{
+   await s.query('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6)',[randomUUID(),JSON.stringify(r),reason,randomUUID(),H,'b'.repeat(64)]);
+   issue=issueFor(f,w,a,preview.previewSha256).then(()=>'issued',error=>error.message).finally(()=>{settled=true;});
+   // Hold the merge open until the database shows the issue waiting for it.
+   const waiting=async()=>(await f.owner.withAdminSession(o=>o.query("SELECT count(*)::int n FROM pg_locks l JOIN pg_stat_activity a USING(pid) WHERE NOT l.granted AND a.datname=current_database()"))).rows[0].n;
+   const until=Date.now()+15000;
+   while(!await waiting()){assert.equal(settled,false,'the issue did not wait for the merge');assert.ok(Date.now()<until,'no lock wait seen');}
+   merged();
+  });
+  await Promise.all([merging,committed]);
+  assert.notEqual(await issue,'issued');
+  assert.equal((await w.q("SELECT count(*)::int n FROM fundraising_giving_statements WHERE party_id=$1",[a]))[0].n,0);
+ });
+ await t.test('an earlier record with no giving of its own is not named as the source of any',async()=>{
+  const w=await f.world(),a=(await w.person('Gave Before')).partyId,quiet=(await w.person('Never Gave')).partyId,b=(await w.person('Kept Record')).partyId;
+  await w.gift(a,10);await w.merge(quiet,b);
+  assert.equal('earlierNames' in await repo.getDonorSummary(w.T,b),false);
+  await w.merge(a,b);
+  assert.deepEqual((await repo.getDonorSummary(w.T,b)).earlierNames,['Gave Before']);
+ });
+ await t.test('a merge changes neither the CSV export of the person nor the reconciliation',async()=>{
+  const w=await f.world(),a=(await w.person('Export Earlier')).partyId,b=(await w.person('Export Now')).partyId;
+  await w.gift(a,10);await w.gift(b,20);
+  await issueFor(f,w,a,(await statementFor(f,w,a)).previewSha256);
+  const reconcile=()=>createFundraisingReconciliationService({tenantPool:f.tenantPool,moduleService:{authorize:async()=>({allowed:true})}}).exportReconciliation({...w.input,basis:'calendar',year:2025});
+  const exported=partyId=>f.money.reporting.exportReport({...w.input,definition:{dataset:'gifts',columns:['amountCents','partyId'],filters:[{field:'partyId',operator:'eq',value:partyId}]}});
+  const before=await reconcile(),separate=[await exported(a),await exported(b)];
+  await w.merge(a,b);
+  const after=await reconcile(),person=await exported(b);
+  assert.equal(after.csv,before.csv);assert.deepEqual([after.manifest.status,after.manifest.totals],['matched',before.manifest.totals]);
+  assert.equal(person.rowCount,separate[0].rowCount+separate[1].rowCount);
+  assert.equal((await exported(a)).csv,person.csv);
  });
 });

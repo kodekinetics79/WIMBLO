@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {assertUuid,optionalUuid,expectedVersion,assertIsoDate,requireReason} from './fundraisingRules.js';
 import * as rules from './grantsRules.js';
-import {inGroup,personColumn} from './partyGroup.js';
+import {currentName,inGroup,personColumn} from './partyGroup.js';
 
 // Grants persistence. Every statement names tenant_id explicitly and binds it as $1: row-level security is the second line of
 // defence, never the only one. Dates are cast to text and bigint money to text in SQL so the driver never builds Date objects or
@@ -24,7 +24,7 @@ const RAW_GRANT=`grant_id,funder_party_id,${FUNDER_PERSON('funder_party_id')},na
   decision_date::text AS decision_date,awarded_cents::text AS awarded_cents,award_period_start::text AS award_period_start,award_period_end::text AS award_period_end,external_ref,notes,
   created_by_identity_id,version,created_at,updated_at`;
 const openMilestones=admin=>`FROM grant_milestones m WHERE m.tenant_id=$1 AND m.grant_id=g.grant_id AND m.status='open' AND ($${admin}::boolean OR NOT m.admin_only)`;
-const grantView=admin=>`g.grant_id,g.funder_party_id,p.display_name AS funder_name,p.status AS funder_status,${FUNDER_PERSON('g.funder_party_id')},g.name,g.currency,g.requested_cents::text AS requested_cents,g.stage,g.application_deadline::text AS application_deadline,
+const grantView=admin=>`g.grant_id,g.funder_party_id,p.display_name AS funder_name,p.status AS funder_status,${FUNDER_PERSON('g.funder_party_id')},${currentName('g.funder_party_id','funder_person_name')},g.name,g.currency,g.requested_cents::text AS requested_cents,g.stage,g.application_deadline::text AS application_deadline,
   g.submitted_on::text AS submitted_on,g.decision_date::text AS decision_date,g.awarded_cents::text AS awarded_cents,g.award_period_start::text AS award_period_start,g.award_period_end::text AS award_period_end,
   g.external_ref,g.notes,g.created_by_identity_id,g.version,g.created_at,g.updated_at,
   (SELECT count(*)::int ${openMilestones(admin)}) AS open_milestone_count,(SELECT min(m.due_date)::text ${openMilestones(admin)}) AS next_milestone_due`;
@@ -47,7 +47,7 @@ const refuseKeys=(input,keys)=>{for(const key of keys)if(input[key]!==undefined)
 
 const mapGrant=row=>({
  grantId:row.grant_id,funderPartyId:row.funder_party_id,funderName:row.funder_name??null,
- ...(row.funder_person_id&&row.funder_person_id!==row.funder_party_id?{funderPersonId:row.funder_person_id,...(row.funder_status==='merged'?{funderRecordedName:row.funder_name}:{})}:{}),name:row.name,currency:row.currency,requestedCents:safe(row.requested_cents,'Requested amount'),stage:row.stage,
+ ...(row.funder_person_id&&row.funder_person_id!==row.funder_party_id?{funderPersonId:row.funder_person_id,...(row.funder_status==='merged'?{funderRecordedName:row.funder_name,funderPersonName:row.funder_person_name}:{})}:{}),name:row.name,currency:row.currency,requestedCents:safe(row.requested_cents,'Requested amount'),stage:row.stage,
  applicationDeadline:row.application_deadline,submittedOn:row.submitted_on??null,decisionDate:row.decision_date??null,awardedCents:safeOrNull(row.awarded_cents,'Awarded amount'),
  awardPeriodStart:row.award_period_start??null,awardPeriodEnd:row.award_period_end??null,externalRef:row.external_ref??null,notes:row.notes??null,
  openMilestoneCount:Number(row.open_milestone_count??0),nextMilestoneDue:row.next_milestone_due??null,createdByIdentityId:row.created_by_identity_id,version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at

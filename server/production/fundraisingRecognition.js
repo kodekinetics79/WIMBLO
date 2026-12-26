@@ -26,7 +26,7 @@ function eligible(row){
 }
 // Two records of one person may each hold the same credit on a gift. Both rows stay; one counts.
 function entry(row){
- const counts=eligible(row),repeated=!row.withdrawn_at&&counts&&row.counted_elsewhere===true;
+ const counts=eligible(row),repeated=!row.withdrawn_at&&row.counted_elsewhere===true;
  return {recognitionId:row.recognition_id,partyId:row.person_id??row.party_id,displayName:row.display_name,kind:row.kind,
   status:row.withdrawn_at?'withdrawn':counts&&!repeated?'active':'ineligible',
   createdAt:new Date(row.created_at).toISOString(),withdrawnAt:row.withdrawn_at?new Date(row.withdrawn_at).toISOString():null,

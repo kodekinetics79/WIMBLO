@@ -76,7 +76,7 @@ function Entry({entry,showGift=false}){
    {entry.withdrawnAt?<> · Withdrawn <time dateTime={entry.withdrawnAt}>{entry.withdrawnAt.slice(0,10)}</time> · {entry.reason}</>:null}
   </div>
   {entry.recordedName?<div>Recorded under {entry.recordedName}, an earlier record of this person.</div>:null}
-  {entry.countedElsewhere?<p>This person already holds this credit, so it is counted once. The original record remains in history.</p>:
+  {entry.countedElsewhere?<p>This is a second copy of a credit this person already holds, so it is never counted again. The original record remains in history.</p>:
    entry.status==='ineligible'?<p>This gift or recipient no longer qualifies. The original record remains in history.</p>:null}
  </>;
 }

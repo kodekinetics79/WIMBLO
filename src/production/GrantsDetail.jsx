@@ -55,8 +55,11 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
   const fact=(label,value)=><div key={label}><dt>{label}</dt><dd>{value??'—'}</dd></div>;
   const period=grant.awardPeriodStart&&grant.awardPeriodEnd?`${grant.awardPeriodStart} to ${grant.awardPeriodEnd}`:null;
 
+  const funder=grant.funderRecordedName
+    ?<>{grant.funderPersonName}<div>Recorded under {grant.funderRecordedName}, an earlier record of this organization.</div></>:grant.funderName;
+
   return <article className="fr-detail gr-detail" aria-labelledby="gr-detail-title">
-    <header className="fr-panel-head"><div>{back}<h2 id="gr-detail-title" tabIndex={-1}>{grant.name}</h2><p>{grant.funderName}</p></div>{statusBadge(grant.stage,GRANT_STAGES)}</header>
+    <header className="fr-panel-head"><div>{back}<h2 id="gr-detail-title" tabIndex={-1}>{grant.name}</h2><p>{grant.funderPersonName??grant.funderName}</p></div>{statusBadge(grant.stage,GRANT_STAGES)}</header>
     <p role="status" aria-live="polite" className="gr-live">{notice}</p>
     {resource.status==='error'?inlineError(resource.error,{onReload:resource.reload}):null}
     {writable?<div className="fr-actions">
@@ -65,7 +68,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
       {grant.stage==='awarded'?<button type="button" className="prod-secondary" onClick={open('award')}>Amend award</button>:null}</div>:null}
     {dialog&&dialogs[dialog.name]?dialogs[dialog.name]():null}
     <dl className="fr-facts">
-      {fact('Funder',grant.funderName)}{fact('Requested',money(grant.requestedCents))}{fact('Awarded',Number.isSafeInteger(grant.awardedCents)?money(grant.awardedCents):'Not awarded')}
+      {fact('Funder',funder)}{fact('Requested',money(grant.requestedCents))}{fact('Awarded',Number.isSafeInteger(grant.awardedCents)?money(grant.awardedCents):'Not awarded')}
       {fact('Application deadline',grant.applicationDeadline)}{fact('Submitted on',grant.submittedOn)}{fact('Decision date',grant.decisionDate)}{fact('Award period',period)}
       {fact("Funder's reference",grant.externalRef)}{fact('Open milestones',grant.openMilestoneCount)}
     </dl>

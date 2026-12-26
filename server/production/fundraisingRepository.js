@@ -691,7 +691,9 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
            COALESCE(MAX(gift.amount_cents),0)::text AS largest_gift_cents,
            COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$4::int),0)::text AS current_cents,
            COALESCE(SUM(gift.amount_cents) FILTER (WHERE COALESCE(fa.fiscal_start_year,EXTRACT(YEAR FROM gift.gift_date)::int-CASE WHEN EXTRACT(MONTH FROM gift.gift_date)::int<$6::int THEN 1 ELSE 0 END)=$5::int),0)::text AS previous_cents,
-           ARRAY(SELECT earlier.display_name FROM parties earlier WHERE earlier.tenant_id=$1 AND ${inGroup('earlier.party_id',2)} AND earlier.status='merged' ORDER BY 1) AS earlier_names
+           ARRAY(SELECT earlier.display_name FROM parties earlier WHERE earlier.tenant_id=$1 AND ${inGroup('earlier.party_id',2)} AND earlier.status='merged'
+             AND (EXISTS(SELECT 1 FROM fundraising_gifts own WHERE own.tenant_id=$1 AND own.party_id=earlier.party_id) OR EXISTS(SELECT 1 FROM fundraising_pledges own WHERE own.tenant_id=$1 AND own.party_id=earlier.party_id))
+           ORDER BY 1) AS earlier_names
          FROM fundraising_gifts gift
          LEFT JOIN (SELECT DISTINCT ON (gift_id) gift_id,fiscal_start_year FROM fundraising_fiscal_assignments WHERE tenant_id=$1 ORDER BY gift_id,assignment_version DESC) fa
            ON fa.gift_id=gift.gift_id

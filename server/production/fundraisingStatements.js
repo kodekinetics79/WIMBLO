@@ -23,7 +23,7 @@ const BLOCKERS=Object.freeze({
   NO_ELIGIBLE_GIFTS:'There are no posted gifts to list for this year.',
   TOO_MANY_GIFTS:'This donor has too many gifts in this year for one statement.',
   ALREADY_ISSUED:'A statement for this donor and year is already issued. Open it to void or reissue it.',
-  EARLIER_ISSUED:'An earlier record of this person already has a statement for this year. Void it first.'
+  EARLIER_ISSUED:'An earlier record of this person already has a statement for this year. Void the earlier statement first.'
 });
 
 const invalid=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
@@ -202,9 +202,14 @@ export function createFundraisingStatementService({tenantPool,moduleService,audi
         policy,party:{partyId:party.party_id,displayName:party.display_name,partyType:party.party_type},basis,year,startMonth,currency,gifts});
       if(!built.included.length)codes.push('NO_ELIGIBLE_GIFTS');
       if(gifts.length>MAX_GIFTS||Buffer.byteLength(canonicalJson(built.snapshot),'utf8')>SNAPSHOT_LIMIT_BYTES){codes.push('TOO_MANY_GIFTS');built=null;}
-      const {rows:[issued]}=await session.query(
-        `SELECT statement_id,party_id FROM fundraising_giving_statements WHERE tenant_id=$1 AND ${inGroup('party_id',2)} AND basis=$3 AND year=$4 AND currency=$5 AND status='issued' ORDER BY (party_id=$2) DESC LIMIT 1`,[tenant,partyId,basis,year,currency]);
-      if(issued&&issued.statement_id!==replacing&&party.status!=='merged')codes.push((issued.party_id??partyId)===partyId?'ALREADY_ISSUED':'EARLIER_ISSUED');
+      // After a merge each record may hold its own statement. Another record's is reported first: replacing one's own cannot clear it.
+      const {rows:issued}=await session.query(
+        `SELECT statement_id,party_id FROM fundraising_giving_statements WHERE tenant_id=$1 AND ${inGroup('party_id',2)} AND basis=$3 AND year=$4 AND currency=$5 AND status='issued'`,[tenant,partyId,basis,year,currency]);
+      if(party.status!=='merged'){
+        const open=issued.filter(row=>row.statement_id!==replacing),own=row=>(row.party_id??partyId)===partyId;
+        if(open.some(row=>!own(row)))codes.push('EARLIER_ISSUED');
+        if(open.some(own))codes.push('ALREADY_ISSUED');
+      }
     }else if(!settings&&policy&&profile)codes.push('NO_ELIGIBLE_GIFTS');
     return {built,blockers:codes.map(code=>({code,message:BLOCKERS[code]}))};
   }

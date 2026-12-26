@@ -179,3 +179,16 @@ test('a stale sign-in on recognition shows the shared sentence, not a role requi
  const h=setup(()=>{throw staleSignIn();},{directory:true});h.select();await h.click('Show recognition');
  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/administrator or owner access/);
 });
+
+test('the panel loads a second copy of a credit whether the gift was voided or went to the person\'s own record',async()=>{
+ const donorId=randomUUID(),personId=partyId;
+ for(const [status,donor] of [['voided',donorId],['posted',personId]]){
+  const stored=copy=>({gift_id:giftId,gift_version:2,revision:2,recognition_id:copy?randomUUID():recognitionId,kind:'soft_credit',party_id:personId,person_id:personId,display_name:displayName,
+   party_status:'active',gift_status:status,gift_type:'cash',donor_id:donor,donor_person_id:donor,created_at:row.createdAt,withdrawn_at:null,reason:null,counted_elsewhere:copy});
+  const served=await readRecognition({query:async()=>({rows:[stored(false),stored(true)]})},{tenantId:randomUUID(),giftId});
+  const h=setup(()=>served,{extra:{status,partyId:donor}});await h.open();
+  assert.doesNotMatch(h.html(),/Could not load recognition/);
+  assert.equal(h.html().match(/Ineligible/g).length,2);assert.equal(h.html().match(/second copy of a credit/g).length,1);
+ }
+});
+import {readRecognition} from '../server/production/fundraisingRecognition.js';

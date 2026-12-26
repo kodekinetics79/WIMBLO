@@ -66,6 +66,12 @@ test('constructor requires a tenant pool and a clock function',()=>{
  assert.ok(Object.isFrozen(createGrantsRepository({tenantPool:scripted().pool})));
 });
 
+test('a grant whose funder was merged carries the funder\'s current name beside the recorded one',async()=>{
+ const f=make({'gr-grant:list':[viewRow({funder_status:'merged',funder_person_id:randomUUID(),funder_person_name:'Acme Now'})]});
+ const {grants:[grant]}=await f.repo.listGrants(tenantId,{limit:2,includeAdmin:false});
+ assert.deepEqual([grant.funderName,grant.funderRecordedName,grant.funderPersonName],['Acme Foundation','Acme Foundation','Acme Now']);
+});
+
 // ---- grants: list and detail ----------------------------------------------------------
 
 test('listGrants is a tenant-scoped keyset page with a funder-name join, visibility-filtered counts and a next cursor',async()=>{

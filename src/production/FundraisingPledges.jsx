@@ -35,7 +35,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
   const [status,setStatus]=useState(''),[dialog,setDialog]=useState(null),[more,setMore]=useState({busy:false,error:null});
   const [historical,setHistorical]=useState(null),[historicalError,setHistoricalError]=useState(''),[historicalBusy,setHistoricalBusy]=useState(false);
   const resource=useResource(signal=>api.listPledges({status,limit:PAGE},{signal}),[client,status],seed?.pledges);
-  const names=useDonorNames(donors,(resource.data||[]).map(item=>item.partyId)),money=cents=>formatMoney(cents,currency,locale);
+  const names=useDonorNames(donors,(resource.data||[]).map(item=>item.personPartyId??item.partyId)),money=cents=>formatMoney(cents,currency,locale);
   const gate=resourceGate(resource,{loading:'Opening pledges…'}),pledges=resource.data||[];
   const close=()=>setDialog(null),saved=()=>{setDialog(null);resource.reload();};
   async function importHistorical(event){
@@ -101,7 +101,8 @@ export default function FundraisingPledges({client,access,currency,reference,don
         <th scope="col">Schedule</th>{access.canWrite?
         <th scope="col"><span className="sr-only">Actions</span></th>:null}</tr></thead>
         <tbody>{pledges.map(item=><tr key={item.pledgeId}><th scope="row">{item.name}<br/><small>{labelOf(PLEDGE_FREQUENCIES,item.frequency)}, {item.installments} installments from {item.startDate}</small></th>
-          <td>{names(item.partyId)}</td><td className="fr-num">{money(item.amountCents)}</td><td className="fr-num">{money(item.receivedCents)}</td><td className="fr-num">{money(item.balanceCents)}</td>
+          <td>{names(item.personPartyId??item.partyId)}{item.recordedName?<div>Recorded under {item.recordedName}</div>:null}</td>
+          <td className="fr-num">{money(item.amountCents)}</td><td className="fr-num">{money(item.receivedCents)}</td><td className="fr-num">{money(item.balanceCents)}</td>
           <td className="fr-num">{item.overdueCents>0?<><strong>{money(item.overdueCents)}</strong> <span className="fr-flag"><span aria-hidden="true">!</span> Overdue</span></>:money(0)}</td>
           <td>{statusBadge(item.status,PLEDGE_STATUSES)}</td>
           <td><details><summary>Installments ({item.schedule?.length||0})</summary>

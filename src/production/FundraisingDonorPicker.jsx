@@ -13,7 +13,7 @@ export default function FundraisingDonorPicker({client,value,onChange,error,erro
     setStatus('loading');
     const timer=setTimeout(async()=>{
       try{
-        const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8`,{signal:controller.signal});
+        const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&limit=8&excludeMerged=true`,{signal:controller.signal});
         if(current===generation.current){setResults((result.parties||[]).filter(party=>party.status!=='merged'));setStatus('ready');}
       }catch(caught){if(caught?.name!=='AbortError'&&current===generation.current)setStatus('error');}
     },delay);

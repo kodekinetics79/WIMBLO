@@ -22,7 +22,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const resource=useResource(signal=>api.getGift(giftId,{signal}),[client,giftId],seed?.detail);
   const [dialog,setDialog]=useState(null);
-  const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.partyId]:[]);
+  const gift=resource.data?.gift,names=useDonorNames(donors,gift?[gift.personPartyId??gift.partyId]:[]);
   const gate=resourceGate(resource,{loading:'Opening the gift…'});
   const back=onClose?<button type="button" className="prod-secondary" autoFocus={fromRecognition} onClick={onClose}>{fromRecognition?'Back to recognition':'Back to gifts'}</button>:null;
   if(gate)return <section aria-label="Gift">{back}{gate}</section>;

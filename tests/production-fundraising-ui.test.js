@@ -1130,3 +1130,39 @@ test('the receipt policy wording field says Wimblo adds no tax sentence of its o
   const {default:Policy}=bundle('src/production/ReceiptPolicySettings.jsx');
   assert.match(html(Policy,{client:stubClient({}),canApprove:true,seed:{policy:null,history:[]}}),/Wimblo adds no tax sentence of its own, so include one here if your organization needs it\./);
 });
+
+// A row recorded on an earlier, merged record: partyId is that record, personPartyId is who the donor is now.
+const merged={recordedName:'Old Name',personPartyId:ID(70)};
+const mergedProps=(extra={})=>{
+  const client=stubClient({[`GET /crm/parties/${donor.partyId}`]:{party:{displayName:'Old Name'}},[`GET /crm/parties/${ID(70)}`]:{party:{displayName:'Current Name'}}});
+  return {client,access:fundraisingAccess(packs.enabled,'staff'),currency:'USD',settings,reference:seedAll.reference,locale:'en-US',donors:createDonorDirectory(client),...extra};
+};
+const settled=async(path,props)=>{
+  const h=hookHarness(path);
+  h.render(props);await runEffects(h);await flush();
+  return h.render(props);
+};
+
+test('the gift and pledge registers name the donor as they are now and say which earlier record holds the row',async()=>{
+  const gifts=await settled('src/production/FundraisingGifts.jsx',mergedProps({seed:{gifts:{gifts:[{...gift,...merged}],nextCursor:null,asOf:'2026-11-03'}}}));
+  assert.match(textOf(find(gifts,node=>node.type==='tbody')),/Current NameRecorded under Old Name/);
+  assert.ok(find(gifts,node=>node.props?.['aria-label']==='View gift of $125.00 from Current Name, recorded under Old Name'));
+  const pledges=await settled('src/production/FundraisingPledges.jsx',mergedProps({seed:{pledges:[{...pledge,...merged}]}}));
+  assert.match(textOf(find(pledges,node=>node.type==='tbody')),/Current NameRecorded under Old Name/);
+});
+
+test('gift detail looks up the current donor of a merged gift, for the summary and the correction form',async()=>{
+  const props=mergedProps({giftId:gift.giftId,seed:{detail:{gift:{...gift,...merged},events:[],receipts:[]}}});
+  const h=hookHarness('src/production/GiftDetail.jsx');
+  let tree=h.render(props);await runEffects(h);await flush();tree=h.render(props);
+  assert.match(textOf(tree),/Current Name/);
+  buttonLabelled(tree,'Correct gift').props.onClick();tree=h.render(props);
+  assert.equal(find(tree,node=>node.props?.donor?.partyId).props.donor.displayName,'Current Name');
+});
+
+test('the donor picker asks the server to leave merged records out before it takes its first matches',async()=>{
+  const client=stubClient({'GET /crm/parties':{parties:[]}}),h=hookHarness('src/production/FundraisingDonorPicker.jsx'),props={client,value:null,onChange(){},delay:0};
+  let tree=h.render(props);find(tree,node=>node.type==='input').props.onChange({target:{value:'ann'}});h.render(props);
+  h.effects().at(-1).fn();await flush();
+  assert.equal(queryOf(client.calls[0].path).excludeMerged,'true');
+});
