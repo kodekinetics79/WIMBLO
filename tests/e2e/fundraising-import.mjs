@@ -424,6 +424,11 @@ async function exercise(page,viewer,account,mobile,evidenceDir){
  await checkPanel(admin,detail,{alignStart:true});
  await capture(detail,'import-history-voided');
 
+ // Only the owner may approve the receipt policy, so the owner session does it before the admin issues.
+ assert.equal(await page.evaluate(async({root,policy})=>{
+  const me=await (await fetch('/api/auth/me')).json();
+  return (await fetch(root+'/receipt-policy',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrfToken},body:JSON.stringify(policy)})).status;
+ },{root,policy:{jurisdictionCode:'US-CA',receiptWording:'Synthetic receipt wording for tests only.',statementWording:'Synthetic statement wording for tests only.',statementTitle:'Giving statement',includeReceiptedGifts:true,effectiveFrom:'2025-01-01',approvalReference:'SYNTHETIC-E2E-1',approved:true,expectedVersion:0}}),201);
  // A gift covered only by an issued annual receipt keeps its Void button, so the refusal has to say why.
  const covered=await admin.evaluate(async({root,partyId,designationId})=>{
   const me=await (await fetch('/api/auth/me')).json();

@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {NO_POLICY_MESSAGE,STALE_POLICY_MESSAGE,policyInForce,requirePolicyInForce,receiptPolicyFacts,takeTenantGate} from './fundraisingReceiptPolicy.js';
 import {refuse} from './fundraisingRules.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256} from '../persistence/contract.js';
 import {formatReceiptNumber,receiptSnapshotSha256} from './fundraisingReceipts.js';
@@ -59,7 +60,7 @@ const isCheckViolation=error=>error?.code==='23514'||error?.detail?.pgCode==='23
 const byId=(a,b)=>a.giftId<b.giftId?-1:a.giftId>b.giftId?1:0;
 
 // Pure and deterministic: identical inputs give identical canonical JSON and therefore an identical SHA-256.
-export function buildAnnualReceiptSnapshot({profile,party,calendarYear,currency,gifts,preparedAt}){
+export function buildAnnualReceiptSnapshot({profile,party,calendarYear,currency,gifts,preparedAt,policy=null}){
   if(!Array.isArray(gifts)||!gifts.length||gifts.length>MAX_GIFTS)invalid(`An annual receipt covers between 1 and ${MAX_GIFTS.toLocaleString('en-US')} gifts.`);
   const list=gifts.map(gift=>{
     if(!Number.isSafeInteger(gift.amountCents)||gift.amountCents<1||gift.amountCents>MAX_CENTS)invalid('Gift value must be positive safe integer cents.');
@@ -76,7 +77,8 @@ export function buildAnnualReceiptSnapshot({profile,party,calendarYear,currency,
       signatureLabel:profile.signatureLabel,customFooter:profile.customFooter,approvedByIdentityId:profile.approvedByIdentityId,approvedAt:profile.approvedAt
     },
     recipient:{partyId:party.partyId,displayName:party.displayName},
-    calendarYear,currency,giftCount:list.length,totalCents:Number(total),gifts:list,preparedAt
+    calendarYear,currency,giftCount:list.length,totalCents:Number(total),gifts:list,preparedAt,
+    ...(policy?{policy:receiptPolicyFacts(policy)}:{})
   };
   if(Buffer.byteLength(jsonbText(snapshot),'utf8')>SNAPSHOT_LIMIT_BYTES)invalid('Receipt exceeds the storage limit.');
   return snapshot;
@@ -225,6 +227,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
         if(conflicts.annual)blockers.push({code:'GIFTS_IN_ANNUAL_RECEIPT',message:`${conflicts.annual} of these gifts are already on a prepared or issued annual receipt.`});
         if(conflicts.individual)blockers.push({code:'GIFTS_IN_INDIVIDUAL_RECEIPT',message:`${conflicts.individual} of these gifts have an issued individual receipt.`});
       }
+      if(!await policyInForce(session,tenant))blockers.push({code:'NO_POLICY',message:NO_POLICY_MESSAGE});
       return {partyId,calendarYear:year,eligible,blockers};
     });
   }
@@ -232,6 +235,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
   // Shared by prepare and reissue. Runs inside the caller's transaction after the membership and profile checks.
   async function prepareInSession(session,tenant,actor,{partyId,year,currency,profile,priorReceiptId=null,reissueReason=null}){
     // Serialises annual preparation per party, so two requests cannot both pick the same gifts.
+    const policy=await requirePolicyInForce(session,tenant);
     const party=await readParty(session,tenant,partyId,{lock:true});
     if(party.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
     const summary=await eligibleSummary(session,tenant,partyId,year,currency);
@@ -244,7 +248,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     if(conflicts.annual)refuse('Some of these gifts are already on a prepared or issued annual receipt. Void that receipt first.');
     if(conflicts.individual)refuse('Some of these gifts have an issued individual receipt. Void that receipt first.');
     const gifts=await eligibleGifts(session,tenant,partyId,year,chosen.currency);
-    const snapshot=buildAnnualReceiptSnapshot({profile,party:{partyId:party.party_id,displayName:party.display_name},calendarYear:year,currency:chosen.currency,gifts,preparedAt:now()});
+    const snapshot=buildAnnualReceiptSnapshot({profile,party:{partyId:party.party_id,displayName:party.display_name},calendarYear:year,currency:chosen.currency,gifts,preparedAt:now(),policy});
     const hash=receiptSnapshotSha256(snapshot),annualReceiptId=randomUUID();
     const {rows:[row]}=await session.query(
       `/*fr-annual:insert*/ INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,status,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,
@@ -268,6 +272,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     const partyId=uuid(input.partyId,'Party ID'),year=calendarYear(input.calendarYear),currency=optionalCurrency(input.currency),profileVersion=positiveInt(input.profileVersion,'Profile version');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       const profile=await requireCurrentProfile(session,tenant,profileVersion);
       return prepareInSession(session,tenant,actor,{partyId,year,currency,profile});
     });
@@ -279,6 +284,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     const profileVersion=positiveInt(input.profileVersion,'Profile version');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       const prior=await readReceiptRow(session,tenant,receiptId,{tag:'lock',lock:true});
       if(prior.status!=='voided')refuse('Void the annual receipt before preparing a replacement.');
       if(Number(prior.version)!==expected)conflict('Receipt changed. Refresh before reissuing.');
@@ -300,6 +306,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     if(input.printed!==true||input.handSigned!==true)invalid('Printing and hand-signing must both be confirmed by staff.');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       // Lock order: the receipt, then its gifts in gift_id order. Gift corrections lock the gift first and only read the receipt tables, so they cannot deadlock with this.
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'lock',lock:true});
       if(row.status!=='prepared')refuse(row.status==='issued'?'Receipt was already issued. Repeated issue is not permitted.':'A voided receipt cannot be issued. Prepare a new one.');
@@ -312,12 +319,14 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
          JOIN fundraising_gifts g ON g.tenant_id=a.tenant_id AND g.gift_id=a.gift_id
          WHERE a.tenant_id=$1 AND a.annual_receipt_id=$2 ORDER BY a.gift_id FOR UPDATE OF g`,[tenant,receiptId]);
       const profile=await requireCurrentProfile(session,tenant,Number(row.profile_version));
+      const policy=await requirePolicyInForce(session,tenant);
+      if(stored.policy?.version!==policy.policyVersion)refuse(STALE_POLICY_MESSAGE);
       const party=await readParty(session,tenant,row.party_id);
       if(party.status==='merged')refuse('This receipt identity was merged. Select the surviving party.');
       const current=await eligibleGifts(session,tenant,row.party_id,year,row.currency);
       const changed='Gifts changed since preparation. Void this receipt and prepare it again.';
       if(!sameGifts(current,stored.gifts)||storedRows.length!==current.length||storedRows.some((item,index)=>item.gift_id!==current[index].giftId||dbCents(item.amount_cents,'Gift amount')!==current[index].amountCents))refuse(changed);
-      const rebuilt=buildAnnualReceiptSnapshot({profile,party:{partyId:party.party_id,displayName:party.display_name},calendarYear:year,currency:row.currency,gifts:current,preparedAt:stored.preparedAt});
+      const rebuilt=buildAnnualReceiptSnapshot({profile,party:{partyId:party.party_id,displayName:party.display_name},calendarYear:year,currency:row.currency,gifts:current,preparedAt:stored.preparedAt,policy});
       if(receiptSnapshotSha256(rebuilt)!==row.snapshot_sha256)refuse('Profile or source records changed. Prepare and review a new receipt.');
       if(row.prior_receipt_id){
         const prior=await readReceiptRow(session,tenant,row.prior_receipt_id,{tag:'lock-prior',lock:true});
@@ -368,6 +377,7 @@ export function createAnnualReceiptService({tenantPool,moduleService,auditServic
     const receiptId=uuid(input.annualReceiptId,'Annual receipt ID'),expected=positiveInt(input.expectedVersion,'Expected version'),reason=reasonText(input.reason,'Void reason');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor,input.auditSession);
+      await takeTenantGate(session);
       const row=await readReceiptRow(session,tenant,receiptId,{tag:'lock',lock:true});
       if(row.status!=='prepared'&&row.status!=='issued')refuse('Only a prepared or issued annual receipt can be voided.');
       if(Number(row.version)!==expected)conflict('Receipt changed. Refresh before voiding.');

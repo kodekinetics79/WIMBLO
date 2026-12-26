@@ -392,3 +392,11 @@ test('the annual receipt sources keep money exact, use the injected client only 
   const css=source('src/production/production.css');
   assert.match(css,/\.fr-annual/);
 });
+
+test('a superseded annual draft offers void but not issue',()=>{
+  const under=version=>({...annual,snapshot:{...snapshot,policy:{version,wording:'Synthetic words.'}}}),policy={policy:{policyVersion:2},history:[]};
+  const stale=html(Detail,detailProps(under(1),{policy}));
+  assert.doesNotMatch(stale,/>Issue annual receipt</);assert.match(stale,/>Void annual receipt</);assert.match(stale,/Superseded\./);assert.match(stale,/Void this draft, then prepare its replacement/);
+  const current=html(Detail,detailProps(under(2),{policy}));
+  assert.match(current,/>Issue annual receipt</);assert.doesNotMatch(current,/Superseded/);
+});

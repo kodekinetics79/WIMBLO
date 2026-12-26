@@ -31,7 +31,7 @@ function recordingAnnual(overrides={}){
   return {calls,service:{...Object.fromEntries(NAMES.map(name=>[name,make(name)])),...overrides}};
 }
 const individualService=()=>({
-  ...Object.fromEntries(['getReceiptProfile','approveReceiptProfile','listReceipts','getReceipt','prepareReceipt','issueReceipt','voidReceipt','reissueReceipt'].map(name=>[name,async()=>({receiptId})]))
+  ...Object.fromEntries(['getReceiptProfile','approveReceiptProfile','listReceipts','getReceipt','prepareReceipt','issueReceipt','voidReceipt','reissueReceipt','getReceiptPolicy','approveReceiptPolicy'].map(name=>[name,async()=>({receiptId})]))
 });
 
 function buildApp({role='staff',annualService=recordingAnnual().service,csrf=pass}={}){
@@ -85,10 +85,10 @@ test('mounts exactly the seven annual routes after the individual ones, preview 
     'GET /annual-receipts/preview','GET /annual-receipts','GET /annual-receipts/:annualReceiptId','POST /annual-receipts',
     'POST /annual-receipts/:annualReceiptId/issue','POST /annual-receipts/:annualReceiptId/void','POST /annual-receipts/:annualReceiptId/reissue'
   ]);
-  assert.equal(mounted.length,8+7);
+  assert.equal(mounted.length,10+7);
   assert.ok(annualRoutes.every(route=>route.handlers>=2),'every route runs behind its guard chain');
   assert.ok(mounted.findIndex(route=>route.path==='/annual-receipts/preview')<mounted.findIndex(route=>route.path==='/annual-receipts/:annualReceiptId'));
-  assert.deepEqual(stub.writeCalls,[['owner','admin','staff'],['owner','admin']],'annual writes reuse the staff guard chain; no new role list');
+  assert.deepEqual(stub.writeCalls,[['owner','admin','staff'],['owner','admin'],['owner']],'annual writes reuse the staff guard chain; no new role list');
 });
 
 test('GET preview: static route is not captured by the id route; query is strict; tenant and actor come from the session',async()=>{

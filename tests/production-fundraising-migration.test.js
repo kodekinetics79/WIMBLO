@@ -8,7 +8,7 @@ import {CAPABILITY_CATALOG} from '../server/production/moduleService.js';
 
 const NAME='fundraising-pack-v1';
 const VERSION=22;
-const LATEST=77;
+const LATEST=80;
 const squash=sql=>sql.replace(/\s+/g,' ').trim();
 const migration=()=>MIGRATIONS.find(entry=>entry.name===NAME);
 const statements=()=>migration().statements.map(squash);
@@ -119,15 +119,18 @@ test('the fundraising migration is version 22, history is checksum-pinned except
  assert.equal(MIGRATIONS[70].name,'payment-settlements');
  assert.equal(MIGRATIONS[71].name,'payment-sources');
  assert.equal(MIGRATIONS[72].name,'intelligence-priorities');
- assert.equal(MIGRATIONS.at(-1).name,'fundraising-ledger-guard-repair');
+ assert.equal(MIGRATIONS[76].name,'fundraising-ledger-guard-repair');
+ assert.equal(MIGRATIONS[77].name,'fundraising-receipt-policy');
+ assert.equal(MIGRATIONS[78].name,'fundraising-giving-statements');
+ assert.equal(MIGRATIONS[79].name,'fundraising-document-files');
  assert.equal(MIGRATIONS.filter(entry=>entry.name===NAME).length,1);
  assert.equal(migration().version,VERSION);
  // Migration 20 comes from another change set that may still be edited, so it is deliberately left out of the pin.
  const history=MIGRATIONS.filter(entry=>entry.version<=21&&entry.version!==20).map(entry=>entry.checksum);
  assert.equal(history.length,20);
  assert.equal(createHash('sha256').update(history.join('\n')).digest('hex'),'fdcc83485339042c7e7ea015f6bcd726fee4246e31fb047ca29f05539153b952');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,LATEST],'a v21 database upgrades by applying migrations 22 through 77 in order');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,19))).pending.map(entry=>entry.version),[20,21,VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,LATEST]);
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,LATEST],'a v21 database upgrades by applying migrations 22 through 80 in order');
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,19))).pending.map(entry=>entry.version),[20,21,VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,LATEST]);
 });
 
 test('exactly ten fundraising tables are created, in dependency order, with the contracted column names',()=>{
