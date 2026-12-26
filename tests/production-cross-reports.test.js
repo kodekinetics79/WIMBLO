@@ -14,7 +14,7 @@ const range={from:'2026-01-01',to:'2026-06-15'};
 const eventId=randomUUID();
 const body=key=>key==='event_then_giving'?{...range,eventId,withinDays:30}:{...range};
 const WHO={members_giving:['owner','admin','staff'],event_then_giving:['owner','admin','staff','viewer'],
- volunteers_giving:['owner','admin','staff'],dues_settled:['owner','admin']};
+ volunteers_giving:['owner','admin','staff'],dues_settled:['owner','admin'],tickets_paid:['owner','admin']};
 
 function harness({states={},rows=[],events=[]}={}){
  const sql=[],audits=[],asked=[],transactions=[];
@@ -32,7 +32,8 @@ const refused={code:'PERSISTENCE_TENANT_ISOLATION'};
 test('each report names its sources as dataset keys, and no role list of its own',()=>{
  assert.deepEqual(Object.fromEntries(Object.entries(CROSS_REPORTS).map(([key,report])=>[key,report.sources])),{
   members_giving:['memberships','gifts'],event_then_giving:['event_registrations','gifts'],
-  volunteers_giving:['volunteer_hours','gifts'],dues_settled:['membership_dues','settlements','offline_payments']});
+  volunteers_giving:['volunteer_hours','gifts'],dues_settled:['membership_dues','settlements','offline_payments'],
+  tickets_paid:['event_registrations','offline_payments']});
  for(const report of Object.values(CROSS_REPORTS))for(const source of report.sources)assert.ok(REPORT_DATASETS[source],source);
  const code=readFileSync(new URL('../server/production/crmCrossReports.js',import.meta.url),'utf8');
  assert.doesNotMatch(code,/'(owner|admin|staff|viewer)'\s*,/);
@@ -55,7 +56,7 @@ test('every role against every report: list, run and export',async()=>{
 
 test('one closed source refuses the whole report without naming it, and leaves it out of the list',async()=>{
  for(const [module,closed] of [['membership',['members_giving','dues_settled']],['fundraising',['members_giving','event_then_giving','volunteers_giving']],
-   ['events',['event_then_giving']],['volunteer',['volunteers_giving']],['payments',['dues_settled']],['core',Object.keys(WHO)]]){
+   ['events',['event_then_giving','tickets_paid']],['volunteer',['volunteers_giving']],['payments',['dues_settled','tickets_paid']],['core',Object.keys(WHO)]]){
   const {service,sql}=harness({states:{[module]:'disabled'}});
   const {reports}=await service.list(caller('owner'));
   assert.deepEqual(reports.map(report=>report.key),Object.keys(WHO).filter(key=>!closed.includes(key)),module);
@@ -80,7 +81,7 @@ test('a paused module stays readable and says so; volunteer hours follow their o
 test('an old sign-in is refused for reports on records that need a recent one, and the list says so',async()=>{
  const {service}=harness(),{reports}=await service.list(caller('owner',60));
  assert.deepEqual(reports.map(report=>[report.key,report.signInNeeded]),
-  [['members_giving',true],['event_then_giving',false],['volunteers_giving',false],['dues_settled',true]]);
+  [['members_giving',true],['event_then_giving',false],['volunteers_giving',false],['dues_settled',true],['tickets_paid',true]]);
  await assert.rejects(()=>service.run({...caller('owner',60),key:'members_giving',body:{...range}}),refused);
  await service.run({...caller('owner',60),key:'volunteers_giving',body:{...range}});
 });
@@ -124,7 +125,7 @@ test('a period longer than 366 days is refused for a run and an export by the ru
 test('every table a report or the event list reads is limited to the tenant',async()=>{
  const count=text=>text.split('tenant_id=$1').length-1;
  assert.deepEqual(Object.fromEntries(Object.entries(CROSS_REPORTS).map(([key,report])=>[key,count(report.sql(REPORT_DATASETS))])),
-  {members_giving:5,event_then_giving:7,volunteers_giving:5,dues_settled:13});
+  {members_giving:5,event_then_giving:10,volunteers_giving:5,dues_settled:15,tickets_paid:11});
  const {service,sql}=harness();
  await service.list(caller('owner'));
  assert.equal(count(sql.find(query=>query.text.startsWith('/*cross:events*/')).text),1);
