@@ -3,7 +3,7 @@
 // A gift recorded in Fundraising is linked to the paid event by keyboard, read by staff, and unlinked.
 import assert from 'node:assert/strict';
 import {noOverflow,openPeople,responseFor} from './core-journey.mjs';
-import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {button,checkDialog,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
 
 const events='/api/events',payments='/api/payments/offline',fundraising='/api/fundraising';
 const paidEvent='Harvest supper',freeEvent='Open garden morning';
@@ -23,14 +23,6 @@ async function saved(page,path,modal,label,status=200){
  assert.equal(response.status(),status,path);
  await modal.waitFor({state:'hidden'});
  return {result:await response.json(),body:response.request().postDataJSON()};
-}
-
-// A tall window for the axe pass, at the same width: a form longer than a 320 px phone is otherwise half scrolled away.
-async function checkDialog(page,form){
- const size=page.viewportSize();
- await page.setViewportSize({width:size.width,height:2000});
- await checkPanel(page,form);
- await page.setViewportSize(size);
 }
 
 async function createEvent(page,name,price){
