@@ -319,7 +319,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
     loadSavedReports();
     return()=>{reportsRequest.current?.abort();reportsRequest.current=null;};
   },[client]);
-  useEffect(()=>{if(savedReports.focus)reportsHeading.current?.focus();},[savedReports.history]);
+  useEffect(()=>{const free=hold.claim();if(free&&savedReports.focus)reportsHeading.current?.focus();},[savedReports.history]);
   function openSavedReport(report){
     const definition=report.definition;
     if(!options.some(item=>item.dataset===definition?.dataset)||!Array.isArray(definition.filters??[])||definition.filters?.some(filter=>!filter)

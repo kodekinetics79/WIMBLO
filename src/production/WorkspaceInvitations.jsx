@@ -71,7 +71,8 @@ export default function WorkspaceInvitations({client, role}) {
     return () => {controller.abort(); token.state = empty; session.current = null;};
   }, [client, role]);
   useEffect(() => {
-    if (state.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && state.focus) destination.current?.focus();
   }, [state]);
 
   if (role !== 'owner') return null;

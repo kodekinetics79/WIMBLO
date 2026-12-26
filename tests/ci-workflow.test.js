@@ -99,3 +99,20 @@ test('the isolated object-store fixture uses pinned source and caches its image 
  assert.match(workflow,/docker load -i "\$RUNNER_TEMP\/wimblo-minio-image\/minio\.tar"/);
  assert.doesNotMatch(workflow,/minio\/minio:latest/);
 });
+
+test('the browser job shares the journeys between machines and every journey still runs exactly once',async()=>{
+ const job=workflow.match(/^ {2}browser:\n[\s\S]*?(?=^ {2}\w)/m)[0];
+ const parts=job.match(/part:\s*\[([^\]]+)\]/)?.[1].split(',').map(part=>part.trim().replaceAll("'",''));
+ assert.ok(parts?.length>1,'The journeys take too long for one machine');
+ assert.match(job,/fail-fast: false/);
+ assert.match(job,/E2E_PART: \$\{\{ matrix\.part \}\}/);
+ const spec=read('tests/e2e/product.spec.mjs');
+ assert.match(spec,/^import test from '\.\/part\.mjs';$/m);
+ assert.doesNotMatch(spec,/node:test/);
+ const {inPart}=await import('./e2e/part.mjs');
+ const seen=Array(65).fill(0);
+ for(const part of parts){const mine=inPart(part);seen.forEach((_,index)=>{if(mine())seen[index]++;});}
+ assert.deepEqual([...new Set(seen)],[1]);
+ const all=inPart();assert.equal(seen.every(()=>all()),true,'without a part every journey runs');
+ for(const wrong of ['','3/2','0/2','1','all'])assert.throws(()=>inPart(wrong),/E2E_PART/);
+});

@@ -110,7 +110,7 @@ export default function WorkspaceConnection({client,role}) {
     load(token);
     return()=>{session.current=null;credential.current='';controller.abort();};
   },[client,role]);
-  useEffect(()=>{if(state.focus)destination.current?.focus();},[state]);
+  useEffect(()=>{const free=hold.claim();if(free&&state.focus)destination.current?.focus();},[state]);
 
   if(role!=='owner')return null;
   const token=session.current;

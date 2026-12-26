@@ -109,7 +109,8 @@ export default function WorkspaceModules({client, onChanged}) {
     return () => scope.current?.abort();
   }, [client]);
   useEffect(() => {
-    if (!focus) return;
+    const free = hold.claim();
+    if (!free || !focus) return;
     if (focus.to === 'message') message.current?.focus();
     else if (focus.to === 'reason') reason.current?.focus();
     else document.getElementById(focus.to)?.focus();
