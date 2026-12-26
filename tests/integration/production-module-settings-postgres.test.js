@@ -94,7 +94,21 @@ test('module settings over HTTP: lifecycle, roles, stale version, dependency, re
 
  // Two admins act on the same version at once: exactly one wins.
  assert.equal((await change(owners.a,'events','enable',4)).status,200);
- const race=await Promise.all([change(owners.a,'events','suspend',5),change(others.admin,'events','suspend',5)]);
+ // Holding the tenant's lifecycle lock makes both requests wait on it, so they really do overlap.
+ const race=await owner.withAdminSession(async session=>{
+  let requests;
+  await session.query('BEGIN');
+  try{
+   await session.query("SELECT pg_advisory_xact_lock(hashtextextended('wimblo:module:' || $1::text,0))",[tenantA]);
+   requests=Promise.all([change(owners.a,'events','suspend',5),change(others.admin,'events','suspend',5)]);
+   requests.catch(()=>{});
+   const waiting=async()=>(await session.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n;
+   let seen=0;
+   for(const deadline=Date.now()+15_000;Date.now()<deadline&&(seen=await waiting())<2;)await new Promise(resolve=>setTimeout(resolve,50));
+   assert.equal(seen,2,'both changes wait for the tenant lock');
+  }finally{await session.query('ROLLBACK');}
+  return requests;
+ });
  assert.deepEqual(race.map(result=>result.status).sort(),[200,409]);
  const after=await events(owners.a);assert.equal(after.state,'suspended');assert.equal(after.version,6);
 

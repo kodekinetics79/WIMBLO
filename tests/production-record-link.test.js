@@ -161,7 +161,18 @@ test('an old link to an area that is off says it is unavailable instead of silen
   assert.match(app.html(),/role="alert">This capability is unavailable for this organization\./);
  }finally{app.close();}
  const home=await open('/',directory);
- try{assert.doesNotMatch(home.html(),/capability is unavailable/);}finally{home.close();}
+ try{assert.doesNotMatch(home.html(),/capability is unavailable|not available to you/);}finally{home.close();}
+});
+
+test('an unknown address or a link your role cannot open says the area is not available to you',async()=>{
+ for(const [path,role] of [['/?view=nowhere','staff'],['/?view=audit','staff'],['/?view=settings','viewer']]){
+  const app=await open(path,directory,role);
+  try{
+   assert.equal(app.page.current(),'/',path);
+   assert.match(app.html(),/role="alert">This area is not available to you\./,path);
+   assert.doesNotMatch(app.html(),/capability is unavailable/,path);
+  }finally{app.close();}
+ }
 });
 
 test('a link to a merged person opens the surviving record, replaces the id and says so',async()=>{

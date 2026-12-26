@@ -25,29 +25,30 @@ const CONFIRM = {enable: 'Turn on module', suspend: 'Pause module', retire: 'Sta
 const verb = (action, state) => action === 'enable' ? {suspended: 'Resume', retiring: 'Turn back on'}[state] ?? 'Turn on'
   : {suspend: 'Pause', retire: 'Retire', disable: 'Turn off'}[action];
 const history = 'Your reason is kept permanently in the change history.';
-// Say only what still works. Reports & data exports these modules' records; Intelligence leaves the menu when not on.
-const EXPORTS = new Set(['core', 'sales', 'fundraising', 'grants']);
-const STOPS = {events: 'Helper check-in', volunteer: 'Volunteer self-service'};
-const CORE_PAUSE = ' Paused areas that need it are hidden from the menu.';
-const note = ({code, state}) => {
-  if (state !== 'suspended' && state !== 'retiring') return null;
+// Say only what still works. Every module but Intelligence has report datasets; Intelligence leaves the menu when not on.
+const EXPORTS = new Set(['core', 'sales', 'marketing', 'service', 'events', 'membership', 'fundraising', 'grants', 'volunteer', 'payments']);
+const STOPS = {events: 'Helper check-in', membership: 'Member self-service', volunteer: 'Volunteer self-service'};
+// Where only part of a paused module's records can be exported: the sentence for the panel and for the card.
+const PARTLY = {marketing: ['campaigns only from Reports & data', 'Only campaigns can be exported.'],
+  volunteer: ['sign-ups from Reports & data, but not hours while it is paused', 'Sign-ups can be exported, hours cannot.']};
+const note = ({code, state}) => { if (state !== 'suspended' && state !== 'retiring') return null;
   if (code === 'intelligence') return state === 'suspended' ? 'Hidden from the menu until resumed.' : 'Hidden from the menu.';
   const off = STOPS[code] ? ` ${STOPS[code]} is off.` : '';
   if (state === 'retiring') return (code === 'core' ? 'Read-only. Turn it back on to make changes.' : 'Read-only until it is turned off.') + off;
-  return `Records can be viewed${EXPORTS.has(code) ? ' and exported' : ''}, not added or changed.${off}${code === 'core' ? CORE_PAUSE : ''}`;
-};
+  if (PARTLY[code]) return `Records can be viewed, not added or changed. ${PARTLY[code][1]}${off}`;
+  return `Records can be viewed${EXPORTS.has(code) ? ' and exported' : ''}, not added or changed.${off}`; };
 function effect(action, {code, name}) {
   const stops = STOPS[code] ? ` ${STOPS[code]} stops.` : '';
   const text = {
     enable: () => `${name} appears in the menu for people whose role allows it.`,
     suspend: () => code === 'intelligence' ? `${name} leaves the menu and its suggestions cannot be opened until you resume it.`
       : `People whose role allows it can view ${name} records but cannot add or change them until you resume it.`
-        + (EXPORTS.has(code) ? ' Owners and administrators can still export them from Reports & data.' : '')
-        + stops + (code === 'core' ? CORE_PAUSE : ''),
+        + (EXPORTS.has(code) ? ` Owners and administrators can still export ${PARTLY[code]?.[0] ?? 'them from Reports & data'}.` : '')
+        + stops,
     retire: () => (code === 'intelligence' ? `${name} leaves the menu, ready to be turned off.` : `${name} becomes read-only, ready to be turned off.`)
       + ` Records are kept and you can turn it back on.${stops}`,
     disable: () => `${name} leaves the menu and its records cannot be opened until it is turned on again. Records are kept. `
-      + 'Waiting background work for this module, such as reminders or acknowledgements, will not be sent and does not restart when the module is turned on again.',
+      + 'Background work that comes due while the module is off, such as reminders or acknowledgements, is not sent. Jobs due after it is turned on again still run.',
   }[action]();
   return `${text} ${history}`;
 }

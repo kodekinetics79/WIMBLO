@@ -353,6 +353,9 @@ export function DirectoryPreview({parties,status,more,open,onRetry,onBrowse}){
 }
 
 const UNAVAILABLE='This capability is unavailable for this organization.';
+const NOT_FOR_YOU='This area is not available to you.';
+const ALL_ON=['core','sales','marketing','service','events','membership','fundraising','grants','volunteer','intelligence','payments']
+ .map(code=>({code,state:'enabled',capabilities:{read:true,write:true}}));
 const Loading=()=> <section className="prod-state" role="status"><span className="prod-skeleton"/>Opening this workspace…</section>;
 
 // One screen for a missing record, another workspace's record and a record this role may not open, so it never says which.
@@ -362,21 +365,23 @@ function RecordUnavailable({onHome}){
  return <section className="prod-state"><h1 ref={heading} tabIndex={-1}>Record not available</h1><p>This record is not available to you, or it no longer exists.</p><button type="button" onClick={onHome}>Go to Home</button></section>;
 }
 
+function workspaceNavigation(modules,role,synthetic){
+ const items=navigationForModules(modules,role);
+ const core=modules.find(item=>item.code==='core');
+ if(['owner','admin','staff','viewer'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
+  items.splice(items.findIndex(item=>item.key==='people')+1,0,{key:'directory',label:'Lists & views',writable:moduleAllows(core,'write')});
+ }
+ if(['owner','admin'].includes(role)&&core?.state!=='disabled'&&moduleAllows(core,'read')){
+  items.push({key:'audit',label:'Audit log',writable:false});
+  items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
+ }
+ if(!synthetic)items.push({key:'security',label:'Account security',writable:false});
+ items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
+ return items;
+}
+
 export default function CrmWorkspace({client,session,memberships=[],modules=[],onSwitchTenant,onSignOut,onRecoverySaved,onInvitationAccepted,onModulesChanged,synthetic=false,onReset,initialRoute,initialParties=null,initialMobile,initialRailCollapsed}){
- const navigation=useMemo(()=>{
-  const items=navigationForModules(modules,session.membership.role);
-  const core=modules.find(item=>item.code==='core');
-  if(['owner','admin','staff','viewer'].includes(session.membership.role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
-   items.splice(items.findIndex(item=>item.key==='people')+1,0,{key:'directory',label:'Lists & views',writable:moduleAllows(core,'write')});
-  }
-  if(['owner','admin'].includes(session.membership.role)&&core?.state!=='disabled'&&moduleAllows(core,'read')){
-   items.push({key:'audit',label:'Audit log',writable:false});
-   items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
-  }
-  if(!synthetic)items.push({key:'security',label:'Account security',writable:false});
-  items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
-  return items;
- },[modules,session.membership.role,synthetic]);
+ const navigation=useMemo(()=>workspaceNavigation(modules,session.membership.role,synthetic),[modules,session.membership.role,synthetic]);
  const requested=initialRoute||(typeof window!=='undefined'?new URLSearchParams(window.location.search).get('view'):null)||'home';
  const [route,setRoute]=useState(navigation.some(item=>item.key===requested)?requested:'home'),[parties,setParties]=useState(initialParties||[]),[serverPartyCount,setServerPartyCount]=useState(initialParties?.length??0),[partyStatus,setPartyStatus]=useState(initialParties?'ready':'idle'),[partyHasMore,setPartyHasMore]=useState((initialParties?.length??0)===PARTY_PAGE_SIZE),[partyPaging,setPartyPaging]=useState(false),[selected,setSelected]=useState(initialParties?.[0]||null),[creating,setCreating]=useState(false),[query,setQuery]=useState(''),[searchResults,setSearchResults]=useState([]),[searchState,setSearchState]=useState('idle'),[drawer,setDrawer]=useState(false),[mobile,setMobile]=useState(initialMobile??(typeof window!=='undefined'&&window.matchMedia?.('(max-width: 700px)').matches)),[notice,setNotice]=useState('');
  const [guided,setGuided]=useState(null);
@@ -465,14 +470,15 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   if(typeof window==='undefined'||initialRoute)return;
   function restore(traversal=false){
    const link=readLink(window.location.href),target=linkTarget(link),next=target.view;
-   // A link to a record gets the record screen; a link to an area that is off says so on Home.
-   const off=next!==link.view&&!link.id;
+   // A link to a record gets the record screen. Any other refused link says why on Home: the module is off, or the
+   // address is unknown or closed to this role.
+   const refused=next===link.view||link.id?'':workspaceNavigation(ALL_ON,session.membership.role,synthetic).some(item=>item.key===link.view)?UNAVAILABLE:NOT_FOR_YOU;
    // A refused record keeps its address, so reload and Back show the same screen.
    if(target.linked?.status!=='unavailable'&&(next!==link.view||link.invalid||link.id&&!target.id))window.history.replaceState({},'',linkPath(window.location.href,next,target.id));
    const show=()=>{
     traversal?showRoute(next):setRoute(next);
     setLinked(target.linked);
-    if(off)setNotice(UNAVAILABLE);
+    if(refused)setNotice(refused);
     if(target.unsupported)setNotice('A link cannot open a single record in this area yet. Find the record in the list.');
    };
    if(traversal&&leaveGuard.current&&next!=='security'){
@@ -500,7 +506,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
   pendingDirectory.current=request;
   setPartyStatus('loading');
   // The first load runs right after an old link is refused, so it keeps that notice.
-  setNotice(current=>current===UNAVAILABLE?current:'');
+  setNotice(current=>current===UNAVAILABLE||current===NOT_FOR_YOU?current:'');
   try{
    const result=await client.request(`/crm/parties?limit=${PARTY_PAGE_SIZE}&offset=0`);
    if(pendingDirectory.current!==request)return;

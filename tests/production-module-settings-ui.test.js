@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {REPORT_DATASETS} from '../server/production/crmReportingService.js';
 
 const source=readFileSync(new URL('../src/production/WorkspaceModules.jsx',import.meta.url),'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -100,7 +101,7 @@ test('pause, retire and turn off explain their effect and need confirmation',asy
  const off=await ready(()=>({modules:list(['retiring',['enable','disable']])}));
  off.click('Turn off Events');
  assert.match(off.html(),/cannot be opened until it is turned on again/);
- assert.match(off.html(),/Waiting background work for this module, such as reminders or acknowledgements, will not be sent and does not restart when the module is turned on again\./);
+ assert.match(off.html(),/Background work that comes due while the module is off, such as reminders or acknowledgements, is not sent\. Jobs due after it is turned on again still run\./);
 });
 
 for(const [label,cause,expected] of [
@@ -130,25 +131,44 @@ test('load failures offer retry, denied access says why and an empty list is sta
  assert.match(denied.html(),/owner or administrator/);
 });
 
-test('pause text and card notes promise only what each module still does',async()=>{
- const of=async(code,name)=>{
-  const h=await ready(()=>({modules:[module_(code,name,'enabled',['suspend'])]}));
-  h.click('Pause '+name);
-  return h.html();
- };
- for(const [code,name] of [['core','CRM Core'],['sales','Sales'],['fundraising','Fundraising'],['grants','Grants']])
-  assert.match(await of(code,name),new RegExp(`view ${name} records[\\s\\S]*still export them from Reports`),code);
- for(const [code,name] of [['marketing','Marketing'],['service','Service'],['events','Events'],['membership','Membership'],['volunteer','Volunteer'],['payments','Payments']]){
-  const html=await of(code,name);
-  assert.match(html,new RegExp(`view ${name} records`),code);assert.doesNotMatch(html,/export/i,code);
+const NAMES={core:'CRM Core',sales:'Sales',marketing:'Marketing',service:'Service',events:'Events',membership:'Membership',
+ fundraising:'Fundraising',grants:'Grants',volunteer:'Volunteer',intelligence:'Intelligence',payments:'Payments'};
+const datasetsOf=(code,blocked=false)=>Object.entries(REPORT_DATASETS)
+ .filter(([,spec])=>(spec.module??'core')===code&&Boolean(spec.requiresEnabled)===blocked).map(([key])=>key).sort();
+const pausing=async code=>{
+ const h=await ready(()=>({modules:[module_(code,NAMES[code],'enabled',['suspend'])]}));
+ h.click('Pause '+NAMES[code]);
+ return h.html();
+};
+const pausedCard=async code=>(await ready(()=>({modules:[module_(code,NAMES[code],'suspended',['enable'])]}))).html();
+
+// The wording names what stays exportable, so it is checked against the report datasets themselves.
+test('pause text and card notes match what Reports & data can still export',async()=>{
+ assert.deepEqual(Object.values(REPORT_DATASETS).map(spec=>spec.module??'core').filter(code=>!NAMES[code]),[],'a dataset for an unknown module');
+ for(const spec of Object.values(REPORT_DATASETS))assert.deepEqual([...spec.exportRoles],['owner','admin']);
+ assert.deepEqual(Object.keys(NAMES).filter(code=>!datasetsOf(code).length),['intelligence']);
+ assert.deepEqual(Object.keys(NAMES).filter(code=>datasetsOf(code,true).length),['volunteer'],'a new paused-blocked dataset needs new wording');
+ assert.deepEqual([datasetsOf('volunteer'),datasetsOf('volunteer',true),datasetsOf('marketing')],[['volunteer_signups'],['volunteer_hours'],['marketing_campaigns']]);
+ for(const code of ['core','sales','service','events','membership','fundraising','grants','payments']){
+  assert.match(await pausing(code),new RegExp(`view ${NAMES[code]} records[\\s\\S]*still export them from Reports`),code);
+  assert.match(await pausedCard(code),/Records can be viewed and exported, not added or changed\./,code);
  }
- assert.match(await of('volunteer','Volunteer'),/Volunteer self-service stops/);
- const hidden=await of('intelligence','Intelligence');
+ assert.match(await pausing('volunteer'),/can still export sign-ups from Reports &amp; data, but not hours while it is paused\./);
+ assert.match(await pausedCard('volunteer'),/Records can be viewed, not added or changed\. Sign-ups can be exported, hours cannot\. Volunteer self-service is off\./);
+ assert.match(await pausing('marketing'),/can still export campaigns only from Reports &amp; data\./);
+ assert.match(await pausedCard('marketing'),/Records can be viewed, not added or changed\. Only campaigns can be exported\./);
+});
+
+test('pause text names the self-service that stops and claims nothing about other areas',async()=>{
+ assert.match(await pausing('volunteer'),/Volunteer self-service stops/);
+ assert.match(await pausing('events'),/Helper check-in stops/);
+ assert.match(await pausing('membership'),/Member self-service stops/);
+ assert.match(await pausedCard('membership'),/Member self-service is off\./);
+ assert.match(await pausedCard('events'),/Helper check-in is off\./);
+ assert.doesNotMatch(await pausing('core')+await pausedCard('core'),/hidden from the menu/i);
+ const hidden=await pausing('intelligence');
  assert.match(hidden,/leaves the menu/);assert.doesNotMatch(hidden,/can view|export/i);
- const paused=await ready(()=>({modules:[module_('intelligence','Intelligence','suspended',['enable','retire']),module_('events','Events','suspended',['enable','retire'])]}));
- assert.match(paused.html(),/Hidden from the menu/);
- assert.match(paused.html(),/Records can be viewed, not added or changed\. Helper check-in is off\./);
- assert.doesNotMatch(paused.html(),/export/i);
+ assert.match(await pausedCard('intelligence'),/Hidden from the menu/);
 });
 
 test('Core states what is true of it now and why it cannot be paused',async()=>{
@@ -157,7 +177,7 @@ test('Core states what is true of it now and why it cannot be paused',async()=>{
  assert.match(on.html(),/To pause CRM Core, first pause or turn off: Events\./);
  const paused=await ready(()=>({modules:[module_('core','CRM Core','suspended',['enable'])]}));
  assert.doesNotMatch(paused.html(),/stays on/);
- assert.match(paused.html(),/>Paused<[\s\S]*viewed and exported[\s\S]*Paused areas that need it are hidden from the menu\./);
+ assert.match(paused.html(),/>Paused<[\s\S]*viewed and exported[\s\S]*/);
  const retiring=await ready(()=>({modules:[module_('core','CRM Core','retiring',['enable'])]}));
  assert.doesNotMatch(retiring.html(),/until it is turned off|stays on/);
  assert.match(retiring.html(),/Turn it back on to make changes\./);
@@ -201,4 +221,66 @@ test('invalid fields point at their error text',async()=>{
   assert.equal(h.named(name).props['aria-describedby'],`module-error-${name}`);
   assert.match(h.html(),new RegExp(`id="module-error-${name}"`));
  }
+});
+
+// The app shell: what the menu receives after a save whose read returns late.
+function shell(){
+ const state=[],effects=[];let index=0,listener=()=>{},logout={};
+ const react={...React,
+  useState(initial){const i=index++;if(!(i in state))state[i]=initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
+  useRef(initial){return state[index++]??={current:initial};},
+  useEffect(fn){effects.push(fn);}
+ };
+ let tenant='a';
+ const client={synthetic:false,clear(){},setCsrf(){},subscribeSession(next){listener=next;return()=>{};},
+  restore:async()=>({identity:{identityId:'me'},membership:{membershipId:tenant,role:'owner'}}),
+  async request(path,options={}){
+   if(path==='/auth/tenant'){tenant=options.body.membershipId;return {};}
+   if(path==='/auth/logout')return new Promise((resolve,reject)=>{logout={resolve,reject};});
+   return path==='/modules'?{modules:[module_(tenant,'Workspace '+tenant,'enabled',[])]}:{memberships:[]};
+  }};
+ const Workspace=()=>null,stub={__esModule:true,default:()=>null,WordingProvider:()=>null};
+ const code=transformSync(readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
+ const module={exports:{}};
+ new Function('require','module','exports',code)(id=>id==='react'?react:id==='./productionApi.js'?{}:id==='./CrmWorkspace.jsx'?{__esModule:true,default:Workspace}:stub,module,module.exports);
+ const render=()=>{index=0;effects.length=0;return module.exports.default({client});};
+ const find=(node,match)=>{
+  if(!node||typeof node!=='object')return null;
+  if(match(node))return node;
+  for(const child of React.Children.toArray(node.props?.children)){const found=find(child,match);if(found)return found;}
+  return null;
+ };
+ const workspace=()=>find(render(),node=>node.type===Workspace)?.props;
+ return {workspace,
+  async start(){render();for(const effect of effects)effect();await tick();return workspace();},
+  signIn:()=>find(render(),node=>typeof node.props?.message==='string')?.props.message,
+  expire:()=>listener({type:'expired'}),
+  logout:()=>logout
+ };
+}
+const LATE=[module_('a','Workspace a','enabled',[])];
+
+test('a late module read from the workspace you left does not replace the new workspace menu',async()=>{
+ const app=shell(),before=await app.start();
+ await before.onSwitchTenant('b');
+ assert.equal(app.workspace().modules[0].code,'b');
+ before.onModulesChanged(LATE);
+ assert.equal(app.workspace().modules[0].code,'b');
+ app.workspace().onModulesChanged(LATE);
+ assert.equal(app.workspace().modules[0].code,'a','the current workspace still updates its menu');
+});
+
+test('a late module read refused after sign-out does not say the session expired',async()=>{
+ const app=shell(),before=await app.start(),leaving=before.onSignOut();
+ app.expire();
+ app.logout().resolve({});await leaving;
+ app.expire();before.onModulesChanged(LATE);
+ assert.equal(app.signIn(),'');
+});
+
+test('a session that expires is still reported, also after a sign-out that failed',async()=>{
+ const app=shell(),before=await app.start(),leaving=before.onSignOut();
+ app.logout().reject(fail(500));await leaving;
+ app.expire();
+ assert.match(app.signIn(),/session expired/);
 });
