@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {REPORT_DATASETS,REPORT_RANGE_MESSAGE,csvFromRows,reportRangeTooLong,requireDataset} from './crmReportingService.js';
 
-// Four fixed reports across two modules (design sections 1.4 to 1.7). Each names its sources as dataset keys, so the
+// Five fixed reports across two modules (design sections 1.4 to 1.7). Each names its sources as dataset keys, so the
 // roles, module gates and recent sign-in are the dataset registry's and are written nowhere else. If any source is
 // closed to the reader the whole report is refused: a partial report looks complete.
 // Each side is added up per person before the two are joined, so two visits and three gifts are never six gifts.
@@ -121,7 +121,31 @@ export const CROSS_REPORTS=Object.freeze({
    ${SURVIVOR('t')}
    JOIN parties p ON p.tenant_id=$1 AND p.party_id=COALESCE(m.person_id,t.party_id)
    WHERE membership_dues.status='assessed' AND ${utcDay('membership_dues.assessed_at')} BETWEEN $2::date AND $3::date
-   ORDER BY p.display_name,p.party_id,a.enrollment_id,r.term_version,a.currency,a.settlement_source`)
+   ORDER BY p.display_name,p.party_id,a.enrollment_id,r.term_version,a.currency,a.settlement_source`),
+ // One row per priced registration that owes something or holds money, by registration date. Payments are added up per
+ // registration and currency before the join, so two payments are one row and currencies never meet. A void payment
+ // holds nothing. Owed and held stand side by side; no total or balance is worked out.
+ tickets_paid:report(['event_registrations','offline_payments'],['eventName','ticketName','registrationStatus','priceText','priceMinor',
+   'creditText','creditMinor','dueText','dueMinor','heldText','heldMinor','currency','currencyScale','recordType'],
+  datasets=>`${MERGED}, held AS (
+    SELECT offline_payments.event_id,offline_payments.registration_id,offline_payments.currency,offline_payments.currency_scale,
+      sum(offline_payments.net_minor) AS net
+    FROM ${datasets.offline_payments.source}
+    WHERE offline_payments.status='Received' AND offline_payments.registration_id IS NOT NULL GROUP BY 1,2,3,4
+   )
+   SELECT p.display_name AS person_name,p.party_id AS person_id,event_registrations.event_name,event_registrations.ticket_name,
+     event_registrations.status AS registration_status,event_registrations.price_text,event_registrations.price_minor,
+     event_registrations.credit_text,event_registrations.credit_minor,event_registrations.due_text,event_registrations.due_minor,
+     ${exactText('event_registrations.currency','COALESCE(held.net,0)','event_registrations.currency_scale')} AS held_text,
+     COALESCE(held.net,0) AS held_minor,event_registrations.currency,event_registrations.currency_scale,'Recorded by hand' AS record_type
+   FROM ${datasets.event_registrations.source}
+   LEFT JOIN held ON held.event_id=event_registrations.event_id AND held.registration_id=event_registrations.registration_id
+     AND held.currency=event_registrations.currency AND held.currency_scale=event_registrations.currency_scale
+   ${SURVIVOR('event_registrations')}
+   JOIN parties p ON p.tenant_id=$1 AND p.party_id=COALESCE(m.person_id,event_registrations.party_id)
+   WHERE event_registrations.price_minor>0 AND (event_registrations.due_minor>0 OR held.net>0)
+     AND ${utcDay('event_registrations.created_at')} BETWEEN $2::date AND $3::date
+   ORDER BY event_registrations.created_at,p.display_name,event_registrations.registration_id`)
 });
 
 const reportFor=key=>Object.hasOwn(CROSS_REPORTS,key)?CROSS_REPORTS[key]:persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Report was not found.');
@@ -133,7 +157,7 @@ export function parseCrossReport(key,body){
 }
 export const crossReportNeedsRecentSignIn=key=>reportFor(key).sources.some(source=>REPORT_DATASETS[source].recentAuth);
 
-const INTEGERS=new Set(['giftCount','cashTotalMinor','inKindMinor','currencyScale','approvedMinutes','approvedShifts','termVersion','assessedMinor','netSettledMinor']);
+const INTEGERS=new Set(['giftCount','cashTotalMinor','inKindMinor','currencyScale','approvedMinutes','approvedShifts','termVersion','assessedMinor','netSettledMinor','priceMinor','creditMinor','dueMinor','heldMinor']);
 const snake=name=>name.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase());
 const integer=value=>{
  const number=Number(value);

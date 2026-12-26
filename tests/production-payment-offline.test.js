@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {createOfflinePaymentService} from '../server/production/paymentOffline.js';
 import {disabledPaymentProvider} from '../server/production/providers/paymentProvider.js';
 
-const tenantId=randomUUID(),identityId=randomUUID(),enrollmentId=randomUUID(),partyId=randomUUID();
+const tenantId=randomUUID(),identityId=randomUUID(),enrollmentId=randomUUID(),partyId=randomUUID(),eventId=randomUUID(),registrationId=randomUUID();
 const auth={tenantId,identityId,tenant:{status:'active'},membership:{status:'active',role:'owner'}};
 
 function world(){
@@ -21,6 +21,7 @@ function world(){
    case 'payments:remember':state.requests.set(args[1],{actor_identity_id:args[2],request_sha256:args[3],result:JSON.parse(args[4])});return {rowCount:1,rows:[]};
    case 'payments:source-in-use':return rows(state.linked?[{}]:[]);
    case 'offline:term':return rows(state.term&&args[1]===enrollmentId?[{party_id:partyId}]:[]);
+   case 'offline:registration':return rows(args[2]===registrationId?[{party_id:partyId,status:'confirmed'}]:[]);
    case 'offline:today':return rows([{today:state.today}]);
    case 'offline:due':return rows(state.due?[state.due]:[]);
    case 'offline:status':return rows([{status:'unpaid'}]);
@@ -36,7 +37,8 @@ function world(){
    case 'offline:duplicate-gift':return rows(state.gifts.includes(args[2])?[{}]:[]);
    case 'offline:insert':{
     const keys=['tenant_id','payment_id','version','action','status','kind','enrollment_id','term_version','dues_version','amount_minor',
-     'returned_minor','currency','currency_scale','method','reference','received_on','returned_on','reason','actor_identity_id','request_id','at'];
+     'returned_minor','currency','currency_scale','method','reference','received_on','returned_on','reason','actor_identity_id','request_id','at',
+     'event_id','registration_id'];
     state.events.push(Object.fromEntries(keys.map((key,i)=>[key,args[i]])));return {rowCount:1,rows:[]};
    }
    default:return rows([]);
@@ -168,4 +170,22 @@ test('money held in another currency is listed apart from the assessed currency'
  const after=await view();
  assert.deepEqual([after.currency,after.heldMinor],['EUR',0]);
  assert.deepEqual(after.heldOther,[{currency:'KWD',currencyScale:3,heldMinor:400},{currency:'USD',currencyScale:2,heldMinor:4000}]);
+});
+
+test('a registration payment needs Events and not Membership, and its audit names the registration',async()=>{
+ const w=world();
+ delete w.state.modules.membership;w.state.modules.events='enabled';
+ const {sourceId,termVersion,duesVersion,...shared}=w.body();
+ const record=extra=>w.service.record({auth,body:{...shared,requestId:randomUUID(),kind:'registration',eventId,registrationId,...extra}});
+ await refused(record({amountMinor:10001}),'Only USD 100.00 is still owed for this registration.');
+ await refused(record({currency:'EUR'}),'The ticket price does not match. Refresh and check the amount.');
+ const {paymentId}=await record();
+ assert.deepEqual(w.state.audits[0].details,{version:1,kind:'registration',eventId,registrationId,amountMinor:4000,currency:'USD',method:'cheque'});
+ await w.giveBack(paymentId);
+ assert.deepEqual(w.state.events.map(e=>[e.version,e.event_id,e.registration_id,e.enrollment_id,e.term_version,e.dues_version]),
+  [[1,eventId,registrationId,null,null,null],[2,eventId,registrationId,null,null,null]]);
+ w.state.modules.events='suspended';
+ await refused(record({reference:'9'}),'Events is paused. Turn it on to record a payment.');
+ await w.cancel(paymentId,{expectedVersion:2});
+ await assert.rejects(w.record(),error=>error.code==='PERSISTENCE_TENANT_ISOLATION');
 });

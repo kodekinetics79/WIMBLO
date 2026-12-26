@@ -16,7 +16,7 @@ function fixture(){
  const registration={event_id:eventId,registration_id:registrationId,party_id:partyId,display_name:'A. Member',status:'confirmed',
   ticket_type_id:ticketTypeId,version:1,created_at:stamp,checked_in_at:null,cancelled_at:null,cancel_reason:'private',email:'hidden'};
  const state={event,registration,person:{eligible:true},counts:{taken:1,ticket_taken:1,duplicate:false,next_queue:'2'},
-  role:'staff',ticket:{ticket_type_id:ticketTypeId,name:'Member',capacity:2,confirmed_count:1,waitlisted_count:0},
+  role:'staff',ticket:{ticket_type_id:ticketTypeId,name:'Member',capacity:2,price_minor:'0',currency:null,currency_scale:null,confirmed_count:1,waitlisted_count:0},
   requests:new Map(),actions:[],audits:[],operations:[]};
  const db={async query(sql,values=[]){
   if(sql.includes('wimblo_crm_write_gate()')||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
@@ -65,6 +65,7 @@ function fixture(){
    case 'summary':return row(values[1]&&values[1]!==eventId?null:event);
    case 'tickets':return row(state.ticket);
    case 'registrations':return row(registration);
+   case 'credits':return {rows:[]};
    case 'history':return row({activity_id:randomUUID(),action:'created',actor_identity_id:identityId,registration_id:null,at:stamp});
    default:assert.fail(sql);
   }
@@ -98,7 +99,7 @@ test('reads include all scoped data and counts without contact or cancellation d
  assert.deepEqual(result.event,events[0]);
  assert.equal(result.ticketTypes[0].ticketTypeId,ticketTypeId);
  assert.deepEqual(result.registrations,[{registrationId,partyId,ticketTypeId,displayName:'A. Member',status:'confirmed',version:1,
-  createdAt:stamp,checkedInAt:null,cancelledAt:null}]);
+  createdAt:stamp,checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:0}]);
  assert.equal(result.history[0].registrationId,null);
  await assert.rejects(repo.get({auth:viewer,eventId:randomUUID()}),{status:404});
 });

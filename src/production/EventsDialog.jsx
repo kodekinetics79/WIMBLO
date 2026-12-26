@@ -4,6 +4,8 @@ import {createEventsApi,eventCommand} from './EventsApi.js';
 import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {currencies} from './MembershipDuesApi.js';
+import {salesScale} from '../../shared/salesMoney.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
@@ -32,14 +34,20 @@ function EventFields({fields,set,zone}){
   <section aria-label="Ticket types">
    <h3>Ticket types</h3>
    <p>When the event or ticket type fills up, new registrations join the waitlist.</p>
+   {fields.ticketTypes.some(ticket=>ticket.price?.trim())?<label>Ticket currency<select value={fields.currency} onChange={e=>set('currency',e.target.value)}>
+    <option value="">Choose a currency</option>
+    {currencies.map(code=><option key={code} value={code}>{code}</option>)}
+   </select></label>:null}
    {fields.ticketTypes.map((ticket,i)=><div key={i} className="ev-ticket-edit">
     <div className="ev-split">
      <label>Ticket name {i+1}<input value={ticket.name} required maxLength={80} onChange={e=>update(i,'name',e.target.value)}/></label>
      <label>Ticket capacity {i+1}<input value={ticket.capacity} inputMode="numeric" required maxLength={5} onChange={e=>update(i,'capacity',e.target.value)}/></label>
+     <label>Price (leave empty if free)<input value={ticket.price??''} inputMode="decimal" maxLength={40} autoComplete="off" aria-label={'Price (leave empty if free), ticket '+(i+1)} onChange={e=>update(i,'price',e.target.value)}/></label>
     </div>
     {fields.ticketTypes.length>1?<button type="button" className="prod-secondary" onClick={()=>set('ticketTypes',fields.ticketTypes.filter((_,k)=>k!==i))}>Remove ticket {i+1}</button>:null}
    </div>)}
-   {fields.ticketTypes.length<10?<button type="button" className="prod-secondary" onClick={()=>set('ticketTypes',[...fields.ticketTypes,{name:'',capacity:''}])}>Add ticket type</button>:null}
+   {fields.ticketTypes.length<10?<button type="button" className="prod-secondary" onClick={()=>set('ticketTypes',[...fields.ticketTypes,{name:'',capacity:'',price:''}])}>Add ticket type</button>:null}
+   <p>Prices cannot be changed after you create the event.</p>
   </section>
  </>;
 }
@@ -81,7 +89,7 @@ export function PeopleSearch({client,person,choose}){
  </div>;
 }
 
-function FormContent({action,client,detail,registration,fields,set,zone}){
+function FormContent({action,client,detail,registration,fields,set,zone,paymentCode}){
  const {terms}=useWording();
  if(action==='create')return <EventFields fields={fields} set={set} zone={zone}/>;
  const {event,ticketTypes}=detail;
@@ -97,6 +105,7 @@ function FormContent({action,client,detail,registration,fields,set,zone}){
   </>;
  }
  if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
+ const costs=ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.priceMinor>0;
  return <>
   <div className="ev-person"><strong>{registration.displayName}</strong>
    {registration.recordedName?<div>Recorded under {registration.recordedName}</div>:null}
@@ -106,16 +115,20 @@ function FormContent({action,client,detail,registration,fields,set,zone}){
   </div>
   {action==='cancel'?<>
    <p>Any released place goes to the first eligible {lower(terms.person.singular)} on the waitlist.</p>
+   {costs?<p>This frees the seat. It does not return money. If money was paid, record the return under Payments and credits.</p>:null}
    <label>Cancellation reason<textarea data-autofocus="" required minLength={3} maxLength={500} rows={3} value={fields.reason} onChange={e=>set('reason',e.target.value)}/></label>
-  </>:<p>{registration.status==='checked_in'?'This attendee has already checked in. Confirm to verify their status again.':'After check-in, this registration cannot be cancelled.'}</p>}
+  </>:<>
+   {costs&&['unpaid','part_paid','unavailable',undefined].includes(paymentCode)?<p className="fr-note">{['unpaid','part_paid'].includes(paymentCode)?'This ticket is not fully paid.':'Payment status is not known.'} You can still check this person in.</p>:null}
+   <p>{registration.status==='checked_in'?'This attendee has already checked in. Confirm to verify their status again.':'After check-in, this registration cannot be cancelled.'}</p>
+  </>}
  </>;
 }
 
-export default function EventsDialog({action,client,detail,registration,access,recovery,timeZone,onClose,onSaved,onReload}){
- const {terms}=useWording();
+export default function EventsDialog({action,client,detail,registration,access,recovery,timeZone,onClose,onSaved,onReload,paymentCode}){
+ const {terms,defaultCurrency}=useWording();
  // An open form keeps the zone it opened with, also when a kept request is resumed.
  const [zone]=useState(()=>zoneOf(recovery?.zone??timeZone));
- const [fields,setFields]=useState(recovery?.fields??{name:'',location:'',startsAt:'',endsAt:'',capacity:'',ticketTypes:[{name:'General admission',capacity:''}],
+ const [fields,setFields]=useState(recovery?.fields??{name:'',location:'',startsAt:'',endsAt:'',capacity:'',ticketTypes:[{name:'General admission',capacity:'',price:''}],
   ticketTypeId:detail?.ticketTypes[0]?.ticketTypeId,person:null,reason:''});
  const [pending,setPending]=useState(recovery?.command??null),[error,setError]=useState(''),[stale,setStale]=useState(false),[busy,setBusy]=useState(false);
  const flight=useRef(null),feedback=useRef(null);
@@ -123,6 +136,8 @@ export default function EventsDialog({action,client,detail,registration,access,r
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
  if(!access.write||action==='close'&&!access.admin)return null;
  const [title,submitLabel]=labels[action],locked=Boolean(busy||pending||stale);
+ // Starts from the workspace currency, which may arrive after the form opens.
+ const currency=fields.currency??(salesScale(defaultCurrency)===null?'':defaultCurrency);
  function set(key,value){if(!locked){setFields({...fields,[key]:value});setError('');}}
  function close(){
   const command=flight.current?.command||pending;
@@ -135,7 +150,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
   let command;
   try{
    command=pending||eventCommand(action,detail,registration,
-    action==='create'?{...fields,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)}:fields,terms);
+    action==='create'?{...fields,currency,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)}:fields,terms);
   }
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
@@ -161,7 +176,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
  return <FundraisingDialog idPrefix="ev-dialog" title={title} onClose={close}>
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <fieldset disabled={locked}>
-    <FormContent {...{client,detail,action,registration,fields,set,zone}}/>
+    <FormContent {...{client,detail,action,registration,set,zone,paymentCode}} fields={{...fields,currency}}/>
    </fieldset>
    {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}
    {busy?<p role="status">Saving…</p>:null}

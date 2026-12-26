@@ -210,7 +210,7 @@ test('the application role receives only the grants it needs, and its name is va
  // tenants and object_metadata are narrowed (REVOKE + SELECT; REVOKE + SELECT,INSERT + column UPDATE): see production-db-roles.test.js.
  // One grant per tenant/foundation table, plus schema usage, the narrowed tenants/object_metadata/sensitive_audit/sales_products
  // grant blocks and the required runtime functions and migration-ledger read.
- const events=['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions'];
+ const events=['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits'];
  const volunteers=['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'];
  const intelligence=['intelligence_requests','intelligence_policy_events'];
  const payments=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events'];

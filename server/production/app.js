@@ -107,6 +107,7 @@ import {installEventFollowUpRoutes} from './eventFollowUpRoutes.js';
 import {createEventHelperService} from './eventHelpers.js';
 import {installEventHelperRoutes,ordinaryTenantSession} from './eventHelperRoutes.js';
 import {installEventsRoutes} from './eventsRoutes.js';
+import {createEventCreditService} from './eventCredits.js';
 import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 import {createGrantsRepository} from './grantsRepository.js';
 import {createGrantsService,giftReaderFor} from './grantsService.js';
@@ -196,6 +197,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerService:createVolunteerService({repository:volunteerRepository}),
   eventsService:createEventsService({repository:eventsRepository}),
+  eventCreditService:createEventCreditService({tenantPool,moduleService,auditService}),
   eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   eventFollowUpService:createEventFollowUpService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
   eventHelperService:createEventHelperService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
@@ -293,6 +295,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.post('/api/membership/enrollments/:enrollmentId/dues/:termVersion',integerCommand);
  app.use('/api/payments',integerCommand);
  app.post('/api/intelligence/policy',integerCommand);
+ // Ticket prices and credits.
+ app.use('/api/events',integerCommand);
  app.use(express.json({limit:'64kb',strict:true,type:'application/json'}));
  let readyResult=null,readyUntil=0,readyProbe=null;
  const probeReady=()=>{
@@ -359,7 +363,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.contactPermissionService)installContactPermissionRoutes(app,{...connectionGuards,service:resolved.contactPermissionService});
  if(resolved.volunteerHoursService)installVolunteerHourRoutes(app,{...connectionGuards,service:resolved.volunteerHoursService});
  if(resolved.volunteerService)installVolunteerRoutes(app,{...connectionGuards,service:resolved.volunteerService,requireModule});
- if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,requireModule});
+ if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,creditService:resolved.eventCreditService,requireModule});
  if(tenantPool&&resolved.grantsService&&resolved.auditService&&resolved.moduleService){
   const currentTime=()=>new Date(nowMs(clock));
   const service=createGrantEvidenceService({tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,objectStoreForTenant,scanDocument,scanner,clock:currentTime});
