@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {inGroup,recordedColumns} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Payment access is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The payment intent or CRM record was not found.');
@@ -64,16 +65,18 @@ const subtypes=`LEFT JOIN people person ON person.tenant_id=p.tenant_id AND pers
  LEFT JOIN organizations org ON org.tenant_id=p.tenant_id AND org.party_id=p.party_id`;
 
 export async function requirePaymentParty({db,tenantId},partyId,version){
- const {rows:[row]}=await db.query(`/*payments:party*/ SELECT p.version,${active} AS active
-  FROM parties p ${subtypes} WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[tenantId,partyId]);
+ const {rows:[row]}=await db.query(`/*payments:party*/ SELECT own.version,${active} AS active FROM parties own
+  JOIN parties p ON p.tenant_id=own.tenant_id AND p.party_id=(public.wimblo_crm_party_group(own.party_id))[1]
+  ${subtypes} WHERE own.tenant_id=$1 AND own.party_id=$2 FOR SHARE OF p,own`,[tenantId,partyId]);
  if(!row)missing();
  if(!row.active||row.version!==version)persistenceFail(C.CONFLICT,'Check the current CRM record before continuing.');
 }
 
-const display=`SELECT i.*,original.at AS created_at,p.display_name AS party_name,p.version AS current_party_version,${active} AS party_active
+const display=`SELECT i.*,original.at AS created_at,p.display_name AS party_name,own.version AS current_party_version,${active} AS party_active,${recordedColumns('i')}
  FROM latest i JOIN payment_intents original
  ON original.tenant_id=i.tenant_id AND original.intent_id=i.intent_id AND original.version=1
- JOIN parties p ON p.tenant_id=i.tenant_id AND p.party_id=i.party_id ${subtypes}`;
+ JOIN parties own ON own.tenant_id=i.tenant_id AND own.party_id=i.party_id
+ JOIN parties p ON p.tenant_id=i.tenant_id AND p.party_id=(public.wimblo_crm_party_group(i.party_id))[1] ${subtypes}`;
 
 export async function listPaymentIntents({db,tenantId},q,page){
  const {rows}=await db.query(`/*payments:list*/ WITH latest AS (
@@ -229,7 +232,7 @@ const giftFacts={
   'Gift · '||to_char(g.gift_date,'YYYY-MM-DD') AS label,g.amount_cents AS amount_minor,g.currency,2 AS currency_scale`,
  from:'fundraising_gifts g',
  tenant:'g.tenant_id=$1',
- eligible:`g.party_id=$2 AND g.currency=$3 AND $4::integer=2 AND g.amount_cents=$5 AND g.status='posted'
+ eligible:`${inGroup('g.party_id',2)} AND g.currency=$3 AND $4::integer=2 AND g.amount_cents=$5 AND g.status='posted'
   AND g.gift_type NOT IN ('in_kind','fee_payment') AND g.payment_method<>'in_kind'
   AND g.gift_date<=(transaction_timestamp() AT TIME ZONE 'UTC')::date`,
  owned:"e.kind='gift' AND e.gift_id=g.gift_id",
@@ -243,7 +246,7 @@ const duesFacts={
  from:`membership_dues d JOIN membership_terms t
   ON t.tenant_id=d.tenant_id AND t.enrollment_id=d.enrollment_id AND t.version=d.term_version`,
  tenant:'d.tenant_id=$1',
- eligible:`t.party_id=$2 AND d.currency=$3 AND d.currency_scale=$4 AND d.amount_minor=$5 AND d.status='assessed'
+ eligible:`${inGroup('t.party_id',2)} AND d.currency=$3 AND d.currency_scale=$4 AND d.amount_minor=$5 AND d.status='assessed'
   AND t.action IN ('enroll','renew') AND NOT EXISTS(SELECT 1 FROM membership_terms c
    WHERE c.tenant_id=t.tenant_id AND c.enrollment_id=t.enrollment_id AND c.action='cancel')
   AND NOT EXISTS(SELECT 1 FROM membership_dues n WHERE n.tenant_id=d.tenant_id AND n.enrollment_id=d.enrollment_id

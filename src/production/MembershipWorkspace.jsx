@@ -16,6 +16,7 @@ function Member({row}){
  return <div className="mb-stack">
   <div className="mb-identity">
    <strong>{row.partyName}</strong>
+   {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
    <small>CRM record ID <code>{row.partyId}</code></small>
    <span>{row.planName} · Plan version {row.planVersion}</span>
    <span>{row.startsOn} through {row.endsOn} inclusive</span>

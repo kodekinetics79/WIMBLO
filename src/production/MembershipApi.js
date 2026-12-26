@@ -25,6 +25,7 @@ function planValid(row){
 }
 function validTerm(row,asOf){
  check(id(row.enrollmentId)&&id(row.planId)&&id(row.partyId)&&line(row.planName,1,120)&&text(row.partyName));
+ check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
  check(version(row.version)&&version(row.planVersion)&&version(row.partyVersion)&&bool(row.renewalRequested)&&bool(row.partyActive));
  check(date(asOf)&&date(row.startsOn)&&date(row.endsOn)&&row.startsOn<=row.endsOn);
  check(row.cancelledOn===null||(date(row.cancelledOn)&&row.cancelledOn<=asOf&&row.cancelledOn<=row.endsOn));
@@ -115,7 +116,7 @@ export function createMembershipApi(client){
   },
   async search(query,offset,signal){
    check(line(query,1,100)&&Number.isSafeInteger(offset)&&offset>=0);
-   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset)});
+   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+params,{signal});
    check(Array.isArray(parties)&&parties.length<=8);
    const rows=parties.filter(activeParty).map(({partyId,partyType,status,version,displayName})=>({partyId,partyType,status,version,displayName}));

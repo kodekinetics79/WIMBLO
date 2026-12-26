@@ -21,6 +21,7 @@ function setup(){
   queue_name:latest(r.queue_id).name,party_name:'Ada Local',party_active:state.party.active,party_version:state.party.version,
   owner_active:['owner','admin','staff'].includes(state.roles.get(r.owner_identity_id))});
  const db={async query(sql,args=[]){
+  if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
   const op=sql.match(/\/\*service:([a-z-]+)\*\//)?.[1];

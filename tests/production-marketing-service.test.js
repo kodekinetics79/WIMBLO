@@ -22,6 +22,7 @@ function setup(){
    decision_contact_version:last?.contact_version,decision_party_id:last?.party_id};
  };
  const db={async query(sql,args=[]){
+  if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
   const op=sql.match(/\/\*marketing:([a-z-]+)\*\//)?.[1];

@@ -103,8 +103,10 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
    result=await createMembershipApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400&&!pending)setError('Check the fields and dates before saving again.');
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400&&!pending)setError('Check the fields and dates before saving again.');
    else if(err?.status===400){onRefused(400);return;}
    else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
@@ -118,6 +120,7 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
   <form aria-label={actionTitles(terms)[action]} className="mb-form" onSubmit={submit}>
    {row?<div className="mb-identity">
     <strong>{row.partyName||row.name}</strong>
+    {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     {row.partyId?<><small>CRM record ID <code>{row.partyId}</code></small>
      <span>{row.planName} · {row.startsOn} through {row.endsOn} inclusive</span></>:null}
     <small>{row.enrollmentId?'Enrollment':'Plan'} ID <code>{row.enrollmentId||row.planId}</code> · Version {row.version}</small>

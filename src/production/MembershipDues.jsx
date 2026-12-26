@@ -162,6 +162,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
   {chosen?<FundraisingDialog title={voiding?'Void dues':'Assess dues'} idPrefix="mb-assessment" onClose={close}>
    <form className="mb-form" onSubmit={submit}>
     <strong>{enrollment.partyName} · {chosen.planName}</strong>
+    {enrollment.recordedName?<div>Recorded under {enrollment.recordedName}</div>:null}
     <small>CRM record ID <code>{enrollment.partyId}</code></small>
     <span>Term {chosen.termVersion} · {chosen.startsOn} through {chosen.endsOn} inclusive</span>
     {voiding?<>

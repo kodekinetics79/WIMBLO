@@ -30,6 +30,7 @@ function setup(testOnly=true){
  const inUse=s=>state.links.some((e,i)=>e.kind===s.kind&&e.source_id===s.source_id&&e.term_version===s.term_version&&e.linked&&
   !state.links.slice(i+1).some(newer=>newer.settlement_id===e.settlement_id));
  const db={async query(sql,args=[]){
+  if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
   const op=sql.match(/\/\*payments:([a-z-]+)\*\//)?.[1];

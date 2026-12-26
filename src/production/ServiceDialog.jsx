@@ -119,8 +119,10 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
    result=await createServiceApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400&&!pending)setError('Check the fields before saving again.');
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400&&!pending)setError('Check the fields before saving again.');
    else if(err?.status===400){onRefused(400);return;}
    else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
@@ -135,6 +137,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
    {row?<div className="svc-identity">
     <strong>{row.subject||row.name}</strong>
     {row.partyId?<><span>{row.partyName} · {row.queueName}</span>
+     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <small>CRM record ID <code>{row.partyId}</code></small>
      {assign&&row.ownerIdentityId?<small>Current owner ID <code>{row.ownerIdentityId}</code></small>:null}</>:null}
     <small>{row.caseId?terms.case.singular:'Queue'} ID <code>{row.caseId||row.queueId}</code> · Version {row.version}</small>

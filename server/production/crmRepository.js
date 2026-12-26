@@ -1,3 +1,4 @@
+import {inGroup,requireUnmerged,resolveParty} from './partyGroup.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {updatePipelineSettings} from './salesPipelineSettings.js';
 import {createHash,randomUUID} from 'node:crypto';
@@ -619,6 +620,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     const expectedPipeline=input.expectedPipelineVersion===undefined?undefined:version(input.expectedPipelineVersion);
     return tenantPool.withTransaction(tenant,async session=>{
       const actor=await salesWriter(session,input,tenant);
+      await requireUnmerged(session,tenant,partyId);
       const stage=await salesStage(session,tenant,stageId,partyId);
       await salesOwner(session,ownerIdentityId);
       // Preserve stored request digests for callers that never supplied a revision.
@@ -656,6 +658,8 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
+  const leadPerson=async(session,tenant,partyId)=>(await resolveParty(session,tenant,partyId))?.survivorId??partyId;
+
   // Qualification and conversion must lock the same commercial and ownership revisions.
   async function lockSalesLead(session,tenant,leadId){
     const {rows:[lead]}=await session.query(
@@ -686,7 +690,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         if(current!==expected+1||lead.status!==status)salesConflict();
         const {rows:[prior]}=await session.query(
           `/*lead:status-replay*/ SELECT actor_identity_id,details FROM party_events
-           WHERE tenant_id=$1 AND target_type='party' AND target_id=$2 AND action='lead.status_changed'
+           WHERE tenant_id=$1 AND target_type='party' AND ${inGroup('target_id',2)} AND action='lead.status_changed'
              AND details->>'leadId'=$3 AND details->>'version'=$4 ORDER BY at DESC LIMIT 1`,
           [tenant,lead.party_id,leadId,String(current)]);
         const details=prior?.details;
@@ -696,7 +700,9 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         return mapLead(lead);
       }
       if(!LEAD_TRANSITIONS[lead.status]?.includes(status))persistenceFail(PERSISTENCE_CODES.CONFLICT,'The lead cannot move to that status.');
-      const stage=await salesStage(session,tenant,lead.stage_id,lead.party_id);
+      // A lead stays on the record it was opened for. Its person is that record or the one it was merged into.
+      const person=await leadPerson(session,tenant,lead.party_id);
+      const stage=await salesStage(session,tenant,lead.stage_id,person);
       if(stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')salesConflict();
       await salesOwner(session,lead.owner_identity_id);
       const {rows:[updated]}=await session.query(
@@ -705,7 +711,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
          RETURNING *,expected_close_date::text AS close_day`,
         [tenant,leadId,status,now(),expected]);
       if(!updated)salesConflict();
-      await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:lead.party_id,action:'lead.status_changed',actorIdentityId:actor,
+      await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:person,action:'lead.status_changed',actorIdentityId:actor,
         details:{leadId,previousStatus:lead.status,status,previousVersion:expected,version:Number(updated.version),ownerVersion}});
       return mapLead({...updated,owner_version:ownerVersion});
     });
@@ -723,7 +729,8 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         if(!actor||!input.opportunityId||lead.converted_opportunity_id!==opportunityId||Number(lead.version)!==expected+1)salesConflict();
       }else if(Number(lead.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Lead version conflict. Reload before retrying.');
       if(lead.status==='disqualified')fail('Disqualified leads cannot be converted.');
-      const stage=await salesStage(session,tenant,lead.stage_id,lead.party_id);
+      const person=await leadPerson(session,tenant,lead.party_id);
+      const stage=await salesStage(session,tenant,lead.stage_id,person);
       if(stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')fail('A lead can convert only from an open stage in its pipeline.');
       await salesOwner(session,lead.owner_identity_id);
       const money=reviewedCurrency(lead,input.currencyScale),amount=requestedAmount??cents(Number(lead.expected_value_cents),'Opportunity amount');
@@ -738,7 +745,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
            JOIN crm_subjects c ON c.tenant_id=o.tenant_id AND c.opportunity_id=o.opportunity_id AND c.subject_id=o.opportunity_id AND c.version=1
            WHERE o.tenant_id=$1 AND o.opportunity_id=$2 AND o.lead_id=$3 FOR SHARE OF o,c`,[tenant,opportunityId,leadId]);
         if(!prior||prior.actor_identity_id!==actor||prior.details.requestSha256!==requestSha256||Number(prior.version)!==1||prior.status!=='open'||
-           prior.party_id!==lead.party_id||prior.pipeline_id!==lead.pipeline_id||prior.stage_id!==lead.stage_id||prior.owner_identity_id!==lead.owner_identity_id||
+           await leadPerson(session,tenant,prior.party_id)!==person||prior.pipeline_id!==lead.pipeline_id||prior.stage_id!==lead.stage_id||prior.owner_identity_id!==lead.owner_identity_id||
            prior.name!==name||Number(prior.amount_cents)!==amount||prior.currency!==money||(prior.currency_scale??2)!==(input.currencyScale??2)||prior.probability!==chance||prior.close_day!==expectedCloseDate)salesConflict();
         return replayed({lead:mapLead(lead),opportunity:mapOpportunity(prior)});
       }
@@ -747,7 +754,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         `/*opportunity:insert*/ INSERT INTO opportunities(tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,created_at,updated_at,currency_scale)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::timestamptz,$14::timestamptz,$15) ON CONFLICT DO NOTHING
          RETURNING tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,status,owner_identity_id,version,created_at,updated_at`,
-        [tenant,opportunityId,lead.party_id,lead.pipeline_id,lead.stage_id,leadId,name,amount,money,chance,expectedCloseDate,'open',lead.owner_identity_id,now(),lead.currency_scale??null]
+        [tenant,opportunityId,person,lead.pipeline_id,lead.stage_id,leadId,name,amount,money,chance,expectedCloseDate,'open',lead.owner_identity_id,now(),lead.currency_scale??null]
       );
       if(!opportunity)salesConflict();
       await registerSubject(session,{tenantId:tenant,subjectId:opportunityId,subjectType:'opportunity',ownerIdentityId:lead.owner_identity_id});

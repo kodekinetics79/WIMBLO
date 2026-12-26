@@ -27,6 +27,7 @@ function Source({detail}){
  const {intent,balances}=detail;
  return <div className="pay-identity">
   <strong>{intent.partyName}</strong>
+  {intent.recordedName?<div>Recorded under {intent.recordedName}</div>:null}
   <small>Intent ID <code>{intent.intentId}</code> · Version {intent.version}</small>
   <small>CRM record ID <code>{intent.partyId}</code></small>
   <div className="pay-line"><span>Simulated capture</span><strong>{formatMoney(intent)}</strong></div>
@@ -93,6 +94,7 @@ function CapturePicker({client,row,onSelect,onDenied}){
   {list?<><small tabIndex={-1} ref={view.error?null:feedback} role="status">Page {list.page} · {items.length} simulated captures on this page</small>
    <ul className="pay-list" aria-label="Simulated captures">{items.map(item=><li key={item.intentId} className="pay-identity">
     <div className="pay-headline"><strong>{item.partyName}</strong><strong>{formatMoney(item)}</strong></div>
+    {item.recordedName?<div>Recorded under {item.recordedName}</div>:null}
     <small id={'candidate-'+item.intentId}>Intent ID <code>{item.intentId}</code> · Version {item.version}</small>
     <small>Updated {date(item.updatedAt)}</small>
     <button type="button" className="prod-secondary" aria-describedby={'candidate-'+item.intentId} onClick={()=>read(list.page,item)}>Review capture</button>
@@ -290,7 +292,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
     </div>:null}
    </div>
    {row.status==='posted'?<PaymentsSources key={row.settlementId} {...{client,access,row,sources,recoveryRef}}
-    provider={source.provider} partyName={source.intent.partyName} onGuard={guardSource}/>:null}
+    provider={source.provider} partyName={source.intent.partyName} recordedName={source.intent.recordedName} onGuard={guardSource}/>:null}
    <section aria-label="Settlement history" className="pay-panel pay-stack">
     <h3 ref={target.version?focus:null} tabIndex={-1}>Settlement history</h3>
     <small>Newest first · Page {detail.page}</small>

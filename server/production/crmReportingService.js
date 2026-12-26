@@ -8,7 +8,7 @@ import {ENGAGEMENT_DATASETS} from './reportDatasets/engagement.js';
 import {PAYMENT_MARKETING_DATASETS} from './reportDatasets/paymentsMarketing.js';
 import {MEMBERSHIP_SERVICE_DATASETS} from './reportDatasets/membershipService.js';
 import {refuseStaleSignIn} from './recentSignIn.js';
-import {inGroup} from './partyGroup.js';
+import {inGroup,requireUnmerged} from './partyGroup.js';
 
 const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
@@ -242,14 +242,22 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
    return session.query(compiled.sql,compiled.values);
   });
   const cap=spec.exportRoles.includes(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(spec,row)),truncated};}
- async function saveReport(input){const definition=parseDefinition(input);await gate(input,definition.dataset,'write');const reportId=input.reportId??randomUUID(),name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:insert*/ INSERT INTO crm_saved_reports(tenant_id,report_id,name,kind,dataset,definition,owner_identity_id,created_at,updated_at) VALUES($1,$2,$3,'report',$4,$5::jsonb,$6,$7,$7) RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,reportId,name,definition.dataset,JSON.stringify(definition),input.actorIdentityId,now]));return mapReport(row);}
+ // A report may keep naming a record that was merged away. A person filter that adds one is refused with the current record.
+ async function refuseEarlierRecords(tenantId,definition,kept=[]){
+  const added=definition.filters.filter(filter=>datasets[definition.dataset].fields[filter.field].person&&!kept.includes(filter.value));
+  if(added.length)await tenantPool.withTenantSession(tenantId,async session=>{
+   for(const filter of added)await requireUnmerged(session,tenantId,filter.value);
+  });
+ }
+ async function saveReport(input){const definition=parseDefinition(input);await gate(input,definition.dataset,'write');await refuseEarlierRecords(input.tenantId,definition);const reportId=input.reportId??randomUUID(),name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:insert*/ INSERT INTO crm_saved_reports(tenant_id,report_id,name,kind,dataset,definition,owner_identity_id,created_at,updated_at) VALUES($1,$2,$3,'report',$4,$5::jsonb,$6,$7,$7) RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,reportId,name,definition.dataset,JSON.stringify(definition),input.actorIdentityId,now]));return mapReport(row);}
  async function updateReport(input){
   const definition=parseDefinition(input);if(!UUID.test(input.reportId)||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)fail('Report update identity is invalid.');
-  const current=await tenantPool.withTenantSession(input.tenantId,async session=>(await session.query(`/*report:current*/ SELECT report_id,dataset,version,state FROM crm_saved_reports WHERE tenant_id=$1 AND report_id=$2 AND state='active'`,[input.tenantId,input.reportId])).rows[0]);
+  const current=await tenantPool.withTenantSession(input.tenantId,async session=>(await session.query(`/*report:current*/ SELECT report_id,dataset,definition,version,state FROM crm_saved_reports WHERE tenant_id=$1 AND report_id=$2 AND state='active'`,[input.tenantId,input.reportId])).rows[0]);
   if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report was not found.');
   // A role that may not read this report is told what it would hear for one that does not exist.
   if(knownKey(datasets,current.dataset)&&!roleAllows(input,current.dataset,'read',datasets))persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Saved report was not found.');
   await gate(input,current.dataset,'write');if(definition.dataset!==current.dataset)await gate(input,definition.dataset,'write');
+  await refuseEarlierRecords(input.tenantId,definition,(current.definition?.filters??[]).map(filter=>filter.value));
   const name=String(input.name??'').trim();if(!name||name.length>200)fail('Report name is invalid.');const now=new Date(clock()).toISOString();
   const {rows:[row]}=await tenantPool.withTenantSession(input.tenantId,session=>session.query(`/*report:update*/ UPDATE crm_saved_reports SET name=$3,dataset=$4,definition=$5::jsonb,version=version+1,updated_at=$6 WHERE tenant_id=$1 AND report_id=$2 AND version=$7 AND dataset=$8 AND state='active' RETURNING tenant_id,report_id,name,dataset,definition,state,version,created_at,updated_at`,[input.tenantId,input.reportId,name,definition.dataset,JSON.stringify(definition),now,input.expectedVersion,current.dataset]));
   if(!row)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Saved report version conflict.');return mapReport(row);

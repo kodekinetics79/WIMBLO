@@ -25,13 +25,14 @@ export function accessFor(access){
  const read=Boolean(access?.admin&&['owner','admin'].includes(access.role));
  return {read,write:Boolean(read&&access.writable)};
 }
-function record({intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt}){
+function record({intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt,recordedName,personPartyId}){
+ check(recordedName===undefined||text(recordedName)&&id(personPartyId));
  check(id(intentId)&&id(partyId)&&text(partyName)&&bool(partyActive)&&bool(partyVersionCurrent));
  check(Number.isSafeInteger(amountMinor)&&amountMinor>0&&[0,2,3].includes(currencyScale)&&salesScale(currency)===currencyScale);
  check(typeof status==='string'&&Object.hasOwn(labels,status)&&version(revision)&&
   (status==='simulated'?revision>=2:revision===(status==='prepared'?1:2)));
  check(stamp(createdAt)&&stamp(updatedAt)&&createdAt<=updatedAt);
- return {intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt};
+ return {intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt,...(recordedName?{recordedName,personPartyId}:{})};
 }
 function verifyBalances(row,{capturedMinor,refundedMinor,disputedMinor,lostMinor,availableMinor}){
  const totals={capturedMinor,refundedMinor,disputedMinor,lostMinor,availableMinor};
@@ -122,7 +123,7 @@ export function createPaymentsApi(client){
  return {
   async search(query,offset,signal){
    check(line(query,1,100)&&Number.isSafeInteger(offset)&&offset>=0);
-   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset)});
+   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+params,{signal});
    check(Array.isArray(parties)&&parties.length<=8);
    const rows=parties.filter(activeParty).map(({partyId,partyType,status,version,displayName})=>({partyId,partyType,status,version,displayName}));

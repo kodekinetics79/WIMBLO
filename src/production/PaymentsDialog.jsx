@@ -94,11 +94,14 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
   try{result=await createPaymentsApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(err?.status)){
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){
+    if(recoveryRef?.current?.command===command)recoveryRef.current=null;
+    setPending(null);setReview(null);setError(err.message);
+   }else if([400,401,403,404,409].includes(err?.status)){
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
     onRefused(err.status,action);return;
-   }
-   setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');
+   }else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted){
    if(recoveryRef?.current?.command===command)recoveryRef.current=null;
@@ -122,6 +125,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     </select></label>
     </>:<div className="pay-identity">
      <strong>{row.partyName}</strong>
+     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>
      <p>Available to simulate <strong>{formatMoney({...row,amountMinor:totals.availableMinor})}</strong></p>
      <small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>
@@ -133,6 +137,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     <h3 tabIndex={-1} ref={heading}>{reviews[action]}</h3>
     <div className="pay-identity">
      <strong>{prepare?review.partyName:row.partyName}</strong>
+     {!prepare&&row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <small>CRM record ID <code>{item.partyId}</code></small>
      {row?<small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>:null}
     </div>

@@ -7,7 +7,6 @@
 const rule=kind=>(table,columns,extra={})=>columns.map(column=>Object.freeze({table,column,rule:kind,...extra}));
 const identity=rule('identity'),map=rule('map'),log=rule('log');
 const child=(via,table,columns)=>rule('child')(table,columns,{via});
-const waits=(module,table,columns)=>map(table,columns,{module});
 
 export const PARTY_REFERENCE_RULES=Object.freeze([
  identity('parties',['party_id']),identity('people',['party_id']),identity('organizations',['party_id']),
@@ -20,12 +19,8 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('grant_applications',['funder_party_id']),
  map('event_registrations',['party_id']),map('event_sponsorships',['party_id']),
  map('volunteer_signups',['party_id']),map('volunteer_self_access',['party_id']),
-
-
-
- waits('membership','membership_terms',['party_id']),waits('service','service_cases',['party_id']),
- waits('payments','payment_intents',['party_id']),
- waits('marketing','marketing_recipients',['party_id']),waits('marketing','marketing_contact_events',['contact_id']),
+ map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
+ map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
 
  ...['crm_activities','crm_attachment_links','crm_document_scans','crm_documents','crm_notes','crm_ownership_events','crm_tasks']
   .map(table=>child('crm_subjects',table,['subject_id'])),

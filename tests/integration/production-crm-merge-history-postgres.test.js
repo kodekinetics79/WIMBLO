@@ -517,7 +517,7 @@ test('a version 80 database with an old merge and money upgrades without rewriti
  const rows=async()=>({...await L.money(),...await f.snapshot(L.T)});
  const before=await rows();
  await f.owner.withAdminSession(async s=>{
-  assert.equal((await applyMigrations(s)).currentVersion,84);
+  assert.equal((await applyMigrations(s)).currentVersion,85);
   for(const grant of applicationRoleGrants(await runtimeName(f)))await s.query(grant);
  });
  assert.deepEqual(await rows(),before);
