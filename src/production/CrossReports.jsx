@@ -21,10 +21,10 @@ function questionsFor({person,member,gift,volunteer}){
       columns:[PERSON,['eventName','Event'],['eventStartsAt','Event starts',false,stamp],['checkedInAt','Checked in',false,stamp],...columns]},
     volunteers_giving:{sentence:`Who had approved ${lower(volunteer.singular)} hours in this period and also gave?`,heading:`${volunteer.plural} who gave`,empty:`No ${lower(volunteer.plural)} gave in this period.`,note,
       columns:[PERSON,['approvedMinutes','Approved minutes',true],['approvedShifts','Approved shifts',true],...columns]},
-    dues_settled:{sentence:'Which assessed dues have a posted, linked settlement?',heading:'Assessed dues with a settlement',empty:'No settled dues in this period.',
-      note:'Dues assessed between your two dates. Settlements entered by staff. Test only: no money moved. Net settled takes off refunds and losses made after posting. Dues with an open dispute are left out. Amounts stand side by side and no balance is worked out.',
-      columns:[PERSON,['assessedAt','Assessed on',false,stamp],['assessedText','Assessed',true],['netSettledText','Net settled',true],
-        ['settlementSource','Source'],['recordType','Record type'],['settlementStatus','Settlement']]}
+    dues_settled:{sentence:'Which assessed dues have a posted, linked settlement or a payment recorded by hand?',heading:'Assessed dues with a settlement or a recorded payment',empty:'No dues with a settlement or a recorded payment in this period.',
+      note:'Dues assessed between your two dates. Settlement rows are entered by staff and are test only: no money moved. Net settled takes off refunds and losses made after posting. Dues with an open dispute are left out. Rows recorded by hand are money staff received and still hold, less money returned; void payments are left out. Amounts stand side by side and no balance is worked out.',
+      columns:[PERSON,['assessedAt','Assessed on',false,stamp],['assessedText','Assessed',true],['netSettledText','Net settled or held',true],
+        ['settlementSource','Source'],['recordType','Record type'],['settlementStatus','Status']]}
   };
 }
 const SIGN_IN_RUN='Sign in again to run this report. It uses records that need a recent sign-in.';

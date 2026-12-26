@@ -172,6 +172,22 @@ test('too slow and too large keep the server advice to shorten the dates, and ex
   assert.equal(button(await viewer.load(),'Export CSV'),null);
 });
 
+test('the dues question also covers payments recorded by hand, and a hand row is not called a test',async()=>{
+  const row={personName:'Bea',enrollmentId:'m-1',termVersion:1,assessedAt:'2026-05-01T10:00:00.000Z',assessedText:'BHD 1.005',netSettledText:'BHD 0.500',settlementSource:'Payments recorded by hand',recordType:'Recorded by hand',settlementStatus:'Received, entered by staff'};
+  const s=screen({answer:()=>({rows:[row],truncated:false,sourceStates:{}})});await s.load();
+  let tree=s.choose('dues_settled');
+  assert.match(textOf(tree),/Which assessed dues have a posted, linked settlement or a payment recorded by hand\?/);
+  assert.match(textOf(tree),/Settlement rows are entered by staff and are test only: no money moved\./);
+  assert.match(textOf(tree),/Rows recorded by hand are money staff received and still hold, less money returned; void payments are left out\./);
+  tree=await s.run();
+  const table=textOf(find(tree,node=>node.type==='table'));
+  assert.match(table,/Assessed dues with a settlement or a recorded payment.*Net settled or held.*Payments recorded by hand.*Recorded by hand/);
+  assert.doesNotMatch(table,/test/i);
+  const empty=screen({answer:()=>({rows:[],truncated:false,sourceStates:{}})});await empty.load();
+  empty.choose('dues_settled');
+  assert.match(said(await empty.run(),'status'),/No dues with a settlement or a recorded payment in this period\./);
+});
+
 test('rows on screen clear as soon as the question or a date changes',async()=>{
   const s=screen();await s.load();await s.run();
   assert.equal(find(s.change('cross-to','2026-06-01'),node=>node.type==='table'),null);

@@ -32,7 +32,7 @@ const refused={code:'PERSISTENCE_TENANT_ISOLATION'};
 test('each report names its sources as dataset keys, and no role list of its own',()=>{
  assert.deepEqual(Object.fromEntries(Object.entries(CROSS_REPORTS).map(([key,report])=>[key,report.sources])),{
   members_giving:['memberships','gifts'],event_then_giving:['event_registrations','gifts'],
-  volunteers_giving:['volunteer_hours','gifts'],dues_settled:['membership_dues','settlements']});
+  volunteers_giving:['volunteer_hours','gifts'],dues_settled:['membership_dues','settlements','offline_payments']});
  for(const report of Object.values(CROSS_REPORTS))for(const source of report.sources)assert.ok(REPORT_DATASETS[source],source);
  const code=readFileSync(new URL('../server/production/crmCrossReports.js',import.meta.url),'utf8');
  assert.doesNotMatch(code,/'(owner|admin|staff|viewer)'\s*,/);
@@ -124,7 +124,7 @@ test('a period longer than 366 days is refused for a run and an export by the ru
 test('every table a report or the event list reads is limited to the tenant',async()=>{
  const count=text=>text.split('tenant_id=$1').length-1;
  assert.deepEqual(Object.fromEntries(Object.entries(CROSS_REPORTS).map(([key,report])=>[key,count(report.sql(REPORT_DATASETS))])),
-  {members_giving:5,event_then_giving:7,volunteers_giving:5,dues_settled:11});
+  {members_giving:5,event_then_giving:7,volunteers_giving:5,dues_settled:12});
  const {service,sql}=harness();
  await service.list(caller('owner'));
  assert.equal(count(sql.find(query=>query.text.startsWith('/*cross:events*/')).text),1);
@@ -180,6 +180,26 @@ test('an export neutralises formula names, says it is test only and is audited w
  assert.equal(file.filename,'wimblo-dues_settled.csv');
  assert.deepEqual(audits.map(({action,targetType,targetId,details})=>({action,targetType,targetId,details})),
   [{action:'export.report.generated',targetType:'cross_report',targetId:'dues_settled',details:{report:'dues_settled',...range,rowCount:1}}]);
+});
+
+// Hand-recorded money is matched to the term, whatever version of the dues it was recorded against, and only what is
+// still held counts. Settlements keep their own rule.
+test('dues settled also lists money recorded by hand, said as such and never as a test',()=>{
+ const sql=CROSS_REPORTS.dues_settled.sql(REPORT_DATASETS);
+ assert.match(sql,/by_hand AS \(/);
+ assert.match(sql,/offline_payments\.status='Received' GROUP BY 1,2,3,4 HAVING sum\(offline_payments\.net_minor\)>0/);
+ assert.match(sql,/'Payments recorded by hand','Recorded by hand','Received, entered by staff' FROM by_hand/);
+ assert.match(sql,/a\.dues_version IS NULL OR a\.dues_version=r\.version/);
+});
+
+test('an export of a payment recorded by hand keeps its exact amount and says nothing about a test',async()=>{
+ const byHand={...row,person_name:'Ada',net_settled_text:'JPY 9007199254740991',net_settled_minor:'9007199254740991',
+  settlement_source:'Payments recorded by hand',record_type:'Recorded by hand',settlement_status:'Received, entered by staff'};
+ const {service}=harness({rows:[byHand]});
+ const file=await service.exportCsv({...caller('owner'),key:'dues_settled',body:{...range}});
+ const line=file.csv.split('\r\n')[1];
+ assert.match(line,/JPY 9007199254740991,9007199254740991,JPY,0,Payments recorded by hand,Recorded by hand,"Received, entered by staff"$/);
+ assert.doesNotMatch(line,/test/i);
 });
 
 test('a report too large for its file refuses rather than cuts, and the screen is capped by role',async()=>{
