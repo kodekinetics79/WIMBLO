@@ -148,7 +148,7 @@ test('migration 86 patches each place once and keeps an answer given before the 
   assert.equal(times(body,from),1,`${signature} holds exactly one: ${from}`);
   bodies.set(signature,body.replace(from,()=>to));
  }
- assert.equal(bodies.size,4);
+ assert.equal(bodies.size,5);
  await f.migrate();
  for(const [signature,expected] of bodies)assert.equal(await definitionOf(f,signature),expected,signature);
  for(const guard of ['campaign','run'])assert.equal(times(await definitionOf(f,`public.wimblo_crm_marketing_${guard}_guard()`),'OFFSET 0)'),1);
@@ -360,6 +360,115 @@ test('two writers never leave a held or refused person mailable',async t=>{
    assert.equal(two.error?.detail?.survivorPartyId,kept.partyId);
   }
  });
+});
+
+// The same decision the Marketing screen sends for the version it shows.
+async function marketingDecide(w,contactId,action){
+ const {contact}=await w.as('owner',auth=>w.consent.get({auth,contactId}));
+ const {version,contactVersion,partyVersion}=contact;
+ return w.as('owner',auth=>w.consent.decide({auth,contactId,body:w.body({expectedVersion:version,contactVersion,partyVersion,action,reason:why})}));
+}
+
+test('a held person takes no new yes in Marketing, in contact permissions or in the database; a no is still taken',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ const sentence=/marked do not contact/;
+ const noYes=error=>error.status===409&&sentence.test(error.detail?.refusal);
+ const single=await w.person('Held alone'),alone=await w.contact(single);
+ const old=await w.person('Held earlier record'),kept=await w.person('Current record');
+ const current=await w.contact(kept);
+ await w.hold(single);await w.hold(old);await w.merge(old,kept);
+ for(const [partyId,contactId] of [[single,alone],[kept,current]]){
+  await assert.rejects(()=>marketingDecide(w,contactId,'grant'),noYes,'Marketing');
+  await assert.rejects(()=>w.decide(partyId,contactId,'grant'),noYes,'contact permissions');
+  await assert.rejects(()=>rawDecide(w,contactId,'grant'),error=>code('23514','marketing_consent_conflict')(error)&&sentence.test(error.message),'database');
+  await marketingDecide(w,contactId,'withdraw');
+  await w.hold(partyId,false);
+  assert.ok(!(await w.reachable()).includes(partyId),'lifting the hold does not turn anything into a yes');
+  await marketingDecide(w,contactId,'grant');
+  assert.ok((await w.reachable()).includes(partyId));
+ }
+});
+
+test('an import is not reversed once the person has a hold, even a lifted one',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ const person=await w.person('Imported'),batch=randomUUID();
+ await w.record(w.identityId,async s=>{
+  await s.query("INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id) VALUES($1,$2,'party',$2) ON CONFLICT DO NOTHING",[w.tenantId,person]);
+  await s.query(`INSERT INTO crm_import_batches(tenant_id,batch_id,idempotency_key,source_system,entity_type,source_sha256,mapping_sha256,preview_sha256,
+   byte_count,row_count,valid_count,invalid_count,inserted_count,status,actor_identity_id,expires_at,committed_at)
+   VALUES($1,$2,'hold-import','legacy','people',$3,$3,$3,12,1,1,0,1,'committed',$4,now()+interval '1 day',now())`,[w.tenantId,batch,H,w.identityId]);
+  await s.query(`INSERT INTO crm_import_source_mappings(tenant_id,source_system,entity_type,external_key,target_subject_id,source_row_hash,target_version,last_batch_id)
+   VALUES($1,'legacy','people','held',$2,$3,1,$4)`,[w.tenantId,person,H,batch]);
+ });
+ const reversible=()=>w.q('SELECT public.wimblo_crm_import_assert_party_reversible($1,$2)',[w.tenantId,person]);
+ await reversible();
+ await w.hold(person);await w.hold(person,false);
+ await assert.rejects(reversible,error=>code('23514')(error)&&/dependent records/.test(error.message));
+});
+
+test('a no on an earlier record offers no yes until a no and then a yes are recorded',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ const old=await w.agreed('Said no on the old record'),kept=await w.agreed('Still says yes here');
+ await w.decide(old.partyId,old.contactId,'withdraw');
+ await w.merge(old.partyId,kept.partyId);
+ const shown=()=>w.row(kept.partyId,kept.contactId);
+ const before=await shown();
+ assert.deepEqual([before.state,before.canAllow,before.canRefuse,before.noThenYes],['withdrawn_earlier',false,true,true]);
+ await assert.rejects(()=>w.decide(kept.partyId,kept.contactId,'grant'),refused(409));
+ await w.decide(kept.partyId,kept.contactId,'withdraw');
+ const after=await shown();
+ assert.deepEqual([after.state,after.canAllow,after.noThenYes],['withdrawn',true,undefined]);
+ await w.decide(kept.partyId,kept.contactId,'grant');
+ assert.equal((await shown()).state,'allowed');
+ assert.deepEqual(await w.reachable(),[kept.partyId]);
+});
+
+// Many people who said yes, written as one statement per table. The decision and receipt constraints still apply.
+async function seedAgreed(w,count){
+ await w.record(w.identityId,async s=>{
+  const source=Array.from({length:count},(_,i)=>({party_id:randomUUID(),contact_id:randomUUID(),request_id:randomUUID(),n:i}));
+  const items='jsonb_to_recordset($2::jsonb) AS x(party_id uuid,contact_id uuid,request_id uuid,n int)';
+  const insert=(sql,...more)=>s.query(`${sql} FROM ${items}`,[w.tenantId,JSON.stringify(source),...more]);
+  await insert("INSERT INTO parties(tenant_id,party_id,party_type,display_name) SELECT $1,party_id,'person','Agreed '||n");
+  await insert("INSERT INTO people(tenant_id,party_id,first_name,last_name) SELECT $1,party_id,'Local','Person'");
+  await insert(`INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary)
+   SELECT $1,contact_id,party_id,'email',contact_id||'@example.invalid',contact_id||'@example.invalid',true`);
+  await insert(`INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id)
+   SELECT $1,contact_id,party_id,1,1,1,'grant','granted',false,'Local synthetic fixture',$3,request_id`,w.identityId);
+  await insert(`INSERT INTO marketing_requests(tenant_id,request_id,actor_identity_id,request_sha256,result)
+   SELECT $1,request_id,$3,$4,jsonb_build_object('requestId',request_id,'contactId',contact_id,'version',1,'action','grant','replayed',false)`,w.identityId,H);
+ });
+}
+const seedHolds=(w,count)=>w.record(w.identityId,async s=>{
+ await s.query("INSERT INTO parties(tenant_id,party_id,party_type,display_name) SELECT $1,gen_random_uuid(),'person','Held '||g FROM generate_series(1,$2::int) g",[w.tenantId,count]);
+ await s.query(`INSERT INTO party_contact_holds(tenant_id,party_id,version,held,reason,actor_identity_id,request_id,request_sha256)
+  SELECT tenant_id,party_id,1,true,'Asked us to stop',$2,gen_random_uuid(),$3 FROM parties WHERE tenant_id=$1 AND display_name LIKE 'Held %'`,[w.tenantId,w.identityId,H2]);
+});
+
+test('many holds stay quick whatever the table statistics say',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f),admin=sql=>f.owner.withAdminSession(s=>s.query(sql));
+ await w.agreed('Analysed while small');await w.hold(await w.person('Early hold'));
+ // Plan from statistics taken before the people and holds exist, as a busy server does between analyses.
+ const tables=['parties','people','contact_points','crm_party_merges','marketing_contact_events','marketing_recipients','party_contact_holds'];
+ for(const table of tables){
+  await admin(`ALTER TABLE public.${table} SET (autovacuum_enabled=false)`);
+  await admin(`ANALYZE public.${table}`);
+ }
+ await seedAgreed(w,3000);await seedHolds(w,10000);
+ const timed=async(label,fn)=>{
+  const start=performance.now(),value=await fn(),ms=Math.round(performance.now()-start);
+  t.diagnostic(`${label}: ${ms} ms`);
+  assert.ok(ms<3000,`${label} took ${ms} ms`);
+  return value;
+ };
+ for(const statistics of ['old','fresh']){
+  if(statistics==='fresh')for(const table of tables)await admin(`ANALYZE public.${table}`);
+  const next=await w.approval();
+  await timed(`${statistics} statistics, approval`,next.send);
+  await timed(`${statistics} statistics, run`,()=>w.simulate(next));
+  await timed(`${statistics} statistics, contact list`,()=>w.as('owner',auth=>w.consent.list({auth})));
+  assert.equal((await w.q('SELECT recipient_count FROM marketing_campaigns WHERE campaign_id=$1 AND version=2',[next.campaignId]))[0].recipient_count,3001);
+ }
 });
 
 test('the hold history backs up and restores whole',async t=>{

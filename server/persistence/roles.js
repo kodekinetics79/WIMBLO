@@ -302,6 +302,7 @@ export async function assertRowLevelSecurityEffective(session){
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'fundraising_recognition_events',privilege})),
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'fundraising_gift_imports',privilege})),
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'sales_team_targets',privilege})),
+  ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'party_contact_holds',privilege})),
   ...['UPDATE','DELETE','TRUNCATE'].map(privilege=>({target:'crm_import_reversals',privilege})),
   ...['DELETE','TRUNCATE'].map(privilege=>({target:'crm_connections',privilege})),
   ...['INSERT','DELETE','TRUNCATE'].map(privilege=>({target:'crm_notices',privilege})),

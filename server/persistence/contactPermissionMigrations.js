@@ -6,6 +6,16 @@ const CAMPAIGN='public.wimblo_crm_marketing_campaign_guard()';
 const RUN='public.wimblo_crm_marketing_run_guard()';
 const DECISION='public.wimblo_crm_marketing_guard()';
 const SOURCE='public.wimblo_crm_marketing_source_guard()';
+const REVERSAL='public.wimblo_crm_import_assert_party_reversible(uuid,uuid)';
+
+const PRIOR='SELECT e.* INTO prior FROM public.marketing_contact_events e WHERE';
+// A yes recorded while held would make the person reachable the moment the hold is lifted.
+const HELD_YES=`IF NOT restoring AND NEW.action='grant' AND (public.wimblo_crm_party_group(NEW.party_id))[1] IN (SELECT public.wimblo_crm_held_parties()) THEN
+     RAISE EXCEPTION 'This person is marked do not contact' USING ERRCODE='23514',CONSTRAINT='marketing_consent_conflict';
+    END IF;
+
+    ${PRIOR}`;
+const PAYMENT_CHECK='OR public.wimblo_crm_import_payment_dependency(requested_party)';
 
 const EMAIL_SHAPE="'^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'";
 const LIVE_GRANT="AND d.action='grant' AND d.contact_version=c.version AND d.party_id=p.party_id";
@@ -33,7 +43,11 @@ export const CONTACT_PERMISSION_PATCHES=Object.freeze([
  [DECISION,"AND c.type='email' AND (p.status<>'merged'","AND c.type IN ('email','phone','address') AND (p.status<>'merged'"],
  [DECISION,"(NEW.action='grant' AND NOT source.is_primary)","(NEW.action='grant' AND source.type='email' AND NOT source.is_primary)"],
  [DECISION,'Marketing decision requires active administrator access','Contact decision requires active access'],
- [SOURCE,"IF OLD.type='email' OR NEW.type='email' THEN","IF OLD.type IN ('email','phone','address') OR NEW.type IN ('email','phone','address') THEN"]
+ [DECISION,PRIOR,HELD_YES],
+ [SOURCE,"IF OLD.type='email' OR NEW.type='email' THEN","IF OLD.type IN ('email','phone','address') OR NEW.type IN ('email','phone','address') THEN"],
+ // A hold is history of its own, so an import that created the person can no longer be undone.
+ [REVERSAL,PAYMENT_CHECK,`${PAYMENT_CHECK}
+      OR EXISTS (SELECT 1 FROM public.party_contact_holds WHERE tenant_id=requested_tenant AND party_id=requested_party)`]
 ].map(patch=>Object.freeze(patch)));
 
 export const contactPermissionMigrations=migration=>[
@@ -88,10 +102,14 @@ export const contactPermissionMigrations=migration=>[
  `CREATE CONSTRAINT TRIGGER contact_hold_chain AFTER INSERT ON party_contact_holds DEFERRABLE INITIALLY DEFERRED
    FOR EACH ROW EXECUTE FUNCTION public.wimblo_crm_contact_hold_guard()`,
  // Every current record whose group holds anyone whose latest answer is a hold. It never returns NULL.
+ // The latest row per person comes from one sorted pass: a self anti-join is quadratic on old table statistics.
+ // Only a merged-away record needs its group looked up; everyone else is their own current record.
  `CREATE FUNCTION public.wimblo_crm_held_parties() RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path=pg_catalog AS $fn$
-   SELECT DISTINCT (public.wimblo_crm_party_group(h.party_id))[1] FROM public.party_contact_holds h
-   WHERE h.tenant_id=public.wimblo_current_tenant() AND h.held AND NOT EXISTS(SELECT 1 FROM public.party_contact_holds n
-    WHERE n.tenant_id=h.tenant_id AND n.party_id=h.party_id AND n.version>h.version) $fn$`,
+   SELECT DISTINCT CASE WHEN l.party_id IN (SELECT m.source_party_id FROM public.crm_party_merges m WHERE m.tenant_id=public.wimblo_current_tenant())
+     THEN (public.wimblo_crm_party_group(l.party_id))[1] ELSE l.party_id END FROM (
+    SELECT DISTINCT ON (h.party_id) h.party_id,h.held FROM public.party_contact_holds h
+    WHERE h.tenant_id=public.wimblo_current_tenant() ORDER BY h.party_id,h.version DESC) l
+   WHERE l.held $fn$`,
  `REVOKE ALL ON FUNCTION public.wimblo_crm_contact_hold_guard(), public.wimblo_crm_held_parties() FROM PUBLIC`,
  ...CONTACT_PERMISSION_PATCHES.map(([signature,before,after])=>patchFunction(signature,before,after)),
  repin(86)

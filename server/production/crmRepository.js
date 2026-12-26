@@ -562,7 +562,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
           status='active';
           if(siblings.some(row=>row.contact_id!==contactId&&row.is_primary&&row.status==='active'))primary=false;
         }
-        if(type==='email'){
+        if(type!=='website'){
           const {rows:[decision]}=await session.query('/*correct:consent*/ SELECT consent,contact_version,party_id FROM marketing_contact_events WHERE tenant_id=$1 AND contact_id=$2 ORDER BY version DESC LIMIT 1',[tenant,contactId]);
           consentWasGiven=decision?.consent==='granted'&&decision.contact_version===current.version&&decision.party_id===partyId;
         }

@@ -1,5 +1,6 @@
 // May we email, phone or write? One answer per contact point, kept in the marketing history, and a hold on the whole
 // person that covers every merged record. Core owns it, so it works without the Marketing module.
+import {HELD_REFUSAL} from './marketingService.js';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {createMarketingAccess,marketingOnce,recordMarketingDecision} from './marketingRepository.js';
 import {requireUnmerged,resolveParty} from './partyGroup.js';
@@ -55,6 +56,10 @@ function answer(row,{held,active}){
  return current?['allowed',row.at]:['changed',row.at];
 }
 
+// A yes recorded for the value as it is now.
+const saidYes=row=>row.consent==='granted'&&row.decision_contact_version===row.contact_version;
+const refuse=message=>persistenceFail(C.CONFLICT,message,{refusal:message});
+
 export function createContactPermissionService(options){
  const {controlRepository}=options;
  const access=createMarketingAccess({...options,module:'core',staffMay:body=>body?.action==='withdraw'||body?.held===true});
@@ -69,10 +74,11 @@ export function createContactPermissionService(options){
   const held=hold.held.length>0;
   const contacts=rows.map(row=>{
    const [state,at]=answer(row,{held,active});
-   const granted=row.consent==='granted'&&row.decision_contact_version===row.contact_version&&row.decision_party_id===row.party_id;
+   // A second yes is never recorded over a yes, so an earlier record's no needs a no here first.
+   const grantable=!held&&active&&row.contact_active&&!row.retained&&!row.suppressed&&(row.type!=='email'||row.is_primary);
    return {contactId:row.contact_id,partyId:row.party_id,type:row.type,value:row.display_value,primary:row.is_primary,
     contactVersion:row.contact_version,partyVersion:row.party_version,version:row.version??0,state,at:iso(at),
-    canAllow:!held&&active&&row.contact_active&&!row.retained&&!row.suppressed&&!(granted&&!row.earlier_at)&&(row.type!=='email'||row.is_primary),
+    canAllow:grantable&&!saidYes(row),...(grantable&&saidYes(row)&&row.earlier_at?{noThenYes:true}:{}),
     canRefuse:row.consent!=='withdrawn'};
   });
   const {rows:history}=await db.query(`/*permission:history*/ SELECT * FROM (
@@ -108,11 +114,14 @@ export function createContactPermissionService(options){
     await requireUnmerged(db,tenantId,row.party_id);
     const party=await resolveParty(db,tenantId,row.party_id);
     const hold=await holdState(ctx,party.ids);
-    if(hold.held.length)persistenceFail(C.CONFLICT,'This person is marked do not contact.');
-    if(!row.contact_active||!await personActive(ctx,party.survivorId))persistenceFail(C.CONFLICT,'This record is inactive, so a yes cannot be recorded.');
-    if(row.suppressed)persistenceFail(C.CONFLICT,'This address is blocked in Marketing.');
-    if(row.type==='email'&&!row.is_primary)persistenceFail(C.CONFLICT,'Only the primary email address can be agreed.');
-    if(row.consent==='granted'&&row.decision_contact_version===row.contact_version&&row.decision_party_id===row.party_id&&!row.earlier_at)stale();
+    if(hold.held.length)refuse(HELD_REFUSAL);
+    if(!row.contact_active||!await personActive(ctx,party.survivorId))refuse('This record is inactive, so a yes cannot be recorded.');
+    if(row.suppressed)refuse('This address is blocked in Marketing.');
+    if(row.type==='email'&&!row.is_primary)refuse('Only the primary email address can be agreed.');
+    if(saidYes(row)){
+     if(row.earlier_at)refuse('Record that they said no first, then record the yes.');
+     stale();
+    }
    }else if(row.consent==='withdrawn')stale();
    await recordMarketingDecision(ctx,{contactId,partyId:row.party_id,contactVersion:row.contact_version,partyVersion:row.party_version},body,version+1);
    await ctx.audit(body.requestId,body.action==='grant'?'contact.permission_granted':'contact.permission_withdrawn','contact',contactId,

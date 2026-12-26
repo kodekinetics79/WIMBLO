@@ -158,3 +158,14 @@ test('an owner is told why a second email address has no yes',async()=>{
  const staff=await open(()=>data([contact('11','unknown',{primary:false,canAllow:false})]),{administrator:false});
  assert.doesNotMatch(staff.html(),/primary email address/);
 });
+
+test('a yes that cannot be recorded yet says what to do, and a refusal from the server is shown as written',async()=>{
+ const blocked=contact('11','withdrawn_earlier',{canAllow:false,noThenYes:true,value:'ana@example.org'});
+ const h=await open(()=>data([blocked]));
+ assert.match(h.html(),/To record a new yes, first choose They said no and save, then choose They said yes\./);
+ assert.equal(h.button('They said yes: ana@example.org'),undefined);assert.ok(h.button('They said no: ana@example.org'));
+ const sentence='This person is marked do not contact. Allow contact again on their record before recording a yes.';
+ const refused=await open((url,options)=>{if(options.method==='POST')throw Object.assign(apiError(409,sentence),{code:'CONFLICT_REFUSED'});return data([contact('11','unknown')]);});
+ await refused.press('They said yes: unknown@example.org');refused.type(why);await refused.save();
+ assert.ok(refused.html().includes(sentence));assert.ok(refused.button('Reload'));
+});

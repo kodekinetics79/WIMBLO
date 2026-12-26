@@ -8,6 +8,7 @@ import {createSensitiveAuditService} from '../../server/production/sensitiveAudi
 import {createCrmImportService} from '../../server/production/crmImportService.js';
 import {createCrmRepository} from '../../server/production/crmRepository.js';
 import {createMarketingService} from '../../server/production/marketingService.js';
+import {createContactPermissionService} from '../../server/production/contactPermissionService.js';
 import {runWithAuditSession} from '../../server/production/auditContext.js';
 
 const BASE_URL=process.env.WIMBLO_FOUNDATION_VERIFY_PG_URL||'postgres://wimblo_admin:wimblo-foundation@127.0.0.1:57733/wimblo_foundation';
@@ -45,6 +46,7 @@ async function fixture(t){
  const repository=createCrmRepository({tenantPool,auditService,clock});
  const imports=createCrmImportService({tenantPool,moduleService:modules,auditService,clock,reconciliationSecret:'real-pg-edit-details-integration-secret'});
  const marketing=createMarketingService({tenantPool,moduleService:modules,auditService,clock});
+ const permissions=createContactPermissionService({tenantPool,moduleService:modules,auditService,clock,controlRepository:control});
  async function world(){
   const tenantId=randomUUID(),identityId=randomUUID(),membershipId=randomUUID();
   await owner.withAdminSession(s=>s.query("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Edit details test','north-america','us-east-1','us-east-1')",[tenantId]));
@@ -66,6 +68,8 @@ async function fixture(t){
    (await s.query("SELECT * FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action IN ('access.party.details_corrected','access.contact.corrected','access.contact.updated')",[tenantId])).rows]));
   w.permission=contactId=>w.run(async()=>(await marketing.list({auth})).contacts.find(c=>c.contactId===contactId));
   w.decide=async(contactId,action)=>{const c=await w.permission(contactId);return w.run(()=>marketing.decide({auth,contactId,body:{requestId:randomUUID(),expectedVersion:c.version,contactVersion:c.contactVersion,partyVersion:c.partyVersion,action,reason:'Local synthetic evidence'}}));};
+  // A yes recorded on a phone or address, which only contact permissions can hold.
+  w.agree=async(partyId,contactId)=>{const [party]=await w.rows('parties',partyId);return w.run(()=>permissions.decide({auth,contactId,body:{requestId:randomUUID(),expectedVersion:0,contactVersion:1,partyVersion:party.version,action:'grant',reason:'Local synthetic evidence'}}));};
   w.merge=async(source,target)=>{const [{r}]=await w.q('SELECT public.wimblo_crm_merge_review_v2($1,$2) r',[source,target]);return ()=>w.q('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$5)',[randomUUID(),JSON.stringify(r),'Both records are one person',randomUUID(),'a'.repeat(64)]);};
   return w;
  }
@@ -204,6 +208,16 @@ test('staff correction of saved details and contacts on PostgreSQL',{timeout:600
    await w.decide(c.contactId,'withdraw');
    const done=await w.change(c.contactId,1,action,action==='correct'?`${randomUUID()}@example.invalid`:undefined);
    assert.equal(done.consentWasGiven,false);assert.equal((await w.permission(c.contactId)).consent,'withdrawn',action+' '+p.partyId);
+  }
+ });
+
+ await t.test('a yes that lapses with a corrected phone or address is reported too',async()=>{
+  const w=await f.world();
+  for(const [type,value,next] of [['phone','+1 555 010 0100','+1 555 010 0111'],['address','1 High Street','2 Low Road']]){
+   const p=await w.person(),c=await w.contact(p.partyId,value,{type});
+   await w.agree(p.partyId,c.contactId);
+   assert.equal((await w.change(c.contactId,1,'correct',next)).consentWasGiven,true,type);
+   assert.equal((await w.change(c.contactId,2,'correct',value)).consentWasGiven,false,`${type}: that yes had already ended`);
   }
  });
 

@@ -157,6 +157,11 @@ test('the protected-privilege probe covers table-level and column-level grants f
  for(const column of ['legal_hold','retain_until','state'])assert.ok(has('object_metadata','UPDATE',column),column);
 });
 
+test('startup refuses a role that can change or delete the contact hold history',async()=>{
+ for(const privilege of ['UPDATE','DELETE'])
+  assert.match((await isolationFailure(tenantSession({privileges:[{target:'party_contact_holds',privilege}]}))).message,new RegExp('party_contact_holds '+privilege));
+});
+
 test('startup refuses schedule deletion, truncation and updates to immutable scheduling fields',async()=>{
  const table='crm_report_schedules';
  for(const privilege of ['DELETE','TRUNCATE'])

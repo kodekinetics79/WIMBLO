@@ -64,8 +64,8 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
    result=await createMarketingApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
-   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   // A refusal with its own sentence, such as a merged record or a hold: it says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'||err?.code==='CONFLICT_REFUSED'){setPending(null);setError(err.message);}
    else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
    else if(err?.status===400){
     setPending(null);setError('Check your reason before submitting this decision again.');

@@ -97,7 +97,7 @@ export default function ContactPermissions({client,party,contacts=[],writable=fa
       await client.request(target,{method:'POST',body:{requestId:sent.current.requestId,...command},signal:token.controller.signal});
     }catch(e){
       hold.settle();
-      const message=signInAgain(e)||(e?.status===409?'Someone changed this. Reload and check the new answer.'
+      const message=signInAgain(e)||(e?.code==='CONFLICT_REFUSED'?e.message:e?.status===409?'Someone changed this. Reload and check the new answer.'
         :[401,403].includes(e?.status)?'Check your access and sign in again.'
           :e?.status===400?'Check what you typed and try again.':'We could not confirm the change. Reload and check before you try again.');
       update(token,{busy:false,error:message,conflict:e?.status!==400});return;
@@ -142,6 +142,7 @@ export default function ContactPermissions({client,party,contacts=[],writable=fa
         <p><strong>{kinds[row.type]??row.type}:</strong> {row.value}</p>
         <p className="contact-state">{answers[row.state]?.(row.at)??'Do not contact'}</p>
         {editable&&administrator&&!held&&row.type==='email'&&!row.primary?<p>A yes can be recorded only for the primary email address.</p>:null}
+        {editable&&administrator&&row.noThenYes?<p>To record a new yes, first choose They said no and save, then choose They said yes.</p>:null}
         {editable?<div className="contact-actions">
           {administrator&&row.canAllow?choice('grant',row.contactId,'They said yes',row.value):null}
           {row.canRefuse?choice('withdraw',row.contactId,'They said no',row.value):null}
