@@ -98,7 +98,7 @@ test('Render mode starts on a custom https domain while Render itself attests th
 
 test('a document storage provider that cannot hold documents is refused at start-up, for web and worker',()=>{
  const neon={DOCUMENT_STORAGE_PROVIDER:'neon',BACKUP_STORAGE_PROVIDER:'neon',AWS_ENDPOINT_URL_S3:'https://br-production.storage.c-11.us-east-1.aws.neon.tech'};
- for(const PROCESS_ROLE of ['web','worker'])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...neon,PROCESS_ROLE},'/srv/wimblo'),{message:'SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3. Documents cannot be stored with any other provider.'});
+ for(const PROCESS_ROLE of ['web','worker'])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...neon,PROCESS_ROLE},'/srv/wimblo'),{message:'SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3, or none to turn documents off. Documents cannot be stored with any other provider.'});
 });
 
 test('SaaS production accepts Neon backup storage only with its credential-free branch endpoint',()=>{
@@ -139,4 +139,50 @@ test('document scanner is optional but configured endpoints must be local and bo
  assert.deepEqual(resolveSaasRuntimeConfig({...env,CLAMAV_HOST:'127.0.0.1',CLAMAV_PORT:'3310'},'/srv/wimblo').documentScanner,{host:'127.0.0.1',port:3310,timeoutMs:5000});
  for(const bad of [{CLAMAV_SOCKET_PATH:'relative.sock'},{CLAMAV_HOST:'scanner.example',CLAMAV_PORT:'3310'},{CLAMAV_HOST:'127.0.0.1'},{CLAMAV_HOST:'127.0.0.1',CLAMAV_PORT:'0'},{CLAMAV_SOCKET_PATH:'/run/clamd.sock',CLAMAV_HOST:'127.0.0.1'},{CLAMAV_SOCKET_PATH:'/run/clamd.sock',CLAMAV_TIMEOUT_MS:'30001'}])assert.throws(()=>resolveSaasRuntimeConfig({...env,...bad},'/srv/wimblo'),/scanner|CLAMAV/);
  const configured=resolveSaasRuntimeConfig({...env,CLAMAV_SOCKET_PATH:'/run/clamav/clamd.sock'},'/srv/wimblo');assert.equal(JSON.stringify(configured.publicMetadata()).includes('/run/clamav'),false);
+});
+
+const documentsOff=()=>{
+ const env={...validEnv(),DOCUMENT_STORAGE_PROVIDER:'none',BACKUP_STORAGE_PROVIDER:'s3'};
+ for(const name of ['DOCUMENT_STORAGE_BUCKET','DOCUMENT_STORAGE_NAMESPACE','DOCUMENT_STORAGE_PRIVATE_CONFIRMED'])delete env[name];
+ return env;
+};
+const BOTH_CHOICES={message:'SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3, or none to turn documents off. Documents cannot be stored with any other provider.'};
+
+test('documents can be turned off by name, for web and worker, with no document bucket',()=>{
+ for(const PROCESS_ROLE of ['web','worker']){
+  const config=resolveSaasRuntimeConfig({...documentsOff(),PROCESS_ROLE},'/srv/wimblo');
+  assert.deepEqual(config.objectStorage,{provider:'none'});
+  assert.deepEqual(config.publicMetadata().objectStorage,{provider:'none'});
+  assert.equal(config.backupStorage.provider,'s3');
+ }
+});
+
+test('documents are never off by default, by typo or with a provider that cannot hold them',()=>{
+ for(const value of [undefined,'','None','off','s3 ','neon'])assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),DOCUMENT_STORAGE_PROVIDER:value},'/srv/wimblo'),BOTH_CHOICES,String(value));
+});
+
+test('backups do not inherit documents-off and keep every check',()=>{
+ for(const value of [undefined,''])assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),BACKUP_STORAGE_PROVIDER:value},'/srv/wimblo'),{message:'SaaS production requires BACKUP_STORAGE_PROVIDER when DOCUMENT_STORAGE_PROVIDER=none.'});
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),BACKUP_STORAGE_PROVIDER:'none'},'/srv/wimblo'),/backup storage provider is invalid/);
+ for(const change of [{BACKUP_STORAGE_BUCKET:undefined},{BACKUP_STORAGE_NAMESPACE:undefined},{BACKUP_STORAGE_PRIVATE_CONFIRMED:'yes'},{AWS_REGION:'eu-west-1'}])
+  assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...change},'/srv/wimblo'),/verified private backup storage/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),AWS_ACCESS_KEY_ID:undefined},'/srv/wimblo'),/server-only object storage credentials/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),DOCUMENT_ENCRYPTION_KEY:'b'.repeat(64)},'/srv/wimblo'),/separate from MFA and backup/);
+});
+
+test('documents-off refuses a document bucket or scanner setting it would ignore',()=>{
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),DOCUMENT_STORAGE_BUCKET:'wimblo-production-private'},'/srv/wimblo'),{message:'SaaS production DOCUMENT_STORAGE_PROVIDER=none cannot be combined with DOCUMENT_STORAGE_BUCKET.'});
+ for(const name of ['CLAMAV_SOCKET_PATH','CLAMAV_HOST','CLAMAV_PORT','CLAMAV_TIMEOUT_MS'])
+  assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),[name]:'1'},'/srv/wimblo'),{message:'SaaS production DOCUMENT_STORAGE_PROVIDER=none cannot be combined with CLAMAV settings.'},name);
+});
+
+test('documents-off asks only for the credentials and region backups use, while s3 documents stay strict',()=>{
+ const own={BACKUP_AWS_ACCESS_KEY_ID:'SYNTHETIC_BACKUP_ACCESS',BACKUP_AWS_SECRET_ACCESS_KEY:'SYNTHETIC_BACKUP_SECRET',BACKUP_AWS_REGION:'us-east-1'};
+ const none={AWS_REGION:undefined,AWS_ACCESS_KEY_ID:undefined,AWS_SECRET_ACCESS_KEY:undefined};
+ const neon={BACKUP_STORAGE_PROVIDER:'neon',BACKUP_AWS_ENDPOINT_URL_S3:'https://br-production.storage.c-11.us-east-1.aws.neon.tech'};
+ for(const backups of [{},neon])assert.doesNotThrow(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,...backups},'/srv/wimblo'));
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,BACKUP_AWS_SECRET_ACCESS_KEY:undefined},'/srv/wimblo'),/server-only object storage credentials/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,BACKUP_AWS_REGION:undefined},'/srv/wimblo'),/verified private backup storage/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...none,...own},'/srv/wimblo'),/verified private document storage/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...none,...own,AWS_REGION:'us-east-1'},'/srv/wimblo'),/server-only object storage credentials/);
 });

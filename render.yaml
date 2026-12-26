@@ -39,6 +39,7 @@ envVarGroups:
         value: "2"
       - key: JOB_LEASE_MS
         value: "30000"
+      # "none" turns documents off; then remove DOCUMENT_STORAGE_BUCKET. See RENDER-SETUP.md.
       - key: DOCUMENT_STORAGE_PROVIDER
         value: s3
       - key: DOCUMENT_STORAGE_BUCKET

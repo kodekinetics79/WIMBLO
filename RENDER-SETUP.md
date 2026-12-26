@@ -13,7 +13,7 @@ This describes `render.yaml`: one web service and one background worker on Node 
 | Item | Requirement |
 |---|---|
 | PostgreSQL database | Three logins: a migration owner with BYPASSRLS (operator use only), a tenant login and a control login (both without superuser or BYPASSRLS). |
-| Document bucket | Private S3 bucket with all public access blocked, default encryption and versioning on. |
+| Document bucket (not needed with `none`, below) | Private S3 bucket with all public access blocked, default encryption and versioning on. |
 | Backup bucket | A second private S3 bucket with the same controls. |
 | Storage access keys | Able to read and write objects and to read each bucket's location, access, encryption and versioning settings. |
 | Region | `us-east-1`, `us-east-2`, `us-west-1`, `us-west-2`, `ca-central-1` or `ca-west-1`. The Blueprint says `us-east-1`; change it there if your buckets are elsewhere. |
@@ -41,9 +41,18 @@ The Blueprint asks for these. Both services read them from the `wimblo-saas-prod
 | `AWS_ACCESS_KEY_ID` | Storage access key. |
 | `AWS_SECRET_ACCESS_KEY` | Storage secret key. |
 
-The Blueprint already sets `NODE_ENV`, `WIMBLO_RUNTIME`, `PROCESS_ROLE`, `TRUSTED_PROXY_PROVIDER=render`, `SESSION_COOKIE_NAME`, `DB_POOL_MAX`, `JOB_CONCURRENCY`, `JOB_LEASE_MS`, `DOCUMENT_STORAGE_PROVIDER=s3`, `DOCUMENT_STORAGE_NAMESPACE`, `BACKUP_STORAGE_PROVIDER`, `BACKUP_STORAGE_NAMESPACE`, `AWS_REGION` and `BACKUP_AWS_REGION`. Documents work only with `s3`; start-up refuses other document providers.
+The Blueprint already sets `NODE_ENV`, `WIMBLO_RUNTIME`, `PROCESS_ROLE`, `TRUSTED_PROXY_PROVIDER=render`, `SESSION_COOKIE_NAME`, `DB_POOL_MAX`, `JOB_CONCURRENCY`, `JOB_LEASE_MS`, `DOCUMENT_STORAGE_PROVIDER=s3`, `DOCUMENT_STORAGE_NAMESPACE`, `BACKUP_STORAGE_PROVIDER`, `BACKUP_STORAGE_NAMESPACE`, `AWS_REGION` and `BACKUP_AWS_REGION`. Documents work only with `s3`; `none` turns them off (below), and start-up refuses anything else.
 
 Do not add `TRUSTED_PROXY_CIDRS`: Render mode refuses it. Never add `MIGRATION_DATABASE_URL` to Render.
+
+## Running without documents
+
+Set `DOCUMENT_STORAGE_PROVIDER=none` on both services. There is then no document bucket, and uploads and downloads are off. Change the value in `render.yaml` too, or the next Blueprint sync puts it back.
+
+- `BACKUP_STORAGE_PROVIDER` must be set (the Blueprint sets `s3`). The backup bucket, its region and its credentials are still required and checked. `BACKUP_AWS_ACCESS_KEY_ID`, `BACKUP_AWS_SECRET_ACCESS_KEY` and `BACKUP_AWS_REGION` are enough on their own.
+- Leave `DOCUMENT_STORAGE_BUCKET` unset and set no `CLAMAV_SOCKET_PATH`, `CLAMAV_HOST`, `CLAMAV_PORT` or `CLAMAV_TIMEOUT_MS`. Start-up refuses them with `none`.
+- Unset, empty or any other value is refused: documents are never off by default.
+- Documents already stored cannot be downloaded while this is set.
 
 ## Your own domain
 

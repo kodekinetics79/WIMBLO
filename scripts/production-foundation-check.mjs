@@ -34,8 +34,10 @@ export function controlPrivilegeEvidence(isolated){
 
 export function objectStorageEvidence(web){
  const documents=web?.objectStorage,backups=web?.backupStorage;
- const privateConfirmed=documents?.privateConfirmed===true&&backups?.privateConfirmed===true;
- return {valid:ACCEPTED_STORAGE_PROVIDERS.includes(documents?.provider)&&ACCEPTED_STORAGE_PROVIDERS.includes(backups?.provider)&&privateConfirmed,privateConfirmed};
+ // With documents turned off by name there is no document bucket to check; backups are still required.
+ const off=documents?.provider==='none';
+ const privateConfirmed=(off||documents?.privateConfirmed===true)&&backups?.privateConfirmed===true;
+ return {valid:(off||ACCEPTED_STORAGE_PROVIDERS.includes(documents?.provider))&&ACCEPTED_STORAGE_PROVIDERS.includes(backups?.provider)&&privateConfirmed,privateConfirmed};
 }
 
 const pass=(key,value,expectedSchemaVersion)=>{

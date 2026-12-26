@@ -102,10 +102,17 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  if(!key32(env.MFA_ENCRYPTION_KEY))fail('SaaS production requires a valid 32-byte MFA_ENCRYPTION_KEY.');
  if(typeof env.SESSION_SECRET!=='string'||Buffer.byteLength(env.SESSION_SECRET,'utf8')<32)fail('SaaS production requires SESSION_SECRET with at least 32 bytes.');
  if(!key32(env.BACKUP_ENCRYPTION_KEY))fail('SaaS production requires a valid 32-byte BACKUP_ENCRYPTION_KEY.');
- if(env.DOCUMENT_STORAGE_PROVIDER==='neon')fail('SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3. Documents cannot be stored with any other provider.');
- if(env.DOCUMENT_STORAGE_PROVIDER!=='s3'||!bucket(env.DOCUMENT_STORAGE_BUCKET)||!safeName(env.DOCUMENT_STORAGE_NAMESPACE)||env.DOCUMENT_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.AWS_REGION))fail('SaaS production requires verified private document storage in an approved region.');
+ // Documents are off only when "none" is chosen by name; nothing else turns them off.
+ const documentsOff=env.DOCUMENT_STORAGE_PROVIDER==='none';
+ if(!documentsOff&&env.DOCUMENT_STORAGE_PROVIDER!=='s3')fail('SaaS production requires DOCUMENT_STORAGE_PROVIDER=s3, or none to turn documents off. Documents cannot be stored with any other provider.');
+ if(documentsOff){
+  if(env.DOCUMENT_STORAGE_BUCKET)fail('SaaS production DOCUMENT_STORAGE_PROVIDER=none cannot be combined with DOCUMENT_STORAGE_BUCKET.');
+  if(['CLAMAV_SOCKET_PATH','CLAMAV_HOST','CLAMAV_PORT','CLAMAV_TIMEOUT_MS'].some(name=>env[name]!==undefined))fail('SaaS production DOCUMENT_STORAGE_PROVIDER=none cannot be combined with CLAMAV settings.');
+  if(!env.BACKUP_STORAGE_PROVIDER)fail('SaaS production requires BACKUP_STORAGE_PROVIDER when DOCUMENT_STORAGE_PROVIDER=none.');
+ }else if(!bucket(env.DOCUMENT_STORAGE_BUCKET)||!safeName(env.DOCUMENT_STORAGE_NAMESPACE)||env.DOCUMENT_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.AWS_REGION))fail('SaaS production requires verified private document storage in an approved region.');
  if(!bucket(env.BACKUP_STORAGE_BUCKET)||!safeName(env.BACKUP_STORAGE_NAMESPACE)||env.BACKUP_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.BACKUP_AWS_REGION||env.AWS_REGION))fail('SaaS production requires verified private backup storage in an approved region.');
- if(!env.AWS_ACCESS_KEY_ID||!env.AWS_SECRET_ACCESS_KEY)fail('SaaS production requires server-only object storage credentials.');
+ // With documents off only backups use storage, and they may have credentials of their own.
+ if(!(documentsOff&&env.BACKUP_AWS_ACCESS_KEY_ID||env.AWS_ACCESS_KEY_ID)||!(documentsOff&&env.BACKUP_AWS_SECRET_ACCESS_KEY||env.AWS_SECRET_ACCESS_KEY))fail('SaaS production requires server-only object storage credentials.');
  if(env.AWS_ENDPOINT_URL||env.BACKUP_AWS_ENDPOINT_URL)fail('SaaS production object storage cannot use a generic custom endpoint.');
  const storageProvider=env.DOCUMENT_STORAGE_PROVIDER,backupProvider=env.BACKUP_STORAGE_PROVIDER||storageProvider;
  if(!['s3','neon'].includes(backupProvider))fail('SaaS production backup storage provider is invalid.');
@@ -123,7 +130,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   jobIdlePollMs:integer(env,'JOB_IDLE_POLL_MS',{min:250,max:60000,defaultValue:1000})
  });
  const http=Object.freeze({host:'0.0.0.0',port:integer(env,'PORT',{min:1,max:65535,defaultValue:3000})});
- const objectStorage=Object.freeze({
+ const objectStorage=documentsOff?Object.freeze({provider:'none'}):Object.freeze({
   provider:storageProvider,bucket:env.DOCUMENT_STORAGE_BUCKET,namespace:env.DOCUMENT_STORAGE_NAMESPACE,region:env.AWS_REGION,endpoint:null,privateConfirmed:true,
   credentials:Object.freeze({accessKeyId:env.AWS_ACCESS_KEY_ID,secretAccessKey:env.AWS_SECRET_ACCESS_KEY,...(env.AWS_SESSION_TOKEN?{sessionToken:env.AWS_SESSION_TOKEN}:{})})
  });
@@ -138,7 +145,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   }
   documentScanner=Object.freeze({...documentScanner,timeoutMs:integer(env,'CLAMAV_TIMEOUT_MS',{min:1,max:30000,defaultValue:5000})});
  }
- const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze({provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
+ const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze(documentsOff?{provider:'none'}:{provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
   mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
