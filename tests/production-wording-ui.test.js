@@ -67,10 +67,10 @@ test('the lead screen and funder search use the saved words and keep charity tex
 function provider(request){
  let index=0;const state=[],effects=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],next=>state[i]=typeof next==='function'?next(state[i]):next];},
-  useEffect(fn){if(!effects[index++])effects[index-1]={fn};},useCallback:fn=>fn,useMemo:fn=>fn()};
+  useEffect(fn,deps){const i=index++;effects[i]={fn,deps};},useCallback:fn=>fn,useMemo:fn=>fn()};
  const {WordingProvider}=load(mock),client={request};
  const render=()=>{index=0;return WordingProvider({client,children:null}).props.value;};
- return {render,start(){render();return effects.filter(Boolean)[0].fn();}};
+ return {render,deps:()=>effects.filter(Boolean)[0].deps.slice(1),start(){render();return effects.filter(Boolean)[0].fn();}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 test('the provider reads settings once and applies a later save without reading again',async()=>{
@@ -80,6 +80,19 @@ test('the provider reads settings once and applies a later save without reading 
  h.render().apply({organizationType:'charity',wording:{},version:5});
  assert.equal(h.render().terms.opportunity.plural,'Opportunities');
  assert.deepEqual(calls,['/crm/settings']);
+});
+test('a failed settings read is reported and can be read again',async()=>{
+ let fail=true;
+ const h=provider(async()=>{if(fail)throw new Error('offline');return {settings:words};});
+ h.start();await tick();
+ assert.equal(h.render().settingsFailed,true);
+ const before=h.deps();
+ h.render().reloadSettings();h.render();
+ assert.notDeepEqual(h.deps(),before);
+ assert.equal(h.render().settingsFailed,false);
+ fail=false;h.start();await tick();
+ assert.equal(h.render().settingsFailed,false);
+ assert.equal(h.render().terms.opportunity.plural,'Orders');
 });
 test('a failed load falls back to the preset, and a slow old read never replaces a newer save',async()=>{
  const failed=provider(async()=>{throw Object.assign(new Error('denied'),{status:403});});
@@ -149,4 +162,11 @@ test('the in-range count names the selected records with the workspace word',asy
   for(let turn=0;turn<3&&!count();turn++){for(const effect of h.effects())effect();await tick();}
   assert.ok(renderToStaticMarkup(count()).includes(`<small> ${word} in range</small>`),renderToStaticMarkup(count()));
  }
+});
+
+test('screens get the workspace locale and default currency, and neither is assumed before settings load',async()=>{
+ const h=provider(async()=>({settings:{...words,locale:'fr-CA',defaultCurrency:'CAD'}}));
+ assert.equal(h.render().defaultCurrency,undefined);assert.equal(h.render().locale,undefined);
+ h.start();await tick();
+ assert.deepEqual([h.render().locale,h.render().defaultCurrency],['fr-CA','CAD']);
 });

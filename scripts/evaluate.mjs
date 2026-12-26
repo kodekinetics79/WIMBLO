@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const fail=message=>{console.error('Wimblo evaluator: '+message);process.exit(1);};
 if(Number(process.versions.node.split('.')[0])<24)fail('Node.js 24 or newer is required. Install it, then try again.');
-if(!existsSync(resolve(root,'dist/index.html')))fail('The built app is missing. Run npm run build first, then npm run evaluate.');
+if(!existsSync(resolve(root,'dist/index.html')))fail('The built app is missing. Run npm run build:legacy first, then npm run evaluate.');
 if(process.env.NODE_ENV==='production')fail('This local demo cannot run with NODE_ENV=production. Unset NODE_ENV and try again.');
 if(process.env.APP_HOST&&!['127.0.0.1','localhost','::1'].includes(process.env.APP_HOST))fail('APP_HOST must be a loopback address. This demo cannot be exposed to the network.');
 if(process.env.APP_ORIGIN){let origin;try{origin=new URL(process.env.APP_ORIGIN);}catch{fail('APP_ORIGIN must be a loopback HTTP origin or unset.');}if(origin.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(origin.hostname)||origin.origin!==process.env.APP_ORIGIN)fail('APP_ORIGIN must be a loopback HTTP origin or unset.');}
