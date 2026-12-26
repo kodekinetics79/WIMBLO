@@ -7,7 +7,7 @@ import {assertCents,assertIsoDate,assertUuid,normalizeGiftInput} from './fundrai
 import {readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import {listGiftImports,reconcileGiftImport} from './fundraisingImportHistory.js';
 import {findLikelyDuplicates,inspectGiftImport,postGiftImport} from './fundraisingImportLedger.js';
-import {isSalesCurrency} from '../../shared/salesMoney.js';
+import {isTwoDecimalCurrency} from '../../shared/fundraisingCurrency.js';
 
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const conflict=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
@@ -57,7 +57,7 @@ function parseFile(input,today,header){
   if(!/^[1-9]\d{0,12}$/.test(cents))error('Amounts must be positive whole cents without leading zeros.');
   if(partyId!==partyId.toLowerCase())error('Use lowercase donor IDs.');
   if(currency===undefined){
-   if(!isSalesCurrency(code))
+   if(!isTwoDecimalCurrency(code))
     error('Gift imports require a two-decimal currency.');
    currency=code;
   }

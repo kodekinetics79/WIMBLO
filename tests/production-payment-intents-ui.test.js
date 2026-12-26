@@ -209,11 +209,25 @@ test('administrators must inspect a current detail before simulation, a disabled
 
 test('without a payment provider an empty workspace shows one plain sentence and no controls that lead nowhere',async()=>{
  assert.equal(NO_PAYMENT_PROVIDER,'Not available yet: no payment provider is connected.');
- const h=session(()=>({...list(),provider:'disabled'}));await h.mount();const html=h.html();
+ const empty=path=>path.startsWith('/payments/settlements')?{page:1,hasMore:false,settlements:[]}:{...list(),provider:'disabled'};
+ const h=session(empty);await h.mount();await tick();const html=h.html();
  assert.equal(html.match(notice)?.length,1);assert.match(html,/<p[^>]*role="status"[^>]*>Not available yet/);
  assert.doesNotMatch(html,/<button|<input|New intent|Settlements|Provider disabled/);
- const readOnly=session(()=>({...list(),provider:'disabled'}),{access:{...access,writable:false}});await readOnly.mount();
+ const readOnly=session(empty,{access:{...access,writable:false}});await readOnly.mount();await tick();
  assert.equal(readOnly.html().match(notice)?.length,1);assert.doesNotMatch(readOnly.html(),/<button|<input/);
+});
+test('without a provider, settlements with no intent keep the way to reach them',async()=>{
+ const row={settlementId:randomUUID()};
+ for(const [reply,shown] of [[{page:1,hasMore:false,settlements:[]},false],[null,true],['failed',true]]){
+  const h=session(path=>{
+   if(!path.startsWith('/payments/settlements'))return {...list(),provider:'disabled'};
+   if(reply==='failed')throw Object.assign(new Error('refused'),{status:500});
+   return reply||{page:1,hasMore:false,settlements:[{...money,settlementId:row.settlementId,postingId:randomUUID(),version:1,status:'unmatched',intentId:null,intentVersion:null,createdAt:at,updatedAt:at}]};
+  });
+  await h.mount();await tick();
+  assert.equal(/>Settlements</.test(h.html()),shown,String(reply));
+  assert.doesNotMatch(h.html(),/New intent/);
+ }
 });
 test('delayed first directory cannot be interrupted by typing and clearing a search before provider readiness',async()=>{
  for(const provider of ['disabled','test']){

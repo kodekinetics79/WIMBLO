@@ -96,6 +96,12 @@ test('split template accepts exact conserved allocations, ordered by ID, and per
 });
 
 test('gift imports refuse every currency without two decimals',()=>{
- for(const code of ['JPY','KWD','HUF','ZZZ'])
+ for(const code of ['JPY','KRW','KWD','BHD','TND','ZZZ'])
   assert.throws(()=>parse({source:[header,row.with(4,code).join(',')].join('\n')}),{code:PERSISTENCE_CODES.INVALID,message:/two-decimal/},code);
+});
+
+// ISO 4217 gives these two decimals, whatever the platform's own formatting data says.
+test('gift imports accept two-decimal currencies that formatting data shows without decimals',()=>{
+ for(const code of ['HUF','PKR','IDR','COP'])
+  assert.equal(parse({source:[header,row.with(4,code).join(',')].join('\n')})[0].currency,code);
 });

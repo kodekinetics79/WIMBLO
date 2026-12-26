@@ -255,17 +255,33 @@ async function staleContact(page,staff,mobile,previous){
  await enter(page,'Back to intents');
  const replacement=await prepareContact(page,'test',revised);
  assert.notEqual(replacement.intent.intentId,stale.intent.intentId);
+ return replacement;
 }
 
-async function testOnly(page,viewer,account,mobile,recipient,inbox,worker,helper,staff){
+// The provider is removed after an intent was prepared: it can still be read and cancelled, never simulated.
+async function cancelWithoutProvider(page,prepared,restartWeb){
+ await restartWeb({disablePayments:true});
+ const {intentId}=prepared.intent;
+ const refreshing=responseFor(page,endpoint(intentId),'GET');
+ await enter(page,'Refresh intent');
+ const orphan=await read(refreshing);
+ assert.deepEqual(orphan,{...prepared,provider:'disabled'});
+ await details(page,orphan);
+ await access(page,intentId,'owner',[200,200,409]);
+ const cancelled=await mutate(page,orphan,false);
+ assert.equal(cancelled.intent.status,'cancelled');
+}
+
+async function testOnly(page,viewer,account,mobile,recipient,inbox,worker,helper,staff,restartWeb){
  const initial=await prepare(page,mobile,'test');
  const {intentId}=initial.intent;
  await denied(viewer,mobile,'viewer',intentId);
  await denied(staff,mobile,'staff',intentId);
  const captured=await mutate(page,initial);
  await persisted(page,captured);
- await staleContact(page,staff,mobile,captured);
- return {staleParty:true,prepared:true,reviewed:true,simulated:true,exactRetry:true,singleEvent:true,reloaded:true,
+ const prepared=await staleContact(page,staff,mobile,captured);
+ await cancelWithoutProvider(page,prepared,restartWeb);
+ return {cancelled:true,staleParty:true,prepared:true,reviewed:true,simulated:true,exactRetry:true,singleEvent:true,reloaded:true,
   noCharge:true,staffDenied:true,viewerDenied:true,keyboard:true,noOverflow:true};
 }
 

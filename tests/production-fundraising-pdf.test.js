@@ -126,3 +126,11 @@ test('a Persian name keeps its zero-width non-joiner; elsewhere invisible charac
   assert.notEqual(sha(await renderDocumentPdf(receipt('می\u200cروم'))),sha(await renderDocumentPdf(receipt('میروم'))));
   for(const name of ['Ri\u200cley','رضا\u200dزاده','رضا\u200fزاده'])await assert.rejects(()=>renderDocumentPdf(receipt(name)),refused,JSON.stringify(name));
 });
+
+test('HUF and PKR documents print two decimals, as the amounts are stored',async()=>{
+  for(const currency of ['HUF','PKR']){
+    const base=receipt('Riley Morgan');
+    const words=drawnPages(await renderDocumentPdf({...base,snapshot:{...base.snapshot,currency}})).flat().join('\n');
+    assert.match(words,new RegExp(`${currency} 1,234\\.56|1,234\\.56 ${currency}`),currency);
+  }
+});

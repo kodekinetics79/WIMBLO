@@ -402,8 +402,16 @@ test('the link cap is 120 active links per grant',()=>{
  assert.throws(()=>link({linkedCents:-1}),INVALID);
 });
 
+test('the workspace base currency is always allowed for a grant, and no other exception is made',()=>{
+ assert.equal(rules.normalizeGrantInput(grantInput({currency:'jpy'}),{baseCurrency:'JPY'}).currency,'JPY');
+ assert.equal(rules.normalizeGrantPatch(existing(),{currency:'JPY'},{baseCurrency:'JPY'}).next.currency,'JPY');
+ assert.throws(()=>rules.normalizeGrantInput(grantInput({currency:'KWD'}),{baseCurrency:'JPY'}),INVALID);
+ assert.throws(()=>rules.normalizeGrantPatch(existing(),{currency:'KWD'},{baseCurrency:'JPY'}),INVALID);
+});
+
 test('a new grant or a changed grant currency must use two decimals; a stored one still edits',()=>{
- for(const currency of ['JPY','KWD','ZZZ']){
+ for(const currency of ['HUF','PKR','IDR','COP'])assert.equal(rules.normalizeGrantInput(grantInput({currency})).currency,currency);
+ for(const currency of ['JPY','KRW','KWD','BHD','TND','ZZZ']){
   assert.throws(()=>rules.normalizeGrantInput(grantInput({currency})),INVALID,currency);
   assert.throws(()=>rules.normalizeGrantPatch(existing(),{currency}),INVALID,currency);
  }

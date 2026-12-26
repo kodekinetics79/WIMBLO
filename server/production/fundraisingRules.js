@@ -1,5 +1,5 @@
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
-import {isSalesCurrency,TWO_DECIMAL_CURRENCY} from '../../shared/salesMoney.js';
+import {isTwoDecimalCurrency,TWO_DECIMAL_CURRENCY} from '../../shared/fundraisingCurrency.js';
 
 // Pure fundraising rules: no I/O, no clock. Every function that needs "today" takes it as an argument.
 // Ported from src/phaseTwo.js (pledgeSchedule), src/lib.js (cents, fiscalYear) and server/financialCorrections.js.
@@ -55,7 +55,7 @@ export function currencyCode(value){
 // For places that choose a currency. Stored records are read with currencyCode so earlier ones still load.
 export function twoDecimalCurrency(value){
   const out=currencyCode(value);
-  if(!isSalesCurrency(out))fail(TWO_DECIMAL_CURRENCY);
+  if(!isTwoDecimalCurrency(out))fail(TWO_DECIMAL_CURRENCY);
   return out;
 }
 export function expectedVersion(value){

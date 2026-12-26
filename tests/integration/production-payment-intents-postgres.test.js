@@ -99,6 +99,23 @@ test('Production default says no payment provider is connected and stores no new
  assert.deepEqual(await effects(),baseline);
 });
 
+test('An intent prepared with a provider can still be read, replayed and cancelled once no provider is connected',async t=>{
+ const {owner,restartWeb,ledger,ada,baseline,effects}=await fixture(t,true);
+ const input=prepare(ada),created=await owner(intents,input),url=item(created.intentId);
+ const before=(await owner(url)).intent;
+ await restartWeb({disablePayments:true});
+ const read=await owner(url);
+ assert.equal(read.provider,'disabled');
+ assert.deepEqual(read.intent,before);
+ assert.deepEqual(await owner(intents,input),{...created,replayed:true});
+ const cancel=action(),cancelled=await owner(url+'/cancel',cancel);
+ assert.deepEqual(cancelled,receipt(created.intentId,cancel,'cancelled'));
+ assert.deepEqual(await owner(url+'/cancel',cancel),{...cancelled,replayed:true});
+ assert.equal((await owner(url)).intent.status,'cancelled');
+ assert.deepEqual((await ledger()).events,[]);
+ assert.deepEqual(await effects(),baseline);
+});
+
 test('Only an injected provider can simulate a capture, with isolated receipts and no financial effects',async t=>{
  const {a,b,tenantId,tenantPool,owner,staff,viewer,helper,foreign,provider,envelopes,grantMembership,rows,privileged,
   ledger,effects,baseline,ada,person}=await fixture(t,true);

@@ -36,17 +36,19 @@ const query=values=>{
   return text?`?${text}`:'';
 };
 
+const workspaceCurrency=result=>result.baseCurrency?{baseCurrency:result.baseCurrency}:{};
+
 export function createGrantsApi(client){
   const get=(path,values,options={})=>client.request(`/grants${path}${query(values)}`,options);
   const send=(method,path,body,options={})=>client.request(`/grants${path}`,{method,body,...options});
   return Object.freeze({
     async listGrants(values,options){
       const result=await get('',values,options);
-      return {grants:result.grants||[],nextCursor:result.nextCursor??null};
+      return {grants:result.grants||[],nextCursor:result.nextCursor??null,...workspaceCurrency(result)};
     },
     async getGrant(id,options){
       const result=await get(`/${id}`,null,options);
-      return {grant:result.grant,milestones:result.milestones||[],documents:result.documents||[],giftLinks:result.giftLinks||[],events:result.events||[],eventsTruncated:result.eventsTruncated===true};
+      return {grant:result.grant,milestones:result.milestones||[],documents:result.documents||[],giftLinks:result.giftLinks||[],events:result.events||[],eventsTruncated:result.eventsTruncated===true,...workspaceCurrency(result)};
     },
     createGrant:async(body,options)=>(await send('POST','',body,options)).grant,
     updateGrant:async(id,body,options)=>(await send('PATCH',`/${id}`,body,options)).grant,

@@ -87,7 +87,7 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
    };
    const owner=await open('owner'),viewer=await open('viewer'),helper=includeHelper?await open('helper'):null,staff=includeStaffPage?await open('staff'):null;
    try{
-    journeys.push({viewport,...await workspace(owner,viewer,account,mobile,recipient,harness.inbox,grantWorker?reminderCycle(harness.tenantPool,account.tenantId):null,helper,staff)});
+    journeys.push({viewport,...await workspace(owner,viewer,account,mobile,recipient,harness.inbox,grantWorker?reminderCycle(harness.tenantPool,account.tenantId):null,helper,staff,harness.restartWeb)});
     assert.deepEqual(errors,[]);
    }finally{await owner.context().close();await viewer.context().close();await helper?.context().close();await staff?.context().close();}
   }

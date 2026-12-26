@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {accessFor,actionsFor,createPaymentsApi,eventNames,formatMoney,labels,titles,verifySaved} from './PaymentsApi.js';
 import {PaymentsDialog} from './PaymentsDialog.jsx';
 import PaymentsSettlements from './PaymentsSettlements.jsx';
+import {createSettlementsApi} from './PaymentsSettlementApi.js';
 import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 import './Payments.css';
 
@@ -97,7 +98,14 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
       setPending(command);
       setView({provider:list.provider,target:{intentId:command.row?.intentId}});
      }
-    }else setView({target,list,provider:list.provider});
+    }else{
+      // A capture can be recorded with no intent, so look before treating an empty list as nothing to show.
+      // A failed look counts as some, so a way to the records is never hidden.
+      const settled=list.provider==='disabled'&&page===1&&!q&&!list.intents.length
+       &&await createSettlementsApi(client).list(1,signal).then(found=>found.settlements.length>0,()=>true);
+      if(signal.aborted)return;
+      setView({target,list,provider:list.provider,settled});
+    }
     return;
    }
    let detail=await api.detail(intentId,signal,page,target.history);if(signal.aborted)return;
@@ -121,7 +129,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  },[view,pending]);
  const {target={},list,detail,provider}=view,row=detail?.intent;
  // With no provider and no history, every control here would lead nowhere.
- const nothing=provider==='disabled'&&!settlements&&!pending&&list?.page===1&&!list.intents.length&&!selection.q;
+ const nothing=provider==='disabled'&&!settlements&&!pending&&list?.page===1&&!list.intents.length&&!selection.q&&!view.settled;
  function showPage(page){
   // Only retain newer event rows while viewing the same version.
   const previous=target.history?.newer||[];

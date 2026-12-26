@@ -397,7 +397,12 @@ test('getGiftForJob returns exactly the job contract shape or null',async()=>{
 // ---- repository: settings, campaigns, designations, pledges, donor summary ---
 
 test('settings refuse a currency that does not use two decimals, and keep one saved before that rule',async()=>{
-  for(const code of ['JPY','KWD','ZZZ']){
+  for(const code of ['HUF','PKR','IDR','COP']){
+    const first=scripted({'fr-settings:lock':[],'fr-settings:insert':[settingsRow({base_currency:code})],'fr-event:insert':{rows:[],rowCount:1}});
+    await createFundraisingRepository({tenantPool:first.pool,clock}).updateSettings({...base,baseCurrency:code,fiscalYearStartMonth:7,acknowledgementTaskEnabled:false});
+    assert.ok(first.names().includes('fr-settings:insert'),code);
+  }
+  for(const code of ['JPY','KRW','KWD','BHD','TND','ZZZ']){
     const first=scripted({'fr-settings:lock':[]});
     await assert.rejects(createFundraisingRepository({tenantPool:first.pool,clock}).updateSettings({...base,baseCurrency:code,fiscalYearStartMonth:7,acknowledgementTaskEnabled:false}),INVALID,code);
     assert.ok(!first.names().includes('fr-settings:insert'),code);

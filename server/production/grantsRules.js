@@ -212,14 +212,16 @@ function grantFields(input){
     externalRef:optionalText(input.externalRef,'External reference',200),notes:optionalText(input.notes,'Notes',8000)
   };
 }
-export function normalizeGrantInput(input){
+// The workspace's own base currency is always allowed, even one saved before the two-decimal rule.
+const grantCurrency=(value,baseCurrency)=>baseCurrency&&currencyCode(value)===baseCurrency?baseCurrency:twoDecimalCurrency(value);
+export function normalizeGrantInput(input,{baseCurrency}={}){
   if(!input||typeof input!=='object')fail('A grant is required.');
   const stage=absent(input.stage)?'prospect':oneOf(input.stage,['prospect','preparing'],'Initial stage');
   const {funderPartyId,name,currency,requestedCents,applicationDeadline,externalRef,notes}=grantFields(input);
-  return {funderPartyId,name,currency:twoDecimalCurrency(currency),requestedCents,stage,applicationDeadline,externalRef,notes};
+  return {funderPartyId,name,currency:grantCurrency(currency,baseCurrency),requestedCents,stage,applicationDeadline,externalRef,notes};
 }
 // `existing` carries the stored editable fields plus stage. Funder and currency can change only in prospect or preparing.
-export function normalizeGrantPatch(existing,patch){
+export function normalizeGrantPatch(existing,patch,{baseCurrency}={}){
   if(!patch||typeof patch!=='object'||Array.isArray(patch))fail('A change is required.');
   const given=Object.entries(patch).filter(([key,value])=>value!==undefined&&key!=='expectedVersion');
   for(const [key] of given)if(!GRANT_EDITABLE.includes(key))fail(`${key} cannot be changed.`);
@@ -227,7 +229,7 @@ export function normalizeGrantPatch(existing,patch){
   const changedFields=GRANT_EDITABLE.filter(key=>!same(existing[key],next[key]));
   if(!changedFields.length)fail('The update does not change anything.');
   if((changedFields.includes('funderPartyId')||changedFields.includes('currency'))&&!['prospect','preparing'].includes(existing.stage))fail('The funder and currency can change only while a grant is a prospect or in preparation.');
-  if(changedFields.includes('currency'))twoDecimalCurrency(next.currency);
+  if(changedFields.includes('currency'))grantCurrency(next.currency,baseCurrency);
   return {next,changedFields};
 }
 

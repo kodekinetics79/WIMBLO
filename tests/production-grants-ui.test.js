@@ -611,13 +611,28 @@ test('editing a grant sends only changes with the version, clears optional text 
 test('the grant currency field refuses currencies without two decimals but keeps the one a grant already has',()=>{
   const h=hookHarness('src/production/GrantsEditDialog.jsx'),client=stubClient({});
   const fresh=h.render(editProps(client));
-  for(const code of ['JPY','kwd'])assert.match(specNamed(fresh,{},'currency').validate(code,{}),/two decimal places/,code);
+  for(const code of ['HUF','PKR','IDR','COP'])assert.ok(!specNamed(fresh,{},'currency').validate(code,{}),code);
+  for(const code of ['JPY','KRW','kwd','BHD','TND'])assert.match(specNamed(fresh,{},'currency').validate(code,{}),/two decimal places/,code);
   const legacy=h.render(editProps(client,{grant:grant({stage:'preparing',currency:'JPY'})}));
   assert.ok(!specNamed(legacy,{},'currency').validate('JPY',{}));
   assert.match(specNamed(legacy,{},'currency').validate('KWD',{}),/two decimal places/);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
+// The saved base currency of the workspace.
+test('the grant form always accepts the workspace base currency, and both places that open it pass it on',async()=>{
+  const form=hookHarness('src/production/GrantsEditDialog.jsx').render(editProps(stubClient({}),{baseCurrency:'JPY'})),spec=specNamed(form,{},'currency');
+  assert.ok(!spec.validate('JPY',{}));assert.equal(spec.value,'JPY');
+  assert.match(spec.validate('KWD',{}),/two decimal places/);
+  const client=stubClient({'GET /grants':{grants:[],nextCursor:null,baseCurrency:'JPY'},[`GET /grants/${ID(100)}`]:{grant:grant(),baseCurrency:'JPY'}}),api=createGrantsApi(client);
+  assert.equal((await api.listGrants({})).baseCurrency,'JPY');
+  assert.equal((await api.getGrant(ID(100))).baseCurrency,'JPY');
+  const pipeline=hookHarness('src/production/GrantsPipeline.jsx'),props=pipelineProps(client,{seed:{pipeline:{grants:[grant()],nextCursor:null,baseCurrency:'JPY'}}});
+  let tree=pipeline.render(props);buttonLabelled(tree,'New grant').props.onClick();tree=pipeline.render(props);
+  assert.equal(find(tree,node=>node.type?.name==='GrantsEditDialog').props.baseCurrency,'JPY');
+  assert.match(source('src/production/GrantsDetail.jsx'),/<GrantsEditDialog \{\.\.\.common\} baseCurrency=\{data\.baseCurrency\}\/>/);
+});
+
 // Pipeline: a table (never drag and drop), filters, cursor paging, text status.
 // ---------------------------------------------------------------------------------------------------------------
 
