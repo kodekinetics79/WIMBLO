@@ -65,10 +65,11 @@ export const REPORT_DATASETS=Object.freeze({
       ['originalAmountText','Original amount with currency (text)','text'],['originalAmountMinor','Original amount (smallest currency unit)','integer'],['currency','Currency','text'],
       ['currencyScale','Currency decimal places','integer'],['createdAt','Created','date']])}),
   settlements:Object.freeze({label:'Settlements entered by staff',pack:'payments',pulse:'Settlement pulse',noun:'settlements entered by staff',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Settlement entry date (UTC)',
+    note:'Amounts are as entered. Refunds, losses and disputes recorded after posting are not shown.',
     fixedColumns:['recordType'],defaultColumns:['recordType','status','grossText','netText','createdAt'],
     fields:fields([['recordType','Record type','text'],['status','Status','text',['Unmatched','Matched','Posted'].map(word=>`${word}, test only, no money moved`)],
-      ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net (text)','text'],
-      ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
+      ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net as entered (text)','text'],
+      ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net as entered (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
       ['createdAt','Entered','date'],['postedAt','Posted','date']])}),
   marketing_campaigns:Object.freeze({label:'Marketing campaigns',pack:'marketing',pulse:'Campaign pulse',noun:'marketing campaigns',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Latest change date (UTC)',
     fixedColumns:['emailDelivery'],defaultColumns:['emailDelivery','name','status','recipientCount','testRunAt'],
@@ -506,6 +507,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
           <select id="report-dataset" name="dataset" value={dataset} onChange={chooseDataset} aria-describedby={showPipelineScope?'report-pipeline-scope':undefined}>
             {options.map(item=><option key={item.dataset} value={item.dataset}>{item.label}</option>)}</select></div>:null}
         {pausedModule?<p role="status">{pausedModule} is paused. These figures include only what was recorded before the pause.</p>:null}
+        {spec.note?<p className="report-hint">{spec.note}</p>:null}
         {showPipelineScope?<p id="report-pipeline-scope" className="report-hint">This report covers all pipelines you can access, regardless of your Sales board selection. Use the text column to show amounts with their currency. Cents columns and filters apply only to two-decimal currencies. Amounts with unknown units stay blank.</p>:null}
         <fieldset className="report-columns" aria-describedby={buildErrors?.columns?'report-columns-error':undefined}><legend>Columns</legend>
           {Object.entries(spec.fields).map(([name,field])=><label key={name} className="report-check">

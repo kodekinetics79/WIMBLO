@@ -30,7 +30,7 @@ export const PAYMENT_MARKETING_DATASETS=Object.freeze({
   {recordType:['record_type','text'],status:['status','text'],partyId:PARTY,originalAmountText:['amount_text','text'],
    originalAmountMinor:['amount_minor','integer'],currency:['currency','text'],currencyScale:['currency_scale','integer'],createdAt:['created_at','date']}),
  // Entered by staff, not received from a provider. Posting is final, so a posted version's time is the posting time.
- settlements:dataset('payments','settlements','settlement_id','created_at',
+ settlements:Object.freeze({...dataset('payments','settlements','settlement_id','created_at',
   `SELECT x.tenant_id,x.settlement_id,'Test only' AS record_type,initcap(x.status)||', test only, no money moved' AS status,
     ${['gross','fee','refund','loss','net'].map(part=>`${money(part+'_minor')} AS ${part}_text`).join(',')},
     x.gross_minor,x.net_minor,x.currency,x.currency_scale::bigint AS currency_scale,o.at AS created_at,
@@ -41,6 +41,8 @@ export const PAYMENT_MARKETING_DATASETS=Object.freeze({
    refundText:['refund_text','text'],lossText:['loss_text','text'],netText:['net_text','text'],grossMinor:['gross_minor','integer'],
    netMinor:['net_minor','integer'],currency:['currency','text'],currencyScale:['currency_scale','integer'],
    createdAt:['created_at','date'],postedAt:['posted_at','date']}),
+  // CSV header words for columns that need them; every other column is headed by its key.
+  csvHeaders:Object.freeze({netText:'Net as entered (text)',netMinor:'Net as entered (smallest currency unit)'})}),
  // A test run belongs to one version of a campaign: editing the campaign leaves it behind, as on the campaign screen.
  marketing_campaigns:dataset('marketing','marketing_campaigns','campaign_id','changed_at',
   `SELECT c.tenant_id,c.campaign_id,c.name,c.status,c.recipient_count::bigint AS recipient_count,

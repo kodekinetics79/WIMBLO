@@ -8,6 +8,7 @@ import {createPaymentService} from '../../server/production/paymentService.js';
 import {createPaymentSettlementService} from '../../server/production/paymentSettlements.js';
 import {createPaymentSourceService} from '../../server/production/paymentSources.js';
 import {createTestPaymentProvider} from '../../server/production/providers/paymentProvider.js';
+import {paymentAdjustmentLocked} from '../../server/production/paymentRepository.js';
 import {createPaymentsApi} from '../../src/production/PaymentsApi.js';
 import {checkMatch,createSettlementsApi} from '../../src/production/PaymentsSettlementApi.js';
 import {sourceApi} from '../../src/production/PaymentsSourcesApi.js';
@@ -208,6 +209,13 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
    await pause();
    await w.link(later.settlementId,other,{expectedVersion:0});
   }),dated(/Payment changes cannot be dated before a source comparison/));
+  // The check made before the provider is called follows the same rule.
+  const [{at:linkedAt}]=await w.q('SELECT at FROM payment_source_events WHERE settlement_id=$1',[later.settlementId]);
+  const locked=time=>w.asOwner(db=>paymentAdjustmentLocked({db,tenantId:w.tenantId,at:new Date(time)},later.intentId,2));
+  const [{at:postedAt}]=await w.q('SELECT at FROM payment_postings WHERE settlement_id=$1',[later.settlementId]);
+  assert.ok(postedAt<linkedAt);
+  assert.equal(await locked(postedAt),true);
+  assert.equal(await locked(linkedAt),false);
  });
 
  await t.test('a gift and dues follow what is held: link, status and unlink after a refund',async()=>{

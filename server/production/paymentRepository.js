@@ -147,10 +147,14 @@ export async function storedPaymentEvent(db,{tenantId,eventId}){
 // Mirror the payment trigger before invoking the test adapter. Before posting,
 // an unmatch committed while this transaction waited on the gate can be visible
 // now but still too late to authorize this adjustment's timestamp. After posting
-// changes are open again, never dated before the posting.
+// changes are open again, never dated before the posting or before a comparison
+// with that posting that did not count them.
 export async function paymentAdjustmentLocked({db,tenantId,at},intentId,currentVersion){
  const {rows}=await db.query(`/*payments:adjustment-lock*/ SELECT 1 FROM payment_postings p
   WHERE p.tenant_id=$1 AND p.intent_id=$2 AND p.intent_version<=$3 AND p.at>$4::timestamptz
+  UNION ALL SELECT 1 FROM payment_postings p JOIN payment_source_events e
+   ON e.tenant_id=p.tenant_id AND e.settlement_id=p.settlement_id
+   WHERE p.tenant_id=$1 AND p.intent_id=$2 AND e.linked AND e.intent_version<=$3 AND e.at>$4::timestamptz
   UNION ALL SELECT 1 FROM payment_settlements m
   WHERE m.tenant_id=$1 AND m.intent_id=$2 AND m.action='match' AND m.intent_version<=$3
    AND NOT EXISTS(SELECT 1 FROM payment_postings p WHERE p.tenant_id=$1 AND p.intent_id=$2 AND p.intent_version<=$3)

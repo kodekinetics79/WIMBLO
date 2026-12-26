@@ -41,7 +41,7 @@ function setup(testOnly=true){
   switch(op){
    case 'actor':
     assert.match(sql,/transaction_timestamp/);assert.match(sql,/wimblo_crm_customization_role/);
-    return one({role:state.role??[owner,admin,staff].find(s=>s.identityId===args[1])?.membership.role,at:new Date(at)});
+    return one({role:state.role??[owner,admin,staff].find(s=>s.identityId===args[1])?.membership.role,at:new Date(state.now??at)});
    case 'party':
     assert.match(sql,/is_deceased/);assert.match(sql,/import_retired_at/);assert.match(sql,/FOR SHARE OF p/);
     return one(args[1]===partyId?state.party:null);
@@ -65,7 +65,7 @@ function setup(testOnly=true){
     return one(state.events.find(e=>e.event_id===args[1]));
    case 'record':{
     const [tenant_id,intent_id,version,party_id,party_version,minor,currency,currency_scale,status,actor_identity_id,request_id,stamp]=args;
-    assert.equal(stamp,at);
+    assert.equal(stamp,state.now??at);
     state.history.push({tenant_id,intent_id,version,party_id,party_version,amount_minor:String(minor),currency,currency_scale,
      status,actor_identity_id,request_id,at:stamp});break;
    }
@@ -78,7 +78,10 @@ function setup(testOnly=true){
     assert.match(sql,/u\.action='unmatch' AND u\.at<=\$4/);
     const posted=state.settlements.filter(p=>p.intent_id===args[1]&&p.intent_version<=args[2]&&p.action==='post');
     assert.match(sql,/payment_postings p/);
-    const locked=posted.some(p=>p.at>args[3])||!posted.length&&state.settlements.some(m=>m.intent_id===args[1]&&m.intent_version<=args[2]&&m.action==='match'&&
+    assert.match(sql,/payment_source_events e\s+ON e\.tenant_id=p\.tenant_id AND e\.settlement_id=p\.settlement_id/);
+    assert.match(sql,/e\.linked AND e\.intent_version<=\$3 AND e\.at>\$4/);
+    const compared=state.links.some(l=>l.linked&&l.intent_version<=args[2]&&l.at>args[3]&&posted.some(p=>p.settlement_id===l.settlement_id));
+    const locked=compared||posted.some(p=>p.at>args[3])||!posted.length&&state.settlements.some(m=>m.intent_id===args[1]&&m.intent_version<=args[2]&&m.action==='match'&&
      !state.settlements.some(u=>u.settlement_id===m.settlement_id&&u.version===m.version+1&&u.action==='unmatch'&&u.at<=args[3]));
     return one(locked?{blocked:true}:null);
    }
@@ -101,7 +104,7 @@ function setup(testOnly=true){
    case 'save-settlement':{
     const [tenant_id,settlement_id,version,action,status,intent_id,intent_version,currency,currency_scale,
      gross_minor,fee_minor,refund_minor,loss_minor,net_minor,posting_id,actor_identity_id,request_id,stamp]=args;
-    assert.equal(stamp,at);
+    assert.equal(stamp,state.now??at);
     state.settlements.push({tenant_id,settlement_id,version,action,status,intent_id,intent_version,currency,currency_scale,
      gross_minor:String(gross_minor),fee_minor:String(fee_minor),refund_minor:String(refund_minor),loss_minor:String(loss_minor),
      net_minor:String(net_minor),posting_id,actor_identity_id,request_id,at:stamp});break;
@@ -129,14 +132,14 @@ function setup(testOnly=true){
    case 'source-save':{
     const [tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,stamp,intent_version,held_minor]=args;
     assert.equal(intent_version===null,!linked);assert.equal(held_minor===null,!linked);
-    assert.equal(stamp,at);assert.equal(kind==='gift'?enrollment_id:gift_id,null);
+    assert.equal(stamp,state.now??at);assert.equal(kind==='gift'?enrollment_id:gift_id,null);
     state.links.push({tenant_id,settlement_id,version,kind,source_id:gift_id??enrollment_id,term_version,
-     source_version,linked,actor_identity_id,request_id,at:stamp});break;
+     source_version,linked,actor_identity_id,request_id,at:stamp,intent_version});break;
    }
    case 'request':return one(state.receipts.get(args[1]));
    case 'remember':{
     const [,id,actor_identity_id,request_sha256,json,stamp]=args;
-    assert.equal(stamp,at);state.receipts.set(id,{actor_identity_id,request_sha256,result:JSON.parse(json)});break;
+    assert.equal(stamp,state.now??at);state.receipts.set(id,{actor_identity_id,request_sha256,result:JSON.parse(json)});break;
    }
    default:assert.fail(sql);
   }
@@ -594,6 +597,20 @@ test('source candidates are exact posted payer records and exclude all active li
 });
 
 // What the routes send (the service result as JSON), read by the parsers the screens use, in the screens' order.
+test('an adjustment started before a source comparison never reaches the adapter, and the same request retries later',async()=>{
+ const fixture=setup(),{mutate,sources,state,simulated}=fixture;
+ const settlementId=await postedPayment(fixture),intentId=state.settlements.at(-1).intent_id;
+ const dues=reference();state.sources.push(dues);
+ await sources.record(sourceInput(settlementId,dues));
+ state.links.at(-1).at='2028-01-02T13:00:00.001Z';
+ const input=adjustment(intentId,'refund',2,1),calls=simulated.length;
+ await assert.rejects(mutate(input),{status:409});
+ assert.equal(simulated.length,calls);
+ state.now='2028-01-02T13:00:00.002Z';
+ assert.equal((await mutate(input)).version,3);
+ assert.equal(simulated.length,calls+1);
+});
+
 test('the payment screens read what the server returns after a posting is refunded and disputed',async()=>{
  const fixture=setup(),{sources,state,settlements,get}=fixture;
  const settlementId=await postedPayment(fixture),intentId=state.settlements.at(-1).intent_id;

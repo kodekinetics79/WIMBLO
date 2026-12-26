@@ -37,6 +37,9 @@ const DATASETS={
 // The column of each dataset that the server adds whatever the caller asks for.
 const FIXED={payment_records:'recordType',settlements:'recordType',marketing_campaigns:'emailDelivery'};
 const PAYMENT=['payment_records','settlements'];
+// The settlement net columns are headed in words in the file; every other column by its key.
+const HEADERS={netText:'Net as entered (text)',netMinor:'Net as entered (smallest currency unit)'};
+const headerLine=columns=>columns.map(column=>HEADERS[column]??column).join(',');
 // MARK goes into typed text that must never leave. NAME goes into campaign names, which leave in the name column only.
 const MARK='ZQMARK',NAME='ZQNAME';
 const settlementWords=status=>({unmatched:'Unmatched',matched:'Matched',posted:'Posted'})[status]+', test only, no money moved';
@@ -180,7 +183,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
    ...[a.owner.identityId,tested.sourceDigest,posted.requestId,tested.campaignId,kwd.intentId,posted.settlementId].map(value=>new RegExp(value))];
   for(const dataset of Object.keys(DATASETS)){
    const file=await exported(owner,dataset);
-   assert.equal(file.split('\r\n')[0],DATASETS[dataset].join(','),dataset);
+   assert.equal(file.split('\r\n')[0],headerLine(DATASETS[dataset]),dataset);
    assert.equal(file.trim().split('\r\n').length-1,expected[dataset].length,dataset);
    const onScreen=JSON.stringify((await service.executeReport({...caller(a.owner,tenantId),definition:definition(dataset)})).rows);
    for(const pattern of forbidden){assert.doesNotMatch(file,pattern,dataset);assert.doesNotMatch(onScreen,pattern,dataset);}
@@ -202,7 +205,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  await t.test('the server keeps the fixed column whatever columns the caller asks for',async()=>{
   for(const [dataset,column,value] of [['payment_records','status',/^Test only$/],['settlements','netText',/^Test only$/],['marketing_campaigns','testRunAt',/no email sent$/i]]){
    const asked={columns:[column]},fixed=FIXED[dataset];
-   assert.equal((await exported(owner,dataset,asked)).split('\r\n')[0],`${fixed},${column}`);
+   assert.equal((await exported(owner,dataset,asked)).split('\r\n')[0],headerLine([fixed,column]));
    for(const row of await shown(dataset,asked))assert.match(row[fixed],value,dataset);
   }
  });
@@ -253,7 +256,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
   for(const dataset of Object.keys(DATASETS)){
    assert.deepEqual((await run(other,dataset)).rows,[],dataset);
    assert.equal(await count(other,dataset,days(-1),days(1)),0,dataset);
-   assert.equal(await exported(other,dataset),DATASETS[dataset].join(',')+'\r\n',dataset);
+   assert.equal(await exported(other,dataset),headerLine(DATASETS[dataset])+'\r\n',dataset);
   }
   await settle('USD',2,100,0,0,other);
   assert.deepEqual((await run(other,'settlements')).rows.map(row=>row.netText),['USD 1.00']);
