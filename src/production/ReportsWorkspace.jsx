@@ -13,7 +13,7 @@ const allows=(module,action)=>Array.isArray(module?.capabilities)?module.capabil
 
 // What the report builder may offer. This mirrors DATASETS in server/production/crmReportingService.js (a test pins the names, types and packs).
 // Every field is [label, type]; an 'integer' ending in Cents is money. The server stays the authority: it re-validates everything.
-const fields=list=>Object.freeze(Object.fromEntries(list.map(([name,label,type])=>[name,Object.freeze({label,type})])));
+const fields=list=>Object.freeze(Object.fromEntries(list.map(([name,label,type,choices])=>[name,Object.freeze({label,type,...(choices?{choices}:{})})])));
 export const REPORT_DATASETS=Object.freeze({
   parties:Object.freeze({label:'People and organizations',pack:'core',pulse:'Relationship pulse',dateBasis:'Created date (UTC)',defaultColumns:['displayName','status'],
     fields:fields([['displayName','Name','text'],['status','Status','text'],['createdAt','Created','date']])}),
@@ -41,7 +41,44 @@ export const REPORT_DATASETS=Object.freeze({
       ['awardPeriodStart','Award period start','date'],['awardPeriodEnd','Award period end','date'],['funderPartyId','Funder ID','id'],['createdAt','Created','date']])}),
   grant_milestones:Object.freeze({label:'Grant milestones',pack:'grants',pulse:'Milestone pulse',dateBasis:'Due date',defaultColumns:['name','kind','status','dueDate','completedOn'],
     fields:fields([['name','Name','text'],['kind','Kind','text'],['status','Status','text'],['dueDate','Due date','date'],['completedOn','Completed on','date'],
-      ['grantId','Grant ID','id'],['ownerIdentityId','Owner ID','id'],['createdAt','Created','date']])})
+      ['grantId','Grant ID','id'],['ownerIdentityId','Owner ID','id'],['createdAt','Created','date']])}),
+  // Events and volunteering: timestamps are shown in UTC, and nothing can be saved until the database accepts these names.
+  events:Object.freeze({label:'Events',pack:'events',pulse:'Events pulse',noun:'events',utc:true,savable:false,dateBasis:'Event start date (UTC)',defaultColumns:['name','startsAt','status','confirmed','checkedIn'],
+    fields:fields([['name','Name','text'],['startsAt','Starts','date'],['endsAt','Ends','date'],['status','Status','text'],['capacity','Capacity','integer'],['confirmed','Confirmed','integer'],
+      ['waitlisted','Waitlisted','integer'],['checkedIn','Checked in','integer'],['cancelled','Cancelled','integer']])}),
+  event_registrations:Object.freeze({label:'Event registrations',pack:'events',pulse:'Registration pulse',noun:'event registrations',utc:true,savable:false,dateBasis:'Registration date (UTC)',defaultColumns:['eventName','ticketName','status','createdAt'],
+    fields:fields([['eventId','Event ID','id'],['eventName','Event','text'],['eventStartsAt','Event starts','date'],['ticketName','Ticket type','text'],['status','Status','text'],['partyId','Person ID','id'],
+      ['createdAt','Registered','date'],['checkedInAt','Checked in','date']])}),
+  volunteer_signups:Object.freeze({label:'Volunteer shift sign-ups',pack:'volunteer',pulse:'Sign-up pulse',noun:'volunteer shift sign-ups',utc:true,savable:false,dateBasis:'Shift start date (UTC)',defaultColumns:['opportunityName','shiftName','shiftStartsAt','status'],
+    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['shiftStartsAt','Shift starts','date'],['status','Status','text'],['partyId','Person ID','id'],['createdAt','Signed up','date']])}),
+  // The volunteer screens keep hours from viewers and need the module switched on, so the report does too.
+  volunteer_hours:Object.freeze({label:'Volunteer hours',pack:'volunteer',pulse:'Hours pulse',noun:'volunteer hour entries',utc:true,savable:false,roles:['owner','admin','staff'],requiresEnabled:true,dateBasis:'Service start date (UTC)',
+    defaultColumns:['opportunityName','shiftName','status','minutes','startsAt'],
+    fields:fields([['opportunityName','Opportunity','text'],['shiftName','Shift','text'],['partyId','Person ID','id'],['status','Status','text'],['minutes','Minutes','integer'],['startsAt','Service starts','date'],['decidedAt','Decided','date']])}),
+  // Payments, settlements and campaigns: a recent sign-in is needed, the words never claim money moved or email left.
+  // Each has one column, fixed on screen and by the server, that says the record was only a test or that no email went.
+  payment_records:Object.freeze({label:'Payment records',pack:'payments',pulse:'Payment record pulse',noun:'payment records',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Record created date (UTC)',
+    fixedColumns:['recordType'],defaultColumns:['recordType','status','originalAmountText','createdAt'],
+    fields:fields([['recordType','Record type','text'],['status','Status','text',['prepared','cancelled','Test only, no money moved']],['partyId','Person ID','id'],
+      ['originalAmountText','Original amount with currency (text)','text'],['originalAmountMinor','Original amount (smallest currency unit)','integer'],['currency','Currency','text'],
+      ['currencyScale','Currency decimal places','integer'],['createdAt','Created','date']])}),
+  settlements:Object.freeze({label:'Settlements entered by staff',pack:'payments',pulse:'Settlement pulse',noun:'settlements entered by staff',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Settlement entry date (UTC)',
+    fixedColumns:['recordType'],defaultColumns:['recordType','status','grossText','netText','createdAt'],
+    fields:fields([['recordType','Record type','text'],['status','Status','text',['Unmatched','Matched','Posted'].map(word=>`${word}, test only, no money moved`)],
+      ['grossText','Gross (text)','text'],['feeText','Fee (text)','text'],['refundText','Refund (text)','text'],['lossText','Loss (text)','text'],['netText','Net (text)','text'],
+      ['grossMinor','Gross (smallest currency unit)','integer'],['netMinor','Net (smallest currency unit)','integer'],['currency','Currency','text'],['currencyScale','Currency decimal places','integer'],
+      ['createdAt','Entered','date'],['postedAt','Posted','date']])}),
+  marketing_campaigns:Object.freeze({label:'Marketing campaigns',pack:'marketing',pulse:'Campaign pulse',noun:'marketing campaigns',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Latest change date (UTC)',
+    fixedColumns:['emailDelivery'],defaultColumns:['emailDelivery','name','status','recipientCount','testRunAt'],
+    fields:fields([['emailDelivery','Email sending','text'],['name','Name','text'],['status','Status','text',['draft','approved']],['recipientCount','Recipients','integer'],['approvedAt','Approved','date'],
+      ['testRunAt','Test run, no email sent','date'],['changedAt','Latest change','date']])}),
+  memberships:Object.freeze({label:'Program memberships',pack:'membership',pulse:'Membership pulse',noun:'program memberships',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Start date (UTC)',defaultColumns:['planName','status','startsOn','endsOn'],
+    fields:fields([['planName','Plan','text'],['status','Status','text'],['partyId','Person ID','id'],['startsOn','Starts on','date'],['endsOn','Ends on','date'],['cancelledOn','Cancelled on','date']])}),
+  membership_dues:Object.freeze({label:'Membership dues',pack:'membership',pulse:'Dues pulse',noun:'membership dues assessments',utc:true,savable:false,roles:['owner','admin'],dateBasis:'Assessment date (UTC)',defaultColumns:['status','amountText','assessedAt'],
+    fields:fields([['enrollmentId','Enrollment ID','id'],['status','Status','text'],['amountText','Amount with currency (text)','text'],['amountMinor','Amount (smallest currency unit)','integer'],['currency','Currency','text'],
+      ['currencyScale','Currency decimal places','integer'],['assessedAt','Assessed','date']])}),
+  service_cases:Object.freeze({label:'Service cases',pack:'service',pulse:'Case pulse',noun:'service cases',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Opened date (UTC)',defaultColumns:['queueName','status','openedAt','closedAt'],
+    fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity}){
@@ -50,7 +87,9 @@ export function reportDatasets({person,organization,donor,gift,opportunity}){
   const base=REPORT_DATASETS,donorId=`${donor.singular} ID`,giftDate=`${gift.singular} date`;
   // A renamed dataset carries its own mid-sentence form, so a saved word such as NGOs keeps its capitals.
   const named=(spec,label,caption)=>label===spec.label?{label}:{label,caption};
+  const personId={partyId:`${person.singular} ID`};
   return {...base,
+    event_registrations:worded(base.event_registrations,{},personId),volunteer_signups:worded(base.volunteer_signups,{},personId),volunteer_hours:worded(base.volunteer_hours,{},personId),memberships:worded(base.memberships,{},personId),
     parties:worded(base.parties,named(base.parties,`${person.plural} and ${lower(organization.plural)}`,`${lower(person.plural)} and ${lower(organization.plural)}`)),
     opportunities:worded(base.opportunities,named(base.opportunities,opportunity.plural,lower(opportunity.plural))),
     gifts:worded(base.gifts,{...named(base.gifts,gift.plural,lower(gift.plural)),pulse:gift.singular==='Gift'?base.gifts.pulse:`${gift.singular} pulse`,dateBasis:giftDate},
@@ -82,7 +121,7 @@ export function reportAccessForDataset(modules,role,dataset,membership){
     staff=['owner','admin','staff'].includes(role),admin=['owner','admin'].includes(role),packWrite=owner===null||allows(owner,'write'),packExport=owner===null||allows(owner,'export');
   const managerExport=role==='staff'&&membership?.role===role&&membership.status==='active'&&membership.coreProfile==='manager'&&membership.coreExport===true
     &&REPORT_DATASETS[dataset]?.pack==='core'&&core?.state==='enabled'&&allows(core,'read');
-  return {dataset,canImport:admin&&allows(core,'write'),canSave:staff&&allows(core,'write')&&packWrite,canExport:(admin||managerExport)&&allows(core,'export')&&packExport};
+  return {dataset,canImport:admin&&allows(core,'write'),canSave:REPORT_DATASETS[dataset]?.savable!==false&&staff&&allows(core,'write')&&packWrite,canExport:(admin||managerExport)&&allows(core,'export')&&packExport};
 }
 export function reportAccessForModules(modules,role,membership){
   const sales=modules.find(item=>item.code==='sales');
@@ -93,9 +132,10 @@ export function availableReportDatasets(modules,role,membership){
   const core=modules.find(item=>item.code==='core');
   if(!allows(core,'read'))return [];
   return Object.entries(REPORT_DATASETS).filter(([,spec])=>{
+    if(spec.roles&&!spec.roles.includes(role))return false;
     if(spec.pack==='core')return true;
     const owner=modules.find(item=>item.code===spec.pack);
-    return allows(owner,'read')&&owner.state!=='disabled';
+    return allows(owner,'read')&&owner.state!=='disabled'&&(!spec.requiresEnabled||(allows(owner,'write')&&allows(core,'write')));
   }).map(([dataset,spec])=>{const access=reportAccessForDataset(modules,role,dataset,membership);return {dataset,label:spec.label,canSave:access.canSave,canExport:access.canExport};});
 }
 
@@ -123,7 +163,8 @@ export function formatReportCell(spec,name,row,{columns=[],locale,clock}={}){
   if(value===null||value===undefined)return '—';
   if(spec.pack==='sales'&&isMoney(spec,name)&&columns.includes('currency')&&!isSalesCurrency(row.currency))return '—';
   if(isMoney(spec,name)&&columns.includes('currency')&&typeof row.currency==='string'&&row.currency&&Number.isSafeInteger(value))return formatMoney(value,row.currency,locale);
-  if(spec.fields[name]?.type==='date'&&clock&&typeof value==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)))return clock.format(new Date(value));
+  if(spec.fields[name]?.type==='date'&&clock&&typeof value==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)))
+    return spec.utc?`${new Intl.DateTimeFormat(locale,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'}).format(new Date(value))} UTC`:clock.format(new Date(value));
   return String(value);
 }
 
@@ -149,6 +190,7 @@ export function buildReportDefinition({dataset,columns,filters=[],dateRange,sort
     if(!operatorsForType(field.type).includes(filter.operator))return fail('That operator does not apply to this type of column.');
     const text=String(filter.value??'');
     if(!text.trim())return fail('Enter a value.');
+    if(field.choices&&filter.operator!=='contains'&&!field.choices.includes(text))return fail('Choose one of the listed values.');
     if(field.type==='text')return text.length>MAX_TEXT?fail(`Use ${MAX_TEXT} characters or fewer.`):{field:filter.field,operator:filter.operator,value:text};
     const value=text.trim();
     if(field.type==='integer')return /^-?\d+$/.test(value)&&Number.isSafeInteger(Number(value))?{field:filter.field,operator:filter.operator,value:Number(value)}:fail('Enter a whole number.');
@@ -156,7 +198,7 @@ export function buildReportDefinition({dataset,columns,filters=[],dateRange,sort
     return isoDate(value)?{field:filter.field,operator:filter.operator,value}:fail('Enter a real date.');
   });
   const ok=!errors.columns&&!errors.form&&!errors.dateRange&&!errors.sort&&!Object.keys(errors.filters).length;
-  return ok?{ok,errors,definition:{dataset,columns:[...columns],...(typed.length?{filters:typed}:{}),
+  return ok?{ok,errors,definition:{dataset,columns:[...(spec.fixedColumns??[]).filter(name=>!columns.includes(name)),...columns],...(typed.length?{filters:typed}:{}),
     ...(dateRange?{dateRange:{from:dateRange.from,to:dateRange.to}}:{}),...(sort?{sort:{field:sort.field,direction:sort.direction}}:{})}}:{ok,errors};
 }
 
@@ -172,7 +214,9 @@ const operatorLabel=(type,operator)=>operator==='gte'?(type==='date'?'on or afte
 
 // Plain functions (not components) so the form's fields stay in the one tree the tests and the tab order see.
 function filterRow({spec,filter,index,currency,failure,onChange,onRemove}){
-  const type=spec.fields[filter.field].type,id=`report-filter-${index}`;
+  const type=spec.fields[filter.field].type,id=`report-filter-${index}`,choices=filter.operator==='contains'?undefined:spec.fields[filter.field].choices;
+  const control={id:`${id}-value`,name:`filterValue-${index}`,value:filter.value,'aria-invalid':failure?'true':undefined,'aria-describedby':failure?`${id}-error`:undefined,
+    onChange:event=>onChange({value:event.target.value})};
   return <div className="report-filter-row" key={index}>
     <div className="report-field"><label htmlFor={`${id}-field`}>Column {index+1}</label>
       <select id={`${id}-field`} name={`filterField-${index}`} value={filter.field} onChange={event=>onChange({field:event.target.value})}>
@@ -181,8 +225,8 @@ function filterRow({spec,filter,index,currency,failure,onChange,onRemove}){
       <select id={`${id}-operator`} name={`filterOperator-${index}`} value={filter.operator} onChange={event=>onChange({operator:event.target.value})}>
         {operatorsForType(type).map(operator=><option key={operator} value={operator}>{operatorLabel(type,operator)}</option>)}</select></div>
     <div className="report-field"><label htmlFor={`${id}-value`}>Value {index+1}</label>
-      <input id={`${id}-value`} name={`filterValue-${index}`} type={type==='date'?'date':'text'} inputMode={type==='integer'?'numeric':undefined} maxLength={MAX_TEXT}
-        placeholder={filter.field==='currency'?currency:undefined} value={filter.value} aria-invalid={failure?'true':undefined} aria-describedby={failure?`${id}-error`:undefined} onChange={event=>onChange({value:event.target.value})}/>
+      {choices?<select {...control}><option value="">Choose a value</option>{choices.map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>
+        :<input {...control} type={type==='date'?'date':'text'} inputMode={type==='integer'?'numeric':undefined} maxLength={MAX_TEXT} placeholder={filter.field==='currency'?currency:undefined}/>}
       {failure?<small id={`${id}-error`} className="fr-error" role="alert">{failure}</small>:null}</div>
     <button type="button" className="prod-secondary" onClick={onRemove}>Remove filter {index+1}</button>
   </div>;
@@ -206,7 +250,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   const {terms}=useWording(),datasets=reportDatasets(terms);
   const people=lower(terms.person.plural),organizations=lower(terms.organization.plural);
   const defaults=reportAccessForModules(modules,role,membership),[picked,setPicked]=useState(null),
-    options=availableReportDatasets(modules,role,membership).filter(item=>!offline||!['tasks','activities','leads'].includes(item.dataset))
+    options=availableReportDatasets(modules,role,membership).filter(item=>!offline||!(['tasks','activities','leads'].includes(item.dataset)||REPORT_DATASETS[item.dataset].utc))
       .map(item=>({...item,label:datasets[item.dataset].label})),
     dataset=picked&&options.some(item=>item.dataset===picked)?picked:defaults.dataset,baseSpec=datasets[dataset],
     spec=offline&&dataset==='opportunities'?{...baseSpec,fields:Object.fromEntries(Object.entries(baseSpec.fields).filter(([key])=>key!=='amountText'))}:baseSpec,
@@ -218,6 +262,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   const display=reportDisplay(locale??config?.locale,displayTimezone??config?.displayTimezone,defaultCurrency??config?.defaultCurrency);
   const enabled=code=>modules.some(item=>item.code===code&&(item.state===undefined||item.state==='enabled'));
   const showPipelineScope=!offline&&spec.pack==='sales';
+  const owner=spec.utc?modules.find(item=>item.code===spec.pack):null,pausedModule=(spec.utc?[owner,core]:[]).find(item=>item?.state&&item.state!=='enabled')?.name??'';
   const workReport=['tasks','activities'].includes(dataset);
   const managerWorkExport=role==='staff'&&canExport&&workReport;
   // The same work definition can return different rows as Sales access changes.
@@ -305,7 +350,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   }
   function toggleColumn(name){
     const has=columns.includes(name);
-    if(has&&columns.length===1)return;
+    if(spec.fixedColumns?.includes(name)||(has&&columns.length===1))return;
     update({columns:has?columns.filter(item=>item!==name):[...columns,name]});
   }
   const addFilter=()=>{if(filters.length<MAX_FILTERS)update({filters:[...filters,{field:Object.keys(spec.fields)[0],operator:'eq',value:''}]});};
@@ -445,16 +490,17 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
     <div className="report-layout">
       <article><h2>{spec.pulse}</h2><p className="report-hint">Year to date</p>
         {pulse==='loading'?<p role="status">Calculating the dashboard…</p>:pulse==='error'?<p role="status">Dashboard unavailable.</p>
-          :<p className="report-number">{dashboard?.total??0}<small> {dataset==='gifts'?lower(terms.gift.plural):dataset==='opportunities'?lower(terms.opportunity.plural):dataset} in range</small></p>}</article>
+          :<p className="report-number">{dashboard?.total??0}<small> {spec.noun??(dataset==='gifts'?lower(terms.gift.plural):dataset==='opportunities'?lower(terms.opportunity.plural):dataset)} in range</small></p>}</article>
       <form className="report-builder" aria-label="Report definition" noValidate onSubmit={runPreview}><h2 ref={builderHeading} tabIndex={-1}>Build a report</h2>
         <p id="report-display" className="report-hint">Locale {display.locale} · Time zone {display.zone} · Default currency {display.currency}</p>
         {options.length>1?<div className="report-field"><label htmlFor="report-dataset">Dataset</label>
           <select id="report-dataset" name="dataset" value={dataset} onChange={chooseDataset} aria-describedby={showPipelineScope?'report-pipeline-scope':undefined}>
             {options.map(item=><option key={item.dataset} value={item.dataset}>{item.label}</option>)}</select></div>:null}
+        {pausedModule?<p role="status">{pausedModule} is paused. These figures include only what was recorded before the pause.</p>:null}
         {showPipelineScope?<p id="report-pipeline-scope" className="report-hint">This report covers all pipelines you can access, regardless of your Sales board selection. Use the text column to show amounts with their currency. Cents columns and filters apply only to two-decimal currencies. Amounts with unknown units stay blank.</p>:null}
         <fieldset className="report-columns" aria-describedby={buildErrors?.columns?'report-columns-error':undefined}><legend>Columns</legend>
           {Object.entries(spec.fields).map(([name,field])=><label key={name} className="report-check">
-            <input type="checkbox" name={`column-${name}`} checked={columns.includes(name)} onChange={()=>toggleColumn(name)}/> {isMoney(spec,name)?filterFieldLabel(spec,name):field.label}</label>)}
+            <input type="checkbox" name={`column-${name}`} checked={columns.includes(name)||Boolean(spec.fixedColumns?.includes(name))} disabled={spec.fixedColumns?.includes(name)} onChange={()=>toggleColumn(name)}/> {isMoney(spec,name)?filterFieldLabel(spec,name):field.label}{spec.fixedColumns?.includes(name)?' (always included)':null}</label>)}
           {buildErrors?.columns?<small id="report-columns-error" className="fr-error" role="alert">{buildErrors.columns}</small>:null}</fieldset>
         <fieldset><legend>Date range (optional)</legend>
           <p id="report-date-hint" className="report-hint">{spec.dateBasis}. Both dates are included. Choose dates up to 366 days apart.</p>
@@ -495,6 +541,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
         <p>Exports never silently truncate rows. Wimblo refuses the download when the complete file exceeds its governed limit.</p>
         <button disabled={!canExport} aria-describedby={managerWorkExport?'report-export-scope':undefined} onClick={exportCsv}>{managerWorkExport?'Export Core CSV':'Export complete CSV'}</button></article>
       <form aria-label="Save report definition" onSubmit={saveReport}><h2>Save this report</h2>
+        {spec.savable===false?<p className="report-hint">This report cannot be saved yet.</p>:null}
         <label>Report name<input required name="reportName" maxLength="200" disabled={!canSave} value={reportName} onChange={event=>setReportName(event.target.value)}/></label>
         <button disabled={!canSave}>Save report</button></form>
       <article aria-label="Saved reports" aria-busy={savedReports.status==='loading'||!!savedReports.paging}>

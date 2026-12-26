@@ -81,6 +81,15 @@ test('only active owner/admin maintain queues, suspended sessions cannot write a
  assert.doesNotMatch(readOnly.html(),/New case/);await readOnly.click('Open case');
  assert.doesNotMatch(readOnly.html(),/Assign owner|Close case|Mark waiting/);
 });
+test('the queue name field warns that queue names appear in reports, on create and rename',async()=>{
+ const hint="Queue names appear in reports. Do not use a person's name or private details.";
+ for(const [action,row] of [['newQueue',null],['editQueue',queue]]){
+  const f=setup('ServiceDialog',()=>({}),{action,row,onClose(){},onSaved(){},onRefused(){}},'ServiceDialog');
+  const id=find(f.tree(),n=>n.type==='input'&&n.props.name==='name').props['aria-describedby'];
+  assert.ok(id,action);
+  assert.equal(find(f.tree(),n=>n.props.id===id)?.props.children,hint,action);
+ }
+});
 test('queue changes carry exact revisions without mutating retained names or accepting unchanged edits',()=>{
  const create=serviceCommand(access,'newQueue',null,fields);
  assert.equal(create.path,queueBase);assert.deepEqual(create.body,{requestId:create.body.requestId,expectedVersion:0,name:queue.name,description:queue.description,active:true});
