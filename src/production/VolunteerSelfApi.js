@@ -13,9 +13,10 @@ function reason(value){
  check(s.length>=3&&s.length<=500&&!/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(s),'Enter a reason of 3 to 500 characters on one line.');
  return s;
 }
-function summary({opportunityId,name,location,assignmentVersion}){
+// The workspace zone travels with the helper's own opportunity; helpers read no settings.
+function summary({opportunityId,name,location,assignmentVersion,timeZone}){
  check(id(opportunityId)&&text(name)&&text(location)&&positive(assignmentVersion));
- return {opportunityId,name,location,assignmentVersion};
+ return {opportunityId,name,location,assignmentVersion,...(text(timeZone)?{timeZone}:{})};
 }
 function shiftView({shiftId,name,startsAt,endsAt,capacity,available,signup,leadMinutes,reminderDue}){
  check((leadMinutes===null||validLead(leadMinutes))&&typeof reminderDue==='boolean');

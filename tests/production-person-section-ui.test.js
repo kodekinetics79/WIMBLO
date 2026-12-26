@@ -1,3 +1,4 @@
+import * as taskDates from '../src/production/taskDateTime.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -212,7 +213,7 @@ function relationshipPage(changes={}){
   useRef(initial){const i=index++;return state[i]??=({current:initial});},
   useEffect(fn,deps){const i=index++;if(changed(state[i],deps)){const old=state[i];state[i]={deps:deps||[],cleanup:null};queued.push(()=>{old?.cleanup?.();state[i].cleanup=fn()||null;});}}};
  const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/RelationshipWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='react'?mock:{__esModule:true,default:id==='./PersonSection.jsx'?Sections:id==='./DonorGivingPanel.jsx'?Panel:()=>null};
+ const require=id=>id==='react'?mock:id==='./taskDateTime.js'?taskDates:{__esModule:true,default:id==='./PersonSection.jsx'?Sections:id==='./DonorGivingPanel.jsx'?Panel:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  const party={partyId:PERSON,partyType:'person',displayName:'Ana Diaz',status:'active',version:1};
  const props={client:{request:async()=>({})},party,writable:true,initialRecord:party,initialContacts:[],initialSubject:{subjectId:PERSON,subjectType:'party',ownerIdentityId:ME,version:1},

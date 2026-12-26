@@ -1,3 +1,4 @@
+import {repeatOffset,zoneOf} from './workspaceTime.js';
 const base='/volunteer/opportunities';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const text=v=>typeof v==='string'&&Boolean(v.trim());
@@ -9,13 +10,13 @@ export const statusLabels={open:'Open',closed:'Closed',confirmed:'Confirmed',wai
 export const actionLabels={created:'Opportunity created',shift_added:'Shift added',closed:'Opportunity closed',
  confirmed:'Signup confirmed',waitlisted:'Joined waitlist',promoted:'Promoted from waitlist',cancelled:'Signup cancelled'};
 
-export function volunteerTime(value,locale){
+export function volunteerTime(value,locale,timeZone){
  const date=new Date(value);
  const options=date.getSeconds()||date.getMilliseconds()?{
   year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',
   ...(date.getMilliseconds()?{fractionalSecondDigits:3}:{})
  }:{dateStyle:'medium',timeStyle:'short'};
- return new Intl.DateTimeFormat(locale,{...options,timeZone:'UTC'}).format(date)+' UTC';
+ return new Intl.DateTimeFormat(locale,{...options,timeZone:zoneOf(timeZone)}).format(date)+' '+zoneOf(timeZone)+repeatOffset(value,timeZone);
 }
 
 export function volunteerAccess(session,readOnly){
@@ -67,7 +68,7 @@ function label(input,name,max,min=1,lines=false){
 }
 function utc(value){
  const date=new Date(value+':00Z');
- check(Number.isFinite(date.getTime())&&!value.startsWith('0000')&&date.toISOString().slice(0,16)===value,'Enter a valid date and time in UTC.');
+ check(Number.isFinite(date.getTime())&&!value.startsWith('0000')&&date.toISOString().slice(0,16)===value,'Enter a valid date and time.');
  return date.toISOString();
 }
 export function volunteerCommand({action,access,detail,shift,signup},fields){

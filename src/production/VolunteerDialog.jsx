@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {PeopleSearch} from './EventsDialog.jsx';
 import {createVolunteerApi,volunteerCommand,volunteerTime} from './VolunteerApi.js';
+import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 
 const labels={
  create:['New opportunity','Create opportunity'],shift:['Add shift','Save shift'],signup:['Sign up volunteer','Confirm signup'],
@@ -20,6 +21,7 @@ export function VolunteerDialog(props){
  const {action,client,detail,shift,signup,recovery,onClose,onSaved,onReload}=props;
  const [fields,setFields]=useState(()=>recovery?.fields||{name:'',description:'',location:'',startsAt:'',endsAt:'',capacity:'',person:null,reason:''});
  const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[conflict,setConflict]=useState(false);
+ const [zone]=useState(()=>zoneOf(recovery?.zone??props.timeZone));
  const flight=useRef(null),feedback=useRef(null);
  useEffect(()=>()=>flight.current?.controller.abort(),[client,action]);
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
@@ -34,7 +36,10 @@ export function VolunteerDialog(props){
   e.preventDefault();
   if(flight.current||conflict)return;
   let request;
-  try{request=pending||{fields,command:volunteerCommand(props,fields)};}
+  try{
+   request=pending||{fields,zone,command:volunteerCommand(props,
+    action==='shift'?{...fields,startsAt:utcWall(fields.startsAt,zone),endsAt:utcWall(fields.endsAt,zone)}:fields)};
+  }
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={controller,request};setBusy(true);setError('');
@@ -52,10 +57,11 @@ export function VolunteerDialog(props){
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(saved&&!signal.aborted)onSaved(request.command,saved);
  }
+ const starts=timeField('volunteer-starts-note',fields.startsAt,zone),ends=timeField('volunteer-ends-note',fields.endsAt,zone);
  return <FundraisingDialog title={title} idPrefix="volunteer-dialog" onClose={close}>
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    {detail?<div className="ev-info"><strong>{detail.opportunity.name}</strong>
-    {shift?<><span>{shift.name} · {volunteerTime(shift.startsAt,props.locale)} – {volunteerTime(shift.endsAt,props.locale)}</span>
+    {shift?<><span>{shift.name} · {volunteerTime(shift.startsAt,props.locale,zone)} – {volunteerTime(shift.endsAt,props.locale,zone)}</span>
      <small>Shift ID <code>{shift.shiftId}</code></small></>:null}
    </div>:null}
    <fieldset disabled={Boolean(pending||busy||conflict)}>
@@ -67,8 +73,14 @@ export function VolunteerDialog(props){
     {action==='shift'?<>
      <label>Shift name<input data-autofocus="" maxLength={120} {...bind('name')}/></label>
      <div className="ev-split">
-      <label>Starts (UTC)<input type="datetime-local" {...bind('startsAt')}/></label>
-      <label>Ends (UTC)<input type="datetime-local" {...bind('endsAt')}/></label>
+      <div>
+       <label>Starts ({zone})<input type="datetime-local" {...bind('startsAt')} {...starts.input}/></label>
+       {starts.note}
+      </div>
+      <div>
+       <label>Ends ({zone})<input type="datetime-local" {...bind('endsAt')} {...ends.input}/></label>
+       {ends.note}
+      </div>
      </div>
      <label>Capacity<input inputMode="numeric" maxLength={5} {...bind('capacity')}/></label>
      <p>Enter 1 to 10000 places. Additional volunteers join the waitlist.</p>

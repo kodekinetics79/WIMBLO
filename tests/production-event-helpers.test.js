@@ -30,7 +30,8 @@ function fixture(){
     assert.match(sql,/membership_role/);
     assert.match(sql,/FOR SHARE/);
     const role=state.role??(args[1]===identityId?'helper':'admin');
-    return row({role,verified_role:role,membership_version:state.membershipVersion});
+    assert.match(sql,/module_key='core'/);
+    return row({role,verified_role:role,membership_version:state.membershipVersion,display_timezone:state.zone});
    }
    case 'event':
     assert.match(sql,/FOR (SHARE|UPDATE)/);
@@ -108,6 +109,14 @@ test('only current administrators manage assignments and only active helpers ent
   await assert.rejects(service.helpers({auth:admin,eventId}),{status:403});
  }
  assert.equal(state.audits.length,0);
+});
+
+test('helpers get the workspace time zone with their own events and roster only',async()=>{
+ const {service,state}=fixture();await service.assign(assignment());
+ assert.equal('timeZone' in (await service.list({auth:helper})).events[0],false);
+ state.zone='Asia/Riyadh';
+ assert.equal((await service.list({auth:helper})).events[0].timeZone,'Asia/Riyadh');
+ assert.equal((await service.roster(roster)).event.timeZone,'Asia/Riyadh');
 });
 
 test('admin list excludes all other roles, and assignments are actor-bound and versioned',async()=>{

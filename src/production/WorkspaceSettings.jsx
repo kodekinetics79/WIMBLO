@@ -6,7 +6,7 @@ const fields = [
   ['brandingName', 'Workspace name', 'Shown in the sidebar. The organization name stays the same.', 200],
   ['locale', 'Locale', 'Sets the format of report dates and amounts. Use a language tag such as en-US.', 64],
   ['defaultCurrency', 'Default currency', 'Use a three-letter currency code. Existing transactions keep their original currency.', 3],
-  ['displayTimezone', 'Display time zone', 'Use a named time zone such as America/Toronto. Schedule times remain in UTC.', 64],
+  ['displayTimezone', 'Display time zone', 'Use a named time zone such as America/Toronto. Dates and times are typed and shown in this zone.', 64],
 ];
 const suggestions = {
   locale: ['en-US', 'en-GB', 'en-CA', 'fr-CA', 'es-ES', 'fr-FR', 'de-DE', 'en-AU'],
