@@ -12,15 +12,15 @@ Use an owner-approved native AWS S3 bucket in a permitted US/Canada region for t
 | DOCUMENT_STORAGE_PRIVATE_CONFIRMED | `true` after actual owner configuration review; provider probes still required |
 | AWS_REGION | Approved bucket region |
 | AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN | Least-privilege server credentials; temporary session token only when used |
-| BACKUP_STORAGE_BUCKET | Separate approved private recovery bucket; native versioned S3 required |
+| BACKUP_STORAGE_BUCKET | Separate approved private recovery bucket; native versioned S3, or Backblaze B2 for backups only (see [RENDER-SETUP.md](RENDER-SETUP.md)) |
 | BACKUP_STORAGE_NAMESPACE | Stable recovery deployment namespace; defaults to DOCUMENT_STORAGE_NAMESPACE |
 | BACKUP_STORAGE_PRIVATE_CONFIRMED | Owner confirmation; actual encryption/privacy/version probes remain required |
-| BACKUP_AWS_REGION | Recovery region override; otherwise AWS_REGION |
+| BACKUP_AWS_REGION | Recovery region override; otherwise AWS_REGION. Required for Backblaze B2 |
 | BACKUP_AWS_ACCESS_KEY_ID, BACKUP_AWS_SECRET_ACCESS_KEY, BACKUP_AWS_SESSION_TOKEN | Optional separate least-privilege recovery principal; defaults to normal AWS credentials |
 | MFA_ENCRYPTION_KEY | Separately retained 32-byte MFA key for restoring enabled factors |
 | BACKUP_ENCRYPTION_KEY | Distinct 32-byte key for authenticated encrypted archives; retained outside the bucket and archive |
 
-Never prefix private keys with VITE_ or expose them in the frontend. Native production AWS endpoints are required; arbitrary compatible endpoints and unproved Neon production storage are not accepted by the current profile.
+Never prefix private keys with VITE_ or expose them in the frontend. Native production AWS endpoints are required, except that backups may use Backblaze B2 at its own fixed address; arbitrary compatible endpoints and unproved Neon production storage are not accepted by the current profile.
 
 ## Required permission scope
 

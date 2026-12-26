@@ -39,7 +39,7 @@ export function localDatabaseUrl(value=process.env.WIMBLO_FOUNDATION_VERIFY_PG_U
 }
 
 // Only identities, memberships and requested module entitlements are provisioned. All business records start empty.
-export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false}={}){
+export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false,clock=null}={}){
  const base=localDatabaseUrl();
  const stamp=`${process.pid}_${randomBytes(8).toString('hex')}`;
  const database=`wimblo_browser_${stamp}`,tenantRole=`wimblo_browser_t_${stamp}`,controlRole=`wimblo_browser_c_${stamp}`;
@@ -163,7 +163,7 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
   }
   // Reopen the same loopback origin with newly constructed services and pools.
   // Fixtures retain their own database handles for independent assertions.
-  const attach=(target,controlPool,tenantPool,adapter=paymentProvider)=>target.on('request',createProductionApp({paymentProvider:adapter,marketingProvider,config,controlPool,tenantPool,deliverInvitation,noticeReceiver:inbox?.receive??noticeReceiver,objectStoreForTenant:documents.objectStoreForTenant,scanDocument:documents.scanDocument,log:event=>securityEvents.push(event)}));
+  const attach=(target,controlPool,tenantPool,adapter=paymentProvider)=>target.on('request',createProductionApp({...(clock?{clock}:{}),paymentProvider:adapter,marketingProvider,config,controlPool,tenantPool,deliverInvitation,noticeReceiver:inbox?.receive??noticeReceiver,objectStoreForTenant:documents.objectStoreForTenant,scanDocument:documents.scanDocument,log:event=>securityEvents.push(event)}));
   attach(server,controlPool,tenantPool);
   async function restartWeb({disablePayments=false}={}){
    assert.equal(typeof disablePayments,'boolean');
