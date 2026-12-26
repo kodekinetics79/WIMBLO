@@ -99,8 +99,10 @@ async function configure(staff,mobile,{path,shiftId,personal,assignmentVersion})
  return saved;
 }
 
-async function listView(helper,fixture,label,due){
- const result=await send(helper,helper,label,self);
+async function listView(helper,fixture,label,due,activate=()=>enter(helper,label)){
+ const pending=responseFor(helper,self,'GET');
+ await activate();
+ const result=await read(pending);
  assert.equal(result.opportunities.length,1);
  const [item]=result.opportunities;
  assert.equal(item.opportunityId,fixture.opportunityId);
@@ -113,6 +115,21 @@ async function listView(helper,fixture,label,due){
   assert.equal(new Date(await row.locator('time').getAttribute('datetime')).toISOString(),fixture.startsAt);
  }else assert.equal(await row.getByText(/shift reminders?/i).count(),0);
  await noOverflow(helper);
+}
+
+// The person can reach a button before the screen has finished loading. The load
+// must leave focus there, so that the next key press does what they meant.
+async function reloadAndReach(helper,label){
+ let release;
+ const held=new Promise(done=>{release=done;});
+ await helper.route('**/api/event-checkin/events',async route=>{await held;await route.continue();},{times:1});
+ await helper.reload();
+ await button(helper,label).focus();
+ release();
+ await helper.getByRole('heading',{level:2,name:/assigned events/i}).waitFor();
+ // The focus effect runs after the result is drawn.
+ await helper.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+ assert.equal(await helper.evaluate(()=>document.activeElement.textContent),label);
 }
 
 async function verify(helper,fixture,data,signupId,version,enabled){
@@ -205,8 +222,8 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,worker,helpe
 
  await verify(helper,fixture,await preference(helper,fixture,true),signupId,1,true);
  await checkPanel(helper,region(helper,'My shifts'),{alignStart:true});
- await helper.reload();
- await listView(helper,fixture,'My volunteer shifts',true);
+ await reloadAndReach(helper,'My volunteer shifts');
+ await listView(helper,fixture,'My volunteer shifts',true,()=>helper.keyboard.press('Enter'));
  await verify(helper,fixture,await open(),signupId,1,true);
  await verify(helper,fixture,await preference(helper,fixture,false),signupId,2,false);
  await listView(helper,fixture,'Back to opportunities',false);

@@ -6,6 +6,7 @@ import React from 'react';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {loadFocusModule} from './load-focus-module.js';
 
 const id=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const party={partyId:id(1),status:'active'};
@@ -41,7 +42,7 @@ async function harness(handler,extra={}){
     return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
     useRef(value){return slots[index++]??={current:value};},
     useEffect(fn,next){const i=index++;if(!deps[i]||next.some((value,j)=>!Object.is(value,deps[i][j])))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});}};
-  const module={exports:{}};new Function('require','exports','module',code)(name=>{if(name.endsWith('.css'))return {};if(wordingModules[name])return wordingModules[name];assert.equal(name,'react');return mock;},module.exports,module);
+  const module={exports:{}};new Function('require','exports','module',code)(name=>{if(name==='./loadFocus.js')return loadFocusModule(mock);if(name.endsWith('.css'))return {};if(wordingModules[name])return wordingModules[name];assert.equal(name,'react');return mock;},module.exports,module);
   function render(){index=0;effects=[];const tree=module.exports.default(props);effects.forEach(fn=>fn());return tree;}
 
   const named=name=>find(render(),node=>node.props?.name===name);

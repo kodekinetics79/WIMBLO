@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
@@ -148,6 +149,7 @@ export function VolunteerHours({client,access,detail,locale,timeZone,identityId,
  const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [totals,setTotals]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const enabled=Boolean(access.write&&identityId&&!client?.synthetic);
  const pages=usePages(async(cursor,signal)=>{
   const page=await createHourApi(client).list(detail,{cursor},signal);
@@ -159,7 +161,7 @@ export function VolunteerHours({client,access,detail,locale,timeZone,identityId,
  }
  // A saved change is checked against its own record before the list is shown.
  async function load(saved=null){
-  flight.current?.abort();pages.stop();
+  flight.current?.abort();pages.stop();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;clear({saved,checking:Boolean(saved)});
   try{
@@ -167,18 +169,19 @@ export function VolunteerHours({client,access,detail,locale,timeZone,identityId,
     const {items}=await createHourApi(client).list(detail,{signupId:saved.result.signupId},signal);
     if(signal.aborted)return;
     const notice=verifyHourSave({records:items.map(item=>item.record).filter(Boolean)},saved.command,saved.result);
-    setView({notice,pinned:items[0]});
+    hold.settle();setView({notice,pinned:items[0]});
    }
    await pages.reload();
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+message(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+message(err?.status)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{
   if(enabled)load();
   return ()=>{flight.current?.abort();pages.stop();};
  },[client,detail.opportunity.opportunityId,identityId,enabled]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(request){
   onRecovery?.(Boolean(request));

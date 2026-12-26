@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {PeopleSearch} from './EventsDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
@@ -93,19 +94,21 @@ export function signIn(status){
 export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
  const [open,setOpen]=useState(false),[view,setView]=useState({}),[pending,setPending]=useState(null),[dialog,setDialog]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client,opportunity.opportunityId]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!access.admin||client?.synthetic)return null;
  function clear(next){
   onRecovery?.(false);setPending(null);setDialog(null);setView(next);
  }
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const request=new AbortController(),{signal}=request;
   flight.current=request;clear({loading:true,saved});
   try{
    const helpers=await createSelfApi(client).helpers(opportunity,signal);
    if(signal.aborted)return;
+   hold.settle();
    let notice='';
    if(saved){
     const {command,result}=saved;
@@ -116,7 +119,8 @@ export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
    }
    setView({helpers,notice});
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+(signIn(err?.status)||'Could not verify current access. Refresh access to check the latest assignments.')});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+(signIn(err?.status)||'Could not verify current access. Refresh access to check the latest assignments.')});
   }
  }
  function toggle(){

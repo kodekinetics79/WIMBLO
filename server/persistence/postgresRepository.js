@@ -396,6 +396,13 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   // The archive and verification digest must describe the same committed revision.
   withBackupSnapshot:fn=>pool.withTransaction(tenant_id,session=>active.run(session,fn),{readOnlySnapshot:true}),
 
+  // The size of the rows an export would load, measured in the database so that nothing is loaded to find out.
+  estimateTenantBytes:()=>read(async session=>{
+   const parts=['records','users','settings','audit_entries',...TENANT_DATA_TABLES].map(table=>`(SELECT COALESCE(SUM(octet_length(to_jsonb(saved)::text)),0) FROM ${sqlRelation(table)} saved WHERE tenant_id=$1)`);
+   const {rows:[row]}=await session.query(`SELECT (${parts.join('+')})::text AS bytes`,[tenant_id]);
+   return toInt(row.bytes,'Estimated tenant bytes');
+  }),
+
   snapshotDigest:({forRecovery=false}={})=>read(async session=>{
    const {rows}=await session.query('SELECT collection,data,checksum FROM records WHERE tenant_id=$1 ORDER BY collection COLLATE "C", seq',[tenant_id]);
    const collections={};let totalRecords=0;

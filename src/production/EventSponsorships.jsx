@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {amount,available,createSponsorApi,verifySponsorSave} from './EventSponsorApi.js';
 import {SponsorDialog} from './EventSponsorDialog.jsx';
 import './EventSponsorships.css';
@@ -67,25 +68,28 @@ function message(status){
 export function EventSponsorships({event,access,client}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const enabled=access.write&&!client?.synthetic;
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({loading:true,saved});setDialog(null);setPending(null);
   try{
    const data=await createSponsorApi(client).list(event,signal);
    if(signal.aborted)return;
+   hold.settle();
    const notice=saved?verifySponsorSave(data,saved.command,saved.result):'';
    setView({data,notice});
   }catch(err){
-   if(!signal.aborted)setView({error:(saved?'Change accepted. ':'')+message(err?.status),saved});
+   if(signal.aborted)return;
+   hold.settle();setView({error:(saved?'Change accepted. ':'')+message(err?.status),saved});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{
   if(enabled)load();
   return ()=>flight.current?.abort();
  },[client,event.eventId,enabled]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(request){
   setPending(request?{...dialog,recovery:request}:null);setDialog(null);

@@ -28,6 +28,8 @@ Default to one active milestone. Explicitly authorized parallel slices inside it
 
 **Recorded exception, 2026-12-25.** On the owner's instruction, the small slices without database changes listed in `w03-parallel-build-plan-2026-12-25.md` may be built and merged beside W03, although some belong to later milestones. Each still needs its own review and all four CI jobs. No milestone state, dependency or acceptance rule changes, and the exception covers only the slices listed there.
 
+**Person merge added, 2026-12-25.** `C1-person-merge` sits between W03 and W04, and W04 now depends on it, because roadmap decision 12 puts merge before consent: consent and erasure must follow a merged person, and each new reference to a person blocks more merges. It depends on W01 and on W03, whose statements and receipts a merge must leave unchanged. Its rules come from `designs/merge-and-person-page-design-2026-12-25.md`.
+
 ## Starting point
 
 On December 17, 2026 the integrated-code candidate for W00 was verified locally (see the completion evidence file); it was not merged or customer accepted. W01 donor/organization import is the next eligible **development** milestone, conditional on using its exact prerequisite candidate. The production-release gate remains held. The ledger is intentionally updated only as real evidence changes.

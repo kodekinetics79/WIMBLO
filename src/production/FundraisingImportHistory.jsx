@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {centsToDecimal} from './fundraisingMoney.js';
@@ -155,12 +156,13 @@ function Comparison({data}){
 export default function FundraisingImportHistory({client,access,currency}){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[view,setView]=useState(null);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client,currency]);
- useEffect(()=>{if(view&&!view.loading&&!view.editing)focus.current?.focus();},[view]);
+ useEffect(()=>{const free=hold.claim();if(free&&view&&!view.loading&&!view.editing)focus.current?.focus();},[view]);
  if(!access?.canAdmin||client.synthetic)return null;
  const api=createFundraisingApi(client);
  async function load(filter='',offset=0,selected=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start();
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;
   const next={filter,offset,selected,client};
@@ -170,11 +172,12 @@ export default function FundraisingImportHistory({client,access,currency}){
     await api.listGiftImports({limit:pageSize,offset,batchId:filter},{signal});
    if(signal.aborted)return;
    if(selected)verify(data,selected);else verifyPage(data,currency,filter);
+   hold.settle();
    setView({...next,data});
   }catch(e){
    if(signal.aborted)return;
    const error=signInAgain(e)||([401,403].includes(e.status)?'Sign in again with owner or administrator access.':e.status===404?'Batch unavailable.':'Could not verify the batch records. Try again.');
-   setView({...next,error});
+   hold.settle();setView({...next,error});
   }
  }
  function toggle(){
