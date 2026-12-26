@@ -56,7 +56,8 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/events/:eventId/follow-ups','/api/events/:eventId/registrations/:registrationId/follow-up',
    '/api/events/:eventId/helpers','/api/event-checkin/events','/api/event-checkin/events/:eventId',
    '/api/event-checkin/events/:eventId/registrations/:registrationId/check-in','/api/events','/api/events/:eventId','/api/events/:eventId/registrations','/api/events/:eventId/registrations/:registrationId/cancel',
-   '/api/events/:eventId/registrations/:registrationId/check-in','/api/events/:eventId/close'],
+   '/api/events/:eventId/registrations/:registrationId/check-in','/api/events/:eventId/close',
+   '/api/events/:eventId/payment-status','/api/events/:eventId/registrations/:registrationId/credits','/api/events/:eventId/registrations/:registrationId/credits/:version/reverse'],
   tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits'],
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
