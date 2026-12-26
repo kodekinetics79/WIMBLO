@@ -61,6 +61,7 @@ export function HelperDialog({client,event,helper,attendee,recovery,onDone,onDen
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <p><strong>{event.name}</strong></p>
    {attendee?<div className="ev-info"><strong>{attendee.displayName}</strong><span>{attendee.ticketName}</span>
+    {attendee.recordedName?<div>Recorded under {attendee.recordedName}</div>:null}
     <small>Registration ID <code>{attendee.registrationId}</code></small>
     {attendee.status==='checked_in'?<p>Already checked in. Confirm to verify this entry again.</p>:null}
    </div>:<>
@@ -158,7 +159,7 @@ export function HelperRoster({data,back,refresh,select,heading}){
  const [query,setQuery]=useState('');
  const {event,attendees}=data;
  const needle=query.trim().toLowerCase();
- const filtered=attendees.filter(row=>row.displayName.toLowerCase().includes(needle)||row.registrationId.toLowerCase().includes(needle));
+ const filtered=attendees.filter(row=>row.displayName.toLowerCase().includes(needle)||row.recordedName?.toLowerCase().includes(needle)||row.registrationId.toLowerCase().includes(needle));
  return <section className="ev-stack" aria-label="Check-in roster">
   <div className="ev-actions">
    <button type="button" className="prod-secondary" onClick={back}>Back to events</button>
@@ -172,6 +173,7 @@ export function HelperRoster({data,back,refresh,select,heading}){
     <div className="ev-info" id={'eh-row-'+row.registrationId}>
      <div className="ev-title"><strong>{row.displayName}</strong>
       <span className={'ev-badge is-'+row.status}>{row.status==='confirmed'?'Confirmed':'Checked in'}</span></div>
+     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <span>{row.ticketName}</span>
      <small>Registration ID <code>{row.registrationId}</code></small>
     </div>

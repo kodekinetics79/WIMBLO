@@ -15,6 +15,7 @@ function fixture(){
  const db={async query(sql,args){
   if(sql.includes('wimblo_crm_write_gate()')||sql.includes('pg_advisory_xact_lock'))return row();
   assert.equal(args[0],tenantId);
+  if(sql.includes('/*party:unmerged*/'))return {rows:[]};
   switch(sql.match(/\/\*event-follow-up:([a-z-]+)\*\//)?.[1]){
    case 'actor':
     assert.match(sql,/wimblo_crm_customization_role/);
@@ -26,7 +27,8 @@ function fixture(){
    case 'registration':
     assert.equal(args[1],eventId);
     assert.match(sql,/FOR UPDATE OF r/);
-    assert.match(sql,/s.party_id=r.party_id/);
+    assert.match(sql,/p\.party_id=\(public\.wimblo_crm_party_group\(r\.party_id\)\)\[1\]/);
+    assert.match(sql,/s\.party_id=p\.party_id/);
     assert.match(sql,/is_deceased/);
     assert.match(sql,/import_retired_at IS NULL/);
     return row(args[2]===registrationId?{...state.registration,linked:Boolean(state.link)}:null);
@@ -49,7 +51,8 @@ function fixture(){
    case 'list':
     assert.equal(args[1],eventId);
     assert.match(sql,/JOIN crm_tasks/);
-    assert.match(sql,/s.party_id=r.party_id/);
+    assert.match(sql,/p\.party_id=\(public\.wimblo_crm_party_group\(r\.party_id\)\)\[1\]/);
+    assert.match(sql,/s\.party_id=p\.party_id/);
     assert.match(sql,/r.status='checked_in'/);
     assert.match(sql,/is_deceased/);
     assert.match(sql,/import_retired_at IS NULL/);

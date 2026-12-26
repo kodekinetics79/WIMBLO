@@ -42,11 +42,13 @@ function signupRow(shiftId,people){
   check(typeof row.eligible==='boolean'&&typeof row.hoursLocked==='boolean'&&id(row.partyId)&&text(row.displayName)&&
    instant(row.createdAt)&&positive(row.version)&&row.shiftId===shiftId);
   check(['confirmed','waitlisted','cancelled'].includes(row.status));
+  check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
   if(row.status==='cancelled')return;
   check(!people.has(row.partyId));people.add(row.partyId);
  };
 }
-function historyRow({action,actorIdentityId,at,shiftId,signupId,shiftName,displayName}){
+function historyRow({action,actorIdentityId,at,shiftId,signupId,shiftName,displayName,recordedName,personPartyId}){
+ check(recordedName===undefined||text(recordedName)&&id(personPartyId));
  check(text(action)&&Object.hasOwn(actionLabels,action)&&id(actorIdentityId)&&instant(at));
  if(['created','closed'].includes(action))check(shiftId===null&&signupId===null);
  else check(id(shiftId)&&text(shiftName)&&(action==='shift_added'?signupId===null:id(signupId)&&text(displayName)));

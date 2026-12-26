@@ -27,6 +27,7 @@ function setup(){
    state.setting=args;return one();
   }
   assert.equal(args[0],tenantId);
+  if(sql.includes('/*party:unmerged*/'))return {rows:[]};
   const op=sql.match(/\/\*volunteer(?:-self)?:([a-z-]+)\*\//)?.[1];
   const grant=state.grants.get(helper.identityId);
   switch(op){
@@ -65,7 +66,7 @@ function setup(){
     return one(grant?.assigned?{...opportunity,assignment_version:grant.version,party_id:partyId}:null);
    case 'preference':return one();
    case 'shifts':
-    assert.match(sql,/starts_at\s*>/);assert.match(sql,/party_id=\$3/);
+    assert.match(sql,/starts_at\s*>/);assert.match(sql,/m\.party_id=ANY\(\(SELECT public\.wimblo_crm_party_group\(\$3::uuid\)\)::uuid\[\]\)/);
     assert.deepEqual(args.slice(0,3),[tenantId,opportunityId,partyId]);
     return one({...shift,party_id:partyId,private_count:4});
    case 'slot':

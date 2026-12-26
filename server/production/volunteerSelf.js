@@ -1,5 +1,6 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {executeVolunteerSelf} from './volunteerRepository.js';
+import {inGroup,requireUnmerged} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Volunteer self-service is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The requested volunteer record is unavailable.');
@@ -33,6 +34,7 @@ async function directory({db,tenantId},id,ids){
 }
 
 async function checkPerson({db,tenantId},opportunityId,partyId){
+ await requireUnmerged(db,tenantId,partyId);
  const {rows:[person]}=await db.query(`/*volunteer-self:party*/ SELECT (${active}) AS eligible
   FROM parties p LEFT JOIN people person USING(tenant_id,party_id)
   WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[tenantId,partyId]);
@@ -43,7 +45,7 @@ async function checkPerson({db,tenantId},opportunityId,partyId){
  const {rows:[held]}=await db.query(`/*volunteer-self:occupied*/ WITH latest AS (
    SELECT DISTINCT ON (identity_id) identity_id,assigned,membership_version,party_id FROM volunteer_self_access
    WHERE tenant_id=$1 AND opportunity_id=$2 ORDER BY identity_id,version DESC
-  ) SELECT assigned FROM latest WHERE assigned AND party_id=$3
+  ) SELECT assigned FROM latest WHERE assigned AND ${inGroup('party_id',3)}
    AND membership_version=public.wimblo_crm_event_helper_version(identity_id) LIMIT 1`,[tenantId,opportunityId,partyId]);
  if(held)stale();
 }
@@ -182,7 +184,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
      SELECT count(*) AS reminder_count,min(s.starts_at) AS next_reminder_at
      FROM volunteer_signups m JOIN volunteer_shifts s USING(tenant_id,opportunity_id,shift_id)
      ${latestRule}
-     WHERE pref.enabled AND m.tenant_id=o.tenant_id AND m.opportunity_id=o.opportunity_id AND m.party_id=a.party_id
+     WHERE pref.enabled AND m.tenant_id=o.tenant_id AND m.opportunity_id=o.opportunity_id AND m.party_id=ANY(public.wimblo_crm_party_group(a.party_id))
       AND m.status='confirmed' AND rule.enabled AND s.starts_at>$4::timestamptz
       AND s.starts_at<=$4::timestamptz+rule.lead_minutes*interval '1 minute'
     ) due ON true
@@ -202,7 +204,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
      AND v.shift_id=s.shift_id AND v.status='confirmed') AS available,m.signup_id,m.status,m.version,
     CASE WHEN rule.enabled THEN rule.lead_minutes END AS lead_minutes
     FROM volunteer_shifts s LEFT JOIN volunteer_signups m ON m.tenant_id=s.tenant_id AND m.opportunity_id=s.opportunity_id
-     AND m.shift_id=s.shift_id AND m.party_id=$3 AND m.status IN ('confirmed','waitlisted')
+     AND m.shift_id=s.shift_id AND ${inGroup('m.party_id',3)} AND m.status IN ('confirmed','waitlisted')
     ${latestRule}
     WHERE s.tenant_id=$1 AND s.opportunity_id=$2 AND s.starts_at>$4::timestamptz ORDER BY s.starts_at,s.shift_id`,
    [ctx.tenantId,opportunityId,selfPartyId,ctx.at]);
@@ -251,7 +253,7 @@ export function createVolunteerSelfService({tenantPool,moduleService,auditServic
    if(!shift)missing();
    if(action==='cancel'){
     const {rows:[entry]}=await db.query(`/*volunteer-self:own*/ SELECT signup_id FROM volunteer_signups
-     WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND party_id=$5 FOR UPDATE`,
+     WHERE tenant_id=$1 AND opportunity_id=$2 AND shift_id=$3 AND signup_id=$4 AND ${inGroup('party_id',5)} FOR UPDATE`,
     [tenantId,opportunityId,shiftId,signupId,grant.selfPartyId]);
     if(!entry)missing();
    }

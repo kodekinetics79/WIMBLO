@@ -27,6 +27,7 @@ function verifyList(data){
  for(const row of sponsorships){
   const {amountCents,receivedCents,reservedCents,balanceCents,benefits,links}=row;
   check(typeof row.organizationActive==='boolean'&&id(row.sponsorshipId)&&id(row.partyId)&&positive(row.version)&&text(row.title)&&text(row.displayName));
+  check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
   check([amountCents,receivedCents,reservedCents,balanceCents].every(money)&&amountCents>0&&
    amountCents-receivedCents===balanceCents&&balanceCents>=reservedCents);
   check(Array.isArray(benefits)&&benefits.length>0&&benefits.length<=20&&benefits.every(b=>text(b.name)&&typeof b.completed==='boolean')&&
@@ -100,7 +101,7 @@ export function createSponsorApi(client){
   async list(event,signal){return verifyList(await client.request(base(event),{signal}));},
   async organizations(search,offset,signal){
    check(text(search)&&search.trim().length<=100,'Enter up to 100 characters.');
-   const query=new URLSearchParams({search:search.trim(),type:'organization',limit:'8',offset:String(offset)});
+   const query=new URLSearchParams({search:search.trim(),type:'organization',limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+query,{signal});
    check(Array.isArray(parties)&&parties.length<=8&&distinct(parties.map(p=>p.partyId)));
    const organizations=parties.filter(p=>p.partyType==='organization'&&p.status==='active'&&!p.importRetiredAt&&id(p.partyId)&&text(p.displayName))

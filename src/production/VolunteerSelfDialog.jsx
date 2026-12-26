@@ -37,8 +37,11 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
    result=await createSelfApi(client).save(request.command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400){
+   if(err?.code==='PARTY_MERGED'){
+    if(pendingWrite)pendingWrite.current=null;
+    setPending(null);setError(err.message);
+   }else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400){
     if(pendingWrite)pendingWrite.current=null;
     setPending(null);setError('Check your selection and reason, then try again.');
    }else{

@@ -72,6 +72,7 @@ export function HourDialog(props){
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <div className="ev-info">
     <strong>{signup.displayName}</strong><small>Signup ID <code>{signup.signupId}</code></small>
+    {signup.recordedName?<div>Recorded under {signup.recordedName}</div>:null}
     <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale}} timeZone={zone}/>
    </div>
    {record?<ServiceDetails {...{record,locale}} timeZone={zone}/>:null}
@@ -116,6 +117,7 @@ export function HourCard({signup,shift,record,identityId,access,locale,timeZone,
    <h4 id={heading}>{signup.displayName}</h4>
    <span className="ev-badge">{record?hourLabels[record.status]:'Not recorded'}</span>
   </div>
+  {signup.recordedName?<div>Recorded under {signup.recordedName}</div>:null}
   <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale,timeZone}}/>
   <small>Signup ID <code>{signup.signupId}</code></small>
   {record?<ServiceDetails {...{record,locale,timeZone}}/>:null}

@@ -50,6 +50,7 @@ export function FollowUpDialog({client,event,person,members,recovery,timeZone,on
   <form className="ev-form" aria-label="Create follow-up" onSubmit={submit}>
    <div className="ev-info">
     <strong>{person.displayName}</strong><span>{event.name}</span>
+    {person.recordedName?<div>Recorded under {person.recordedName}</div>:null}
     <small>Registration ID <code>{person.registrationId}</code></small>
    </div>
    <p>This creates one internal task on the attendee’s record. No message or reminder will be sent.</p>
@@ -125,7 +126,7 @@ export function EventFollowUps({client,event,rows,access,locale,timeZone}){
   setPending(null);setDialog(null);setView({error:accessMessage(status)});
  }
  const needle=query.trim().toLowerCase();
- const filtered=rows.filter(person=>!needle||person.displayName.toLowerCase().includes(needle)||person.registrationId.includes(needle));
+ const filtered=rows.filter(person=>!needle||person.displayName.toLowerCase().includes(needle)||person.recordedName?.toLowerCase().includes(needle)||person.registrationId.includes(needle));
  const owners=new Map(view.members?.map(m=>[m.identityId,m]));
  return <section className="ev-panel ev-stack" aria-label="Attendee follow-ups">
   <div className="ev-line"><h3>Attendee follow-ups</h3>
@@ -147,6 +148,7 @@ export function EventFollowUps({client,event,rows,access,locale,timeZone}){
     return <li key={key} className="ev-line">
      <div className="ev-info" id={'ev-follow-'+key}>
       <strong>{person.displayName}</strong><small>Registration ID <code>{key}</code></small>
+      {person.recordedName?<div>Recorded under {person.recordedName}</div>:null}
      </div>
      {task?<TaskSummary task={task} owner={owners.get(task.ownerIdentityId)} {...{locale,timeZone}}/>:view.ineligible.has(key)?
       <span>Follow-up unavailable. This attendee is not eligible for a new task.</span>:view.members.length?
