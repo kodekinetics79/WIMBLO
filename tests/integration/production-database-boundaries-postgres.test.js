@@ -2516,7 +2516,7 @@ test('tenant logical backup restores and verifies every production CRM and found
    for(const sql of ['UPDATE payment_intents SET status=status','DELETE FROM payment_intents',
      'UPDATE payment_events SET type=type','DELETE FROM payment_events',
      'UPDATE payment_requests SET result=result','DELETE FROM payment_requests',
-     'TRUNCATE payment_source_events,payment_postings,payment_settlements,payment_events,payment_intents,payment_requests']){
+     'TRUNCATE payment_source_events,payment_postings,payment_settlements,payment_events,payment_intents,payment_requests,payment_offline_events']){
     await assert.rejects(()=>target.owner.withTransaction(tenantId,s=>s.query(sql)),
      error=>error.detail?.pgCode==='42501'&&/immutable/i.test(error.message));
    }
