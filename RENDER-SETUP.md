@@ -49,10 +49,12 @@ Do not add `TRUSTED_PROXY_CIDRS`: Render mode refuses it. Never add `MIGRATION_D
 
 Set `DOCUMENT_STORAGE_PROVIDER=none` on both services. There is then no document bucket, and uploads and downloads are off. Change the value in `render.yaml` too, or the next Blueprint sync puts it back.
 
+- Set `BACKUP_AWS_ACCESS_KEY_ID` and `BACKUP_AWS_SECRET_ACCESS_KEY` together or not at all; half a pair is refused, with documents on or off.
 - `BACKUP_STORAGE_PROVIDER` must be set (the Blueprint sets `s3`). The backup bucket, its region and its credentials are still required and checked. `BACKUP_AWS_ACCESS_KEY_ID`, `BACKUP_AWS_SECRET_ACCESS_KEY` and `BACKUP_AWS_REGION` are enough on their own.
 - Leave `DOCUMENT_STORAGE_BUCKET` unset and set no `CLAMAV_SOCKET_PATH`, `CLAMAV_HOST`, `CLAMAV_PORT` or `CLAMAV_TIMEOUT_MS`. Start-up refuses them with `none`.
 - Unset, empty or any other value is refused: documents are never off by default.
-- Documents already stored cannot be downloaded while this is set.
+- Stored documents and their records are kept, not deleted, but cannot be downloaded while this is set. To turn documents back on, keep the old document bucket and the same `DOCUMENT_ENCRYPTION_KEY`, then restore the `s3` settings.
+- Grant evidence files are off too: upload and download report that private storage or scanning is unavailable.
 
 ## Your own domain
 

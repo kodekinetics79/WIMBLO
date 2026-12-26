@@ -111,8 +111,10 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(!env.BACKUP_STORAGE_PROVIDER)fail('SaaS production requires BACKUP_STORAGE_PROVIDER when DOCUMENT_STORAGE_PROVIDER=none.');
  }else if(!bucket(env.DOCUMENT_STORAGE_BUCKET)||!safeName(env.DOCUMENT_STORAGE_NAMESPACE)||env.DOCUMENT_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.AWS_REGION))fail('SaaS production requires verified private document storage in an approved region.');
  if(!bucket(env.BACKUP_STORAGE_BUCKET)||!safeName(env.BACKUP_STORAGE_NAMESPACE)||env.BACKUP_STORAGE_PRIVATE_CONFIRMED!=='true'||!REGIONS.has(env.BACKUP_AWS_REGION||env.AWS_REGION))fail('SaaS production requires verified private backup storage in an approved region.');
- // With documents off only backups use storage, and they may have credentials of their own.
- if(!(documentsOff&&env.BACKUP_AWS_ACCESS_KEY_ID||env.AWS_ACCESS_KEY_ID)||!(documentsOff&&env.BACKUP_AWS_SECRET_ACCESS_KEY||env.AWS_SECRET_ACCESS_KEY))fail('SaaS production requires server-only object storage credentials.');
+ // Backup credentials are one complete pair from one source; half a pair must not borrow the other half.
+ if(Boolean(env.BACKUP_AWS_ACCESS_KEY_ID)!==Boolean(env.BACKUP_AWS_SECRET_ACCESS_KEY))fail('SaaS production requires BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY together, or neither.');
+ // With documents off only backups use storage, so their own pair is enough.
+ if(!(documentsOff&&env.BACKUP_AWS_ACCESS_KEY_ID)&&!(env.AWS_ACCESS_KEY_ID&&env.AWS_SECRET_ACCESS_KEY))fail('SaaS production requires server-only object storage credentials.');
  if(env.AWS_ENDPOINT_URL||env.BACKUP_AWS_ENDPOINT_URL)fail('SaaS production object storage cannot use a generic custom endpoint.');
  const storageProvider=env.DOCUMENT_STORAGE_PROVIDER,backupProvider=env.BACKUP_STORAGE_PROVIDER||storageProvider;
  if(!['s3','neon'].includes(backupProvider))fail('SaaS production backup storage provider is invalid.');

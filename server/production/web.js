@@ -39,11 +39,12 @@ export function documentsOffNotice(config){
  return missing.length?`Wimblo documents: ${storage.length?'uploads and downloads are':'uploads are'} off. Missing: ${missing.join('; ')}.\n`:null;
 }
 
-export async function main(env=process.env){
+// The second argument lets tests stand in the database and the buckets; production passes nothing.
+export async function main(env=process.env,{createDocumentStorage=createObjectStorageFromEnv,createBackupStorage=createBackupStorageFromEnv,certifyPools=certifyProductionPools}={}){
  const config=resolveSaasRuntimeConfig(env,process.cwd()),overrides={max:config.limits.dbPoolMax};
  const notice=documentsOffNotice(config);if(notice)process.stdout.write(notice);
- const tenantPool=poolFromEnv(env,overrides),controlPool=controlPoolFromEnv(env,overrides),documentsOff=config.objectStorage.provider==='none',documentStorage=documentsOff?null:storageFrom(createObjectStorageFromEnv,env),backupStorage=storageFrom(createBackupStorageFromEnv,env),objectStoreForTenant=createCrmDocumentStoreFactory({config,tenantPool,documentStorage}),app=createProductionApp({config,controlPool,tenantPool,objectStoreForTenant,scanDocument:config.documentScanner?createClamAvDocumentScanner(config.documentScanner):null});
- const runtime=await startWebRuntime({config,app,pools:[controlPool,tenantPool],verify:()=>certifyWebDependencies({tenantPool,controlPool,documentStorage,backupStorage,documentsOff}),listen:value=>new Promise((resolveListen,reject)=>{const server=value.listen(config.http.port,config.http.host,()=>resolveListen(server));server.once('error',reject);})});
+ const tenantPool=poolFromEnv(env,overrides),controlPool=controlPoolFromEnv(env,overrides),documentsOff=config.objectStorage.provider==='none',documentStorage=documentsOff?null:storageFrom(createDocumentStorage,env),backupStorage=storageFrom(createBackupStorage,env),objectStoreForTenant=createCrmDocumentStoreFactory({config,tenantPool,documentStorage}),app=createProductionApp({config,controlPool,tenantPool,objectStoreForTenant,scanDocument:config.documentScanner?createClamAvDocumentScanner(config.documentScanner):null});
+ const runtime=await startWebRuntime({config,app,pools:[controlPool,tenantPool],verify:()=>certifyWebDependencies({tenantPool,controlPool,documentStorage,backupStorage,documentsOff,certifyPools}),listen:value=>new Promise((resolveListen,reject)=>{const server=value.listen(config.http.port,config.http.host,()=>resolveListen(server));server.once('error',reject);})});
  const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(fatal('Wimblo web shutdown failed',error));process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
  return runtime;
 }

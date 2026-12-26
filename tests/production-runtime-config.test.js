@@ -181,8 +181,15 @@ test('documents-off asks only for the credentials and region backups use, while 
  const none={AWS_REGION:undefined,AWS_ACCESS_KEY_ID:undefined,AWS_SECRET_ACCESS_KEY:undefined};
  const neon={BACKUP_STORAGE_PROVIDER:'neon',BACKUP_AWS_ENDPOINT_URL_S3:'https://br-production.storage.c-11.us-east-1.aws.neon.tech'};
  for(const backups of [{},neon])assert.doesNotThrow(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,...backups},'/srv/wimblo'));
- assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,BACKUP_AWS_SECRET_ACCESS_KEY:undefined},'/srv/wimblo'),/server-only object storage credentials/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,BACKUP_AWS_SECRET_ACCESS_KEY:undefined},'/srv/wimblo'),/together, or neither/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,BACKUP_AWS_REGION:'us-east-1'},'/srv/wimblo'),/server-only object storage credentials/);
  assert.throws(()=>resolveSaasRuntimeConfig({...documentsOff(),...none,...own,BACKUP_AWS_REGION:undefined},'/srv/wimblo'),/verified private backup storage/);
  assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...none,...own},'/srv/wimblo'),/verified private document storage/);
  assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...none,...own,AWS_REGION:'us-east-1'},'/srv/wimblo'),/server-only object storage credentials/);
+});
+
+test('a half backup credential pair is refused with documents on or off',()=>{
+ const message='SaaS production requires BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY together, or neither.';
+ for(const base of [validEnv(),documentsOff()])for(const half of ['BACKUP_AWS_ACCESS_KEY_ID','BACKUP_AWS_SECRET_ACCESS_KEY'])
+  assert.throws(()=>resolveSaasRuntimeConfig({...base,[half]:'SYNTHETIC_HALF'},'/srv/wimblo'),{message},half);
 });
