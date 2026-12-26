@@ -8,7 +8,11 @@ import {createPaymentService} from '../../server/production/paymentService.js';
 import {createPaymentSettlementService} from '../../server/production/paymentSettlements.js';
 import {createPaymentSourceService} from '../../server/production/paymentSources.js';
 import {createTestPaymentProvider} from '../../server/production/providers/paymentProvider.js';
-import {mergeFixture,backup,restoresEqual,funds,code} from './partyMergeFixture.js';
+import {createPaymentsApi} from '../../src/production/PaymentsApi.js';
+import {checkMatch,createSettlementsApi} from '../../src/production/PaymentsSettlementApi.js';
+import {sourceApi} from '../../src/production/PaymentsSourcesApi.js';
+import {paymentOnce} from '../../server/production/paymentRepository.js';
+import {mergeFixture,backup,restoresEqual,refusesDamaged,funds,code} from './partyMergeFixture.js';
 
 const today=new Date().toISOString().slice(0,10);
 const date=offset=>new Date(Date.parse(today+'T00:00:00.000Z')+offset*86400000).toISOString().slice(0,10);
@@ -84,6 +88,29 @@ async function workspace(f){
   review,candidates,link,asOwner,statuses,status,settlement,moduleState,actor,call,body};
 }
 
+// The next payment version written straight to the database. It has its own BEGIN, so that `first` can commit other work
+// while this transaction waits: w.tx would take the workspace write gate first.
+const insertVersion=(f,w,intentId,version,at,first)=>f.tenantPool.withTenantSession(w.tenantId,async s=>{
+ await s.query('BEGIN');
+ try{
+  await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[w.identityId]);
+  await first?.();
+  const {rows:[row]}=await s.query('SELECT * FROM payment_intents WHERE intent_id=$1 AND version=$2',[intentId,version-1]);
+  const columns='tenant_id,intent_id,version,party_id,party_version,amount_minor,currency,currency_scale,status,actor_identity_id,request_id,at';
+  await s.query(`INSERT INTO payment_intents(${columns}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'simulated',$9,$10,${at})`,
+   [row.tenant_id,row.intent_id,version,row.party_id,row.party_version,row.amount_minor,row.currency,row.currency_scale,row.actor_identity_id,randomUUID()]);
+  await s.query('COMMIT');
+ }finally{await s.query('ROLLBACK');}
+});
+const pause=()=>new Promise(done=>setTimeout(done,20));
+const dated=message=>error=>message.test(error.message+' '+(error.cause?.message??''));
+const NOW="date_trunc('milliseconds',transaction_timestamp())";
+// Payment versions dated before the comparison that did not count them: none may exist, or a restore refuses the link.
+const UNCOUNTED=`SELECT count(*)::int AS n FROM payment_source_events m
+ JOIN payment_postings p ON p.tenant_id=m.tenant_id AND p.settlement_id=m.settlement_id
+ JOIN payment_intents i ON i.tenant_id=p.tenant_id AND i.intent_id=p.intent_id AND i.version>m.intent_version AND i.at<m.at
+ WHERE m.linked`;
+
 test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
  const f=await mergeFixture(t),w=await workspace(f),other=await workspace(f);
  const after=(refundedMinor=0,lostMinor=0,disputedMinor=0)=>({refundedMinor,lostMinor,disputedMinor});
@@ -92,16 +119,14 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   const intentId=await w.capture(await w.person('Matched'));
   const settlementId=await w.matched(intentId);
   for(const action of ['refund','dispute'])await assert.rejects(()=>w.adjust(action,intentId,2,100),refused(409));
-  const eventInsert=at=>w.tx(async s=>{
-   const {rows:[row]}=await s.query('SELECT * FROM payment_intents WHERE intent_id=$1 AND version=2',[intentId]);
-   const columns='tenant_id,intent_id,version,party_id,party_version,amount_minor,currency,currency_scale,status,actor_identity_id,request_id,at';
-   await s.query(`INSERT INTO payment_intents(${columns}) VALUES($1,$2,3,$3,$4,$5,$6,$7,'simulated',$8,$9,${at})`,
-    [row.tenant_id,row.intent_id,row.party_id,row.party_version,row.amount_minor,row.currency,row.currency_scale,row.actor_identity_id,randomUUID()]);
-  });
+  const eventInsert=(at,first)=>insertVersion(f,w,intentId,3,at,first);
   const locked=code('23514','payment_intent_conflict');
   await assert.rejects(()=>eventInsert('transaction_timestamp()'),locked);
-  await w.settle('post',settlementId,{expectedVersion:2,intentVersion:2});
-  await assert.rejects(()=>eventInsert("(SELECT p.at - interval '1 second' FROM payment_postings p WHERE p.intent_id=$2)"),error=>locked(error)||error.status===409);
+  // This transaction starts after the capture and before the posting, so only the posting rule can stop its change.
+  await assert.rejects(()=>eventInsert(NOW,async()=>{
+   await pause();
+   await w.settle('post',settlementId,{expectedVersion:2,intentVersion:2});
+  }),dated(/Payment changes cannot be dated before the posting/));
   const before=await w.settlement(settlementId);
   assert.deepEqual(before.afterPosting,after());
   await w.adjust('refund',intentId,2,500);
@@ -119,6 +144,37 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   await assert.rejects(()=>w.settle('unmatch',settlementId,{expectedVersion:3}),refused(409));
  });
 
+ await t.test('the screen parsers accept what the server returns after posting',async()=>{
+  const partyId=await w.person('Screen');
+  const gift=await w.gift(partyId),{intentId,settlementId}=await w.paid(partyId);
+  await w.link(settlementId,gift);
+  // What the routes send: the service result as JSON.
+  const wire=result=>JSON.parse(JSON.stringify(result));
+  const client={async request(path){
+   const [,,area,first,part]=new URL(path,'http://local').pathname.split('/');
+   if(area==='intents')return wire(await w.intent(first));
+   if(part==='source')return wire(await w.review(first));
+   if(part==='candidates')return wire(await w.call(auth=>w.sources.candidates({auth,settlementId:first,kind:'gift'})));
+   return wire(await w.settlement(first));
+  }};
+  const load=async()=>{
+   const data=await createSettlementsApi(client).detail(settlementId,1);
+   checkMatch(data.settlement,await createPaymentsApi(client).detail(intentId),data.afterPosting);
+   return {data,api:sourceApi(client,data.settlement,{gift:true,dues:true},data.afterPosting)};
+  };
+  await load();
+  await w.adjust('refund',intentId,2,1000);
+  await w.adjust('dispute',intentId,3,200);
+  let view=await load();
+  assert.equal((await view.api.get()).link.current,false);
+  await w.adjust('release',intentId,4);
+  await w.link(settlementId,gift,{linked:false});
+  const smaller=await w.gift(partyId,4000);
+  view=await load();
+  assert.equal((await view.api.get()).eligible,true);
+  assert.deepEqual((await view.api.candidates('gift',1)).candidates.map(c=>[c.sourceId,c.amountMinor]),[[smaller.id,4000]]);
+ });
+
  await t.test('two refunds at once: one wins, one gets 409, and a retry replays',async()=>{
   const {intentId,settlementId}=await w.paid(await w.person('Twice'));
   const ids=[randomUUID(),randomUUID()];
@@ -128,6 +184,30 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   const winner=ids[results.findIndex(r=>r.status==='fulfilled')];
   assert.equal((await w.adjust('refund',intentId,2,500,winner)).replayed,true);
   assert.deepEqual((await w.settlement(settlementId)).afterPosting,after(500));
+ });
+
+ await t.test('a refund racing the posting: the post succeeds and the refund counts only after it',async()=>{
+  const intentId=await w.capture(await w.person('Racing post'));
+  const settlementId=await w.matched(intentId);
+  const [posted,refund]=await Promise.allSettled([w.settle('post',settlementId,{expectedVersion:2,intentVersion:2}),w.adjust('refund',intentId,2,500)]);
+  assert.equal(posted.status,'fulfilled');
+  if(refund.status==='rejected')assert.equal(refund.reason.status,409);
+  assert.deepEqual((await w.settlement(settlementId)).afterPosting,after(refund.status==='fulfilled'?500:0));
+ });
+
+ await t.test('a refund racing a link: no change is dated before a comparison that did not count it',async()=>{
+  const partyId=await w.person('Racing link');
+  const gift=await w.gift(partyId),{intentId,settlementId}=await w.paid(partyId);
+  const [link,refund]=await Promise.allSettled([w.link(settlementId,gift,{expectedVersion:0}),w.adjust('refund',intentId,2,500)]);
+  assert.ok([link,refund].some(r=>r.status==='fulfilled'));
+  for(const result of [link,refund])if(result.status==='rejected')assert.equal(result.reason.status,409);
+  assert.equal((await w.q(UNCOUNTED))[0].n,0);
+  // The order a race cannot be made to produce on demand: a refund started first and saved after the comparison.
+  const later=await w.paid(partyId),other=await w.gift(partyId);
+  await assert.rejects(()=>insertVersion(f,w,later.intentId,3,NOW,async()=>{
+   await pause();
+   await w.link(later.settlementId,other,{expectedVersion:0});
+  }),dated(/Payment changes cannot be dated before a source comparison/));
  });
 
  await t.test('a gift and dues follow what is held: link, status and unlink after a refund',async()=>{
@@ -230,6 +310,8 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   await w.moduleState('fundraising','suspended');
   assert.equal(await w.status(gift),'paid');
   await assert.rejects(()=>w.link(second.settlementId,spare),refused(403));
+  assert.deepEqual((await w.review(first.settlementId)).link,
+   {kind:'gift',sourceId:gift.id,termVersion:null,sourceVersion:1,version:1,current:false});
   assert.equal((await w.link(first.settlementId,gift,{linked:false,expectedVersion:1})).linked,false);
   await w.moduleState('fundraising','disabled');
   await assert.rejects(()=>w.status(gift),error=>code('42501')(error));
@@ -316,6 +398,22 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   assert.ok(Date.now()-started<3000,`candidates took ${Date.now()-started} ms`);
  });
 
+ // Written for the owner to run: a restore loads the later versions too, so the link guard has to look at their dates.
+ await t.test('restores are refused when a payment change is dated before a comparison that did not count it',async()=>{
+  const restored=await workspace(f),partyId=await restored.person('Backdated');
+  const gift=await restored.gift(partyId),{intentId,settlementId}=await restored.paid(partyId);
+  await pause();await restored.link(settlementId,gift);await pause();
+  await restored.adjust('refund',intentId,2,500);
+  const copy=await backup(f,restored.tenantId);
+  await refusesDamaged(copy,data=>{
+   const at=new Date(new Date(data.payment_source_events[0].at).getTime()-1).toISOString();
+   const change=data.payment_intents.find(row=>row.version===3);
+   for(const row of [...data.payment_intents,...data.payment_events,...data.payment_requests])
+    if(row.request_id===change.request_id)row.at=at;
+  },/Comparison requires the amount still held/);
+  await restoresEqual(copy);
+ });
+
  await t.test('restores a workspace backed up after a refund and a link made after a refund',async()=>{
   const restored=await workspace(f),partyId=await restored.person('Restored');
   const early=await restored.gift(partyId),late=await restored.gift(partyId,4000);
@@ -328,4 +426,27 @@ test('refunds, disputes and losses after posting in PostgreSQL',async t=>{
   await restored.adjust('dispute',second.intentId,3,100);
   await restoresEqual(await backup(f,restored.tenantId));
  });
+});
+
+test('a comparison made before the upgrade stays, takes a refund and can be removed',async t=>{
+ const f=await mergeFixture(t,{upTo:86}),w=await workspace(f);
+ const partyId=await w.person('Upgraded');
+ const gift=await w.gift(partyId),{intentId,settlementId}=await w.paid(partyId);
+ // The row as version 86 wrote it: the same receipt, and no held amount.
+ await w.tx(async db=>{
+  const {rows:[{at}]}=await db.query(`SELECT ${NOW} AS at`);
+  const body={requestId:randomUUID(),expectedVersion:0,kind:'gift',sourceId:gift.id,termVersion:null,sourceVersion:1,linked:true};
+  await paymentOnce({db,tenantId:w.tenantId,actor:w.identityId,at},{action:'source',settlementId,body},async()=>{
+   await db.query(`INSERT INTO payment_source_events(tenant_id,settlement_id,version,kind,gift_id,source_version,linked,actor_identity_id,request_id,at)
+    VALUES($1,$2,1,'gift',$3,1,true,$4,$5,$6)`,[w.tenantId,settlementId,gift.id,w.identityId,body.requestId,at]);
+   return {settlementId,version:1,linked:true};
+  });
+ });
+ await f.migrate();
+ assert.equal(await w.status(gift),'paid');
+ await w.adjust('refund',intentId,2,500);
+ assert.equal(await w.status(gift),'review');
+ assert.equal((await w.review(settlementId)).link.current,false);
+ assert.equal((await w.link(settlementId,gift,{linked:false,expectedVersion:1})).linked,false);
+ assert.equal(await w.status(gift),'unpaid');
 });

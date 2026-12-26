@@ -230,10 +230,11 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'A test checkout can record one local simulation. No external account is used.':
      'This prepared record can be cancelled.'}</p>:null}
     {detail.settlement?<div className="pay-stack">
-     <p>{detail.settlement.status==='posted'?'Posted internally. This test capture is locked.':'Matched to a simulated payout. Unmatch it before adjusting the capture.'}</p>
+     <p>{detail.settlement.status==='posted'?'Posted internally. Refunds, disputes and losses can still be recorded.':'Matched to a simulated payout. Unmatch or post it before adjusting the capture.'}</p>
      <small>Settlement ID <code>{detail.settlement.settlementId}</code> · Version {detail.settlement.version}</small>
      <div><button type="button" className="prod-secondary" onClick={()=>openSettlements(detail.settlement.settlementId)}>Review settlement</button></div>
-    </div>:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
+    </div>:null}
+    {detail.settlement?.status==='matched'?null:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
      <button type="button" key={action} className={action==='cancel'||index>0?'prod-secondary':''} onClick={()=>setDialog(action)}>{titles[action]}</button>)}</div>}
    </div>
    <EventHistory {...detail} onPage={showPage} focus={target.history?focus:null}/>

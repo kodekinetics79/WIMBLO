@@ -421,17 +421,23 @@ test('test balance figures precede IDs and timestamps while the confirmation pre
  assert.doesNotMatch(html,/fr-saved/);
 });
 
-test('simulated intent shows an accessible settlement link instead of adjustment controls until unmatched',async()=>{
+test('a matched intent hides adjustments until unmatched or posted, and a posted one keeps them',async()=>{
  const settlementId=randomUUID();
  for(const status of ['matched','posted']){
   const linked={...detail(simulated),settlement:{settlementId,status,version:status==='posted'?3:2}};
   const h=session((p,o,n)=>n===1?list(simulated):n===2?linked:detail(simulated));
   await h.mount();await h.click('Open intent');
-  assert.doesNotMatch(h.html(),/Simulate refund|Simulate dispute/);
-  assert.match(h.html(),status==='matched'?/Unmatch/:/locked/);assert.ok(h.html().includes(settlementId));
+  if(status==='matched'){assert.doesNotMatch(h.html(),/Simulate refund|Simulate dispute/);assert.match(h.html(),/Unmatch or post/);}
+  else{assert.match(h.html(),/Simulate refund/);assert.match(h.html(),/Posted internally\./);assert.doesNotMatch(h.html(),/locked/);}
+  assert.ok(h.html().includes(settlementId));
   assert.match(h.html(),/Review settlement/);
   await h.click('Refresh intent');assert.match(h.html(),/Simulate refund/);
  }
+ // A dispute can only be open once the settlement is posted.
+ const disputed={...snapshot([hold],balances(0,3000)),settlement:{settlementId,status:'posted',version:3}};
+ const shown=await createPaymentsApi({request:async()=>disputed}).detail(intentId);
+ assert.equal(shown.balances.disputedMinor,3000);assert.equal(shown.settlement.status,'posted');
+ await assert.rejects(createPaymentsApi({request:async()=>({...disputed,settlement:{settlementId,status:'matched',version:2}})}).detail(intentId));
  for(const settlement of [undefined,{settlementId,status:'matched',version:0},{settlementId,status:'unmatched',version:1}]){
   await assert.rejects(createPaymentsApi({request:async()=>({...detail(simulated),settlement})}).detail(intentId));
  }

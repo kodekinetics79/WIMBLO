@@ -5,6 +5,9 @@ import {MIGRATIONS} from '../server/persistence/migrations.js';
 import {createPaymentSourceService} from '../server/production/paymentSources.js';
 import {createPaymentSettlementService} from '../server/production/paymentSettlements.js';
 import {createPaymentService} from '../server/production/paymentService.js';
+import {createPaymentsApi} from '../src/production/PaymentsApi.js';
+import {checkMatch,createSettlementsApi} from '../src/production/PaymentsSettlementApi.js';
+import {sourceApi,sourceCommand} from '../src/production/PaymentsSourcesApi.js';
 import {createTestPaymentProvider,disabledPaymentProvider} from '../server/production/providers/paymentProvider.js';
 
 const tenantId=randomUUID(),partyId=randomUUID(),at='2028-01-02T13:00:00.000Z';
@@ -523,7 +526,7 @@ function reference(kind='dues'){
 const sourceInput=(settlementId,s,expectedVersion=0,linked=true)=>({auth:admin,settlementId,body:{requestId:randomUUID(),expectedVersion,
  kind:s.kind,sourceId:s.source_id,termVersion:s.term_version,sourceVersion:s.source_version,linked}});
 
-test('source review is read only with no disclosure for suspended packs and no replacement before explicit unlink',async()=>{
+test('source review is read only, shows only the stored reference for suspended packs and no replacement before explicit unlink',async()=>{
  const fixture=setup(),{sources,state,options}=fixture;
  const settlementId=await postedPayment(fixture),args={auth:admin,settlementId};
  const dues=reference();state.sources.push(dues);
@@ -537,7 +540,9 @@ test('source review is read only with no disclosure for suspended packs and no r
  assert.equal(state.audits.at(-1).action,'payments.source_linked');
  assert.equal((await sources.candidates({...args,kind:'dues'})).candidates.length,0);
  state.paused='membership';
- assert.deepEqual(await sources.get(args),{settlementId,eligible:false,version:1,link:null});
+ // Only what an unlink needs: the stored reference, never the record's own details.
+ assert.deepEqual(await sources.get(args),{settlementId,eligible:false,version:1,
+  link:{kind:'dues',sourceId:dues.source_id,termVersion:7,sourceVersion:3,current:false,version:1}});
  await assert.rejects(sources.record(link),{status:403});
  await assert.rejects(sources.candidates({...args,kind:'dues'}),{status:403});
  await assert.rejects(sources.record(sourceInput(settlementId,reference('gift'),1)),{status:409});
@@ -586,6 +591,43 @@ test('source candidates are exact posted payer records and exclude all active li
  state.sources[1].live=true;
  assert.equal((await sources.record(sourceInput(second,gift))).linked,true);
  assert.equal(state.sources.length,27);
+});
+
+// What the routes send (the service result as JSON), read by the parsers the screens use, in the screens' order.
+test('the payment screens read what the server returns after a posting is refunded and disputed',async()=>{
+ const fixture=setup(),{sources,state,settlements,get}=fixture;
+ const settlementId=await postedPayment(fixture),intentId=state.settlements.at(-1).intent_id;
+ const wire=result=>JSON.parse(JSON.stringify(result));
+ const client={async request(path){
+  const url=new URL(path,'http://local'),[,,area,first,part]=url.pathname.split('/');
+  const page=Number(url.searchParams.get('page')??1),auth=admin;
+  if(area==='intents')return wire(await get({auth,intentId:first,page}));
+  if(part==='source')return wire(await sources.get({auth,settlementId:first}));
+  if(part==='candidates')return wire(await sources.candidates({auth,settlementId:first,kind:url.searchParams.get('kind'),page}));
+  return wire(await settlements.get({auth,settlementId:first,page}));
+ }};
+ const load=async()=>{
+  const data=await createSettlementsApi(client).detail(settlementId,1);
+  const selected=await createPaymentsApi(client).detail(data.settlement.intentId);
+  checkMatch(data.settlement,selected,data.afterPosting);
+  return {data,selected,api:sourceApi(client,data.settlement,{dues:true,gift:true},data.afterPosting)};
+ };
+ await fixture.mutate(adjustment(intentId,'refund',2,2345));
+ await fixture.mutate(adjustment(intentId,'dispute',3,1000));
+ let view=await load();
+ assert.deepEqual(view.data.afterPosting,{refundedMinor:2345,lostMinor:0,disputedMinor:1000});
+ assert.equal(view.selected.settlement.status,'posted');
+ assert.equal((await view.api.get()).eligible,false);
+ await fixture.mutate(adjustment(intentId,'loss',4));
+ state.sources.push({...reference(),amount_minor:9000});
+ view=await load();
+ assert.deepEqual(view.data.afterPosting,{refundedMinor:2345,lostMinor:1000,disputedMinor:0});
+ const current=await view.api.get();assert.equal(current.eligible,true);
+ const [item]=(await view.api.candidates('dues',1)).candidates;
+ assert.equal(item.amountMinor,9000);
+ const command=sourceCommand(view.data.settlement,{dues:true},current,item,true,view.data.afterPosting);
+ await sources.record({auth:admin,settlementId,body:command.body});
+ assert.equal((await view.api.get()).link.current,true);
 });
 
 test('the owed-amount function keeps the gift and dues eligibility rules',()=>{

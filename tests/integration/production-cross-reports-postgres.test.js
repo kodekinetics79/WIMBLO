@@ -227,6 +227,51 @@ test('Cross-module reports add each record once and follow each source',{timeout
   assert.deepEqual(await shown(cancelled.enrollmentId),[]);
  });
 
+ // A posted settlement never changes, so what was refunded or lost afterwards has to come off the report's total.
+ await t.test('settled dues take off refunds and losses made after posting, once, and leave open disputes out',async()=>{
+  const key=()=>({requestId:randomUUID()}),reason='Local reporting check';
+  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Refunded',description:'Local',active:true});
+  const linked=async(name,{due=5000,refundedBefore=0}={})=>{
+   const partyId=(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
+   const {enrollmentId}=await owner('/api/membership/enrollments',{...key(),partyId,partyVersion:1,planId:plan,planVersion:1,startsOn:day(5),endsOn:day(-30),reason});
+   await owner(`/api/membership/enrollments/${enrollmentId}/dues/1`,
+    {...key(),expectedTermVersion:1,expectedVersion:0,action:'assess',amountMinor:due,currency:'USD',currencyScale:2,reason});
+   const gross=due+refundedBefore;
+   const {intentId}=await owner('/api/payments/intents',{...key(),partyId,partyVersion:1,amountMinor:gross,currency:'USD',currencyScale:2});
+   let version=1;
+   const change=async(action,amountMinor)=>{await owner(`/api/payments/intents/${intentId}/${action}`,{...key(),expectedVersion:version,...(amountMinor?{amountMinor}:{})});version++;};
+   await change('simulate');
+   if(refundedBefore)await change('refund',refundedBefore);
+   const {settlementId}=await owner('/api/payments/settlements',{...key(),currency:'USD',currencyScale:2,grossMinor:gross,feeMinor:100,refundMinor:refundedBefore,lossMinor:0,netMinor:due-100});
+   const settlement='/api/payments/settlements/'+settlementId;
+   await owner(settlement+'/match',{...key(),expectedVersion:1,intentId,intentVersion:version});
+   await owner(settlement+'/post',{...key(),expectedVersion:2,intentVersion:version});
+   await owner(settlement+'/source',{...key(),expectedVersion:0,kind:'dues',sourceId:enrollmentId,termVersion:1,sourceVersion:1,linked:true});
+   return {enrollmentId,change};
+  };
+  const shown=async item=>(await run(owner,'dues_settled')).rows.filter(row=>row.enrollmentId===item.enrollmentId).map(row=>[row.netSettledText,row.netSettledMinor]);
+  const full=await linked('Hal');
+  assert.deepEqual(await shown(full),[['USD 49.00',4900]]);
+  await full.change('refund',5000);
+  assert.deepEqual(await shown(full),[['USD -1.00',-100]],'the fee is all that is left of the net');
+  const part=await linked('Ivy');
+  await part.change('refund',1500);
+  assert.deepEqual(await shown(part),[['USD 34.00',3400]]);
+  const lost=await linked('Jon');
+  await lost.change('dispute',700);
+  assert.deepEqual(await shown(lost),[],'an open dispute is not settled');
+  await lost.change('loss');
+  assert.deepEqual(await shown(lost),[['USD 42.00',4200]]);
+  const released=await linked('Kim');
+  await released.change('dispute',700);await released.change('release');
+  assert.deepEqual(await shown(released),[['USD 49.00',4900]]);
+  // The settlement's own net already leaves out what was refunded before it was posted.
+  const earlier=await linked('Lee',{due:4000,refundedBefore:1000});
+  assert.deepEqual(await shown(earlier),[['USD 39.00',3900]]);
+  await earlier.change('refund',500);
+  assert.deepEqual(await shown(earlier),[['USD 34.00',3400]]);
+ });
+
  await t.test('a membership covers no day from its cancellation, and none if cancelled before it began',async()=>{
   const names=['Never Began','Gone On New Year','Left In February'];
   await seed(async db=>{

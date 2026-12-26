@@ -72,7 +72,8 @@ export function createPaymentSourceService(options){
     result.eligible=eligible&&(await available(ctx,'dues')||await available(ctx,'gift'));
     return result;
    }
-   if(!await available(ctx,link.kind))return result;
+   // With the source module off or paused, only the stored reference is shown: enough to remove the comparison.
+   if(!await available(ctx,link.kind))return {...result,link:{...link,current:false}};
    const source=eligible?await paymentSourceFacts(ctx,payment,link):null;
    const current=source?.eligible===true&&source.source_version===link.sourceVersion;
    return {settlementId,eligible,version,link:{...link,current}};

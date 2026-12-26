@@ -187,10 +187,11 @@ test('cash and gifts in kind stand in their own columns and the note says so',as
   assert.doesNotMatch(textOf(tree),/including gifts in kind/);
 });
 
-test('dues rows show no refund column, since only settlements without a refund can be linked',async()=>{
+test('dues rows show no refund column, since the net already takes off refunds and losses',async()=>{
   const s=screen({answer:()=>({rows:[{personName:'Bea'}],truncated:false,sourceStates:{}})});await s.load();
   s.choose('dues_settled');
   assert.doesNotMatch(textOf(find(await s.run(),node=>node.type==='table')),/Refund/);
+  assert.match(textOf(s.tree()),/Net settled takes off refunds and losses made after posting\. Dues with an open dispute are left out\./);
 });
 
 test('a period longer than 366 days is refused on screen and nothing is sent',async()=>{

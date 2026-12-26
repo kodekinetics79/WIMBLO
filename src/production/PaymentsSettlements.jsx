@@ -33,7 +33,8 @@ function Source({detail}){
   <div className="pay-line"><span>Simulated capture</span><strong>{formatMoney(intent)}</strong></div>
   <div className="pay-line"><span>Refunds</span><strong>{formatMoney({...intent,amountMinor:balances.refundedMinor})}</strong></div>
   <div className="pay-line"><span>Losses</span><strong>{formatMoney({...intent,amountMinor:balances.lostMinor})}</strong></div>
-  <small>No open dispute</small>
+  {balances.disputedMinor?<div className="pay-line"><span>Open dispute</span><strong>{formatMoney({...intent,amountMinor:balances.disputedMinor})}</strong></div>:
+   <small>No open dispute</small>}
  </div>;
 }
 function PayoutFields({fields,update}){
@@ -161,8 +162,8 @@ export function SettlementDialog({action,client,access,provider,row,source,recov
      {row?<small>Settlement ID <code>{row.settlementId}</code> · Version {row.version}</small>:null}
      <Breakdown row={row||review.body}/>
      {candidate?<Source detail={candidate}/>:null}
-     <p>{action==='post'?'This creates one permanent internal posting. You cannot remove the match or adjust the capture afterward.':
-      action==='match'?'Matching pauses capture adjustments until you remove the match.':
+     <p>{action==='post'?'This creates one permanent internal posting. You cannot remove the match afterward. Refunds, disputes and losses can still be recorded on the capture.':
+      action==='match'?'Matching pauses capture adjustments until you remove the match or post the payout.':
       action==='unmatch'?'This returns the payout to unmatched and unlocks capture adjustments.':
       'This payout will stay unmatched until you choose a capture.'}</p>
     </>}
@@ -221,7 +222,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
    if(next.version&&current.version!==next.version)return load({id:next.id,listPage:next.listPage,changed:true});
    const selected=current.intentId?await createPaymentsApi(client).detail(current.intentId,signal):null;
    if(signal.aborted)return;
-   if(selected)checkMatch(current,selected);
+   if(selected)checkMatch(current,selected,data.afterPosting);
    hold.settle();
    const notice=saved?verifyReceipt(data,saved):next.changed?'Settlement changed. Showing the latest history.':'';
    setView({target:next,detail:data,source:selected,notice});
@@ -280,8 +281,8 @@ export default function PaymentsSettlements({client,access,provider,sources,init
     <h2 ref={view.notice||target.version?null:focus} tabIndex={-1}>Settlement details</h2>
     <Statement row={row}/><Breakdown row={row}/>
     <p>{row.status==='unmatched'?'Unmatched simulated funds. No capture is linked and nothing has been posted.':
-     row.status==='matched'?'Review the capture before posting. Adjustments are paused until the match is removed.':
-     'The simulated payout is posted internally. The match and capture are locked.'}</p>
+     row.status==='matched'?'Review the capture before posting. Adjustments are paused until the match is removed or the payout is posted.':
+     'The simulated payout is posted internally. The match cannot be removed. Refunds, disputes and losses can still be recorded on the capture.'}</p>
     {source?<><Source detail={source}/><div><button type="button" className="prod-secondary" disabled={comparing} onClick={()=>onIntent(row.intentId)}>Review intent</button></div></>:null}
     <small>No funds move. No accounting or donation records change.</small>
     {writable&&row.status!=='posted'?<div className="fr-actions">
@@ -291,7 +292,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
      </>}
     </div>:null}
    </div>
-   {row.status==='posted'?<PaymentsSources key={row.settlementId} {...{client,access,row,sources,recoveryRef}}
+   {row.status==='posted'?<PaymentsSources key={row.settlementId} {...{client,access,row,sources,recoveryRef}} after={detail.afterPosting}
     provider={source.provider} partyName={source.intent.partyName} recordedName={source.intent.recordedName} onGuard={guardSource}/>:null}
    <section aria-label="Settlement history" className="pay-panel pay-stack">
     <h3 ref={target.version?focus:null} tabIndex={-1}>Settlement history</h3>

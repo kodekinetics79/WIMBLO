@@ -71,13 +71,10 @@ test('source comparison checks gross, precision, label, candidate IDs and versio
  const large={...row,currency:'KWD',currencyScale:3};
  await assert.rejects(sourceApi({request:async()=>options},large,sources).candidates('gift',1));
 });
-test('malformed links fail closed, disabled modules do not disclose source details or permit actions',async()=>{
+test('malformed links fail closed, and neither an unavailable module nor a read-only user can add a link',async()=>{
  for(const patch of [{settlementId:randomUUID()},{version:2},{eligible:'yes'},{link:null},{link:{...linked.link,current:1}},
   {link:{...linked.link,version:2}},{link:{...linked.link,termVersion:0}}])await assert.rejects(api({...linked,...patch}).get());
- for(const data of [linked,{...linked,eligible:false,link:null}]){
-  const h=panel(()=>data,{sources:{gift:true,dues:false}});await h.mount();
-  assert.doesNotMatch(h.html(),/Find gifts|Find dues|Remove comparison/);assert.ok(!h.html().includes(sourceId));
- }
+ await assert.rejects(api({...linked,link:null}).get());
  for(const props of [{access:{...access,writable:false}},{provider:'disabled'},{access:{...access,role:'staff'}}]){
   const h=panel(()=>empty,props);await h.mount();assert.doesNotMatch(h.html(),/Find gifts|Find dues/);
  }
@@ -138,7 +135,58 @@ test('recovery allows only the original request after a test provider is disable
 test('an unavailable source module never retries or reveals a pending reference without module authorization',async()=>{
  const command=sourceCommand(row,sources,empty,candidate,true);
  const recoveryRef={current:{kind:'source',command}};
- const h=panel(()=>({...empty,eligible:false,version:1}),{sources:{gift:true,dues:false},recoveryRef});
+ const h=panel(()=>empty,{sources:{gift:true,dues:false},recoveryRef});
  await h.mount();assert.doesNotMatch(h.html(),/Retry save|Find gifts|Remove comparison/);
  assert.ok(!h.html().includes(sourceId));assert.equal(h.calls.length,1);
+});
+
+test('a paused source module shows the stored reference and offers only its removal',async()=>{
+ for(const sources of [{gift:true,dues:false},{gift:false,dues:false}]){
+  const paused={...stale,eligible:false};
+  const h=panel((path,options,n)=>{
+   if(options.method==='POST')return {requestId:options.body.requestId,settlementId,version:2,linked:false,replayed:false};
+   return n===1?paused:{...empty,eligible:false,version:2};
+  },{sources});
+  await h.mount();
+  assert.match(h.html(),/Record not checked/);assert.match(h.html(),/details are unavailable while its module is off or paused\. You can still remove the comparison\./);
+  assert.ok(h.html().includes(sourceId));
+  assert.doesNotMatch(h.html(),/Restore source module access|Source changed|Find dues|Find gifts/);
+  h.click('Remove comparison');await h.submit();await tick();
+  assert.deepEqual({...h.calls[1].body,requestId:0},{...ref,requestId:0,expectedVersion:1,linked:false});
+  assert.match(h.html(),/Comparison removed\./);
+ }
+ // An unconfirmed removal can be retried without the module.
+ const command=sourceCommand(row,{gift:false,dues:false},stale,stale.link,false),recoveryRef={current:{kind:'source',command}};
+ const retry=panel(()=>stale,{sources:{gift:false,dues:false},recoveryRef});
+ await retry.mount();assert.match(retry.html(),/Retry save/);
+ assert.throws(()=>sourceCommand(row,{gift:false,dues:false},empty,candidate,true));
+});
+
+test('after a partial refund only the amount still held can be compared, and the screen says what was taken back',async()=>{
+ const after={refundedMinor:1000,lostMinor:67,disputedMinor:0},held={...candidate,amountMinor:3500};
+ const client=result=>({request:async()=>result});
+ const api=(data,taken=after)=>sourceApi(client(data),row,sources,taken);
+ assert.equal((await api({...options,candidates:[held]}).candidates('dues',1)).candidates[0].amountMinor,3500);
+ for(const amountMinor of [4567,3501,3499])await assert.rejects(api({...options,candidates:[{...held,amountMinor}]}).candidates('dues',1));
+ await assert.rejects(api({...options,candidates:[held]},{...after,disputedMinor:1}).candidates('dues',1));
+ await assert.rejects(api({...options,candidates:[]},{refundedMinor:4567,lostMinor:0,disputedMinor:0}).candidates('dues',1));
+ assert.equal(sourceCommand(row,sources,empty,held,true,after).body.linked,true);
+ assert.throws(()=>sourceCommand(row,sources,empty,candidate,true,after));
+ const h=panel((p,o,n)=>n===1?empty:{...options,candidates:[held]},{after});
+ await h.mount();assert.match(h.html(),/Refunded after posting<\/span><strong>USD 10\.00/);
+ assert.match(h.html(),/Lost after posting<\/span><strong>USD 0\.67/);assert.match(h.html(),/Still held<\/span><strong>USD 35\.00/);
+ assert.doesNotMatch(h.html(),/without refunds or losses|open dispute/);
+ await h.click('Find dues');h.click('Review comparison');assert.match(h.html(),/USD 35\.00/);
+ // A linked record stays visible and removable after a refund, a dispute or a full refund.
+ for(const taken of [after,{refundedMinor:4567,lostMinor:0,disputedMinor:0},{refundedMinor:0,lostMinor:0,disputedMinor:500}]){
+  const kept=panel(()=>stale,{after:taken});await kept.mount();
+  assert.match(kept.html(),/Source changed/);assert.match(kept.html(),/Remove comparison/);
+ }
+ for(const [taken,text] of [[{refundedMinor:0,lostMinor:0,disputedMinor:500},/In an open dispute<\/span><strong>USD 5\.00[\s\S]*A dispute is open/],
+  [{refundedMinor:4567,lostMinor:0,disputedMinor:0},/Nothing is still held/]]){
+  const none=panel(()=>({...empty,eligible:false}),{after:taken});await none.mount();
+  assert.match(none.html(),text);assert.doesNotMatch(none.html(),/Find dues/);
+ }
+ const merged=panel(()=>({...empty,eligible:false}));await merged.mount();
+ assert.match(merged.html(),/not been merged or removed/);assert.doesNotMatch(merged.html(),/payer is active|after posting/);
 });

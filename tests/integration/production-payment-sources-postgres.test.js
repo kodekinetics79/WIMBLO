@@ -280,10 +280,10 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   assert.deepEqual(await protectedState(),prior);
  });
 
- await t.test('a disabled source module hides the existing comparison, blocks replay and prevents replacement',async()=>{
+ await t.test('a suspended source module shows only the stored reference, blocks replay and prevents replacement',async()=>{
   const prior=await protectedState();
   await transition('fundraising','suspend');
-  assert.deepEqual(await owner(path(held)),view(held,1,null,false,false));
+  assert.deepEqual(await owner(path(held)),view(held,1,giftSource,false,false));
   await owner(choices(free,'gift'),undefined,403);
   await actor(path(held),claim,403);
   // Releasing is not blocked by the paused module (proved in the after-posting suite); a wrong snapshot is still refused.
@@ -294,7 +294,7 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   assert.deepEqual(await owner(path(held)),view(held,1,giftSource));
   assert.deepEqual(await actor(path(held),claim),response(held,claim,true));
   await transition('membership','suspend');
-  assert.deepEqual(await owner(path(precise)),view(precise,1,null,false,false));
+  assert.deepEqual(await owner(path(precise)),view(precise,1,renewed,false,false));
   await admin(path(precise),grant,403);
   await owner(choices(free,'dues'),undefined,403);
   await transition('membership','enable');
@@ -455,7 +455,7 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   await owner(path(held),change(present,4),409);
   await transition('membership','suspend');
   await admin(path(precise),relink,403);
-  assert.deepEqual(await owner(path(precise)),view(precise,3,null,false,false));
+  assert.deepEqual(await owner(path(precise)),view(precise,3,assessed,false,false));
   await transition('membership','enable');
   await transition('payments','suspend');
   const suspended={status:403,body:{error:'Capability is unavailable for this action.',code:'MODULE_UNAVAILABLE',module:'payments',state:'suspended'}};

@@ -2,11 +2,17 @@
 // refunded, disputed or lost afterwards, and a linked source follows what is still held.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
-// Before posting, a live match holds the payment. Afterwards changes are open again, never dated before the posting.
+// Before posting, a live match holds the payment. Afterwards changes are open again, never dated before the posting, nor
+// before a source comparison that did not count them: a restore tells the two apart by date.
 const paymentGuard=patchFunction('public.wimblo_crm_payment_guard()','IF NEW.version>2 AND EXISTS(',
 `IF NEW.version>2 AND EXISTS(SELECT 1 FROM public.payment_postings p WHERE p.tenant_id=NEW.tenant_id
        AND p.intent_id=NEW.intent_id AND p.intent_version<NEW.version AND p.at>NEW.at) THEN
      RAISE EXCEPTION 'Payment changes cannot be dated before the posting' USING ERRCODE='23514',CONSTRAINT='payment_intent_conflict';
+    END IF;
+    IF NEW.version>2 AND EXISTS(SELECT 1 FROM public.payment_postings p JOIN public.payment_source_events m
+       ON m.tenant_id=p.tenant_id AND m.settlement_id=p.settlement_id WHERE p.tenant_id=NEW.tenant_id
+       AND p.intent_id=NEW.intent_id AND m.linked AND m.intent_version<NEW.version AND m.at>NEW.at) THEN
+     RAISE EXCEPTION 'Payment changes cannot be dated before a source comparison' USING ERRCODE='23514',CONSTRAINT='payment_intent_conflict';
     END IF;
     IF NEW.version>2 AND NOT EXISTS(SELECT 1 FROM public.payment_postings p WHERE p.tenant_id=NEW.tenant_id
        AND p.intent_id=NEW.intent_id AND p.intent_version<NEW.version) AND EXISTS(`);
@@ -123,7 +129,7 @@ const sourceGuard=`CREATE OR REPLACE FUNCTION public.wimblo_crm_payment_source_g
     WHERE e.tenant_id=NEW.tenant_id AND e.intent_id=posted.intent_id AND (NOT restoring OR e.intent_version<=NEW.intent_version);
    IF NEW.intent_version<posted.intent_version OR latest IS DISTINCT FROM NEW.intent_version OR disputed<>0 OR held IS DISTINCT FROM NEW.held_minor::numeric
      OR EXISTS(SELECT 1 FROM public.payment_intents i WHERE i.tenant_id=NEW.tenant_id AND i.intent_id=posted.intent_id
-        AND i.version<=NEW.intent_version AND i.at>NEW.at) THEN
+        AND ((i.version<=NEW.intent_version AND i.at>NEW.at) OR (i.version>NEW.intent_version AND i.at<NEW.at))) THEN
     RAISE EXCEPTION 'Comparison requires the amount still held' USING ERRCODE='23514',CONSTRAINT='payment_intent_conflict';
    END IF;
    amount:=held;
