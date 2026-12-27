@@ -356,3 +356,8 @@
  .production-main .opportunity-card,.production-main .pipeline-stage{border:1px solid CanvasText}
  .production-main .ev-badge::before{background:CanvasText;forced-color-adjust:none}
 }
+.prod-state.still-signed-in{max-width:32rem;margin:10vh auto}
+.production-main .workspace-settings p:is([id$="-hint"],[id$="-error"]){margin:0;font-size:.8125rem}
+.production-main .workspace-invitations li p{font-size:.8125rem;color:var(--muted)}
+.prod-inline-error a{color:inherit}
+:is(.ev-info,.ev-panel)>small{display:block}
