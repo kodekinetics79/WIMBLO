@@ -5,7 +5,7 @@ const PAGE='https://checkout.stripe.com/c/pay/';
 const ONBOARDING='https://connect.stripe.com/';
 const UUID=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const idOf=value=>value?.id??value;
-const unpaid=Object.freeze({paid:false,reference:null});
+const unpaid=Object.freeze({paid:false,reference:null,paidAt:null});
 
 export function createStripeConnector({secretKey,webhookSecret,client}){
  // Test mode only until the live-key findings F5 and F6 are closed and the owner says so.
@@ -59,8 +59,8 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    const charge=session.payment_intent?.latest_charge;
    const paid=session.id===sessionId&&session.livemode===false&&session.mode==='payment'&&session.status==='complete'&&session.payment_status==='paid'
     &&session.client_reference_id===donationId&&session.amount_total===amountMinor&&session.currency===currency.toLowerCase()
-    &&charge?.paid===true&&charge.amount_captured===amountMinor&&charge.amount_refunded===0&&charge.disputed===false;
-   return paid?{paid:true,reference:charge.id}:unpaid;
+    &&charge?.paid===true&&Number.isInteger(charge.created)&&charge.amount_captured===amountMinor&&charge.amount_refunded===0&&charge.disputed===false;
+   return paid?{paid:true,reference:charge.id,paidAt:charge.created}:unpaid;
   }
  });
 }

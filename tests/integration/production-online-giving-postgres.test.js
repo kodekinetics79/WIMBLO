@@ -35,7 +35,7 @@ async function setup(t){
   return {...w,account,page,reserve,raw,donate,started,
    row:async id=>(await admin('SELECT * FROM online_donations WHERE donation_id=$1',[id]))[0],
    event:(objectId,over={})=>({eventId:unique('evt_'),type:'checkout.session.completed',account,objectId,...over}),
-   record:(event,over={})=>giving.recordEvent({tenantId,event,body:JSON.stringify(event),outcome:'paid',reference:'ch_'+event.objectId,...over}),
+   record:(event,over={})=>giving.recordEvent({tenantId,event,body:JSON.stringify(event),outcome:'paid',reference:'ch_'+event.objectId,paidAt:1798675200,...over}),
    connect:(id=account)=>w.run(auth=>giving.connectAccount(auth,{account:id}))};
  };
  return {f,giving,charity,admin};
@@ -156,7 +156,7 @@ test('a provider event is recorded once and only for its own account',async t=>{
 
  // A refund names the charge. It flags the donation, and a late paid event does not clear the flag.
  const reference='ch_'+sessionId;
- assert.equal((await a.record(a.event(reference,{type:'charge.refunded'}),{outcome:'review',reference:null})).status,'review');
+ assert.equal((await a.record(a.event(reference,{type:'charge.refunded'}),{outcome:'review',reference:null,paidAt:null})).status,'review');
  assert.equal((await a.record(a.event(sessionId),{reference})).status,'review');
  assert.equal(await count(),3);
 });
@@ -199,7 +199,7 @@ test('two tenants stay apart and a backup restores every row',async t=>{
  const page=await a.page(),other=await b.page();
  const paid=await a.started(page.slug);await a.record(a.event(paid.sessionId));
  const flagged=await a.started(page.slug);await a.record(a.event(flagged.sessionId));
- await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null});
+ await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null,paidAt:null});
  await a.reserve(page.slug);await b.reserve(other.slug);
  for(const [table,n] of [['giving_accounts',1],['giving_pages',1],['online_donations',1],['online_donation_events',0]])
   assert.deepEqual((await b.raw(`SELECT tenant_id FROM ${table}`)).rows,Array(n).fill({tenant_id:b.tenantId}),table);
@@ -224,10 +224,10 @@ test('the queue records a paid donation as one gift and reads the link back with
  const ids=list=>list.items.map(row=>row.donationId);
  assert.deepEqual(await queue(a),{waiting:{items:[],more:false},review:{items:[],more:false},recorded:{items:[],more:false}},'started is not paid');
  await a.record(a.event(sessionId));await a.record(a.event(flagged.sessionId));
- await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null});
+ await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null,paidAt:null});
  let seen=await queue(a);
  assert.deepEqual([ids(seen.waiting),ids(seen.review),ids(seen.recorded)],[[donationId],[flagged.donationId],[]]);
- assert.ok(!('sessionId' in seen.waiting.items[0]));assert.match(seen.waiting.items[0].paidOn,/^\d{4}-\d{2}-\d{2}$/);
+ assert.ok(!('sessionId' in seen.waiting.items[0]));assert.equal(seen.waiting.items[0].paidOn,'2026-12-31','the day the donor paid, not the day the event arrived');
  assert.deepEqual(ids((await queue(b)).waiting),[]);
  await assert.rejects(record(b,donationId),missing,'another tenant');
  await assert.rejects(record(a,flagged.donationId),conflict);

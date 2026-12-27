@@ -26,8 +26,8 @@ const schemas={
  session:z.object({tenantId:uuid,donationId:uuid,sessionId:providerId}).strict(),
  find:z.union([z.object({tenantId:uuid,account,objectId:providerId}).strict(),z.object({tenantId:uuid,account,donationId:uuid}).strict()]),
  event:z.object({tenantId:uuid,event:z.object({eventId:providerId,type:z.string().regex(/^[a-z0-9_.]{1,100}$/),account,objectId:providerId}).strict(),
-  body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable()}).strict()
-  .refine(input=>(input.outcome==='paid')===(input.reference!==null))
+  body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable(),paidAt:z.number().int().positive().nullable()}).strict()
+  .refine(input=>(input.outcome==='paid')===(input.reference!==null)&&(input.reference===null)===(input.paidAt===null))
 };
 function parse(schema,value){
  const result=schema.safeParse(value);
@@ -38,10 +38,10 @@ const missing=what=>persistenceFail(C.NOT_FOUND,`The ${what} was not found.`);
 const conflict=message=>persistenceFail(C.CONFLICT,message);
 const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor)}:null;
 // The gift of an online donation is the one keyed by its checkout session, so no column links the two and the unique key
-// of fundraising_gifts stops a second one. The pay date is when the first confirmation arrived, in the workspace's zone.
+// of fundraising_gifts stops a second one. The pay date is when the provider took the money, in the workspace's zone.
 const QUEUE=`SELECT d.donation_id,d.session_id,d.status,d.donor_name,d.donor_email,d.amount_minor,d.currency,d.provider_reference,d.reserved_at,
   p.title,p.designation_id,g.gift_id,g.status AS gift_status,
-  (SELECT min(e.at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome='paid') AS paid_at
+  (SELECT min(e.provider_paid_at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome='paid') AS paid_at
  FROM online_donations d JOIN giving_pages p ON p.tenant_id=d.tenant_id AND p.page_id=d.page_id
  LEFT JOIN fundraising_gifts g ON g.tenant_id=d.tenant_id AND g.idempotency_key='online:'||d.session_id
  WHERE d.tenant_id=$1`;
@@ -184,7 +184,7 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
   return tenantPool.withTransaction(input.tenantId,db=>about(db,input));
  }
  async function recordEvent(value){
-  const {tenantId,event,body,outcome,reference}=parse(schemas.event,value),digest=createHash('sha256').update(body).digest('hex');
+  const {tenantId,event,body,outcome,reference,paidAt}=parse(schemas.event,value),digest=createHash('sha256').update(body).digest('hex');
   return tenantPool.withTransaction(tenantId,async db=>{
    const {rows:[prior]}=await db.query(`/*giving:prior*/ SELECT e.body_sha256,d.donation_id,d.status FROM online_donation_events e JOIN online_donations d USING(tenant_id,donation_id)
     WHERE e.tenant_id=$1 AND e.provider=$2 AND e.provider_event_id=$3`,[tenantId,PROVIDER,event.eventId]);
@@ -194,8 +194,8 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    }
    const found=await about(db,{tenantId,...event});
    if(!found)missing('donation');
-   await insertPayment(db,`/*giving:event*/ INSERT INTO online_donation_events(tenant_id,provider,provider_event_id,event_type,provider_account_id,donation_id,object_id,outcome,provider_reference,body_sha256)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[tenantId,PROVIDER,event.eventId,event.type,event.account,found.donationId,event.objectId,outcome,reference,digest]);
+   await insertPayment(db,`/*giving:event*/ INSERT INTO online_donation_events(tenant_id,provider,provider_event_id,event_type,provider_account_id,donation_id,object_id,outcome,provider_reference,body_sha256,provider_paid_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,to_timestamp($11))`,[tenantId,PROVIDER,event.eventId,event.type,event.account,found.donationId,event.objectId,outcome,reference,digest,paidAt]);
    // A donation under review stays there until staff deal with it, also when its payment is confirmed late.
    const status=found.status==='review'?'review':outcome;
    await db.query('/*giving:mark*/ UPDATE online_donations SET status=$3,provider_reference=coalesce(provider_reference,$4) WHERE tenant_id=$1 AND donation_id=$2',

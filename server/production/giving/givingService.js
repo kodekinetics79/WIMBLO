@@ -79,17 +79,17 @@ export function createGivingService({repository,connector,appOrigin,createGift})
    // A refund that overtook the payment event: the donation is known by its session until it has a charge.
    facts.objectId=donation.sessionId;
   }
-  let reference=null;
+  let reference=null,paidAt=null;
   if(paid){
    // Already recorded, or already with staff.
    if(donation.status!=='reserved')return;
    const payment=await connector.readPayment(donation);
    if(!payment.paid)later('The provider does not confirm this payment.');
-   ({reference}=payment);
+   ({reference,paidAt}=payment);
   }
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
   const {pending_webhooks,...content}=JSON.parse(rawBody);
-  await repository.recordEvent({tenantId,event:facts,body:canonicalJson(content),outcome:paid?'paid':'review',reference});
+  await repository.recordEvent({tenantId,event:facts,body:canonicalJson(content),outcome:paid?'paid':'review',reference,paidAt});
  }
  const {createPage,updatePage,publicPage}=repository;
  return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,listDonations:repository.listDonations,record,publicPage,checkout,receive});

@@ -89,6 +89,8 @@ const definedOnly=object=>Object.fromEntries(Object.entries(object).filter(([,va
 const idempotencyKeyOf=req=>{
   const key=(req.get('Idempotency-Key')??'').trim();
   if(!key||key.length>200||/[\u0000-\u001f\u007f]/.test(key))persistenceFail(PERSISTENCE_CODES.INVALID,'An Idempotency-Key header of 1 to 200 printable characters is required.');
+  // Online giving records its gifts under this prefix, so a caller may not.
+  if(key.startsWith('online:'))persistenceFail(PERSISTENCE_CODES.INVALID,'This Idempotency-Key is reserved.');
   return key;
 };
 const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId});

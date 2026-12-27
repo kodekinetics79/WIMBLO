@@ -23,7 +23,7 @@ Payment status, refunds after posting and offline payments are built. Missing: a
 - Public: `GET /give/:slug`; `POST /api/give/:slug/checkout` (Origin must be the app origin, rate limited, daily cap per page enforced in the database); `POST /api/give/webhook` (raw body, signature checked, mounted before the JSON parser).
 - Slug lookup: one SECURITY DEFINER function returning tenant ID, title, currency and limits, only for an open page in an active workspace with the modules on. An unknown slug and a closed page answer the same.
 - Before storing money as received: re-read the session and its charge from the provider and compare amount, currency, mode, metadata and livemode. A failure answers 5xx so the provider retries.
-- Staff queue: pick or create the donor, record the gift with `createGift` keyed `online:<session id>`, linked in the same transaction.
+- Staff queue: pick or create the donor, record the gift with `createGift` keyed `online:<session id>`, which only the server may use. The gift is dated when the provider took the money. The donation is checked before the gift is created, not inside that transaction, so a refund arriving between the two leaves a recorded gift under review.
 - A provider refund or dispute flags the donation for review. It never changes a gift.
 - Off unless configured. Live keys are refused.
 

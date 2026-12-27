@@ -6,7 +6,7 @@ import {createStripeConnector} from '../server/production/giving/stripeConnector
 const secretKey='sk_test_abc123',webhookSecret='whsec_abc123';
 const donation={donationId:'11111111-1111-4111-8111-111111111111',account:'acct_Charity1',amountMinor:2500,currency:'USD',title:'Winter appeal',successUrl:'https://app.example/give/appeal?done=1',cancelUrl:'https://app.example/give/appeal'};
 const session=(extra={})=>({id:'cs_test_1',object:'checkout.session',livemode:false,mode:'payment',status:'complete',payment_status:'paid',amount_total:2500,currency:'usd',client_reference_id:donation.donationId,
- payment_intent:{id:'pi_1',latest_charge:{id:'ch_1',paid:true,amount_captured:2500,amount_refunded:0,disputed:false}},...extra});
+ payment_intent:{id:'pi_1',latest_charge:{id:'ch_1',created:1798675200,paid:true,amount_captured:2500,amount_refunded:0,disputed:false}},...extra});
 const fake=(over={})=>{const calls=[];return {calls,checkout:{sessions:{
  create:async(...a)=>{calls.push(['create',...a]);return over.create??{id:'cs_test_1',url:'https://checkout.stripe.com/c/pay/cs_test_1'};},
  retrieve:async(...a)=>{calls.push(['retrieve',...a]);return over.retrieve??session();}}},webhooks:new Stripe(secretKey).webhooks};};
@@ -43,10 +43,10 @@ test('accepts only a correctly signed test-mode event',()=>{
 
 test('reads the money from Stripe before it counts as received',async()=>{
  const client=fake();
- assert.deepEqual(await connector(client).readPayment({...donation,sessionId:'cs_test_1'}),{paid:true,reference:'ch_1'});
+ assert.deepEqual(await connector(client).readPayment({...donation,sessionId:'cs_test_1'}),{paid:true,reference:'ch_1',paidAt:1798675200});
  assert.equal(client.calls[0][3].stripeAccount,'acct_Charity1');
  for(const wrong of [{amount_total:2600},{currency:'eur'},{livemode:true},{client_reference_id:'other'},{payment_status:'unpaid'},{payment_intent:null}])
-  assert.deepEqual(await connector(fake({retrieve:session(wrong)})).readPayment({...donation,sessionId:'cs_test_1'}),{paid:false,reference:null},JSON.stringify(wrong));
+  assert.deepEqual(await connector(fake({retrieve:session(wrong)})).readPayment({...donation,sessionId:'cs_test_1'}),{paid:false,reference:null,paidAt:null},JSON.stringify(wrong));
 });
 
 test('names the charge, not the dispute, because the charge is what a paid donation is stored with',()=>{

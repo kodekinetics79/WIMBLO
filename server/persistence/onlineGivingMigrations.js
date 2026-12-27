@@ -88,8 +88,11 @@ const events=`CREATE TABLE online_donation_events(
   provider_reference text ${providerId('provider_reference')},
   body_sha256 text NOT NULL CHECK (body_sha256 ~ '^[0-9a-f]{64}$'),
   at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(at)),
+  -- When the provider took the money. It dates the gift; an event can arrive days later.
+  provider_paid_at timestamptz CHECK (isfinite(provider_paid_at)),
   PRIMARY KEY (tenant_id,provider,provider_event_id),
   CHECK ((outcome='paid')=(provider_reference IS NOT NULL)),
+  CHECK ((outcome='paid')=(provider_paid_at IS NOT NULL)),
   FOREIGN KEY (tenant_id,donation_id,provider,provider_account_id) REFERENCES online_donations(tenant_id,donation_id,provider,provider_account_id) ON DELETE RESTRICT
  )`;
 

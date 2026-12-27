@@ -68,7 +68,7 @@ function stripe(){
   checkout:{sessions:{
    create:async(params,options)=>{step('checkout',params,options);const id='cs_test_'+(sessions.size+1);
     sessions.set(id,{id,livemode:false,mode:'payment',status:'complete',payment_status:'paid',client_reference_id:params.client_reference_id,amount_total:params.line_items[0].price_data.unit_amount,currency:'usd',
-     payment_intent:{latest_charge:{id:'ch_'+id,paid:true,amount_captured:params.line_items[0].price_data.unit_amount,amount_refunded:0,disputed:false}}});
+     payment_intent:{latest_charge:{id:'ch_'+id,created:1798675200,paid:true,amount_captured:params.line_items[0].price_data.unit_amount,amount_refunded:0,disputed:false}}});
     charges.set('ch_'+id,{id:'ch_'+id,metadata:params.payment_intent_data.metadata});
     return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
    retrieve:async id=>{step('session',id);return sessions.get(id);}}},
