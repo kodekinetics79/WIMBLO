@@ -41,3 +41,10 @@ test('invitation links are declared for the web service only and carry no commit
  assert.match(web(),/key: INVITATION_DELIVERY\n\s+sync: false/);
  assert.equal(blueprint.match(/INVITATION_DELIVERY/g).length,1);
 });
+
+test('mail provider settings are declared for the web service only and carry no committed value',()=>{
+ for(const name of ['POSTMARK_SERVER_TOKEN','MAIL_FROM']){
+  assert.match(web(),new RegExp(`key: ${name}\\n\\s+sync: false`));
+  assert.equal(blueprint.match(new RegExp(name,'g')).length,1);
+ }
+});
