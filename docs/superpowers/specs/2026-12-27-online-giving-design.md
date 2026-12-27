@@ -1,6 +1,6 @@
 # Online giving, first slice
 
-Status: written 2026-12-27. One decision is open (how charities are paid). Everything else is the builder's call unless the owner says otherwise.
+Status: written 2026-12-27. The owner chose Stripe Connect and asked for other popular connectors and custom connectivity too.
 
 ## Intent
 
@@ -43,6 +43,20 @@ From `server/hostedGiving.js`, the ideas only: signature check on a bounded raw 
 
 Next free number at merge time. 94 is held by grant spending, and the volunteer qualifications branch also adds a migration.
 
-## Open decision
+## Connectors
 
-How each charity is paid: Stripe Connect (recommended: money goes to the charity's own account and no charity secret is stored) or each charity's own keys (Wimblo stores secrets and each charity sets up a webhook). One shared account for several charities would pool their money and is not acceptable for live use.
+Decided: Stripe Connect (standard accounts, direct charges). Money goes to the charity's own account, and no charity secret is stored. One shared account for several charities would pool their money and is not allowed.
+
+Every provider is one small module with the same three functions, and all of them feed the same online-donation record and staff queue:
+
+- `createCheckout`: returns the provider session ID and the URL to send the supporter to.
+- `verifyEvent`: checks the signature on the raw body and returns the event ID, type, account and session.
+- `readPayment`: re-reads the money from the provider before it is stored as received.
+
+Order:
+
+1. **Stripe Connect** (slice 1).
+2. **PayPal.** Paying into a charity's own account needs PayPal's partner approval, which the owner applies for.
+3. **Custom connection.** Any other gateway, form tool or website sends a signed donation into the same queue, using the existing per-workspace machine credential. It is recorded as reported by that system, not as money Wimblo checked.
+
+Later, only if a customer asks: other gateways as further modules. Accounting and email-marketing connectors are separate roadmap packages.
