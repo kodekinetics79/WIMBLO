@@ -724,3 +724,37 @@ test('a statement issued while a refund is in flight never stands as current wit
     assert.equal(read.stale,true,'issued before the refund, so it is now out of date');
   }
 });
+
+// ---- receipt email ---------------------------------------------------------------------------------------------------
+const addEmail=async(partyId,address,primary)=>{
+  const contactId=randomUUID();
+  await ownerRows("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,$5)",[tenantA,contactId,partyId,address,primary]);
+  return contactId;
+};
+
+test('an issued receipt is emailed to the confirmed address on file, recorded without the address, three times a day at most',async()=>{
+  const sent=[],outbox=createFundraisingDocumentService({tenantPool,moduleService:{authorize:async()=>({allowed:true})},deliver:async message=>{sent.push(message);}});
+  const partyId=await newDonor(tenantA),giftId=await gift(partyId,{amountCents:4321});
+  const issued=await issueFor(tenantA,actorA,await prepareFor(tenantA,actorA,giftId));
+  const about={...caller(tenantA,actorA),kind:'receipt',documentId:issued.receiptId};
+  assert.deepEqual(await outbox.recipient(about),{contactId:null,email:null});
+
+  const first=`first-${partyId}@example.org`,second=`second-${partyId}@example.org`;
+  await addEmail(partyId,first,false);
+  const other=await addEmail(partyId,second,false);
+  assert.deepEqual(await outbox.recipient(about),{contactId:null,email:null},'two addresses and no primary is no address');
+  await ownerRows('UPDATE contact_points SET is_primary=true WHERE tenant_id=$1 AND contact_id=$2',[tenantA,other]);
+  assert.deepEqual(await outbox.recipient(about),{contactId:other,email:second});
+
+  await assert.rejects(()=>outbox.email({...about,contactId:randomUUID()}),conflictSaying(/changed/));
+  await assert.rejects(()=>outbox.recipient({...caller(tenantB,actorB,'owner'),kind:'receipt',documentId:issued.receiptId}),{code:PERSISTENCE_CODES.NOT_FOUND});
+  // Concurrent sends share one daily allowance.
+  const results=await Promise.allSettled(Array.from({length:5},()=>outbox.email({...about,contactId:other})));
+  assert.equal(results.filter(result=>result.status==='fulfilled').length,3);
+  assert.ok(results.filter(result=>result.status==='rejected').every(result=>/today/.test(result.reason.message)));
+  assert.equal(sent.length,3);assert.ok(sent.every(message=>message.email===second&&message.content.subarray(0,5).toString()==='%PDF-'));
+
+  const events=await ownerRows("SELECT action,details FROM fundraising_events WHERE target_id=$1 AND action LIKE 'document.email%' ORDER BY action",[issued.receiptId]);
+  assert.deepEqual(events.map(event=>event.action),[...Array(3).fill('document.email_requested'),...Array(3).fill('document.emailed')]);
+  assert.ok(!JSON.stringify(events).includes('@'),'history holds the contact, never the address');
+});

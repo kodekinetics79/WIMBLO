@@ -101,9 +101,13 @@ One receipt per employee (party), calendar year and currency, covering that pers
 - Deviation from the plan: there is no Employee category rule; eligibility is the gift type and payment method above, because the gift model has no employee category.
 - Verification status: see the section at the end.
 
+## Receipt PDF and email
+
+An issued receipt has a stored PDF. With `INVITATION_DELIVERY=email` it can also be emailed to the donor's address on file, as an unsigned copy (see "Email" in `RENDER-SETUP.md`). Statements cannot be emailed.
+
 ## Deferred (not in v1)
 
-Recurring gifts and recurring-gift processing, hosted checkout and any payment provider, peer-to-peer fundraising, soft credits, tributes, matching-gift tracking, partial refunds, gift import (including from the legacy evaluator), receipt email and PDF, multi-currency and exchange rates, and a dedicated fundraising CSV export. The user interface is outside this document; a test file for it exists (`tests/production-fundraising-ui.test.js`) but the UI was not examined here.
+Recurring gifts and recurring-gift processing, hosted checkout and any payment provider, peer-to-peer fundraising, soft credits, tributes, matching-gift tracking, partial refunds, gift import (including from the legacy evaluator), multi-currency and exchange rates, and a dedicated fundraising CSV export. The user interface is outside this document; a test file for it exists (`tests/production-fundraising-ui.test.js`) but the UI was not examined here.
 
 ## Verification status
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor} from '../server/production/mail.js';
+import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor,createReceiptMailer,receiptDeliveryFor} from '../server/production/mail.js';
 
 const invite={email:'new@example.test',token:'abc.def~1',expiresAt:'2026-12-30T10:00:00.000Z'};
 const mailer=(fetch,log=()=>{})=>createInvitationMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',fetch,log});
@@ -68,4 +68,16 @@ test('a refused reset email logs its own event without the address or link',asyn
   fetch:async()=>({ok:false,status:422,json:async()=>({ErrorCode:406})}),log:line=>lines.push(line)});
  await assert.rejects(deliver({email:'person@example.test',token:'abc.def',expiresAt:'2026-12-30T10:00:00.000Z'}),{message:'Password reset email was not accepted.'});
  assert.deepEqual(lines,[{level:'error',event:'password_reset_email_failed',status:422,errorCode:406}]);
+});
+
+test('a receipt email attaches the PDF, says it is not signed and carries no link',async()=>{
+ let body;
+ const send=createReceiptMailer({apiToken:'server-token',from:'no-reply@wimblo.example',fetch:async(url,init)=>{body=JSON.parse(init.body);return {ok:true,status:200,json:async()=>({ErrorCode:0})};}});
+ await send({email:'donor@example.test',organizationName:'Harbor\r\nTrust',receiptNumber:'R-00000001',content:Buffer.from('%PDF-synthetic'),filename:'receipt-R-00000001.pdf'});
+ assert.equal(body.To,'donor@example.test');
+ assert.equal(body.Subject,'Receipt R-00000001 from Harbor Trust');
+ assert.deepEqual(body.Attachments,[{Name:'receipt-R-00000001.pdf',Content:Buffer.from('%PDF-synthetic').toString('base64'),ContentType:'application/pdf'}]);
+ assert.match(body.TextBody,/not signed/);assert.doesNotMatch(body.TextBody,/https?:/);
+ assert.deepEqual([body.TrackOpens,body.TrackLinks],[false,'None']);
+ assert.equal(receiptDeliveryFor({mail:null}),null);
 });

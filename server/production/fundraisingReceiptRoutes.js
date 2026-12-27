@@ -51,6 +51,9 @@ const annualIssueSchema=z.object({
 const annualReissueSchema=z.object({expectedVersion:version,reason:text,profileVersion:version}).strict();
 const ANNUAL_METHODS=['previewAnnualReceipt','prepareAnnualReceipt','listAnnualReceipts','getAnnualReceipt','issueAnnualReceipt','voidAnnualReceipt','reissueAnnualReceipt'];
 
+// The address is never typed: the sender confirms the contact on file.
+const emailSchema=z.object({contactId:uuid}).strict();
+
 // Giving statements (migration 79).
 const statementShape={partyId:uuid,basis:z.enum(['calendar','fiscal']),year:z.number().int().min(1900).max(9998)};
 const statementPreviewSchema=z.object(statementShape).strict();
@@ -131,6 +134,15 @@ export function installFundraisingReceiptRoutes(router,{receiptService,annualRec
         const file=await documentService.downloadPdf({kind,documentId:parse(uuid,req.params.documentId,'Document ID must be a UUID.'),...context(req),auditSession:req.productionSession});
         res.set({'Content-Type':'application/pdf','Cache-Control':'no-store','X-Content-SHA256':file.contentSha256,'Content-Disposition':`attachment; filename="${file.filename}"`}).send(file.content);
       });
+    }
+  }
+  if(documentService?.emailEnabled){
+    const send=guards.export(STAFF_ROLES);
+    for(const [path,kind] of [['receipts','receipt'],['annual-receipts','annual_receipt']]){
+      const what=req=>({kind,documentId:parse(uuid,req.params.documentId,'Document ID must be a UUID.'),...context(req)});
+      // Shown to the sender to confirm before anything leaves.
+      router.get(`/${path}/:documentId/email`,...read,async(req,res)=>res.set('Cache-Control','no-store').json(await documentService.recipient(what(req))));
+      router.post(`/${path}/:documentId/email`,...send,async(req,res)=>res.json(await documentService.email({...what(req),...parse(emailSchema,req.body),auditSession:req.productionSession})));
     }
   }
   if(reconciliationService){

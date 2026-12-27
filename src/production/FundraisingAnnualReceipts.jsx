@@ -6,6 +6,7 @@ import {selectField,textField} from './FundraisingFields.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import {emptyState,inlineError,resourceGate,statusBadge,useFocusFirstError,useFocusOnArrival,useResource} from './FundraisingStates.jsx';
 import FundraisingPdfDownload from './FundraisingPdfDownload.jsx';
+import FundraisingEmailReceipt from './FundraisingEmailReceipt.jsx';
 import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js';
 import {todayIso} from './fundraisingForms.js';
 import {RECEIPT_STATUSES} from './fundraisingLabels.js';
@@ -138,6 +139,7 @@ export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,
       {writable&&(receipt?.status==='prepared'||receipt?.status==='issued')?<button type="button" className="prod-danger" onClick={()=>setDialog('void')}>Void annual receipt</button>:null}
       {writable&&receipt?.status==='voided'?<button type="button" onClick={()=>setDialog('replace')}>Prepare replacement annual receipt</button>:null}</div>
     {receipt?.status==='issued'?<FundraisingPdfDownload client={client} access={access} collection="annual-receipts" documentId={annualReceiptId} fileName={`annual-receipt-${receipt.receiptNumber}.pdf`}/>:null}
+    {receipt?.status==='issued'?<FundraisingEmailReceipt key={`email-${annualReceiptId}`} client={client} access={access} collection="annual-receipts" documentId={annualReceiptId}/>:null}
     {gate||<>
       {superseded?<p className="fr-note fr-no-print" role="status">Superseded. This draft was not prepared under the receipt policy now in force, so it cannot be issued.{' '}
         Void this draft, then prepare its replacement.</p>:null}
