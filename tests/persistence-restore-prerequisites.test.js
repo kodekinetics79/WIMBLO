@@ -106,7 +106,7 @@ test('grant evidence and event registration require all actor memberships before
  for(const [table,column] of [
   ['event_helper_access','identity_id'],['event_helper_access','actor_identity_id'],['event_follow_ups','actor_identity_id'],
   ['event_sponsorships','actor_identity_id'],['event_sponsorship_actions','actor_identity_id'],
-  ['event_registration_credits','actor_identity_id'],
+  ['event_registration_credits','actor_identity_id'],['event_gift_links','actor_identity_id'],
   ['marketing_requests','actor_identity_id'],['marketing_contact_events','actor_identity_id'],
   ['marketing_audiences','actor_identity_id'],['marketing_templates','actor_identity_id'],['marketing_campaigns','actor_identity_id'],
   ['marketing_test_runs','actor_identity_id'],

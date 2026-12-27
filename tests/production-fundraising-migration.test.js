@@ -8,7 +8,7 @@ import {CAPABILITY_CATALOG} from '../server/production/moduleService.js';
 
 const NAME='fundraising-pack-v1';
 const VERSION=22;
-const LATEST=89;
+const LATEST=90;
 const squash=sql=>sql.replace(/\s+/g,' ').trim();
 const migration=()=>MIGRATIONS.find(entry=>entry.name===NAME);
 const statements=()=>migration().statements.map(squash);
@@ -129,8 +129,8 @@ test('the fundraising migration is version 22, history is checksum-pinned except
  const history=MIGRATIONS.filter(entry=>entry.version<=21&&entry.version!==20).map(entry=>entry.checksum);
  assert.equal(history.length,20);
  assert.equal(createHash('sha256').update(history.join('\n')).digest('hex'),'fdcc83485339042c7e7ea015f6bcd726fee4246e31fb047ca29f05539153b952');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,LATEST],'a v21 database upgrades by applying migrations 22 through 89 in order');
- assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,19))).pending.map(entry=>entry.version),[20,21,VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,LATEST]);
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,21))).pending.map(entry=>entry.version),[VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,LATEST],'a v21 database upgrades by applying migrations 22 through 90 in order');
+ assert.deepEqual(planMigrations(recorded(MIGRATIONS.slice(0,19))).pending.map(entry=>entry.version),[20,21,VERSION,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,LATEST]);
 });
 
 test('exactly ten fundraising tables are created, in dependency order, with the contracted column names',()=>{
