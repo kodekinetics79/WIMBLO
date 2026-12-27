@@ -79,6 +79,40 @@ export async function assertRuntimeRoleHardening(session,{tenant,control}){
  return {roles:roles.length,leastPrivilege:true};
 }
 
+// Hardening resets grants in RUNTIME_SCHEMAS. It does not undo role memberships, attributes, ownership or grants in
+// other schemas, and the new build refuses to start over any of them. Refuse here, before the schema moves and the
+// old build can no longer start either.
+export async function assertMigratable(session,{tenant,control}){
+ const {rows}=await session.query(
+  `/*migrate:preflight*/
+   WITH runtime AS (SELECT oid,rolname,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication FROM pg_roles WHERE rolname=ANY($1)),
+   schemas AS (SELECT oid,nspname FROM pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema') AND nspname !~ '^pg_(toast|temp)')
+   SELECT format('%s is a member of role %s',r.rolname,g.rolname) AS problem
+     FROM runtime r JOIN pg_auth_members m ON m.member=r.oid JOIN pg_roles g ON g.oid=m.roleid
+   UNION ALL
+   SELECT format('%s has SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE or REPLICATION',rolname) FROM runtime
+    WHERE rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication
+   UNION ALL
+   SELECT format('%s owns relation %s.%s',r.rolname,n.nspname,c.relname) FROM runtime r JOIN pg_class c ON c.relowner=r.oid JOIN schemas n ON n.oid=c.relnamespace
+   UNION ALL
+   SELECT format('%s owns function %s.%s',r.rolname,n.nspname,p.proname) FROM runtime r JOIN pg_proc p ON p.proowner=r.oid JOIN schemas n ON n.oid=p.pronamespace
+   UNION ALL
+   SELECT format('%s owns schema %s',r.rolname,n.nspname) FROM runtime r JOIN pg_namespace n ON n.nspowner=r.oid
+   UNION ALL
+   SELECT format('%s can reach relation %s.%s',r.rolname,n.nspname,c.relname)
+     FROM runtime r CROSS JOIN schemas n JOIN pg_class c ON c.relnamespace=n.oid
+    WHERE n.nspname<>ALL($2) AND has_schema_privilege(r.oid,n.oid,'USAGE') AND c.relkind IN ('r','p','v','m','f')
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
+      AND (has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE') OR has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE'))
+   UNION ALL
+   SELECT format('%s can run definer function %s.%s',r.rolname,n.nspname,p.proname)
+     FROM runtime r CROSS JOIN schemas n JOIN pg_proc p ON p.pronamespace=n.oid
+    WHERE n.nspname<>ALL($2) AND has_schema_privilege(r.oid,n.oid,'USAGE') AND p.prosecdef AND has_function_privilege(r.oid,p.oid,'EXECUTE')
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')`,
+  [[roleIdentifier(tenant),roleIdentifier(control)],RUNTIME_SCHEMAS]);
+ if(rows.length)throw new Error(`Production migration refused before changing the schema: ${rows.map(row=>row.problem).join(', ')}.`);
+}
+
 function migrationConfig(env){
  if(env.NODE_ENV!=='production')throw new Error('Production migration requires NODE_ENV=production.');
  const urls={
@@ -107,6 +141,7 @@ export async function runProductionMigration({
  const pool=poolFactory({connectionString:urls.migration.toString(),applicationName:'wimblo-production-migration',max:1,min:0});
  try{
   return await pool.withAdminSession(async session=>{
+   await assertMigratable(session,roles);
    const migration=await apply(session);
    for(const statement of hardenRoles(roles))await session.query(statement);
    for(const statement of [...applicationGrants(roles.tenant),...controlGrants(roles.control)])await session.query(statement);

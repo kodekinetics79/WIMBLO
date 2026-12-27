@@ -7,6 +7,7 @@ import {totp} from '../../server/mfa.js';
 import {
  applicationRoleGrants,assertControlPlaneRole,assertRowLevelSecurityEffective,createPostgresPool,PERSISTENCE_CODES
 } from '../../server/persistence/index.js';
+import {assertMigratable} from '../../server/production/migrate.js';
 import {createControlRepository} from '../../server/production/controlRepository.js';
 import {createGlobalMfaService} from '../../server/production/mfaService.js';
 import {grantOperator,revokeOperator} from '../../server/production/platformOperators.js';
@@ -146,7 +147,17 @@ test('platform operators manage workspaces without reading business data; tenant
 
  await t.test('a revoked operator loses access at once',async()=>{
   assert.equal((await call('GET','/api/platform/me')).status,200);
-  await revokeOperator({pool:owner,email});
+  // Revoked while a status change waits for the workspace row: the change is refused, not applied.
+  await owner.withAdminSession(async holder=>{
+   await holder.query('BEGIN');
+   await holder.query('SELECT 1 FROM public.tenants WHERE tenant_id=$1 FOR UPDATE',[tenantId]);
+   const change=rows("SELECT wimblo_platform.platform_set_workspace_status($1,$2,0,'suspended','race') AS result",[operator.identityId,tenantId]);
+   while(!(await rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%platform_set_workspace_status%' AND pid<>pg_backend_pid()")).length)
+    await new Promise(resolve=>setTimeout(resolve,20));
+   await revokeOperator({pool:owner,email});
+   await holder.query('COMMIT');
+   assert.equal((await change)[0].result,'refused');
+  });
   assert.equal((await call('GET','/api/platform/me')).status,401);
   assert.equal((await call('GET','/api/platform/workspaces')).status,401);
   // A second client address: this file alone uses up one address's sign-in allowance.
@@ -196,6 +207,33 @@ test('platform operators manage workspaces without reading business data; tenant
   await assert.rejects(check(),new RegExp(bypass));
   await run(`REVOKE ${bypass} FROM "${role}"`);
   await check();
+  // The migration refuses the same things before it moves the schema.
+  const control=role.replace('_browser_t_','_browser_c_');
+  const preflight=()=>owner.withAdminSession(s=>assertMigratable(s,{tenant:role,control}));
+  await preflight();
+  await run(`GRANT ${bypass} TO "${role}"`);
+  await assert.rejects(preflight(),new RegExp(bypass));
+  await run(`REVOKE ${bypass} FROM "${role}"`);
+  await run(`GRANT USAGE ON SCHEMA side_door TO "${control}"`);
+  await run(`GRANT SELECT ON side_door.copies TO "${control}"`);
+  await assert.rejects(preflight(),/side_door\.copies/);
+  await run(`REVOKE ALL ON SCHEMA side_door FROM "${control}"`);
+  // Rights that row-level security does not cover.
+  await run(`GRANT TRUNCATE ON public.parties TO "${role}"`);
+  await assert.rejects(check(),/MAINTAIN on public\.parties/);
+  await run(`REVOKE TRUNCATE ON public.parties FROM "${role}"`);
+  await run(`GRANT CREATE ON SCHEMA public TO "${role}"`);
+  await assert.rejects(check(),/CREATE on schema public/);
+  await run(`REVOKE CREATE ON SCHEMA public FROM "${role}"`);
+  await run(`ALTER ROLE "${role}" CREATEROLE`);
+  await assert.rejects(check(),/CREATEROLE/);
+  await assert.rejects(preflight(),/CREATEROLE/);
+  await run(`ALTER ROLE "${role}" NOCREATEROLE`);
+  const [{was}]=(await run("SELECT pg_get_userbyid(relowner) AS was FROM pg_class WHERE oid='public.parties'::regclass")).rows;
+  await run(`ALTER TABLE public.parties OWNER TO "${role}"`);
+  await assert.rejects(check(),/owns relation public\.parties/);
+  await assert.rejects(preflight(),/owns relation public\.parties/);
+  await run(`ALTER TABLE public.parties OWNER TO "${was}"`);
   for(const sql of applicationRoleGrants(role))await run(sql);
   await check();
  });
@@ -211,5 +249,8 @@ test('platform operators manage workspaces without reading business data; tenant
   await owner.withAdminSession(s=>s.query(`REVOKE ALL ON public.control_leak FROM "${control}"`));
   await owner.withAdminSession(s=>s.query(`GRANT INSERT ON wimblo_platform.platform_operators TO "${control}"`));
   await assert.rejects(asControl(assertControlPlaneRole),/platform_operators/);
+  await owner.withAdminSession(s=>s.query(`REVOKE INSERT ON wimblo_platform.platform_operators FROM "${control}"`));
+  await owner.withAdminSession(s=>s.query(`GRANT DELETE ON wimblo_platform.control_audit TO "${control}"`));
+  await assert.rejects(asControl(assertControlPlaneRole),/control_audit/);
  });
 });

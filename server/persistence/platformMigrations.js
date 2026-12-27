@@ -41,6 +41,8 @@ export const platformMigrations=migration=>[migration(92,'platform-operators',[
    IF reason IS NULL OR length(btrim(reason)) NOT BETWEEN 3 AND 500 THEN RETURN 'invalid'; END IF;
    SELECT t.status,t.lifecycle_version INTO previous,current_version FROM public.tenants t WHERE t.tenant_id=target FOR UPDATE;
    IF NOT FOUND THEN RETURN 'missing'; END IF;
+   -- Checked again: the operator may have been revoked while this call waited for the row lock.
+   IF NOT ${ACTIVE_OPERATOR} THEN RETURN 'refused'; END IF;
    IF current_version IS DISTINCT FROM expected_version THEN RETURN 'conflict'; END IF;
    -- Closing, export and deletion need retention decisions and are deliberately not offered here.
    IF (previous,next_status) NOT IN (('active','suspended'),('suspended','active'),('active','legal_hold'),('suspended','legal_hold'),('legal_hold','suspended'))

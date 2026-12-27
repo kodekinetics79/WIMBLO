@@ -257,14 +257,19 @@ export async function assertControlPlaneRole(session){
  const {rows:functions}=await session.query(`SELECT signature,has_function_privilege(current_user,signature,'EXECUTE') AS executable FROM unnest($1::text[]) AS required(signature)`,[CONTROL_PLANE_FUNCTIONS]);
  const executable=new Map(functions.map(item=>[item.signature,item.executable])),missingFunctions=CONTROL_PLANE_FUNCTIONS.filter(signature=>!executable.get(signature));
  if(missingFunctions.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,`The control-plane role "${role.name}" cannot execute required runtime functions: ${missingFunctions.join(', ')}.`);
+ const {rows:[audit]}=await session.query(
+  `/*role:audit-grant*/ SELECT has_any_column_privilege(current_user,$1,'UPDATE') OR has_table_privilege(current_user,$1,'DELETE') AS rewritable`,['wimblo_platform.control_audit']);
+ if(audit?.rewritable)persistenceFail(PERSISTENCE_CODES.ISOLATION,`The control-plane role "${role.name}" can rewrite wimblo_platform.control_audit; it may only add to it.`);
  await assertNoUnprotectedReach(session,{who:`The control-plane role "${role.name}"`,relations:[...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit',PLATFORM_OPERATORS,OPERATOR_SESSIONS],functions:CONTROL_PLANE_FUNCTIONS});
  return {role:role.name,superuser:false,bypassRls:false,platformTables:CONTROL_PLANE_TABLES.length,businessTables:0,sequences:1,functions:CONTROL_PLANE_FUNCTIONS.length};
 }
 
 // The checks above cover the tables this build knows about. This covers what is actually in the database: a view
 // (it reads with its owner's rights), a table nobody listed, a definer function, or a role to SET ROLE into.
-// Lists what the role may touch and refuses anything else, so a new table, function or role membership is
-// closed until it is added to a list here. Row-level security on the listed tables is checked separately.
+// Lists what the role may read, write or run and refuses anything else, so a new table, function or role membership is
+// closed until it is added to a list here. It also refuses what gets round row-level security or the lists: ownership,
+// TRUNCATE-class rights and role attributes. Grants inside pg_catalog are not read.
+// Row-level security on the listed tables is checked separately.
 async function assertNoUnprotectedReach(session,{who,relations,functions}){
  const {rows}=await session.query(
   `/*role:unprotected-reach*/
@@ -286,7 +291,26 @@ async function assertNoUnprotectedReach(session,{who,relations,functions}){
       AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')
    UNION ALL
    SELECT format('membership in role %s',r.rolname) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid
-    WHERE m.member=(SELECT oid FROM pg_roles WHERE rolname=current_user)`,
+    WHERE m.member=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+   UNION ALL
+   SELECT format('TRUNCATE, TRIGGER, REFERENCES or MAINTAIN on %s.%s',n.nspname,c.relname)
+     FROM pg_class c JOIN open_schemas n ON n.oid=c.relnamespace
+    WHERE c.relkind IN ('r','p','v','m','f')
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
+      AND (has_table_privilege(current_user,c.oid,'TRUNCATE,TRIGGER,MAINTAIN') OR has_any_column_privilege(current_user,c.oid,'REFERENCES'))
+   UNION ALL
+   SELECT format('owns relation %s.%s',n.nspname,c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) AND n.nspname !~ '^pg_(toast|temp)'
+   UNION ALL
+   SELECT format('owns function %s.%s',n.nspname,p.proname) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE p.proowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+   UNION ALL
+   SELECT format('owns schema %s',nspname) FROM pg_namespace
+    WHERE nspowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) AND nspname !~ '^pg_(toast|temp)'
+   UNION ALL
+   SELECT format('CREATE on schema %s',nspname) FROM open_schemas WHERE has_schema_privilege(current_user,oid,'CREATE')
+   UNION ALL
+   SELECT 'CREATEROLE, CREATEDB or REPLICATION' FROM pg_roles WHERE rolname=current_user AND (rolcreaterole OR rolcreatedb OR rolreplication)`,
   [[...relations,MIGRATION_LEDGER_TABLE],[...functions]]);
  if(rows.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,`${who} can reach more than it should: ${rows.map(row=>row.problem).join(', ')}.`);
 }

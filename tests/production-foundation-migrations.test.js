@@ -158,6 +158,7 @@ test('control startup assertion proves every runtime sequence and function privi
   calls.push(sql);
   if(sql.includes('/*role:unprotected-reach*/'))return {rows:[]};
   if(sql.includes('/*role:operator-grant*/'))return {rows:[{writable:false}]};
+  if(sql.includes('/*role:audit-grant*/'))return {rows:[{rewritable:false}]};
   if(sql.includes('FROM pg_roles'))return {rows:[{name:'wimblo_control',rolsuper:false,rolbypassrls:false}]};
   if(sql.includes('has_schema_privilege'))return {rows:[{usable:true}]};
   if(sql.includes('information_schema.tables')&&sql.includes("table_schema = 'wimblo_platform'")){return {rows:CONTROL_PLANE_TABLES.map(table=>({table_name:table,can_select:true,can_insert:true,can_update:table!=='wimblo_platform.core_team_members',can_delete:!['wimblo_platform.core_teams','wimblo_platform.core_roles'].includes(table),administrative:false}))};}
