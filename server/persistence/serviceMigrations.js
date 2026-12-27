@@ -1,3 +1,5 @@
+import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
+
 // Service queues and cases. Keep all recorded migrations stable on subsequent upgrades.
 export function serviceMigrations(migration){
  return [
@@ -503,3 +505,20 @@ export function serviceMigrations(migration){
  ])
  ];
 }
+
+// Queue response targets: a new or reopened case is due target_hours after that event, or has no due time.
+// Patches the guard in place so the merged-person rules added by migration 85 stay.
+export const serviceTargetMigrations=migration=>[
+ migration(91,'service-response-targets',[
+  driftCheck('service response targets'),
+  'ALTER TABLE service_queues ADD COLUMN target_hours integer CHECK (target_hours BETWEEN 1 AND 8760)',
+  patchFunction('public.wimblo_crm_service_guard()',
+   '(NEW.name,NEW.description,NEW.active) IS NOT DISTINCT FROM (prior.name,prior.description,prior.active)',
+   '(NEW.name,NEW.description,NEW.active,NEW.target_hours) IS NOT DISTINCT FROM (prior.name,prior.description,prior.active,prior.target_hours)'),
+  // make_interval is strict, so a queue without a target still requires no due time.
+  patchFunction('public.wimblo_crm_service_guard()',
+   "WHEN NEW.action IN ('create','reopen') THEN NEW.due_at IS NOT NULL OR NEW.escalated",
+   "WHEN NEW.action IN ('create','reopen') THEN NEW.due_at IS DISTINCT FROM date_trunc('milliseconds',NEW.at)+make_interval(hours=>selected_queue.target_hours) OR NEW.escalated"),
+  repin(91)
+ ])
+];

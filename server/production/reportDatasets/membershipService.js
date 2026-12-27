@@ -42,12 +42,13 @@ export const MEMBERSHIP_SERVICE_DATASETS=Object.freeze({
  // queue description are never selected.
  service_cases:dataset('service','service_cases','case_id','opened_at',
   `SELECT c.tenant_id,c.case_id,q.name AS queue_name,c.status,h.opened_at,c.at AS last_changed_at,
-    CASE WHEN c.status='closed' THEN c.at END AS closed_at,h.reopened_count
+    CASE WHEN c.status='closed' THEN c.at END AS closed_at,h.reopened_count,
+    c.due_at,CASE WHEN c.escalated THEN 'yes' ELSE 'no' END AS escalated
    FROM (SELECT case_id,max(version) AS version,min(at) FILTER (WHERE version=1) AS opened_at,
       count(*) FILTER (WHERE action='reopen') AS reopened_count FROM service_cases WHERE tenant_id=$1 GROUP BY case_id) h
    JOIN service_cases c ON c.tenant_id=$1 AND c.case_id=h.case_id AND c.version=h.version
    JOIN (SELECT DISTINCT ON (queue_id) queue_id,name FROM service_queues WHERE tenant_id=$1 ORDER BY queue_id,version DESC) q
     ON q.queue_id=c.queue_id`,
   {queueName:['queue_name','text'],status:['status','text'],openedAt:['opened_at','date'],lastChangedAt:['last_changed_at','date'],
-   closedAt:['closed_at','date'],reopenedCount:['reopened_count','integer']})
+   closedAt:['closed_at','date'],reopenedCount:['reopened_count','integer'],dueAt:['due_at','date'],escalated:['escalated','text']})
 });

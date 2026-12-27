@@ -18,7 +18,7 @@ function setup(){
  const one=row=>({rows:row?[row]:[]});
  const latest=id=>state.queues.findLast(r=>r.queue_id===id);
  const current=r=>({...r,queue_active:latest(r.queue_id).active,queue_version:latest(r.queue_id).version,
-  queue_name:latest(r.queue_id).name,party_name:'Ada Local',party_active:state.party.active,party_version:state.party.version,
+  queue_name:latest(r.queue_id).name,queue_target_hours:latest(r.queue_id).target_hours,party_name:'Ada Local',party_active:state.party.active,party_version:state.party.version,
   owner_active:['owner','admin','staff'].includes(state.roles.get(r.owner_identity_id))});
  const db={async query(sql,args=[]){
   if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
@@ -72,8 +72,8 @@ function setup(){
     assert.equal(stamp,at);state.requests.set(key,{actor_identity_id,request_sha256,result:JSON.parse(json)});break;
    }
    case 'save-queue':{
-    const [,queue_id,version,name,description,active,actor_identity_id,request_id,stamp]=args;
-    state.queues.push({queue_id,version,name,description,active,actor_identity_id,request_id,at:stamp});break;
+    const [,queue_id,version,name,description,active,target_hours,actor_identity_id,request_id,stamp]=args;
+    state.queues.push({queue_id,version,name,description,active,target_hours,actor_identity_id,request_id,at:stamp});break;
    }
    case 'record':{
     const [,case_id,version,action,queue_id,queue_version,party_id,party_version,subject,status,
@@ -252,4 +252,39 @@ test('suspension allows authorized reads only, staff roles are rechecked, and au
  state.paused=null;state.disabled='core';await assert.rejects(list({auth:staff}),{status:403});
  state.disabled=null;state.roles.set(staff.identityId,'owner');await assert.rejects(mutate(input),{status:403});
  for(const auth of [viewer,session('helper')])await assert.rejects(list({auth}),{status:403});
+});
+
+const targeted=(targetHours,queueId=null,expectedVersion=0,name='Reception',active=true)=>{
+ const input=queue(name,queueId,expectedVersion,active);
+ return {...input,body:{...input.body,targetHours}};
+};
+const due=hours=>new Date(Date.parse(at)+hours*3600000).toISOString();
+
+test('a target-only queue edit is a change, an omitted target is kept and an explicit null clears it',async()=>{
+ const {queues,saveQueue}=setup(),{queueId}=await saveQueue(queue());
+ const listed=async()=>(await queues({auth:staff})).queues[0].targetHours;
+ assert.equal(await listed(),null);
+ await assert.rejects(saveQueue(targeted(null,queueId,1)),{status:409});
+ await saveQueue(targeted(24,queueId,1));assert.equal(await listed(),24);
+ await assert.rejects(saveQueue(targeted(24,queueId,2)),{status:409});
+ await assert.rejects(saveQueue(queue('Reception',queueId,2)),{status:409});
+ await saveQueue(queue('Reception',queueId,2,false));assert.equal(await listed(),24);
+ await saveQueue(targeted(null,queueId,3));assert.equal(await listed(),null);
+});
+
+test('creating and reopening take the current queue target; other actions and target edits leave due times alone',async()=>{
+ const {state,saveQueue,mutate,get}=setup(),{queueId}=await saveQueue(targeted(8760));
+ const {caseId}=await mutate(create(queueId));
+ const read=async()=>(await get({auth:staff,caseId})).case.dueAt;
+ assert.equal(await read(),due(8760));
+ await saveQueue(targeted(2,queueId,1));assert.equal(await read(),due(8760));
+ await mutate(act(caseId,1,'wait'));await mutate(act(caseId,2,'resume'));assert.equal(await read(),due(8760));
+ const other=await saveQueue(targeted(1,null,0,'Back office'));
+ await mutate(act(caseId,3,'move',{queueId:other.queueId,queueVersion:1}));assert.equal(await read(),due(8760));
+ await mutate(act(caseId,4,'deadline',{dueAt:at}));assert.equal(await read(),at);
+ await mutate(act(caseId,5,'close'));assert.equal(await read(),at);
+ await mutate(act(caseId,6,'reopen'));assert.equal(await read(),due(1));
+ await mutate(act(caseId,7,'deadline',{dueAt:null}));assert.equal(await read(),null);
+ await mutate(act(caseId,8,'close'));await saveQueue(targeted(null,other.queueId,1,'Back office'));
+ await mutate(act(caseId,9,'reopen'));assert.equal(state.events.at(-1).due_at,null);
 });

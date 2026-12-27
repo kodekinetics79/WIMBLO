@@ -42,7 +42,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/marketing/contacts','/api/marketing/contacts/:contactId','/api/marketing/contacts/:contactId/decisions'],
   tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('service','Service',['core'],implementation.available({
-  migrations:['66','67','68'],routes:[
+  migrations:['66','67','68','91'],routes:[
    '/api/service/cases/:caseId/task',
    '/api/service/overview','/api/service/cases/:caseId/deadline','/api/service/cases/:caseId/escalate','/api/service/cases/:caseId/resolve-escalation',
    '/api/service/queues','/api/service/queues/:queueId','/api/service/cases','/api/service/cases/:caseId',

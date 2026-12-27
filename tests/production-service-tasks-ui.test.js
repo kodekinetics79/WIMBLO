@@ -42,7 +42,7 @@ function setup(name,reply,props={},source){
 
 
 
-const queue={queueId:randomUUID(),version:1,name:'Garden',description:'Garden questions',active:true};
+const queue={queueId:randomUUID(),version:1,name:'Garden',description:'Garden questions',active:true,targetHours:null};
 const other={...queue,queueId:randomUUID(),name:'Tools',version:2};
 const party={partyId:randomUUID(),partyType:'person',displayName:'王',version:2,status:'active'};
 const owner={identityId:randomUUID(),displayName:'Desk colleague',role:'staff',status:'active'};
