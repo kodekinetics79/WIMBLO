@@ -1,4 +1,4 @@
-// Status codes for up to 100 dues terms or gifts. The database function decides who may ask and returns codes only:
+// Status codes for up to 100 dues terms, event registrations or gifts. The database function decides who may ask and returns codes only:
 // no amounts, payer or settlement.
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 

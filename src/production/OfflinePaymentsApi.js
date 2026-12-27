@@ -1,7 +1,8 @@
-// Payments a person received by hand for one membership term. Every reply is checked before it is shown.
+// Payments a person received by hand for one membership term or event registration. Every reply is checked before it is shown.
 import {parseSalesAmount,salesScale} from '../../shared/salesMoney.js';
 import {PAYMENT_STATUS_CODES} from '../../shared/paymentStatus.js';
 import {check,date,id,line,positive} from './MembershipDuesApi.js';
+import {registrationLabels} from './EventsApi.js';
 
 export const METHODS=Object.freeze({cash:'Cash',cheque:'Cheque',transfer:'Bank transfer'});
 export const ACTIONS=Object.freeze({record:'Recorded',correct:'Corrected',return:'Money returned',void:'Voided'});
@@ -37,9 +38,13 @@ export function createOfflinePaymentsApi(client){
    const {modules}=await client.request('/modules',{signal});
    return modules.some(item=>item.code==='payments'&&['enabled','suspended','retiring'].includes(item.state));
   },
-  async list(enrollmentId,termVersion,page,signal){
-   const data=await client.request(PATH+'?kind=dues&sourceId='+enrollmentId+'&termVersion='+termVersion+'&page='+page,{signal});
-   check(data.sourceId===enrollmentId&&data.termVersion===termVersion&&data.page===page&&day(data.today),FAILED);
+  async list(source,page,signal){
+   const dues=source.kind==='dues',of=dues?'&sourceId='+source.enrollmentId+'&termVersion='+source.termVersion:
+    '&eventId='+source.eventId+'&registrationId='+source.registrationId;
+   const data=await client.request(PATH+'?kind='+source.kind+of+'&page='+page,{signal});
+   check(dues?data.sourceId===source.enrollmentId&&data.termVersion===source.termVersion:
+    data.eventId===source.eventId&&data.registrationId===source.registrationId&&listed(registrationLabels,data.registrationStatus),FAILED);
+   check(data.page===page&&day(data.today),FAILED);
    check(PAYMENT_STATUS_CODES.includes(data.status)&&typeof data.canRecord==='boolean'&&typeof data.hasMore==='boolean',FAILED);
    check(count(data.dueMinor)&&count(data.heldMinor)&&(data.currency===null||salesScale(data.currency)===data.currencyScale),FAILED);
    // Money still held in a currency the dues are no longer assessed in. It is reported apart and never summed.
@@ -81,11 +86,12 @@ function typed({method,reference,receivedOn},today){
 }
 
 // Builds the request once. A retry sends this same object; a changed answer (such as "Record anyway") builds a new one.
-export function paymentCommand(action,{enrollmentId,termVersion,list,payment},fields,confirmDuplicate=false){
+export function paymentCommand(action,{source,list,payment},fields,confirmDuplicate=false){
  const requestId=crypto.randomUUID();
  if(action==='record'){
-  const {currency,currencyScale,duesVersion}=list;
-  return {action,path:PATH,body:{requestId,kind:'dues',sourceId:enrollmentId,termVersion,duesVersion,
+  const {currency,currencyScale,duesVersion}=list,{kind,enrollmentId,termVersion,eventId,registrationId}=source;
+  const of=kind==='dues'?{sourceId:enrollmentId,termVersion,duesVersion}:{eventId,registrationId};
+  return {action,path:PATH,body:{requestId,kind,...of,
    amountMinor:money(fields.amount,currency),currency,currencyScale,...typed(fields,list.today),confirmDuplicate}};
  }
  const body={requestId,expectedVersion:payment.version};

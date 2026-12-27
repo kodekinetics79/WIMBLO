@@ -1,6 +1,8 @@
-// Money a person received by hand (cash, cheque or bank transfer) for one membership term. It is not a provider
-// payment: nothing is simulated, settled or posted. Every change adds a full snapshot. Migration 88's trigger is the
-// backstop for the rules here; this service checks them first so that the person gets a sentence.
+// Money a person received by hand (cash, cheque or bank transfer) for one membership term or one event registration.
+// It is not a provider payment: nothing is simulated, settled or posted. Every change adds a full snapshot. The trigger
+// of migrations 88 and 89 is the backstop for the rules here; this service checks them first so that the person gets a
+// sentence. A source is {kind,id,part}, as wimblo_crm_payment_due takes it: an enrollment and its term, or an event and
+// its registration.
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
@@ -9,7 +11,6 @@ import {createPaymentAccess,insertPayment,paymentOnce,paymentSourceInUse} from '
 import {refuse} from './fundraisingRules.js';
 
 const invalid=()=>persistenceFail(C.INVALID,'Check the payment details.');
-const missing=()=>persistenceFail(C.NOT_FOUND,'The membership term or payment was not found.');
 const denied=()=>persistenceFail(C.ISOLATION,'Payment access is unavailable.');
 
 export const paymentId=z.string().uuid().transform(value=>value.toLowerCase());
@@ -27,11 +28,14 @@ const method=z.enum(['cash','cheque','transfer']);
 const reference=z.union([line(1,80),z.null()]);
 const reason=line(3,500);
 const traceable=row=>row.method==='cash'||row.reference!==null;
+const taken={amountMinor,currency:z.string().regex(/^[A-Z]{3}$/),currencyScale:z.number().int().min(0).max(3),method,reference,
+ receivedOn:day,confirmDuplicate:z.boolean()};
 
 export const paymentCommands=Object.freeze({
- record:z.object({requestId:paymentId,kind:z.literal('dues'),sourceId:paymentId,termVersion,duesVersion:expectedVersion,amountMinor,
-  currency:z.string().regex(/^[A-Z]{3}$/),currencyScale:z.number().int().min(0).max(3),method,reference,receivedOn:day,
-  confirmDuplicate:z.boolean()}).strict().refine(traceable),
+ record:z.discriminatedUnion('kind',[
+  z.object({requestId:paymentId,kind:z.literal('dues'),sourceId:paymentId,termVersion,duesVersion:expectedVersion,...taken}).strict(),
+  z.object({requestId:paymentId,kind:z.literal('registration'),eventId:paymentId,registrationId:paymentId,...taken}).strict()
+ ]).refine(traceable),
  correct:z.object({requestId:paymentId,expectedVersion,amountMinor,method,reference,receivedOn:day,reason,
   confirmDuplicate:z.boolean()}).strict().refine(traceable),
  returnMoney:z.object({requestId:paymentId,expectedVersion,amountMinor,returnedOn:day,reason}).strict(),
@@ -40,8 +44,12 @@ export const paymentCommands=Object.freeze({
 
 const money=(currency,minor)=>`${currency} ${formatSalesAmount(minor,currency)}`;
 const methodWords={cash:'cash payment',cheque:'cheque',transfer:'bank transfer'};
+// Statements for dues never name the two registration columns of migration 89, so dues run the SQL they ran before it.
 const columns=`payment_id,version,action,status,kind,enrollment_id,term_version,dues_version,amount_minor,returned_minor,
  currency,currency_scale,method,reference,received_on::text AS received_on,returned_on::text AS returned_on,reason,actor_identity_id,at`;
+// Read by payment ID, before the kind is known.
+const anyKind=`${columns},to_jsonb(payment_offline_events)->>'event_id' AS event_id,
+ to_jsonb(payment_offline_events)->>'registration_id' AS registration_id`;
 // The newest version of each payment is its current state: one sorted pass over the rows `where` selects, fenced so that
 // the plan holds at any size. Filters on the current state belong outside it.
 const latest=(where,select=columns)=>`(SELECT DISTINCT ON (payment_id) ${select} FROM payment_offline_events
@@ -51,33 +59,54 @@ const state=row=>({version:Number(row.version),status:row.status,amountMinor:Num
  receivedOn:row.received_on,returnedOn:row.returned_on??null});
 const time=value=>new Date(value).toISOString();
 
-async function term({db,tenantId},enrollmentId,version){
- const {rows:[row]}=await db.query(`/*offline:term*/ SELECT party_id FROM membership_terms
-  WHERE tenant_id=$1 AND enrollment_id=$2 AND version=$3`,[tenantId,enrollmentId,version]);
- if(!row)missing();
+// What differs between the two kinds. `where` finds a source's payments by its own key; `same` matches one in the
+// duplicate check.
+const kinds=Object.freeze({
+ dues:{
+  module:'membership',noun:'term',paused:'Membership is paused. Turn it on to record a payment.',
+  missing:'The membership term or payment was not found.',columns,
+  where:'tenant_id=$1 AND enrollment_id=$2 AND term_version=$3',same:'p.enrollment_id=$5 AND p.term_version=$6',
+  source:row=>({kind:'dues',id:row.enrollment_id,part:Number(row.term_version)}),
+  find:`/*offline:term*/ SELECT party_id FROM membership_terms WHERE tenant_id=$1 AND enrollment_id=$2 AND version=$3`
+ },
+ registration:{
+  module:'events',noun:'registration',paused:'Events is paused. Turn it on to record a payment.',
+  missing:'The registration or payment was not found.',columns:`${columns},event_id,registration_id`,
+  where:"tenant_id=$1 AND kind='registration' AND event_id=$2 AND registration_id=$3",same:'p.event_id=$5 AND p.registration_id=$6',
+  source:row=>({kind:'registration',id:row.event_id,part:row.registration_id}),
+  find:`/*offline:registration*/ SELECT party_id,status FROM event_registrations
+   WHERE tenant_id=$1 AND event_id=$2 AND registration_id=$3`
+ }
+});
+const missing=kind=>persistenceFail(C.NOT_FOUND,kinds[kind].missing);
+// The person written on the term or booking. It may since have been merged; wimblo_crm_party_group finds the whole person.
+async function find({db,tenantId},{kind,id,part}){
+ const {rows:[row]}=await db.query(kinds[kind].find,[tenantId,id,part]);
+ if(!row)missing(kind);
  return row;
 }
-// Never assessed returns nothing; a voided or cancelled term returns zero.
-async function owed({db},enrollmentId,version){
+// Never assessed, or a free ticket, returns nothing. A voided or cancelled term, or a cancelled or waitlisted
+// registration, returns zero. `duesVersion` means something for dues only.
+async function owed({db},{kind,id,part}){
  const {rows:[row]}=await db.query(`/*offline:due*/ SELECT due_minor,currency,currency_scale,source_version
-  FROM public.wimblo_crm_payment_due('dues',$1::uuid,$2::text)`,[enrollmentId,String(version)]);
+  FROM public.wimblo_crm_payment_due($1::text,$2::uuid,$3::text)`,[kind,id,String(part)]);
  return row?{dueMinor:Number(row.due_minor),currency:row.currency,currencyScale:Number(row.currency_scale),duesVersion:Number(row.source_version)}
   :{dueMinor:0,currency:null,currencyScale:null,duesVersion:null};
 }
 async function today({db}){
  return (await db.query('/*offline:today*/ SELECT public.wimblo_crm_workspace_today()::text AS today')).rows[0].today;
 }
-// What the term's other payments still hold.
-async function held({db,tenantId},enrollmentId,version,except=null){
+// What the source's other payments still hold.
+async function held({db,tenantId},{kind,id,part},except=null){
  const {rows}=await db.query(`/*offline:held*/ SELECT p.currency,p.currency_scale,p.amount_minor,p.returned_minor
-  FROM ${latest('tenant_id=$1 AND enrollment_id=$2 AND term_version=$3')} p
+  FROM ${latest(kinds[kind].where,kinds[kind].columns)} p
   WHERE p.payment_id IS DISTINCT FROM $4::uuid AND p.status='received' AND p.amount_minor>p.returned_minor`,
-  [tenantId,enrollmentId,version,except]);
+  [tenantId,id,part,except]);
  return rows.map(row=>({currency:row.currency,currencyScale:Number(row.currency_scale),minor:Number(row.amount_minor)-Number(row.returned_minor)}));
 }
 const assessed=(row,due)=>row.currency===due.currency&&row.currencyScale===due.currencyScale;
 const sumOf=(rows,due)=>rows.filter(row=>assessed(row,due)).reduce((sum,row)=>sum+row.minor,0);
-// What is held in a currency the term is no longer assessed in, one total for each.
+// What is held in a currency the source is no longer owed in, one total for each.
 function elsewhere(rows,due){
  const totals=new Map();
  for(const {currency,currencyScale,minor} of rows.filter(row=>!assessed(row,due))){
@@ -87,26 +116,27 @@ function elsewhere(rows,due){
  return [...totals.keys()].sort().map(key=>totals.get(key));
 }
 
-// May `amount` more (of the term's total) be held? Refuses with the sentence the person can act on.
-function room(due,others,currency,amount){
- if(due.dueMinor<=0)refuse('Nothing is owed for this term.');
- const other=others.find(row=>row.currency!==currency);
- if(other)refuse(`Earlier payments for this term are in ${other.currency}. Before recording ${currency}, record that money as returned, or void it if it was entered by mistake.`);
+const nothingOwed=kind=>`Nothing is owed for this ${kinds[kind].noun}.`;
+// May `amount` more (of the source's total) be held? Refuses with the sentence the person can act on.
+function room(kind,due,others,currency,amount){
+ if(due.dueMinor<=0)refuse(nothingOwed(kind));
+ const {noun}=kinds[kind],other=others.find(row=>row.currency!==currency);
+ if(other)refuse(`Earlier payments for this ${noun} are in ${other.currency}. Before recording ${currency}, record that money as returned, or void it if it was entered by mistake.`);
  const left=due.dueMinor-sumOf(others,due);
- if(left<=0)refuse('This term is already paid in full.');
- if(amount>left)refuse(`Only ${money(currency,left)} is still owed for this term.`);
+ if(left<=0)refuse(`This ${noun} is already paid in full.`);
+ if(amount>left)refuse(`Only ${money(currency,left)} is still owed for this ${noun}.`);
 }
 
-async function unlikeEarlier(ctx,moduleService,{self,enrollmentId,version,partyId,method:how,reference:ref,amount,receivedOn}){
+async function unlikeEarlier(ctx,moduleService,{self,source:{kind,id,part},partyId,method:how,reference:ref,amount,receivedOn}){
  const {db,tenantId}=ctx,warn=message=>persistenceFail(C.CONFLICT,message,{paymentDuplicate:message});
  const same=`(p.method=$3 AND lower(regexp_replace(p.reference,'\\s','','g'))=lower(regexp_replace($4::text,'\\s','','g')))`;
  const {rows:[prior]}=await db.query(`/*offline:duplicate*/ SELECT p.method,p.reference,p.received_on::text AS received_on,p.amount_minor,p.currency
-  FROM ${latest('tenant_id=$1')} p WHERE p.payment_id<>$2 AND p.status='received'
-   AND (${same} OR (p.enrollment_id=$5 AND p.term_version=$6 AND p.amount_minor=$7 AND p.received_on=$8))
-  ORDER BY ${same} DESC NULLS LAST,p.at DESC,p.payment_id LIMIT 1`,[tenantId,self,how,ref,enrollmentId,version,amount,receivedOn]);
+  FROM ${latest('tenant_id=$1',kinds[kind].columns)} p WHERE p.payment_id<>$2 AND p.status='received'
+   AND (${same} OR (${kinds[kind].same} AND p.amount_minor=$7 AND p.received_on=$8))
+  ORDER BY ${same} DESC NULLS LAST,p.at DESC,p.payment_id LIMIT 1`,[tenantId,self,how,ref,id,part,amount,receivedOn]);
  if(prior)warn(`A ${methodWords[prior.method]}${prior.reference?` with reference ${prior.reference}`:''} was already recorded on ${prior.received_on} for ${money(prior.currency,Number(prior.amount_minor))}. Check that this is not the same payment.`);
  if(!ref||!(await moduleService.authorize({tenantId,code:'fundraising',action:'read'},db))?.allowed)return;
- // Dues are sometimes entered as a "Fee payment" gift as well.
+ // Dues and tickets are sometimes entered as a "Fee payment" gift as well.
  const {rows}=await db.query(`/*offline:duplicate-gift*/ SELECT 1 FROM unnest((SELECT public.wimblo_crm_party_group($2::uuid))) AS member(party_id)
   CROSS JOIN LATERAL (SELECT 1 FROM fundraising_gifts g WHERE g.tenant_id=$1 AND g.party_id=member.party_id AND g.status='posted'
    AND lower(regexp_replace(g.external_ref,'\\s','','g'))=lower(regexp_replace($3::text,'\\s','','g')) OFFSET 0) gift LIMIT 1`,[tenantId,partyId,ref]);
@@ -114,72 +144,92 @@ async function unlikeEarlier(ctx,moduleService,{self,enrollmentId,version,partyI
 }
 
 async function save(ctx,requestId,row){
+ const ticket=row.kind==='registration';
  await insertPayment(ctx.db,`/*offline:insert*/ INSERT INTO payment_offline_events
   (tenant_id,payment_id,version,action,status,kind,enrollment_id,term_version,dues_version,amount_minor,returned_minor,
-   currency,currency_scale,method,reference,received_on,returned_on,reason,actor_identity_id,request_id,at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17::date,$18,$19,$20,$21::timestamptz)`,
+   currency,currency_scale,method,reference,received_on,returned_on,reason,actor_identity_id,request_id,at${ticket?',event_id,registration_id':''})
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17::date,$18,$19,$20,$21::timestamptz${ticket?',$22,$23':''})`,
  [ctx.tenantId,row.payment_id,row.version,row.action,row.status,row.kind,row.enrollment_id,row.term_version,row.dues_version,
   row.amount_minor,row.returned_minor,row.currency,row.currency_scale,row.method,row.reference,row.received_on,row.returned_on,
-  row.reason,ctx.actor,requestId,ctx.at]);
+  row.reason,ctx.actor,requestId,ctx.at,...(ticket?[row.event_id,row.registration_id]:[])]);
  const past={record:'recorded',correct:'corrected',return:'returned',void:'voided'}[row.action];
  // The reference and reason stay in the row; the audit names only what happened.
  await ctx.audit(requestId,`payments.offline_${past}`,'offline_payment',row.payment_id,{version:row.version,kind:row.kind,
-  enrollmentId:row.enrollment_id,termVersion:row.term_version,amountMinor:row.amount_minor,currency:row.currency,method:row.method,
+  ...(ticket?{eventId:row.event_id,registrationId:row.registration_id}
+   :{enrollmentId:row.enrollment_id,termVersion:row.term_version}),amountMinor:row.amount_minor,currency:row.currency,method:row.method,
   ...(row.action==='return'?{returnedMinor:row.returned_minor}:{})});
  return {paymentId:row.payment_id,version:row.version,status:row.status};
 }
 
+// The newest version of a payment, if there is one. Its kind never changes.
+async function current({db,tenantId},id){
+ return (await db.query(`/*offline:current*/ SELECT ${anyKind} FROM payment_offline_events
+  WHERE tenant_id=$1 AND payment_id=$2 ORDER BY version DESC LIMIT 1`,[tenantId,id])).rows[0];
+}
+const count=value=>value===null?null:Number(value);
 // The stored state of a payment that may still change.
-async function open(ctx,id,expected){
- const {rows:[row]}=await ctx.db.query(`/*offline:current*/ SELECT ${columns} FROM payment_offline_events
-  WHERE tenant_id=$1 AND payment_id=$2 ORDER BY version DESC LIMIT 1`,[ctx.tenantId,id]);
- if(!row)missing();
+function open(row,kind,expected){
+ if(!row)missing(kind);
  if(row.status==='void')refuse('This payment was already voided.');
  if(Number(row.version)!==expected)refuse('This payment changed. Refresh and check it before continuing.');
- return {...row,version:Number(row.version),term_version:Number(row.term_version),dues_version:Number(row.dues_version),
+ return {...row,version:Number(row.version),term_version:count(row.term_version),dues_version:count(row.dues_version),
   amount_minor:Number(row.amount_minor),returned_minor:Number(row.returned_minor),currency_scale:Number(row.currency_scale),
   returned_on:row.returned_on??null};
 }
 
 export function createOfflinePaymentService(options){
  const access=createPaymentAccess(options),{moduleService}=options;
- // Owner and admin only (the payment access), and the Membership module must be readable for every call.
- const run=(auth,operation,work)=>access(auth,operation,async ctx=>{
-  if(!(await moduleService.authorize({tenantId:ctx.tenantId,code:'membership',action:'read'},ctx.db))?.allowed)denied();
-  return work(ctx);
- });
- const membershipWrite=async ctx=>(await moduleService.authorize({tenantId:ctx.tenantId,code:'membership',action:'write'},ctx.db))?.allowed===true;
+ // Owner and admin only (the payment access). Each call also needs the module of its kind to be readable: Membership for
+ // dues, Events for a registration.
+ const allows=async(ctx,code,action)=>(await moduleService.authorize({tenantId:ctx.tenantId,code,action},ctx.db))?.allowed===true;
+ // An unknown payment has no kind. It is answered for the first kind this workspace can read, dues first.
+ async function readableKind(ctx,kind){
+  for(const candidate of kind?[kind]:Object.keys(kinds))if(await allows(ctx,kinds[candidate].module,'read'))return candidate;
+  denied();
+ }
+ const moduleWrite=(ctx,kind)=>allows(ctx,kinds[kind].module,'write');
  const parse=(schema,body)=>{const result=schema.safeParse(body);if(!result.success)invalid();return result.data;};
 
  function record({auth,body}){
-  const input=parse(paymentCommands.record,body);
-  return run(auth,'write',ctx=>paymentOnce(ctx,{action:'offline_record',body:input},async()=>{
-   const {sourceId,termVersion:version,amountMinor:amount,currency}=input;
-   const {party_id:partyId}=await term(ctx,sourceId,version);
-   if(!await membershipWrite(ctx))refuse('Membership is paused. Turn it on to record a payment.');
-   if(await paymentSourceInUse(ctx,{kind:'dues',sourceId,termVersion:version}))refuse('A provider payment is linked to this term. Unlink it in Payments first.');
-   const due=await owed(ctx,sourceId,version);
-   if(due.dueMinor<=0)refuse('Nothing is owed for this term.');
-   if(due.duesVersion!==input.duesVersion||due.currency!==currency||due.currencyScale!==input.currencyScale)
-    refuse('The dues for this term changed. Refresh and check the amount.');
-   room(due,await held(ctx,sourceId,version),currency,amount);
-   if(input.receivedOn>await today(ctx))refuse('The received date cannot be after today.');
-   const id=randomUUID();
-   if(!input.confirmDuplicate)await unlikeEarlier(ctx,moduleService,{self:id,enrollmentId:sourceId,version,partyId,method:input.method,
-    reference:input.reference,amount,receivedOn:input.receivedOn});
-   return save(ctx,input.requestId,{payment_id:id,version:1,action:'record',status:'received',kind:'dues',enrollment_id:sourceId,
-    term_version:version,dues_version:due.duesVersion,amount_minor:amount,returned_minor:0,currency,currency_scale:due.currencyScale,
-    method:input.method,reference:input.reference,received_on:input.receivedOn,returned_on:null,reason:null});
-  }));
+  const input=parse(paymentCommands.record,body),{kind,amountMinor:amount,currency}=input;
+  const source=kind==='dues'?{kind,id:input.sourceId,part:input.termVersion}:{kind,id:input.eventId,part:input.registrationId};
+  return access(auth,'write',async ctx=>{
+   await readableKind(ctx,kind);
+   return paymentOnce(ctx,{action:'offline_record',body:input},async()=>{
+    const {party_id:partyId}=await find(ctx,source);
+    if(!await moduleWrite(ctx,kind))refuse(kinds[kind].paused);
+    // No provider payment links to a registration.
+    if(kind==='dues'&&await paymentSourceInUse(ctx,{kind,sourceId:source.id,termVersion:source.part}))
+     refuse('A provider payment is linked to this term. Unlink it in Payments first.');
+    const due=await owed(ctx,source);
+    if(due.dueMinor<=0)refuse(nothingOwed(kind));
+    const moved=due.currency!==currency||due.currencyScale!==input.currencyScale;
+    if(kind==='dues'&&(moved||due.duesVersion!==input.duesVersion))refuse('The dues for this term changed. Refresh and check the amount.');
+    // A registration has no version to compare: a check-in while the form is open changes nothing owed.
+    if(moved)refuse('The ticket price does not match. Refresh and check the amount.');
+    room(kind,due,await held(ctx,source),currency,amount);
+    if(input.receivedOn>await today(ctx))refuse('The received date cannot be after today.');
+    const id=randomUUID(),dues=kind==='dues';
+    if(!input.confirmDuplicate)await unlikeEarlier(ctx,moduleService,{self:id,source,partyId,method:input.method,
+     reference:input.reference,amount,receivedOn:input.receivedOn});
+    return save(ctx,input.requestId,{payment_id:id,version:1,action:'record',status:'received',kind,
+     enrollment_id:dues?source.id:null,term_version:dues?source.part:null,dues_version:dues?due.duesVersion:null,
+     event_id:dues?null:source.id,registration_id:dues?null:source.part,amount_minor:amount,returned_minor:0,currency,
+     currency_scale:due.currencyScale,method:input.method,reference:input.reference,received_on:input.receivedOn,returned_on:null,reason:null});
+   });
+  });
  }
 
  // Correct, return and void: replay first, then the current payment, then the rules for that action.
  function change(action,auth,id,body,next){
   const target=parse(paymentId,id),input=parse(paymentCommands[action],body);
-  return run(auth,'write',ctx=>paymentOnce(ctx,{action:`offline_${action}`,paymentId:target,body:input},async()=>{
-   const prior=await open(ctx,target,input.expectedVersion);
-   return save(ctx,input.requestId,{...prior,version:prior.version+1,reason:input.reason,...await next(ctx,prior,input)});
-  }));
+  return access(auth,'write',async ctx=>{
+   const row=await current(ctx,target),kind=await readableKind(ctx,row?.kind);
+   return paymentOnce(ctx,{action:`offline_${action}`,paymentId:target,body:input},async()=>{
+    const prior=open(row,kind,input.expectedVersion);
+    return save(ctx,input.requestId,{...prior,version:prior.version+1,reason:input.reason,...await next(ctx,prior,input)});
+   });
+  });
  }
  const correct=({auth,paymentId:id,body})=>change('correct',auth,id,body,async(ctx,prior,input)=>{
   const {amountMinor:amount,receivedOn}=input;
@@ -187,17 +237,18 @@ export function createOfflinePaymentService(options){
   if(amount===prior.amount_minor&&input.method===prior.method&&input.reference===prior.reference&&receivedOn===prior.received_on)
    refuse('Change at least one detail before saving.');
   if(receivedOn>await today(ctx))refuse('The received date cannot be after today.');
-  // What is owed matters only when the amount rises, so a typo can still be fixed after the dues fell.
+  const source=kinds[prior.kind].source(prior);
+  // What is owed matters only when the amount rises, so a typo can still be fixed after the amount owed fell.
   if(amount>prior.amount_minor){
-   const due=await owed(ctx,prior.enrollment_id,prior.term_version);
+   const due=await owed(ctx,source);
+   // A ticket's currency is frozen, so only dues can have moved to another one.
    if(due.dueMinor>0&&(due.currency!==prior.currency||due.currencyScale!==prior.currency_scale))
     refuse('The dues for this term changed. Refresh and check the amount.');
-   room(due,await held(ctx,prior.enrollment_id,prior.term_version,prior.payment_id),prior.currency,amount);
+   room(prior.kind,due,await held(ctx,source,prior.payment_id),prior.currency,amount);
   }
   if(!input.confirmDuplicate){
-   const {party_id:partyId}=await term(ctx,prior.enrollment_id,prior.term_version);
-   await unlikeEarlier(ctx,moduleService,{self:prior.payment_id,enrollmentId:prior.enrollment_id,version:prior.term_version,partyId,
-    method:input.method,reference:input.reference,amount,receivedOn});
+   const {party_id:partyId}=await find(ctx,source);
+   await unlikeEarlier(ctx,moduleService,{self:prior.payment_id,source,partyId,method:input.method,reference:input.reference,amount,receivedOn});
   }
   return {action:'correct',amount_minor:amount,method:input.method,reference:input.reference,received_on:receivedOn};
  });
@@ -210,35 +261,40 @@ export function createOfflinePaymentService(options){
  });
  const voidPayment=({auth,paymentId:id,body})=>change('voidPayment',auth,id,body,async()=>({action:'void',status:'void'}));
 
- function list({auth,sourceId,termVersion:version,page=1}){
-  return run(auth,'read',async ctx=>{
-   await term(ctx,sourceId,version);
-   const due=await owed(ctx,sourceId,version),others=await held(ctx,sourceId,version);
-   const {rows:[status]}=await ctx.db.query(`/*offline:status*/ SELECT status FROM public.wimblo_crm_payment_status('dues',$1::uuid[],$2::text[])`,
-    [[sourceId],[String(version)]]);
+ function list({auth,kind='dues',sourceId,termVersion:version,eventId,registrationId,page=1}){
+  const dues=kind==='dues';
+  const source=dues?{kind,id:sourceId,part:version}:{kind,id:eventId,part:registrationId};
+  return access(auth,'read',async ctx=>{
+   await readableKind(ctx,kind);
+   const found=await find(ctx,source);
+   const due=await owed(ctx,source),others=await held(ctx,source);
+   const {rows:[status]}=await ctx.db.query(`/*offline:status*/ SELECT status FROM public.wimblo_crm_payment_status($1::text,$2::uuid[],$3::text[])`,
+    [kind,[source.id],[String(source.part)]]);
    // Times never go back within a payment, so its earliest is when it was recorded.
-   const {rows}=await ctx.db.query(`/*offline:list*/ SELECT * FROM ${latest('tenant_id=$1 AND enrollment_id=$2 AND term_version=$3',
-     `${columns},min(at) OVER (PARTITION BY payment_id) AS recorded_at`)} p
-    ORDER BY recorded_at DESC,payment_id DESC LIMIT 26 OFFSET $4`,[ctx.tenantId,sourceId,version,(page-1)*25]);
-   const paymentsOn=(await moduleService.authorize({tenantId:ctx.tenantId,code:'payments',action:'write'},ctx.db))?.allowed===true;
-   const canRecord=paymentsOn&&await membershipWrite(ctx)&&due.dueMinor>0&&others.every(row=>row.currency===due.currency)
-    &&sumOf(others,due)<due.dueMinor&&!await paymentSourceInUse(ctx,{kind:'dues',sourceId,termVersion:version});
-   return {kind:'dues',sourceId,termVersion:version,today:await today(ctx),
-    // The status function leaves out a term that was never assessed.
+   const {rows}=await ctx.db.query(`/*offline:list*/ SELECT * FROM ${latest(kinds[kind].where,
+     `${kinds[kind].columns},min(at) OVER (PARTITION BY payment_id) AS recorded_at`)} p
+    ORDER BY recorded_at DESC,payment_id DESC LIMIT 26 OFFSET $4`,[ctx.tenantId,source.id,source.part,(page-1)*25]);
+   const paymentsOn=await allows(ctx,'payments','write');
+   const canRecord=paymentsOn&&await moduleWrite(ctx,kind)&&due.dueMinor>0&&others.every(row=>row.currency===due.currency)
+    &&sumOf(others,due)<due.dueMinor&&!(dues&&await paymentSourceInUse(ctx,{kind,sourceId:source.id,termVersion:source.part}));
+   return {kind,...(dues?{sourceId,termVersion:version}:{eventId,registrationId,registrationStatus:found.status}),today:await today(ctx),
+    // The status function leaves out a term that was never assessed, and a free ticket.
     status:status?.status??(paymentsOn?'nothing_due':'unavailable'),dueMinor:due.dueMinor,heldMinor:sumOf(others,due),heldOther:elsewhere(others,due),
-    currency:due.currency,currencyScale:due.currencyScale,duesVersion:due.duesVersion,canRecord,
+    currency:due.currency,currencyScale:due.currencyScale,...(dues?{duesVersion:due.duesVersion}:{}),canRecord,
     payments:rows.slice(0,25).map(row=>({paymentId:row.payment_id,...state(row),recordedAt:time(row.recorded_at),changedAt:time(row.at)})),
     page,hasMore:rows.length>25};
   });
  }
  function history({auth,paymentId:id,page=1}){
-  return run(auth,'read',async ctx=>{
-   const {rows}=await ctx.db.query(`/*offline:events*/ SELECT ${columns} FROM payment_offline_events
+  return access(auth,'read',async ctx=>{
+   const {rows}=await ctx.db.query(`/*offline:events*/ SELECT ${anyKind} FROM payment_offline_events
     WHERE tenant_id=$1 AND payment_id=$2 ORDER BY version DESC LIMIT 26 OFFSET $3`,[ctx.tenantId,id,(page-1)*25]);
-   if(!rows.length&&page===1)missing();
-   return {paymentId:id,events:rows.slice(0,25).map(row=>({...state(row),action:row.action,kind:row.kind,sourceId:row.enrollment_id,
-    termVersion:Number(row.term_version),duesVersion:Number(row.dues_version),reason:row.reason,
-    actorIdentityId:row.actor_identity_id,at:time(row.at)})),page,hasMore:rows.length>25};
+   const kind=await readableKind(ctx,rows[0]?.kind);
+   if(!rows.length&&page===1)missing(kind);
+   return {paymentId:id,events:rows.slice(0,25).map(row=>({...state(row),action:row.action,kind:row.kind,
+    ...(row.kind==='dues'?{sourceId:row.enrollment_id,termVersion:Number(row.term_version),duesVersion:Number(row.dues_version)}
+     :{eventId:row.event_id,registrationId:row.registration_id}),
+    reason:row.reason,actorIdentityId:row.actor_identity_id,at:time(row.at)})),page,hasMore:rows.length>25};
   });
  }
  return Object.freeze({list,history,record,correct,returnMoney,voidPayment});

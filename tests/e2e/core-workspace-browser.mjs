@@ -65,7 +65,7 @@ async function createParty(page, type, displayName) {
   await page.getByRole('heading', {name: party.displayName, exact: true}).waitFor();
   return party;
 }
-export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,invitationDelivery=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,configureDocuments=null,viewports=['desktop','mobile']}={}){
+export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,invitationDelivery=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,failOnConsoleError=false,configureDocuments=null,viewports=['desktop','mobile']}={}){
  let browser,cleanup,schemaVersion;
  const journeys=[];
  try{
@@ -80,6 +80,8 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
     context.setDefaultTimeout(10000);
     const page=await context.newPage();
     page.on('pageerror',err=>errors.push(err.message));
+    // The signed-out probe of /api/auth/me answers 401 before every sign-in.
+    if(failOnConsoleError)page.on('console',message=>{if(message.type()==='error'&&!(message.location().url.endsWith('/api/auth/me')&&message.text().includes('401')))errors.push(`${message.text()} ${message.location().url}`);});
     page.on('request',req=>{if(new URL(req.url()).origin!==harness.origin)errors.push('nonlocal request');});
     page.on('response',res=>{if(res.status()>=500)errors.push('server error');});
     await login(page,harness.origin,role==='viewer'?recipient.viewer:account[role],role);
@@ -95,4 +97,12 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
  return {journeys,cleanup:true,schemaVersion};
 }
 
-export {button,navigate,checkPanel,createParty};
+// A tall window for the axe pass, at the same width. axe cannot measure a dialog that is scrolled, or one opened over
+// a page scrolled far down: it reports the text as overlapped by another element.
+async function checkDialog(page,form){
+ const size=page.viewportSize();
+ await page.setViewportSize({width:size.width,height:2000});
+ await checkPanel(page,form);
+ await page.setViewportSize(size);
+}
+export {button,navigate,checkPanel,checkDialog,createParty};
