@@ -161,7 +161,7 @@ unset MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD
 
 `MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 14 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. There is no operator password or authenticator reset: revoke and grant a new address.
 
-Before deploying schema 89, check the live database (nothing here has been run against it):
+Before deploying schema 90, check the live database (nothing here has been run against it):
 
 1. Neither web role (tenant or control) may be a member of any other role, or be able to reach a table, view or definer function that is not on its list, in any schema. Otherwise the new start-up check stops the web from starting and names what it found. Roles created in the Neon console are members of `neon_superuser`. `SELECT m.member::regrole, m.roleid::regrole FROM pg_auth_members m WHERE m.member IN ('<tenant role>'::regrole,'<control role>'::regrole);` must return no rows.
 2. `DATABASE_URL` should not be a transaction-pooling endpoint (for Neon, a `-pooler` host): the tenant scope is a session setting.

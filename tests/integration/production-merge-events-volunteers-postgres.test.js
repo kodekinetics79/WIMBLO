@@ -40,6 +40,7 @@ const PAST=-200,FUTURE=200;
 const SINCE_86=/party_contact_holds|wimblo_crm_held_parties/;
 const SINCE_87=/wimblo_crm_payment_(due|status)/;
 const SINCE_88=/payment_offline_events|wimblo_crm_workspace_today/;
+const SINCE_89=/event_registration_credits/;
 async function fixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`mergeev_o_${stamp}`,runtimeRole=`mergeev_t_${stamp}`;
@@ -61,7 +62,7 @@ async function fixture(t,{upTo}={}){
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant))await s.query(grant);});
+ for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant))await s.query(grant);});
  const tenantPool=poolFor(databases[0],runtimeRole);
  const clock=()=>new Date(),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
@@ -509,7 +510,12 @@ test('events and volunteering keep a merged person\'s history in PostgreSQL',asy
 test('a version 83 database with events, volunteering, receipts, documents and tasks upgrades without rewriting a row',async t=>{
  const f=await fixture(t,{upTo:83}),w=await f.world(),money=await funds(f,w);
  const [person,waiting,donor]=[await w.person('Upgrade volunteer'),await w.person('Upgrade waiting'),await w.person('Upgrade donor')],club=await w.organization('Upgrade sponsor');
- const e=await w.openEvent(),registered=await w.register(e,person);await w.checkIn(e,registered);
+ // The events repository reads and writes columns from migration 89, so the event is written directly and nothing here
+ // reads it back through the repository.
+ const e={eventId:randomUUID(),ticketTypeId:randomUUID()};
+ await w.q("INSERT INTO event_sessions(tenant_id,event_id,name,location,starts_at,ends_at,capacity,created_by_identity_id) VALUES($1,$2,'Gala','Hall',$3,$4,10,$5)",[w.tenantId,e.eventId,day(FUTURE,9),day(FUTURE,17),w.identityId]);
+ await w.q("INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity) VALUES($1,$2,$3,'General',10)",[w.tenantId,e.eventId,e.ticketTypeId]);
+ const registered=await w.register(e,person);await w.event('check-in',{expectedVersion:1},{eventId:e.eventId,registrationId:registered});
  await w.run(auth=>f.followUps.assign({auth,eventId:e.eventId,registrationId:registered,body:{requestId:randomUUID(),expectedVersion:2,ownerIdentityId:w.identityId,title:'Task',dueAt:DUE}}));
  const {sponsorshipId}=await w.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,action:'create',body:{requestId:randomUUID(),partyId:club,title:'Gold',amountCents:1000,currency:'USD',benefits:['Logo']}}));
  const sponsored=await money.gift(club,100,'sponsorship');
@@ -536,7 +542,7 @@ test('a version 83 database with events, volunteering, receipts, documents and t
  for(const table of ['event_sessions','event_registrations','event_sponsorships','event_sponsorship_actions','event_follow_ups','volunteer_signups','volunteer_hour_events','volunteer_self_access','fundraising_receipts','crm_document_scans','crm_documents','crm_tasks'])assert.ok(before[table]?.length,`${table} has data before the upgrade`);
  await f.owner.withAdminSession(async s=>{
   const upgrade=await applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)});assert.deepEqual(upgrade.applied.map(m=>m.version),[84]);
-  for(const grant of applicationRoleGrants(f.runtimeRole))if(!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant))await s.query(grant);
+  for(const grant of applicationRoleGrants(f.runtimeRole))if(!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant))await s.query(grant);
  });
  assert.deepEqual(await snapshot(),before);
  const again=await f.owner.withAdminSession(s=>applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)}));

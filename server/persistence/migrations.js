@@ -24,6 +24,7 @@ import {partyMergeMigrations} from './partyMergeMigrations.js';
 import {contactPermissionMigrations} from './contactPermissionMigrations.js';
 import {paymentAfterPostingMigrations} from './paymentAfterPostingMigrations.js';
 import {paymentOfflineMigrations} from './paymentOfflineMigrations.js';
+import {eventTicketMigrations} from './eventTicketMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
@@ -6365,7 +6366,7 @@ export const MIGRATIONS=Object.freeze([
  ...paymentMigrations(migration),
  ...intelligenceMigrations(migration),
  ...fundraisingImportMigrations(migration),
- ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),
+ ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),...eventTicketMigrations(migration),
  ...platformMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;

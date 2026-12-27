@@ -57,6 +57,7 @@ const fail=(status,code='REQUEST_REFUSED',message='private diagnostic')=>{throw 
 
 const access={role:'owner',admin:true,writable:true};
 const enrollmentId=randomUUID(),paymentId=randomUUID(),actor=randomUUID(),at='2026-12-20T10:00:00.000Z';
+const source={kind:'dues',enrollmentId,termVersion:1};
 const enrollment={enrollmentId,version:1,status:'active',partyActive:true,startsOn:'2026-01-01',endsOn:'2026-12-31',
  planName:'Friends',partyName:'Riley',partyId:randomUUID()};
 const term={termVersion:1,planName:'Friends',startsOn:'2026-01-01',endsOn:'2026-12-31',assessment:{version:1,status:'assessed',
@@ -69,13 +70,14 @@ const receipt=(body,changes={})=>({requestId:body.requestId,paymentId,version:(b
 
 const panel=(reply,props={})=>{
  const events={recovery:[],refused:[],back:0};
- const h=screen('OfflinePayments','OfflinePayments',{access,enrollment,term,onBack:()=>events.back++,
+ const h=screen('OfflinePayments','OfflinePayments',{access,source,
+  about:React.createElement('strong',null,enrollment.partyName+' · '+term.planName),onBack:()=>events.back++,
   onRecovery:value=>events.recovery.push(value),onRefused:status=>events.refused.push(status),...props},reply);
  return Object.assign(h,{events});
 };
 
 test('record commands carry exact minor units and the term, currency and assessment the server showed',()=>{
- const context={enrollmentId,termVersion:1,list:listing()};
+ const context={source,list:listing()};
  const command=paymentCommand('record',context,{amount:'60.00',method:'transfer',reference:' BACS 7 ',receivedOn:'2026-12-26'});
  assert.equal(command.path,'/payments/offline');
  assert.deepEqual(command.body,{requestId:command.body.requestId,kind:'dues',sourceId:enrollmentId,termVersion:1,duesVersion:1,amountMinor:6000,
@@ -90,7 +92,7 @@ test('record commands carry exact minor units and the term, currency and assessm
   assert.throws(()=>paymentCommand('record',context,{...good,...change}),message,JSON.stringify(change));
 });
 test('correct, return and void commands name the payment version and need a reason',()=>{
- const context={enrollmentId,termVersion:1,list:listing(),payment};
+ const context={source,list:listing(),payment};
  const fields={amount:'45',method:'cheque',reference:'1043',receivedOn:'2026-12-21',reason:' Typing mistake '};
  const correct=paymentCommand('correct',context,fields);
  assert.equal(correct.path,'/payments/offline/'+paymentId+'/correct');
@@ -133,7 +135,7 @@ test('each assessed term shows its payment status in words from one call, and op
  assert.equal(all.length,1,'only the assessed term');
  await h.click('Payments');
  const child=find(h.tree(),node=>node.type.name==='OfflinePayments');
- assert.equal(child.props.term.termVersion,1);assert.ok(!h.button('Refresh dues'));assert.ok(!h.button('Payments'));
+ assert.deepEqual(child.props.source,source);assert.ok(!h.button('Refresh dues'));assert.ok(!h.button('Payments'));
 });
 test('a failed status call keeps the dues list, says so in words and offers a retry',async()=>{
  let broken=true;
@@ -319,7 +321,7 @@ test('a list with an unexpected other-currency amount is refused',async()=>{
  for(const heldOther of [undefined,{},[{...entry,currencyScale:3}],[{...entry,currency:'ZZZ'}],[{...entry,heldMinor:0}],[{...entry,heldMinor:1.5}],
   [{...entry,currency:'USD'}],[entry,entry]]){
   const api=createOfflinePaymentsApi({request:async()=>listing({heldOther})});
-  await assert.rejects(api.list(enrollmentId,1,1),/Could not verify payments/,JSON.stringify(heldOther));
+  await assert.rejects(api.list(source,1),/Could not verify payments/,JSON.stringify(heldOther));
  }
 });
 
@@ -391,7 +393,7 @@ test('the Payments screen says where hand-recorded dues go',()=>{
  assert.match(html,/Cash, cheques and bank transfers for membership dues are recorded on the membership\./);
 });
 test('a fee payment gift points dues to the membership',async()=>{
- const help=/For membership dues, record the payment on the membership instead\./;
+ const help=/For membership dues or event tickets, record the payment on the membership or the registration instead\./;
  const h=screen('GiftEntryForm','default',{settings:{baseCurrency:'USD'}},()=>[]);
  assert.doesNotMatch(h.html(),help);await h.type('giftType','fee_payment');assert.match(h.html(),help);
 });

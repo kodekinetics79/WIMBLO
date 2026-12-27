@@ -101,7 +101,7 @@ export default function GiftEntryForm({client,settings,designations=[],campaigns
     </div>
     <div className="fr-grid">
       {selectField({prefix:PREFIX,name:'giftType',label:`${giftTerm} type`,value:draft.giftType,onChange:change,options:GIFT_TYPES,disabled:correcting&&Boolean(gift.acknowledgement),error:errors.giftType,
-        help:draft.giftType==='fee_payment'?'For membership dues, record the payment on the membership instead.':undefined})}
+        help:draft.giftType==='fee_payment'?'For membership dues or event tickets, record the payment on the membership or the registration instead.':undefined})}
       {selectField({prefix:PREFIX,name:'paymentMethod',label:'Payment method',value:draft.paymentMethod,onChange:change,error:errors.paymentMethod,disabled:draft.giftType==='in_kind',
         options:PAYMENT_METHODS.filter(option=>option.value!=='in_kind'||draft.giftType==='in_kind')})}
       {selectField({prefix:PREFIX,name:'giftKind',label:`${giftTerm} kind`,value:draft.giftKind,onChange:change,options:GIFT_KINDS,disabled:Boolean(draft.pledgeId)})}

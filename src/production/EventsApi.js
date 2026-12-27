@@ -1,3 +1,5 @@
+import {formatSalesAmount,parseSalesAmount,salesScale} from '../../shared/salesMoney.js';
+import {PAYMENT_STATUS_CODES} from '../../shared/paymentStatus.js';
 import {isBuiltIn,lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
 export const registrationLabels={confirmed:'Confirmed',waitlisted:'Waitlisted',checked_in:'Checked in',cancelled:'Cancelled'};
 export const activityLabels={created:'Event created',registered:'Registration confirmed',waitlisted:'Added to waitlist',promoted:'Promoted from waitlist',
@@ -8,13 +10,24 @@ const text=value=>typeof value==='string'&&Boolean(value.trim());
 const instant=value=>text(value)&&value.endsWith('Z')&&Number.isFinite(Date.parse(value));
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 const positive=n=>count(n)&&n>0;
+export const money=(currency,minor)=>currency+' '+formatSalesAmount(minor,currency);
+// A free ticket has no currency; a priced one has a currency the app knows, with its own scale.
+const priced=ticket=>ticket.priceMinor===0?ticket.currency===null&&ticket.currencyScale===null:
+ positive(ticket.priceMinor)&&salesScale(ticket.currency)!==null&&salesScale(ticket.currency)===ticket.currencyScale;
+// Owed is price less credits while the seat is confirmed, and nothing when waitlisted or cancelled.
+function owes(row,price){
+ const {creditMinor,creditVersion,dueMinor,status}=row;
+ return count(creditMinor)&&count(creditVersion)&&creditMinor<=price&&(creditVersion>0||creditMinor===0)&&(price>0||creditVersion===0)&&
+  dueMinor===(['confirmed','checked_in'].includes(status)?price-creditMinor:0);
+}
 function check(ok,message='Could not verify event data.'){if(!ok)throw new Error(message);}
 
 export function eventAccess(session,readOnly){
  const {role,status}=session?.membership||{};
  const read=['owner','admin','staff','viewer'].includes(role)&&(!status||status==='active');
  const write=read&&!readOnly&&role!=='viewer';
- return {read,write,admin:write&&role!=='staff'};
+ // Money stays readable to owners and administrators while Events is read-only.
+ return {read,write,admin:write&&role!=='staff',charges:read&&['owner','admin'].includes(role)};
 }
 
 function summary(event){
@@ -31,14 +44,16 @@ function verifyDetail(detail,eventId){
  check(Array.isArray(registrations)&&Array.isArray(history));
  const tickets=new Map(),people=new Set(),ids=new Set(),activityIds=new Set();
  for(const ticket of ticketTypes){
-  check(id(ticket.ticketTypeId)&&!tickets.has(ticket.ticketTypeId)&&text(ticket.name)&&positive(ticket.capacity)&&ticket.capacity<=event.capacity);
-  tickets.set(ticket.ticketTypeId,{confirmed:0,waiting:0});
+  check(id(ticket.ticketTypeId)&&!tickets.has(ticket.ticketTypeId)&&text(ticket.name)&&positive(ticket.capacity)&&ticket.capacity<=event.capacity&&priced(ticket));
+  tickets.set(ticket.ticketTypeId,{confirmed:0,waiting:0,price:ticket.priceMinor});
  }
+ check(new Set(ticketTypes.filter(t=>t.priceMinor).map(t=>t.currency)).size<=1);
  let checkedIn=0,waiting=0;
  for(const row of registrations){
   check(id(row.registrationId)&&!ids.has(row.registrationId)&&id(row.partyId)&&text(row.displayName)&&positive(row.version)&&instant(row.createdAt));
   check(typeof row.status==='string'&&Object.hasOwn(registrationLabels,row.status)&&tickets.has(row.ticketTypeId));
   check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
+  check(owes(row,tickets.get(row.ticketTypeId).price));
   ids.add(row.registrationId);
   check(row.status==='checked_in'?instant(row.checkedInAt):row.checkedInAt===null);
   check(row.status==='cancelled'?instant(row.cancelledAt):row.cancelledAt===null);
@@ -78,6 +93,15 @@ function capacity(value,limit,label){
  check(/^[1-9]\d*$/.test(value)&&Number(value)<=limit,'Enter a whole number between 1 and '+limit+' for '+label+'.');
  return Number(value);
 }
+function price(ticket,currency,number){
+ const typed=String(ticket.price??'').trim();
+ if(!typed)return {priceMinor:0,currency:null,currencyScale:null};
+ const scale=salesScale(currency);
+ check(scale!==null,'Choose the ticket currency.');
+ const priceMinor=parseSalesAmount(typed,currency);
+ check(priceMinor!==null,'Enter a price for ticket '+number+' in '+currency+' '+(scale?'with up to '+scale+' decimal places.':'in whole units.'));
+ return priceMinor?{priceMinor,currency,currencyScale:scale}:{priceMinor:0,currency:null,currencyScale:null};
+}
 function creation(fields){
  const name=clean(fields.name,'the event name',160),location=clean(fields.location,'the location',200);
  const startsAt=utc(fields.startsAt),endsAt=utc(fields.endsAt);
@@ -89,7 +113,7 @@ function creation(fields){
   const name=clean(ticket.name,'ticket name '+(index+1),80),key=name.normalize('NFKC').toLowerCase();
   check(!names.has(key),'Give each ticket type a different name.');
   names.add(key);
-  return {name,capacity:capacity(ticket.capacity,seats,'ticket capacity '+(index+1))};
+  return {name,capacity:capacity(ticket.capacity,seats,'ticket capacity '+(index+1)),...price(ticket,fields.currency,index+1)};
  });
  return {name,location,startsAt,endsAt,capacity:seats,ticketTypes};
 }
@@ -128,6 +152,13 @@ export function createEventsApi(client){
   async detail(eventId,signal){
    check(id(eventId));
    return verifyDetail(await client.request('/events/'+eventId,{signal}),eventId);
+  },
+  // Codes for priced registrations that are not waitlisted.
+  async paymentCodes(eventId,signal){
+   check(id(eventId));
+   const data=await client.request('/events/'+eventId+'/payment-status',{signal});
+   check(data.eventId===eventId&&data.codes&&typeof data.codes==='object'&&Object.values(data.codes).every(code=>PAYMENT_STATUS_CODES.includes(code)));
+   return data.codes;
   },
   async people(search,offset,signal){
    if(!search.trim())return {people:[],next:false};

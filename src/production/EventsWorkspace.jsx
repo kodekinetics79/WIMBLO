@@ -4,7 +4,9 @@ import {EventFollowUps} from './EventFollowUps.jsx';
 import {EventSponsorships} from './EventSponsorships.jsx';
 import {EventHelperAccess} from './EventHelpers.jsx';
 import EventsDialog from './EventsDialog.jsx';
-import {activityLabels,createEventsApi,eventAccess,registrationLabels,saveMessage} from './EventsApi.js';
+import {RegistrationCharges} from './RegistrationCharges.jsx';
+import {paymentStatusWords} from '../../shared/paymentStatus.js';
+import {activityLabels,createEventsApi,eventAccess,money,registrationLabels,saveMessage} from './EventsApi.js';
 import {zonedTime} from './workspaceTime.js';
 import './Events.css';
 
@@ -28,11 +30,17 @@ function EventList({events,locale,timeZone,open,write}){
  </li>)}</ul>;
 }
 
-function Attendees({detail,write,act,locale}){
- const [query,setQuery]=useState(''),[filter,setFilter]=useState('');
- const tickets=new Map(detail.ticketTypes.map(t=>[t.ticketTypeId,t.name]));
+const PAYMENT_FILTERS=[['unpaid','Not paid',['unpaid','part_paid']],['paid','Paid',['paid']],['refund_due','Holding more than is owed',['refund_due']]];
+const chargesId=registrationId=>'ev-charges-'+registrationId;
+
+export function Attendees({detail,write,act,locale,access={},payments={},retry,charge}){
+ const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[paid,setPaid]=useState('');
+ const paymentNote=useRef(null);
+ const tickets=new Map(detail.ticketTypes.map(t=>[t.ticketTypeId,t]));
+ const anyPriced=detail.ticketTypes.some(t=>t.priceMinor>0),{codes,error}=payments;
+ const wanted=codes&&PAYMENT_FILTERS.find(([key])=>key===paid)?.[2];
  const needle=query.trim().toLowerCase();
- const rows=detail.registrations.filter(row=>(!filter||filter===row.status)&&(!needle||row.displayName.toLowerCase().includes(needle)||row.recordedName?.toLowerCase().includes(needle)||row.partyId.includes(needle)));
+ const rows=detail.registrations.filter(row=>(!filter||filter===row.status)&&(!wanted||wanted.includes(codes[row.registrationId]))&&(!needle||row.displayName.toLowerCase().includes(needle)||row.recordedName?.toLowerCase().includes(needle)||row.partyId.includes(needle)));
  return <section className="ev-panel" aria-label="Attendees">
   <div className="ev-line"><h3>Attendees</h3>
    {write?<button type="button" onClick={()=>act('register')}>Register attendee</button>:null}
@@ -44,21 +52,35 @@ function Attendees({detail,write,act,locale}){
      <option value="">All statuses</option>
      {Object.entries(registrationLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
     </select></label>
+    {anyPriced?<label>Payment<select name="payment" value={paid} disabled={!codes} onChange={e=>setPaid(e.target.value)}>
+     <option value="">All</option>
+     {PAYMENT_FILTERS.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+    </select></label>:null}
    </div>
+   {anyPriced?<div>
+    <p role="status" ref={paymentNote} tabIndex={-1} className={codes?'sr-only':undefined}>{error?'Payment status could not be loaded.':codes?'Payment status loaded.':'Loading payment status…'}</p>
+    {error?<button type="button" className="prod-secondary" onClick={()=>{paymentNote.current?.focus();retry();}}>Try again</button>:null}
+   </div>:null}
    <p role="status">Showing {rows.length} of {detail.registrations.length} registrations</p>
    <ul className="ev-list">{rows.map(row=>{
     const cancel=write&&['confirmed','waitlisted'].includes(row.status),scan=write&&['confirmed','checked_in'].includes(row.status);
-    const rowId='ev-'+row.registrationId;
+    const rowId='ev-'+row.registrationId,ticket=tickets.get(row.ticketTypeId),costs=ticket.priceMinor>0,charged=costs&&access.charges;
+    const code=costs&&row.status!=='waitlisted'&&codes?codes[row.registrationId]||'unavailable':null;
     return <li key={row.registrationId} className="ev-line">
      <div className="ev-info" id={rowId}>
       <div className="ev-title"><strong>{row.displayName}</strong><Badge status={row.status}/></div>
       {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
-      <span>{tickets.get(row.ticketTypeId)} · <Time value={row.checkedInAt||row.cancelledAt||row.createdAt} locale={locale}/></span>
+      {costs?<div className="ev-title">{row.dueMinor?<span>Ticket {money(ticket.currency,row.dueMinor)}</span>:null}
+       {code?<span className="ev-badge">{paymentStatusWords('registration',code)}</span>:null}
+      </div>:null}
+      <span>{ticket.name} · <Time value={row.checkedInAt||row.cancelledAt||row.createdAt} locale={locale}/></span>
       <small>Record ID <code>{row.partyId}</code></small>
       <small>Registration ID <code>{row.registrationId}</code></small>
      </div>
-     {cancel||scan?<div className="ev-actions">
+     {cancel||scan||charged?<div className="ev-actions">
       {scan?<button type="button" aria-describedby={rowId} onClick={()=>act('check-in',row)}>{row.status==='checked_in'?'Check in again':'Check in'}</button>:null}
+      {charged?<button type="button" id={chargesId(row.registrationId)} aria-label={'Payments and credits for '+row.displayName} aria-describedby={rowId}
+       className="prod-secondary" onClick={()=>charge(row)}>Payments and credits</button>:null}
       {cancel?<button type="button" aria-describedby={rowId} className="prod-secondary" onClick={()=>act('cancel',row)}>Cancel registration</button>:null}
      </div>:null}
     </li>;
@@ -67,7 +89,7 @@ function Attendees({detail,write,act,locale}){
  </section>;
 }
 
-export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh,back,locale,timeZone,heading}){
+export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh,back,locale,timeZone,heading,payments,retry,charge}){
  const {event,ticketTypes,history,registrations}=detail;
  const write=access.write&&event.status==='open';
  const people=new Map(registrations.map(r=>[r.registrationId,r]));
@@ -85,11 +107,11 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
    <p>Confirmed totals include checked-in attendees.</p>
    <h3>Ticket types</h3>
    <ul className="ev-list">{ticketTypes.map(t=><li key={t.ticketTypeId} className="ev-line">
-    <strong>{t.name}</strong><span>{t.confirmedCount} of {t.capacity} confirmed · {t.waitlistedCount} waitlisted</span>
+    <strong>{t.name}</strong><span>{t.priceMinor?money(t.currency,t.priceMinor):'Free'}</span><span>{t.confirmedCount} of {t.capacity} confirmed · {t.waitlistedCount} waitlisted</span>
    </li>)}</ul>
    {event.status==='closed'?<p className="fr-note">Registration and check-in have ended.</p>:null}
   </div>
-  <Attendees {...{detail,write,act,locale}}/>
+  <Attendees {...{detail,write,act,locale,access,payments,retry,charge}}/>
   {access.write&&event.checkedInCount>0?<EventFollowUps key={event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
   {access.write&&fundraisingEnabled?<EventSponsorships key={event.eventId} {...{client,event,access}}/>:null}
@@ -114,10 +136,24 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[recovery,setRecovery]=useState(null);
  const flight=useRef(null),heading=useRef(null),feedback=useRef(null),title=useRef(null);
  const hold=useLoadFocus();
+ const [payments,setPayments]=useState({}),[charging,setCharging]=useState(null);
+ const codesRead=useRef(null),returnTo=useRef(null);
+ // The attendee list never waits for payment codes.
+ async function loadCodes(detail){
+  codesRead.current?.abort();
+  const costs=new Set(detail.ticketTypes.filter(t=>t.priceMinor>0).map(t=>t.ticketTypeId));
+  if(!detail.registrations.some(row=>costs.has(row.ticketTypeId)&&row.status!=='waitlisted')){setPayments({codes:{}});return;}
+  const controller=new AbortController(),{signal}=controller;
+  codesRead.current=controller;setPayments({});
+  try{
+   const codes=await createEventsApi(client).paymentCodes(detail.event.eventId,signal);
+   if(!signal.aborted)setPayments({codes});
+  }catch{if(!signal.aborted)setPayments({error:true});}
+ }
  async function load(eventId=null,saved=null){
   flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
-  flight.current=controller;setDialog(null);setRecovery(null);setView({eventId,loading:true});
+  flight.current=controller;setDialog(null);setRecovery(null);setCharging(null);setView({eventId,loading:true});
   try{
    const api=createEventsApi(client);
    if(eventId){
@@ -144,10 +180,15 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
   // Keep keyboard focus in the task guide when a background read finishes.
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
   if(!free||view.loading)return;
-  (feedback.current||heading.current||title.current)?.focus();
+  // Back from payments and credits: return to the button that opened them.
+  const opener=returnTo.current&&view.detail?globalThis.document?.getElementById(returnTo.current):null;
+  returnTo.current=null;
+  (opener||feedback.current||heading.current||title.current)?.focus();
  },[view,recovery]);
+ useEffect(()=>{if(view.detail)loadCodes(view.detail);return ()=>codesRead.current?.abort();},[view.detail]);
  const reload=()=>load(view.eventId,view.saved);
  function act(action,registration=null){setDialog({action,registration});}
+ const charged=charging&&view.detail?.registrations.find(row=>row.registrationId===charging);
  function close(uncertain){
   setRecovery(uncertain?{...dialog,recovery:uncertain}:null);
   setDialog(null);
@@ -168,8 +209,13 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
    </div>:null}
   {view.notice&&!recovery?<p className="ev-notice" ref={feedback} role="status" tabIndex={-1}>{view.notice}</p>:null}
   {!recovery&&view.events?<EventList events={view.events} {...{locale,timeZone}} open={load} write={access.write}/>:null}
-  {!recovery&&view.detail?<EventDetail client={client} detail={view.detail} {...{access,act,locale,timeZone,heading,fundraisingEnabled}} refresh={reload} back={()=>load()}/>:null}
-  {dialog?<EventsDialog {...dialog} client={client} access={access} timeZone={timeZone} detail={view.detail} onClose={close} onReload={reload}
+  {!recovery&&view.detail&&!charged?<EventDetail client={client} detail={view.detail} {...{access,act,locale,timeZone,heading,fundraisingEnabled,payments}}
+   retry={()=>loadCodes(view.detail)} charge={row=>setCharging(row.registrationId)} refresh={reload} back={()=>load()}/>:null}
+  {!recovery&&charged?<RegistrationCharges key={charged.registrationId} client={client} eventId={view.eventId} registration={charged}
+   ticketName={view.detail.ticketTypes.find(t=>t.ticketTypeId===charged.ticketTypeId).name}
+   access={{writable:access.write,timeZone,locale}}
+   onBack={()=>{returnTo.current=chargesId(charged.registrationId);load(view.eventId);}}/>:null}
+  {dialog?<EventsDialog {...dialog} paymentCode={payments.codes?.[dialog.registration?.registrationId]} client={client} access={access} timeZone={timeZone} detail={view.detail} onClose={close} onReload={reload}
    onSaved={(command,result)=>load(result.eventId,{command,result})}/>:null}
  </section>;
 }

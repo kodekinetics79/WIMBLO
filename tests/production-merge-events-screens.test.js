@@ -38,8 +38,8 @@ const recorded={recordedName:'Old Name',personPartyId:survivor};
 const BOTH=/Current Name[\s\S]*Recorded under Old Name/;
 const owner=eventAccess({membership:{role:'owner'}},false);
 const event={eventId,name:'Workshop',location:'Hall',startsAt:now,endsAt:later,capacity:2,status:'open',version:1,confirmedCount:1,waitlistedCount:0,checkedInCount:0};
-const registration={registrationId,partyId:earlier,ticketTypeId,displayName:'Current Name',version:1,status:'confirmed',createdAt:now,checkedInAt:null,cancelledAt:null,...recorded};
-const detail={event,ticketTypes:[{ticketTypeId,name:'Day',capacity:2,confirmedCount:1,waitlistedCount:0}],registrations:[registration],
+const registration={registrationId,partyId:earlier,ticketTypeId,displayName:'Current Name',version:1,status:'confirmed',createdAt:now,checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:0,...recorded};
+const detail={event,ticketTypes:[{ticketTypeId,name:'Day',capacity:2,confirmedCount:1,waitlistedCount:0,priceMinor:0,currency:null,currencyScale:null}],registrations:[registration],
  history:[{activityId:randomUUID(),action:'registered',at:now,registrationId,actorIdentityId:randomUUID()}]};
 const signup={signupId,shiftId,partyId:earlier,displayName:'Current Name',status:'confirmed',eligible:true,hoursLocked:false,version:1,createdAt:now,...recorded};
 const shift={shiftId,name:'Morning',startsAt:now,endsAt:later,capacity:2,confirmedCount:1,waitlistedCount:0};
