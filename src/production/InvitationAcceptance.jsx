@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import './InvitationAcceptance.css';
+import './WorkspaceSystem.css';
 
 const refusal='We couldn’t accept this invitation. Check your email, password and code. If you already have a Wimblo account, sign in first.';
 const normalize=value=>value.trim().toLowerCase();

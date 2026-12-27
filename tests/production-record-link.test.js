@@ -58,7 +58,7 @@ async function open(path,respond,role='staff',dependencies={}){
  await settle();
  return {page,calls,settle,get tree(){return tree;},html:()=>renderToStaticMarkup(tree),
   shown:()=>find(tree,node=>node.type===relationship)?.props.party.partyId,
-  button:name=>find(tree,node=>node.type==='button'&&renderToStaticMarkup(node).replace(/<[^>]+>/g,'').startsWith(name)),
+  button:name=>find(tree,node=>node.type==='button'&&renderToStaticMarkup(node).replace(/<span[^>]*aria-hidden="true"[^>]*>[^<]*<\/span>/g,'').replace(/<[^>]+>/g,'').startsWith(name)),
   close(){globalThis.window=priorWindow;globalThis.document=priorDocument;}};
 }
 const directory=url=>{

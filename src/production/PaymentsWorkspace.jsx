@@ -8,6 +8,7 @@ import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
 import './Payments.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import './WorkspaceSystem.css';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
 function Summary({row,children,showPrepared=false}){
@@ -161,7 +162,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  function refuse(status,action){close();setView({target,error:failure(status,action)});}
  function saved({command,result}){return load({intentId:result.intentId},{command,result});}
  return <section className="fr-workspace pay-workspace" aria-label="Payments">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><p>Internal intents and test events</p><h1>Payments</h1></div>
    <div className="pay-provider">
     <span>No money collected.</span>
