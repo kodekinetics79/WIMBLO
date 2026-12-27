@@ -726,9 +726,11 @@ test('a statement issued while a refund is in flight never stands as current wit
 });
 
 // ---- receipt email ---------------------------------------------------------------------------------------------------
+// Tenant tables refuse even the owner without a tenant scope.
+const tenantRows=async(sql,values)=>(await fixture.owner.withTransaction(tenantA,session=>session.query(sql,values))).rows;
 const addEmail=async(partyId,address,primary)=>{
   const contactId=randomUUID();
-  await ownerRows("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,$5)",[tenantA,contactId,partyId,address,primary]);
+  await tenantRows("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,$5)",[tenantA,contactId,partyId,address,primary]);
   return contactId;
 };
 
@@ -744,7 +746,7 @@ test('an issued receipt is emailed to the confirmed address on file, recorded wi
   await addEmail(partyId,first,false);
   const other=await addEmail(partyId,second,false);
   assert.deepEqual(await outbox.recipient(about),none,'two addresses and no primary is no address');
-  await ownerRows('UPDATE contact_points SET is_primary=true WHERE tenant_id=$1 AND contact_id=$2',[tenantA,other]);
+  await tenantRows('UPDATE contact_points SET is_primary=true WHERE tenant_id=$1 AND contact_id=$2',[tenantA,other]);
   assert.deepEqual(await outbox.recipient(about),{contactId:other,contactVersion:1,email:second});
   await assert.rejects(()=>outbox.email({...about,contactId:other,contactVersion:2}),conflictSaying(/changed/));
 
@@ -756,12 +758,12 @@ test('an issued receipt is emailed to the confirmed address on file, recorded wi
   assert.ok(results.filter(result=>result.status==='rejected').every(result=>/today/.test(result.reason.message)));
   assert.equal(sent.length,3);assert.ok(sent.every(message=>message.email===second&&message.content.subarray(0,5).toString()==='%PDF-'));
 
-  const events=await ownerRows("SELECT action,details FROM fundraising_events WHERE target_id=$1 AND action LIKE 'document.email%' ORDER BY action",[issued.receiptId]);
+  const events=await tenantRows("SELECT action,details FROM fundraising_events WHERE target_id=$1 AND action LIKE 'document.email%' ORDER BY action",[issued.receiptId]);
   assert.deepEqual(events.map(event=>event.action),[...Array(3).fill('document.email_requested'),...Array(3).fill('document.emailed')]);
   assert.ok(!JSON.stringify(events).includes('@'),'history holds the contact, never the address');
-  const audited=await ownerRows("SELECT count(*)::int AS count FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_id::text=$2 AND action='financial.document.emailed'",[tenantA,issued.receiptId]);
+  const audited=await tenantRows("SELECT count(*)::int AS count FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_id::text=$2 AND action='financial.document.emailed'",[tenantA,issued.receiptId]);
   assert.equal(audited[0].count,3,'the outcome reaches the sensitive audit too');
 
-  await ownerRows('UPDATE people SET is_deceased=true WHERE tenant_id=$1 AND party_id=$2',[tenantA,partyId]);
+  await tenantRows('UPDATE people SET is_deceased=true WHERE tenant_id=$1 AND party_id=$2',[tenantA,partyId]);
   assert.deepEqual(await outbox.recipient(about),{...none,reason:'deceased'});
 });
