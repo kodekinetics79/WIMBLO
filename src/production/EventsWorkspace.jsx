@@ -114,11 +114,11 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
    {event.status==='closed'?<p className="fr-note">Registration and check-in have ended.</p>:null}
   </div>
   <Attendees {...{detail,write,act,locale,access,payments,retry,charge}}/>
-  {access.write&&event.checkedInCount>0?<EventFollowUps key={event.eventId} {...{client,event,access,locale,timeZone}}
+  {access.write&&event.checkedInCount>0?<EventFollowUps key={'follow-ups-'+event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
-  {access.write&&fundraisingEnabled?<EventSponsorships key={event.eventId} {...{client,event,access}} onChanged={()=>setSponsorChanges(n=>n+1)}/>:null}
+  {access.write&&fundraisingEnabled?<EventSponsorships key={'sponsorships-'+event.eventId} {...{client,event,access}} onChanged={()=>setSponsorChanges(n=>n+1)}/>:null}
   {access.write&&fundraisingEnabled?<EventGifts key={'gifts-'+event.eventId} {...{client,detail,access}} changes={sponsorChanges}/>:null}
-  {access.admin?<EventHelperAccess key={event.eventId} client={client} event={event} access={access}/>:null}
+  {access.admin?<EventHelperAccess key={'helpers-'+event.eventId} client={client} event={event} access={access}/>:null}
   <section className="ev-panel" aria-label="Event history">
    <h3>Event history</h3>
    <ol className="ev-list">{history.map(item=>{

@@ -16,6 +16,17 @@ async function read(pending,status=200){
  return response.json();
 }
 
+// The gifts section reads the same sponsorships URL, so a read sent before the save can still be answering.
+// Only a read sent after the save's POST shows the saved agreement.
+function readAfterSave(page,path){
+ let saved=false;
+ const later=new WeakSet();
+ const note=request=>{if(request.method()==='POST')saved=true;else if(saved)later.add(request);};
+ page.on('request',note);
+ return page.waitForResponse(response=>later.has(response.request())&&response.request().method()==='GET'&&
+  new URL(response.url()).pathname===path).finally(()=>page.off('request',note));
+}
+
 async function send(page,scope,label,path,status=200,method='POST'){
  const pending=responseFor(page,path,method);
  await enter(scope,label);
@@ -108,7 +119,7 @@ async function createAgreement(page,base,organization){
  await form.getByLabel(/^Commitment \(USD\)/).fill('2000.75');
  await form.getByLabel(/^Benefit 1/).fill(benefit);
  await checkPanel(page,form);
- const refresh=responseFor(page,base,'GET');
+ const refresh=readAfterSave(page,base);
  const result=await send(page,form,'Create sponsorship',base);
  const agreement=await totals(page,refresh,0,1);
  assert.equal(agreement.sponsorshipId,result.sponsorshipId);
@@ -143,7 +154,7 @@ async function link(page,base,path,gift){
  assert.equal(first.status,200);
  assert.equal(first.result.replayed,false);
  assert.deepEqual(first.body,{requestId:first.result.requestId,expectedVersion:2,giftId:gift.giftId,giftVersion:gift.version});
- const refresh=responseFor(page,base,'GET');
+ const refresh=readAfterSave(page,base);
  const retry=responseFor(page,endpoint,'POST');
  await enter(form,'Retry save');
  const response=await retry;
@@ -190,7 +201,7 @@ async function exercise(page,viewer,account,mobile){
  await button(article(page),'Mark complete').waitFor();
  assert.equal(await button(sponsors(page),'New sponsorship').count(),0);
  await enter(article(page),'Mark complete');
- const refresh=responseFor(page,base,'GET');
+ const refresh=readAfterSave(page,base);
  await send(page,dialog(page,'Complete benefit'),'Confirm completion',path+'/benefits');
  const completed=await totals(page,refresh,0,2);
  assert.deepEqual(completed.benefits,[{name:benefit,completed:true}]);
@@ -212,7 +223,7 @@ async function exercise(page,viewer,account,mobile){
  await enter(row,'Unlink gift');
  const form=dialog(page,'Unlink gift');
  await form.getByLabel(/^Reason/).fill('Correcting an internal match');
- const finalRead=responseFor(page,base,'GET');
+ const finalRead=readAfterSave(page,base);
  await send(page,form,'Confirm unlink',path+'/unlink');
  const final=await totals(page,finalRead,0,4);
  assert.deepEqual(final.links,[{...loaded.links[0],linked:false}]);

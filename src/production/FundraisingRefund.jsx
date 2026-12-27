@@ -2,7 +2,7 @@ import React from 'react';
 import {allocationRemainder,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
 
 // The refund form: all of a gift, or part of it with what stays in each designation. In-kind gifts are full only.
-export function refundForm({gift,giftWord,today,locale,pathOf,reason}){
+export function refundForm({gift,giftWord,today,locale,pathOf,reason,kind='full'}){
   const money=cents=>formatMoney(cents,gift.currency,locale),canPart=gift.giftType!=='in_kind',split=gift.allocations.length>1;
   const isPart=values=>canPart&&values.refundKind==='part',field=row=>`remaining_${row.designationId}`;
   const sumError=clean=>{
@@ -12,7 +12,7 @@ export function refundForm({gift,giftWord,today,locale,pathOf,reason}){
   };
   const fields=[reason,{name:'refundDate',label:'Refund date',type:'date',required:true,min:gift.giftDate,max:today,help:`On or after the ${giftWord} date and not in the future.`},
     ...(canPart?[
-      {name:'refundKind',label:'How much to refund',type:'select',required:true,value:'full',options:[{value:'full',label:'Full refund'},{value:'part',label:'Part of the gift'}]},
+      {name:'refundKind',label:'How much to refund',type:'select',required:true,value:kind,options:[{value:'full',label:'Full refund'},{value:'part',label:'Part of the gift'}]},
       {name:'amount',label:`Amount refunded (${gift.currency})`,type:'money',required:true,when:isPart,help:`Less than ${money(gift.amountCents)}.`,
         validate:value=>value<gift.amountCents?null:`Enter less than ${money(gift.amountCents)}, or choose Full refund.`},
       ...(split?gift.allocations.map((row,index)=>({name:field(row),label:`Remaining in ${pathOf(row.designationId)} (${gift.currency})`,type:'money',allowZero:true,required:true,when:isPart,
