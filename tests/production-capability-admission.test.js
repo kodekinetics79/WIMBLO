@@ -197,6 +197,7 @@ test('Payments admission includes provider-disabled inspection and signed test e
 
 test('Service admission identifies queue management and the case lifecycle',()=>{
  const impl=CAPABILITY_CATALOG.find(item=>item.code==='service').implementation;
+ assert.ok(impl.migrations.includes('91'));
  assert.ok(impl.migrations.includes('66'));
  for(const table of ['service_cases','service_requests','service_queues'])assert.ok(impl.tables.includes(table));
  for(const path of ['queues','queues/:queueId','cases','cases/:caseId',

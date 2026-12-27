@@ -54,10 +54,10 @@ async function createQueue(page,name,description){
  await enter(form,'Save queue');
  const response=await posting,result=await read(response);
  const {queueId,requestId}=result;
- assert.deepEqual(response.request().postDataJSON(),{requestId,expectedVersion:0,name,description,active:true});
+ assert.deepEqual(response.request().postDataJSON(),{requestId,expectedVersion:0,name,description,active:true,targetHours:null});
  assert.deepEqual(result,{requestId,queueId,version:1,active:true,replayed:false});
  const queue=(await read(loading)).queues.find(item=>item.queueId===queueId);
- assert.deepEqual(queue,{queueId,name,description,active:true,version:1});
+ assert.deepEqual(queue,{queueId,name,description,active:true,targetHours:null,version:1});
  await form.waitFor({state:'hidden'});
  await show(page,name);
  await noOverflow(page);

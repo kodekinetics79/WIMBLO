@@ -57,9 +57,9 @@ export async function serviceOnce(ctx,input,work){
  return result;
 }
 
-const latestQueues=`SELECT DISTINCT ON (queue_id) queue_id,name,description,active,version,at
+const latestQueues=`SELECT DISTINCT ON (queue_id) queue_id,name,description,active,target_hours,version,at
  FROM service_queues WHERE tenant_id=$1 ORDER BY queue_id,version DESC`;
-const queueView=r=>({queueId:r.queue_id,name:r.name,description:r.description,active:r.active,version:r.version});
+const queueView=r=>({queueId:r.queue_id,name:r.name,description:r.description,active:r.active,targetHours:r.target_hours??null,version:r.version});
 
 export async function serviceQueues({db,tenantId},page){
  const {rows}=await db.query(`/*service:queues*/ SELECT * FROM (${latestQueues}) latest
@@ -68,7 +68,7 @@ export async function serviceQueues({db,tenantId},page){
 }
 
 export async function currentServiceQueue({db,tenantId},id){
- const {rows:[row]}=await db.query(`/*service:queue*/ SELECT queue_id,name,description,active,version,at
+ const {rows:[row]}=await db.query(`/*service:queue*/ SELECT queue_id,name,description,active,target_hours,version,at
   FROM service_queues WHERE tenant_id=$1 AND queue_id=$2 ORDER BY version DESC LIMIT 1`,[tenantId,id]);
  if(!row)missing();
  return row;
@@ -105,12 +105,12 @@ const caseSource=one=>`SELECT c.case_id,c.version,c.status,c.subject,c.at,c.owne
  CASE WHEN c.owner_identity_id IS NULL THEN false ELSE
   (public.wimblo_crm_customization_role(c.owner_identity_id) IN ('owner','admin','staff')) IS TRUE END AS owner_active,
  c.party_id,p.party_id AS person_id,p.display_name AS party_name,own.version AS party_version,${active} AS party_active,${recordedColumns('c')},
- c.queue_id,q.name AS queue_name,q.version AS queue_version,q.active AS queue_active
+ c.queue_id,q.name AS queue_name,q.version AS queue_version,q.active AS queue_active,q.target_hours AS queue_target_hours
  FROM (SELECT DISTINCT ON (case_id) * FROM service_cases
   WHERE tenant_id=$1 ${one?'AND case_id=$2':''} ORDER BY case_id,version DESC) c
  JOIN parties own ON own.tenant_id=c.tenant_id AND own.party_id=c.party_id
  JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=(public.wimblo_crm_party_group(c.party_id))[1] ${subtypes}
- JOIN LATERAL (SELECT name,version,active FROM service_queues
+ JOIN LATERAL (SELECT name,version,active,target_hours FROM service_queues
   WHERE tenant_id=c.tenant_id AND queue_id=c.queue_id ORDER BY version DESC LIMIT 1) q ON true`;
 
 export const serviceDeadline=value=>value==null?null:new Date(value).toISOString();

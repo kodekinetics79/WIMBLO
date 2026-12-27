@@ -33,7 +33,7 @@ async function login(t,origin,{email,password,secret}){
 const DATASETS={
  memberships:['planName','status','partyId','startsOn','endsOn','cancelledOn'],
  membership_dues:['enrollmentId','status','amountText','amountMinor','currency','currencyScale','assessedAt'],
- service_cases:['queueName','status','openedAt','lastChangedAt','closedAt','reopenedCount']
+ service_cases:['queueName','status','openedAt','lastChangedAt','closedAt','reopenedCount','dueAt','escalated']
 };
 const DATE_FIELD={memberships:'startsOn',membership_dues:'assessedAt',service_cases:'openedAt'};
 const MARKER='Zq7MARKER';
@@ -126,7 +126,8 @@ test('Membership, dues and service case reports match the module screens',{timeo
  for(const row of screenCases){
   const {events}=await staff(`${cases}/${row.caseId}`);
   moduleCases.push({queueName:row.queueName,status:row.status,openedAt:events.at(-1).at,lastChangedAt:row.updatedAt,
-   closedAt:row.status==='closed'?row.updatedAt:null,reopenedCount:events.filter(event=>event.action==='reopen').length});
+   closedAt:row.status==='closed'?row.updatedAt:null,reopenedCount:events.filter(event=>event.action==='reopen').length,
+   dueAt:row.dueAt,escalated:row.escalated?'yes':'no'});
  }
  const moduleRows={memberships:moduleMemberships,membership_dues:moduleDues,service_cases:moduleCases};
 
