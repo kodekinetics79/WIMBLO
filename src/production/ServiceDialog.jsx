@@ -2,25 +2,28 @@ import React,{useEffect,useRef,useState} from 'react';
 import {timeField,toLocal,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createServiceApi,serviceCommand,actionTitle} from './ServiceApi.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
-const confirm={newQueue:'Save queue',editQueue:'Save queue',retireQueue:'Confirm retirement',reopenQueue:'Confirm reopening',
- create:'Create case',assign:'Confirm assignment',move:'Confirm move',wait:'Confirm waiting',resume:'Confirm resume',
+const confirm=item=>({newQueue:'Save queue',editQueue:'Save queue',retireQueue:'Confirm retirement',reopenQueue:'Confirm reopening',
+ create:`Create ${item}`,assign:'Confirm assignment',move:'Confirm move',wait:'Confirm waiting',resume:'Confirm resume',
  close:'Confirm closure',reopen:'Confirm reopening',
- deadline:'Save deadline',removeDeadline:'Confirm removal',escalate:'Confirm escalation','resolve-escalation':'Confirm resolution'};
-const instructions={
- retireQueue:'Stop accepting new cases and moves into this queue. Existing cases keep their history and can still be managed.',
- reopenQueue:'Allow new cases and moves into this queue again.',
- wait:'Mark the case as waiting. This keeps its current owner and queue.',
- resume:'Return the case to open work. This keeps its current owner and queue.',
+ deadline:'Save deadline',removeDeadline:'Confirm removal',escalate:'Confirm escalation','resolve-escalation':'Confirm resolution'});
+const instructions=(item,items)=>({
+ retireQueue:`Stop accepting new ${items} and moves into this queue. Existing ${items} keep their history and can still be managed.`,
+ reopenQueue:`Allow new ${items} and moves into this queue again.`,
+ wait:`Mark the ${item} as waiting. This keeps its current owner and queue.`,
+ resume:`Return the ${item} to open work. This keeps its current owner and queue.`,
  close:'Retain the deadline in history and clear any escalation. No message will be sent.',
- reopen:'Reopen this case in the same queue without a deadline or escalation.',
- deadline:'Waiting does not pause a deadline. A past time marks the case overdue.',
- removeDeadline:'Remove this deadline. The earlier time remains in case history.',
- escalate:'Flag this case for attention. Its owner, queue and deadline stay unchanged.',
- 'resolve-escalation':'Clear this escalation while keeping the case in its current status.'
-};
+ reopen:`Reopen this ${item} in the same queue without a deadline or escalation.`,
+ deadline:`Waiting does not pause a deadline. A past time marks the ${item} overdue.`,
+ removeDeadline:`Remove this deadline. The earlier time remains in ${item} history.`,
+ escalate:`Flag this ${item} for attention. Its owner, queue and deadline stay unchanged.`,
+ 'resolve-escalation':`Clear this escalation while keeping the ${item} in its current status.`
+});
 
 export function ContactPicker({client,party,onChange,onRefused,disabled}){
+ const {terms}=useWording();
  const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[view,setView]=useState(null);
  const input=useRef(null);
  const search=query.trim();
@@ -47,13 +50,13 @@ export function ContactPicker({client,party,onChange,onRefused,disabled}){
  </div>;
  return <div className="svc-identity">
   <label>Find a contact<input ref={input} type="search" maxLength={100} autoComplete="off" disabled={disabled} value={query}
-   placeholder="Person or organization" onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
+   placeholder={`${terms.person.singular} or ${lower(terms.organization.singular)}`} onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
   <small role="status">{!search?'Enter at least one character of a CRM name.':!view?'Searching…':view.error?'Search unavailable. Edit your search to try again.':
    view.rows.length?'Choose the matching record by name and ID.':'No active records on this page.'}</small>
   {view?.rows?.length?<ul className="svc-list svc-options" aria-label="Matching contacts">
    {view.rows.map(match=><li key={match.partyId}>
     <button type="button" disabled={disabled} className="prod-secondary" onClick={()=>{reset();onChange(match);}}>
-     <strong>{match.displayName}</strong><small>{match.partyType} · <code>{match.partyId}</code></small>
+     <strong>{match.displayName}</strong><small>{terms[match.partyType]?lower(terms[match.partyType].singular):match.partyType} · <code>{match.partyId}</code></small>
     </button>
    </li>)}
   </ul>:null}
@@ -66,6 +69,8 @@ export function ContactPicker({client,party,onChange,onRefused,disabled}){
 
 export function ServiceDialog({client,access,action,row,recovery,onClose,onRefused,onSaved}){
  const create=action==='create',route=create||action==='move',assign=action==='assign',queueAction=action.endsWith('Queue');
+ const {terms}=useWording();
+ const item=lower(terms.case.singular),help=instructions(item,lower(terms.case.plural))[action];
  const [zone]=useState(()=>zoneOf(access.timeZone));
  const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',reason:'',subject:'',party:null,queue:null,dueAt:toLocal(row?.dueAt,zone)});
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -105,7 +110,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
  async function submit(e){
   e.preventDefault();if(flight.current)return;
   let command;
-  try{command=pending||serviceCommand(access,action,row,action==='deadline'?{...fields,dueAt:utcWall(fields.dueAt,zone,row.dueAt)}:fields);}
+  try{command=pending||serviceCommand(access,action,row,action==='deadline'?{...fields,dueAt:utcWall(fields.dueAt,zone,row.dueAt)}:fields,terms);}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={command,controller};setBusy(true);setError('');
@@ -114,8 +119,10 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
    result=await createServiceApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400&&!pending)setError('Check the fields before saving again.');
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400&&!pending)setError('Check the fields before saving again.');
    else if(err?.status===400){onRefused(400);return;}
    else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
@@ -125,17 +132,18 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
  const destructive=action==='retireQueue'||action==='close'||action==='removeDeadline';
  const values=pending?.body||fields;
  const label=create?'Queue':'Destination queue';
- return <FundraisingDialog title={actionTitle(action,row)} idPrefix="svc-change" onClose={close}>
-  <form aria-label={actionTitle(action,row)} className="svc-form" onSubmit={submit}>
+ return <FundraisingDialog title={actionTitle(action,row,terms)} idPrefix="svc-change" onClose={close}>
+  <form aria-label={actionTitle(action,row,terms)} className="svc-form" onSubmit={submit}>
    {row?<div className="svc-identity">
     <strong>{row.subject||row.name}</strong>
     {row.partyId?<><span>{row.partyName} · {row.queueName}</span>
+     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <small>CRM record ID <code>{row.partyId}</code></small>
      {assign&&row.ownerIdentityId?<small>Current owner ID <code>{row.ownerIdentityId}</code></small>:null}</>:null}
-    <small>{row.caseId?'Case':'Queue'} ID <code>{row.caseId||row.queueId}</code> · Version {row.version}</small>
+    <small>{row.caseId?terms.case.singular:'Queue'} ID <code>{row.caseId||row.queueId}</code> · Version {row.version}</small>
    </div>:null}
    {row?.dueAt?<span>Recorded deadline <time dateTime={row.dueAt}>{zonedStamp(row.dueAt,zone)}</time></span>:null}
-   {instructions[action]?<p>{instructions[action]}</p>:null}
+   {help?<p>{help}</p>:null}
    {pending?<div className="svc-identity">
     {pending.party?<><strong>{pending.party.displayName}</strong><small>CRM record ID <code>{pending.party.partyId}</code></small></>:null}
     {pending.queue?<span>{pending.queue.name} · Queue version {pending.queue.version} · <code>{pending.queue.queueId}</code></span>:null}
@@ -147,7 +155,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
    </div>:<>
     {action==='newQueue'||action==='editQueue'?<>
      <label>Queue name<input data-autofocus="" maxLength={120} aria-describedby="svc-queue-name-hint" {...bind('name')}/></label>
-     <small id="svc-queue-name-hint">Queue names appear in reports. Do not use a person's name or private details.</small>
+    <small id="svc-queue-name-hint">{`Queue names appear in reports. Do not use ${terms.person.singular==='Person'?"a person's name":`any ${lower(terms.person.singular)}'s name`} or private details.`}</small>
      <label>Description<input maxLength={500} {...bind('description')} required={false}/></label>
     </>:null}
     {action==='deadline'?<>
@@ -183,12 +191,12 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
      {options.members?.length===0&&!row.ownerIdentityId?<p>No active staff are available for assignment.</p>:null}
     </>:null}
     {!queueAction?<><label>Reason<input minLength={3} maxLength={500} {...bind('reason')}/></label>
-     <small>Use 3 to 500 characters. This internal note stays in case history.</small></>:null}
+     <small>Use 3 to 500 characters. This internal note stays in {item} history.</small></>:null}
    </>}
    {busy?<p role="status">Saving…</p>:null}
    {error?<div role="alert" className="prod-inline-error" tabIndex={-1} ref={feedback}>{error}</div>:null}
    <div className="fr-actions">
-    <button type="submit" className={destructive?'prod-danger':''} disabled={busy||(!pending&&(options.loading||options.failed))}>{pending?'Retry save':confirm[action]}</button>
+    <button type="submit" className={destructive?'prod-danger':''} disabled={busy||(!pending&&(options.loading||options.failed))}>{pending?'Retry save':confirm(item)[action]}</button>
     <button type="button" className="prod-secondary" onClick={close}>{pending||busy?'Keep for retry':'Go back'}</button>
    </div>
   </form>

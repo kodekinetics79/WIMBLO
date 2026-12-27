@@ -8,7 +8,10 @@ import {createPostgresPool} from '../../server/persistence/index.js';
 import {createControlRepository} from '../../server/production/controlRepository.js';
 import {createGlobalMfaService} from '../../server/production/mfaService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 
 async function fixture(t,options){
@@ -97,7 +100,11 @@ test('wrong proof, weak or unchanged passwords and foreign targets change nothin
  assert.equal((await f.post(user,'sessions/revoke-others',session,{identityId:other.identityId})).status,400);
  await f.rows("UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=now()-interval '1 hour' WHERE identity_id=$1",[user.identityId]);
  for(const [route,body] of [['password',good],['recovery-codes',{currentPassword:user.password,code:totp(user.secret)}],['sessions/revoke-others',{}]])
-  assert.equal((await f.post(user,route,session,body)).status,403,route+' needs recent authentication');
+  {
+   const refused=await f.post(user,route,session,body);
+   assert.equal(refused.status,403,route+' needs recent authentication');
+   assert.deepEqual(refused.data,signInAgain);
+  }
  assert.deepEqual(await snapshot(),before);
  assert.deepEqual(await codes(),beforeCodes);
  assert.equal(await f.me(session),200);
@@ -163,8 +170,11 @@ test('replaced codes left unacknowledged cannot be re-minted by an old session a
  const before=await storedCodes(f,user);
  for(const password of [user.password,newPassword()])
   assert.equal((await f.call('POST','/api/auth/mfa/recovery/reset',session,{password})).status,409,'the answer does not depend on the password');
- assert.equal((await f.call('POST','/api/auth/mfa/confirm',session,{code:totp(user.secret)})).status,403);
- assert.equal((await f.post(user,'recovery-codes',session,{currentPassword:user.password,code:totp(user.secret)})).status,403);
+ for(const refused of [await f.call('POST','/api/auth/mfa/confirm',session,{code:totp(user.secret)}),
+  await f.post(user,'recovery-codes',session,{currentPassword:user.password,code:totp(user.secret)})]){
+  assert.equal(refused.status,403);
+  assert.deepEqual(refused.data,signInAgain);
+ }
  assert.deepEqual(await storedCodes(f,user),before);
 });
 
@@ -186,7 +196,9 @@ test('an unacknowledged first enrollment can be redelivered until a full sign-in
  await f.restartWeb();
  assert.equal((await f.call('POST','/api/auth/mfa/recovery/reset',session,{password:user.password})).status,409);
  assert.deepEqual(await storedCodes(f,user),before);
- assert.equal((await f.call('POST','/api/auth/mfa/recovery/ack',signedIn,{})).status,403);
+ const late=await f.call('POST','/api/auth/mfa/recovery/ack',signedIn,{});
+ assert.equal(late.status,403);
+ assert.deepEqual(late.data,signInAgain);
  assert.equal((await f.attempt(user,user.password,reset.data.recoveryCodes[0])).status,200,'nobody is stranded: the delivered codes work');
 });
 

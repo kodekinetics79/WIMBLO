@@ -297,18 +297,23 @@ test('Service queues, CRM case intake and retained routing history through HTTPS
  });
 
  const newCase=(partyId,subject)=>staff(cases,create(partyId,{subject,queueVersion:4}));
- await t.test('closed service history blocks both CRM merge directions and a previously reviewed merge commit',async()=>{
+ await t.test('service history never holds a merge back, and a review made before the case was opened still stands',async()=>{
   const left=await person('Duplicate'),right=await person('Duplicate');
   const inspect=(sourcePartyId,targetPartyId)=>owner('/api/crm/merges/preview',{sourcePartyId,targetPartyId,sourceVersion:1,targetVersion:1});
   const prior=await inspect(left,right);
   assert.equal(prior.eligible,true);
   const created=await newCase(left,'Linked to a CRM record');
   await staff(item(created.caseId)+'/close',update(1));
-  assert.equal((await inspect(left,right)).eligible,false);
-  assert.equal((await inspect(right,left)).eligible,false);
-  await owner('/api/crm/merges',{reviewedToken:prior.reviewedToken,reason:'Review synthetic duplicate pair'},409,'POST',{'Idempotency-Key':randomUUID()});
-  const current=await staff(item(created.caseId));
-  assert.deepEqual([current.case.partyId,current.case.status,current.case.partyActive],[left,'closed',true]);
+  for(const review of [await inspect(left,right),await inspect(right,left)]){
+   assert.equal(review.eligible,true);
+   assert.ok(!JSON.stringify(review).includes(created.caseId),'the merge review never reveals a case');
+  }
+  const kept=await staff(item(created.caseId));
+  assert.deepEqual([kept.case.partyId,kept.case.personPartyId,kept.case.status],[left,undefined,'closed']);
+  await owner('/api/crm/merges',{reviewedToken:prior.reviewedToken,reason:'Review synthetic duplicate pair'},200,'POST',{'Idempotency-Key':randomUUID()});
+  // The case keeps the record it was opened on and is shown under the person who was kept.
+  const after=await staff(item(created.caseId));
+  assert.deepEqual([after.case.partyId,after.case.personPartyId,after.case.status],[left,right,'closed']);
  });
 
  await t.test('an imported party remains protected from reversal after case closure',async()=>{

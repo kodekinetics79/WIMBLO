@@ -2,10 +2,14 @@ import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {salesScale} from '../../shared/salesMoney.js';
 import {createPaymentsApi,currencies,formatMoney,paymentCommand,titles} from './PaymentsApi.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}){
  const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[view,setView]=useState(null);
  const input=useRef(null);
+ const {terms}=useWording();
+ const partyWord=type=>type==='person'||type==='organization'?lower(terms[type].singular):type;
  const search=query.trim();
  useEffect(()=>{
   if(!search||party||disabled)return;
@@ -30,13 +34,13 @@ export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}
  </div>;
  return <div className="pay-identity">
   <label>Find a contact<input ref={input} type="search" maxLength={100} autoComplete="off" disabled={disabled} value={query}
-   placeholder="Person or organization" onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
+   placeholder={`${terms.person.singular} or ${lower(terms.organization.singular)}`} onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
   <small role="status">{!search?'Enter at least one character of a CRM name.':!view?'Searching…':view.error?'Search unavailable. Edit your search to try again.':
    view.rows.length?'Choose the matching record by name and ID.':'No active records on this page.'}</small>
   {view?.rows?.length?<ul className="pay-list pay-options" aria-label="Matching contacts">
    {view.rows.map(match=><li key={match.partyId}>
     <button type="button" disabled={disabled} className="prod-secondary" onClick={()=>{reset();onChange(match);}}>
-     <strong>{match.displayName}</strong><small>{match.partyType} · <code>{match.partyId}</code></small>
+     <strong>{match.displayName}</strong><small>{partyWord(match.partyType)} · <code>{match.partyId}</code></small>
     </button>
    </li>)}
   </ul>:null}
@@ -66,6 +70,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
  const [review,setReview]=useState(recovery||null),[pending,setPending]=useState(recovery||null);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null),feedback=useRef(null),heading=useRef(null),editor=useRef(null);
+ const {terms}=useWording(),giftWord=lower(terms.gift.singular);
  const prepare=action==='prepare',partial=action==='refund'||action==='dispute';
  const editing=(prepare||partial)&&!review,adjusting=row?.status==='simulated';
  useEffect(()=>()=>flight.current?.controller.abort(),[client]);
@@ -79,7 +84,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
  async function submit(e){
   e.preventDefault();if(flight.current)return;
   let command;
-  try{command=pending||review||paymentCommand(access,provider,action,row,fields,balances);}
+  try{command=pending||review||paymentCommand(access,provider,action,row,fields,balances,terms);}
   catch(err){setError(err.message);return;}
   if(editing){setReview(command);setError('');return;}
   const controller=new AbortController(),{signal}=controller;
@@ -89,11 +94,14 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
   try{result=await createPaymentsApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(err?.status)){
+   // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
+   if(err?.code==='PARTY_MERGED'){
+    if(recoveryRef?.current?.command===command)recoveryRef.current=null;
+    setPending(null);setReview(null);setError(err.message);
+   }else if([400,401,403,404,409].includes(err?.status)){
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
     onRefused(err.status,action);return;
-   }
-   setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');
+   }else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted){
    if(recoveryRef?.current?.command===command)recoveryRef.current=null;
@@ -117,9 +125,10 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     </select></label>
     </>:<div className="pay-identity">
      <strong>{row.partyName}</strong>
+     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>
      <p>Available to simulate <strong>{formatMoney({...row,amountMinor:totals.availableMinor})}</strong></p>
-     <small>Test only. No money moves and no gift or receipt changes.</small>
+     <small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>
     </div>}
     <label>Amount<input ref={partial?editor:null} name="amount" type="text" autoComplete="off" inputMode="decimal" required maxLength={40}
      aria-describedby="pay-precision" value={fields.amount} onChange={e=>update('amount',e.target.value)}/></label>
@@ -128,12 +137,13 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     <h3 tabIndex={-1} ref={heading}>{reviews[action]}</h3>
     <div className="pay-identity">
      <strong>{prepare?review.partyName:row.partyName}</strong>
+     {!prepare&&row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
      <small>CRM record ID <code>{item.partyId}</code></small>
      {row?<small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>:null}
     </div>
     <strong className="pay-amount">{formatMoney({...item,amountMinor})}</strong>
     <p>{descriptions[action]}</p>
-    {adjusting?<small>Test only. No money moves and no gift or receipt changes.</small>:null}
+    {adjusting?<small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>:null}
    </div>}
    {busy?<p role="status">Saving…</p>:null}
    {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}

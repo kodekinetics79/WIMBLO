@@ -29,3 +29,7 @@
 }
 .prod-auth .auth-setup-options button { min-height: 44px; padding-inline: .25rem; text-decoration: underline; text-underline-offset: .2em }
 .prod-auth .auth-setup-options button:focus-visible { outline: 3px solid var(--river); outline-offset: 2px }
+.prod-auth .auth-forgot summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--river); text-decoration: underline; text-underline-offset: .2em }
+.prod-auth .auth-forgot summary:focus-visible { outline: 3px solid var(--river); outline-offset: 2px }
+/* The signed-in address is one long word: let it wrap inside the padding, at 320 px too. */
+.still-signed-in { grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere }

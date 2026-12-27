@@ -4,6 +4,7 @@ import {
  createMembershipAccess,membershipOnce,insertMembership,membershipPlans,currentMembershipPlan,checkPlanName,
  membershipEnrollments,membershipHistory,currentMembershipTerm,requireMembershipParty,checkMembershipOverlap
 } from './membershipRepository.js';
+import {requireUnmerged} from './partyGroup.js';
 
 const stale=()=>persistenceFail(C.CONFLICT,'The plan or enrollment changed. Reload before continuing.');
 const events={enroll:'membership.enrolled',renew:'membership.renewed',cancel:'membership.cancelled'};
@@ -49,6 +50,7 @@ async function writeTerm(ctx,enrollmentId,action,body){
  if(action!=='cancel'){
   const plan=await currentMembershipPlan(ctx,planId);
   if(!plan.active||plan.version!==planVersion)stale();
+  if(action==='enroll')await requireUnmerged(ctx.db,ctx.tenantId,partyId);
   await requireMembershipParty(ctx,partyId,partyVersion);
   await checkMembershipOverlap(ctx,planId,partyId,enrollmentId,startsOn,endsOn);
  }

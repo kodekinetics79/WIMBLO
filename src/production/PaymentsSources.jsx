@@ -1,59 +1,74 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,formatMoney} from './PaymentsApi.js';
 import {sourceApi,sourceCommand,verifySourceResult} from './PaymentsSourcesApi.js';
+import {stillHeld} from './PaymentsSettlementApi.js';
+import {useWording} from './wording.jsx';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+
 
 function Reference({item}){
+ const {terms}=useWording(),gift=terms.gift.singular;
  return <div className="pay-identity">
-  <strong>{item.label||(item.kind==='gift'?'Gift':'Membership dues')}</strong>
-  <small>{item.kind==='gift'?'Gift ID':'Enrollment ID'} <code>{item.sourceId}</code></small>
-  <small>{item.kind==='gift'?'Gift version '+item.sourceVersion:'Term '+item.termVersion+' · Assessment version '+item.sourceVersion}</small>
+  <strong>{item.label||(item.kind==='gift'?gift:'Membership dues')}</strong>
+  <small>{item.kind==='gift'?gift+' ID':'Enrollment ID'} <code>{item.sourceId}</code></small>
+  <small>{item.kind==='gift'?gift+' version '+item.sourceVersion:'Term '+item.termVersion+' · Assessment version '+item.sourceVersion}</small>
  </div>;
 }
 function message(status){
  if(status===401||status===403)return 'Check access to the source module and sign in again before retrying.';
  if(status===409||status===404)return 'The source or comparison changed. Refresh before reviewing again.';
- return 'Unable to verify this comparison. Refresh to try again.';
+ return 'Unable to verify this comparison. Refresh the settlement to try again.';
 }
 
-export default function PaymentsSources({client,access,provider,sources={},row,partyName,recoveryRef,onGuard}){
+const untouched={refundedMinor:0,lostMinor:0,disputedMinor:0};
+
+export default function PaymentsSources({client,access,provider,sources={},row,after=untouched,partyName,recordedName,recoveryRef,onGuard}){
  const [view,setView]=useState({loading:true}),[review,setReview]=useState(null),[busy,setBusy]=useState(false);
  const [pending,setPending]=useState(()=>{
   const recovery=recoveryRef?.current;
   return recovery?.kind==='source'&&recovery.command.settlementId===row.settlementId?recovery.command:null;
  });
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
+ const {terms}=useWording(),giftWord=lower(terms.gift.singular),giftsWord=lower(terms.gift.plural),changed=isBuiltIn(terms.gift.singular)?an(giftWord):giftsWord;
  const {state,results,kind}=view,link=state?.link;
  const gift=sources.gift===true&&row.currencyScale===2,dues=sources.dues===true;
  const canRecover=accessFor(access).write;
  const writable=canRecover&&provider==='test';
- const eligible=row.status==='posted'&&!row.refundMinor&&!row.lossMinor;
- const api=sourceApi(client,row,sources);
+ const posted=row.status==='posted';
+ const held=stillHeld(row,after),changedSince=after.refundedMinor||after.lostMinor||after.disputedMinor;
+ const money=amountMinor=>formatMoney({...row,amountMinor});
+ const api=sourceApi(client,row,sources,after);
  async function read(filter,page=1,saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setReview(null);setView({loading:true});
   try{
    if(filter){
     const data=await api.candidates(filter,page,signal);
-    if(!signal.aborted)setView({kind:filter,state,results:data,focus:true});
+    if(signal.aborted)return;
+    hold.settle();setView({kind:filter,state,results:data,focus:true});
    }else{
     const current=await api.get(signal);if(signal.aborted)return;
+    hold.settle();
     const notice=saved?verifySourceResult(current,saved.command,saved.result):'';
     setView({state:current,notice,focus:Boolean(saved)});
    }
   }catch(err){
-   if(!signal.aborted)setView({error:(saved?'Change accepted. ':'')+message(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({error:(saved?'Change accepted. ':'')+message(err?.status)});
   }finally{if(!signal.aborted)flight.current=null;}
  }
  useEffect(()=>{
-  if(eligible&&accessFor(access).read&&(gift||dues))read();
+  if(posted&&accessFor(access).read)read();
   return ()=>flight.current?.abort();
- },[client,row.settlementId,gift,dues,eligible]);
- useEffect(()=>{if(view.focus||view.error||pending)focus.current?.focus();},[view,pending]);
+ },[client,row.settlementId,gift,dues,posted]);
+ useEffect(()=>{const free=hold.claim();if(free&&(view.focus||view.error||pending))focus.current?.focus();},[view,pending]);
  function select(item,linked){
   if(!writable||flight.current)return;
-  const command=sourceCommand(row,sources,state,item,linked);
+  const command=sourceCommand(row,sources,state,item,linked,after);
   setReview({item,command});onGuard(true);
  }
  function close(){
@@ -64,7 +79,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
   event?.preventDefault();
   if(flight.current||!canRecover||(!pending&&!writable))return;
   const command=pending||review.command;
-  if(!sources[command.body.kind])return;
+  if(command.body.linked&&!sources[command.body.kind])return;
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setBusy(true);onGuard(true);
   if(recoveryRef)recoveryRef.current={kind:'source',command};
@@ -80,42 +95,49 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
   await read(null,1,{command,result});
  }
  if(!accessFor(access).read||row.status!=='posted')return null;
- const hidden=state&&!link&&state.version%2===1;
- const allow=state?.eligible&&writable&&!link&&!hidden;
+ const unread=link&&!sources[link.kind];
+ const allow=state?.eligible&&writable&&!link&&(gift||dues);
  return <section className="pay-panel pay-stack" aria-label="Source comparison">
   <div className="pay-line">
    <h3>Source comparison</h3>
-   {eligible&&(gift||dues)&&!review&&!busy&&(!pending||view.error)?
+   {(gift||dues||link||view.error)&&!review&&!busy&&(!pending||view.error)?
     <button type="button" className="prod-secondary" onClick={()=>read()}>Refresh comparison</button>:null}
   </div>
-  <p>This simulation does not confirm payment, settle a debt or change a gift. Compare the full gross amount before fees.</p>
-  {!eligible?<p>Only simulated payouts without refunds or losses can be compared.</p>:
-   !gift&&!dues?<p>{sources.gift?'Gift comparison requires a two-decimal currency.':'Membership or Fundraising access is required to compare records.'}</p>:
+  <p>This simulation does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}. Compare the amount still held, before fees: the gross amount less any refunds and losses.</p>
+  {changedSince?<div className="pay-stack">
+   <div className="pay-line"><span>Refunded after posting</span><strong>{money(after.refundedMinor)}</strong></div>
+   <div className="pay-line"><span>Lost after posting</span><strong>{money(after.lostMinor)}</strong></div>
+   {after.disputedMinor?<div className="pay-line"><span>In an open dispute</span><strong>{money(after.disputedMinor)}</strong></div>:null}
+   <div className="pay-line"><span>Still held</span><strong>{money(held)}</strong></div>
+  </div>:null}
+  {!gift&&!dues&&!link&&!pending&&!view.error&&!view.notice?<p>{sources.gift?terms.gift.singular+' comparison requires a two-decimal currency.':'Membership or Fundraising access is required to compare records.'}</p>:
    view.loading?<p role="status">Checking the comparison…</p>:
    view.error?<p role="alert" ref={focus} tabIndex={-1}>{view.error}</p>:
    pending?<div role="alert" ref={focus} tabIndex={-1} className="pay-stack">
     <p>Save unconfirmed. Verify the original {pending.body.linked?'comparison':'removal'} before making another change.</p>
-    {canRecover&&sources[pending.body.kind]?<div><button type="button" disabled={busy} onClick={save}>{busy?'Checking…':'Retry save'}</button></div>:
+    {canRecover&&(!pending.body.linked||sources[pending.body.kind])?<div><button type="button" disabled={busy} onClick={save}>{busy?'Checking…':'Retry save'}</button></div>:
      <p>Check your access to the source module before retrying.</p>}
    </div>:<>
     {view.notice?<p className="pay-saved" role="status" tabIndex={-1} ref={focus}>{view.notice}</p>:null}
-    {hidden?<p>The linked record is unavailable. Restore source module access before changing the comparison.</p>:
-     link?<>
-      <strong>{link.current?'Source matches':'Source changed'}</strong>
-      {!link.current?<p>The original record changed or is no longer eligible. Review the stored reference before removing the comparison.</p>:null}
+    {link?<>
+      <strong>{unread?'Record not checked':link.current?'Source matches':'Source changed'}</strong>
+      {unread?<p>The linked record’s details are unavailable while its module is off or paused. You can still remove the comparison.</p>:
+       !link.current?<p>The original record changed or is no longer eligible. Review the stored reference before removing the comparison.</p>:null}
       <Reference item={link}/>
       {writable?<div><button type="button" className="prod-secondary" onClick={()=>select(link,false)}>Remove comparison</button></div>:null}
      </>:<>
       <strong>No comparison</strong>
-      {!state.eligible?<p>Check that the payer is active and the source module is available.</p>:null}
+      {!state.eligible?<p>{after.disputedMinor?'A dispute is open. Records can be compared once it is released or recorded as lost.':
+       held<=0?'Nothing is still held from this payment, so there is no record to compare.':
+       'Check that the payer record has not been merged or removed, and that the source module is available.'}</p>:null}
       {allow?<div className="fr-actions">
        {dues?<button type="button" className="prod-secondary" onClick={()=>read('dues')}>Find dues</button>:null}
-       {gift?<button type="button" className="prod-secondary" onClick={()=>read('gift')}>Find gifts</button>:null}
+       {gift?<button type="button" className="prod-secondary" onClick={()=>read('gift')}>{`Find ${giftsWord}`}</button>:null}
       </div>:null}
      </>}
     {!writable?<p>Comparisons are read-only without write access and the test provider.</p>:null}
     {results&&allow?<div className="pay-stack">
-     <small role="status" tabIndex={-1} ref={focus}>Page {results.page} · {results.candidates.length} eligible {kind==='gift'?'gifts':'dues assessments'}</small>
+     <small role="status" tabIndex={-1} ref={focus}>Page {results.page} · {results.candidates.length} eligible {kind==='gift'?giftsWord:'dues assessments'}</small>
      {results.candidates.length?<ul className="pay-list pay-directory" aria-label="Matching sources">
       {results.candidates.map(item=><li key={item.sourceId+'/'+item.termVersion}>
        <div id={'pay-source-'+item.sourceId+'-'+item.termVersion}>
@@ -124,7 +146,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
        <div><button type="button" className="prod-secondary" aria-describedby={'pay-source-'+item.sourceId+'-'+item.termVersion}
         onClick={()=>select(item,true)}>Review comparison</button></div>
       </li>)}
-     </ul>:<p>No eligible records on this page. Check the payer, currency and gross amount, and whether the record is already linked.</p>}
+     </ul>:<p>No eligible records on this page. Check the payer, currency and amount still held, and whether the record is already linked.</p>}
      <div className="fr-actions">
       {results.page>1?<button type="button" className="prod-secondary" onClick={()=>read(kind,results.page-1)}>Previous sources</button>:null}
       {results.hasMore?<button type="button" className="prod-secondary" onClick={()=>read(kind,results.page+1)}>Next sources</button>:null}
@@ -133,13 +155,15 @@ export default function PaymentsSources({client,access,provider,sources={},row,p
    </>}
   {review?<FundraisingDialog title={review.command.body.linked?'Review comparison':'Remove comparison'} idPrefix="pay-source-dialog" onClose={close}>
    <form className="pay-form" onSubmit={save}>
-    <p>Simulation only. This does not confirm payment, settle a debt or change a gift.</p>
+    <p>Simulation only. This does not confirm payment{giftWord==='payment'?' or settle a debt':`, settle a debt or change ${changed}`}.</p>
     <div className="pay-identity">
      <strong>{partyName}</strong>
+     {recordedName?<div>Recorded under {recordedName}</div>:null}
      <small>Internal posting ID <code>{row.postingId}</code></small>
      <small>Settlement ID <code>{row.settlementId}</code></small>
     </div>
-    <div className="pay-line"><span>Simulated gross</span><strong>{formatMoney({...row,amountMinor:row.grossMinor})}</strong></div>
+    <div className="pay-line"><span>Simulated gross</span><strong>{money(row.grossMinor)}</strong></div>
+    {held!==row.grossMinor?<div className="pay-line"><span>Still held</span><strong>{money(held)}</strong></div>:null}
     <Reference item={review.item}/>
     {review.command.body.linked?<div className="pay-line"><span>Record amount</span><strong>{formatMoney(review.item)}</strong></div>:
      <p>Remove only this comparison. The original record and the internal posting remain unchanged.</p>}

@@ -11,7 +11,7 @@ function component(react=React,source='MemberSelf',page){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
  const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
  const module={exports:{}};
- new Function('require','module','exports','document','Date',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports,page,page?.Date||Date);
+ new Function('require','module','exports','document','Date',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react===React?react:{...react,useContext:context=>context._currentValue};},module,module.exports,page,page?.Date||Date);
  return module.exports;
 }
 const access={role:'owner',admin:true,writable:true};

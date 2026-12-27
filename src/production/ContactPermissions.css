@@ -1,0 +1,32 @@
+.contact-permissions {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 1rem;
+}
+.contact-permissions :is(h3,p,ul,ol) { margin: 0 }
+.contact-permissions ul { list-style: none; padding: 0; display: grid; gap: 1rem }
+.contact-permissions ul > li { display: grid; gap: .5rem; padding-top: 1rem; border-top: 1px solid var(--line); min-width: 0 }
+.contact-permissions :is(form,label) { display: grid; gap: .5rem; min-width: 0 }
+.contact-permissions label { font-weight: 600 }
+.contact-permissions .contact-actions { display: flex; flex-wrap: wrap; gap: .5rem }
+.contact-permissions .contact-held { border: 1px solid var(--alert); border-radius: 6px; padding: .6rem; font-weight: 600 }
+.contact-permissions .contact-state { font-weight: 600 }
+.contact-permissions :is(input,button,summary) { min-height: 44px; min-width: 0; max-width: 100%; font: inherit; scroll-margin-block: 10rem 2rem }
+.contact-permissions :is(input,button) { border: 1px solid var(--river); border-radius: 6px; padding: .6rem; background: var(--paper); color: var(--ink) }
+.contact-permissions input { font-weight: 400 }
+.contact-permissions button { background: var(--river); color: var(--paper); padding-inline: 1rem; justify-self: start }
+.contact-permissions button:enabled:hover { background: var(--ink) }
+.contact-permissions button:disabled { opacity: .6; cursor: not-allowed }
+.contact-permissions summary { cursor: pointer }
+.contact-permissions [aria-invalid] { border-color: var(--alert) }
+.contact-permissions [tabindex] { scroll-margin-block: 10rem 2rem }
+@media (max-width: 480px) {
+  .contact-permissions .contact-actions { display: grid; grid-template-columns: minmax(0,1fr) }
+  .contact-permissions button { justify-self: stretch }
+}

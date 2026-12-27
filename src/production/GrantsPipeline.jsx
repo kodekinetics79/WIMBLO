@@ -25,7 +25,7 @@ export default function GrantsPipeline({client,access,locale,today,seed=null,onO
     setMore({busy:true,error:null});
     try{
       const page=await api.listGrants({...queryOf(applied),cursor:resource.data.nextCursor});
-      resource.setData({grants:[...resource.data.grants,...page.grants.filter(item=>!resource.data.grants.some(known=>known.grantId===item.grantId))],nextCursor:page.nextCursor});
+      resource.setData({grants:[...resource.data.grants,...page.grants.filter(item=>!resource.data.grants.some(known=>known.grantId===item.grantId))],nextCursor:page.nextCursor,baseCurrency:resource.data.baseCurrency});
       setMore({busy:false,error:null});
     }catch(error){setMore({busy:false,error:describeGrantsError(error)});}
   }
@@ -34,7 +34,7 @@ export default function GrantsPipeline({client,access,locale,today,seed=null,onO
   const created=(message,grant)=>{setCreating(false);onOpen(grant.grantId);};
   return <section className="fr-gifts gr-pipeline" aria-labelledby="gr-pipeline-title">
     <header className="fr-panel-head"><h2 id="gr-pipeline-title">Grant pipeline</h2>{access.writable?<button type="button" onClick={()=>setCreating(true)}>New grant</button>:null}</header>
-    {creating?<GrantsEditDialog client={client} today={today} defaultCurrency={grants[0]?.currency||''} onClose={()=>setCreating(false)} onDone={created} onReload={resource.reload}/>:null}
+    {creating?<GrantsEditDialog client={client} today={today} defaultCurrency={grants[0]?.currency||''} baseCurrency={resource.data?.baseCurrency} onClose={()=>setCreating(false)} onDone={created} onReload={resource.reload}/>:null}
     <form className="fr-filters" aria-label="Grant filters" noValidate onSubmit={apply}>
       {selectField({prefix:'gr-pipeline',name:'stage',label:'Stage',value:filters.stage,onChange:set,placeholder:'Any stage',options:GRANT_STAGES})}
       <GrantsFunderPicker client={client} value={filters.funder} required={false} label="Funder" inputId="gr-pipeline-funder" onChange={funder=>setFilters(current=>({...current,funder}))}/>
@@ -56,7 +56,7 @@ export default function GrantsPipeline({client,access,locale,today,seed=null,onO
         <th scope="col">Next milestone</th>
         <th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{grants.map(item=><tr key={item.grantId}>
-        <th scope="row">{item.name}</th><td>{item.funderName}</td><td>{statusBadge(item.stage,GRANT_STAGES)}</td>
+        <th scope="row">{item.name}</th><td>{item.funderPersonName??item.funderName}{item.funderRecordedName?<div>Recorded under {item.funderRecordedName}</div>:null}</td><td>{statusBadge(item.stage,GRANT_STAGES)}</td>
         <td className="fr-num">{money(item.requestedCents,item.currency)}</td><td className="fr-num">{Number.isSafeInteger(item.awardedCents)?money(item.awardedCents,item.currency):'Not awarded'}</td>
         <td>{item.applicationDeadline}{['prospect','preparing'].includes(item.stage)&&item.applicationDeadline<today?<> <span className="fr-flag"><span aria-hidden="true">!</span> Deadline passed</span></>:null}</td>
         <td>{item.nextMilestoneDue?`${item.nextMilestoneDue}${item.openMilestoneCount?` (${item.openMilestoneCount} open)`:''}`:'None'}</td>

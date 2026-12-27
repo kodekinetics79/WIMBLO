@@ -1,4 +1,5 @@
 import {checkAttention,checkDecision,parseDeadline,verifyOverview} from './ServiceAttention.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 const base='/service/cases',queueBase='/service/queues';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const version=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647;
@@ -6,10 +7,14 @@ const text=v=>typeof v==='string'&&Boolean(v.trim());
 const bool=v=>typeof v==='boolean';
 const line=(v,min,max)=>typeof v==='string'&&v.isWellFormed()&&!/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u.test(v)&&
  [...v.trim()].length>=min&&v.trim().length<=max;
-export const titles={newQueue:'New queue',editQueue:'Edit queue',retireQueue:'Retire queue',reopenQueue:'Reopen queue',
- create:'New case',assign:'Assign owner',move:'Move case',wait:'Mark waiting',resume:'Resume case',close:'Close case',reopen:'Reopen case',
- deadline:'Set deadline',removeDeadline:'Remove deadline',escalate:'Escalate case','resolve-escalation':'Resolve escalation'};
-export const actionTitle=(action,row)=>action==='deadline'&&row?.dueAt?'Change deadline':titles[action];
+const actionTitles=terms=>{
+ const one=lower(terms.case.singular);
+ return {newQueue:'New queue',editQueue:'Edit queue',retireQueue:'Retire queue',reopenQueue:'Reopen queue',
+  create:`New ${one}`,assign:'Assign owner',move:`Move ${one}`,wait:'Mark waiting',resume:`Resume ${one}`,close:`Close ${one}`,reopen:`Reopen ${one}`,
+  deadline:'Set deadline',removeDeadline:'Remove deadline',escalate:`Escalate ${one}`,'resolve-escalation':'Resolve escalation'};
+};
+export const titles=actionTitles(resolveTerms());
+export const actionTitle=(action,row,terms=resolveTerms())=>action==='deadline'&&row?.dueAt?'Change deadline':actionTitles(terms)[action];
 export const states={open:'Open',waiting:'Waiting',closed:'Closed'};
 const stamp=v=>text(v)&&v.endsWith('Z')&&Number.isFinite(Date.parse(v));
 const eligible=v=>v&&id(v.identityId)&&text(v.displayName)&&['owner','admin','staff'].includes(v.role)&&(!('status' in v)||v.status==='active');
@@ -26,6 +31,7 @@ function validCase(row){
  check(id(row.caseId)&&version(row.version)&&line(row.subject,1,160)&&stamp(row.updatedAt));
  check(id(row.queueId)&&version(row.queueVersion)&&line(row.queueName,1,120)&&bool(row.queueActive));
  check(id(row.partyId)&&text(row.partyName)&&bool(row.partyActive)&&Object.hasOwn(states,row.status));
+ check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
  check((row.ownerIdentityId===null||id(row.ownerIdentityId))&&bool(row.ownerActive)&&(!row.ownerActive||row.ownerIdentityId));
 }
 function transition(item,prior){
@@ -73,7 +79,7 @@ export function caseActions(row,access){
  return ['assign','move',row.status==='open'?'wait':'resume','deadline',...(row.dueAt?['removeDeadline']:[]),
   row.escalated?'resolve-escalation':'escalate','close'];
 }
-export function serviceCommand(access,action,row,fields){
+export function serviceCommand(access,action,row,fields,terms=resolveTerms()){
  const rights=accessFor(access);
  check(rights.write&&Object.hasOwn(titles,action),'This action is unavailable.');
  const requestId=crypto.randomUUID(),isQueue=action.endsWith('Queue');
@@ -90,11 +96,11 @@ export function serviceCommand(access,action,row,fields){
  const {party,queue,owner}=fields,reason=fields.reason.trim();
  const body={requestId,reason};
  if(action==='create'){
-  check(!row&&activeParty(party),'Choose an active CRM person or organization.');
+  check(!row&&activeParty(party),`Choose an active CRM ${lower(terms.person.singular)} or ${lower(terms.organization.singular)}.`);
   check(line(fields.subject,1,160),'Enter a subject of 1 to 160 characters on one line.');
   Object.assign(body,{subject:fields.subject.trim(),partyId:party.partyId,partyVersion:party.version});
  }else{
-  validCase(row);check(caseActions(row,access).includes(action),'Refresh the current case before continuing.');
+  validCase(row);check(caseActions(row,access).includes(action),`Refresh the current ${lower(terms.case.singular)} before continuing.`);
   body.expectedVersion=row.version;
  }
  if(action==='create'||action==='move'){
@@ -146,7 +152,7 @@ export function createServiceApi(client){
   },
   async search(query,offset,signal){
    check(line(query,1,100)&&Number.isSafeInteger(offset)&&offset>=0);
-   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset)});
+   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+params,{signal});
    check(Array.isArray(parties)&&parties.length<=8);
    const rows=parties.filter(activeParty).map(({partyId,partyType,status,version,displayName})=>({partyId,partyType,status,version,displayName}));
@@ -183,7 +189,7 @@ export function createServiceApi(client){
   }
  };
 }
-export function verifySaved(data,{command,result}){
+export function verifySaved(data,{command,result},terms=resolveTerms()){
  const {body,action,row}=command;
  if(command.isQueue){
   const queue=data.queues.find(q=>q.queueId===result.queueId);
@@ -202,5 +208,5 @@ export function verifySaved(data,{command,result}){
   if(action==='assign')check(event.ownerIdentityId===body.ownerIdentityId);
   if(action==='deadline')check(event.dueAt===body.dueAt);
  }
- return item.version>result.version?'Change saved. A newer case decision is shown.':'Case saved.';
+ return item.version>result.version?`Change saved. A newer ${lower(terms.case.singular)} decision is shown.`:`${terms.case.singular} saved.`;
 }

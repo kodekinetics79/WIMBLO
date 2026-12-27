@@ -98,7 +98,7 @@ test('default disabled exposes zero sent, allows staff review and never attempts
  const {options,input,simulated,state}=await setup();
  const disabled=createMarketingRunService({...options,provider:undefined});
  assert.deepEqual(await disabled.status(read),{mode:'disabled',sent:0,current:true,eligible:true,run:null});
- await assert.rejects(disabled.simulate(input),{status:409});
+ await assert.rejects(disabled.simulate(input),{status:409,message:'Not available yet: no email provider is connected.'});
  await assert.rejects(disabled.status({...read,campaignId:randomUUID()}),{status:404});
  state.campaign.status='draft';await assert.rejects(disabled.status(read),{status:409});
  assert.equal(simulated.length+state.receipts.size,0);

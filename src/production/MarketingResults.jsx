@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {createResultsApi} from './MarketingResultsApi.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {hourDuration} from './VolunteerHourApi.js';
@@ -25,21 +26,23 @@ function Money({gifts}){
 export default function MarketingResults({client,campaign,onRefused}){
  const [days,setDays]=useState(30),[view,setView]=useState({loading:true});
  const flight=useRef(null),alert=useRef(null);
+ const hold=useLoadFocus();
  async function load(window,manual=false){
-  flight.current?.abort();
+  flight.current?.abort();hold.start();
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({loading:true});
   try{
    const data=await createResultsApi(client).results(campaign,window,signal);
-   if(!signal.aborted)setView({data});
+   if(signal.aborted)return;
+   hold.settle();setView({data});
   }catch(err){
    if(signal.aborted)return;
    if([401,403,404].includes(err?.status)){onRefused(err.status);return;}
-   setView({error:'Could not load the results. Refresh to try again.',manual});
+   hold.settle();setView({error:'Could not load the results. Refresh to try again.',manual});
   }
  }
  useEffect(()=>{load(days);return ()=>flight.current?.abort();},[client,campaign.campaignId,campaign.version]);
- useEffect(()=>{if(view.error&&view.manual)alert.current?.focus();},[view]);
+ useEffect(()=>{const free=hold.claim();if(free&&view.error&&view.manual)alert.current?.focus();},[view]);
  const {data}=view,run=data?.basis==='test_run';
  return <section className="mk-recipient-review mk-stack" aria-label="Campaign results">
   <h3>{run?'After the test run. No email was sent.':'Results'}</h3>

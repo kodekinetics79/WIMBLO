@@ -168,6 +168,16 @@ test('repository list and detail queries stay tenant-scoped and honor bounded pa
   assert.equal(listed.length,1);
   const listCall=f.calls.find(call=>call.sql.includes('/*party:list*/'));
   assert.match(listCall.sql,/WHERE p\.tenant_id=\$1/);
+  assert.doesNotMatch(listCall.sql,/status<>'merged'/,'merged records stay in the default list');
+});
+
+test('merged records can be left out of a party search before the limit is applied',async()=>{
+  const f=scriptedPool(()=>({rows:[],rowCount:0})),repository=createCrmRepository({tenantPool:f.pool,clock});
+  await repository.listParties(tenantId,{search:'ann',limit:8,excludeMerged:true});
+  const {sql,values}=f.calls.find(call=>call.sql.includes('/*party:list*/'));
+  assert.ok(sql.indexOf("p.status<>'merged'")>0&&sql.indexOf("p.status<>'merged'")<sql.indexOf('LIMIT'));
+  assert.deepEqual(values,[tenantId,null,'ann',8,0]);
+  await assert.rejects(()=>repository.listParties(tenantId,{excludeMerged:'yes'}),{code:PERSISTENCE_CODES.INVALID});
 });
 
 test('repository stale party updates roll back without event history',async()=>{

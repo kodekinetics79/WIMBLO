@@ -80,13 +80,13 @@ test('listReports hides fundraising reports unless the pack is readable, indepen
  const asked=[],calls=[];
  const make=allowed=>createCrmReportingService({tenantPool:poolFor(()=>({rows:[]}),calls),moduleService:{authorize:async({code,action})=>{asked.push([code,action]);return {allowed:allowed.includes(code)};}}});
  await make(['core','sales','grants','events','volunteer']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['gifts','pledges','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+ assert.deepEqual(calls.at(-1).values[2],['gifts','pledges','volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
  await make(['core','fundraising','grants','events','volunteer']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+ assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
  await make(['core']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+ assert.deepEqual(calls.at(-1).values[2],['leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
  await make(['core','sales','fundraising','grants','events','volunteer']).listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(calls.at(-1).values[2],['volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+ assert.deepEqual(calls.at(-1).values[2],['volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
  assert.deepEqual(asked.slice(0,3),[['core','read'],['sales','read'],['fundraising','read']]);
  assert.match(calls.at(-1).sql,/tenant_id=\$1 AND state='active' AND dataset<>ALL\(\$3::text\[\]\)/);
 });
@@ -94,7 +94,7 @@ test('listReports hides fundraising reports unless the pack is readable, indepen
 test('id fields accept only uuid values with eq or neq and compile to a typed bind',async()=>{
  const partyId=randomUUID(),{service,calls}=reporting();
  await service.executeReport({tenantId,actorRole:'viewer',definition:{dataset:'gifts',columns:['status'],filters:[{field:'partyId',operator:'eq',value:partyId},{field:'campaignId',operator:'neq',value:partyId.toUpperCase()}]}});
- assert.match(calls[0].sql,/party_id=\$2::uuid AND campaign_id<>\$3::uuid/);
+ assert.match(calls[0].sql,/party_id=ANY\(\(SELECT public\.wimblo_crm_party_group\(\$2::uuid\)\)::uuid\[\]\) AND campaign_id<>\$3::uuid/);
  assert.equal(calls[0].values[1],partyId);
  for(const [operator,value] of [['contains',partyId],['gte',partyId],['lte',partyId],['eq','not-a-uuid'],['eq',"' OR 1=1 --"],['eq',''],['eq',123],['eq',null],['eq',[partyId]],['eq',`${partyId} `],['eq','00000000-0000-0000-0000-00000000000']])
   assert.throws(()=>validateReportDefinition({dataset:'gifts',columns:['status'],filters:[{field:'pledgeId',operator,value}]}),/filter/i,`${operator} ${String(value)}`);
@@ -230,7 +230,7 @@ test('designation grouping sums allocation amounts and counts distinct gifts and
  const result=await summary.summarize({tenantId,actorRole:'viewer',groupBy:'designation'});
  const sql=sqlOf(calls,'summary').sql;
  assert.match(sql,/COUNT\(DISTINCT g\.gift_id\)::text AS gift_count/);
- assert.match(sql,/COUNT\(DISTINCT g\.party_id\)::text AS donor_count/);
+ assert.match(sql,/COUNT\(DISTINCT COALESCE\(merged\.person_id,g\.party_id\)\)::text AS donor_count/);
  assert.match(sql,/SUM\(a\.amount_cents\) FILTER \(WHERE g\.gift_type<>'in_kind'\)/);
  assert.match(sql,/SUM\(a\.amount_cents\) FILTER \(WHERE g\.gift_type='in_kind'\)/);
  assert.equal(result.rows[0].label,'Scholarships');

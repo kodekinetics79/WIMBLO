@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -22,7 +23,7 @@ const source=path=>readFileSync(new URL(path,root),'utf8');
 
 function transform(path){
   const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?React:id.endsWith('.css')?{}:{__esModule:true,default:()=>null};
+  const require=id=>id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]??{__esModule:true,default:()=>null};
   new Function('require','module','exports',code)(require,module,module.exports);
   return module.exports;
 }
@@ -283,7 +284,7 @@ test('errors classify into conflict, forbidden, unavailable, not-found and valid
   assert.match(describeGrantsError(refusal(409,'x')).message,/This record changed; reload/);
   assert.deepEqual([describeGrantsError(refusal(404,'x')).kind,describeGrantsError(refusal(404,'x')).message],['not-found','Not found or not available to your role.']);
   assert.deepEqual([describeGrantsError(refusal(403,'x','MODULE_UNAVAILABLE')).kind,describeGrantsError(refusal(403,'x','MODULE_UNAVAILABLE')).message],['unavailable','Grants is not available for this organization.']);
-  assert.equal(describeGrantsError(refusal(403,'Recent authentication is required.')).kind,'reauth');
+  assert.equal(describeGrantsError(refusal(403,'Recent authentication is required.','SIGN_IN_AGAIN')).kind,'reauth');
   assert.equal(describeGrantsError(refusal(403,'nope')).kind,'forbidden');
   assert.deepEqual([describeGrantsError(refusal(400,'Amount is invalid.')).kind,describeGrantsError(refusal(400,'Amount is invalid.')).message],['invalid','Amount is invalid.']);
   assert.equal(describeGrantsError(Object.assign(new Error('offline'),{code:'NETWORK_ERROR',status:0})).kind,'network');
@@ -355,6 +356,7 @@ test('the funder picker searches parties but shows only organizations and offers
   input.props.onChange({target:{value:'riv'}});tree=h.render(props);
   h.effects().at(-1).fn();await flush();tree=h.render(props);
   assert.match(client.calls[0].path,/^\/crm\/parties\?/);assert.equal(queryOf(client.calls[0].path).search,'riv');assert.equal(queryOf(client.calls[0].path).type,'organization');
+  assert.equal(queryOf(client.calls[0].path).excludeMerged,'true','merged records are left out before the limit');
   const text=textOf(tree);
   assert.match(text,/Riverbend Community Fund/);assert.match(text,/Harbor Trust/);assert.doesNotMatch(text,/Morgan Rivera/,'a person can never be a funder');
   assert.doesNotMatch(renderToStaticMarkup(tree),/Create|Add (a )?(funder|organization)|New organization/i);
@@ -608,7 +610,31 @@ test('editing a grant sends only changes with the version, clears optional text 
   assert.deepEqual(fieldNames(late),['name','requestedCents','applicationDeadline','externalRef','notes'],'the funder and currency cannot change after preparing');
 });
 
+test('the grant currency field refuses currencies without two decimals but keeps the one a grant already has',()=>{
+  const h=hookHarness('src/production/GrantsEditDialog.jsx'),client=stubClient({});
+  const fresh=h.render(editProps(client));
+  for(const code of ['HUF','PKR','IDR','COP'])assert.ok(!specNamed(fresh,{},'currency').validate(code,{}),code);
+  for(const code of ['JPY','KRW','kwd','BHD','TND'])assert.match(specNamed(fresh,{},'currency').validate(code,{}),/two decimal places/,code);
+  const legacy=h.render(editProps(client,{grant:grant({stage:'preparing',currency:'JPY'})}));
+  assert.ok(!specNamed(legacy,{},'currency').validate('JPY',{}));
+  assert.match(specNamed(legacy,{},'currency').validate('KWD',{}),/two decimal places/);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
+// The saved base currency of the workspace.
+test('the grant form always accepts the workspace base currency, and both places that open it pass it on',async()=>{
+  const form=hookHarness('src/production/GrantsEditDialog.jsx').render(editProps(stubClient({}),{baseCurrency:'JPY'})),spec=specNamed(form,{},'currency');
+  assert.ok(!spec.validate('JPY',{}));assert.equal(spec.value,'JPY');
+  assert.match(spec.validate('KWD',{}),/two decimal places/);
+  const client=stubClient({'GET /grants':{grants:[],nextCursor:null,baseCurrency:'JPY'},[`GET /grants/${ID(100)}`]:{grant:grant(),baseCurrency:'JPY'}}),api=createGrantsApi(client);
+  assert.equal((await api.listGrants({})).baseCurrency,'JPY');
+  assert.equal((await api.getGrant(ID(100))).baseCurrency,'JPY');
+  const pipeline=hookHarness('src/production/GrantsPipeline.jsx'),props=pipelineProps(client,{seed:{pipeline:{grants:[grant()],nextCursor:null,baseCurrency:'JPY'}}});
+  let tree=pipeline.render(props);buttonLabelled(tree,'New grant').props.onClick();tree=pipeline.render(props);
+  assert.equal(find(tree,node=>node.type?.name==='GrantsEditDialog').props.baseCurrency,'JPY');
+  assert.match(source('src/production/GrantsDetail.jsx'),/<GrantsEditDialog \{\.\.\.common\} baseCurrency=\{data\.baseCurrency\}\/>/);
+});
+
 // Pipeline: a table (never drag and drop), filters, cursor paging, text status.
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1024,4 +1050,12 @@ test('grants source stays inside the house rules: no network, storage, dialogs, 
   assert.ok(grants.length>100,'grants CSS block exists');
   assert.doesNotMatch(grants,/#[0-9a-fA-F]{3,8}\b|rgba?\(|gradient|box-shadow/);
   assert.deepEqual([...new Set([...grants.matchAll(/max-width:(\d+)px/g)].map(match=>match[1]))].sort(),['700','900']);
+});
+
+test('pipeline and grant detail name a merged funder as it is now and say which record holds the grant',()=>{
+  const merged={funderName:'Old Funder',funderPersonId:ID(11),funderRecordedName:'Old Funder',funderPersonName:'New Funder'};
+  const {default:Pipeline}=bundle('src/production/GrantsPipeline.jsx');
+  assert.match(html(Pipeline,pipelineProps(stubClient({}),{seed:{pipeline:{grants:[grant(merged)],nextCursor:null}}})),/<td>New Funder<div>Recorded under Old Funder<\/div><\/td>/);
+  const markup=detailMarkup({},{detail:detail({grant:grant(merged)}),reconciliation:reconciliation()});
+  assert.match(markup,/<p>New Funder<\/p>/);assert.match(markup,/Recorded under Old Funder, an earlier record of this organization/);
 });

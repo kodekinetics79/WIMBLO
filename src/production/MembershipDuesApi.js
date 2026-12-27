@@ -1,12 +1,12 @@
 import {salesScale,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import {accessFor} from './MembershipApi.js';
 
-const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
-const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&!s.startsWith('0000')&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
-const positive=n=>Number.isSafeInteger(n)&&n>0;
-const line=(value,min,max)=>typeof value==='string'&&value.isWellFormed()&&[...value.trim()].length>=min&&value.trim().length<=max&&
+export const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+export const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&!s.startsWith('0000')&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+export const positive=n=>Number.isSafeInteger(n)&&n>0;
+export const line=(value,min,max)=>typeof value==='string'&&value.isWellFormed()&&[...value.trim()].length>=min&&value.trim().length<=max&&
  !/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u.test(value);
-function check(ok,message='Could not verify dues.'){if(!ok)throw new Error(message);}
+export function check(ok,message='Could not verify dues.'){if(!ok)throw new Error(message);}
 function currencyValid({currency,currencyScale}){
  check(typeof currency==='string'&&[0,2,3].includes(currencyScale)&&salesScale(currency)===currencyScale);
 }

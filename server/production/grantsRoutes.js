@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {MAX_MONEY_CENTS} from './fundraisingRules.js';
 import {DOCUMENT_CATEGORIES,DOCUMENT_SOURCES,DOCUMENT_STATUSES,DOCUMENT_VISIBILITIES,GRANT_STAGES,MILESTONE_KINDS} from './grantsRules.js';
+import {roleCheck} from './recentSignIn.js';
 
 // Grants pack routes (plan section 4), one router at /api/grants. Guards mirror fundraising: reads need session, module read, any member role;
 // writes need session, CSRF, recent authentication, module write, then the role list, so a disabled pack never reveals role detail.
@@ -74,10 +75,10 @@ export function installGrantsRoutes(app,{grantsService,requireTenantSession,requ
   if(!app||typeof app.use!=='function')throw new TypeError('Grants routes require an Express app.');
   if(!grantsService||typeof grantsService!=='object')throw new TypeError('Grants routes require grantsService.');
   requireFunctions({requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule},['requireTenantSession','requireCsrf','requireRecentAuthentication','requireModule'],'Grants routes');
-  const roleGate=(roles,label)=>(req,res,next)=>{
+  const roleGate=(roles,label)=>roleCheck((req,res,next)=>{
     if(!roles.includes(req.productionSession?.membership?.role))return persistenceFail(PERSISTENCE_CODES.ISOLATION,`An authorized grants ${label} role is required.`);
     next();
-  };
+  });
   const read=[requireTenantSession,requireModule('grants','read'),roleGate(READ_ROLES,'read')];
   const write=(roles=WRITE_ROLES)=>[requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule('grants','write'),roleGate(roles,'write')];
   const staff=write(WRITE_ROLES),admin=write(ADMIN_ROLES),service=grantsService,router=express.Router();

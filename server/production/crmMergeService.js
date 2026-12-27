@@ -1,15 +1,19 @@
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,canonicalJson} from '../persistence/contract.js';
+import {mergeBlockers} from './crmMergeBlockers.js';
 
 // MAX_SCAN caps the page offset. The duplicate scan holds the write gate, so it also has a time budget.
-const POLICY='unreferenced-v1',MAX_SCAN=1000,SCAN_BATCH=5000,SCAN_BUDGET_MS=2000,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const POLICY='history-v2',MAX_EARLIER=50,MAX_SCAN=1000,SCAN_BATCH=5000,SCAN_BUDGET_MS=2000,UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const readRoles=new Set(['owner','admin','staff','viewer']),writeRoles=new Set(['owner','admin']);
 const fail=(code,message)=>persistenceFail(code,message);
+// A commit refusal raised after replay has found no saved merge for this key: this request has merged nothing, and the screen may unlock.
+const notSaved=message=>persistenceFail(C.CONFLICT,message,{mergeNotSaved:true});
 const uuid=value=>{if(typeof value!=='string'||!UUID.test(value))fail(C.INVALID,'A valid party or actor identity is required.');return value.toLowerCase();};
 const version=value=>{if(!Number.isSafeInteger(value)||value<1)fail(C.INVALID,'A positive saved version is required.');return value;};
 const digest=value=>createHash('sha256').update(canonicalJson(value)).digest('hex');
 const iso=value=>value instanceof Date?value.toISOString():value;
-const blocked=()=>[{code:'MERGE_UNAVAILABLE',message:'Merge unavailable; additional review is required.'}];
+// The database raises these when what was reviewed no longer holds at the moment of writing.
+const REFUSED_AT_COMMIT=new Set(['crm_merge_stale_review','crm_merge_audit_conflict']);
 export const normalizeDuplicateName=value=>String(value??'').normalize('NFC').trim().replace(/\s+/gu,' ').toLowerCase().normalize('NFC');
 
 function party(snapshot,{version:replacementVersion,status,updatedAt}={}){
@@ -51,21 +55,28 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
   if(!row?.snapshot?.party)fail(C.NOT_FOUND,'Party was not found.');return party(row.snapshot);
  }
  async function facts(session,source,target){
-  const {rows:[row]}=await session.query('/*merge:review*/ SELECT public.wimblo_crm_merge_review($1,$2) AS review',[source,target]);
+  const {rows:[row]}=await session.query('/*merge:review*/ SELECT public.wimblo_crm_merge_review_v2($1,$2) AS review',[source,target]);
   if(!row?.review?.source_snapshot?.party||!row.review.target_snapshot?.party)fail(C.NOT_FOUND,'Party was not found.');return row.review;
  }
  const sign=payload=>{const encoded=Buffer.from(JSON.stringify(payload)).toString('base64url');return `${encoded}.${createHmac('sha256',secret).update(encoded).digest('base64url')}`;};
  function verify(token,context){
+  let foreign=false;
   try{
    if(!secret||typeof token!=='string'||token.length>6000)throw Error();
    const [encoded,signature,...rest]=token.split('.');if(rest.length||!encoded||!signature)throw Error();
    const expected=createHmac('sha256',secret).update(encoded).digest(),actual=Buffer.from(signature,'base64url');
    if(actual.length!==expected.length||actual.toString('base64url')!==signature||!timingSafeEqual(expected,actual))throw Error();
    const p=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+   foreign=p.tenantId!==context.tenantId;
    if(p.kind!=='crm-party-merge'||p.policy!==POLICY||p.tenantId!==context.tenantId||p.actorIdentityId!==context.actor||typeof p.expiresAt!=='string'||!Number.isFinite(Date.parse(p.expiresAt))||Date.parse(p.expiresAt)<=now().getTime()||!UUID.test(p.sourcePartyId)||!UUID.test(p.targetPartyId)||p.sourcePartyId===p.targetPartyId||!/^[a-f0-9]{64}$/.test(p.reviewSha256))throw Error();
    for(const key of ['sourceVersion','targetVersion','membershipVersion','moduleVersion'])version(p[key]);
    return p;
-  }catch{fail(C.CONFLICT,'The merge review is stale or invalid. Review the pair again.');}
+  }catch{
+   const message='The merge review is stale or invalid. Review the pair again.';
+   // The saved merge was looked up in this workspace only, so nothing is known about another workspace's review.
+   if(foreign)fail(C.CONFLICT,message);
+   notSaved(message);
+  }
  }
  async function preview(input){
   const source=uuid(input.sourcePartyId),target=uuid(input.targetPartyId),sourceVersion=version(input.sourceVersion),targetVersion=version(input.targetVersion);
@@ -74,9 +85,15 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
   return transaction(input,true,async(session,authorization,context)=>{
    const review=await facts(session,source,target),sourceParty=party(review.source_snapshot),targetParty=party(review.target_snapshot);
    if(sourceParty.version!==sourceVersion||targetParty.version!==targetVersion)fail(C.CONFLICT,'A party changed. Reload and review again.');
-   const eligible=review.eligible===true&&review.inventory_ok===true,expiresAt=eligible?new Date(now().getTime()+15*60_000).toISOString():null;
+   // A listed reason blocks even if the database also said eligible.
+   const eligible=review.eligible===true&&review.inventory_ok===true&&Array.isArray(review.blockers)&&!review.blockers.length,expiresAt=eligible?new Date(now().getTime()+15*60_000).toISOString():null;
    const reviewedToken=eligible?sign({kind:'crm-party-merge',policy:POLICY,nonce:randomUUID(),...context,actorIdentityId:context.actor,sourcePartyId:source,targetPartyId:target,sourceVersion,targetVersion,membershipVersion:authorization.membershipVersion,moduleVersion:authorization.moduleVersion,reviewSha256:digest(review),expiresAt}):null;
-   return {source:sourceParty,target:targetParty,eligible,blockers:eligible?[]:blocked(),reviewedToken,expiresAt,policy:POLICY};
+   let blockers=[];
+   if(!eligible){
+    const {rows:[words]}=await session.query("/*merge:words*/ SELECT config->'organizationType' AS organization_type,config->'wording' AS wording FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'",[context.tenantId]);
+    blockers=mergeBlockers({codes:review.blockers,inventoryOk:review.inventory_ok,partyType:sourceParty.partyType,organizationType:words?.organization_type,wording:words?.wording});
+   }
+   return {source:sourceParty,target:targetParty,eligible,blockers,reviewedToken,expiresAt,policy:POLICY};
   });
  }
  async function commit(input){
@@ -92,10 +109,11 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
     return committed(saved,true);
    }
    const token=verify(input.reviewedToken,context);
-   if(token.membershipVersion!==authorization.membershipVersion||token.moduleVersion!==authorization.moduleVersion)fail(C.CONFLICT,'Authorization changed after review. Review the pair again.');
+   if(token.membershipVersion!==authorization.membershipVersion||token.moduleVersion!==authorization.moduleVersion)notSaved('Authorization changed after review. Review the pair again.');
    const review=await facts(session,token.sourcePartyId,token.targetPartyId);
-   if(review.eligible!==true||review.inventory_ok!==true||digest(review)!==token.reviewSha256)fail(C.CONFLICT,'The merge review changed. Review the pair again.');
-   const {rows:[row]}=await session.query('/*merge:commit*/ SELECT public.wimblo_crm_merge_commit($1,$2::jsonb,$3,$4,$5,$6) AS merge',[randomUUID(),JSON.stringify(review),reason,key,requestSha,token.reviewSha256]);
+   if(review.eligible!==true||review.inventory_ok!==true||digest(review)!==token.reviewSha256)notSaved('The merge review changed. Review the pair again.');
+   const {rows:[row]}=await session.query('/*merge:commit*/ SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6) AS merge',[randomUUID(),JSON.stringify(review),reason,key,requestSha,token.reviewSha256])
+    .catch(error=>{if(REFUSED_AT_COMMIT.has(error.detail?.constraint??error.constraint))notSaved('The merge review changed. Review the pair again.');throw error;});
    if(!row?.merge)fail(C.UNAVAILABLE,'The database did not confirm the merge. Retry the exact request.');
    return committed(row.merge,false);
   });
@@ -130,5 +148,21 @@ export function createCrmMergeService({tenantPool,moduleService,auditService,rev
    return {merge:row?receipt(row):null,target:row?await getParty(session,context.tenantId,row.target_party_id):null,unresolved:source.status==='merged'&&!row};
   });
  }
- return Object.freeze({preview,commit,duplicates,lineage});
+ // Contacts, timeline, tasks, notes and documents stay on the earlier records, so the survivor lists them.
+ // Every member of its group except itself has exactly one merge row as the source.
+ async function readEarlier(session,tenantId,id){
+  const source=await getParty(session,tenantId,id);
+  const {rows}=source.status==='merged'?{rows:[]}:await session.query('/*merge:earlier*/ SELECT p.party_id,p.display_name,to_jsonb(m.created_at) AS merged_at FROM crm_party_merges m JOIN parties p ON p.tenant_id=m.tenant_id AND p.party_id=m.source_party_id WHERE m.tenant_id=$1 AND m.source_party_id=ANY(public.wimblo_crm_party_group($2)) ORDER BY m.created_at DESC,m.merge_id LIMIT $3',[tenantId,id,MAX_EARLIER+1]);
+  return {earlier:rows.slice(0,MAX_EARLIER).map(item=>({partyId:item.party_id,displayName:item.display_name,mergedAt:iso(item.merged_at)})),earlierMore:rows.length>MAX_EARLIER};
+ }
+ // Authorized like opening the record: no write gate and no row locks, so a long import never holds up a reader.
+ // The session guard has already refused a revoked session or membership. A paused Core is refused here too.
+ async function earlier(input){
+  const tenantId=uuid(input.tenantId),id=uuid(input.partyId);
+  if(!readRoles.has(input.actorRole))fail(C.ISOLATION,'This role cannot perform this merge operation.');
+  const access=await moduleService.authorize({tenantId,code:'core',action:'read'});
+  if(!access?.allowed||access.state!=='enabled')fail(C.ISOLATION,'Core access is unavailable.');
+  return tenantPool.withTenantSession(tenantId,session=>readEarlier(session,tenantId,id));
+ }
+ return Object.freeze({preview,commit,duplicates,lineage,earlier});
 }

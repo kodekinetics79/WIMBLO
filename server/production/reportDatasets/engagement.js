@@ -2,10 +2,12 @@
 // module screen it reports on, and every column is chosen: no names of people, emails or free text about a person.
 // None is savable until crm_saved_reports' dataset CHECK is widened (slice R6).
 const EVERYONE=['owner','admin','staff','viewer'];
+// Filtering by a person finds rows recorded under records merged into theirs; the ID shown stays the recorded one.
+const PARTY=['party_id','id',{plainDate:false,person:true}];
 const dataset=(module,table,id,date,source,fields,extra={})=>({
  table,id,date,module,source:`(${source}) AS ${table}`,
  readRoles:EVERYONE,exportRoles:['owner','admin'],recentAuth:false,savable:false,schedulable:true,
- fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type]])=>[name,{column,type}])),...extra
+ fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type,extra]])=>[name,{column,type,...extra}])),...extra
 });
 
 export const ENGAGEMENT_DATASETS=Object.freeze({
@@ -29,7 +31,7 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
    JOIN event_ticket_types t ON t.tenant_id=r.tenant_id AND t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
    WHERE r.tenant_id=$1`,
   {eventId:['event_id','id'],eventName:['event_name','text'],eventStartsAt:['event_starts_at','date'],ticketName:['ticket_name','text'],
-   status:['status','text'],partyId:['party_id','id'],createdAt:['created_at','date'],checkedInAt:['checked_in_at','date']}),
+   status:['status','text'],partyId:PARTY,createdAt:['created_at','date'],checkedInAt:['checked_in_at','date']}),
  // One row per signup, cancelled ones included, as the opportunity screen lists them. The cancellation reason stays out.
  // Reports keep these readable while Core or Volunteers is paused, by design; the screen refuses even reads when Core is.
  volunteer_signups:dataset('volunteer','volunteer_signups','signup_id','shift_starts_at',
@@ -39,7 +41,7 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
    JOIN volunteer_opportunities o ON o.tenant_id=v.tenant_id AND o.opportunity_id=v.opportunity_id
    WHERE v.tenant_id=$1`,
   {opportunityName:['opportunity_name','text'],shiftName:['shift_name','text'],shiftStartsAt:['shift_starts_at','date'],
-   status:['status','text'],partyId:['party_id','id'],createdAt:['created_at','date']}),
+   status:['status','text'],partyId:PARTY,createdAt:['created_at','date']}),
  // As volunteerHours: the latest event of a signup is its record, so corrected and reversed hours count once.
  // The hours screen is closed to viewers and needs the module switched on, not merely readable.
  volunteer_hours:dataset('volunteer','volunteer_hours','signup_id','starts_at',
@@ -51,7 +53,7 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
    JOIN volunteer_signups v ON v.tenant_id=h.tenant_id AND v.opportunity_id=h.opportunity_id AND v.shift_id=h.shift_id AND v.signup_id=h.signup_id
    JOIN volunteer_shifts s ON s.tenant_id=h.tenant_id AND s.opportunity_id=h.opportunity_id AND s.shift_id=h.shift_id
    JOIN volunteer_opportunities o ON o.tenant_id=h.tenant_id AND o.opportunity_id=h.opportunity_id`,
-  {opportunityName:['opportunity_name','text'],shiftName:['shift_name','text'],partyId:['party_id','id'],status:['status','text'],
+  {opportunityName:['opportunity_name','text'],shiftName:['shift_name','text'],partyId:PARTY,status:['status','text'],
    minutes:['minutes','integer'],startsAt:['starts_at','date'],decidedAt:['decided_at','date']},
   {readRoles:['owner','admin','staff'],schedulable:false,requiresEnabled:true})
 });

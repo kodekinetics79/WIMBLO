@@ -125,7 +125,11 @@ test('Volunteer scheduling admission includes shifts, waitlist history and brows
 test('Marketing access names only implemented contact workflows and their local evidence',()=>{
  const impl=CAPABILITY_CATALOG.find(item=>item.code==='marketing').implementation;
  assert.ok(impl.migrations.includes('59'));
- for(const table of ['marketing_contact_events','marketing_requests'])assert.ok(impl.tables.includes(table));
+ for(const table of ['marketing_requests'])assert.ok(impl.tables.includes(table));
+ // Contact permissions are core: they stay when Marketing is off.
+ const core=CAPABILITY_CATALOG.find(item=>item.code==='core').implementation;
+ for(const table of ['marketing_contact_events','party_contact_holds'])assert.ok(core.tables.includes(table)&&!impl.tables.includes(table));
+ assert.ok(core.migrations.includes('86')&&core.ui.includes('src/production/ContactPermissions.jsx'));
  for(const suffix of ['','/:contactId','/:contactId/decisions'])assert.ok(impl.routes.includes('/api/marketing/contacts'+suffix));
  assert.equal(impl.routes.includes('/api/marketing/*'),false);
  assert.ok(impl.ui.includes('src/production/MarketingWorkspace.jsx'));
@@ -178,6 +182,10 @@ test('Payments admission includes provider-disabled inspection and signed test e
  assert.ok(read(impl.e2e).includes('--payment-settlements'));
  assert.ok(impl.migrations.includes('72'));
  assert.ok(impl.tables.includes('payment_source_events'));
+ assert.ok(impl.migrations.includes('88'));
+ assert.ok(impl.tables.includes('payment_offline_events'));
+ assert.ok(impl.ui.includes('src/production/OfflinePayments.jsx'));
+ for(const path of ['/api/payments/offline','/api/payments/offline/:paymentId/void','/api/payment-status'])assert.ok(impl.routes.includes(path));
  for(const path of ['source','candidates'])assert.ok(impl.routes.includes('/api/payments/settlements/:settlementId/'+path));
  assert.ok(read(impl.e2e).includes('--payment-sources'));
 });

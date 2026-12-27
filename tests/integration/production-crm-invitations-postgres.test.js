@@ -6,7 +6,10 @@ import {randomBytes} from 'node:crypto';
 import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const path='/api/auth/invitations';
 
@@ -269,7 +272,9 @@ test('tenant-bound invitations with a synthetic recipient inbox, real MFA and Po
   assert.equal((await changeRecent(new Date(Date.now()-3600000))).length,1);
   try{
    assert.equal((await me(existing)).status,200);
-   assert.equal((await accept(body,existing)).status,403);
+   const refused=await accept(body,existing);
+   assert.equal(refused.status,403);
+   assert.deepEqual(refused.data,signInAgain);
   }finally{await changeRecent(source.recent_authenticated_at);}
   assert.deepEqual(await memberships(email),baseline);
   assert.equal((await current(email)).status,'pending');

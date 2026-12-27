@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {createPaymentAccess,paymentOnce,paymentTestEnabled,paymentIntent,paymentBalances,linkedSettlement,
- currentSettlement,settlementPage,settlementHistory,saveSettlement} from './paymentRepository.js';
+ currentSettlement,settlementPage,settlementHistory,saveSettlement,paymentAfterPosting} from './paymentRepository.js';
 
 const conflict=()=>persistenceFail(C.CONFLICT,'Review the current simulated settlement and capture before continuing.');
 const id=z.string().uuid().transform(value=>value.toLowerCase());
@@ -79,7 +79,9 @@ export function createPaymentSettlementService(options){
   return access(auth,'read',async ctx=>{
    const settlement=present(await currentSettlement(ctx,settlementId));
    const history=await settlementHistory(ctx,settlementId,page);
-   return {settlement,events:history.slice(0,25).map(event),page,hasMore:history.length>25};
+   const result={settlement,events:history.slice(0,25).map(event),page,hasMore:history.length>25};
+   if(settlement.status==='posted')result.afterPosting=await paymentAfterPosting(ctx,settlement.intentId,settlement.intentVersion);
+   return result;
   });
  }
  async function mutate({auth,action,settlementId=null,body}){

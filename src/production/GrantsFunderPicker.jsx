@@ -16,8 +16,8 @@ export default function GrantsFunderPicker({client,value,onChange,error,errorId,
     setStatus('loading');
     const timer=setTimeout(async()=>{
       try{
-        const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&type=organization&limit=8`,{signal:controller.signal});
-        if(current===generation.current){setResults((result.parties||[]).filter(party=>party.partyType==='organization'));setStatus('ready');}
+        const result=await client.request(`/crm/parties?search=${encodeURIComponent(needle)}&type=organization&limit=8&excludeMerged=true`,{signal:controller.signal});
+        if(current===generation.current){setResults((result.parties||[]).filter(party=>party.partyType==='organization'&&party.status!=='merged'));setStatus('ready');}
       }catch(caught){if(caught?.name!=='AbortError'&&current===generation.current)setStatus('error');}
     },delay);
     return()=>{clearTimeout(timer);controller.abort();};
@@ -37,7 +37,7 @@ export default function GrantsFunderPicker({client,value,onChange,error,errorId,
       <li key={party.partyId}>
         <button type="button" onClick={()=>{onChange({partyId:party.partyId,displayName:party.displayName,partyType:party.partyType});setQuery('');}}>
           <strong>{party.displayName}</strong> <small>{party.partyType==='organization'?organization:party.partyType}</small></button></li>)}</ul>:null}
-    <small id={`${inputId}-note`} className="fr-help">Funders come from existing {organization} records. Find or add one in <a href="?view=people">People &amp; organizations</a>.</small>
+    <small id={`${inputId}-note`} className="fr-help">Funders come from existing {organization} records. Find or add one in <a href="?view=people">{`${terms.person.plural} & ${lower(terms.organization.plural)}`}</a>.</small>
     {error?<small id={errorId} className="fr-error">{error}</small>:null}
   </div>;
 }

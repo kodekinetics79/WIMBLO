@@ -1,3 +1,5 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import * as salesMoney from '../shared/salesMoney.js';
 import assert from 'node:assert/strict';
@@ -6,6 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {loadFocusModule} from './load-focus-module.js';
 
 const item={productId:randomUUID(),sku:'KIT-24',name:'Campaign kit',kind:'product',unitPriceCents:435,currency:'USD',version:3,status:'active'};
 const failure=status=>Object.assign(new Error('Private server details'),{status});
@@ -26,7 +29,7 @@ function harness({readOnly=false,synthetic=false,respond,settings={defaultCurren
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='react'?react:name==='./wording.jsx'?{useWording:()=>settings}:name.endsWith('salesMoney.js')?salesMoney:{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='./loadFocus.js'?loadFocusModule(react):name==='react'?react:name==='./wording.jsx'?{useWording:()=>settings}:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
   const result=await respond?.(path,options);
@@ -233,10 +236,27 @@ test('a receipt missing its required catalog scale cannot confirm a create',asyn
  assert.ok(h.button('Retry create'));assert.equal(h.writes()[0].body.unitPriceCents,5);
 });
 
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on the catalog, loading or saving, asks for a new sign-in and keeps the draft',async()=>{
+ const load=harness({respond:async()=>{throw staleSignIn();}});await load.click('Products and services');
+ assert.ok(load.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(load.html(),/do not have access/);
+ const save=harness({respond:async(path,{method})=>{if(method==='PATCH'||method==='POST')throw staleSignIn();}});
+ await createDraft(save);await save.click('Create item');
+ assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE),save.html());assert.equal(save.field('productPrice').props.value,'4.35');
+});
+
 test('a new product starts in the workspace default currency and never assumes one',async()=>{
  for(const [defaultCurrency,expected] of [['GBP','GBP'],[undefined,'']]){
   const h=harness({settings:{defaultCurrency}});
   await h.click('Products and services');h.click('Add product or service');
   assert.equal(h.field('productCurrency').props.value,expected);
  }
+});
+
+test('an unconfirmed catalog item met by an old sign-in says to check before trying again',async()=>{
+ let posts=0;
+ const h=harness({respond:async(path,{method})=>{if(method!=='POST')return;if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw staleSignIn();}});
+ await createDraft(h);await h.click('Create item');await h.click('Retry create');
+ assert.match(h.html(),/Creation is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+ assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
 });

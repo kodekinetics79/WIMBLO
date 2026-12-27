@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {recordedColumns} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Event check-in access is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The requested event or participant is not available.');
@@ -49,17 +50,17 @@ async function assignedEvent(ctx,eventId,version,writeAccess){
 }
 
 async function attendees({db,tenantId},eventId,registrationId=null){
- const {rows}=await db.query(`/*helper:attendees*/ SELECT r.registration_id,p.display_name,t.name AS ticket_name,r.status,r.version
+ const {rows}=await db.query(`/*helper:attendees*/ SELECT r.registration_id,p.display_name,t.name AS ticket_name,r.status,r.version,${recordedColumns('r')}
   FROM event_registrations r JOIN event_ticket_types t
    ON t.tenant_id=r.tenant_id AND t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
-  JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=r.party_id
+  JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=(public.wimblo_crm_party_group(r.party_id))[1]
   JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   WHERE r.tenant_id=$1 AND r.event_id=$2 AND ($3::uuid IS NULL OR r.registration_id=$3)
    AND r.status IN ('confirmed','checked_in') AND p.party_type='person' AND p.status='active'
    AND p.import_retired_at IS NULL AND person.is_deceased=false
   ORDER BY p.display_name,r.registration_id ${registrationId?'FOR UPDATE OF r FOR SHARE OF p,person':''}`,
  [tenantId,eventId,registrationId]);
- return rows.map(r=>({registrationId:r.registration_id,displayName:r.display_name,ticketName:r.ticket_name,status:r.status,version:r.version}));
+ return rows.map(r=>({registrationId:r.registration_id,displayName:r.display_name,ticketName:r.ticket_name,status:r.status,version:r.version,...(r.recorded_name?{recordedName:r.recorded_name}:{})}));
 }
 
 async function once(ctx,requestId,input,run){

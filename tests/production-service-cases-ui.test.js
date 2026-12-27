@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServiceApi,serviceCommand,caseActions,accessFor,verifySaved} from '../src/production/ServiceApi.js';
 
@@ -12,7 +13,7 @@ function component(react=React,source='ServiceWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
  const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
  const module={exports:{}};
- new Function('require','module','exports',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports);
+ new Function('require','module','exports',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react===React?react:{...react,useContext:context=>context._currentValue};},module,module.exports);
  return module.exports;
 }
 const access={role:'owner',admin:true,writable:true};
@@ -279,9 +280,9 @@ test('the browser queue journey waits for the completed queues panel before keyb
  assert.ok(create.indexOf('.waitFor()')<create.indexOf("enter(queuesPanel,'New queue')"),'readiness is awaited before Enter');
  assert.match(prepare,/const queuesPanel=await openQueues\(page\);\n const intake=await createQueue/);
 });
-test('a finished load moves focus to its result unless the person has already moved to another Service control',async()=>{
- const control=(name,inService=true)=>({name,matches:()=>false,closest:selector=>inService&&selector.startsWith('.svc-workspace ')?{}:null});
- const menu=control('menu',false),tab=control('Queues'),opener=control('New case'),heading=control('page',false);
+test('a finished load moves focus to its result unless the person has already moved to another control',async()=>{
+ const element=(name,isControl=true)=>({name,matches:()=>false,closest:selector=>isControl&&selector.startsWith(':is(button')?{}:null});
+ const menu=element('menu'),tab=element('Queues'),opener=element('New case'),heading=element('page heading',false);
  const previous=globalThis.document;
  // Runs the focus effect as React would after a render, against the element that render marks as its result.
  const settle=h=>{
@@ -290,16 +291,26 @@ test('a finished load moves focus to its result unless the person has already mo
   let moved=0;for(const ref of refs)ref.current={focus(){moved++;}};
   h.effect(1);return moved>0;
  };
- const start=async active=>{globalThis.document={activeElement:active};const h=session(p=>data(p));await h.mount();return h;};
+ // The person moves, if at all, while the response is still on its way.
+ const start=async(active,moveTo)=>{globalThis.document={activeElement:active};const h=session(p=>data(p));const mounted=h.mount();if(moveTo)globalThis.document.activeElement=moveTo;await mounted;return h;};
  try{
   let h=await start(menu);
   assert.equal(settle(h),true,'focus still on what started the load');
-  h=await start(menu);globalThis.document.activeElement=heading;
-  assert.equal(settle(h),true,'focus outside Service keeps the existing hand-off');
-  h=await start(menu);globalThis.document.activeElement=tab;
+  h=await start(menu,heading);
+  assert.equal(settle(h),true,'focus that is not on a control keeps the existing hand-off');
+  h=await start(menu,tab);
   assert.equal(settle(h),false,'focus reached the Queues tab while cases were loading');
   // The remembered starting point belongs to one load: a later result or alert must still take focus.
   globalThis.document.activeElement=opener;
   assert.equal(settle(h),true,'a later change is not suppressed by an earlier load');
  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('case update and history times read in the workspace zone and language',async()=>{
+ for(const [timeZone,locale] of [['America/Los_Angeles','de-DE'],['Asia/Tokyo','en-GB']]){
+  const h=session(path=>path.startsWith(casesBase+'/')?detail(record,[events[0]]):data(path,record),{access:{...access,timeZone,locale}});
+  await h.mount();assert.ok(h.html().includes(zonedTime(at,timeZone,locale)),timeZone);
+  await h.click('Open case');const html=h.html();
+  assert.equal(html.split(zonedTime(at,timeZone,locale)).length-1,2,timeZone);assert.doesNotMatch(html,/ UTC/);
+ }
 });

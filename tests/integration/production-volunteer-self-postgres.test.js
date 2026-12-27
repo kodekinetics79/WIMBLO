@@ -8,7 +8,10 @@ import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
 import {fullDetail} from '../e2e/volunteer-reads.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -186,8 +189,8 @@ test('Scoped volunteer self-service through MFA, HTTPS and PostgreSQL',async t=>
    await set(new Date(Date.now()-3600000).toISOString());
    try{await exercise();}finally{await set(original.stamp);}
   };
-  await age(a.owner.identityId,async()=>{await owner(manage,undefined,403);await owner(manage,assignment(1,false),403);});
-  await age(identityId,async()=>{await helper(self,undefined,403);await helper(view(),undefined,403);await helper(primary,attempt,403);});
+  await age(a.owner.identityId,async()=>{await owner(manage,undefined,signInAgain);await owner(manage,assignment(1,false),signInAgain);});
+  await age(identityId,async()=>{await helper(self,undefined,signInAgain);await helper(view(),undefined,signInAgain);await helper(primary,attempt,signInAgain);});
   assert.equal((await assigned()).assigned,true);
  });
 

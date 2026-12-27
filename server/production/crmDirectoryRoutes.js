@@ -1,23 +1,24 @@
 import {hasManagerGrant} from './crmManagerGrants.js';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 export function installCrmDirectoryRoutes(app,{directoryService,requireTenantSession,requireCsrf,requireRecentAuthentication}={}){
  const guards=[requireTenantSession,requireCsrf,requireRecentAuthentication];
  if(guards.some(guard=>typeof guard!=='function'))throw new TypeError('Directory routes require tenant, CSRF and recent authentication guards.');
  const methods=['list','listViews','saveView','removeView','preview','confirm'];
  if(methods.some(method=>typeof directoryService?.[method]!=='function'))throw new TypeError('Directory service is required.');
- const roles=allowed=>(req,res,next)=>{
+ const roles=allowed=>roleCheck((req,res,next)=>{
   if(!allowed.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Directory operation is unavailable.');
   next();
- };
+ });
  const read=[requireTenantSession,roles(['owner','admin','staff','viewer'])];
  const personal=[...read,requireCsrf];
- const reviewed=[...guards,(req,res,next)=>{
+ const reviewed=[...guards,roleCheck((req,res,next)=>{
   if(!['owner','admin'].includes(req.productionSession?.membership?.role)&&!hasManagerGrant(req.productionSession,'bulk')){
    persistenceFail(C.ISOLATION,'Directory operation is unavailable.');
   }
   next();
- }];
+ })];
 
  function handler(method,status=200){
   return async(req,res)=>{

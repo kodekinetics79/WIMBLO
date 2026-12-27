@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -6,7 +7,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createSyntheticEvaluationClient} from '../src/production/syntheticEvaluationClient.js';
-import {DATASET_MODULE,REPORT_DATASETS as SERVER_DATASETS} from '../server/production/crmReportingService.js';
+import {DATASET_MODULE,REPORT_DATASETS as SERVER_DATASETS,csvFromRows} from '../server/production/crmReportingService.js';
 
 const root=new URL('../',import.meta.url),flush=()=>new Promise(resolve=>setTimeout(resolve,0)),source=path=>readFileSync(new URL(path,root),'utf8');
 
@@ -70,7 +71,7 @@ test('the dataset catalogue mirrors the server field names, types and owning pac
     for(const column of REPORT_DATASETS[dataset].defaultColumns)assert.ok(column in REPORT_DATASETS[dataset].fields,`${dataset}.${column}`);
     for(const field of Object.values(REPORT_DATASETS[dataset].fields))assert.ok(field.label.length>1);
   }
-  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
+  assert.deepEqual(Object.keys(REPORT_DATASETS),['parties','tasks','activities','leads','opportunities','gifts','pledges','grants','grant_milestones','events','event_registrations','volunteer_signups','volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
   assert.deepEqual(REPORT_DATASETS.opportunities.defaultColumns,['name','status','amountText','currency']);
 });
 
@@ -185,9 +186,42 @@ test('payment amounts say they are the original amount and settlements offer num
   const labels=dataset=>Object.fromEntries(Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.label]));
   for(const name of ['originalAmountText','originalAmountMinor'])assert.match(labels('payment_records')[name],/^Original amount/);
   assert.equal(labels('settlements').grossMinor,'Gross (smallest currency unit)');
-  assert.equal(labels('settlements').netMinor,'Net (smallest currency unit)');
+  assert.equal(labels('settlements').netText,'Net as entered (text)');
+  assert.equal(labels('settlements').netMinor,'Net as entered (smallest currency unit)');
+  assert.deepEqual(SERVER_DATASETS.settlements.csvHeaders,{netText:labels('settlements').netText,netMinor:labels('settlements').netMinor});
+  const {csv}=csvFromRows([{netText:'USD 1.00',netMinor:100,currency:'USD'}],['netText','netMinor','currency'],{headers:SERVER_DATASETS.settlements.csvHeaders});
+  assert.equal(csv,'Net as entered (text),Net as entered (smallest currency unit),currency\r\nUSD 1.00,100,USD\r\n');
+  const note='Amounts are as entered. Refunds, losses and disputes recorded after posting are not shown.';
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:[core(),payments()],initialDashboard:{total:1}});
+  let tree=h.render(p);choose(tree,'payment_records');tree=h.render(p);
+  assert.ok(!textOf(tree).includes(note));
+  choose(tree,'settlements');tree=h.render(p);
+  assert.ok(textOf(tree).includes(note));
   assert.equal(labels('marketing_campaigns').changedAt,'Latest change');
   assert.equal(labels('marketing_campaigns').emailDelivery,'Email sending');
+});
+
+test('payments recorded by hand are offered like the other payment records and are never called a test',()=>{
+  const offered=(modules,role)=>availableReportDatasets(modules,role).map(item=>item.dataset).includes('offline_payments');
+  const on=[core(),payments()];
+  for(const role of ['owner','admin'])assert.equal(offered(on,role),true,role);
+  for(const role of ['staff','viewer'])assert.equal(offered(on,role),false,role);
+  assert.equal(offered([core(),payments('disabled',off)],'owner'),false);
+  assert.deepEqual(reportAccessForDataset(on,'owner','offline_payments'),{dataset:'offline_payments',canImport:true,canSave:false,canExport:true});
+  const spec=REPORT_DATASETS.offline_payments;
+  assert.equal(spec.label,'Payments recorded by hand');
+  assert.deepEqual(spec.fixedColumns,['recordType']);
+  assert.deepEqual(spec.defaultColumns,['recordType','status','method','receivedOn','netText']);
+  assert.deepEqual([spec.fields.status.choices,spec.fields.method.choices],[['Received','Void'],['Cash','Cheque','Bank transfer']]);
+  assert.equal(spec.fields.netText.label,'Net held (text)');
+  assert.match(spec.dateBasis,/\(UTC\)$/);
+  const words=[spec.label,spec.pulse,spec.noun,spec.dateBasis,spec.note,...Object.values(spec.fields).map(field=>field.label)].join(' | ');
+  assert.doesNotMatch(words,/\btest\b|\bpaid\b|\bsent\b/i);
+  assert.deepEqual(buildReportDefinition({dataset:'offline_payments',columns:['netText']}).definition.columns,['recordType','netText']);
+  const h=hookHarness('src/production/ReportsWorkspace.jsx'),p=props(clientFor(),{modules:on,initialDashboard:{total:1}});
+  let tree=h.render(p);choose(tree,'offline_payments');tree=h.render(p);
+  assert.ok(textOf(tree).includes('Net is what is still held: money returned is taken off, and a void payment has a net of zero.'));
+  assert.equal(named(tree,'column-recordType').props.disabled,true);
 });
 
 test('a status filter offers the wording the report shows',()=>{
@@ -1151,4 +1185,12 @@ test('membership and service datasets are offered only to the roles of those scr
   }
   assert.deepEqual(offered('owner','disabled'),[]);
   for(const dataset of ['memberships','membership_dues','service_cases'])assert.equal(REPORT_DATASETS[dataset].savable,false,dataset);
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on a schedule change is not reported as an access problem',async()=>{
+ const client=clientFor({['GET '+schedulesPath]:fixtureList(schedule),['POST '+schedulesPath+'/'+schedule.scheduleId+'/cancel']:staleSignIn()});
+ const h=await scheduleHarness(client);await h.click('Cancel preparation');
+ const text=textOf(find(h.render(),node=>node.props?.role==='alert'));
+ assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),text);assert.doesNotMatch(text,/access/i);h.unmount();
 });

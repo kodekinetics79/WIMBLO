@@ -8,7 +8,10 @@ import {createPostgresPool} from '../../server/persistence/index.js';
 import {createControlRepository} from '../../server/production/controlRepository.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -184,7 +187,7 @@ test('Revocable member access and private renewal requests through authenticated
   const set=at=>privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3::timestamptz
    WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL`,tenantId,identityId,at);
   await set(new Date(Date.now()-3600000).toISOString());
-  try{await helper(portal,undefined,403);await helper(submit,attempt,403);}finally{await set(prior.stamp);}
+  try{await helper(portal,undefined,signInAgain);await helper(submit,attempt,signInAgain);}finally{await set(prior.stamp);}
  });
 
  await t.test('audit failure leaves no request, receipt, pending indicator or extended term',async()=>{

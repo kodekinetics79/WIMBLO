@@ -5,7 +5,10 @@ import {fileURLToPath} from 'node:url';
 import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const path='/api/auth/members';
 
@@ -170,8 +173,10 @@ test('Core access administration over production HTTPS and PostgreSQL',async t=>
     WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL RETURNING tenant_id`,[tenantId,desktop.owner.identityId]);
   assert.equal(aged.length,1);
   assert.equal((await me(owner)).status,200);
-  assert.equal((await list()).status,403);
-  assert.equal((await patch({expectedVersion:original.version,status:'suspended'})).status,403);
+  for(const refused of [await list(),await patch({expectedVersion:original.version,status:'suspended'})]){
+   assert.equal(refused.status,403);
+   assert.deepEqual(refused.data,signInAgain);
+  }
   assert.deepEqual(await membership(),original);
   assert.deepEqual(await changes(),history);
  });

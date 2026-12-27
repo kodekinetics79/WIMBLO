@@ -29,7 +29,7 @@ test('each grants dataset declares exactly the planned field types and owning mo
   const fields=Object.entries(REPORT_DATASETS[dataset].fields).map(([name,field])=>[name,field.type]);
   assert.deepEqual(fields,expected,dataset);
  }
- assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer',payment_records:'payments',settlements:'payments',marketing_campaigns:'marketing',memberships:'membership',membership_dues:'membership',service_cases:'service'});
+ assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer',payment_records:'payments',settlements:'payments',offline_payments:'payments',marketing_campaigns:'marketing',memberships:'membership',membership_dues:'membership',service_cases:'service'});
 });
 
 test('plain date fields are flagged plain so they are read as ISO text, never shifted by a time zone',async()=>{
@@ -55,7 +55,7 @@ test('date ranges and plain-date filters on the new datasets compare plain dates
 test('id and integer fields filter exactly; money columns come back as numbers',async()=>{
  const funder=randomUUID(),{service,calls}=reporting({rows:[{_id:randomUUID(),name:'G',requested_cents:'250000',awarded_cents:null}]});
  const result=await service.executeReport({tenantId,actorRole:'viewer',definition:{dataset:'grants',columns:['name','requestedCents','awardedCents'],filters:[{field:'funderPartyId',operator:'eq',value:funder},{field:'requestedCents',operator:'gte',value:1000}]}});
- assert.match(calls[0].sql,/funder_party_id=\$2::uuid AND requested_cents>=\$3/);
+ assert.match(calls[0].sql,/funder_party_id=ANY\(\(SELECT public\.wimblo_crm_party_group\(\$2::uuid\)\)::uuid\[\]\) AND requested_cents>=\$3/);
  assert.deepEqual(result.rows,[{name:'G',requestedCents:250000,awardedCents:null}]);
  assert.throws(()=>validateReportDefinition({dataset:'grants',columns:['name'],filters:[{field:'funderPartyId',operator:'contains',value:'x'}]}),/filter/i);
 });
@@ -88,8 +88,8 @@ test('a disabled grants pack refuses execute, dashboard, save and export of gran
 test('saved reports of the grants datasets are hidden from the list while the grants pack is unreadable',async()=>{
  const withGrants=reporting({codes:['core','sales','fundraising','grants','events','volunteer'],rows:[]}),without=reporting({codes:['core','sales','fundraising','events','volunteer'],rows:[]});
  await withGrants.service.listReports({tenantId,actorRole:'viewer'});await without.service.listReports({tenantId,actorRole:'viewer'});
- assert.deepEqual(withGrants.calls[0].values[2],['volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases']);
- assert.deepEqual([...without.calls[0].values[2]].sort(),['grant_milestones','grants','marketing_campaigns','membership_dues','memberships','payment_records','service_cases','settlements','volunteer_hours']);
+ assert.deepEqual(withGrants.calls[0].values[2],['volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases']);
+ assert.deepEqual([...without.calls[0].values[2]].sort(),['grant_milestones','grants','marketing_campaigns','membership_dues','memberships','offline_payments','payment_records','service_cases','settlements','volunteer_hours']);
 });
 
 // ---- role row filter ----

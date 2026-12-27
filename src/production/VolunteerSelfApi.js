@@ -1,4 +1,5 @@
 import {readPreference,validLead} from './VolunteerReminderApi.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 const base='/volunteer-self/opportunities';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const text=v=>typeof v==='string'&&Boolean(v.trim());
@@ -32,12 +33,12 @@ function shiftView({shiftId,name,startsAt,endsAt,capacity,available,signup,leadM
 function accessPath({opportunityId}){
  check(id(opportunityId));return '/volunteer/opportunities/'+opportunityId+'/access';
 }
-export function grantCommand(opportunity,helper,person,value){
+export function grantCommand(opportunity,helper,person,value,terms=resolveTerms()){
  const {identityId,assigned,version}=helper;
  check(id(identityId)&&typeof assigned==='boolean'&&(positive(version)||!assigned&&version===0));
  check(assigned||opportunity.status==='open','Access can only be granted for an open opportunity.');
  const partyId=assigned?helper.partyId:person?.partyId;
- check(id(partyId),'Choose the matching person from the results.');
+ check(id(partyId),`Choose the matching ${lower(terms.person.singular)} from the results.`);
  return {opportunityId:opportunity.opportunityId,path:accessPath(opportunity),
   body:{requestId:crypto.randomUUID(),identityId,expectedVersion:version,assigned:!assigned,partyId,reason:reason(value)}};
 }

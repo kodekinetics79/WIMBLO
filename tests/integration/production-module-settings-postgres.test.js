@@ -9,7 +9,10 @@ import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionApp} from '../../server/production/app.js';
 import {totp} from '../../server/mfa.js';
 import {applyMigrations,applicationRoleGrants,controlPlaneRoleGrants,createPostgresPool} from '../../server/persistence/index.js';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const BASE_URL=process.env.WIMBLO_FOUNDATION_VERIFY_PG_URL||'postgres://wimblo_admin:wimblo-foundation@127.0.0.1:57733/wimblo_foundation';
 const ident=value=>{assert.match(value,/^[a-z_][a-z0-9_]{0,62}$/);return `"${value}"`;};
 
@@ -113,6 +116,6 @@ test('module settings over HTTP: lifecycle, roles, stale version, dependency, re
  const after=await events(owners.a);assert.equal(after.state,'suspended');assert.equal(after.version,6);
 
  time+=60*60*1000;
- assert.equal((await change(owners.a,'events','enable',6)).status,403,'an old sign-in cannot change modules');
+ assert.deepEqual(await change(owners.a,'events','enable',6),signInAgain,'an old sign-in cannot change modules');
  assert.equal((await events(owners.a)).state,'suspended');
 });

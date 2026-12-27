@@ -1,9 +1,13 @@
 import React,{useRef,useState} from 'react';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const newStage=(name,probability,kind='open')=>({stageId:crypto.randomUUID(),name,kind,probability:String(probability)});
 const initialStages=()=>[newStage('Discovery',20),newStage('Proposal',60),newStage('Won',100,'won'),newStage('Lost',0,'lost')];
 
 export default function PipelineSetup({client,pipeline=null,additional=false,onReady,onCancel,onReload,onVerify}){
+ const {terms}=useWording();
  const editing=Boolean(pipeline),title=editing?'Edit sales pipeline':additional?'Add sales pipeline':'Set up sales pipeline';
  const [name,setName]=useState(pipeline?.name??(additional?'':'Sales pipeline'));
  const [stages,setStages]=useState(()=>editing?pipeline.stages.map(s=>({...s,probability:String(s.probability)})):initialStages());
@@ -73,18 +77,18 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
    if(editing&&![400,422].includes(e.status)){
     setReload(true);
     if(e.status===409)setError('The pipeline changed or a stage has recorded history. Reload the pipeline. Stages with history keep their original names.');
-    else if([401,403].includes(e.status))setError('You no longer have permission to edit this pipeline. Reload to check your access.');
+    else if([401,403].includes(e.status))setError(signInAgain(e)||'You no longer have permission to edit this pipeline. Reload to check your access.');
     else setError('We could not confirm the changes. Reload the pipeline to check the saved settings.');
    }else if(additional&&retry&&[400,401,403,409,422].includes(e.status)){
     // A concurrent edit may prevent replay even though the initial create succeeded.
     setReload(true);
-    setError('The first request may have succeeded. Check for the saved pipeline before creating another.');
+    setError(unconfirmedSignIn(e,'Setup is still unconfirmed.')||'The first request may have succeeded. Check for the saved pipeline before creating another.');
    }else if(additional&&e.status===409){
     setError('Use a unique pipeline name. If the problem continues, reload and check your default pipeline.');
-   }else if(!retry&&[400,403,422].includes(e.status))setError(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.');
+   }else if(!retry&&[400,403,422].includes(e.status))setError(signInAgain(e)||(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.'));
    else{
     setRetry(body);
-    setError('We could not confirm setup. Retry with the same settings to open the saved pipeline or finish creating it.');
+    setError(unconfirmedSignIn(e,'Setup is still unconfirmed.')||'We could not confirm setup. Retry with the same settings to open the saved pipeline or finish creating it.');
    }
    saving.current=false;
    setBusy(false);
@@ -92,7 +96,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
  }
  return <section className="pipeline-workspace pipeline-setup">
   {editing||additional?<h2>{title}</h2>:<h1>{title}</h1>}
-  <p>{editing?'Stages with history keep their names. Changing a default probability leaves current opportunity values unchanged.':'Choose how leads move through your sales process.'}</p>
+  <p>{editing?`Stages with history keep their names. Changing a default probability leaves current ${lower(terms.opportunity.singular)} values unchanged.`:'Choose how leads move through your sales process.'}</p>
   <form aria-label={title} onSubmit={submit}>
    <label>Pipeline name<input aria-label="Pipeline name" autoFocus={editing||additional} maxLength={200} value={name} onChange={e=>setName(e.target.value)} required disabled={locked}/></label>
    {editing||additional?<h3>Stages</h3>:<h2>Stages</h2>}

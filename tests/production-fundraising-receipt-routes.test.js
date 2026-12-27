@@ -259,3 +259,33 @@ test('PDF routes run behind the export guard and answer the stored bytes, never 
   assert.deepEqual(exportCalls,[['owner','admin','staff']]);
   assert.equal(calls.length,3);
 });
+
+test('statement routes: viewers preview and read, staff write, bodies are strict, 201 on a new statement and 200 on a replay',async()=>{
+  const calls=[],written=[];
+  const statementService=Object.fromEntries(['previewStatement','listStatements','getStatement','issueStatement','voidStatement','reissueStatement']
+    .map(name=>[name,async input=>{calls.push([name,input]);return name==='voidStatement'?{status:'voided'}:{replayed:input.requestId===giftId};}]));
+  const build=role=>{
+    const app=express();app.use(express.json());
+    const router=express.Router(),stub=stubGuards(role,{csrf:(req,res,next)=>{written.push(req.path);next();}});
+    installFundraisingReceiptRoutes(router,{receiptService:recordingService().service,statementService,guards:stub.guards});
+    app.use('/api/fundraising',router);
+    app.use((error,req,res,next)=>res.status(error.status||500).json({code:error.code??'ERROR'}));
+    return app;
+  };
+  const wanted={partyId,basis:'calendar',year:2026},issue={...wanted,requestId:receiptId,previewSha256:digest};
+  const writes=[['/statements',issue],[`/statements/${receiptId}/void`,{reasonCode:'other'}],[`/statements/${receiptId}/reissue`,{...issue,reasonCode:'other'}]];
+  const viewer=build('viewer');
+  assert.equal((await request(viewer,'/statements/preview',{method:'POST',body:wanted})).status,200);
+  assert.equal((await request(viewer,'/statements?year=2026&status=issued')).status,200);
+  assert.equal((await request(viewer,`/statements/${receiptId}`)).status,200);
+  for(const [path,body] of writes)assert.equal((await request(viewer,path,{method:'POST',body})).status,403,path);
+  assert.equal(calls.length,3,'a refused viewer never reaches the service');
+  const staff=build('staff');written.length=0;
+  assert.deepEqual(await Promise.all(writes.map(([path,body])=>request(staff,path,{method:'POST',body}).then(response=>response.status))),[201,200,201]);
+  assert.equal(written.length,3,'every write runs behind the CSRF guard');
+  assert.equal((await request(staff,'/statements',{method:'POST',body:{...issue,requestId:giftId}})).status,200,'a replayed request is not a second statement');
+  const before=calls.length;
+  for(const [path,body] of writes)for(const extra of [{tenantId},{actorRole:'owner'},{cashCents:1}])
+    assert.equal((await request(staff,path,{method:'POST',body:{...body,...extra}})).status,400,path);
+  assert.equal(calls.length,before);
+});

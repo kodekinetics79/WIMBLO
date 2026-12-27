@@ -4,6 +4,7 @@ import {
  createServiceAccess,serviceOnce,insertService,serviceQueues,currentServiceQueue,checkQueueName,
  requireServiceParty,requireServiceOwner,serviceCases,currentServiceCase,serviceHistory,serviceDeadline,serviceOverview
 } from './serviceRepository.js';
+import {requireUnmerged} from './partyGroup.js';
 
 const stale=()=>persistenceFail(C.CONFLICT,'The case or queue changed. Reload before continuing.');
 const events={create:'created',assign:'assigned',move:'moved',wait:'waiting',resume:'resumed',close:'closed',reopen:'reopened',
@@ -34,6 +35,7 @@ async function destination(ctx,{queueId,queueVersion}){
 
 async function intake(ctx,body){
  const {partyId,partyVersion,subject}=body;
+ await requireUnmerged(ctx.db,ctx.tenantId,partyId);
  await requireServiceParty(ctx,partyId,partyVersion);
  return {partyId,partyVersion,subject,...await destination(ctx,body),version:1,status:'open',ownerIdentityId:null,dueAt:null,escalated:false};
 }

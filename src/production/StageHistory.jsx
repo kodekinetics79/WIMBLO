@@ -1,7 +1,10 @@
 import React,{useEffect,useState} from 'react';
 import './StageHistory.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 function Timeline({client,opportunity,stages}){
+ const {terms}=useWording();
  const [page,setPage]=useState(null),[offset,setOffset]=useState(0),[retry,setRetry]=useState(0);
  const {opportunityId,version}=opportunity;
  useEffect(()=>{
@@ -17,7 +20,7 @@ function Timeline({client,opportunity,stages}){
  const name=id=>stages.find(stage=>stage.stageId===id)?.name??'Previous stage';
  const changePage=value=>{setPage(null);setOffset(value);};
  if(!page)return <p role="status">Loading stage history…</p>;
- if(page.stale)return <p role="alert">This opportunity changed. Reload the board for its latest history.</p>;
+ if(page.stale)return <p role="alert">This {lower(terms.opportunity.singular)} changed. Reload the board for its latest history.</p>;
  if(page.error)return <div><p role="alert">Stage history is unavailable.</p><button type="button" onClick={()=>{setPage(null);setRetry(retry+1);}}>Try history again</button></div>;
  return <>
   {page.events.length?<ol aria-label="Stage changes" start={offset+1}>{page.events.map(event=><li key={event.eventId}>

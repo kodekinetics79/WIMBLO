@@ -8,7 +8,7 @@ const ACTIVE_OPERATOR=`EXISTS(SELECT 1 FROM wimblo_platform.platform_operators o
     WHERE o.identity_id=actor AND o.revoked_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM wimblo_platform.memberships m WHERE m.identity_id=actor AND m.status='active'))`;
 
-export const platformMigrations=migration=>[migration(81,'platform-operators',[
+export const platformMigrations=migration=>[migration(89,'platform-operators',[
  driftCheck('platform operators'),
  // A trigger function that trusts NEW.tenant_id must not be attachable by anyone but its owner.
  'REVOKE ALL ON FUNCTION wimblo_platform.mirror_sensitive_event() FROM PUBLIC',
@@ -52,5 +52,5 @@ export const platformMigrations=migration=>[migration(81,'platform-operators',[
   END $fn$`,
  'REVOKE ALL ON FUNCTION wimblo_platform.platform_workspaces(uuid) FROM PUBLIC',
  'REVOKE ALL ON FUNCTION wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text) FROM PUBLIC',
- repin(81)
+ repin(89)
 ])];

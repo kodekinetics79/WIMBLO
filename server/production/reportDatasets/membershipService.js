@@ -7,10 +7,12 @@ import {MEMBERSHIP_STATUS_SQL} from '../membershipRepository.js';
 // Recorded decision: these reports stay readable while Core or the module is paused, as in the other report groups,
 // although the module screens themselves need Core switched on. A disabled module is refused by the report gate.
 const STAFF=['owner','admin','staff'];
+// Filtering by a person finds rows recorded under records merged into theirs; the ID shown stays the recorded one.
+const PARTY=['party_id','id',false,true];
 const dataset=(module,table,id,date,source,fields,extra={})=>({
  table,id,date,module,source:`(${source}) AS ${table}`,
  readRoles:STAFF,exportRoles:['owner','admin'],recentAuth:true,savable:false,schedulable:false,
- fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type,plainDate=false]])=>[name,{column,type,plainDate}])),...extra
+ fields:Object.fromEntries(Object.entries(fields).map(([name,[column,type,plainDate=false,person]])=>[name,{column,type,plainDate,...(person?{person}:{})}])),...extra
 });
 
 export const MEMBERSHIP_SERVICE_DATASETS=Object.freeze({
@@ -21,7 +23,7 @@ export const MEMBERSHIP_SERVICE_DATASETS=Object.freeze({
    FROM (SELECT DISTINCT ON (enrollment_id) * FROM membership_terms WHERE tenant_id=$1 ORDER BY enrollment_id,version DESC) t
    JOIN membership_terms first_term ON first_term.tenant_id=t.tenant_id AND first_term.enrollment_id=t.enrollment_id AND first_term.version=1
    JOIN membership_plans plan ON plan.tenant_id=t.tenant_id AND plan.plan_id=t.plan_id AND plan.version=t.plan_version`,
-  {planName:['plan_name','text'],status:['status','text'],partyId:['party_id','id'],startsOn:['starts_on','date',true],
+  {planName:['plan_name','text'],status:['status','text'],partyId:PARTY,startsOn:['starts_on','date',true],
    endsOn:['ends_on','date',true],cancelledOn:['cancelled_on','date',true]},
   {datePlain:true}),
  // One row per assessed term from its latest decision. A voided row keeps the time it was assessed.

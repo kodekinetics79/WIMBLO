@@ -9,10 +9,11 @@ import {grantOperator,revokeOperator} from '../server/production/platformOperato
 
 // Grant or revoke a platform operator. Runs with the migration-owner credential; the web has no route that can do this.
 //
-//   NODE_ENV=production PLATFORM_CONFIRM=PLATFORM_OPERATOR MIGRATION_DATABASE_URL=... OPERATOR_EMAIL=... \
-//   OPERATOR_NAME=... OPERATOR_PASSWORD=... MFA_ENCRYPTION_KEY=... node scripts/platform-operator.mjs grant
+//   NODE_ENV=production PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... OPERATOR_NAME=... node scripts/platform-operator.mjs grant
 //
-// revoke needs only the first four. MFA_ENCRYPTION_KEY must be the web runtime's own, or the code will never verify there.
+// MIGRATION_DATABASE_URL, MFA_ENCRYPTION_KEY and OPERATOR_PASSWORD come from the environment (silent prompt, see the runbook),
+// never the command line. revoke needs only the confirmation, the email and the database URL.
+// MFA_ENCRYPTION_KEY must be the web runtime's own, or the code will never verify there.
 
 const redact=message=>String(message).replace(/postgres(?:ql)?:\/\/\S+/gi,'[redacted]');
 

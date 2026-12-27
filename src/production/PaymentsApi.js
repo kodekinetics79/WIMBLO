@@ -1,4 +1,6 @@
 import {salesScale,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
+import {NO_PAYMENT_PROVIDER} from '../../shared/providerNotices.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 const base='/payments/intents';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -23,13 +25,14 @@ export function accessFor(access){
  const read=Boolean(access?.admin&&['owner','admin'].includes(access.role));
  return {read,write:Boolean(read&&access.writable)};
 }
-function record({intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt}){
+function record({intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt,recordedName,personPartyId}){
+ check(recordedName===undefined||text(recordedName)&&id(personPartyId));
  check(id(intentId)&&id(partyId)&&text(partyName)&&bool(partyActive)&&bool(partyVersionCurrent));
  check(Number.isSafeInteger(amountMinor)&&amountMinor>0&&[0,2,3].includes(currencyScale)&&salesScale(currency)===currencyScale);
  check(typeof status==='string'&&Object.hasOwn(labels,status)&&version(revision)&&
   (status==='simulated'?revision>=2:revision===(status==='prepared'?1:2)));
  check(stamp(createdAt)&&stamp(updatedAt)&&createdAt<=updatedAt);
- return {intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt};
+ return {intentId,partyId,partyName,partyActive,partyVersionCurrent,version:revision,amountMinor,currency,currencyScale,status,createdAt,updatedAt,...(recordedName?{recordedName,personPartyId}:{})};
 }
 function verifyBalances(row,{capturedMinor,refundedMinor,disputedMinor,lostMinor,availableMinor}){
  const totals={capturedMinor,refundedMinor,disputedMinor,lostMinor,availableMinor};
@@ -92,12 +95,13 @@ function positiveAmount(amount,currency){
  check(amountMinor&&amountMinor>0,'Enter a positive '+currency+' amount '+(scale?'with up to '+scale+' decimal places.':'in whole units.'));
  return amountMinor;
 }
-export function paymentCommand(access,provider,action,row,fields={},balances){
+export function paymentCommand(access,provider,action,row,fields={},balances,terms=resolveTerms()){
  check(accessFor(access).write&&known(provider)&&Object.hasOwn(titles,action),'Check your access to Payments.');
  const requestId=crypto.randomUUID();
  if(action==='prepare'){
   const {party,currency,amount}=fields;
-  check(!row&&activeParty(party),'Choose an active CRM person or organization.');
+  check(provider==='test',NO_PAYMENT_PROVIDER);
+  check(!row&&activeParty(party),`Choose an active CRM ${lower(terms.person.singular)} or ${lower(terms.organization.singular)}.`);
   const currencyScale=salesScale(currency);
   check(currencyScale!==null,'Choose a supported currency.');
   const amountMinor=positiveAmount(amount,currency);
@@ -119,7 +123,7 @@ export function createPaymentsApi(client){
  return {
   async search(query,offset,signal){
    check(line(query,1,100)&&Number.isSafeInteger(offset)&&offset>=0);
-   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset)});
+   const params=new URLSearchParams({search:query.trim(),limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+params,{signal});
    check(Array.isArray(parties)&&parties.length<=8);
    const rows=parties.filter(activeParty).map(({partyId,partyType,status,version,displayName})=>({partyId,partyType,status,version,displayName}));
@@ -145,7 +149,9 @@ export function createPaymentsApi(client){
    let settlement=null;
    if(response.settlement!==null){
     const {settlementId,version:v,status}=response.settlement;
-    check(row.status==='simulated'&&!balances.disputedMinor&&id(settlementId)&&version(v)&&v>=2&&status===(v%2?'posted':'matched'));
+    check(row.status==='simulated'&&id(settlementId)&&version(v)&&v>=2&&status===(v%2?'posted':'matched'));
+    // A dispute can be open on a posted capture, never on one that is only matched.
+    check(status==='posted'||!balances.disputedMinor);
     settlement={settlementId,version:v,status};
    }
    return {provider,intent:row,balances,page,hasMore,events,settlement};

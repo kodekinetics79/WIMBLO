@@ -10,11 +10,12 @@ const owner=session('owner'),staff=session('staff'),viewer=session('viewer');
 const view={auth:staff,caseId};
 const input=()=>({...view,body:{requestId:randomUUID(),expectedVersion:3,ownerIdentityId:owner.identityId,dueAt,title:'Review paperwork'}});
 function setup(){
- const state={current:{case_id:caseId,version:3,status:'waiting',party_id:partyId,party_active:true,subject:'Hidden service subject',
+ const state={current:{case_id:caseId,version:3,status:'waiting',party_id:partyId,person_id:partyId,party_active:true,subject:'Hidden service subject',
   reason:'Private service note',owner_identity_id:null,due_at:at,at},roles:new Map([owner,staff,viewer].map(s=>[s.identityId,s.membership.role])),
   tasks:[],links:[],audits:[],receipts:new Map()};
  const one=value=>({rows:value?[value]:[]});
  const db={async query(sql,args=[]){
+  if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
   const op=sql.match(/\/\*service:([a-z-]+)\*\//)?.[1];

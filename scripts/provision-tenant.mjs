@@ -7,7 +7,9 @@ import {deriveInvitationSecret,provisionTenant} from '../server/production/tenan
 // Operator-run tenant provisioning. Connection settings come from the environment only (never a file), in the same way
 // server/production/bootstrap.js reads them. Nothing here prints a connection string, the session secret or a password.
 //
-//   NODE_ENV=production PROVISION_CONFIRM=PROVISION_TENANT MIGRATION_DATABASE_URL=... \
+// Never type a secret on the command line: load MIGRATION_DATABASE_URL and SESSION_SECRET first (see the runbook).
+//
+//   NODE_ENV=production PROVISION_CONFIRM=PROVISION_TENANT \
 //   PROVISION_TENANT_NAME=... PROVISION_TENANT_SLUG=... PROVISION_OWNER_EMAIL=... \
 //   PROVISION_DATABASE_REGION=us-east-1 PROVISION_STORAGE_REGION=us-east-1 \
 //   [PROVISION_DISPLAY_TIMEZONE] [PROVISION_DEFAULT_CURRENCY] [PROVISION_IDEMPOTENCY_KEY] \

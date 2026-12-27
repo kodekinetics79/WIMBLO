@@ -7,6 +7,7 @@ import {assertCents,assertIsoDate,assertUuid,normalizeGiftInput} from './fundrai
 import {readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import {listGiftImports,reconcileGiftImport} from './fundraisingImportHistory.js';
 import {findLikelyDuplicates,inspectGiftImport,postGiftImport} from './fundraisingImportLedger.js';
+import {isTwoDecimalCurrency} from '../../shared/fundraisingCurrency.js';
 
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const conflict=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
@@ -25,7 +26,6 @@ const historyQuery=z.object({
  offset:pageNumber.pipe(z.number().max(100000)).optional(),
  batchId:batchId.optional()
 }).strict();
-const currencies=new Set(Intl.supportedValuesOf('currency'));
 const equalToken=(a,b)=>typeof b==='string'&&/^[0-9a-f]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 
 // Both formats share the same independent controls and monetary facts.
@@ -57,7 +57,7 @@ function parseFile(input,today,header){
   if(!/^[1-9]\d{0,12}$/.test(cents))error('Amounts must be positive whole cents without leading zeros.');
   if(partyId!==partyId.toLowerCase())error('Use lowercase donor IDs.');
   if(currency===undefined){
-   if(!currencies.has(code)||new Intl.NumberFormat('en',{style:'currency',currency:code}).resolvedOptions().maximumFractionDigits!==2)
+   if(!isTwoDecimalCurrency(code))
     error('Gift imports require a two-decimal currency.');
    currency=code;
   }

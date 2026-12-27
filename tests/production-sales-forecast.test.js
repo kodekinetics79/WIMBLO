@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -47,7 +48,7 @@ function render(opportunities,stages,month,locale='en-US'){
  const source=readFileSync(new URL('../src/production/SalesForecast.jsx',import.meta.url),'utf8');
  const code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
  const react=month?{...React,useState:()=>[month,()=>{}]}:React;
- const require=id=>({'react':react,'../../shared/salesForecast.js':forecast,'./SalesForecast.css':{},'./wording.jsx':{useWording:()=>({locale})}})[id];
+ const require=id=>({'react':react,'../../shared/salesForecast.js':forecast,'./SalesForecast.css':{},'../../shared/organizationWording.js':wordingModules['../../shared/organizationWording.js'],'./wording.jsx':{useWording:()=>({...wordingModules['./wording.jsx'].useWording(),locale})}})[id];
  new Function('require','module','exports',code)(require,module,module.exports);
  return renderToStaticMarkup(React.createElement(module.exports.default,{opportunities,stages}));
 }

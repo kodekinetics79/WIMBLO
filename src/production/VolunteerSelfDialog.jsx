@@ -1,10 +1,14 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {PeopleSearch} from './EventsDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {createSelfApi,grantCommand,selfCommand} from './VolunteerSelfApi.js';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recovery,onClose,onSaved,onRefused}){
+ const {terms}=useWording(),one=lower(terms.person.singular);
  const [person,setPerson]=useState(recovery?.person||null);
  const [reason,setReason]=useState(recovery?.command.body.reason||'');
  const [pending,setPending]=useState(recovery||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -22,7 +26,7 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
   e.preventDefault();if(flight.current)return;
   let request;
   try{
-   request=pending||{person,signup:shift?.signup,command:helper?grantCommand(opportunity,helper,person,reason):selfCommand(opportunity,shift,reason)};
+   request=pending||{person,signup:shift?.signup,command:helper?grantCommand(opportunity,helper,person,reason,terms):selfCommand(opportunity,shift,reason)};
   }catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={controller,request};
@@ -33,8 +37,11 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
    result=await createSelfApi(client).save(request.command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
-   if(err?.status===400){
+   if(err?.code==='PARTY_MERGED'){
+    if(pendingWrite)pendingWrite.current=null;
+    setPending(null);setError(err.message);
+   }else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if(err?.status===400){
     if(pendingWrite)pendingWrite.current=null;
     setPending(null);setError('Check your selection and reason, then try again.');
    }else{
@@ -51,7 +58,7 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
      <strong>{helper.displayName}</strong><small>Helper ID <code>{helper.identityId}</code></small>
      {grant?<>
       <PeopleSearch client={client} person={person} choose={setPerson}/>
-      <p>Confirm that this account belongs to the selected person. It will be able to view, join and cancel that person’s future shifts for this opportunity.</p>
+      <p>Confirm that this account belongs to the selected {one}. It will be able to view, join and cancel that {one}’s future shifts for this opportunity.</p>
      </>:<>
       <strong>{helper.partyName}</strong><small>Record ID <code>{helper.partyId}</code></small>
       <p>Remove access to this opportunity. Existing signups will stay on the schedule.</p>
@@ -91,21 +98,25 @@ export function signIn(status){
 }
 
 export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
+ const {terms}=useWording();
+ const volunteer=lower(terms.volunteer.singular),person=lower(terms.person.singular);
  const [open,setOpen]=useState(false),[view,setView]=useState({}),[pending,setPending]=useState(null),[dialog,setDialog]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client,opportunity.opportunityId]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!access.admin||client?.synthetic)return null;
  function clear(next){
   onRecovery?.(false);setPending(null);setDialog(null);setView(next);
  }
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const request=new AbortController(),{signal}=request;
   flight.current=request;clear({loading:true,saved});
   try{
    const helpers=await createSelfApi(client).helpers(opportunity,signal);
    if(signal.aborted)return;
+   hold.settle();
    let notice='';
    if(saved){
     const {command,result}=saved;
@@ -116,7 +127,8 @@ export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
    }
    setView({helpers,notice});
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+(signIn(err?.status)||'Could not verify current access. Refresh access to check the latest assignments.')});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+(signIn(err?.status)||'Could not verify current access. Refresh access to check the latest assignments.')});
   }
  }
  function toggle(){
@@ -128,11 +140,11 @@ export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
   onRecovery?.(Boolean(request));setPending(request?{...dialog,recovery:request}:null);setDialog(null);
  }
  return <div className="ev-panel ev-stack">
-  <div className="ev-line"><h3>Volunteer access</h3>
-   <button type="button" className="prod-secondary" disabled={Boolean(pending)} aria-expanded={open} onClick={toggle}>Manage volunteer access</button>
+  <div className="ev-line"><h3>{terms.volunteer.singular} access</h3>
+   <button type="button" className="prod-secondary" disabled={Boolean(pending)} aria-expanded={open} onClick={toggle}>{`Manage ${volunteer} access`}</button>
   </div>
-  {open?<section className="ev-stack" aria-label="Volunteer access">
-   <p>Connect an existing helper account to one person for this opportunity only. Revoke access before changing the person. Closing the opportunity ends self-service. Event check-in access is separate.</p>
+  {open?<section className="ev-stack" aria-label={`${terms.volunteer.singular} access`}>
+   <p>Connect an existing helper account to one {person} for this opportunity only. Revoke access before changing the {person}. Closing the opportunity ends self-service. Event check-in access is separate.</p>
    <div className="ev-actions"><button type="button" className="prod-secondary" disabled={Boolean(pending)}
     onClick={()=>load(view.saved)}>Refresh access</button></div>
    {view.loading?<p role="status">Loading helper accounts…</p>:null}
@@ -154,7 +166,7 @@ export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
      })}
     </ul>:null}
    {dialog?<SelfDialog {...dialog} {...{client,opportunity}} onClose={close} onSaved={(command,result)=>load({command,result})}
-    onRefused={status=>clear({error:signIn(status)||'The assignment may have changed. Refresh access and verify the opportunity, helper and active person. A person can have only one account here.'})}/>:null}
+    onRefused={status=>clear({error:signIn(status)||`The assignment may have changed. Refresh access and verify the opportunity, helper and active ${person}. ${terms.person.singular==='Person'?'A person':`Each ${person}`} can have only one account here.`})}/>:null}
   </section>:null}
  </div>;
 }

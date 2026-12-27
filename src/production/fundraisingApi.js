@@ -1,3 +1,4 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 // Client for /api/fundraising. Every real route wraps its body ({settings}, {gifts,nextCursor,asOf}, {gift}, {summary}...),
 // so this module unwraps in one place and the screens never touch the envelope. It never makes a request itself: it only
 // calls the injected `client.request`, which is the production client or the offline synthetic client.
@@ -25,7 +26,7 @@ export function describeFundraisingError(error){
   if(status===409&&error.code==='CONFLICT_REFUSED')return {kind:'refused',message,status};
   if(status===409)return {kind:'conflict',message:'This record changed, or setup changed, since it was loaded. Reload to see the current data.',status};
   if(status===403){
-    if(/recent authentication/i.test(message))return {kind:'reauth',message:'Confirm your identity by signing in again, then retry.',status};
+    if(signInAgain(error))return {kind:'reauth',message:signInAgain(error),status};
     if(error?.code==='MODULE_UNAVAILABLE')return {kind:'unavailable',message:'Fundraising is not available for this organization.',status};
     return {kind:'forbidden',message:'You do not have access.',status};
   }

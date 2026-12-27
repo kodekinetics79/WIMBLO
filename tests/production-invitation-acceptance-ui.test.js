@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -24,7 +25,7 @@ function harness(name,props,imports={}){
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
   new Function('require','module','exports',code)(key=>key==='react'?mock:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
-  const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
+  const render=(component=module.exports.default,p=props,element)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(element)tree.props.ref.current=element;if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {props,render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.())};
 }
 const email='recipient@example.test',password='  passphrase of length  ',token='opaque-invitation';
@@ -328,4 +329,74 @@ test('signing out forgets the invitation code, whether or not the server still h
       assert.equal(h.render().props.invitation,'',expired?'after an ended session':'after sign-out');
     });
   }
+});
+
+test('a stale sign-in shows a banner over the open workspace without replacing it, until signing in again',async()=>{
+  const workspace=()=>null,active={membershipId:'current',tenantId:'org',identityId:'recipient',status:'active'};let notify,signedOut=0;
+  const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),clear(){},subscribeSession:listener=>{notify=listener;},
+    request:async path=>{if(path==='/auth/logout')signedOut++;return path==='/modules'?{modules:[]}:{memberships:[active]};}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+  h.render();await flush();
+  const shell=()=>find(h.render(),node=>node.type===workspace),before=h.render().key;
+  assert.equal(shell().props.banner,null);
+  notify({type:'sign-in-again'});
+  const banner=shell().props.banner;assert.ok(banner,'the workspace is given the banner');
+  // The workspace keeps its key, so React keeps it and what was typed in it.
+  assert.equal(h.render().key,before);
+  const text=renderToStaticMarkup(h.render(banner.type,banner.props));
+  assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),text);
+  assert.match(text,/Signing out clears anything not saved, so copy it first\./);
+  assert.match(text,/check any unconfirmed save before trying again/);
+  assert.match(text,/<button[^>]*>Dismiss<\/button>/);
+  banner.props.onDismiss();assert.equal(shell().props.banner,null);
+  notify({type:'sign-in-again'});assert.ok(shell().props.banner,'a later stale reply shows it again');
+  await shell().props.onSignOut();assert.equal(signedOut,1);
+  const signIn=h.render();assert.equal(typeof signIn.props.onReady,'function');
+  await signIn.props.onReady();await flush();
+  assert.ok(shell(),'signed in again');assert.equal(shell().props.banner,null,'a new sign-in clears it');
+});
+
+test('a helper gets the same banner above the open view, which stays where it was',async()=>{
+  const active={membershipId:'current',tenantId:'org',identityId:'recipient',role:'helper',status:'active'};let notify;
+  const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),subscribeSession:listener=>{notify=listener;},
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:[active]}};
+  const h=harness('ProductionApp',{client});
+  h.render();await flush();
+  const before=h.render().props.children;assert.equal(before[0],null);assert.equal(before[1].key,'current');
+  notify({type:'sign-in-again'});
+  const [banner,view]=h.render().props.children;
+  assert.equal(banner.type.name,'SignInBanner');assert.equal(view.type,before[1].type);assert.equal(view.key,before[1].key);
+});
+
+test('a size report that arrives after the banner has left the page is harmless',async()=>{
+  const workspace=()=>null,active={membershipId:'current',tenantId:'org',identityId:'recipient',status:'active'};let notify,report;
+  const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),subscribeSession:listener=>{notify=listener;},
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:[active]}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':workspace});
+  h.render();await flush();notify({type:'sign-in-again'});
+  const banner=find(h.render(),node=>node.type===workspace).props.banner,root={style:{}};
+  const saved={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
+  Object.assign(globalThis,{document:{documentElement:root,querySelectorAll:()=>[],activeElement:null},window:{addEventListener(){},removeEventListener(){}},
+    ResizeObserver:class{constructor(callback){report=callback;}observe(){}disconnect(){}}});
+  try{
+    const shown=h.render(banner.type,banner.props,{closest:()=>null,offsetHeight:40,contains:()=>false});
+    assert.equal(root.style.scrollPaddingTop,'48px');
+    // React clears the ref before it runs the effect's cleanup, and the observer can report in between.
+    shown.props.ref.current=null;
+    assert.doesNotThrow(()=>report());
+    h.unmount();assert.equal(root.style.scrollPaddingTop,'');
+  }finally{Object.assign(globalThis,saved);}
+});
+
+test('setting up an authenticator with a stale sign-in returns to the password form and says why',async()=>{
+  const client={restore:async()=>{throw Object.assign(new Error(),{status:401});},setCsrf(){},
+    request:async path=>{if(path==='/auth/mfa/enroll')throw Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});return {mfaEnrollmentRequired:true,csrfToken:'t'};}};
+  const h=harness('ProductionApp',{client});
+  h.render();await flush();const signIn=h.render();
+  const screen=()=>h.render(signIn.type,signIn.props);
+  await find(screen(),node=>node.type==='form').props.onSubmit({preventDefault(){}});
+  const begin=find(screen(),node=>node.type==='button'&&node.props.children==='Begin secure setup');assert.ok(begin);
+  await begin.props.onClick();
+  const html=renderToStaticMarkup(screen());
+  assert.ok(html.includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(html,/Begin secure setup/);assert.match(html,/type="password"/);
 });

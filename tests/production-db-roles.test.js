@@ -57,9 +57,9 @@ test('the column grant lists stay in step with the object_metadata table definit
 // ------------------------------------------------- boot assertion fixture
 const FOUNDATION=[...TENANT_FOUNDATION_TABLES,'wimblo_platform.sensitive_audit'].map(name=>({nspname:'wimblo_platform',relname:name.split('.')[1]}));
 const goodRows=()=>[...TENANT_TABLES.map(relname=>({nspname:'public',relname})),...FOUNDATION].map(row=>({...row,relrowsecurity:true,relforcerowsecurity:true,isolating_policies:1}));
-const FUNCTIONS=['public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_write_gate()','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_current_tenant()','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'];
+const FUNCTIONS=['public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_held_parties()','public.wimblo_crm_party_group(uuid)','public.wimblo_crm_same_person(uuid,uuid)','public.wimblo_crm_payment_status(text,uuid[],text[])','public.wimblo_crm_payment_due(text,uuid,text)','public.wimblo_crm_workspace_today()','public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_write_gate()','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','public.wimblo_current_tenant()','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'];
 
-function tenantSession({rls=goodRows(),privileges=[],reach=[]}={}){
+function tenantSession({reach=[],rls=goodRows(),privileges=[],executes=[],lacks=[]}={}){
  const seen={rlsParams:null,privilegeParams:null};
  const session={seen,async query(sql,params=[]){
   if(sql.includes('/*role:unprotected-reach*/'))return {rows:reach.map(problem=>({problem}))};
@@ -71,7 +71,7 @@ function tenantSession({rls=goodRows(),privileges=[],reach=[]}={}){
    return {rows:probes.map(probe=>({...probe,granted:privileges.some(held=>held.target===probe.target&&held.privilege===probe.privilege&&(held.column_name??null)===(probe.column_name??null))}))};
   }
   if(sql.includes('has_table_privilege'))return {rows:[...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit'].map(object_name=>({object_name,has_privilege:false}))};
-  if(sql.includes('has_function_privilege'))return {rows:FUNCTIONS.map(signature=>({signature,executable:['public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_write_gate()','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_current_tenant()','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'].includes(signature)}))};
+  if(sql.includes('has_function_privilege'))return {rows:[...executes.filter(signature=>params[0].includes(signature)).map(signature=>({signature,executable:true})),...FUNCTIONS.map(signature=>({signature,executable:['public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_held_parties()','public.wimblo_crm_party_group(uuid)','public.wimblo_crm_same_person(uuid,uuid)','public.wimblo_crm_payment_status(text,uuid[],text[])','public.wimblo_crm_payment_due(text,uuid,text)','public.wimblo_crm_workspace_today()','public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_write_gate()','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','public.wimblo_current_tenant()','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'].includes(signature)&&!lacks.includes(signature)}))]};
   throw new Error(`Unexpected tenant-role assertion query: ${sql}`);
  }};
  return session;
@@ -92,10 +92,13 @@ test('boot accepts a correctly provisioned tenant role and asks about the platfo
  assert.deepEqual(session.seen.rlsParams[1],[...TENANT_FOUNDATION_TABLES,'wimblo_platform.sensitive_audit'].map(name=>name.split('.')[1]));
 });
 
-test('boot refuses a tenant role that can reach anything off its list, and names it',async()=>{
- assert.match((await isolationFailure(tenantSession({reach:['relation public.leaky_view','membership in role neon_superuser']}))).message,
-  /leaky_view, membership in role neon_superuser/);
-});
+// The server calls the _v2 pair. The older pair stays required so that this role also suits the previous release's calls.
+for(const signature of ['public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)']){
+ test(`boot refuses a tenant role that may not run ${signature}`,async()=>{
+  const failure=await isolationFailure(tenantSession({lacks:[signature]}));
+  assert.ok(failure.message.includes(`${signature} (required execute missing)`),failure.message);
+ });
+}
 
 for(const table of TENANT_FOUNDATION_TABLES){
  const name=table.split('.')[1];
@@ -155,6 +158,11 @@ test('the protected-privilege probe covers table-level and column-level grants f
  for(const column of ['legal_hold','retain_until','state'])assert.ok(has('object_metadata','UPDATE',column),column);
 });
 
+test('startup refuses a role that can change or delete the contact hold history',async()=>{
+ for(const privilege of ['UPDATE','DELETE','TRUNCATE'])
+  assert.match((await isolationFailure(tenantSession({privileges:[{target:'party_contact_holds',privilege}]}))).message,new RegExp('party_contact_holds '+privilege));
+});
+
 test('startup refuses schedule deletion, truncation and updates to immutable scheduling fields',async()=>{
  const table='crm_report_schedules';
  for(const privilege of ['DELETE','TRUNCATE'])
@@ -162,3 +170,27 @@ test('startup refuses schedule deletion, truncation and updates to immutable sch
  for(const column_name of ['tenant_id','schedule_id','report_id','report_version','owner_identity_id','due_at','created_at','series_id','series_index','series_count','frequency'])
   assert.match((await isolationFailure(tenantSession({privileges:[{target:table,column_name,privilege:'UPDATE'}]}))).message,new RegExp(table+'.*'+column_name));
 });
+
+test('boot refuses a tenant role that can reach anything off its list, and names it',async()=>{
+ assert.match((await isolationFailure(tenantSession({reach:['relation public.leaky_view','membership in role neon_superuser']}))).message,
+  /leaky_view, membership in role neon_superuser/);
+});
+
+for(const table of TENANT_FOUNDATION_TABLES){
+ const name=table.split('.')[1];
+ test(`boot refuses to serve when ${table} is not protected`,async()=>{
+  const variants=[
+   ['row-level security disabled',row=>({...row,relrowsecurity:false})],
+   ['row-level security not forced',row=>({...row,relforcerowsecurity:false})],
+   ['no tenant-isolating policy',row=>({...row,isolating_policies:0})]
+  ];
+  for(const [expected,mutate] of variants){
+   const rows=goodRows().map(row=>row.nspname==='wimblo_platform'&&row.relname===name?mutate(row):row);
+   const failure=await isolationFailure(tenantSession({rls:rows}));
+   assert.match(failure.message,new RegExp(table.replace('.','\\.')));
+   assert.match(failure.message,new RegExp(expected));
+  }
+  const missing=goodRows().filter(row=>!(row.nspname==='wimblo_platform'&&row.relname===name));
+  assert.match((await isolationFailure(tenantSession({rls:missing}))).message,new RegExp(`${table.replace('.','\\.')} \\(missing\\)`));
+ });
+}

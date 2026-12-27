@@ -149,7 +149,7 @@ test('preview eligibility: only posted payroll employee gifts of that party, yea
   const result=await service.previewAnnualReceipt({...base(),partyId:PARTY,calendarYear:2026});
   assert.deepEqual(result.eligible,[{currency:'USD',giftCount:3,totalCents:10001+10009+10010}]);
   const sql=db.calls.find(c=>c.tag==='fr-annual:eligible-summary').sql;
-  for(const needle of ["status='posted'","gift_type='employee_giving'","payment_method='payroll'",'party_id=$2','gift_date>=$3::date','gift_date<=$4::date'])assert.ok(sql.includes(needle),needle);
+  for(const needle of ["status='posted'","gift_type='employee_giving'","payment_method='payroll'",'g.party_id=ANY(','SELECT $2::uuid','gift_date>=$3::date','gift_date<=$4::date'])assert.ok(sql.includes(needle),needle);
   assert.deepEqual(db.calls.find(c=>c.tag==='fr-annual:eligible-summary').values,[T,PARTY,'2026-01-01','2026-12-31',null]);
   assert.deepEqual(db.calls.find(c=>c.tag==='fr-annual:eligible-summary').values.length,5);
 });
@@ -627,7 +627,9 @@ test('every statement carries a statement marker, an explicit tenant predicate a
     if(call.tag!=='fr-annual:membership')assert.ok(/^\/\*[\w:-]+\*\/\s*INSERT INTO\s+\w+\s*\(tenant_id,/.test(call.sql)||/\btenant_id\s*=\s*\$1\b/.test(call.sql),`${call.tag}: statement lacks a tenant_id predicate`);
     const joins=(call.sql.match(/\bJOIN\b/g)??[]).length,scoped=(call.sql.match(/JOIN \w+ \w+ ON \w+\.tenant_id=\w+\.tenant_id/g)??[]).length;
     assert.equal(joins,scoped,`${call.tag}: every JOIN must be tenant-scoped`);
-    for(const subquery of call.sql.match(/\(SELECT[^()]*(?:\([^()]*\)[^()]*)*\)/g)??[])assert.match(subquery,/\btenant_id\s*=\s*\$1\b/,`${call.tag}: a subquery lacks its own tenant predicate`);
+    // The merge group function reads only the session's tenant, so its one-time subquery carries no predicate of its own.
+    const sql=call.sql.replace(/\(SELECT public\.wimblo_crm_party_group\(\$\d+::uuid\)\)/g,'');
+    for(const subquery of sql.match(/\(SELECT[^()]*(?:\([^()]*\)[^()]*)*\)/g)??[])assert.match(subquery,/\btenant_id\s*=\s*\$1\b/,`${call.tag}: a subquery lacks its own tenant predicate`);
   }
   assert.equal(db.state.events.length,db.calls.filter(c=>c.tag==='fr-annual:event').length);
   assert.equal(db.state.events.every(e=>e.target_type==='receipt'&&e.details.receiptKind==='annual'),true);

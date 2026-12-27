@@ -1,15 +1,18 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {loadFocusModule} from './load-focus-module.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='react'?react:{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
@@ -136,4 +139,10 @@ test('custom field and profile history identifies the action without disclosing 
   assert.match(h.html(),/Private view removed/);
   assert.doesNotMatch(h.html(),/Private code|Hidden value/);
   h.unmount();
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on the audit log is not reported as missing permission',async()=>{
+  const h=harness(async()=>{throw staleSignIn();});h.html();await tick();
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Only owners/);h.unmount();
 });

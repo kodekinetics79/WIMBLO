@@ -27,6 +27,7 @@ function setup(){
   cancelled_on:t.action==='cancel'?today:null});
  const records=()=>Array.from(new Map(state.terms.map(t=>[t.enrollment_id,map(t)])).values());
  const db={async query(sql,args=[]){
+  if(sql.includes('/*party:unmerged*/'))return {rows:[],rowCount:0};
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
   if(/\/\*membership:(list|enrollment)\*\//.test(sql))assert.ok(sql.includes(MEMBERSHIP_STATUS_SQL+' AS status'));

@@ -18,6 +18,7 @@ export function SignupList({shift,rows,write,act,label='Shift signups'}){
     <div className="ev-title"><strong>{row.displayName}</strong><Status status={row.status}/>
      {!row.eligible&&row.status!=='cancelled'?<span className="ev-badge is-waitlisted">Unavailable</span>:null}
     </div>
+    {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     {!row.eligible&&row.status!=='cancelled'?<small>{row.status==='confirmed'?
      'This signup still counts toward capacity until cancelled.':'This place in the queue is retained. Promotion requires an eligible volunteer.'}</small>:null}
     <small>Record ID <code>{row.partyId}</code></small>
@@ -109,6 +110,7 @@ export function HistoryEntries({items,locale}){
  return <ol className="ev-list">{items.map(item=><li className="ev-line" key={item.activityId}>
   <div className="ev-info">
    <strong>{actionLabels[item.action]}{item.displayName?' · '+item.displayName:''}</strong>
+   {item.recordedName?<div>Recorded under {item.recordedName}</div>:null}
    {item.shiftName?<small>{item.shiftName} · Shift ID <code>{item.shiftId}</code></small>:null}
    {item.signupId?<small>Signup ID <code>{item.signupId}</code></small>:null}
    <small>Recorded by <code>{item.actorIdentityId}</code></small>

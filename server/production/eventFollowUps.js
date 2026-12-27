@@ -44,11 +44,11 @@ export function createEventFollowUpService({tenantPool,moduleService,auditServic
    const {rows}=await db.query(`/*event-follow-up:list*/ SELECT r.registration_id,t.task_id,t.title,t.status,t.owner_identity_id,t.due_at,
      (${activePerson} AND s.subject_id IS NOT NULL) IS NOT TRUE AS ineligible
     FROM event_registrations r
-    LEFT JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=r.party_id
-    LEFT JOIN people person ON person.tenant_id=r.tenant_id AND person.party_id=r.party_id
-    LEFT JOIN crm_subjects s ON s.tenant_id=r.tenant_id AND s.subject_id=r.party_id AND s.subject_type='party' AND s.party_id=r.party_id
+    LEFT JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=(public.wimblo_crm_party_group(r.party_id))[1]
+    LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
+    LEFT JOIN crm_subjects s ON s.tenant_id=p.tenant_id AND s.subject_id=p.party_id AND s.subject_type='party' AND s.party_id=p.party_id
     LEFT JOIN event_follow_ups f ON f.tenant_id=r.tenant_id AND f.event_id=r.event_id AND f.registration_id=r.registration_id
-    LEFT JOIN crm_tasks t ON t.tenant_id=f.tenant_id AND t.task_id=f.task_id AND t.subject_id=s.subject_id
+    LEFT JOIN crm_tasks t ON t.tenant_id=f.tenant_id AND t.task_id=f.task_id AND t.subject_id=ANY(public.wimblo_crm_party_group(r.party_id))
     WHERE r.tenant_id=$1 AND r.event_id=$2 AND r.status='checked_in' ORDER BY r.queue_number`,[tenantId,eventId]);
    return {
     followUps:rows.filter(r=>r.task_id).map(r=>({registrationId:r.registration_id,taskId:r.task_id,title:r.title,status:r.status,
@@ -71,12 +71,12 @@ export function createEventFollowUpService({tenantPool,moduleService,auditServic
     return {...prior.result,replayed:true};
    }
 
-   const {rows:[entry]}=await db.query(`/*event-follow-up:registration*/ SELECT r.party_id,r.status,r.version,
+   const {rows:[entry]}=await db.query(`/*event-follow-up:registration*/ SELECT p.party_id,r.status,r.version,
     (${activePerson}) AS eligible,
     EXISTS (SELECT 1 FROM event_follow_ups f WHERE f.tenant_id=r.tenant_id AND f.event_id=r.event_id AND f.registration_id=r.registration_id) AS linked
-    FROM event_registrations r JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=r.party_id
-    JOIN people person ON person.tenant_id=r.tenant_id AND person.party_id=r.party_id
-    JOIN crm_subjects s ON s.tenant_id=r.tenant_id AND s.subject_id=r.party_id AND s.subject_type='party' AND s.party_id=r.party_id
+    FROM event_registrations r JOIN parties p ON p.tenant_id=r.tenant_id AND p.party_id=(public.wimblo_crm_party_group(r.party_id))[1]
+    JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
+    JOIN crm_subjects s ON s.tenant_id=p.tenant_id AND s.subject_id=p.party_id AND s.subject_type='party' AND s.party_id=p.party_id
     WHERE r.tenant_id=$1 AND r.event_id=$2 AND r.registration_id=$3 FOR UPDATE OF r FOR SHARE OF p,person`,
    [tenantId,eventId,registrationId]);
    if(!entry)missing();

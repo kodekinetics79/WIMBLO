@@ -7,7 +7,10 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret},grant){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -159,9 +162,9 @@ test('Event helpers have a revocable, per-event check-in roster over authenticat
     return ()=>set(prior.stamp);
    };
    const restoreOwner=await age(a.owner.identityId);
-   try{await owner(manage,undefined,403);await owner(manage,assign(1,false),403);}finally{await restoreOwner();}
+   try{await owner(manage,undefined,signInAgain);await owner(manage,assign(1,false),signInAgain);}finally{await restoreOwner();}
    const restoreHelper=await age(identityId);
-   try{await helper(checkin,undefined,403);await helper(view(),undefined,403);await helper(adaPath,attempt,403);}finally{await restoreHelper();}
+   try{await helper(checkin,undefined,signInAgain);await helper(view(),undefined,signInAgain);await helper(adaPath,attempt,signInAgain);}finally{await restoreHelper();}
    assert.deepEqual(await owner(manage),expectedHelper(true,1));
   });
 

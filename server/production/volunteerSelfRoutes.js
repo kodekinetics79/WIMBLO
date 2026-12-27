@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(1).max(2147483646);
@@ -20,10 +21,10 @@ function parse(schema,value){
 export function installVolunteerSelfRoutes(app,{service,requireTenantSession,requireCsrf,requireRecentAuthentication}){
  const read=[requireTenantSession,requireRecentAuthentication];
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication];
- const allow=(...roles)=>(req,res,next)=>{
+ const allow=(...roles)=>roleCheck((req,res,next)=>{
   if(!roles.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Volunteer access is unavailable.');
   next();
- };
+ });
  const noQuery=(req,res,next)=>{
   if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected volunteer access query.');
   next();

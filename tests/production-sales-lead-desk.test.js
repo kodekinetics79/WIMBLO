@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import * as salesMoney from '../shared/salesMoney.js';
 import assert from 'node:assert/strict';
@@ -628,6 +629,13 @@ test('search results and the missing-name message use the workspace words, witho
  assert.match(renderToStaticMarkup(h.render()),/Enter a name of up to 200 characters for the Order\./);
 });
 
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in when creating a lead shows the shared sentence and keeps what was typed',async()=>{
+ const h=harness({respond:async(path,options)=>{if(options.method==='POST')throw staleSignIn();}});
+ await prepare(h);await h.click('Create lead');await h.flush();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.equal(h.field('leadSource').props.value,' Referral ');
+});
+
 test('a new lead starts in the workspace default currency, keeps a typed one, and never assumes a currency',async()=>{
  const settings={defaultCurrency:'GBP'},h=harness({settings});await h.flush();
  assert.equal(h.field('leadCurrency').props.value,'GBP');
@@ -637,4 +645,12 @@ test('a new lead starts in the workspace default currency, keeps a typed one, an
  assert.equal(late.field('leadCurrency').props.value,'');
  late.change('leadSource','Referral');unread.defaultCurrency='EUR';
  assert.equal(late.field('leadCurrency').props.value,'EUR','the default still arrives after typing elsewhere');
+});
+
+test('an unconfirmed lead met by an old sign-in says to check before trying again',async()=>{
+ let posts=0;
+ const h=harness({respond:async(path,options)=>{if(options.method!=='POST')return;if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw staleSignIn();}});
+ await prepare(h);await h.click('Create lead');await h.flush();await h.click('Retry create lead');await h.flush();
+ assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));
+ assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
 });

@@ -7,7 +7,10 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -130,9 +133,9 @@ test('Internal email permissions and suppression through authenticated HTTPS and
    WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL`,tenantId,a.owner.identityId,at);
   await set(new Date(Date.now()-3600000).toISOString());
   try{
-   await owner(base,undefined,403);
-   await owner(page,undefined,403);
-   await owner(target,initial,403);
+   await owner(base,undefined,signInAgain);
+   await owner(page,undefined,signInAgain);
+   await owner(target,initial,signInAgain);
   }finally{await set(originalSession.stamp);}
  });
 

@@ -7,9 +7,12 @@ import {createControlRepository} from '../../server/production/controlRepository
 import {createSessionService} from '../../server/production/sessionService.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionApp} from '../../server/production/app.js';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
 // Actual PostgreSQL, production HTTP, real tenant/control roles and session checks.
 // No external data: each case owns a random disposable loopback database and roles.
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const BASE_URL=process.env.WIMBLO_FOUNDATION_VERIFY_PG_URL||'postgres://wimblo_admin:wimblo-foundation@127.0.0.1:57733/wimblo_foundation';
 const ORIGIN='https://crm.example.test',NOW=Date.parse('2026-11-11T12:00:00.000Z'),CLOCK=()=>new Date(NOW);
 const digest=csv=>createHash('sha256').update(csv,'utf8').digest('hex');
@@ -89,6 +92,8 @@ async function expectSafeRefusal(result,statuses=[400,409]){
  assert.deepEqual(result.body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
 }
 
+async function expectSignInAgain(result){assert.equal(result.status,403);assert.deepEqual(result.body,signInAgain);}
+
 test('production typed imports reconcile all four entity types and replays against real PostgreSQL',async t=>{
  const f=await fixture(t),{a,b}=f,inputs=[['people','person-key',PEOPLE],['organizations','org-key',ORGANIZATIONS],['contacts','contact-key',CONTACTS],['relationships','relationship-key',RELATIONSHIPS]],applied=[];
  for(const [kind,key,csv] of inputs){
@@ -141,13 +146,15 @@ test('production typed imports reconcile all four entity types and replays again
 test('production import rejects invalid authority, cross-tenant or altered commit identity, and stale targets',async t=>{
  const f=await fixture(t),{a,b}=f,key='org-reviewed',csv=ORGANIZATIONS;
  const admin=await f.actor(a.tenantId,'admin'),staff=await f.actor(a.tenantId,'staff'),viewer=await f.actor(a.tenantId,'viewer'),stale=await f.actor(a.tenantId,'admin',{recent:false}),unverified=await f.actor(a.tenantId,'admin',{mfa:false});
- for(const other of [staff,viewer,stale])await expectSafeRefusal(await f.preview(other,'organizations',key,csv),[403]);
+ for(const other of [staff,viewer])await expectSafeRefusal(await f.preview(other,'organizations',key,csv),[403]);
+ await expectSignInAgain(await f.preview(stale,'organizations',key,csv));
  await expectSafeRefusal(await f.preview(unverified,'organizations',key,csv),[401]);
  await expectSafeRefusal(await f.preview(null,'organizations',key,csv),[401]);
  await expectSafeRefusal(await f.preview(a,'organizations',key,csv,{headers:{'X-CSRF-Token':'bad'}}),[403]);
  const batch=await successfulPreview(f,a,'organizations',key,csv);
  await expectSafeRefusal(await f.commit(b,'organizations',key,csv,batch),[404]);
- for(const other of [staff,viewer,stale])await expectSafeRefusal(await f.commit(other,'organizations',key,csv,batch),[403]);
+ for(const other of [staff,viewer])await expectSafeRefusal(await f.commit(other,'organizations',key,csv,batch),[403]);
+ await expectSignInAgain(await f.commit(stale,'organizations',key,csv,batch));
  await expectSafeRefusal(await f.commit(a,'organizations',key,csv,batch,{headers:{'X-CSRF-Token':'bad'}}),[403]);
  await expectSafeRefusal(await f.commit(admin,'organizations',key,csv,batch),[409,403]);
  await expectSafeRefusal(await f.commit(a,'organizations',key,csv,batch,{source:'other-source'}),[409]);
@@ -331,14 +338,16 @@ test('production HTTP reversal refuses foreign, unauthorized, stale, newly depen
  const {result:batch}=await importOne(f,a,'people','protected-party',PEOPLE);
  await expectSafeRefusal(await reviewBatch(f,b,batch),[404]);
  await expectSafeRefusal(await post(f,a,reviewPath(batch.batchId)+'?actorRole=owner',{}),[400]);
- for(const denied of [staff,viewer,stale])await expectSafeRefusal(await reviewBatch(f,denied,batch),[403]);
+ for(const denied of [staff,viewer])await expectSafeRefusal(await reviewBatch(f,denied,batch),[403]);
+ await expectSignInAgain(await reviewBatch(f,stale,batch));
  for(const denied of [null,unverified])await expectSafeRefusal(await reviewBatch(f,denied,batch),[401]);
  await expectSafeRefusal(await reviewBatch(f,a,batch,{'X-CSRF-Token':'bad'}),[403]);
  const reviewed=await requireReview(f,admin,batch),key='protected-reversal';
  await expectSafeRefusal(await applyBatch(f,b,batch,reviewed.reviewedToken,key),[404,409]);
  await expectSafeRefusal(await post(f,admin,applyPath(batch.batchId)+'?tenantId='+b.tenantId,{reviewedToken:reviewed.reviewedToken,reason},{'Idempotency-Key':key}),[400]);
  await expectSafeRefusal(await applyBatch(f,a,batch,reviewed.reviewedToken,key),[409,403]);
- for(const denied of [staff,viewer,stale])await expectSafeRefusal(await applyBatch(f,denied,batch,reviewed.reviewedToken,key),[403]);
+ for(const denied of [staff,viewer])await expectSafeRefusal(await applyBatch(f,denied,batch,reviewed.reviewedToken,key),[403]);
+ await expectSignInAgain(await applyBatch(f,stale,batch,reviewed.reviewedToken,key));
  await expectSafeRefusal(await applyBatch(f,admin,batch,reviewed.reviewedToken+'x',key),[409,400]);
  await expectSafeRefusal(await applyBatch(f,admin,batch,reviewed.reviewedToken,key,{headers:{'X-CSRF-Token':'bad'}}),[403]);
  const [mapping]=await readRows(f,'SELECT target_subject_id FROM crm_import_source_mappings WHERE tenant_id=$1 AND last_batch_id=$2',[a.tenantId,batch.batchId]),partyId=mapping.target_subject_id;
@@ -466,9 +475,12 @@ test('production import history restricts receipts to recently authenticated own
  assert.deepEqual(await importHistory(f,b),{status:200,body:{batches:[historyReceipt(foreign,CLOCK().toISOString())],nextBefore:null}});
  await expectSafeRefusal(await importHistory(f,a,'?before='+foreign.batchId),[404]);
  for(const denied of [null,await f.actor(a.tenantId,'admin',{mfa:false})])await expectSafeRefusal(await importHistory(f,denied),[401]);
- for(const denied of [await f.actor(a.tenantId,'staff'),await f.actor(a.tenantId,'viewer'),await f.actor(a.tenantId,'owner',{recent:false})]){
+ for(const denied of [await f.actor(a.tenantId,'staff'),await f.actor(a.tenantId,'viewer')]){
   await expectSafeRefusal(await importHistory(f,denied),[403]);
  }
+ await expectSignInAgain(await importHistory(f,await f.actor(a.tenantId,'owner',{recent:false})));
+ // Without the role, an old sign-in changes nothing: the answer is still about the role.
+ for(const role of ['staff','viewer'])await expectSafeRefusal(await importHistory(f,await f.actor(a.tenantId,role,{recent:false})),[403]);
  await f.modules.suspend({tenantId:a.tenantId,code:'core',expectedVersion:1,reason:'Synthetic module suspension',actorIdentityId:a.identityId});
  await expectSafeRefusal(await importHistory(f,admin),[403]);
 });

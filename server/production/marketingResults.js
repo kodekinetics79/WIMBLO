@@ -7,7 +7,11 @@ const DAY=86_400_000;
 // membershipGuards (its recent sign-in is also required by this route); hours volunteerHours.js access().
 const EVERYONE=Object.freeze(['owner','admin','staff','viewer']),OFFICE=Object.freeze(['owner','admin','staff']);
 
-const recipients=`SELECT party_id FROM marketing_recipients WHERE tenant_id=$1 AND campaign_id=$2 AND campaign_version=$3`;
+// A frozen recipient stands for the person it is now, with every record merged into them. People are counted once;
+// each gift, registration, membership and hour record still counts once, on whichever record it was made.
+const recipients=`SELECT unnest(public.wimblo_crm_party_group(r.party_id)) FROM marketing_recipients r
+ WHERE r.tenant_id=$1 AND r.campaign_id=$2 AND r.campaign_version=$3`;
+const people=column=>`count(DISTINCT (public.wimblo_crm_party_group(${column}))[1])::text AS people`;
 
 function exact(value){
  const number=Number(value);
@@ -18,21 +22,21 @@ const counts=(row,...keys)=>Object.fromEntries(keys.map(key=>[key,exact(row[key]
 
 // Posted gifts as the giving summary counts them (fundraisingSummary.js): voided, refunded and fee payments are left out
 // and in-kind is kept apart from cash. Fundraising stores every currency in hundredths, hence scale 2.
-const GIFTS=`/*marketing:results-gifts*/ SELECT g.currency, count(*)::text AS gifts, count(DISTINCT g.party_id)::text AS people,
+const GIFTS=`/*marketing:results-gifts*/ SELECT g.currency, count(*)::text AS gifts, ${people('g.party_id')},
  COALESCE(SUM(g.amount_cents) FILTER (WHERE g.gift_type<>'in_kind'),0)::text AS cash_cents,
  COALESCE(SUM(g.amount_cents) FILTER (WHERE g.gift_type='in_kind'),0)::text AS noncash_cents
  FROM fundraising_gifts g WHERE g.tenant_id=$1 AND g.status='posted' AND g.gift_type<>'fee_payment'
   AND g.gift_date>$4::date AND g.gift_date<=$5::date AND g.party_id IN (${recipients})
  GROUP BY GROUPING SETS ((g.currency),()) ORDER BY g.currency NULLS LAST`;
-const EVENTS=`/*marketing:results-events*/ SELECT count(DISTINCT e.party_id)::text AS people, count(*)::text AS registrations
+const EVENTS=`/*marketing:results-events*/ SELECT ${people('e.party_id')}, count(*)::text AS registrations
  FROM event_registrations e WHERE e.tenant_id=$1 AND e.status<>'cancelled'
   AND e.created_at>$4::timestamptz AND e.created_at<$5::timestamptz AND e.party_id IN (${recipients})`;
-const MEMBERSHIPS=`/*marketing:results-memberships*/ SELECT count(DISTINCT t.party_id)::text AS people, count(*)::text AS memberships
+const MEMBERSHIPS=`/*marketing:results-memberships*/ SELECT ${people('t.party_id')}, count(*)::text AS memberships
  FROM membership_terms t WHERE t.tenant_id=$1 AND t.action IN ('enroll','renew')
   AND t.at>$4::timestamptz AND t.at<$5::timestamptz AND t.party_id IN (${recipients})
   AND NOT EXISTS(SELECT 1 FROM membership_terms c WHERE c.tenant_id=$1 AND c.enrollment_id=t.enrollment_id AND c.action='cancel')`;
 // The latest record decides: a later reversal or rejection removes the hours.
-const HOURS=`/*marketing:results-hours*/ SELECT count(DISTINCT s.party_id)::text AS people, COALESCE(SUM(h.minutes),0)::text AS minutes
+const HOURS=`/*marketing:results-hours*/ SELECT ${people('s.party_id')}, COALESCE(SUM(h.minutes),0)::text AS minutes
  FROM volunteer_signups s JOIN LATERAL (SELECT action,starts_at,minutes FROM volunteer_hour_events e
    WHERE e.tenant_id=$1 AND e.opportunity_id=s.opportunity_id AND e.shift_id=s.shift_id AND e.signup_id=s.signup_id
    ORDER BY version DESC LIMIT 1) h ON h.action='approved' AND h.starts_at>$4::timestamptz AND h.starts_at<$5::timestamptz

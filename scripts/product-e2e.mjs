@@ -23,12 +23,18 @@ try{
  }else if(process.argv.includes('--account-security')){
   const {runAccountSecurity}=await import('../tests/e2e/account-security.mjs');
   console.log('ACCOUNT_SECURITY_RESULT '+JSON.stringify(await runAccountSecurity({root,chrome})));
+ }else if(process.argv.includes('--password-reset')){
+  const {runPasswordReset}=await import('../tests/e2e/password-reset.mjs');
+  console.log('PASSWORD_RESET_RESULT '+JSON.stringify(await runPasswordReset({root,chrome})));
  }else if(process.argv.includes('--workspace-guide')){
   const {runWorkspaceGuide}=await import('../tests/e2e/workspace-guide.mjs');
   console.log('WORKSPACE_GUIDE_RESULT '+JSON.stringify(await runWorkspaceGuide({root,chrome})));
  }else if(process.argv.includes('--intelligence-priorities')){
   const {runIntelligencePriorities}=await import('../tests/e2e/intelligence-priorities.mjs');
   console.log('INTELLIGENCE_PRIORITIES_RESULT '+JSON.stringify(await runIntelligencePriorities({root,chrome})));
+ }else if(process.argv.includes('--offline-payments')){
+  const {runOfflinePayments}=await import('../tests/e2e/offline-payments.mjs');
+  console.log('OFFLINE_PAYMENTS_RESULT '+JSON.stringify(await runOfflinePayments({root,chrome})));
  }else if(process.argv.includes('--payment-sources')){
   const {runPaymentSources}=await import('../tests/e2e/payment-sources.mjs');
   console.log('PAYMENT_SOURCES_RESULT '+JSON.stringify(await runPaymentSources({root,chrome})));
@@ -185,6 +191,12 @@ try{
  }else if(process.argv.includes('--person-page')){
   const {runPersonPage}=await import('../tests/e2e/person-page.mjs');
   console.log(`PERSON_PAGE_RESULT ${JSON.stringify(await runPersonPage({root,chrome}))}`);
+ }else if(process.argv.includes('--edit-details')){
+  const {runEditDetails}=await import('../tests/e2e/edit-details.mjs');
+  console.log(`EDIT_DETAILS_RESULT ${JSON.stringify(await runEditDetails({root,chrome}))}`);
+ }else if(process.argv.includes('--contact-permissions')){
+  const {runContactPermissions}=await import('../tests/e2e/contact-permissions.mjs');
+  console.log(`CONTACT_PERMISSIONS_RESULT ${JSON.stringify(await runContactPermissions({root,chrome}))}`);
  }else if(process.argv.includes('--core-links')){
   const {runCoreLinks}=await import('../tests/e2e/core-links-workflows.mjs');
   console.log(`CORE_LINKS_RESULT ${JSON.stringify(await runCoreLinks({root,chrome}))}`);

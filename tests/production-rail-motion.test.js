@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -60,7 +61,7 @@ test('active indicator sits inside the nav, driven by custom properties',()=>{
 test('collapse toggle is a real button with state and target',()=>{
   const component=transformSync(jsx,{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',component)(id=>id==='react'?React:{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',component)(id=>id==='react'?React:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
   const Workspace=module.exports.default;
   const session={membership:{role:'owner',membershipId:'one'},identity:{displayName:'Owner User'}};
   const core={code:'core',state:'enabled',capabilities:['read','write']};

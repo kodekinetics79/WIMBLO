@@ -1,9 +1,11 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {wordingModules} from './wording-test-support.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const code=transformSync(readFileSync(new URL('../src/production/SalesOwner.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
@@ -44,4 +46,22 @@ test('ambiguous receipts cannot advance ownership state',async()=>{
  for(const patch of [{subjectId:randomUUID()},{tenantId:randomUUID()},{subjectType:'party'},{version:8},{ownerIdentityId:second.identityId},{ownerIdentityId:undefined}]){
   await assert.rejects(saveOwner({request:async()=>({subject:{...receipt,...patch}})},record,staff.identityId));
  }
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in when assigning an owner is not blamed on access or eligibility',async()=>{
+ const state=[];let index=0;
+ const hooks={...React,useState(initial){const i=index++;if(!(i in state))state[i]=initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
+  useRef(value){const i=index++;return state[i]??={current:value};},useEffect(){index++;}};
+ const loaded={exports:{}};
+ new Function('require','module','exports',code)(name=>name==='react'?hooks:wordingModules[name]??{},loaded,loaded.exports);
+ const props={record,directory,writable:true,onSaved(){},activeId:null,setActiveId:value=>{props.activeId=value;},client:{request:async()=>{throw staleSignIn();}}};
+ const render=()=>{index=0;return loaded.exports.default(props);};
+ const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const hit=find(child,predicate);if(hit)return hit;}return null;};
+ const button=label=>find(render(),n=>n.type==='button'&&React.Children.toArray(n.props.children).includes(label));
+ button('Assign owner').props.onClick({currentTarget:{focus(){}}});
+ find(render(),n=>n.type==='select').props.onChange({target:{value:staff.identityId}});
+ await find(render(),n=>n.type==='form').props.onSubmit({preventDefault(){}});
+ const html=renderToStaticMarkup(render());
+ assert.ok(html.includes(SIGN_IN_AGAIN_MESSAGE),html);assert.doesNotMatch(html,/eligibility/);
 });

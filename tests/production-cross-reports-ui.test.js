@@ -4,14 +4,18 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {resolveTerms} from '../shared/organizationWording.js';
 
 const root=new URL('../',import.meta.url);
+// The workspace's words, as a screen reads them with useWording().
+let terms=resolveTerms();
 function hookHarness(path){
   let index=0,state=[],effects=[];
   const mock={...React,
     useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>{state[i]=typeof value==='function'?value(state[i]):value;}];},
     useRef(initial){const i=index++;return state[i]??=({current:initial});},
-    useEffect(fn){index++;effects.push(fn);}
+    useEffect(fn){index++;effects.push(fn);},
+    useContext:()=>({terms})
   };
   const result=buildSync({entryPoints:[fileURLToPath(new URL(path,root))],bundle:true,write:false,format:'cjs',platform:'node',external:['react'],logLevel:'silent'});
   const module={exports:{}};
@@ -168,6 +172,23 @@ test('too slow and too large keep the server advice to shorten the dates, and ex
   assert.equal(button(await viewer.load(),'Export CSV'),null);
 });
 
+test('the dues question also covers payments recorded by hand, and a hand row is not called a test',async()=>{
+  const row={personName:'Bea',enrollmentId:'m-1',termVersion:1,assessedAt:'2026-05-01T10:00:00.000Z',assessedText:'BHD 1.005',netSettledText:'BHD 0.500',settlementSource:'Payments recorded by hand',recordType:'Recorded by hand',settlementStatus:'Received, entered by staff'};
+  const s=screen({answer:()=>({rows:[row],truncated:false,sourceStates:{}})});await s.load();
+  let tree=s.choose('dues_settled');
+  assert.match(textOf(tree),/Which assessed dues have a posted, linked settlement or a payment recorded by hand\?/);
+  assert.match(textOf(tree),/Settlement rows are entered by staff and are test only: no money moved\./);
+  assert.match(textOf(tree),/Rows recorded by hand are money staff received and still hold, less money returned; void payments are left out\./);
+ assert.match(textOf(tree),/Money held for dues that are now void, or in another currency, is not listed here; see Payments recorded by hand\./);
+  tree=await s.run();
+  const table=textOf(find(tree,node=>node.type==='table'));
+  assert.match(table,/Assessed dues with a settlement or a recorded payment.*Net settled or held.*Payments recorded by hand.*Recorded by hand/);
+  assert.doesNotMatch(table,/test/i);
+  const empty=screen({answer:()=>({rows:[],truncated:false,sourceStates:{}})});await empty.load();
+  empty.choose('dues_settled');
+  assert.match(said(await empty.run(),'status'),/No dues with a settlement or a recorded payment in this period\./);
+});
+
 test('rows on screen clear as soon as the question or a date changes',async()=>{
   const s=screen();await s.load();await s.run();
   assert.equal(find(s.change('cross-to','2026-06-01'),node=>node.type==='table'),null);
@@ -183,10 +204,11 @@ test('cash and gifts in kind stand in their own columns and the note says so',as
   assert.doesNotMatch(textOf(tree),/including gifts in kind/);
 });
 
-test('dues rows show no refund column, since only settlements without a refund can be linked',async()=>{
+test('dues rows show no refund column, since the net already takes off refunds and losses',async()=>{
   const s=screen({answer:()=>({rows:[{personName:'Bea'}],truncated:false,sourceStates:{}})});await s.load();
   s.choose('dues_settled');
   assert.doesNotMatch(textOf(find(await s.run(),node=>node.type==='table')),/Refund/);
+  assert.match(textOf(s.tree()),/Net settled takes off refunds and losses made after posting\. Dues with an open dispute are left out\./);
 });
 
 test('a period longer than 366 days is refused on screen and nothing is sent',async()=>{
@@ -242,4 +264,39 @@ test('the report screen mounts the section once, anew for each role, membership 
   const source=readFileSync(new URL('src/production/ReportsWorkspace.jsx',root),'utf8');
   assert.equal(source.match(/<CrossReports /g)?.length,1);
   assert.match(source,/offline\?null:<CrossReports key=\{JSON\.stringify\(\[role,membership\?\.membershipId,modules\.map\(item=>\[item\.code,item\.state\]\)\]\)\}/);
+});
+
+test("the questions, headings and notes use the organization's words",async()=>{
+  terms=resolveTerms('charity',{member:{singular:'Partner',plural:'Partners'},gift:{singular:'Offering',plural:'Offerings'},
+    volunteer:{singular:'Steward',plural:'Stewards'},person:{singular:'Neighbour',plural:'Neighbours'}});
+  try{
+    const s=screen();
+    let tree=await s.load();
+    assert.match(textOf(tree),/Which Partners also gave in this period\?/);
+    assert.match(textOf(tree),/Who had approved Steward hours in this period and also gave\?/);
+    assert.match(textOf(tree),/Offerings count posted Offerings and leave out fee payments, voided Offerings and refunds\. Cash total leaves out Offerings in kind/);
+    tree=await s.run();
+    assert.match(textOf(find(tree,node=>node.type==='table')),/^Partners who gave.*Partner since.*Offerings.*Cash total/);
+    s.choose('volunteers_giving');tree=await s.run();
+    assert.match(textOf(find(tree,node=>node.type==='table')),/^Stewards who gave/);
+    s.choose('event_then_giving');
+    assert.match(textOf(s.tree()),/Counts Neighbours checked in to the event, and their Offerings from the day of the event/);
+    const empty=screen({answer:()=>({rows:[],truncated:false,sourceStates:{}})});await empty.load();
+    assert.match(said(await empty.run(),'status'),/No Partners gave in this period\./);
+    empty.choose('volunteers_giving');assert.match(said(await empty.run(),'status'),/No Stewards gave in this period\./);
+  }finally{terms=resolveTerms();}
+});
+
+test('default words keep the text exactly',async()=>{
+  const s=screen();
+  let tree=await s.load();
+  for(const text of ['Which members also gave in this period?','Who had approved volunteer hours in this period and also gave?',
+    'Gifts count posted gifts and leave out fee payments, voided gifts and refunds. Cash total leaves out gifts in kind, which have their own column. Each currency has its own row.'])
+    assert.ok(textOf(tree).includes(text),text);
+  tree=await s.run();
+  assert.match(textOf(find(tree,node=>node.type==='table')),/^Members who gaveNameMembership plansMember sinceMembership endsGiftsCash totalIn-kind value/);
+  s.choose('event_then_giving');
+  assert.ok(textOf(s.tree()).includes("Counts people checked in to the event, and their gifts from the day of the event to the number of days after it that also fall between your two dates."));
+  s.choose('volunteers_giving');
+  assert.match(textOf(find(await s.run(),node=>node.type==='table')),/^Volunteers who gave/);
 });

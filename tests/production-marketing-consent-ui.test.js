@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
+import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createMarketingApi,decisionCommand,decisionsFor,verifyDecision} from '../src/production/MarketingApi.js';
 
@@ -181,6 +182,16 @@ test('stale changes and access refusal drop old addresses and never echo private
  }
 });
 
+test('a refusal written for the reader stays on the form with the typed reason',async()=>{
+ const sentence='This person is marked do not contact. Allow contact again on their record before recording a yes.';
+ const h=setup('MarketingSession',(path,options,n)=>n===1?listing(contact):detail());
+ await h.mount();await h.click('Review permission');h.click('Record consent');
+ const {client,...props}=find(h.tree(),n=>n.type.name==='DecisionDialog').props,refused=[];
+ const dialog=setup('DecisionDialog',()=>{throw Object.assign(new Error(sentence),{status:409,code:'CONFLICT_REFUSED'});},{...props,onRefused:status=>refused.push(status)});
+ find(dialog.tree(),n=>n.props.name==='reason').props.onChange({target:{value:reason}});await dialog.submit();
+ assert.ok(dialog.html().includes(sentence));assert.ok(dialog.html().includes('value="'+reason+'"'));assert.deepEqual(refused,[]);
+});
+
 test('a grant for an earlier CRM contact version cannot be presented as current permission',async()=>{
  const revised={...contact,version:1,email:'current@example.test',contactVersion:3};
  const prior={...history[2],email:'previous@example.test'};
@@ -223,4 +234,12 @@ test('changes while paging history require a new first page before another decis
  assert.match(h.html(),/Decision history changed/);assert.doesNotMatch(h.html(),/Suppress email/);
  await h.click('Reload');assert.equal(h.calls[3].path,base+'/'+contactId+'?page=1');
  assert.match(h.html(),/Record consent/);
+});
+
+test('decision times read in the workspace time zone and language',async()=>{
+ for(const [timeZone,locale] of [['America/Los_Angeles','de-DE'],['Pacific/Auckland','en-GB']]){
+  const h=setup('MarketingSession',path=>path.includes('?q=')?listing(granted):detail(granted,[history[2]]),{access:{...access,timeZone,locale}});
+  await h.mount();await h.click('Review permission');const html=h.html();
+  assert.ok(html.includes(zonedTime(stamp,timeZone,locale)),timeZone);assert.doesNotMatch(html,/ UTC/);
+ }
 });

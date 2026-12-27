@@ -46,7 +46,7 @@ async function requireAvailable(ctx,term,identityId){
    ORDER BY enrollment_id,identity_id,version DESC
   ) SELECT 1 FROM latest a JOIN membership_terms t ON t.tenant_id=$1 AND t.enrollment_id=a.enrollment_id AND t.version=1
   WHERE a.assigned AND a.membership_version=public.wimblo_crm_membership_assigned_version(a.enrollment_id,a.identity_id)
-   AND (a.enrollment_id=$2 OR t.party_id<>$4) LIMIT 1`,[ctx.tenantId,term.enrollment_id,identityId,term.party_id]);
+   AND (a.enrollment_id=$2 OR NOT public.wimblo_crm_same_person(t.party_id,$4)) LIMIT 1`,[ctx.tenantId,term.enrollment_id,identityId,term.party_id]);
  if(held)persistenceFail(C.CONFLICT,'Revoke the existing assignment before changing who has access.');
 }
 
@@ -69,7 +69,7 @@ async function mine({db,tenantId,actor,membershipVersion,asOf},enrollmentId=null
   JOIN membership_plans plan ON plan.tenant_id=t.tenant_id AND plan.plan_id=t.plan_id AND plan.version=t.plan_version
   JOIN LATERAL (SELECT active FROM membership_plans
    WHERE tenant_id=t.tenant_id AND plan_id=t.plan_id ORDER BY version DESC LIMIT 1) current_plan ON true
-  JOIN parties p ON p.tenant_id=t.tenant_id AND p.party_id=t.party_id
+  JOIN parties p ON p.tenant_id=t.tenant_id AND p.party_id=(public.wimblo_crm_party_group(t.party_id))[1]
   JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   ${membershipRequestJoin}
   WHERE a.assigned AND a.membership_version=$3 AND t.action<>'cancel'

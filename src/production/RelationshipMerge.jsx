@@ -1,4 +1,7 @@
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import React, {useEffect, useRef, useState} from 'react';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 const PAGE_SIZE = 20;
 const SEARCH_LIMIT = 100;
@@ -16,19 +19,31 @@ const validParty = value => value && uuid(value.partyId) && ['person', 'organiza
 const selectable = (value, source) => validParty(value) && value.partyId !== source.partyId && value.partyType === source.partyType && value.status === 'active';
 const empty = party => ({source: party, candidates: {status: 'idle', rows: [], nextOffset: null, truncated: false},
   search: {status: 'idle', rows: []}, query: '', target: null, preview: null, reason: '', confirmed: false,
-  busy: '', attempt: null, receipt: null, lineage: {status: 'idle'}, error: ''});
-const unavailable = 'Merge unavailable; additional review required.';
+  busy: '', attempt: null, receipt: null, lineage: {status: 'idle'}, earlier: {status: 'idle'}, openError: '', error: ''});
+const unavailable = 'This pair cannot be merged.';
+const validEarlier = row => row && uuid(row.partyId) && typeof row.displayName === 'string' && row.displayName.length > 0
+  && row.displayName.length <= 200 && instant(row.mergedAt);
 
-function PartyFacts({party, label}) {
-  const fields = party.partyType === 'person'
-    ? [['First name', 'firstName'], ['Middle name', 'middleName'], ['Last name', 'lastName'], ['Preferred name', 'preferredName'], ['Birth date', 'birthDate']]
-    : [['Legal name', 'legalName'], ['Domain', 'domain'], ['Industry', 'industry'], ['Founded on', 'foundedOn']];
-  const details = party.partyType === 'person' ? party.person : party.organization;
+const factFields = type => type === 'person'
+  ? [['First name', 'firstName'], ['Middle name', 'middleName'], ['Last name', 'lastName'], ['Preferred name', 'preferredName'], ['Birth date', 'birthDate']]
+  : [['Legal name', 'legalName'], ['Domain', 'domain'], ['Industry', 'industry'], ['Founded on', 'foundedOn']];
+const detailsOf = party => party.partyType === 'person' ? party.person : party.organization;
+const fact = (party, key) => {const value = detailsOf(party)?.[key]; return typeof value === 'string' && value.length > 0 && value.length <= 500 ? value : '';};
+function differences(source, target) {
+  // Two spellings of one accented letter look the same on screen, so they are not a difference.
+  const same = (a, b) => a.normalize('NFC') === b.normalize('NFC');
+  const named = same(source.displayName, target.displayName) ? [] : [['Name', 'displayName']];
+  return [...named, ...factFields(source.partyType).filter(([, key]) => !same(fact(source, key), fact(target, key)))];
+}
+
+function PartyFacts({party, label, differs}) {
+  const {terms} = useWording();
+  const fields = factFields(party.partyType);
   return <div style={{overflowWrap: 'anywhere'}}>
     <p>{label}: <strong>{party.displayName}</strong> · saved version {party.version}</p>
-    <dl><dt>Record ID</dt><dd>{party.partyId}</dd><dt>Record type</dt><dd>{party.partyType}</dd>
-      {fields.filter(([, key]) => typeof details?.[key] === 'string' && details[key].length > 0 && details[key].length <= 500)
-        .map(([name, key]) => <React.Fragment key={key}><dt>{name}</dt><dd>{details[key]}</dd></React.Fragment>)}
+    <dl><dt>Record ID</dt><dd>{party.partyId}</dd><dt>Record type</dt><dd>{terms[party.partyType]?lower(terms[party.partyType].singular):party.partyType}</dd>
+      {fields.filter(([, key]) => fact(party, key) || differs.has(key))
+        .map(([name, key]) => <React.Fragment key={key}><dt>{differs.has(key) ? `${name} (differs)` : name}</dt><dd>{fact(party, key) || 'Not recorded'}</dd></React.Fragment>)}
     </dl>
   </div>;
 }
@@ -50,9 +65,10 @@ function validReceipt(result, attempt) {
 }
 
 export default function RelationshipMerge({client, party, writable = false, administrator = false, onMerged, onOpenParty}) {
+  const {terms} = useWording();
   const reasonHintId = React.useId();
   const [state, setState] = useState(() => empty(party));
-  const reviewHeading = useRef(null), previewButton = useRef(null), retryButton = useRef(null), resultMessage = useRef(null);
+  const reviewHeading = useRef(null), blockerList = useRef(null), previewButton = useRef(null), retryButton = useRef(null), resultMessage = useRef(null);
   const pendingFocus = useRef(null);
   useEffect(() => {
     if (state.busy || !pendingFocus.current) return;
@@ -105,6 +121,28 @@ export default function RelationshipMerge({client, party, writable = false, admi
       }
     } catch {if (current(token)) update({lineage: {status: 'error'}});}
   }
+  async function loadEarlier(token) {
+    if (!current(token) || live.current.party.status === 'merged') return;
+    // A list already on screen stays there while it is read again.
+    if (stateRef.current.earlier.status !== 'ready') update({earlier: {status: 'loading'}});
+    try {
+      const result = await request(token, `/crm/parties/${encodeURIComponent(party.partyId)}/earlier`);
+      if (!current(token)) return;
+      if (!Array.isArray(result?.earlier) || !result.earlier.every(validEarlier) || typeof result.earlierMore !== 'boolean') throw new Error();
+      update({earlier: {status: 'ready', rows: result.earlier, more: result.earlierMore}});
+    } catch {if (current(token)) update({earlier: {status: 'error'}});}
+  }
+  async function openEarlier(partyId) {
+    const token = scope.current;
+    if (!current(token)) return;
+    update({openError: ''});
+    try {
+      const result = await request(token, `/crm/parties/${encodeURIComponent(partyId)}`);
+      if (!current(token)) return;
+      if (!validParty(result?.party) || result.party.partyId !== partyId) throw new Error();
+      live.current.onOpenParty?.(partyId, result.party);
+    } catch {if (current(token)) update({openError: 'That record could not be opened. Try again.'});}
+  }
   useEffect(() => {
     const previous = scope.current;
     const token = {active: true, client, partyId: party.partyId, version: party.version, status: party.status, writable, administrator, controllers: new Set()};
@@ -112,7 +150,10 @@ export default function RelationshipMerge({client, party, writable = false, admi
     if (!previous || previous.client !== client || previous.partyId !== party.partyId) update(empty(party));
     else update({source: party, preview: null, confirmed: false, busy: '', error: stateRef.current.preview ? 'The record or your access changed. A new review is required.' : ''});
     if (party.status === 'merged') loadLineage(token);
-    else if (permitted(token) && !stateRef.current.attempt && !stateRef.current.receipt) loadCandidates(0, token);
+    else {
+      if (permitted(token) && !stateRef.current.attempt && !stateRef.current.receipt) loadCandidates(0, token);
+      loadEarlier(token);
+    }
     return () => {token.active = false; token.controllers.forEach(controller => controller.abort()); ++searchSequence.current;};
   }, [client, party.partyId, party.version, party.status, writable, administrator]);
 
@@ -160,11 +201,11 @@ export default function RelationshipMerge({client, party, writable = false, admi
       if (!validParty(result?.source) || !validParty(result.target) || result.source.partyId !== source.partyId || result.target.partyId !== target.partyId
         || result.source.version !== source.version || result.target.version !== target.version || result.source.status !== 'active'
         || !selectable(result.target, result.source) || result.source.partyType !== source.partyType || typeof result.eligible !== 'boolean'
-        || result.policy !== 'unreferenced-v1' || !Array.isArray(result.blockers) || result.blockers.length > PAGE_SIZE
+        || result.policy !== 'history-v2' || !Array.isArray(result.blockers) || result.blockers.length > PAGE_SIZE
         || !result.blockers.every(row => row && typeof row.code === 'string' && row.code.length <= 100 && typeof row.message === 'string' && row.message.length <= 1000)
         || (result.eligible ? result.blockers.length !== 0 || typeof result.reviewedToken !== 'string' || !result.reviewedToken || result.reviewedToken.length > 6000
           || !instant(result.expiresAt) || Date.parse(result.expiresAt) <= Date.now() : result.reviewedToken !== null || result.expiresAt !== null)) throw new Error();
-      pendingFocus.current = reviewHeading;
+      pendingFocus.current = result.eligible ? reviewHeading : blockerList;
       update({source: result.source, target: result.target, preview: result});
     } catch {if (current(token)) update({error: 'This pair could not be reviewed. Refresh the preview before making any merge.'});}
     finally {if (current(token)) update({busy: ''});}
@@ -181,14 +222,15 @@ export default function RelationshipMerge({client, party, writable = false, admi
       update({receipt: result, attempt: null, preview: null, confirmed: false}); saved = result;
     } catch (error) {
       if (!current(token)) return;
-      if (!recovering && [400, 401, 403, 404, 409, 422].includes(error.status)) {
+      // While recovering, only a refusal the server marks as "nothing was merged" unlocks; anything else stays unconfirmed.
+      if (recovering ? error.status === 409 && error.code === 'MERGE_NOT_SAVED' : [400, 401, 403, 404, 409, 422].includes(error.status)) {
         pendingFocus.current = previewButton;
         update({attempt: null, preview: null, confirmed: false, error: error.status === 409
           ? 'The saved records or review changed. Your reason is preserved. A new review and confirmation are required.'
-          : 'Merge was refused. Your reason is preserved. Check your access and request a new review.'});
+          : signInAgain(error)||'Merge was refused. Your reason is preserved. Check your access and request a new review.'});
       } else {
         pendingFocus.current = retryButton;
-        update({error: 'We could not confirm this merge. Keep this record open and check or retry the exact request. No new merge request has been created.'});
+        update({error: unconfirmedSignIn(error,'The merge is still unconfirmed.')||'We could not confirm this merge. Keep this record open and check or retry the exact request. No new merge request has been created.'});
       }
     } finally {if (current(token)) update({busy: ''});}
     if (saved && permitted(token)) {
@@ -218,13 +260,30 @@ export default function RelationshipMerge({client, party, writable = false, admi
   const options = [...new Map([...state.candidates.rows, ...state.search.rows, ...(state.target ? [state.target] : [])].map(row => [row.partyId, row])).values()];
   const displayed = state.preview || state.attempt?.preview;
   const success = state.receipt;
-  return <section className="relationship-saved-work" aria-label="Duplicate review and merge">
+  const differing = displayed ? differences(displayed.source, displayed.target) : [], differs = new Set(differing.map(([, key]) => key));
+  const earlier = party.status === 'merged' ? {status: 'idle'} : state.earlier;
+  const earlierTitle = `Earlier records of this ${lower(terms[party.partyType]?.singular ?? 'record')}`;
+  return <>
+  {earlier.status === 'loading' ? <p role="status">Reading earlier records…</p> : null}
+  {earlier.status === 'error' ? <div><p role="alert">Earlier records are unavailable.</p><button type="button" onClick={() => loadEarlier(scope.current)}>Retry earlier records</button></div> : null}
+  {earlier.status === 'ready' && earlier.rows.length ? <section className="relationship-saved-work" aria-label={earlierTitle} style={{overflowWrap: 'anywhere'}}>
+    <h3>{earlierTitle}</h3>
+    <p>Links to other people and organizations, contact details, timeline entries, tasks, notes and documents from before the merge are kept there.</p>
+    <ul>{earlier.rows.map(row => {
+      const label = `${row.displayName} · merged ${new Date(row.mergedAt).toLocaleDateString()}`;
+      return <li key={row.partyId}>{onOpenParty ? <button type="button" data-party={row.partyId} onClick={() => openEarlier(row.partyId)}>{label}</button> : label}</li>;
+    })}</ul>
+    {earlier.more ? <p>Only the most recent are listed.</p> : null}
+    {state.openError ? <p role="alert" className="prod-inline-error">{state.openError}</p> : null}
+  </section> : null}
+  <section className="relationship-saved-work" aria-label="Duplicate review and merge">
     <h3>Duplicate review</h3>
-    <p>Name matches are weak suggestions, not proof that two records describe the same person or organization.</p>
-    <p>Only active, unreferenced records of the same type can be merged. The survivor’s fields stay unchanged. The source remains readable in its original record; nothing is transferred or deleted.</p>
+    <p>Name matches are weak suggestions, not proof that two records describe the same {lower(terms.person.singular)} or {lower(terms.organization.singular)}.</p>
+    <p>Only two active records of the same type can be merged. The source, the record you merge away, becomes read-only and stays readable. Its gifts, bookings, volunteer signups, memberships, cases, grants and payments show under the survivor in their modules. Links to other people and organizations, contact details, timeline entries, tasks, notes and documents stay on the source. The survivor lists it under “{earlierTitle}”.</p>
+    <p>The survivor’s own details win: blank custom fields are filled from the source, and tags and lists are combined. Name, {party.partyType === 'person' ? 'birth date' : 'legal name'} and address are not copied.</p>
     {party.status === 'merged' ? <div>
       <p ref={resultMessage} tabIndex={-1}>Retained original: <strong>{party.displayName}</strong>. This record is read-only.</p>
-      {state.lineage.status === 'loading' ? <p role="status">Reading merge history…</p> : state.lineage.status === 'ready' ? <p>Survivor: <strong>{state.lineage.target.displayName}</strong>. {onOpenParty ? <button type="button" onClick={openSurvivor}>Open survivor</button> : null}</p>
+      {state.lineage.status === 'loading' ? <p role="status">Reading merge history…</p> : state.lineage.status === 'ready' ? <p>Survivor: <strong>{state.lineage.target.displayName}</strong>. Its gifts, bookings, volunteer signups, memberships, cases, grants and payments show under that name in their modules. {onOpenParty ? <button type="button" onClick={openSurvivor}>Open survivor</button> : null}</p>
         : state.lineage.status === 'unresolved' ? <p role="status">Merge history is unresolved. No verified survivor is available. The original record is preserved.</p>
           : <div><p role="alert">Merge history is unavailable. The original record is preserved.</p><button type="button" onClick={() => loadLineage(scope.current)}>Retry merge history</button></div>}
     </div> : !canEdit ? <p>This duplicate review is read-only. Merge requires current owner or administrator write access and an active source.</p> : <>
@@ -247,10 +306,12 @@ export default function RelationshipMerge({client, party, writable = false, admi
       {!state.attempt && !success ? <button type="button" ref={previewButton} disabled={locked || !state.target} onClick={previewMerge}>Preview merge</button> : null}
       {displayed ? <div>
         <h4 ref={reviewHeading} tabIndex={-1}>Review the direction</h4>
-        <PartyFacts party={displayed.source} label="Source retained"/>
-        <PartyFacts party={displayed.target} label="Survivor"/>
-        <p>The source becomes read-only. Both original records and their histories are preserved. Survivor fields remain unchanged.</p>
-        {!displayed.eligible ? <p role="status">{unavailable}</p> : <p>Review expires at {new Date(displayed.expiresAt).toLocaleString()}.</p>}
+        <p>{differing.length ? `These facts differ between the two records: ${differing.map(([name]) => name).join(', ')}.` : 'No differences in the facts shown.'}</p>
+        <PartyFacts party={displayed.source} label="Source retained" differs={differs}/>
+        <PartyFacts party={displayed.target} label="Survivor" differs={differs}/>
+        {displayed.eligible ? <><p><strong>A merge cannot be undone.</strong> Check which record is the survivor before you confirm.</p><p>Review expires at {new Date(displayed.expiresAt).toLocaleString()}.</p></>
+          : <><p role="status">{unavailable} Fix what is listed below, then preview again.</p>
+            <ul ref={blockerList} tabIndex={-1} aria-label="Reasons this pair cannot be merged">{displayed.blockers.map(blocker => <li key={blocker.code}>{blocker.message}</li>)}</ul></>}
       </div> : null}
       {!success && displayed?.eligible !== false ? <fieldset disabled={locked} style={{minInlineSize: 0, border: 0, padding: 0}}>
         <legend>Explain and confirm</legend>
@@ -264,5 +325,6 @@ export default function RelationshipMerge({client, party, writable = false, admi
       {state.busy ? <p role="status">{state.busy === 'commit' ? 'Confirming the merge…' : state.busy === 'preview' ? 'Reading current records and reviewing this pair…' : 'Reading suggestions…'}</p> : null}
     </>}
     {state.error ? <p role="alert" className="prod-inline-error">{state.error}</p> : null}
-  </section>;
+  </section>
+  </>;
 }

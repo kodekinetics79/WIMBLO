@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import PaymentsSources from './PaymentsSources.jsx';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createPaymentsApi,currencies,formatMoney} from './PaymentsApi.js';
@@ -26,12 +27,14 @@ function Source({detail}){
  const {intent,balances}=detail;
  return <div className="pay-identity">
   <strong>{intent.partyName}</strong>
+  {intent.recordedName?<div>Recorded under {intent.recordedName}</div>:null}
   <small>Intent ID <code>{intent.intentId}</code> · Version {intent.version}</small>
   <small>CRM record ID <code>{intent.partyId}</code></small>
   <div className="pay-line"><span>Simulated capture</span><strong>{formatMoney(intent)}</strong></div>
   <div className="pay-line"><span>Refunds</span><strong>{formatMoney({...intent,amountMinor:balances.refundedMinor})}</strong></div>
   <div className="pay-line"><span>Losses</span><strong>{formatMoney({...intent,amountMinor:balances.lostMinor})}</strong></div>
-  <small>No open dispute</small>
+  {balances.disputedMinor?<div className="pay-line"><span>Open dispute</span><strong>{formatMoney({...intent,amountMinor:balances.disputedMinor})}</strong></div>:
+   <small>No open dispute</small>}
  </div>;
 }
 function PayoutFields({fields,update}){
@@ -54,10 +57,11 @@ function PayoutFields({fields,update}){
 function CapturePicker({client,row,onSelect,onDenied}){
  const [q,setQ]=useState(''),[view,setView]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  useEffect(()=>()=>flight.current?.abort(),[client]);
- useEffect(()=>{if(view?.error||view?.list)feedback.current?.focus();},[view]);
+ useEffect(()=>{const free=hold.claim();if(free&&(view?.error||view?.list))feedback.current?.focus();},[view]);
  async function read(page,intent){
-  flight.current?.abort();
+  flight.current?.abort();hold.start();
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({busy:true});
   try{
@@ -65,17 +69,18 @@ function CapturePicker({client,row,onSelect,onDenied}){
    if(!intent){
     const list=await api.list(q.trim(),page,signal);if(signal.aborted)return;
     if(list.provider!=='test')return onDenied(409);
-    setView({list});return;
+    hold.settle();setView({list});return;
    }
    const candidate=await api.detail(intent.intentId,signal);if(signal.aborted)return;
    if(candidate.provider!=='test')return onDenied(409);
+   hold.settle();
    if(candidate.intent.version!==intent.version)return setView({error:'This capture changed. Search again.'});
    try{checkMatch(row,candidate);}catch(err){setView({list:view.list,error:err.message});return;}
    onSelect(candidate);
   }catch(err){
    if(signal.aborted)return;
    if([401,403].includes(err?.status))return onDenied(err.status);
-   setView({error:'Could not verify the capture. Search again.'});
+   hold.settle();setView({error:'Could not verify the capture. Search again.'});
   }
  }
  const list=view?.list,items=list?.intents.filter(r=>r.status==='simulated')||[];
@@ -90,6 +95,7 @@ function CapturePicker({client,row,onSelect,onDenied}){
   {list?<><small tabIndex={-1} ref={view.error?null:feedback} role="status">Page {list.page} · {items.length} simulated captures on this page</small>
    <ul className="pay-list" aria-label="Simulated captures">{items.map(item=><li key={item.intentId} className="pay-identity">
     <div className="pay-headline"><strong>{item.partyName}</strong><strong>{formatMoney(item)}</strong></div>
+    {item.recordedName?<div>Recorded under {item.recordedName}</div>:null}
     <small id={'candidate-'+item.intentId}>Intent ID <code>{item.intentId}</code> · Version {item.version}</small>
     <small>Updated {date(item.updatedAt)}</small>
     <button type="button" className="prod-secondary" aria-describedby={'candidate-'+item.intentId} onClick={()=>read(list.page,item)}>Review capture</button>
@@ -156,8 +162,8 @@ export function SettlementDialog({action,client,access,provider,row,source,recov
      {row?<small>Settlement ID <code>{row.settlementId}</code> · Version {row.version}</small>:null}
      <Breakdown row={row||review.body}/>
      {candidate?<Source detail={candidate}/>:null}
-     <p>{action==='post'?'This creates one permanent internal posting. You cannot remove the match or adjust the capture afterward.':
-      action==='match'?'Matching pauses capture adjustments until you remove the match.':
+     <p>{action==='post'?'This creates one permanent internal posting. You cannot remove the match afterward. Refunds, disputes and losses can still be recorded on the capture.':
+      action==='match'?'Matching pauses capture adjustments until you remove the match or post the payout.':
       action==='unmatch'?'This returns the payout to unmatched and unlocks capture adjustments.':
       'This payout will stay unmatched until you choose a capture.'}</p>
     </>}
@@ -194,18 +200,21 @@ export default function PaymentsSettlements({client,access,provider,sources,init
  const [view,setView]=useState(restore?{target:{id:restore.command.row?.settlementId}}:{loading:true});
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(restore||null);
  const flight=useRef(null),focus=useRef(null);
+ const hold=useLoadFocus();
  const {target={},list,detail,source}=view,row=detail?.settlement;
  const writable=accessFor(access).write&&provider==='test'&&(!source||source.provider==='test');
  const listPage=target.listPage||1;
  async function load(next={},saved=null){
   flight.current?.abort();setDialog(null);setPending(null);onGuard(comparing);
+  if(!next.changed)hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setView({target:next,loading:true});
   const api=createSettlementsApi(client);
   try{
    if(!next.id){
     const result=await api.list(next.listPage||1,signal);
-    if(!signal.aborted)setView({target:next,list:result});
+    if(signal.aborted)return;
+    hold.settle();setView({target:next,list:result});
     return;
    }
    const data=await api.detail(next.id,next.page||1,signal);if(signal.aborted)return;
@@ -213,15 +222,17 @@ export default function PaymentsSettlements({client,access,provider,sources,init
    if(next.version&&current.version!==next.version)return load({id:next.id,listPage:next.listPage,changed:true});
    const selected=current.intentId?await createPaymentsApi(client).detail(current.intentId,signal):null;
    if(signal.aborted)return;
-   if(selected)checkMatch(current,selected);
+   if(selected)checkMatch(current,selected,data.afterPosting);
+   hold.settle();
    const notice=saved?verifyReceipt(data,saved):next.changed?'Settlement changed. Showing the latest history.':'';
    setView({target:next,detail:data,source:selected,notice});
   }catch(err){
-   if(!signal.aborted)setView({target:next,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({target:next,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
   }
  }
  useEffect(()=>{if(!restore)load({id:initialId});return ()=>flight.current?.abort();},[client,initialId]);
- useEffect(()=>{if(!view.loading)focus.current?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&!view.loading)focus.current?.focus();},[view,pending]);
  function launch(action){onGuard(true);setDialog(action);}
  function close(command,candidate){
   setDialog(null);setPending(command?{command,candidate}:null);onGuard(Boolean(command));
@@ -270,8 +281,8 @@ export default function PaymentsSettlements({client,access,provider,sources,init
     <h2 ref={view.notice||target.version?null:focus} tabIndex={-1}>Settlement details</h2>
     <Statement row={row}/><Breakdown row={row}/>
     <p>{row.status==='unmatched'?'Unmatched simulated funds. No capture is linked and nothing has been posted.':
-     row.status==='matched'?'Review the capture before posting. Adjustments are paused until the match is removed.':
-     'The simulated payout is posted internally. The match and capture are locked.'}</p>
+     row.status==='matched'?'Review the capture before posting. Adjustments are paused until the match is removed or the payout is posted.':
+     'The simulated payout is posted internally. The match cannot be removed. Refunds, disputes and losses can still be recorded on the capture.'}</p>
     {source?<><Source detail={source}/><div><button type="button" className="prod-secondary" disabled={comparing} onClick={()=>onIntent(row.intentId)}>Review intent</button></div></>:null}
     <small>No funds move. No accounting or donation records change.</small>
     {writable&&row.status!=='posted'?<div className="fr-actions">
@@ -281,8 +292,8 @@ export default function PaymentsSettlements({client,access,provider,sources,init
      </>}
     </div>:null}
    </div>
-   {row.status==='posted'?<PaymentsSources key={row.settlementId} {...{client,access,row,sources,recoveryRef}}
-    provider={source.provider} partyName={source.intent.partyName} onGuard={guardSource}/>:null}
+   {row.status==='posted'?<PaymentsSources key={row.settlementId} {...{client,access,row,sources,recoveryRef}} after={detail.afterPosting}
+    provider={source.provider} partyName={source.intent.partyName} recordedName={source.intent.recordedName} onGuard={guardSource}/>:null}
    <section aria-label="Settlement history" className="pay-panel pay-stack">
     <h3 ref={target.version?focus:null} tabIndex={-1}>Settlement history</h3>
     <small>Newest first · Page {detail.page}</small>

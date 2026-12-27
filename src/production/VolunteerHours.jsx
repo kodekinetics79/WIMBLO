@@ -1,10 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {volunteerTime} from './VolunteerApi.js';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {canDecide,canSubmit,createHourApi,hourCommand,hourDuration,hourLabels,servicePeriod,verifyHourSave} from './VolunteerHourApi.js';
 import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 import './VolunteerHours.css';
+import {useWording} from './wording.jsx';
+import {lower} from '../../shared/organizationWording.js';
 
 function Interval({row,locale,timeZone}){
  return <span><time dateTime={row.startsAt}>{volunteerTime(row.startsAt,locale,timeZone)}</time> – <time dateTime={row.endsAt}>{volunteerTime(row.endsAt,locale,timeZone)}</time></span>;
@@ -69,6 +72,7 @@ export function HourDialog(props){
   <form className="ev-form" aria-label={title} onSubmit={submit}>
    <div className="ev-info">
     <strong>{signup.displayName}</strong><small>Signup ID <code>{signup.signupId}</code></small>
+    {signup.recordedName?<div>Recorded under {signup.recordedName}</div>:null}
     <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale}} timeZone={zone}/>
    </div>
    {record?<ServiceDetails {...{record,locale}} timeZone={zone}/>:null}
@@ -103,7 +107,8 @@ export function HourDialog(props){
  </FundraisingDialog>;
 }
 
-function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
+export function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
+ const {terms}=useWording();
  const decide=canDecide(access,identityId,record);
  const act=action=>open({action,signup,shift,record});
  const heading='vol-service-'+signup.signupId;
@@ -112,10 +117,11 @@ function HourCard({signup,shift,record,identityId,access,locale,timeZone,open}){
    <h4 id={heading}>{signup.displayName}</h4>
    <span className="ev-badge">{record?hourLabels[record.status]:'Not recorded'}</span>
   </div>
+  {signup.recordedName?<div>Recorded under {signup.recordedName}</div>:null}
   <span>Scheduled shift · {shift.name}</span><Interval row={shift} {...{locale,timeZone}}/>
   <small>Signup ID <code>{signup.signupId}</code></small>
   {record?<ServiceDetails {...{record,locale,timeZone}}/>:null}
-  {signup.status==='cancelled'?<p>Signup cancelled. Previous service records remain available.</p>:!signup.eligible?<p>New submissions are unavailable for this volunteer.</p>:null}
+  {signup.status==='cancelled'?<p>Signup cancelled. Previous service records remain available.</p>:!signup.eligible?<p>New submissions are unavailable for this {lower(terms.volunteer.singular)}.</p>:null}
   {record?.submittedByIdentityId===identityId&&record.status==='pending'?
    <p>A different owner or administrator must review your submission.</p>:null}
   <div className="ev-actions">
@@ -148,6 +154,7 @@ export function VolunteerHours({client,access,detail,locale,timeZone,identityId,
  const [view,setView]=useState({}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [totals,setTotals]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const enabled=Boolean(access.write&&identityId&&!client?.synthetic);
  const pages=usePages(async(cursor,signal)=>{
   const page=await createHourApi(client).list(detail,{cursor},signal);
@@ -159,7 +166,7 @@ export function VolunteerHours({client,access,detail,locale,timeZone,identityId,
  }
  // A saved change is checked against its own record before the list is shown.
  async function load(saved=null){
-  flight.current?.abort();pages.stop();
+  flight.current?.abort();pages.stop();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;clear({saved,checking:Boolean(saved)});
   try{
@@ -167,18 +174,19 @@ export function VolunteerHours({client,access,detail,locale,timeZone,identityId,
     const {items}=await createHourApi(client).list(detail,{signupId:saved.result.signupId},signal);
     if(signal.aborted)return;
     const notice=verifyHourSave({records:items.map(item=>item.record).filter(Boolean)},saved.command,saved.result);
-    setView({notice,pinned:items[0]});
+    hold.settle();setView({notice,pinned:items[0]});
    }
    await pages.reload();
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Change accepted. ':'')+message(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+message(err?.status)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{
   if(enabled)load();
   return ()=>{flight.current?.abort();pages.stop();};
  },[client,detail.opportunity.opportunityId,identityId,enabled]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(request){
   onRecovery?.(Boolean(request));

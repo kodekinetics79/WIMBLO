@@ -1,3 +1,5 @@
+import {STALE_RECORD} from '../../shared/staleRecord.js';
+import {inGroup,requireUnmerged,resolveParty} from './partyGroup.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {updatePipelineSettings} from './salesPipelineSettings.js';
 import {createHash,randomUUID} from 'node:crypto';
@@ -75,6 +77,17 @@ const cents=(value,label)=>{
 const probability=value=>{
   if(!Number.isSafeInteger(value)||value<0||value>100)fail('Probability must be between 0 and 100.');
   return value;
+};
+
+const CONTACT_ACTIONS=new Set(['correct','make_primary','retire','restore']);
+const CONTACT_WORDS={email:'email',phone:'phone number',address:'address',website:'website'};
+// What a correction may change on each kind of party: column and parser. Never the party type.
+const required=(label,max)=>value=>text(value,label,max),optional=(label,max)=>value=>optionalText(value,label,max);
+const DETAIL_FIELDS={
+  person:{firstName:['first_name',required('First name',120)],middleName:['middle_name',optional('Middle name',120)],lastName:['last_name',required('Last name',160)],
+    preferredName:['preferred_name',optional('Preferred name',160)],birthDate:['birth_date',value=>optionalDate(value,'Birth date')],
+    deceased:['is_deceased',value=>{if(typeof value!=='boolean')fail('Deceased must be yes or no.');return value;}]},
+  organization:{legalName:['legal_name',required('Legal name',240)],domain:['domain',optional('Domain',253)],industry:['industry',optional('Industry',120)]}
 };
 
 export const normalizeContact=(type,value)=>{
@@ -289,7 +302,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       const {rows:[person]}=await session.query(
         `/*person:insert*/ INSERT INTO people(tenant_id,party_id,first_name,middle_name,last_name,preferred_name,birth_date,is_deceased)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-         RETURNING tenant_id,party_id,first_name,middle_name,last_name,preferred_name,birth_date,is_deceased`,
+         RETURNING tenant_id,party_id,first_name,middle_name,last_name,preferred_name,birth_date::text AS birth_date,is_deceased`,
         [tenant,partyId,firstName,optionalText(input.middleName,'Middle name',120),lastName,optionalText(input.preferredName,'Preferred name',160),optionalDate(input.birthDate,'Birth date'),input.isDeceased===true]
       );
       await registerSubject(session,{tenantId:tenant,subjectId:partyId,subjectType:'party'});
@@ -328,7 +341,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
   async function getParty(tenantId,partyId){
     const tenant=uuid(tenantId,'Tenant ID'),id=uuid(partyId,'Party ID');
     const {rows:[row]}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*party:get*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date,pe.is_deceased,
+      `/*party:get*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date::text AS birth_date,pe.is_deceased,
          o.legal_name,o.domain,o.industry,o.employee_count,o.founded_on
        FROM parties p
        LEFT JOIN people pe ON pe.tenant_id=p.tenant_id AND pe.party_id=p.party_id
@@ -340,18 +353,19 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     return mapParty(row);
   }
 
-  async function listParties(tenantId,{type=null,search=null,limit=50,offset=0}={}){
+  async function listParties(tenantId,{type=null,search=null,limit=50,offset=0,excludeMerged=false}={}){
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset);
     if(type!==null)oneOf(type,PARTY_TYPES,'Party type');
     if(search!==null&&search!==undefined)text(search,'Search',100);
+    if(typeof excludeMerged!=='boolean')fail('Exclude merged must be true or false.');
     const values=[tenant,type,typeof search==='string'?search.replace(/[\\%_]/g,'\\$&'):search,take,skip];
     const {rows}=await tenantPool.withTenantSession(tenant,session=>session.query(
-      `/*party:list*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date,pe.is_deceased,
+      `/*party:list*/ SELECT p.*,pe.first_name,pe.middle_name,pe.last_name,pe.preferred_name,pe.birth_date::text AS birth_date,pe.is_deceased,
          o.legal_name,o.domain,o.industry,o.employee_count,o.founded_on
        FROM parties p
        LEFT JOIN people pe ON pe.tenant_id=p.tenant_id AND pe.party_id=p.party_id
        LEFT JOIN organizations o ON o.tenant_id=p.tenant_id AND o.party_id=p.party_id
-       WHERE p.tenant_id=$1 AND ($2::text IS NULL OR p.party_type=$2) AND ($3::text IS NULL OR p.display_name ILIKE '%' || $3 || '%' ESCAPE '\\')
+       WHERE p.tenant_id=$1 AND ($2::text IS NULL OR p.party_type=$2) AND ($3::text IS NULL OR p.display_name ILIKE '%' || $3 || '%' ESCAPE '\\')${excludeMerged?" AND p.status<>'merged'":''}
        ORDER BY p.display_name,p.party_id
        LIMIT $4 OFFSET $5`,
       values
@@ -372,7 +386,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
          RETURNING tenant_id,party_id,party_type,display_name,status,version,created_at,updated_at`,
         [tenant,partyId,displayName,status,now(),expected]
       );
-      if(!row)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Party version conflict. Reload before retrying.');
+      if(!row){await requireUnmerged(session,tenant,partyId);persistenceFail(PERSISTENCE_CODES.CONFLICT,'Party version conflict. Reload before retrying.');}
       await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:partyId,action:'party.updated',actorIdentityId:actor,details:{displayName,status}});
       return mapParty(row);
     });
@@ -384,6 +398,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     const actor=uuid(input.actorIdentityId,'Actor identity ID');
     return tenantPool.withTransaction(tenant,async session=>{
       await requireActiveMembership(session,tenant,actor);
+      await requireUnmerged(session,tenant,partyId);
       if(input.isPrimary===true){
         const {rows:demoted=[]}=await session.query(
           `/*contact:demote-primary*/ UPDATE contact_points SET is_primary=false,version=version+1,updated_at=$4::timestamptz
@@ -454,6 +469,128 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       if(!updated)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Relationship version conflict.');
       await appendEvent(session,{tenantId:tenant,targetType:'relationship',targetId:id,action:'relationship.updated',actorIdentityId:actor,details:{reason,fromStatus:current.status,toStatus:status,fromEffectiveTo:current.effective_to,toEffectiveTo:effectiveTo,fromVersion:expected,toVersion:Number(updated.version)}});
       return mapRelationship(updated);
+    });
+  }
+
+  // Correcting saved details and contacts. History names the changed fields, never the old or new values,
+  // because events and their audit mirror are append-only. withTransaction already holds the tenant write
+  // gate, so these row locks cannot cross a merge, an import or another correction.
+  const refuseChange=message=>persistenceFail(PERSISTENCE_CODES.CONFLICT,message,{refusal:message});
+  const CHANGED=STALE_RECORD;
+  const REVERSED='This record came from a reversed import and cannot be changed.';
+  const correctionReason=value=>{const out=text(value,'Change reason',1000);if(out.length<10)fail('Change reason must contain at least 10 characters.');return out;};
+
+  async function lockParty(session,tenant,partyId,actor){
+    await requireUnmerged(session,tenant,partyId);
+    const {rows:[party]}=await session.query('/*correct:party-lock*/ SELECT party_type,display_name,status,version,import_retired_at FROM parties WHERE tenant_id=$1 AND party_id=$2 FOR UPDATE',[tenant,partyId]);
+    if(!party)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Party was not found.');
+    return party;
+  }
+
+  async function updateDetails(input){
+    const tenant=uuid(input.tenantId,'Tenant ID'),partyId=uuid(input.partyId,'Party ID'),actor=uuid(input.actorIdentityId,'Actor identity ID');
+    const expected=version(input.expectedVersion),reason=correctionReason(input.reason),changes=input.changes;
+    const displayName=input.displayName===undefined?undefined:text(input.displayName,'Display name',200);
+    if(!changes||typeof changes!=='object'||Array.isArray(changes))fail('Changes are required.');
+    return tenantPool.withTransaction(tenant,async session=>{
+      await requireActiveMembership(session,tenant,actor);
+      const party=await lockParty(session,tenant,partyId,actor);
+      if(party.import_retired_at)refuseChange(REVERSED);
+      if(Number(party.version)!==expected)refuseChange(CHANGED);
+      const person=party.party_type==='person',fields=DETAIL_FIELDS[party.party_type];
+      for(const name of Object.keys(changes))if(!Object.hasOwn(fields,name))fail('That field cannot be changed on this record.');
+      const table=person?'people':'organizations';
+      const columns=Object.values(fields).map(([column])=>column==='birth_date'?'birth_date::text AS birth_date':column);
+      const {rows:[current]}=await session.query(`/*correct:subtype-lock*/ SELECT ${columns.join(',')} FROM ${table} WHERE tenant_id=$1 AND party_id=$2 FOR UPDATE`,[tenant,partyId]);
+      if(!current)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Party details were not found.');
+      const next={},changed=[];
+      for(const [name,[column,parse]] of Object.entries(fields)){
+        next[column]=changes[name]===undefined?current[column]:parse(changes[name]);
+        if(next[column]!==current[column])changed.push(name);
+      }
+      if(next.birth_date&&changed.includes('birthDate')&&next.birth_date>now().slice(0,10))fail('Birth date cannot be in the future.');
+      if(displayName!==undefined&&displayName!==party.display_name)changed.push('displayName');
+      if(!changed.length)fail('Nothing changed.');
+      const names=Object.keys(next);
+      await session.query(`/*correct:subtype*/ UPDATE ${table} SET ${names.map((column,i)=>`${column}=$${i+4}`).join(',')},updated_at=$3::timestamptz WHERE tenant_id=$1 AND party_id=$2`,
+        [tenant,partyId,now(),...names.map(column=>next[column])]);
+      const {rows:[updated]}=await session.query(
+        `/*correct:party*/ UPDATE parties SET display_name=COALESCE($4,display_name),version=version+1,updated_at=$5::timestamptz
+         WHERE tenant_id=$1 AND party_id=$2 AND version=$3 RETURNING tenant_id,party_id,party_type,display_name,status,version,created_at,updated_at`,
+        [tenant,partyId,expected,displayName??null,now()]);
+      if(!updated)refuseChange(CHANGED);
+      await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:partyId,action:'party.details_corrected',actorIdentityId:actor,details:{changedFields:changed.sort(),reason,toVersion:Number(updated.version)}});
+      const {rows:[row]}=await session.query(
+        `/*correct:read*/ SELECT ${person?'first_name,middle_name,last_name,preferred_name,birth_date::text AS birth_date,is_deceased':'legal_name,domain,industry,employee_count,founded_on::text AS founded_on'}
+         FROM ${table} WHERE tenant_id=$1 AND party_id=$2`,[tenant,partyId]);
+      return {...mapParty(updated),...(person?{person:mapPerson(row)}:{organization:mapOrganization(row)})};
+    });
+  }
+
+  async function updateContact(input){
+    const tenant=uuid(input.tenantId,'Tenant ID'),contactId=uuid(input.contactId,'Contact ID'),actor=uuid(input.actorIdentityId,'Actor identity ID');
+    const expected=version(input.expectedVersion),reason=correctionReason(input.reason),action=oneOf(input.action,CONTACT_ACTIONS,'Contact action');
+    if((action==='correct')!==(input.value!==undefined))fail('A new value is sent only with a correction.');
+    return tenantPool.withTransaction(tenant,async session=>{
+      await requireActiveMembership(session,tenant,actor);
+      const {rows:[found]}=await session.query('/*correct:contact-find*/ SELECT party_id,type FROM contact_points WHERE tenant_id=$1 AND contact_id=$2',[tenant,contactId]);
+      if(!found)persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Contact was not found.');
+      const {party_id:partyId,type}=found;
+      const party=await lockParty(session,tenant,partyId,actor);
+      if(party.import_retired_at)refuseChange(REVERSED);
+      const {rows:siblings}=await session.query(
+        `/*correct:contacts-lock*/ SELECT contact_id,normalized_value,display_value,status,is_primary,version,verified_at,import_retired_at
+         FROM contact_points WHERE tenant_id=$1 AND party_id=$2 AND type=$3 ORDER BY contact_id FOR UPDATE`,[tenant,partyId,type]);
+      const current=siblings.find(row=>row.contact_id===contactId);
+      if(current.import_retired_at)refuseChange(REVERSED);
+      if(Number(current.version)!==expected)refuseChange(CHANGED);
+      const retired=current.status==='retired';
+      if(retired&&(action==='correct'||action==='make_primary'))refuseChange('This contact is retired. Use it again before changing it.');
+      let {normalized_value:normalized,display_value:display,status,is_primary:primary,verified_at:verified}=current;
+      let consentWasGiven=false;
+      if(action==='correct'){
+        display=text(input.value,'Contact value',500);normalized=normalizeContact(type,display);
+        if(!normalized||normalized.length>320)fail('Contact value is invalid.');
+        if(normalized===current.normalized_value&&display===current.display_value)fail('Nothing changed.');
+        const {rows:[taken]}=await session.query('/*correct:contact-taken*/ SELECT party_id FROM contact_points WHERE tenant_id=$1 AND type=$2 AND normalized_value=$3 AND contact_id<>$4',[tenant,type,normalized,contactId]);
+        // Never a name or a link: the other record is not shown to someone who only tried its address.
+        if(taken)refuseChange(`This ${CONTACT_WORDS[type]} is already ${taken.party_id===partyId?'saved on this record':'on another record'}.`);
+        // A change of letter case is the same address, so it cannot clear the mark.
+        if(status==='invalid'&&normalized===current.normalized_value)refuseChange('This contact is marked invalid. Enter a different value.');
+        verified=null;
+        // "Invalid" belonged to the old value. The main contact in use stays main: this one then comes back as not main.
+        if(status==='invalid'){
+          status='active';
+          if(siblings.some(row=>row.contact_id!==contactId&&row.is_primary&&row.status==='active'))primary=false;
+        }
+        if(type!=='website'){
+          const {rows:[decision]}=await session.query('/*correct:consent*/ SELECT consent,contact_version,party_id FROM marketing_contact_events WHERE tenant_id=$1 AND contact_id=$2 ORDER BY version DESC LIMIT 1',[tenant,contactId]);
+          consentWasGiven=decision?.consent==='granted'&&decision.contact_version===current.version&&decision.party_id===partyId;
+        }
+      }else if(action==='make_primary'){
+        if(primary)fail('Nothing changed.');
+        if(status!=='active')refuseChange('Only an active contact can be the main one.');
+        const {rows:demoted}=await session.query(
+          `/*contact:demote-primary*/ UPDATE contact_points SET is_primary=false,version=version+1,updated_at=$4::timestamptz
+           WHERE tenant_id=$1 AND party_id=$2 AND type=$3 AND is_primary AND status='active' RETURNING contact_id`,
+          [tenant,partyId,type,now()]);
+        for(const old of demoted)await appendEvent(session,{tenantId:tenant,targetType:'contact',targetId:old.contact_id,action:'contact.updated',actorIdentityId:actor,details:{type,isPrimary:false,replacedBy:contactId}});
+        primary=true;
+      }else if(action==='retire'){
+        if(retired)fail('Nothing changed.');
+        status='retired';primary=false;
+      }else{
+        if(!retired)fail('Nothing changed.');
+        status='active';primary=false;
+      }
+      const {rows:[row]}=await session.query(
+        `/*correct:contact*/ UPDATE contact_points SET normalized_value=$4,display_value=$5,status=$6,is_primary=$7,verified_at=$8::timestamptz,version=version+1,updated_at=$9::timestamptz
+         WHERE tenant_id=$1 AND contact_id=$2 AND version=$3
+         RETURNING tenant_id,contact_id,party_id,type,normalized_value,display_value,status,is_primary,verified_at,version,created_at,updated_at`,
+        [tenant,contactId,expected,normalized,display,status,primary,verified,now()]);
+      if(!row)refuseChange(CHANGED);
+      await appendEvent(session,{tenantId:tenant,targetType:'contact',targetId:contactId,action:'contact.corrected',actorIdentityId:actor,details:{type,action,reason,toVersion:Number(row.version)}});
+      return {contact:mapContact(row),consentWasGiven};
     });
   }
 
@@ -618,6 +755,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     const expectedPipeline=input.expectedPipelineVersion===undefined?undefined:version(input.expectedPipelineVersion);
     return tenantPool.withTransaction(tenant,async session=>{
       const actor=await salesWriter(session,input,tenant);
+      await requireUnmerged(session,tenant,partyId);
       const stage=await salesStage(session,tenant,stageId,partyId);
       await salesOwner(session,ownerIdentityId);
       // Preserve stored request digests for callers that never supplied a revision.
@@ -655,6 +793,8 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
+  const leadPerson=async(session,tenant,partyId)=>(await resolveParty(session,tenant,partyId))?.survivorId??partyId;
+
   // Qualification and conversion must lock the same commercial and ownership revisions.
   async function lockSalesLead(session,tenant,leadId){
     const {rows:[lead]}=await session.query(
@@ -685,7 +825,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         if(current!==expected+1||lead.status!==status)salesConflict();
         const {rows:[prior]}=await session.query(
           `/*lead:status-replay*/ SELECT actor_identity_id,details FROM party_events
-           WHERE tenant_id=$1 AND target_type='party' AND target_id=$2 AND action='lead.status_changed'
+           WHERE tenant_id=$1 AND target_type='party' AND ${inGroup('target_id',2)} AND action='lead.status_changed'
              AND details->>'leadId'=$3 AND details->>'version'=$4 ORDER BY at DESC LIMIT 1`,
           [tenant,lead.party_id,leadId,String(current)]);
         const details=prior?.details;
@@ -695,7 +835,9 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         return mapLead(lead);
       }
       if(!LEAD_TRANSITIONS[lead.status]?.includes(status))persistenceFail(PERSISTENCE_CODES.CONFLICT,'The lead cannot move to that status.');
-      const stage=await salesStage(session,tenant,lead.stage_id,lead.party_id);
+      // A lead stays on the record it was opened for. Its person is that record or the one it was merged into.
+      const person=await leadPerson(session,tenant,lead.party_id);
+      const stage=await salesStage(session,tenant,lead.stage_id,person);
       if(stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')salesConflict();
       await salesOwner(session,lead.owner_identity_id);
       const {rows:[updated]}=await session.query(
@@ -704,7 +846,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
          RETURNING *,expected_close_date::text AS close_day`,
         [tenant,leadId,status,now(),expected]);
       if(!updated)salesConflict();
-      await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:lead.party_id,action:'lead.status_changed',actorIdentityId:actor,
+      await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:person,action:'lead.status_changed',actorIdentityId:actor,
         details:{leadId,previousStatus:lead.status,status,previousVersion:expected,version:Number(updated.version),ownerVersion}});
       return mapLead({...updated,owner_version:ownerVersion});
     });
@@ -722,7 +864,8 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         if(!actor||!input.opportunityId||lead.converted_opportunity_id!==opportunityId||Number(lead.version)!==expected+1)salesConflict();
       }else if(Number(lead.version)!==expected)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Lead version conflict. Reload before retrying.');
       if(lead.status==='disqualified')fail('Disqualified leads cannot be converted.');
-      const stage=await salesStage(session,tenant,lead.stage_id,lead.party_id);
+      const person=await leadPerson(session,tenant,lead.party_id);
+      const stage=await salesStage(session,tenant,lead.stage_id,person);
       if(stage.pipeline_id!==lead.pipeline_id||stage.kind!=='open')fail('A lead can convert only from an open stage in its pipeline.');
       await salesOwner(session,lead.owner_identity_id);
       const money=reviewedCurrency(lead,input.currencyScale),amount=requestedAmount??cents(Number(lead.expected_value_cents),'Opportunity amount');
@@ -737,7 +880,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
            JOIN crm_subjects c ON c.tenant_id=o.tenant_id AND c.opportunity_id=o.opportunity_id AND c.subject_id=o.opportunity_id AND c.version=1
            WHERE o.tenant_id=$1 AND o.opportunity_id=$2 AND o.lead_id=$3 FOR SHARE OF o,c`,[tenant,opportunityId,leadId]);
         if(!prior||prior.actor_identity_id!==actor||prior.details.requestSha256!==requestSha256||Number(prior.version)!==1||prior.status!=='open'||
-           prior.party_id!==lead.party_id||prior.pipeline_id!==lead.pipeline_id||prior.stage_id!==lead.stage_id||prior.owner_identity_id!==lead.owner_identity_id||
+           await leadPerson(session,tenant,prior.party_id)!==person||prior.pipeline_id!==lead.pipeline_id||prior.stage_id!==lead.stage_id||prior.owner_identity_id!==lead.owner_identity_id||
            prior.name!==name||Number(prior.amount_cents)!==amount||prior.currency!==money||(prior.currency_scale??2)!==(input.currencyScale??2)||prior.probability!==chance||prior.close_day!==expectedCloseDate)salesConflict();
         return replayed({lead:mapLead(lead),opportunity:mapOpportunity(prior)});
       }
@@ -746,7 +889,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         `/*opportunity:insert*/ INSERT INTO opportunities(tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,probability,expected_close_date,status,owner_identity_id,created_at,updated_at,currency_scale)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::timestamptz,$14::timestamptz,$15) ON CONFLICT DO NOTHING
          RETURNING tenant_id,opportunity_id,party_id,pipeline_id,stage_id,lead_id,name,amount_cents,currency,currency_scale,probability,expected_close_date::text AS expected_close_date,status,owner_identity_id,version,created_at,updated_at`,
-        [tenant,opportunityId,lead.party_id,lead.pipeline_id,lead.stage_id,leadId,name,amount,money,chance,expectedCloseDate,'open',lead.owner_identity_id,now(),lead.currency_scale??null]
+        [tenant,opportunityId,person,lead.pipeline_id,lead.stage_id,leadId,name,amount,money,chance,expectedCloseDate,'open',lead.owner_identity_id,now(),lead.currency_scale??null]
       );
       if(!opportunity)salesConflict();
       await registerSubject(session,{tenantId:tenant,subjectId:opportunityId,subjectType:'opportunity',ownerIdentityId:lead.owner_identity_id});
@@ -1153,7 +1296,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
-  return Object.freeze({createPerson,createOrganization,getParty,listParties,updateParty,createContact,listContacts,createRelationship,updateRelationship,listRelationships,
+  return Object.freeze({createPerson,createOrganization,getParty,listParties,updateParty,createContact,listContacts,createRelationship,updateRelationship,updateDetails,updateContact,listRelationships,
     updatePipelineSettings:input=>updatePipelineSettings({tenantPool,auditService,clock},input),
     ensureDefaultPipeline,createPipeline,createLead,changeLeadStatus,convertLead,changeOpportunityStage,listOpportunityHistory,listPipelines,listLeads,listOpportunities,getSubject,getSubjectType,getTaskSubject,listTasks,getTask,getNoteSubject,listNotes,createActivity,createTask,createTaskInTransaction,updateTask,processTaskReminder,createNote,getNote,reviseNote,linkAttachment,changeSubjectOwner,listTimeline});
 }

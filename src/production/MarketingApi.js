@@ -13,21 +13,26 @@ export function mayManage(access){
 }
 export function decisionsFor(contact,access){
  if(!mayManage(access))return [];
- const {active,primary,suppressed,consent}=contact;
+ const {active,primary,suppressed,consent,recordedName,held}=contact;
+ // A merged record's address can only lose permission.
+ if(recordedName)return [...(consent!=='withdrawn'?['withdraw']:[]),...(suppressed?[]:['suppress'])];
  if(suppressed)return active?['release']:[];
  const decisions=[];
- if(active&&primary&&consent!=='granted')decisions.push('grant');
+ if(active&&primary&&!held&&consent!=='granted')decisions.push('grant');
  if(consent!=='withdrawn')decisions.push('withdraw');
  decisions.push('suppress');
  return decisions;
 }
 function verifyContact(row){
  check(id(row.contactId)&&id(row.partyId)&&text(row.partyName)&&text(row.email));
+ check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
+ check(row.earlierWithdrawal===undefined||row.earlierWithdrawal===true);
  check(positive(row.partyVersion)&&positive(row.contactVersion)&&Number.isSafeInteger(row.version)&&row.version>=0);
  check([row.primary,row.active,row.suppressed,row.eligible].every(bool)&&['unknown','granted','withdrawn'].includes(row.consent));
  check(!row.suppressed||row.consent==='withdrawn');
  check(row.version>0||row.consent==='unknown');
- check(row.eligible===(row.primary&&row.active&&row.consent==='granted'&&!row.suppressed));
+ check(row.held===undefined||row.held===true);
+ check(row.eligible===(row.primary&&row.active&&row.consent==='granted'&&!row.suppressed&&!row.earlierWithdrawal&&!row.held));
  return row;
 }
 function verifyHistory({contact,events,page,hasMore},contactId,requested){

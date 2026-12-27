@@ -217,17 +217,17 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   assert.doesNotMatch(label,/PRIVATE-|assessment evidence|check|accountCode/iu);
   assert.deepEqual(page,{...empty,candidates:[{...ref,...amount,label}]});
  };
- await t.test('candidate projection uses gross despite fees and excludes unrelated, future, refunded and imprecise sources',async()=>{
+ await t.test('candidate projection uses gross despite fees and excludes unrelated, future and imprecise sources; a refunded posting matches what is still held',async()=>{
   await single(first,giftSource,usdGift,giftDate);
   await single(first,term,usdGift,day(-3));
   await single(precise,renewed,kwd,day(2));
   assert.deepEqual(await owner(choices(precise,'gift')),empty);
+  // One minor unit was refunded or lost, so only a record of exactly what is still held can be compared.
   for(const id of [lost,refunded]){
-   assert.deepEqual(await owner(path(id)),view(id,0,null,false,false));
-   for(const ref of [term,giftSource]){
-    assert.deepEqual(await owner(choices(id,ref.kind)),empty);
-    await owner(path(id),change(ref),409);
-   }
+   assert.deepEqual(await owner(path(id)),view(id));
+   assert.deepEqual(await owner(choices(id,'dues')),empty);
+   assert.deepEqual((await owner(choices(id,'gift'))).candidates.map(row=>[row.sourceId,row.amountMinor]),[[different,usdGift.amountMinor-1]]);
+   for(const ref of [term,giftSource])await owner(path(id),change(ref),409);
   }
   for(const ref of [giftRef(wrong),giftRef(fee),giftRef(inKind),giftRef(future),giftRef(different),giftRef(gift,2),duesRef(other),renewed]){
    await owner(path(first),change(ref),409);
@@ -280,20 +280,21 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   assert.deepEqual(await protectedState(),prior);
  });
 
- await t.test('a disabled source module hides the existing comparison, blocks replay and prevents replacement',async()=>{
+ await t.test('a suspended source module shows only the stored reference, blocks replay and prevents replacement',async()=>{
   const prior=await protectedState();
   await transition('fundraising','suspend');
-  assert.deepEqual(await owner(path(held)),view(held,1,null,false,false));
+  assert.deepEqual(await owner(path(held)),view(held,1,giftSource,false,false));
   await owner(choices(free,'gift'),undefined,403);
   await actor(path(held),claim,403);
-  await owner(path(held),change(giftSource,1,false),403);
+  // Releasing is not blocked by the paused module (proved in the after-posting suite); a wrong snapshot is still refused.
+  await owner(path(held),change(giftSource,0,false),409);
   await admin(path(held),change(term,1),409);
   await single(free,term,usdGift,day(-3));
   await transition('fundraising','enable');
   assert.deepEqual(await owner(path(held)),view(held,1,giftSource));
   assert.deepEqual(await actor(path(held),claim),response(held,claim,true));
   await transition('membership','suspend');
-  assert.deepEqual(await owner(path(precise)),view(precise,1,null,false,false));
+  assert.deepEqual(await owner(path(precise)),view(precise,1,renewed,false,false));
   await admin(path(precise),grant,403);
   await owner(choices(free,'dues'),undefined,403);
   await transition('membership','enable');
@@ -381,8 +382,9 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   const attempt=(actor,sourceId,sourceVersion)=>tenantPool.withTransaction(tenantId,async db=>{
    await db.query("SELECT public.wimblo_crm_write_gate(),set_config('wimblo.actor_identity_id',$1,true)",[actor]);
    await db.query(`INSERT INTO payment_source_events
-    (tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,at)
-    VALUES($1,$2,3,'gift',$3,NULL,NULL,$4,true,$5,$6,date_trunc('milliseconds',now()))`,
+    (tenant_id,settlement_id,version,kind,gift_id,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id,at,
+     intent_version,held_minor)
+    VALUES($1,$2,3,'gift',$3,NULL,NULL,$4,true,$5,$6,date_trunc('milliseconds',now()),2,3000)`,
     [tenantId,free,sourceId,sourceVersion,actor,randomUUID()]);
    assert.fail('Ineligible gift comparison was accepted');
   });
@@ -415,14 +417,14 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   assert.deepEqual(await protectedState(),prior);
  });
 
- await t.test('an inactive payer blocks new comparisons but remediation keeps the exact reviewed gift version',async()=>{
+ await t.test('an inactive payer can still be compared, and removal keeps the exact reviewed gift version',async()=>{
   const update=status=>owner('/api/crm/parties/'+ada,{expectedVersion:status==='inactive'?1:2,status},200,'PATCH');
   await update('inactive');
   const prior=await protectedState();
-  assert.deepEqual(await admin(path(free)),view(free,3,present,false,false));
-  assert.deepEqual(await owner(choices(held,'gift')),empty);
+  assert.deepEqual(await admin(path(free)),view(free,3,present));
+  assert.equal((await owner(choices(held,'gift'))).candidates.length,25);
   await admin(path(free),change(present,3,false));
-  await owner(path(held),change(present,4),409);
+  await owner(path(held),change(present,4,false),409);
   assert.deepEqual(await protectedState(),prior);
   await update('active');
   assert.deepEqual(await owner(path(held)),view(held,4));
@@ -453,7 +455,7 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
   await owner(path(held),change(present,4),409);
   await transition('membership','suspend');
   await admin(path(precise),relink,403);
-  assert.deepEqual(await owner(path(precise)),view(precise,3,null,false,false));
+  assert.deepEqual(await owner(path(precise)),view(precise,3,assessed,false,false));
   await transition('membership','enable');
   await transition('payments','suspend');
   const suspended={status:403,body:{error:'Capability is unavailable for this action.',code:'MODULE_UNAVAILABLE',module:'payments',state:'suspended'}};

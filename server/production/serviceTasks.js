@@ -1,5 +1,6 @@
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {createServiceAccess,currentServiceCase,requireServiceOwner,serviceOnce,insertService} from './serviceRepository.js';
+import {inGroup} from './partyGroup.js';
 
 const conflict=()=>persistenceFail(C.CONFLICT,'This case cannot accept a new follow-up task. Reload before continuing.');
 
@@ -9,7 +10,7 @@ async function linkedTask({db,tenantId},row){
  const {rows:[task]}=await db.query(`/*service:task*/ SELECT t.task_id,t.title,t.status,t.due_at,t.owner_identity_id
   FROM service_case_tasks link JOIN crm_tasks t ON t.tenant_id=link.tenant_id AND t.task_id=link.task_id
   JOIN crm_subjects s ON s.tenant_id=t.tenant_id AND s.subject_id=t.subject_id AND s.subject_type='party'
-  WHERE link.tenant_id=$1 AND link.case_id=$2 AND s.subject_id=$3 AND s.party_id=$3`,
+  WHERE link.tenant_id=$1 AND link.case_id=$2 AND s.party_id=s.subject_id AND ${inGroup('s.subject_id',3)}`,
  [tenantId,row.case_id,row.party_id]);
  if(!task)return null;
  return {taskId:task.task_id,title:task.title,status:task.status,ownerIdentityId:task.owner_identity_id,
@@ -38,7 +39,7 @@ export function createServiceTaskService(options){
    // Core has broader visibility. Only copy the explicitly provided task
    // fields, never the case subject, private notes, assignment or deadline.
    const {taskId}=await crmRepository.createTaskInTransaction(db,{
-    tenantId,actorIdentityId:actor,subjectId:row.party_id,title,ownerIdentityId,dueAt
+    tenantId,actorIdentityId:actor,subjectId:row.person_id,title,ownerIdentityId,dueAt
    });
    const version=row.version;
    await insertService(db,`/*service:link*/ INSERT INTO service_case_tasks

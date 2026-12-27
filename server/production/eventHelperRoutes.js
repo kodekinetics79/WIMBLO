@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail,PersistenceError} from '../persistence/contract.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(1).max(2147483646);
@@ -25,7 +26,7 @@ export function ordinaryTenantSession(session){
 }
 
 export function installEventHelperRoutes(app,{service,requireTenantSession,requireCsrf,requireRecentAuthentication}){
- const role=(...roles)=>(req,res,next)=>roles.includes(req.productionSession?.membership?.role)?next():next(denied());
+ const role=(...roles)=>roleCheck((req,res,next)=>roles.includes(req.productionSession?.membership?.role)?next():next(denied()));
  const admin=role('owner','admin'),helper=role('helper');
  const read=[requireTenantSession,requireRecentAuthentication],write=[requireTenantSession,requireCsrf,requireRecentAuthentication];
  const noQuery=(req,res,next)=>{parse(empty,req.query);next();};

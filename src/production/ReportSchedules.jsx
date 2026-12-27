@@ -1,3 +1,4 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
@@ -108,9 +109,9 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
       if(scope.current===session)accept(data);
     }catch(e){
       if(scope.current!==session)return;
-      if(e?.status===403||e?.status===401){setPage(null);setError(options.method==='POST'
+      if(e?.status===403||e?.status===401){setPage(null);setError(signInAgain(e)||(options.method==='POST'
         ?'This change was refused. Sign in again, then check your access and refresh schedules before retrying.'
-        :'Access to scheduled reports changed. Refresh schedules to check your access.');}
+        :'Access to scheduled reports changed. Refresh schedules to check your access.'));}
       else if(e?.status===409){setError('The report or schedule changed. Refresh schedules and check the saved version.');setChoice(null);refreshReports();}
       else if(options.method==='POST'){
         setChoice(null);setPage(null);setError('The change could not be confirmed. Refresh schedules before trying again.');

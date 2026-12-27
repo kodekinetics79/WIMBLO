@@ -18,11 +18,11 @@ const entry=(code,name,dependencies=[],evidence=implementation.unavailable('Oper
 };
 export const CAPABILITY_CATALOG=Object.freeze([
  entry('core','CRM Core',[],implementation.available({
-  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41'],
+  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86'],
   routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships'],
-  tables:['parties','people','organizations','contact_points','relationships','crm_*',
+  tables:['parties','people','organizations','contact_points','relationships','crm_*','marketing_contact_events','party_contact_holds',
    'wimblo_platform.core_teams','wimblo_platform.core_team_members','wimblo_platform.core_roles'],
-  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx',
+  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx',
    'src/production/RelationshipProfile.jsx','src/production/DirectoryWorkspace.jsx','src/production/ReportsWorkspace.jsx','src/production/ReportSchedules.jsx',
    'src/production/AuditWorkspace.jsx','src/production/WorkspaceSettings.jsx','src/production/WorkspaceModules.jsx','src/production/WorkspaceAccess.jsx',
    'src/production/ConstituentImport.jsx','src/production/InvitationAcceptance.jsx','src/production/WorkspaceConnection.jsx',
@@ -40,7 +40,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/marketing/audiences','/api/marketing/audiences/:audienceId','/api/marketing/audiences/:audienceId/preview',
    '/api/marketing/templates','/api/marketing/templates/:templateId','/api/marketing/templates/:templateId/approve',
    '/api/marketing/contacts','/api/marketing/contacts/:contactId','/api/marketing/contacts/:contactId/decisions'],
-  tables:['marketing_contact_events','marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('service','Service',['core'],implementation.available({
   migrations:['66','67','68'],routes:[
    '/api/service/cases/:caseId/task',
@@ -67,7 +67,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/member-self/enrollments','/api/member-self/enrollments/:enrollmentId/renewal-request',
    '/api/membership/plans','/api/membership/plans/:planId','/api/membership/enrollments',
    '/api/membership/enrollments/:enrollmentId','/api/membership/enrollments/:enrollmentId/renew','/api/membership/enrollments/:enrollmentId/cancel'],
-  tables:['membership_plans','membership_terms','membership_requests','membership_access_events','membership_renewal_requests','membership_dues'],ui:['src/production/MembershipWorkspace.jsx','src/production/MemberSelf.jsx','src/production/MembershipDues.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['membership_plans','membership_terms','membership_requests','membership_access_events','membership_renewal_requests','membership_dues'],ui:['src/production/MembershipWorkspace.jsx','src/production/MemberSelf.jsx','src/production/MembershipDues.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('fundraising','Fundraising',['core'],implementation.available({
   migrations:['17','22','24','25','26','27','28','47','48','50','74','75'],routes:['/api/fundraising/*','/api/fundraising/pledge-imports','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit','/api/fundraising/gift-imports','/api/fundraising/gift-imports/:batchId','/api/fundraising/gift-imports/receipt-check','/api/fundraising/recognition','/api/fundraising/gifts/:giftId/recognition'],tables:['fundraising_settings','fundraising_campaigns','fundraising_designations','fundraising_gifts','fundraising_pledges','fundraising_receipts','fundraising_events','fundraising_gift_imports','fundraising_recognition_events'],
@@ -92,14 +92,16 @@ export const CAPABILITY_CATALOG=Object.freeze([
   tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
   ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
-  migrations:['69','70','71','72'],routes:[
+  migrations:['69','70','71','72','87','88'],routes:[
+   '/api/payments/offline','/api/payments/offline/:paymentId','/api/payments/offline/:paymentId/correct',
+   '/api/payments/offline/:paymentId/return','/api/payments/offline/:paymentId/void','/api/payment-status',
    '/api/payments/settlements/:settlementId/source','/api/payments/settlements/:settlementId/candidates',
    '/api/payments/settlements','/api/payments/settlements/:settlementId','/api/payments/settlements/:settlementId/match',
    '/api/payments/settlements/:settlementId/unmatch','/api/payments/settlements/:settlementId/post',
    '/api/payments/intents/:intentId/refund','/api/payments/intents/:intentId/dispute',
    '/api/payments/intents/:intentId/release','/api/payments/intents/:intentId/loss','/api/payments/intents','/api/payments/intents/:intentId',
    '/api/payments/intents/:intentId/cancel','/api/payments/intents/:intentId/simulate'],
-  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events','payment_offline_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('intelligence','Intelligence',['core'],implementation.available({
   migrations:['73'],routes:['/api/intelligence/policy','/api/intelligence/priorities','/api/intelligence/priorities/:taskId'],
   tables:['intelligence_policy_events','intelligence_requests'],ui:['src/production/IntelligenceWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'

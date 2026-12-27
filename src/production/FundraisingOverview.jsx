@@ -4,6 +4,9 @@ import {checkField,selectField,textField} from './FundraisingFields.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {SUMMARY_GROUPS,labelOf} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
+import {useWording} from './wording.jsx';
+import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+
 
 // Giving summary (GET /fundraising/summary): posted gifts only, fee payments excluded unless asked, cash and in-kind apart.
 export default function FundraisingOverview({client,currency,seed=null,locale}){
@@ -15,6 +18,8 @@ export default function FundraisingOverview({client,currency,seed=null,locale}){
   const set=event=>{const {name,type,checked,value}=event.target;setFilters(current=>({...current,[name]:type==='checkbox'?checked:value}));};
   const money=cents=>formatMoney(cents,currency,locale),summary=resource.data,gate=resourceGate(resource,{loading:'Calculating giving…'});
   const group=labelOf(SUMMARY_GROUPS,filters.groupBy);
+  const {terms}=useWording();
+  const newGift=isBuiltIn(terms.gift.singular)?an(lower(terms.gift.singular)):`new ${lower(terms.gift.plural)}`;
   return <section className="fr-overview" aria-labelledby="fr-overview-title">
     <h2 id="fr-overview-title">Giving summary</h2>
     <form className="fr-filters" aria-label="Summary filters" onSubmit={event=>event.preventDefault()}>
@@ -23,10 +28,10 @@ export default function FundraisingOverview({client,currency,seed=null,locale}){
       {textField({prefix:'fr-sum',name:'to',label:'To',type:'date',value:filters.to,onChange:set,min:filters.from||undefined,error:rangeError||undefined})}
       {checkField({prefix:'fr-sum',name:'includeFees',label:'Include fee payments',checked:filters.includeFees,onChange:set})}
     </form>
-    {gate||(!summary?.rows?.length?emptyState('No posted gifts in this range','Change the dates or grouping, or record a gift.')
+    {gate||(!summary?.rows?.length?emptyState(`No posted ${lower(terms.gift.plural)} in this range`,`Change the dates or grouping, or record ${newGift}.`)
       :<div className="fr-table-wrap" tabIndex={0} role="region" aria-label="Giving summary table"><table className="fr-table">
         <caption>Giving by {group.toLowerCase()}</caption>
-        <thead><tr><th scope="col">{group}</th><th scope="col">Gifts</th><th scope="col">Donors</th><th scope="col">Cash</th><th scope="col">In-kind</th><th scope="col">Total</th></tr></thead>
+        <thead><tr><th scope="col">{group}</th><th scope="col">{terms.gift.plural}</th><th scope="col">{terms.donor.plural}</th><th scope="col">Cash</th><th scope="col">In-kind</th><th scope="col">Total</th></tr></thead>
         <tbody>{summary.rows.map(row=><tr key={row.key}><th scope="row">{row.label||row.key}</th><td className="fr-num">{row.giftCount}</td><td className="fr-num">{row.donorCount}</td>
           <td className="fr-num">{money(row.cashCents)}</td><td className="fr-num">{money(row.noncashCents)}</td><td className="fr-num">{money(row.totalCents)}</td></tr>)}</tbody>
         <tfoot><tr><th scope="row">Total</th><td className="fr-num">{summary.totals?.giftCount}</td><td className="fr-num">{summary.totals?.donorCount}</td>

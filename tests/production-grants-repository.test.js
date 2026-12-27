@@ -66,6 +66,12 @@ test('constructor requires a tenant pool and a clock function',()=>{
  assert.ok(Object.isFrozen(createGrantsRepository({tenantPool:scripted().pool})));
 });
 
+test('a grant whose funder was merged carries the funder\'s current name beside the recorded one',async()=>{
+ const f=make({'gr-grant:list':[viewRow({funder_status:'merged',funder_person_id:randomUUID(),funder_person_name:'Acme Now'})]});
+ const {grants:[grant]}=await f.repo.listGrants(tenantId,{limit:2,includeAdmin:false});
+ assert.deepEqual([grant.funderName,grant.funderRecordedName,grant.funderPersonName],['Acme Foundation','Acme Foundation','Acme Now']);
+});
+
 // ---- grants: list and detail ----------------------------------------------------------
 
 test('listGrants is a tenant-scoped keyset page with a funder-name join, visibility-filtered counts and a next cursor',async()=>{
@@ -160,6 +166,15 @@ test('createGrant refuses a funder that is not an organization, an inactive acto
  assert.equal(viewer.calls.length,0,'a viewer never reaches the database');
  for(const over of [{name:''},{currency:'usd1'},{requestedCents:-1},{applicationDeadline:'x'},{funderPartyId:'x'},{stage:'awarded'},{tenantId:'x'},{actorIdentityId:undefined}])
   await assert.rejects(()=>make({}).repo.createGrant(createInput(over)),INVALID,JSON.stringify(over));
+});
+
+test('a grant write may use the workspace base currency the service supplies, and no other',async()=>{
+ const f=make({'gr-org:exists':[{ok:1}],'gr-grant:insert':[grantRow()],'gr-grant:get':[viewRow()],'gr-event:insert':{rows:[],rowCount:1}});
+ await f.repo.createGrant(createInput({currency:'jpy',baseCurrency:'JPY'}));
+ assert.ok(f.calls.find(call=>call.sql.includes('/*gr-grant:insert*/')).values.includes('JPY'));
+ await assert.rejects(()=>make({}).repo.createGrant(createInput({currency:'KWD',baseCurrency:'JPY'})),INVALID);
+ const change=make({'gr-grant:lock':[grantRow()],'gr-grant:links-any':[],'gr-grant:update':[grantRow({currency:'JPY',version:2})],'gr-grant:get':[viewRow({currency:'JPY',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
+ assert.equal((await change.repo.updateGrant({...ctx,grantId,expectedVersion:1,currency:'JPY',baseCurrency:'JPY'})).currency,'JPY');
 });
 
 test('updateGrant locks the grant, checks the version, validates the patch and writes with a version guard',async()=>{

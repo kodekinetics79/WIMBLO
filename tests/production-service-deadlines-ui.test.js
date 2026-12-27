@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
@@ -11,7 +12,7 @@ function component(react=React,source='ServiceWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
  const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
  const module={exports:{}};
- new Function('require','module','exports',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports);
+ new Function('require','module','exports',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react===React?react:{...react,useContext:context=>context._currentValue};},module,module.exports);
  return module.exports;
 }
 const access={role:'owner',admin:true,writable:true};
@@ -126,6 +127,13 @@ test('overview requires complete consistent sums and never treats closed cases a
  for(const changes of [{mine:3},{escalated:4},{overdue:-1},{waiting:0.5}]){
   await assert.rejects(api({...dashboard,totals:{...totals,...changes},queues:[{...summary,...changes}]}));
  }
+});
+test('the overview time is in the workspace zone and language',()=>{
+ const shown=props=>find(setup('ServiceOverview',()=>{},{data:{...dashboard,asOf:'2026-01-01T02:00:00.000Z'},onFilter(){},onRefresh(){},...props},'ServiceOverview').tree(),n=>n.type==='time');
+ const text=node=>[node.props.children].flat().join('');
+ assert.equal(text(shown({timeZone:'America/Los_Angeles',locale:'en-GB'})),'31 Dec 2025, 18:00 America/Los_Angeles');
+ assert.match(text(shown({locale:'en-GB'})),/^1 Jan 2026, 02:00 UTC$/);
+ assert.match(readFileSync(new URL('../src/production/ServiceWorkspace.jsx',import.meta.url),'utf8'),/<ServiceOverview data=\{view\.overview\} timeZone=\{access\.timeZone\} locale=\{access\.locale\}/);
 });
 test('all queue and local overview links include exact status, attention and owner filters',async()=>{
  const choices=[];

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import {readPeopleCsv} from '../../shared/peopleCsvMapping.js';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {centsToDecimal,MAX_MONEY_CENTS} from './fundraisingMoney.js';
@@ -107,7 +108,8 @@ export default function FundraisingReceiptCheck({client,access,currency}){
    if(!signal.aborted)setComparison({client,result:verify(result,input,currency)});
   }catch(e){
    if(signal.aborted)return;
-   if(!input)setError('Could not read the file. Use UTF-8 CSV.');
+   if(signInAgain(e))setError(signInAgain(e));
+   else if(!input)setError('Could not read the file. Use UTF-8 CSV.');
    else if(e.status===400)setError(inspect(input,currency).error||'Check the receipt template, blank lines, dates through today and two-decimal currency.');
    else if([401,403].includes(e.status))setError('Sign in again as an owner or administrator and retry.');
    else setError('Could not verify the receipt comparison. Try again.');

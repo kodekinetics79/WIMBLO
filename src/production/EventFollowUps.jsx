@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createFollowUpApi,followUpCommand,followUpStatuses} from './EventFollowUpApi.js';
 import {timeField,toLocal,utcWall,zoneOf,zonedTime} from './workspaceTime.js';
@@ -49,6 +50,7 @@ export function FollowUpDialog({client,event,person,members,recovery,timeZone,on
   <form className="ev-form" aria-label="Create follow-up" onSubmit={submit}>
    <div className="ev-info">
     <strong>{person.displayName}</strong><span>{event.name}</span>
+    {person.recordedName?<div>Recorded under {person.recordedName}</div>:null}
     <small>Registration ID <code>{person.registrationId}</code></small>
    </div>
    <p>This creates one internal task on the attendee’s record. No message or reminder will be sent.</p>
@@ -92,27 +94,30 @@ export function EventFollowUps({client,event,rows,access,locale,timeZone}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const [query,setQuery]=useState('');
  const flight=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const enabled=access.write&&!client?.synthetic&&rows.length>0;
  async function load(saved=null){
-  flight.current?.abort();
+  flight.current?.abort();hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setDialog(null);setPending(null);setView({loading:true,saved});
   try{
    const api=createFollowUpApi(client);
    const [{tasks,ineligible},members]=await Promise.all([api.list(event,rows,signal),api.members(signal)]);
    if(signal.aborted)return;
+   hold.settle();
    if(saved&&tasks.get(saved.registrationId)?.taskId!==saved.taskId)throw new Error('Unverified task');
    if(saved)setQuery('');
    setView({tasks,ineligible,members,notice:saved?'Follow-up saved.':''});
   }catch(err){
-   if(!signal.aborted)setView({saved,error:(saved?'Task accepted. ':'')+accessMessage(err?.status)});
+   if(signal.aborted)return;
+   hold.settle();setView({saved,error:(saved?'Task accepted. ':'')+accessMessage(err?.status)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{
   if(enabled)load();
   return ()=>flight.current?.abort();
  },[client,event.eventId,enabled]);
- useEffect(()=>{feedback.current?.focus();},[view,pending]);
+ useEffect(()=>{if(hold.claim())feedback.current?.focus();},[view,pending]);
  if(!enabled)return null;
  function close(command){
   setPending(command?{person:dialog.person,recovery:command}:null);setDialog(null);
@@ -121,7 +126,7 @@ export function EventFollowUps({client,event,rows,access,locale,timeZone}){
   setPending(null);setDialog(null);setView({error:accessMessage(status)});
  }
  const needle=query.trim().toLowerCase();
- const filtered=rows.filter(person=>!needle||person.displayName.toLowerCase().includes(needle)||person.registrationId.includes(needle));
+ const filtered=rows.filter(person=>!needle||person.displayName.toLowerCase().includes(needle)||person.recordedName?.toLowerCase().includes(needle)||person.registrationId.includes(needle));
  const owners=new Map(view.members?.map(m=>[m.identityId,m]));
  return <section className="ev-panel ev-stack" aria-label="Attendee follow-ups">
   <div className="ev-line"><h3>Attendee follow-ups</h3>
@@ -143,6 +148,7 @@ export function EventFollowUps({client,event,rows,access,locale,timeZone}){
     return <li key={key} className="ev-line">
      <div className="ev-info" id={'ev-follow-'+key}>
       <strong>{person.displayName}</strong><small>Registration ID <code>{key}</code></small>
+      {person.recordedName?<div>Recorded under {person.recordedName}</div>:null}
      </div>
      {task?<TaskSummary task={task} owner={owners.get(task.ownerIdentityId)} {...{locale,timeZone}}/>:view.ineligible.has(key)?
       <span>Follow-up unavailable. This attendee is not eligible for a new task.</span>:view.members.length?

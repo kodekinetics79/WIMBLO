@@ -2,6 +2,7 @@ import {corePermissions,createCoreTeamRepository} from './coreTeams.js';
 import {createHash} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {redactAuditDetails} from './sensitiveAuditService.js';
+import {identitySecurityBinding} from './mfaService.js';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH=/^[a-f0-9]{64}$/;
@@ -195,20 +196,78 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
  async function changeIdentity({identityId,status=null,displayName=null,passwordHash=null,expectedSecurityVersion,actorIdentityId=null}){
   const id=uuid(identityId,'Identity ID'),expected=version(expectedSecurityVersion,'Expected security version'),at=currentTime();
   if(status===null&&displayName===null&&passwordHash===null)fail('Identity change requires at least one changed field.');
-  const {identity,securityVersion}=await transaction(async session=>{
-   const {rows}=await session.query(
-    `UPDATE wimblo_platform.global_identities
-     SET status=COALESCE($2,status),display_name=COALESCE($3,display_name),password_hash=COALESCE($4,password_hash),security_version=security_version+1,updated_at=$5::timestamptz
-     WHERE identity_id=$1 AND security_version=$6
-     RETURNING identity_id,normalized_email,display_name,password_hash,status,security_version,created_at,updated_at`,
-    [id,status===null?null:oneOf(status,IDENTITY_STATUSES,'Identity status'),displayName===null?null:text(displayName,'Display name',200),passwordHash===null?null:text(passwordHash,'Password hash',4096),at,expected]);
-   if(!rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Identity security version conflict. Reload before retrying.');
-   await session.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=$2::timestamptz WHERE identity_id=$1 AND revoked_at IS NULL',[id,at]);
-   await appendAuditWith(session,{identityId:id,actorIdentityId,action:passwordHash===null?'identity.changed':'identity.password.changed',targetType:'identity',targetId:id,at});
-   const mapped=mapIdentity(rows[0]);
-   return {identity:mapped,securityVersion:mapped.securityVersion};
-  });
+  const {identity,securityVersion}=await transaction(session=>changeIdentityWith(session,{id,status,displayName,passwordHash,expected,actorIdentityId,at}));
   return {...identity,securityVersion};
+ }
+
+ // One identity change inside the caller's transaction: it ends every session of the identity and is audited.
+ async function changeIdentityWith(session,{id,status=null,displayName=null,passwordHash=null,expected,actorIdentityId,at}){
+  const {rows}=await session.query(
+   `UPDATE wimblo_platform.global_identities
+    SET status=COALESCE($2,status),display_name=COALESCE($3,display_name),password_hash=COALESCE($4,password_hash),security_version=security_version+1,updated_at=$5::timestamptz
+    WHERE identity_id=$1 AND security_version=$6
+    RETURNING identity_id,normalized_email,display_name,password_hash,status,security_version,created_at,updated_at`,
+   [id,status===null?null:oneOf(status,IDENTITY_STATUSES,'Identity status'),displayName===null?null:text(displayName,'Display name',200),passwordHash===null?null:text(passwordHash,'Password hash',4096),at,expected]);
+  if(!rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Identity security version conflict. Reload before retrying.');
+  await session.query('UPDATE wimblo_platform.opaque_sessions SET revoked_at=$2::timestamptz WHERE identity_id=$1 AND revoked_at IS NULL',[id,at]);
+  await appendAuditWith(session,{identityId:id,actorIdentityId,action:passwordHash===null?'identity.changed':'identity.password.changed',targetType:'identity',targetId:id,at});
+  const mapped=mapIdentity(rows[0]);
+  return {identity:mapped,securityVersion:mapped.securityVersion};
+ }
+
+ // Password reset. Every step locks the identity row first, so issue, cancel and completion run one at a time for a person.
+ async function lockIdentity(session,id){
+  const {rows}=await session.query(
+   `SELECT identity_id,normalized_email,display_name,password_hash,status,security_version,created_at,updated_at
+    FROM wimblo_platform.global_identities WHERE identity_id=$1 FOR UPDATE`,[id]);
+  return mapIdentity(rows[0]);
+ }
+ // Still the active account, with the same password and security version, that the link was issued for.
+ async function lockUnchanged(session,id,binding){
+  const identity=await lockIdentity(session,id);
+  if(identity?.status!=='active'||identitySecurityBinding(identity)!==binding)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Reset link is invalid or unavailable.');
+  return identity;
+ }
+ // control_audit is append only, so the newest reset row is the state of this person's reset.
+ async function latestReset(session,id){
+  const {rows}=await session.query(
+   `SELECT action,target_id,details FROM wimblo_platform.control_audit
+    WHERE identity_id=$1 AND target_type='password_reset' ORDER BY audit_id DESC LIMIT 1`,[id]);
+  return rows[0];
+ }
+ const resetAudit=(session,id,resetId,action,{actorIdentityId,details={},at})=>
+  appendAuditWith(session,{identityId:id,actorIdentityId,action:`identity.password_reset.${action}`,targetType:'password_reset',targetId:resetId,details,at});
+
+ async function issuePasswordReset({identityId,resetId,token,binding,expiresAt,withoutTwoStep,actorIdentityId=null,operator}){
+  const id=uuid(identityId,'Identity ID'),reset=uuid(resetId,'Reset ID'),at=currentTime();
+  const details={operator:text(operator,'Operator label',200),tokenDigest:digest(token),expiresAt:date(expiresAt,'Reset expiry'),withoutTwoStep:withoutTwoStep===true};
+  await transaction(async session=>{
+   await lockUnchanged(session,id,hash(binding));
+   await resetAudit(session,id,reset,'issued',{actorIdentityId,details,at});
+  });
+ }
+
+ async function cancelPasswordReset({identityId,actorIdentityId=null,operator}){
+  const id=uuid(identityId,'Identity ID'),label=text(operator,'Operator label',200),at=currentTime();
+  return transaction(async session=>{
+   await lockIdentity(session,id);
+   const latest=await latestReset(session,id);
+   if(latest?.action!=='identity.password_reset.issued')return {cancelled:false};
+   await resetAudit(session,id,latest.target_id,'cancelled',{actorIdentityId,details:{operator:label},at});
+   return {cancelled:true};
+  });
+ }
+
+ async function completePasswordReset({identityId,resetId,token,binding,passwordHash}){
+  const id=uuid(identityId,'Identity ID'),reset=uuid(resetId,'Reset ID'),tokenDigest=digest(token),at=currentTime();
+  await transaction(async session=>{
+   const identity=await lockUnchanged(session,id,hash(binding));
+   const latest=await latestReset(session,id);
+   if(latest?.action!=='identity.password_reset.issued'||latest.target_id!==reset||latest.details.tokenDigest!==tokenDigest)
+    persistenceFail(PERSISTENCE_CODES.CONFLICT,'Reset link is invalid or unavailable.');
+   await changeIdentityWith(session,{id,passwordHash,expected:identity.securityVersion,actorIdentityId:id,at});
+   await resetAudit(session,id,reset,'completed',{actorIdentityId:id,at});
+  });
  }
 
  async function createMembership({membershipId,tenantId,identityId,role,status='active',actorIdentityId=null}){
@@ -793,7 +852,7 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
 
  return Object.freeze({
   ...createCoreTeamRepository({withRecentOwnerSession,currentTime,recentlyVerified,appendAuditWith}),
-  createIdentity,findIdentityByEmail,getIdentity,changeIdentity,
+  createIdentity,findIdentityByEmail,getIdentity,changeIdentity,issuePasswordReset,cancelPasswordReset,completePasswordReset,
   createMembership,getMembership,listMemberships,listTenantMemberships,listAssignmentMembers,changeMembership,listManageableMembers,changeManagedMember,
   createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
   createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,

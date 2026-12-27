@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
+import {isTwoDecimalCurrency,TWO_DECIMAL_CURRENCY} from '../../shared/fundraisingCurrency.js';
 
 // Pure fundraising rules: no I/O, no clock. Every function that needs "today" takes it as an argument.
 // Ported from src/phaseTwo.js (pledgeSchedule), src/lib.js (cents, fiscalYear) and server/financialCorrections.js.
@@ -49,6 +50,12 @@ export function optionalText(value,label,max){
 export function currencyCode(value){
   const out=typeof value==='string'?value.trim().toUpperCase():'';
   if(!CURRENCY.test(out))fail('Currency must be an uppercase three-letter ISO code.');
+  return out;
+}
+// For places that choose a currency. Stored records are read with currencyCode so earlier ones still load.
+export function twoDecimalCurrency(value){
+  const out=currencyCode(value);
+  if(!isTwoDecimalCurrency(out))fail(TWO_DECIMAL_CURRENCY);
   return out;
 }
 export function expectedVersion(value){
@@ -155,6 +162,19 @@ export function assertRefundDate(refundDate,giftDate,today){
   if(refundDate<giftDate)fail('Refund date cannot be before the gift date.');
   if(refundDate>today)fail('Refund date cannot be in the future.');
   return refundDate;
+}
+// Part of a posted gift. `allocations` is what REMAINS: a refund takes money out of designations the gift already has,
+// so none may be added or grow. The whole gift amount is a full refund and is not handled here.
+export function planPartialRefund(gift,{amountCents,allocations}={}){
+  assertCents(amountCents,'Refund amount');
+  if(amountCents>gift.amountCents)refuse('A refund cannot be more than the gift amount.');
+  if(amountCents===gift.amountCents)fail('A part refund must be less than the gift amount.');
+  if(gift.giftType==='in_kind')refuse('An in-kind gift can only be refunded in full.');
+  if(allocations===undefined)fail('A part refund requires the allocations that remain.');
+  const remainingCents=gift.amountCents-amountCents,remaining=validateAllocations(allocations,remainingCents);
+  const held=new Map(gift.allocations.map(item=>[item.designationId,item.amountCents]));
+  if(remaining.some(item=>!(item.amountCents<=held.get(item.designationId))))refuse('After a refund, each designation can keep at most what it held. A refund cannot add a designation or raise one.');
+  return {refundedCents:amountCents,remainingCents,allocations:remaining};
 }
 export function assertAcknowledgeable(gift,acknowledgedOn,today){
   if(gift.status!=='posted')refuse('Only posted gifts can be acknowledged.');

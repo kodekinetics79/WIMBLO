@@ -36,6 +36,9 @@ function key32(value){
  return bytes.length===32&&bytes.toString('base64')===value;
 }
 
+// The worker has 512 MB and the archive is built in memory, so the size limit cannot be raised past this.
+export const TENANT_BACKUP_CEILING_BYTES=8*1024*1024;
+
 function integer(env,name,{min,max,defaultValue}){
  const raw=env[name]??String(defaultValue),value=Number(raw);
  if(!Number.isSafeInteger(value)||value<min||value>max)fail(`SaaS production ${name} must be an integer between ${min} and ${max}.`);
@@ -138,6 +141,11 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   // Idle worker poll: a longer interval lets a scale-to-zero database sleep between jobs (cost), at the price of slower pickup.
   jobIdlePollMs:integer(env,'JOB_IDLE_POLL_MS',{min:250,max:60000,defaultValue:1000})
  });
+ // Daily workspace backups are off unless switched on by name. The limit is the row size above which a backup is not started.
+ if(![undefined,'','true','false'].includes(env.TENANT_BACKUP_ENABLED))fail('SaaS production TENANT_BACKUP_ENABLED must be true, false or unset.');
+ // The limit is only read while backups are on, so a bad value cannot stop a service that makes none. Empty means the default.
+ const backupsOn=env.TENANT_BACKUP_ENABLED==='true';
+ const tenantBackup=Object.freeze({enabled:backupsOn,maxBytes:integer(backupsOn?{TENANT_BACKUP_MAX_BYTES:env.TENANT_BACKUP_MAX_BYTES||undefined}:{},'TENANT_BACKUP_MAX_BYTES',{min:1024,max:TENANT_BACKUP_CEILING_BYTES,defaultValue:5*1024*1024})});
  const http=Object.freeze({host:'0.0.0.0',port:integer(env,'PORT',{min:1,max:65535,defaultValue:3000})});
  const objectStorage=documentsOff?Object.freeze({provider:'none'}):Object.freeze({
   provider:storageProvider,bucket:env.DOCUMENT_STORAGE_BUCKET,namespace:env.DOCUMENT_STORAGE_NAMESPACE,region:env.AWS_REGION,endpoint:null,privateConfirmed:true,
@@ -158,7 +166,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  return Object.freeze({
   mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
-  documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',
+  documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',tenantBackup,
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,
   objectStorage,backupStorage:Object.freeze({provider:backupProvider,bucket:env.BACKUP_STORAGE_BUCKET,namespace:env.BACKUP_STORAGE_NAMESPACE,region:backupRegion,endpoint:backupEndpoint,privateConfirmed:true}),network,
   http,limits,publicMetadata

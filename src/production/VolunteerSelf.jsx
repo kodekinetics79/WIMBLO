@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
 import {volunteerTime} from './VolunteerApi.js';
 import {createSelfApi,verifySelfSave} from './VolunteerSelfApi.js';
 import {ResumeSave,SelfDialog,signIn} from './VolunteerSelfDialog.jsx';
@@ -19,6 +20,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
  const read=useRef(null),write=useRef(null),active=useRef(null),timer=useRef(null);
  const left=useRef(false),paused=useRef(false),feedback=useRef(null),heading=useRef(null);
+ const hold=useLoadFocus();
  const current=session.membership.membershipId;
  const page=typeof document==='undefined'?null:document;
  const win=page?.defaultView;
@@ -32,6 +34,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
   setView({...next,holding:Boolean(keepWrite&&write.current)});setDialog(null);setPending(null);
  }
  function deny(status,accepted=false){
+  hold.settle();
   if(write.current&&(!status||status>=500)){
    clear({error:'Could not verify volunteer access. Recheck access to recover the original request.',recover:true},true);return;
   }
@@ -44,6 +47,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
  async function load(target=null,saved=null,quiet=false){
   if(left.current||paused.current||page?.visibilityState==='hidden')return;
   active.current=target?{opportunityId:target.opportunityId,assignmentVersion:target.assignmentVersion}:null;
+  if(quiet)hold.keep();else hold.start(!saved);
   if(quiet)stopRead();
   else clear({loading:true},Boolean(target&&!saved));
   const controller=new AbortController(),{signal}=controller;
@@ -55,7 +59,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
    if(!target){
     const opportunities=await api.list(signal);
     if(signal.aborted)return;
-    setView({opportunities,quiet});
+    hold.settle();setView({opportunities,quiet});
     if(opportunities.length){
      const untilNext=opportunities.reduce((delay,item)=>{
       const ms=Date.parse(item.nextReminderAt)-Date.now();
@@ -73,6 +77,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
     if(command.opportunityId!==data.opportunity.opportunityId||command.body.assignmentVersion!==data.opportunity.assignmentVersion||
       (command.kind!=='preference'&&!data.shifts.some(shift=>shift.shiftId===command.shiftId)))return deny(409);
    }
+   hold.settle();
    if(quiet){
     // A refreshed reservation must never silently change a confirmation into a cancellation.
     if(!held)setDialog(prior=>{
@@ -122,7 +127,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
    left.current=true;active.current=null;stopRead();write.current?.controller.abort();write.current=null;
   };
  },[client,current]);
- useEffect(()=>{if(!view.loading&&!view.quiet)(feedback.current||heading.current)?.focus();},[view,pending]);
+ useEffect(()=>{const free=hold.claim();if(free&&!view.loading&&!view.quiet)(feedback.current||heading.current)?.focus();},[view,pending]);
  function leave(callback){
   left.current=true;active.current=null;clear({loading:true});callback();
  }

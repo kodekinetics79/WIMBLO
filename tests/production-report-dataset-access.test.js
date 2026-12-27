@@ -16,7 +16,7 @@ const staffAndUp=['owner','admin','staff'];
 // None can be saved until the database's dataset list is widened (slice R6).
 const ENGAGEMENT={events:open,event_registrations:open,volunteer_signups:open,volunteer_hours:staffAndUp};
 // Payment datasets are for owners and administrators; campaigns are open to staff as well. All need a recent sign-in.
-const PAYMENT_MARKETING={payment_records:['owner','admin'],settlements:['owner','admin'],marketing_campaigns:staffAndUp};
+const PAYMENT_MARKETING={payment_records:['owner','admin'],settlements:['owner','admin'],offline_payments:['owner','admin'],marketing_campaigns:staffAndUp};
 // Membership, dues and service need a recent sign-in, as their screens do, so they can never be saved yet or scheduled.
 const RECENT={memberships:staffAndUp,membership_dues:['owner','admin'],service_cases:staffAndUp};
 const ALL=[...NINE,...Object.keys(ENGAGEMENT),...Object.keys(PAYMENT_MARKETING),...Object.keys(RECENT)];
@@ -78,7 +78,22 @@ test('each action asks the matching module permission for core and the owning mo
 });
 
 test('the module map comes from the datasets',()=>{
- assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer',payment_records:'payments',settlements:'payments',marketing_campaigns:'marketing',memberships:'membership',membership_dues:'membership',service_cases:'service'});
+ assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer',payment_records:'payments',settlements:'payments',offline_payments:'payments',marketing_campaigns:'marketing',memberships:'membership',membership_dues:'membership',service_cases:'service'});
+});
+
+test('payments recorded by hand show what is still held, keep dates as dates and never say test only',()=>{
+ const spec=REPORT_DATASETS.offline_payments;
+ assert.deepEqual(Object.keys(spec.fields),['recordType','status','partyId','termVersion','method','reference','amountText','amountMinor',
+  'returnedText','returnedMinor','netText','netMinor','currency','currencyScale','receivedOn','returnedOn','recordedAt']);
+ assert.deepEqual(spec.fixedColumns,['recordType']);
+ assert.deepEqual([spec.module,spec.readRoles,spec.exportRoles,spec.recentAuth,spec.savable,spec.schedulable],['payments',['owner','admin'],['owner','admin'],true,false,false]);
+ assert.deepEqual(['receivedOn','returnedOn','recordedAt'].map(name=>[spec.fields[name].type,spec.fields[name].plainDate]),[['date',true],['date',true],['date',false]]);
+ assert.equal(spec.fields.partyId.person,true);
+ assert.match(spec.source,/'Recorded by hand' AS record_type/);
+ assert.doesNotMatch(spec.source,/test only/i);
+ assert.match(spec.source,/CASE WHEN x\.status='void' THEN 0 ELSE x\.amount_minor-x\.returned_minor END\) AS net_minor/);
+ // Nothing typed about why, and no internal identifiers of the request or the staff member.
+ assert.doesNotMatch(spec.source,/reason|request_id|actor_identity_id/);
 });
 
 const complete=Object.freeze({table:'vault',id:'vault_id',date:'created_at',source:'vault',module:'service',readRoles:['owner','admin'],exportRoles:['owner'],recentAuth:false,savable:true,schedulable:true,fields:{status:{column:'status',type:'text'}}});
@@ -140,7 +155,7 @@ test('a recent sign-in dataset is refused by the service on every path without o
 });
 
 test('saved reports are left out by role, and a role outside the dataset is refused on every path',async()=>{
- for(const [role,hidden] of [['owner',[]],['admin',['owners_only']],['viewer',['volunteer_hours','payment_records','settlements','marketing_campaigns','memberships','membership_dues','service_cases','vault','owners_only','unsaved']]]){
+ for(const [role,hidden] of [['owner',[]],['admin',['owners_only']],['viewer',['volunteer_hours','payment_records','settlements','offline_payments','marketing_campaigns','memberships','membership_dues','service_cases','vault','owners_only','unsaved']]]){
   const {service,calls}=reporting();
   await service.listReports(caller(role));
   assert.deepEqual(calls[0].values[2],hidden,role);

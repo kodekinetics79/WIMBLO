@@ -27,6 +27,12 @@ jobs:
 
   browser:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/2', '2/2']
+    env:
+      E2E_PART: ${{ matrix.part }}
     timeout-minutes: 45
     services:
       postgres:
@@ -95,6 +101,12 @@ jobs:
 
   database:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/2', '2/2']
+    env:
+      DB_PART: ${{ matrix.part }}
     timeout-minutes: 35
     services:
       postgres:
@@ -163,9 +175,12 @@ jobs:
           exit 1
       - run: npm run verify:postgres-boundaries
       - run: npm run verify:postgres-foundation
+        if: matrix.part == '1/2'
       # The 60+ tests under tests/postgres/ are outside every tests/*.test.js glob, so this is the only place they run.
       - run: npm run test:postgres
+        if: matrix.part == '1/2'
       # Real tenant backup, restore into a second database, and reconciliation. It never skips: absent servers fail the job.
       - run: npm run verify:postgres
+        if: matrix.part == '1/2'
         env:
           WIMBLO_VERIFY_PG_URL: postgres://wimblo_admin:wimblo-foundation@127.0.0.1:57733/wimblo_foundation

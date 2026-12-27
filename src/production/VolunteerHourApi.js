@@ -43,6 +43,7 @@ function validate(data,complete){
    positive(person.version)&&typeof person.eligible==='boolean'&&['confirmed','cancelled','waitlisted'].includes(person.status)&&
    id(shift?.shiftId)&&person.shiftId===shift.shiftId&&!seen.has(person.signupId));
   seen.add(person.signupId);
+  check(person.recordedName===undefined||typeof person.recordedName==='string'&&Boolean(person.recordedName.trim())&&id(person.personPartyId));
   if(!row){check(row===null&&person.status==='confirmed');continue;}
   check(row.signupId===person.signupId&&row.shiftId===shift.shiftId&&person.status!=='waitlisted');
   check(positive(row.version)&&Array.isArray(row.history)&&row.history.length===row.version);

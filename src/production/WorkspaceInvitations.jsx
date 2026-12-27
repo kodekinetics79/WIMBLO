@@ -1,4 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const path = '/auth/invitations';
 const roles = {viewer: 'Viewer', staff: 'Staff', admin: 'Admin'};
@@ -25,6 +27,7 @@ function invitation(row) {
 export default function WorkspaceInvitations({client, role}) {
   const [state, setState] = useState(empty);
   const session = useRef(null), destination = useRef(null);
+  const hold=useLoadFocus();
   const current = token => token && session.current === token && !token.signal.aborted;
   function update(token, patch) {
     if (!current(token)) return;
@@ -35,6 +38,9 @@ export default function WorkspaceInvitations({client, role}) {
   async function load(token, cursor = null, warning = '', focus = true) {
     if (!current(token) || token.state.busy || token.state.review || token.state.link || (cursor && token.state.cursor !== cursor)) return;
     const previous = cursor ? token.state.rows : [];
+    // A warning reports an action, which always takes focus.
+    const compare = focus && !warning;
+    if (compare) hold.start();
     update(token, {...empty, rows: previous, busy: 'Loading invitations…'});
     try {
       const result = await client.request(path + '?limit=25' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), {signal: token.signal});
@@ -45,10 +51,12 @@ export default function WorkspaceInvitations({client, role}) {
         || !(nextCursor === null || (uuid(nextCursor) && nextCursor !== cursor && invitations.length))) throw new Error();
       const rows = previous.concat(invitations.map(invitation));
       if (new Set(rows.map(row => row.invitationId)).size !== rows.length) throw new Error();
+      if (compare) focus = hold.settle();
       update(token, {rows, cursor: nextCursor, available: deliveryAvailable, linked: linkDelivery, loaded: true, busy: '',
         error: warning, focus: warning ? 'message' : !focus ? '' : cursor ? 'row-' + previous.length : 'history'});
     } catch (cause) {
-      const error = refused(cause) ? denied : 'Invitation history is unavailable. Refresh invitations to try again.';
+      if (compare) focus = hold.settle();
+      const error = signInAgain(cause) || (refused(cause) ? denied : 'Invitation history is unavailable. Refresh invitations to try again.');
       update(token, {...empty, error: warning ? warning + ' ' + error : error, focus: focus ? 'message' : ''});
     }
   }
@@ -63,7 +71,8 @@ export default function WorkspaceInvitations({client, role}) {
     return () => {controller.abort(); token.state = empty; session.current = null;};
   }, [client, role]);
   useEffect(() => {
-    if (state.focus) destination.current?.focus();
+    const free = hold.claim();
+    if (free && state.focus) destination.current?.focus();
   }, [state]);
 
   if (role !== 'owner') return null;
@@ -123,7 +132,7 @@ export default function WorkspaceInvitations({client, role}) {
         ...(!row && {email: '', role: 'viewer'}), notice: row ? 'Invitation revoked.' : 'Invitation created.'});
     } catch (cause) {
       if (!current(token)) return;
-      if (refused(cause)) return update(token, {...empty, error: denied, focus: 'message'});
+      if (refused(cause)) return update(token, {...empty, error: signInAgain(cause) || denied, focus: 'message'});
       const warning = row ? 'Revocation was not confirmed. Check the invitation status before trying again.'
         : 'We couldn’t confirm this invitation. Check the history and revoke any pending invitation for this address before sending another.';
       update(token, {busy: '', review: null});

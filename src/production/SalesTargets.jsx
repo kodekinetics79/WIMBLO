@@ -1,7 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {useLoadFocus} from './loadFocus.js';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import {useWording} from './wording.jsx';
 import './SalesTargets.css';
+import {lower} from '../../shared/organizationWording.js';
 
 const path='/crm/sales-targets';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,12 +45,13 @@ function Quota({target,currency,active}){
 
 export default function SalesTargets({client,readOnly=false}){
  const [open,setOpen]=useState(false),[month,setMonth]=useState(()=>new Date().toISOString().slice(0,7)),[chosen,setCurrency]=useState(null);
- const {defaultCurrency,settingsFailed,reloadSettings}=useWording(),currency=chosen??defaultCurrency??'';
+ const {terms,defaultCurrency,settingsFailed,reloadSettings}=useWording(),currency=chosen??defaultCurrency??'';
  const awaiting=chosen===null&&defaultCurrency===undefined;
  const [data,setData]=useState(null),[teamId,setTeamId]=useState(''),[value,setValue]=useState('');
  const [busy,setBusy]=useState(''),[retry,setRetry]=useState(null),[stale,setStale]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
  const current=useRef(null),feedback=useRef(null);
+ const hold=useLoadFocus();
  const report=data?.client===client&&data.month===month&&data.currency===currency?data:null;
  const team=report?.teams.find(t=>t.teamId===teamId),prior=report?.targets.find(t=>t.teamId===teamId);
  const locked=Boolean(busy||retry||stale);
@@ -55,7 +59,7 @@ export default function SalesTargets({client,readOnly=false}){
   setOpen(false);setData(null);setRetry(null);setStale(false);setBusy('');setNotice('');setError('');setTeamId('');setValue('');
   return ()=>{current.current?.abort();current.current=null;};
  },[client,readOnly]);
- useEffect(()=>{if(open&&error)feedback.current?.focus();},[open,error]);
+ useEffect(()=>{const free=hold.claim();if(free&&open&&error)feedback.current?.focus();},[open,error]);
  // Loads the report that was waiting for the workspace currency.
  useEffect(()=>{if(open&&defaultCurrency&&chosen===null&&!data)load();},[defaultCurrency]);
  if(!client||client.synthetic)return null;
@@ -66,6 +70,7 @@ export default function SalesTargets({client,readOnly=false}){
   if(!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month))return setError('Choose a target month.');
   if(awaiting)return;
   if(salesScale(currency)===null)return setError('Enter a supported currency code.');
+  hold.start(!message);
   const controller=new AbortController();
   current.current=controller;setBusy('Loading targets…');
   try{
@@ -74,7 +79,8 @@ export default function SalesTargets({client,readOnly=false}){
    if(!validReport(result,month,currency))throw new Error('Invalid target report.');
    setData({...result,client});
   }catch(e){
-   if(!controller.signal.aborted)setError([401,403].includes(e.status)?'Check your access to Sales targets.':'Could not verify the report. Load targets again.');
+   if(controller.signal.aborted)return;
+   hold.settle();setError(signInAgain(e)||([401,403].includes(e.status)?'Check your access to Sales targets.':'Could not verify the report. Load targets again.'));
   }finally{
    if(current.current===controller){current.current=null;setBusy('');}
   }
@@ -104,7 +110,7 @@ export default function SalesTargets({client,readOnly=false}){
    if(e.status===409){
     setRetry(null);setStale(true);setError('This target or team changed. Reload targets and review the latest values.');
    }else if(e.status===401||e.status===403){
-    setData(null);setRetry(null);setError('Access changed. Verify your access and reload the report before trying again.');
+    setData(null);setRetry(null);setError(replay&&unconfirmedSignIn(e)||signInAgain(e)||'Access changed. Verify your access and reload the report before trying again.');
    }else if(replay||!e.status||e.status>=500||e.status===408||e.code==='UNREADABLE_RESPONSE'){
     setRetry(body);setError('Save unconfirmed. Retry the same request before changing the target.');
    }else setError('Could not save the target. Check the team and amount.');
@@ -149,7 +155,7 @@ export default function SalesTargets({client,readOnly=false}){
     </form>:null}
     {!readOnly&&!report.teams.some(t=>t.memberCount)?<p>To set a new target, add active staff or administrators to a team in workspace settings.</p>:null}
     {team?<p>{prior?'This revision keeps the original roster of '+prior.memberCount+'.':'Saving fixes the roster at '+team.memberCount+' eligible members for this month and currency.'}</p>:null}
-    <p>Snapshot of all sales pipelines. Select Load targets after moving or assigning opportunities to refresh the figures.</p>
+    <p>Snapshot of all sales pipelines. Select Load targets after moving or assigning {lower(terms.opportunity.plural)} to refresh the figures.</p>
     <p>Deals count toward their current owner’s teams using the roster saved with each target. Teams can overlap. Do not add their totals.</p>
     <p>Won deals use the latest move to won in UTC. Open deals use the expected close month. The forecast weights each open deal by its probability. These figures do not show payments.</p>
     {!report.targets.length?<p role="status">No targets for {month} in {currency}.</p>:null}

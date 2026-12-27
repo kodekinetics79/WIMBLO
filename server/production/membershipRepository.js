@@ -1,4 +1,5 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {inGroup,recordedColumns,recordedFields} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Program membership access is unavailable.');
 const missing=()=>persistenceFail(C.NOT_FOUND,'The plan, enrollment or CRM record was not found.');
@@ -86,8 +87,9 @@ const subtypes=`LEFT JOIN people person ON person.tenant_id=p.tenant_id AND pers
  LEFT JOIN organizations org ON org.tenant_id=p.tenant_id AND org.party_id=p.party_id`;
 
 export async function requireMembershipParty({db,tenantId},id,version){
- const {rows:[row]}=await db.query(`/*membership:party*/ SELECT p.version,${active} AS active FROM parties p
-  ${subtypes} WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[tenantId,id]);
+ const {rows:[row]}=await db.query(`/*membership:party*/ SELECT own.version,${active} AS active FROM parties own
+  JOIN parties p ON p.tenant_id=own.tenant_id AND p.party_id=(public.wimblo_crm_party_group(own.party_id))[1]
+  ${subtypes} WHERE own.tenant_id=$1 AND own.party_id=$2 FOR SHARE OF p,own`,[tenantId,id]);
  if(!row)missing();
  if(!row.active||row.version!==version)persistenceFail(C.CONFLICT,'Choose a current, active CRM record.');
 }
@@ -108,7 +110,7 @@ export const MEMBERSHIP_STATUS_SQL=`CASE WHEN t.action='cancel' THEN 'cancelled'
  WHEN t.ends_on<${today} THEN 'expired' ELSE 'active' END`;
 
 const effectiveRows=one=>`SELECT t.enrollment_id,t.version,t.action,t.plan_id,t.plan_version,plan.name AS plan_name,
- t.party_id,t.party_version,p.party_type,p.display_name AS party_name,p.version AS current_party_version,${active} AS party_active,
+ t.party_id,t.party_version,p.party_type,p.display_name AS party_name,own.version AS current_party_version,${recordedColumns('t')},${active} AS party_active,
  EXISTS(SELECT 1 FROM membership_access_events a ${membershipRequestJoin}
   WHERE a.tenant_id=t.tenant_id AND a.enrollment_id=t.enrollment_id AND a.assigned AND req.requested
    AND NOT EXISTS(SELECT 1 FROM membership_access_events later
@@ -122,7 +124,8 @@ const effectiveRows=one=>`SELECT t.enrollment_id,t.version,t.action,t.plan_id,t.
   WHERE tenant_id=$1 ${one?'AND enrollment_id=$2':''} ORDER BY enrollment_id,version DESC) t
  JOIN membership_terms first_term ON first_term.tenant_id=t.tenant_id AND first_term.enrollment_id=t.enrollment_id AND first_term.version=1
  JOIN membership_plans plan ON plan.tenant_id=t.tenant_id AND plan.plan_id=t.plan_id AND plan.version=t.plan_version
- JOIN parties p ON p.tenant_id=t.tenant_id AND p.party_id=t.party_id ${subtypes}`;
+ JOIN parties own ON own.tenant_id=t.tenant_id AND own.party_id=t.party_id
+ JOIN parties p ON p.tenant_id=t.tenant_id AND p.party_id=(public.wimblo_crm_party_group(t.party_id))[1] ${subtypes}`;
 
 export function membershipRecord(row){
  const {status}=row;
@@ -130,7 +133,7 @@ export function membershipRecord(row){
  const renewalRequested=access&&row.party_type==='person'&&row.renewal_requested===true;
  return {enrollmentId:row.enrollment_id,version:row.version,planId:row.plan_id,planVersion:row.plan_version,planName:row.plan_name,
   partyId:row.party_id,partyName:row.party_name,partyVersion:row.current_party_version,partyActive:row.party_active,
-  startsOn:row.initial_start,endsOn:row.ends_on,cancelledOn:row.cancelled_on,status,access,renewalRequested};
+  startsOn:row.initial_start,endsOn:row.ends_on,cancelledOn:row.cancelled_on,status,access,renewalRequested,...recordedFields(row)};
 }
 
 export async function membershipEnrollments({db,tenantId,asOf},q,page){
@@ -164,7 +167,7 @@ export async function checkMembershipOverlap({db,tenantId},planId,partyId,exclud
  // cancelled before it begins has no coverage and blocks no future interval.
  const {rows:[hit]}=await db.query(`/*membership:overlap*/ SELECT 1 FROM (
    SELECT DISTINCT ON (enrollment_id) tenant_id,enrollment_id,action,ends_on,(at AT TIME ZONE 'UTC')::date AS decision_day
-   FROM membership_terms WHERE tenant_id=$1 AND plan_id=$2 AND party_id=$3 AND enrollment_id IS DISTINCT FROM $4::uuid
+   FROM membership_terms WHERE tenant_id=$1 AND plan_id=$2 AND ${inGroup('party_id',3)} AND enrollment_id IS DISTINCT FROM $4::uuid
    ORDER BY enrollment_id,version DESC
   ) t JOIN membership_terms initial ON initial.tenant_id=t.tenant_id AND initial.enrollment_id=t.enrollment_id AND initial.version=1
   WHERE initial.starts_on<=$6::date AND t.ends_on>=$5::date

@@ -35,6 +35,24 @@ const cleanMembership=membership=>membership&&({...membership});
 const encode=value=>Buffer.from(value,'utf8').toString('base64url');
 const decode=value=>Buffer.from(value,'base64url').toString('utf8');
 
+// base64url(claims).hmac, shared by the signed links. open() returns null for anything not signed with this secret.
+export function claimSigner(secretText){
+ const secret=Buffer.from(secretText,'utf8');
+ const sign=payload=>createHmac('sha256',secret).update(payload,'utf8').digest('base64url');
+ return Object.freeze({
+  sign(claims){const payload=encode(JSON.stringify(claims));return `${payload}.${sign(payload)}`;},
+  open(token){
+   try{
+    const parts=typeof token==='string'?token.split('.'):[];
+    if(parts.length!==2)return null;
+    const expected=Buffer.from(sign(parts[0]),'base64url'),actual=Buffer.from(parts[1],'base64url');
+    if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return null;
+    return JSON.parse(decode(parts[0]));
+   }catch{return null;}
+  }
+ });
+}
+
 export function createIdentityService({repository,tenantPool,moduleService,deliverInvitation=null,invitationLinkOrigin=null,passwordHash,verifyPassword,invitationSecret,clock=()=>new Date()}={}){
  if(!repository||typeof repository!=='object')persistenceFail(PERSISTENCE_CODES.INVALID,'An identity repository is required.');
  for(const method of ['findIdentityByEmail','getIdentity','getMembership','listMemberships','listTenantMemberships','changeMembership','createInvitation','getInvitation','acceptInvitationMembership','revokeInvitation','changeIdentity'])
@@ -43,23 +61,13 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
  if(typeof invitationSecret!=='string'||Buffer.byteLength(invitationSecret,'utf8')<32)persistenceFail(PERSISTENCE_CODES.INVALID,'Invitation signing secret must contain at least 32 bytes.');
  if(typeof clock!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A clock function is required.');
 
- const secret=Buffer.from(invitationSecret,'utf8');
+ const signer=claimSigner(invitationSecret),issueToken=signer.sign;
  const dummyPasswordHash=Promise.resolve(passwordHash(randomBytes(32).toString('base64url')));
  const now=()=>new Date(clock());
- const sign=payload=>createHmac('sha256',secret).update(payload,'utf8').digest('base64url');
-
- function issueToken(claims){
-  const payload=encode(JSON.stringify(claims));
-  return `${payload}.${sign(payload)}`;
- }
 
  function verifyToken(token,kind=undefined){
   try{
-   const parts=typeof token==='string'?token.split('.'):[];
-   if(parts.length!==2)return unavailableInvitation();
-   const expected=Buffer.from(sign(parts[0]),'base64url'),actual=Buffer.from(parts[1],'base64url');
-   if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return unavailableInvitation();
-   const claims=JSON.parse(decode(parts[0]));
+   const claims=signer.open(token);
    if(!claims||claims.kind!==kind||typeof claims!=='object'||typeof claims.invitationId!=='string'||typeof claims.tenantId!=='string'||typeof claims.email!=='string'||!ROLES.has(claims.role)||typeof claims.expiresAt!=='string'||typeof claims.nonce!=='string')return unavailableInvitation();
    if(new Date(claims.expiresAt).getTime()<=now().getTime())return unavailableInvitation();
    return claims;

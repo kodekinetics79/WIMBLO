@@ -65,7 +65,7 @@ test('serialized readiness output cannot disclose credentials, URLs or operator 
  Object.assign(evidence,{databaseUrl:'postgres://secret@example.test/prod',bucket:'customer-private',roleName:'wimblo_control',errorMessage:'password=hunter2'});
  const json=redactedReadinessJson(evaluateProductionFoundation(evidence,{expectedSchemaVersion:16,scope:'local-foundation'}));
  assert.doesNotMatch(json,/secret|example\.test|customer-private|wimblo_control|hunter2|postgres:/i);
- assert.deepEqual(Object.keys(JSON.parse(json)),['scope','status','gates']);
+ assert.deepEqual(Object.keys(JSON.parse(json)),['scope','status','gates','workspaceBackups']);
 });
 
 test('self-attested gates never print Pass/VERIFIED and the overall status is not Ready',()=>{

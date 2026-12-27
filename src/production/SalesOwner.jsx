@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain} from '../../shared/signInAgain.js';
 import './SalesOwner.css';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -57,8 +58,8 @@ export default function SalesOwner({client,record,directory,writable,disabled,ac
    onSaved(change);
    close();
   }catch(e){
-   setError(e.status===409?'The record changed. Review the current owner before trying again.':
-    [401,403].includes(e.status)?'Check your access and the selected member’s eligibility.':'We could not confirm the change. Check the current owner before trying again.');
+   setError(signInAgain(e)||(e.status===409?'The record changed. Review the current owner before trying again.':
+    [401,403].includes(e.status)?'Check your access and the selected member’s eligibility.':'We could not confirm the change. Check the current owner before trying again.'));
   }finally{
    posting.current=false;
    setSaving(false);

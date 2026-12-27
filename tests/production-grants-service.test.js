@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,PersistenceError} from '../server/persistence/contract.js';
-import {createGrantsService} from '../server/production/grantsService.js';
+import {createGrantsService,giftReaderFor} from '../server/production/grantsService.js';
 
 const tenantId=randomUUID(),identityId=randomUUID(),grantId=randomUUID(),funderId=randomUUID(),giftId=randomUUID(),milestoneId=randomUUID(),documentId=randomUUID(),linkId=randomUUID();
 const selected={grantId,giftId,expectedGrantVersion:3,expectedGiftVersion:1};
@@ -411,4 +411,20 @@ test('the same gift cannot be linked to two grant awards',async()=>{
  const f=build({canned:{getGrantDetail:{grant:grantRow()},listActiveGiftLinks:[],giftHasActiveGrantLink:true}});
  assert.equal(await codeOf(f.service.linkGift({...ctx('staff'),...selected})),PERSISTENCE_CODES.CONFLICT);
  assert.equal(f.calls.some(([name])=>name==='createGiftLink'),false);
+});
+
+test('the workspace base currency comes from the fundraising service: reads carry it, writes pass it on, a request body cannot set it',async()=>{
+  const asked=[],reader=giftReaderFor({getGift:async()=>null,getSettings:async input=>{asked.push(input.tenantId);return {baseCurrency:'JPY'};}});
+  const {service,calls}=build({giftReader:reader});
+  assert.equal((await service.listGrants(ctx('viewer'))).baseCurrency,'JPY');
+  assert.equal((await service.getGrant({...ctx('viewer'),grantId})).baseCurrency,'JPY');
+  await service.createGrant({...ctx('staff'),currency:'JPY',baseCurrency:'KWD'});
+  assert.equal(calls.at(-1)[1].baseCurrency,'JPY');
+  await service.updateGrant({...ctx('staff'),grantId,expectedVersion:1,currency:'JPY'});
+  assert.equal(calls.at(-1)[1].baseCurrency,'JPY');
+  assert.deepEqual([...new Set(asked)],[tenantId]);
+  const closed=build({giftReader:giftReaderFor({getGift:async()=>null,getSettings:async()=>{throw new PersistenceError(PERSISTENCE_CODES.ISOLATION,'Capability is unavailable for this action.');}})});
+  assert.equal('baseCurrency' in await closed.service.listGrants(ctx('viewer')),false);
+  await closed.service.createGrant({...ctx('staff'),currency:'JPY',baseCurrency:'JPY'});
+  assert.equal('baseCurrency' in closed.calls.at(-1)[1],false,'a supplied value is dropped');
 });

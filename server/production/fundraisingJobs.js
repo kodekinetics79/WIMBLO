@@ -52,7 +52,7 @@ export function createFundraisingJobHandlers({fundraisingRepository,crmRepositor
    if(!isUuid(gift.recordedByIdentityId))return suppressed('recorder_inactive');
    const title=`Acknowledge gift of ${formatMinorUnits(gift.amountCents,gift.currency)} received ${formatDate(gift.giftDate)}`;
    try{
-    await crmRepository.createTask({tenantId,taskId:jobId,subjectId:gift.partyId,ownerIdentityId:gift.recordedByIdentityId,actorIdentityId:gift.recordedByIdentityId,title});
+    await crmRepository.createTask({tenantId,taskId:jobId,subjectId:gift.personPartyId??gift.partyId,ownerIdentityId:gift.recordedByIdentityId,actorIdentityId:gift.recordedByIdentityId,title});
    }catch(error){
     // Suppress only confirmed business ineligibility; database/audit failures must retry.
     if(error?.code===PERSISTENCE_CODES.ISOLATION&&['inactive_membership','worker_actor_ineligible'].includes(error.detail?.reason))return suppressed('recorder_inactive');
@@ -61,7 +61,7 @@ export function createFundraisingJobHandlers({fundraisingRepository,crmRepositor
     if(error?.code===PERSISTENCE_CODES.CONFLICT&&error.detail?.pgCode==='23505'){const task=await existingTask(tenantId,jobId);if(task)return replayed(task,jobId,giftId);}
     throw error;
    }
-   return {outcome:'delivered',replayed:false,taskId:jobId,giftId,subjectId:gift.partyId};
+   return {outcome:'delivered',replayed:false,taskId:jobId,giftId,subjectId:gift.personPartyId??gift.partyId};
   }
  });
 }

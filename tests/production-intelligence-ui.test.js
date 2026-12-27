@@ -1,3 +1,4 @@
+import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -12,7 +13,7 @@ function component(react=React,document,source='IntelligenceWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
  const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
  const module={exports:{}};
- new Function('require','module','exports','document','window',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports,document,document);
+ new Function('require','module','exports','document','window',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react===React?react:{...react,useContext:context=>context._currentValue};},module,module.exports,document,document);
  return module.exports;
 }
 const access={role:'owner',admin:true,writable:true};
@@ -164,7 +165,7 @@ test('deadline dates and times follow the workspace locale',()=>{
  const code=transformSync(readFileSync(new URL('../src/production/IntelligenceWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  const label=locale=>{
   const module={exports:{}};
-  new Function('require','module','exports',code)(name=>name==='react'?React:name==='./wording.jsx'?{useWording:()=>({locale})}:{},module,module.exports);
+  new Function('require','module','exports',code)(name=>name==='react'?React:name==='./wording.jsx'?{useWording:()=>({...wordingModules['./wording.jsx'].useWording(),locale})}:wordingModules[name]??{},module,module.exports);
   return renderToStaticMarkup(React.createElement(module.exports.Time,{value:'2027-03-09T15:05:00.000Z'}));
  };
  assert.match(label('en-US'),/>Mar 9, 2027 at 3:05 PM UTC</);

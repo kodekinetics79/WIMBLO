@@ -109,6 +109,11 @@ test('Internal campaign drafts and frozen approval snapshots through authenticat
   (SELECT count(*) FROM wimblo_platform.durable_jobs WHERE tenant_id=$1) AS jobs,
   (SELECT count(*) FROM crm_notices WHERE tenant_id=$1) AS notices,
   (SELECT count(*) FROM crm_tasks WHERE tenant_id=$1) AS tasks`);
+ // Plan from statistics taken before the 502 people exist, as a busy server does between analyses.
+ for(const table of ['parties','people','contact_points','crm_party_merges','marketing_contact_events','marketing_recipients']){
+  await privileged('ALTER TABLE public.'+table+' SET (autovacuum_enabled=false)');
+  await privileged('ANALYZE public.'+table);
+ }
  const people=await seed(tenantPool,tenantId,a.owner.identityId);
  const baseline=await effects();
  const {audienceId}=await owner(audiences,{...command(),...all});
@@ -251,7 +256,10 @@ test('Internal campaign drafts and frozen approval snapshots through authenticat
 
  await t.test('a retried approval freezes all 502 eligible recipients in exact order across 21 pages',async()=>{
   counts(checked,502,502);
+  const started=performance.now();
   const attempts=await Promise.all([admin(approve,approval),admin(approve,approval)]);
+  const elapsed=performance.now()-started;
+  assert.ok(elapsed<3000,`approving 502 recipients took ${Math.round(elapsed)} ms`);
   exactlyOnce(attempts,receipt(campaignId,approval));
   await owner(approve,approval,409);
   await admin(approve,{...approval,eligibleCount:501},409);

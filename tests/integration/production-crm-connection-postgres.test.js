@@ -5,7 +5,10 @@ import {fileURLToPath} from 'node:url';
 import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in: it is not the answer to a missing role.
+const signInAgain={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const path='/api/crm/connection';
 const summaries='/api/v1/relationships';
@@ -40,9 +43,10 @@ function client(origin){
 }
 
 
-const result=async(request,status=200)=>{
+const result=async(request,status=200,data)=>{
  const reply=await request;
  assert.equal(reply.status,status);
+ if(data)assert.deepEqual(reply.data,data);
  return reply.data;
 };
 async function fixture(t,noticeReceiver=null){
@@ -93,8 +97,8 @@ test('connection management requires a recent owner and refuses notices without 
  const aged=await rows(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=now()-interval '1 hour'
   WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL RETURNING tenant_id`,[desktop.tenantId,desktop.owner.identityId]);
  assert.equal(aged.length,1);
- await result(get(),403);
- await result(manage('rotate',1),403);
+ await result(get(),403,signInAgain);
+ await result(manage('rotate',1),403,signInAgain);
  assert.equal((await state()).version,1);
 });
 

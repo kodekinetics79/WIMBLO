@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().positive().max(2147483647);
@@ -24,10 +25,10 @@ function parse(schema,input){
  return result.data;
 }
 export function installEventSponsorshipRoutes(app,{service,requireTenantSession,requireCsrf,requireRecentAuthentication}){
- const allow=(...roles)=>(req,res,next)=>{
+ const allow=(...roles)=>roleCheck((req,res,next)=>{
   if(!roles.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Sponsorships are unavailable.');
   next();
- };
+ });
  const admin=allow('owner','admin'),staff=allow('owner','admin','staff');
  const base='/api/events/:eventId/sponsorships',item=base+'/:sponsorshipId';
  const context=req=>({auth:req.productionSession,eventId:parse(id,req.params.eventId)});

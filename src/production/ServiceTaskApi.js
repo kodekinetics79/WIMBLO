@@ -1,5 +1,6 @@
 import {accessFor} from './ServiceApi.js';
 import {parseDeadline} from './ServiceAttention.js';
+import {lower,resolveTerms} from '../../shared/organizationWording.js';
 
 export const taskStates={open:'Open',in_progress:'In progress',completed:'Completed',cancelled:'Cancelled'};
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -16,8 +17,8 @@ function path(row){
 export function canCreateTask(access,row){
  return Boolean(accessFor(access).write&&row.partyActive&&['open','waiting'].includes(row.status));
 }
-export function taskCommand(access,row,members,fields){
- check(canCreateTask(access,row),'Refresh this case and check access before creating a follow-up.');
+export function taskCommand(access,row,members,fields,terms=resolveTerms()){
+ check(canCreateTask(access,row),`Refresh this ${lower(terms.case.singular)} and check access before creating a follow-up.`);
  check(line(fields.title,1,120),'Enter a task title of 1 to 120 characters on one line.');
  const {ownerIdentityId}=fields;
  check(id(ownerIdentityId)&&members.some(m=>m.identityId===ownerIdentityId&&eligible(m)),'Choose an active owner, administrator or staff member.');

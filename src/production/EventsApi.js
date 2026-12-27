@@ -1,3 +1,4 @@
+import {isBuiltIn,lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
 export const registrationLabels={confirmed:'Confirmed',waitlisted:'Waitlisted',checked_in:'Checked in',cancelled:'Cancelled'};
 export const activityLabels={created:'Event created',registered:'Registration confirmed',waitlisted:'Added to waitlist',promoted:'Promoted from waitlist',
  cancelled:'Registration cancelled',checked_in:'Checked in',closed:'Event closed'};
@@ -37,6 +38,7 @@ function verifyDetail(detail,eventId){
  for(const row of registrations){
   check(id(row.registrationId)&&!ids.has(row.registrationId)&&id(row.partyId)&&text(row.displayName)&&positive(row.version)&&instant(row.createdAt));
   check(typeof row.status==='string'&&Object.hasOwn(registrationLabels,row.status)&&tickets.has(row.ticketTypeId));
+  check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
   ids.add(row.registrationId);
   check(row.status==='checked_in'?instant(row.checkedInAt):row.checkedInAt===null);
   check(row.status==='cancelled'?instant(row.cancelledAt):row.cancelledAt===null);
@@ -92,7 +94,7 @@ function creation(fields){
  return {name,location,startsAt,endsAt,capacity:seats,ticketTypes};
 }
 
-export function eventCommand(action,detail,registration,fields){
+export function eventCommand(action,detail,registration,fields,terms=resolveTerms()){
  const event=detail?.event,eventId=event?.eventId,registrationId=registration?.registrationId;
  const command=(suffix,body)=>({action,eventId,registrationId,path:'/events'+(eventId?'/'+eventId:'')+suffix,body:{requestId:crypto.randomUUID(),...body}});
  if(action==='create')return command('',creation(fields));
@@ -100,9 +102,9 @@ export function eventCommand(action,detail,registration,fields){
  if(action==='close')return command('/close',{expectedVersion:event.version});
  if(action==='register'){
   const partyId=fields.person?.partyId,ticketTypeId=fields.ticketTypeId;
-  check(id(partyId),'Select a person from the results.');
+  check(id(partyId),isBuiltIn(terms.person.singular)?`Select ${withArticle(lower(terms.person.singular))} from the results.`:`Select one of the ${lower(terms.person.plural)} from the results.`);
   check(detail.ticketTypes.some(t=>t.ticketTypeId===ticketTypeId),'Select a ticket type.');
-  check(!detail.registrations.some(r=>r.partyId===partyId&&r.status!=='cancelled'),'This person is already registered or waitlisted.');
+  check(!detail.registrations.some(r=>(r.personPartyId??r.partyId)===partyId&&r.status!=='cancelled'),`This ${lower(terms.person.singular)} is already registered or waitlisted.`);
   return command('/registrations',{partyId,ticketTypeId});
  }
  const entry=detail.registrations.find(r=>r.registrationId===registrationId);
@@ -129,7 +131,7 @@ export function createEventsApi(client){
   },
   async people(search,offset,signal){
    if(!search.trim())return {people:[],next:false};
-   const query=new URLSearchParams({search:search.trim(),type:'person',limit:'8',offset:String(offset)});
+   const query=new URLSearchParams({search:search.trim(),type:'person',limit:'8',offset:String(offset),excludeMerged:'true'});
    const {parties}=await client.request('/crm/parties?'+query,{signal});
    check(Array.isArray(parties));
    const people=parties.filter(p=>p.status==='active'&&p.partyType==='person'&&!p.importRetiredAt&&!p.person?.isDeceased&&text(p.displayName)&&id(p.partyId))

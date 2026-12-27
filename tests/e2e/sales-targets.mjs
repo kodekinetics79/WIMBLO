@@ -52,7 +52,7 @@ async function createDeal(page,staff,month){
  return {opportunityId:opportunity.opportunityId,won:pipeline.stages.find(stage=>stage.kind==='won')};
 }
 
-async function exercise(page,viewer,account,mobile){
+async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,staffPage,harness){
  const staff=account.staff.identityId;
  await openPeople(page,mobile);
  await createParty(page,'organization','Harbor Arts');
@@ -133,7 +133,94 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(await button(viewer,'Team targets').count(),0);
  assert.equal(await button(viewer,'Save target').count(),0);
  await noOverflow(viewer);
- return {created:true,reloaded:true,revised:true,exactRetry:true,viewerReadOnly:true,noOverflow:true};
+ // A sign-in older than 15 minutes: the write is refused and the person is told to sign in again, not that access changed.
+ await select.selectOption(team.teamId);
+ await amount.fill('990.00');
+ await harness.ageSignIns(account.owner.identityId);
+ const refused=await write(page,path,button(panel,'Save target'),403);
+ assert.equal(refused.code,'SIGN_IN_AGAIN');
+ const banner=page.locator('.prod-sign-in-again');
+ await banner.waitFor();
+ assert.ok((await banner.innerText()).includes(refused.error));
+ assert.match(await banner.innerText(),/Signing out clears anything not saved, so copy it first\./);
+ await panel.getByRole('alert').filter({hasText:refused.error}).waitFor();
+ await noOverflow(page);
+ // Only the message beside the action announces it; the banner stays silent.
+ await page.waitForTimeout(600);
+ const announced=()=>page.getByRole('alert').filter({hasText:refused.error}).count();
+ assert.equal(await announced(),1);
+ assert.equal(await banner.getByRole('alert').innerText(),'');
+ // Dismiss removes it, and the next refusal brings it back.
+ await button(banner,'Dismiss').click();
+ await banner.waitFor({state:'detached'});
+ // A refusal whose own message does not say it, as on a screen with no message of its own: the banner announces.
+ await navigate(page,mobile,'Operating brief');
+ await page.route('**/api/crm/parties?*',route=>route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({...refused,error:'Search refused.'})}),{times:1});
+ await page.getByRole('textbox',{name:'Search people and organizations'}).or(page.getByLabel('Search people and organizations',{exact:true})).first().fill('Harbor');
+ await banner.getByRole('alert').filter({hasText:refused.error}).waitFor();
+ await checkPanel(page,banner);
+ await page.getByLabel('Search people and organizations',{exact:true}).fill('');
+ const widths=mobile?[375,320]:[1440];
+ for(const width of widths){
+  if(mobile)await page.setViewportSize({width,height:844});
+  await banner.waitFor();
+  await noOverflow(page);
+  await assertNotCovered(page,banner);
+  if(mobile){
+   await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+   await button(page,'Menu, open navigation').click();
+   const drawer=page.getByRole('complementary',{name:'Workspace navigation'});
+   await assertTopmost(button(drawer,'Done'),'Done at '+width);
+   await assertTopmost(button(drawer,'Sign out'),'Sign out at '+width);
+   await button(drawer,'Done').click();
+   await drawer.waitFor({state:'hidden'}).catch(()=>{});
+  }else await assertTopmost(button(page,'Sign out'),'Sign out at '+width);
+ }
+ if(mobile)await button(page,'Menu, open navigation').click();
+ await assertTopmost(button(page,'Sign out'),'Sign out');
+ await button(page,'Sign out').click();
+ await page.locator('input[type="password"]').waitFor();
+ assert.equal(await banner.count(),0);
+ return {created:true,reloaded:true,revised:true,exactRetry:true,viewerReadOnly:true,staleSignIn:true,noOverflow:true};
+}
+
+// The element a pointer would hit at this control's centre is the control itself.
+async function assertTopmost(locator,label){
+ await locator.scrollIntoViewIfNeeded();
+ await locator.evaluate(async()=>{await Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{})));});
+ const hit=await locator.evaluate(node=>{
+  const box=node.getBoundingClientRect(),top=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+  return node.contains(top)?'':String(top?.outerHTML).slice(0,200);
+ });
+ assert.equal(hit,'',label+' is covered');
+}
+// With the banner stuck to the top: the last button on the page, controls reached by Shift+Tab, and a control
+// scrolled to the top edge all stay clear of it.
+async function assertNotCovered(page,banner){
+ const controls=page.locator('#production-main button:visible:enabled');
+ const last=controls.last();
+ await page.evaluate(()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'}));
+ await assertTopmost(last,'last button');
+ await last.focus();
+ let checked=0;
+ for(let step=0;step<25;step++){
+  await page.keyboard.press('Shift+Tab');
+  const found=await page.evaluate(()=>{
+   const node=document.activeElement,head=document.querySelector('.prod-sign-in-again');
+   if(!node?.closest('#production-main'))return null;
+   const box=node.getBoundingClientRect(),top=document.elementFromPoint(box.x+Math.min(box.width/2,20),box.y+Math.min(box.height/2,10));
+   return {covered:head.contains(top),name:node.outerHTML.slice(0,120)};
+  });
+  if(found){checked++;assert.equal(found.covered,false,'focused control under the banner: '+found.name);}
+ }
+ assert.ok(checked>5,'focus checked '+checked+' controls');
+ for(const index of [0,Math.floor(await controls.count()/2)]){
+  const control=controls.nth(index);
+  await control.evaluate(node=>node.scrollIntoView({block:'start',behavior:'instant'}));
+  const gap=await control.evaluate(node=>node.getBoundingClientRect().top-document.querySelector('.prod-sign-in-again').getBoundingClientRect().bottom);
+  assert.ok(gap>=0,'scroll padding leaves control '+index+' under the banner by '+-gap);
+ }
+ assert.ok(await banner.isVisible());
 }
 
 export function runSalesTargets(options){

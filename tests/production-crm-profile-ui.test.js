@@ -1,9 +1,12 @@
+import {wordingModules} from './wording-test-support.js';
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {loadFocusModule} from './load-focus-module.js';
 
 const id=n=>'30000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const party={partyId:id(1),status:'active'};
@@ -39,7 +42,7 @@ async function harness(handler,extra={}){
     return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
     useRef(value){return slots[index++]??={current:value};},
     useEffect(fn,next){const i=index++;if(!deps[i]||next.some((value,j)=>!Object.is(value,deps[i][j])))effects.push(()=>{cleanup[i]?.();deps[i]=next;cleanup[i]=fn();});}};
-  const module={exports:{}};new Function('require','exports','module',code)(name=>{if(name.endsWith('.css'))return {};assert.equal(name,'react');return mock;},module.exports,module);
+  const module={exports:{}};new Function('require','exports','module',code)(name=>{if(name==='./loadFocus.js')return loadFocusModule(mock);if(name.endsWith('.css'))return {};if(wordingModules[name])return wordingModules[name];assert.equal(name,'react');return mock;},module.exports,module);
   function render(){index=0;effects=[];const tree=module.exports.default(props);effects.forEach(fn=>fn());return tree;}
 
   const named=name=>find(render(),node=>node.props?.name===name);
@@ -151,4 +154,12 @@ test('canonical duplicates, controls and invalid Unicode are blocked before send
   for(const value of ['Café, CAFE\u0301','bad\t, tag','\ud800']){
     h.change('tags',value);await h.submit();assert.equal(h.calls.length,2);assert.match(h.html(),/role="alert"/);
   }
+});
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in when saving a profile is not reported as an access problem',async()=>{
+ const h=await harness((url,options)=>{if(options.method==='PUT')throw staleSignIn();});
+ h.change('tags','Community');await h.submit();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/Check your access/);
+ assert.match(h.html(),/Your draft is shown below/);
 });

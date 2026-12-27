@@ -11,7 +11,7 @@ function component(react=React,page,source='VolunteerReminders'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
  const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
  const module={exports:{}};
- new Function('require','module','exports','document',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react;},module,module.exports,page);
+ new Function('require','module','exports','document',result.outputFiles[0].text)(id=>{assert.equal(id,'react');return react===React?react:{...react,useContext:context=>context._currentValue};},module,module.exports,page);
  return module.exports;
 }
 const opportunityId=randomUUID(),shiftId=randomUUID(),signupId=randomUUID(),identityId=randomUUID(),partyId=randomUUID();

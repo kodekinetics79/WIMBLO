@@ -1,3 +1,4 @@
+import {signInAgain} from '../../shared/signInAgain.js';
 // Client for /api/grants. Every real route wraps its body ({grants,nextCursor}, {grant}, {milestone,events}...), so this module unwraps in one place
 // and the screens never touch the envelope. It never makes a request itself: it only calls the injected client, which is the production
 // client or the offline synthetic client.
@@ -19,7 +20,7 @@ export function describeGrantsError(error){
   if(error?.name==='AbortError')return {kind:'aborted',message:'',status};
   if(status===409)return {kind:'conflict',message:'This record changed; reload to see the current data.',status};
   if(status===403){
-    if(/recent authentication/i.test(message))return {kind:'reauth',message:'Confirm your identity by signing in again, then retry.',status};
+    if(signInAgain(error))return {kind:'reauth',message:signInAgain(error),status};
     if(error?.code==='MODULE_UNAVAILABLE')return {kind:'unavailable',message:'Grants is not available for this organization.',status};
     return {kind:'forbidden',message:'You do not have access.',status};
   }
@@ -36,17 +37,19 @@ const query=values=>{
   return text?`?${text}`:'';
 };
 
+const workspaceCurrency=result=>result.baseCurrency?{baseCurrency:result.baseCurrency}:{};
+
 export function createGrantsApi(client){
   const get=(path,values,options={})=>client.request(`/grants${path}${query(values)}`,options);
   const send=(method,path,body,options={})=>client.request(`/grants${path}`,{method,body,...options});
   return Object.freeze({
     async listGrants(values,options){
       const result=await get('',values,options);
-      return {grants:result.grants||[],nextCursor:result.nextCursor??null};
+      return {grants:result.grants||[],nextCursor:result.nextCursor??null,...workspaceCurrency(result)};
     },
     async getGrant(id,options){
       const result=await get(`/${id}`,null,options);
-      return {grant:result.grant,milestones:result.milestones||[],documents:result.documents||[],giftLinks:result.giftLinks||[],events:result.events||[],eventsTruncated:result.eventsTruncated===true};
+      return {grant:result.grant,milestones:result.milestones||[],documents:result.documents||[],giftLinks:result.giftLinks||[],events:result.events||[],eventsTruncated:result.eventsTruncated===true,...workspaceCurrency(result)};
     },
     createGrant:async(body,options)=>(await send('POST','',body,options)).grant,
     updateGrant:async(id,body,options)=>(await send('PATCH',`/${id}`,body,options)).grant,

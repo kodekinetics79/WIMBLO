@@ -1,3 +1,4 @@
+import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -31,6 +32,7 @@ function setup(respond,{directory=false,extra={},renderGift}={}){
  let i=0;
  const state=[],calls=[];
  const components=component('FundraisingRecognition',{...React,
+  useContext:context=>context._currentValue,
   useState(v){const k=i++;if(!(k in state))state[k]=v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(){},useMemo(fn){return fn();}});
  const Screen=directory?components.RecognitionDirectory:components.GiftRecognition;
@@ -172,3 +174,22 @@ test('a marked business refusal shows its reason and does not ask for a reload',
  await h.open();h.select();await h.submit();
  assert.match(h.html(),/That recognition already exists\./);assert.doesNotMatch(h.html(),/Recognition or eligibility changed/);
 });
+
+const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+test('a stale sign-in on recognition shows the shared sentence, not a role requirement',async()=>{
+ const h=setup(()=>{throw staleSignIn();},{directory:true});h.select();await h.click('Show recognition');
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/administrator or owner access/);
+});
+
+test('the panel loads a second copy of a credit whether the gift was voided or went to the person\'s own record',async()=>{
+ const donorId=randomUUID(),personId=partyId;
+ for(const [status,donor] of [['voided',donorId],['posted',personId]]){
+  const stored=copy=>({gift_id:giftId,gift_version:2,revision:2,recognition_id:copy?randomUUID():recognitionId,kind:'soft_credit',party_id:personId,person_id:personId,display_name:displayName,
+   party_status:'active',gift_status:status,gift_type:'cash',donor_id:donor,donor_person_id:donor,created_at:row.createdAt,withdrawn_at:null,reason:null,counted_elsewhere:copy});
+  const served=await readRecognition({query:async()=>({rows:[stored(false),stored(true)]})},{tenantId:randomUUID(),giftId});
+  const h=setup(()=>served,{extra:{status,partyId:donor}});await h.open();
+  assert.doesNotMatch(h.html(),/Could not load recognition/);
+  assert.equal(h.html().match(/Ineligible/g).length,2);assert.equal(h.html().match(/second copy of a credit/g).length,1);
+ }
+});
+import {readRecognition} from '../server/production/fundraisingRecognition.js';

@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {isSalesCurrency,salesScale,salesScaleFields,parseSalesAmount,formatSalesAmount} from '../../shared/salesMoney.js';
 import SalesOwner from './SalesOwner.jsx';
 import {useWording} from './wording.jsx';
@@ -168,7 +169,7 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
    // A declined replay says nothing about the first save. Keep its exact ID until reviewed.
    if(retrying&&e?.status>=400&&e.status<500&&![408,425,429].includes(e.status)&&e.code!=='UNREADABLE_RESPONSE'){
     setReview('required');
-    setError('The retry was declined. The original request may have succeeded.');
+    setError(unconfirmedSignIn(e)||'The retry was declined. The original request may have succeeded.');
    }else if(e?.status===409){
     if(!lead){
      setConflict(pipeline);
@@ -180,9 +181,9 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
     }
    }else if(pending.current||!e?.status||e.status>=500||e.status===408||e.code==='UNREADABLE_RESPONSE'){
     pending.current=request;setReplay(request);
-    setError('The save could not be confirmed. Keep this page open and retry the same request to check the result.');
+    setError(unconfirmedSignIn(e)||'The save could not be confirmed. Keep this page open and retry the same request to check the result.');
    }else{
-    setError(e.status===401||e.status===403?'Check your access and sign in again if needed.':'Could not save. Check the '+constituent+', stage and details, then try again.');
+    setError(signInAgain(e)||(e.status===401||e.status===403?'Check your access and sign in again if needed.':'Could not save. Check the '+constituent+', stage and details, then try again.'));
    }
    return;
   }finally{

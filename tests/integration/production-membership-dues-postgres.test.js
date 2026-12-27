@@ -7,7 +7,10 @@ import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
 import {createModuleService} from '../../server/production/moduleService.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
+import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
+// The answer to an old sign-in, whole: it is not the answer to a missing role.
+const signInAgain={status:403,body:{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
@@ -145,7 +148,7 @@ test('Administrative membership dues stay separate from coverage, payment, donat
   const set=stamp=>privileged(`UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=$3::timestamptz
    WHERE tenant_id=$1 AND identity_id=$2 AND revoked_at IS NULL`,tenantId,a.owner.identityId,stamp);
   await set(new Date(Date.now()-3600000).toISOString());
-  try{await owner(list,undefined,403);await owner(first,undefined,403);await owner(first,input,403);}finally{await set(original.stamp);}
+  try{await owner(list,undefined,signInAgain);await owner(first,undefined,signInAgain);await owner(first,input,signInAgain);}finally{await set(original.stamp);}
  });
 
  await t.test('audit failure leaves no dues, total, history or receipt and the same request remains usable',async()=>{

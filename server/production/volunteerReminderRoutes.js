@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 import {readPage} from './volunteerPages.js';
+import {roleCheck} from './recentSignIn.js';
 
 const id=z.string().uuid().transform(value=>value.toLowerCase());
 const version=z.number().int().min(0).max(2147483646);
@@ -18,12 +19,12 @@ export function installVolunteerReminderRoutes(app,{service,selfService,requireT
  const staff='/api/volunteer/opportunities/:opportunityId';
  const self='/api/volunteer-self/opportunities/:opportunityId';
  function scope(...roles){
-  return (req,res,next)=>{
+  return roleCheck((req,res,next)=>{
    if(!roles.includes(req.productionSession?.membership?.role))persistenceFail(C.ISOLATION,'Shift reminders are unavailable.');
    if(req.method==='GET')readPage(req.query,['shiftId']);
    else if(Object.keys(req.query).length)persistenceFail(C.INVALID,'Unexpected reminder parameters.');
    next();
-  };
+  });
  }
  const coordinator=scope('owner','admin','staff');
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication];

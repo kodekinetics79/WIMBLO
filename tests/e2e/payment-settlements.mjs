@@ -107,7 +107,8 @@ async function inspectLock(page,detail,source){
  assert.deepEqual((await read(loading)).settlement,{settlementId,status,version});
  const panel=region(page,'Intent details');
  await show(panel,settlementId);
- assert.equal(await panel.getByRole('button',{name:/^Simulate/}).count(),0);
+ // A matched capture cannot change; once posted it can still be refunded or disputed.
+ assert.equal(await panel.getByRole('button',{name:/^Simulate/}).count(),status==='posted'?2:0);
  const checking=responseFor(page,base+'/'+settlementId,'GET');
  await enter(panel,'Review settlement');
  assert.deepEqual(await read(checking),detail);

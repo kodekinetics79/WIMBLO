@@ -820,8 +820,8 @@ Sequencing:
 9. **Per-grant currency.** Gift links only work for grants in the fundraising base currency. Totals are never converted.
 
 ### Critical Files for Implementation
-- /Users/zackkhan/Documents/Codex/2026-09-13/enag/outputs/foundation-crm/server/persistence/migrations.js
-- /Users/zackkhan/Documents/Codex/2026-09-13/enag/outputs/foundation-crm/server/persistence/roles.js
-- /Users/zackkhan/Documents/Codex/2026-09-13/enag/outputs/foundation-crm/server/production/crmReportingService.js
-- /Users/zackkhan/Documents/Codex/2026-09-13/enag/outputs/foundation-crm/server/production/fundraisingRoutes.js (pattern for guards, zod, context and router; `fundraisingRepository.js` and `fundraisingJobs.js` are the matching patterns)
-- /Users/zackkhan/Documents/Codex/2026-09-13/enag/outputs/foundation-crm/src/production/CrmWorkspace.jsx
+- server/persistence/migrations.js
+- server/persistence/roles.js
+- server/production/crmReportingService.js
+- server/production/fundraisingRoutes.js (pattern for guards, zod, context and router; `fundraisingRepository.js` and `fundraisingJobs.js` are the matching patterns)
+- src/production/CrmWorkspace.jsx

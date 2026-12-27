@@ -17,7 +17,7 @@ export async function findLikelyDuplicates(db,{tenantId,gifts}){
    FROM unnest($2::uuid[],$3::date[],$4::bigint[],$5::text[]) WITH ORDINALITY AS t(party_id,gift_date,amount_cents,external_ref,position))
   SELECT position::int+1 AS row,external_ref,gift_id,count(*) OVER()::int AS matches,max(row_number) OVER()::int AS total FROM (SELECT *,dense_rank() OVER (ORDER BY position) AS row_number FROM (
    SELECT f.position,f.external_ref,g.gift_id FROM file f JOIN fundraising_gifts g ON g.tenant_id=$1
-    AND g.party_id=f.party_id AND g.gift_date=f.gift_date AND g.amount_cents=f.amount_cents AND g.currency=$6
+    AND g.party_id=ANY(public.wimblo_crm_party_group(f.party_id)) AND g.gift_date=f.gift_date AND g.amount_cents=f.amount_cents AND g.currency=$6
     AND g.status='posted' AND g.external_ref IS DISTINCT FROM f.external_ref
    UNION ALL SELECT position,external_ref,NULL FROM file WHERE copies>1
   ) found) ranked ORDER BY position,gift_id LIMIT 100`,
@@ -70,7 +70,7 @@ export async function inspectGiftImport(db,{tenantId,gifts}){
  const pledgeIds=unique(gifts.map(gift=>gift.pledgeId).filter(Boolean));
  const commitments=new Map(),balances=new Map();
  if(pledgeIds.length){
-  const {rows:pledges}=await db.query(`/*gift-import:pledges*/ SELECT pledge_id,name,party_id,currency,designation_id,amount_cents
+  const {rows:pledges}=await db.query(`/*gift-import:pledges*/ SELECT pledge_id,name,party_id,currency,designation_id,amount_cents,public.wimblo_crm_party_group(party_id) AS donor_ids
    FROM fundraising_pledges WHERE tenant_id=$1 AND pledge_id=ANY($2::uuid[]) AND status='active'
    ORDER BY pledge_id FOR UPDATE`,[tenantId,pledgeIds]);
   if(pledges.length!==pledgeIds.length)conflict('A linked pledge is unavailable or inactive.');
@@ -97,7 +97,7 @@ export async function inspectGiftImport(db,{tenantId,gifts}){
   const [single]=reviewed;
   if(pledgeId){
    const pledge=commitments.get(pledgeId),balance=balances.get(pledgeId);
-   if(pledge.party_id!==partyId||pledge.currency!==currency||
+   if(!(pledge.donor_ids??[pledge.party_id]).includes(partyId)||pledge.currency!==currency||
       allocations.length!==1||(pledge.designation_id&&pledge.designation_id!==single.designationId))
     conflict('The gift does not match the donor, currency or designation of its pledge.');
    balance.afterCents-=amountCents;

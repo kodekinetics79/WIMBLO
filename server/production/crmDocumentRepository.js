@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {personColumn} from './partyGroup.js';
 import {PERSISTENCE_CODES as C,persistenceFail as fail} from '../persistence/contract.js';
 
 const admin=role=>role==='owner'||role==='admin';
@@ -12,8 +13,9 @@ const visible=`($4::boolean OR (d.access_scope='tenant' AND r.access_scope='tena
 export function createCrmDocumentRepository({tenantPool,auditService}={}){
  if(!tenantPool?.withTransaction||!auditService?.recordInTransaction)throw new TypeError('Documents require a tenant pool and transactional sensitive audit service.');
  async function subjectWith(session,input,lock=false){
-  const {rows:[row]}=await session.query(`SELECT subject_type,version FROM crm_subjects WHERE tenant_id=$1 AND subject_id=$2${lock?' FOR SHARE':''}`,[input.tenantId,input.subjectId]);
-  if(!row)fail(C.NOT_FOUND,'Document subject was not found.');return {subjectType:row.subject_type,version:Number(row.version)};
+  // A person's own page has the person's ID, so a match means this page belongs to a record merged away.
+  const {rows:[row]}=await session.query(`SELECT subject_type,version,(SELECT ${personColumn('party_id','survivor_party_id')} FROM parties WHERE tenant_id=$1 AND party_id=$2 AND status='merged') FROM crm_subjects WHERE tenant_id=$1 AND subject_id=$2${lock?' FOR SHARE':''}`,[input.tenantId,input.subjectId]);
+  if(!row)fail(C.NOT_FOUND,'Document subject was not found.');return {subjectType:row.subject_type,version:Number(row.version),...(row.survivor_party_id?{survivorPartyId:row.survivor_party_id}:{})};
  }
  async function getWith(session,input){
   const {rows:[row]}=await session.query(`SELECT ${columns} ${joins} WHERE d.tenant_id=$1 AND d.subject_id=$2 AND d.document_id=$3 AND ${visible} AND r.revision=COALESCE($5::integer,d.current_revision) AND o.state='active'`,[input.tenantId,input.subjectId,input.documentId,admin(input.actorRole),input.revision??null]);
@@ -50,10 +52,15 @@ export function createCrmDocumentRepository({tenantPool,auditService}={}){
   }),
   recordScan:input=>tenantPool.withTransaction(input.tenantId,async session=>{
    const subject=await subjectWith(session,input,true);await currentWriter(session,input,subject.subjectType);
-   const scanId=randomUUID();
-   await session.query(`INSERT INTO crm_document_scans(tenant_id,scan_id,subject_id,object_id,object_revision,file_name,status,sha256,engine,actor_identity_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[input.tenantId,scanId,input.subjectId,input.object.objectId,input.object.revision,input.fileName,input.status,input.object.sha256,input.engine,input.actorIdentityId]);
-   await audit(session,{...input,documentId:scanId},'crm_document_scan_recorded',{subjectId:input.subjectId,status:input.status,sha256:input.object.sha256,engine:input.engine});
-   return {scanId};
+   const write=async(status,engine)=>{
+    const scanId=randomUUID();
+    await session.query(`INSERT INTO crm_document_scans(tenant_id,scan_id,subject_id,object_id,object_revision,file_name,status,sha256,engine,actor_identity_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[input.tenantId,scanId,input.subjectId,input.object.objectId,input.object.revision,input.fileName,status,input.object.sha256,engine,input.actorIdentityId]);
+    await audit(session,{...input,documentId:scanId},'crm_document_scan_recorded',{subjectId:input.subjectId,status,sha256:input.object.sha256,engine});
+    return {scanId};
+   };
+   // Both rows commit together: a merge between them would refuse the second and leave the object "pending" for good.
+   if(input.withPending)await write('pending',null);
+   return write(input.status,input.engine);
   }),
   publish:input=>tenantPool.withTransaction(input.tenantId,async session=>{
    const subject=await subjectWith(session,input,true);

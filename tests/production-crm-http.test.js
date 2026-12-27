@@ -65,6 +65,10 @@ test('staff can create person and organization parties, then read their tenant-s
   const person=await request(app,'/api/crm/people',{method:'POST',body:personBody});
   const organization=await request(app,'/api/crm/organizations',{method:'POST',body:organizationBody});
   const list=await request(app,'/api/crm/parties?type=person');
+  assert.equal('excludeMerged' in calls.at(-1)[1],false);
+  await request(app,'/api/crm/parties?search=ann&excludeMerged=true');
+  assert.equal(calls.pop()[1].excludeMerged,true);
+  assert.equal((await request(app,'/api/crm/parties?excludeMerged=1')).status,400);
   const detail=await request(app,`/api/crm/parties/${party.partyId}`);
   assert.equal(person.status,201);
   assert.equal(organization.status,201);
