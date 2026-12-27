@@ -2125,8 +2125,8 @@ test('tenant logical backup restores and verifies every production CRM and found
     const requestId=randomUUID(),result={requestId,enrollmentId:termId,termVersion,version,status,replayed:false};
     if(wrongReceipt)result.amountMinor=Number(amount);
     await s.query(`INSERT INTO membership_dues(tenant_id,enrollment_id,term_version,version,enrollment_version,status,
-       amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'Internal record',$10,$11,$12)`,
+       amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at,due_on)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'Internal record',$10,$11,$12,$12::timestamptz::date)`,
      [tenantId,termId,termVersion,version,enrollmentVersion,status,amount,currency,scale,identityId,requestId,at]);
     await s.query(`INSERT INTO membership_requests(tenant_id,request_id,actor_identity_id,request_sha256,result,at)
        VALUES($1,$2,$3,repeat('d',64),$4,$5)`,[tenantId,requestId,identityId,JSON.stringify(result),at]);
