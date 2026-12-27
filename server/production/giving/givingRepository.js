@@ -1,0 +1,158 @@
+// Online giving records. An owner or administrator connects the charity's account and edits its pages. The public request
+// and the provider event have no signed-in person: they never set an actor, and the triggers of migration 94 decide what
+// they may write. A provider event must already have passed the connector's signature check and payment read.
+import {createHash,randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import {PERSISTENCE_CODES as C,persistenceFail} from '../../persistence/contract.js';
+import {salesScale} from '../../../shared/salesMoney.js';
+import {createPaymentAccess,insertPayment} from '../paymentRepository.js';
+import {refuse} from '../fundraisingRules.js';
+
+const PROVIDER='stripe';
+const uuid=z.string().uuid().transform(value=>value.toLowerCase());
+const line=(min,max)=>z.string().refine(value=>value.isWellFormed()).regex(/^[^\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]*$/u)
+ .trim().refine(value=>[...value].length>=min&&[...value].length<=max);
+const slug=z.string().min(3).max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+const minor=z.number().int().min(100).max(99999999);
+const account=z.string().regex(/^acct_[A-Za-z0-9]{1,64}$/);
+const providerId=z.string().regex(/^\w{1,255}$/);
+const pageFields={title:line(1,120),designationId:uuid.nullable(),minimumMinor:minor,maximumMinor:minor,dailyLimit:z.number().int().min(1).max(10000),status:z.enum(['open','closed'])};
+const ordered=body=>body.minimumMinor<=body.maximumMinor;
+const schemas={
+ account:z.object({account}).strict(),
+ create:z.object({slug,...pageFields}).strict().refine(ordered),
+ update:z.object({expectedVersion:z.number().int().min(1).max(2147483646),...pageFields}).strict().refine(ordered),
+ reserve:z.object({tenantId:uuid,slug,donorName:line(1,200),donorEmail:line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value)),amountMinor:minor}).strict(),
+ session:z.object({tenantId:uuid,donationId:uuid,sessionId:providerId}).strict(),
+ find:z.object({tenantId:uuid,account,objectId:providerId}).strict(),
+ event:z.object({tenantId:uuid,event:z.object({eventId:providerId,type:z.string().regex(/^[a-z0-9_.]{1,100}$/),account,objectId:providerId}).strict(),
+  body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable()}).strict()
+  .refine(input=>(input.outcome==='paid')===(input.reference!==null))
+};
+function parse(schema,value){
+ const result=schema.safeParse(value);
+ if(!result.success)persistenceFail(C.INVALID,'Check the giving details.');
+ return result.data;
+}
+const missing=what=>persistenceFail(C.NOT_FOUND,`The ${what} was not found.`);
+const conflict=message=>persistenceFail(C.CONFLICT,message);
+const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor)}:null;
+const donation=row=>row?{donationId:row.donation_id,sessionId:row.session_id,account:row.provider_account_id,amountMinor:Number(row.amount_minor),
+ currency:row.currency,status:row.status,reference:row.provider_reference}:null;
+
+export function createGivingRepository({tenantPool,moduleService,auditService}){
+ const access=createPaymentAccess({tenantPool,moduleService,auditService});
+ const lookup=async(db,value)=>page((await db.query('/*giving:page*/ SELECT * FROM public.wimblo_crm_giving_page($1)',[value])).rows[0]);
+ // The donation an event is about, by its session or, once paid, its charge. Another account's donation is not found.
+ const about=async(db,{tenantId,account:id,objectId})=>donation((await db.query(`/*giving:about*/ SELECT * FROM online_donations
+  WHERE tenant_id=$1 AND provider=$2 AND provider_account_id=$3 AND (session_id=$4 OR provider_reference=$4)`,[tenantId,PROVIDER,id,objectId])).rows[0]);
+ async function designationExists({db,tenantId},id){
+  if(id!==null&&!(await db.query("/*giving:designation*/ SELECT 1 FROM fundraising_designations WHERE tenant_id=$1 AND designation_id=$2 AND status='active'",[tenantId,id])).rows.length)
+   refuse('Choose an active designation.');
+ }
+
+ // A route must take the account ID from the provider's own onboarding reply, never from the browser: a typed ID could be
+ // another charity's account.
+ async function connectAccount(auth,body){
+  const input=parse(schemas.account,body);
+  return access(auth,'write',async ctx=>{
+   await insertPayment(ctx.db,`/*giving:connect*/ INSERT INTO giving_accounts(tenant_id,provider,provider_account_id,actor_identity_id) VALUES($1,$2,$3,$4)`,
+    [ctx.tenantId,PROVIDER,input.account,ctx.actor]);
+   await ctx.audit(randomUUID(),'giving.account.connect','giving_account',input.account,{provider:PROVIDER});
+   return {provider:PROVIDER,account:input.account};
+  });
+ }
+ async function createPage(auth,body){
+  const input=parse(schemas.create,body);
+  return access(auth,'write',async ctx=>{
+   const {rows:[settings]}=await ctx.db.query('/*giving:currency*/ SELECT base_currency FROM fundraising_settings WHERE tenant_id=$1',[ctx.tenantId]);
+   if(!settings)refuse('Set up Fundraising before opening a giving page.');
+   if(salesScale(settings.base_currency)!==2)refuse('Online giving needs a base currency with two decimals.');
+   await designationExists(ctx,input.designationId);
+   const pageId=randomUUID();
+   await insertPayment(ctx.db,`/*giving:create*/ INSERT INTO giving_pages(tenant_id,page_id,public_slug,title,designation_id,currency,minimum_minor,maximum_minor,daily_limit,status,actor_identity_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [ctx.tenantId,pageId,input.slug,input.title,input.designationId,settings.base_currency,input.minimumMinor,input.maximumMinor,input.dailyLimit,input.status,ctx.actor]);
+   await ctx.audit(randomUUID(),'giving.page.create','giving_page',pageId,input);
+   return {pageId,slug:input.slug,version:1,status:input.status};
+  });
+ }
+ async function updatePage(auth,id,body){
+  const pageId=parse(uuid,id),{expectedVersion,...input}=parse(schemas.update,body);
+  return access(auth,'write',async ctx=>{
+   const {rows:[current]}=await ctx.db.query('/*giving:current*/ SELECT version,designation_id FROM giving_pages WHERE tenant_id=$1 AND page_id=$2',[ctx.tenantId,pageId]);
+   if(!current)missing('giving page');
+   if(current.version!==expectedVersion)conflict('The giving page has changed. Reload it and try again.');
+   // A page can still be closed after its designation was retired.
+   if(input.status==='open'||input.designationId!==current.designation_id)await designationExists(ctx,input.designationId);
+   const {rows:[saved]}=await ctx.db.query(`/*giving:update*/ UPDATE giving_pages SET title=$4,designation_id=$5,minimum_minor=$6,maximum_minor=$7,daily_limit=$8,status=$9,
+     version=version+1,actor_identity_id=$10,updated_at=now() WHERE tenant_id=$1 AND page_id=$2 AND version=$3 RETURNING public_slug,version,status`,
+    [ctx.tenantId,pageId,expectedVersion,input.title,input.designationId,input.minimumMinor,input.maximumMinor,input.dailyLimit,input.status,ctx.actor]);
+   if(!saved)conflict('The giving page has changed. Reload it and try again.');
+   await ctx.audit(randomUUID(),'giving.page.update','giving_page',pageId,{...input,version:saved.version});
+   return {pageId,slug:saved.public_slug,version:saved.version,status:saved.status};
+  });
+ }
+
+ // Null for every page that cannot take money now, whatever the reason.
+ async function publicPage(value){
+  return slug.safeParse(value).success?tenantPool.withAdminSession(db=>lookup(db,value)):null;
+ }
+ async function reserve(value){
+  const input=parse(schemas.reserve,value),{tenantId}=input;
+  return tenantPool.withTransaction(tenantId,async db=>{
+   const open=await lookup(db,input.slug);
+   if(open?.tenantId!==tenantId)missing('giving page');
+   if(input.amountMinor<open.minimumMinor||input.amountMinor>open.maximumMinor)persistenceFail(C.INVALID,'The amount is outside the limits of this page.');
+   const donationId=randomUUID();
+   const {rows:[saved]}=await db.query(`/*giving:reserve*/ INSERT INTO online_donations(tenant_id,donation_id,page_id,provider,provider_account_id,donor_name,donor_email,amount_minor,currency)
+    SELECT p.tenant_id,$3,p.page_id,a.provider,a.provider_account_id,$5,$6,$7,p.currency FROM giving_pages p JOIN giving_accounts a ON a.tenant_id=p.tenant_id AND a.provider=$4
+    WHERE p.tenant_id=$1 AND p.public_slug=$2 RETURNING provider_account_id`,
+    [tenantId,input.slug,donationId,PROVIDER,input.donorName,input.donorEmail,input.amountMinor]);
+   if(!saved)missing('giving page');
+   return {donationId,account:saved.provider_account_id,amountMinor:input.amountMinor,currency:open.currency,title:open.title};
+  });
+ }
+ async function recordSession(value){
+  const {tenantId,donationId,sessionId}=parse(schemas.session,value);
+  return tenantPool.withTransaction(tenantId,async db=>{
+   const {rows:[row]}=await db.query('/*giving:session*/ SELECT session_id FROM online_donations WHERE tenant_id=$1 AND donation_id=$2',[tenantId,donationId]);
+   if(!row)missing('donation');
+   if(row.session_id===sessionId)return {donationId,replayed:true};
+   if(row.session_id)conflict('The donation already has another checkout session.');
+   await db.query('/*giving:save-session*/ UPDATE online_donations SET session_id=$3 WHERE tenant_id=$1 AND donation_id=$2',[tenantId,donationId,sessionId]);
+   return {donationId,replayed:false};
+  });
+ }
+
+ // The workspace a provider event belongs to, or null. Only its connected account says so.
+ async function accountTenant(value){
+  if(!account.safeParse(value).success)return null;
+  return tenantPool.withAdminSession(async db=>(await db.query('/*giving:tenant*/ SELECT public.wimblo_crm_giving_account_tenant($1,$2) AS id',[PROVIDER,value])).rows[0].id);
+ }
+ async function findDonation(value){
+  const input=parse(schemas.find,value);
+  return tenantPool.withTransaction(input.tenantId,db=>about(db,input));
+ }
+ async function recordEvent(value){
+  const {tenantId,event,body,outcome,reference}=parse(schemas.event,value),digest=createHash('sha256').update(body).digest('hex');
+  return tenantPool.withTransaction(tenantId,async db=>{
+   const {rows:[prior]}=await db.query(`/*giving:prior*/ SELECT e.body_sha256,d.donation_id,d.status FROM online_donation_events e JOIN online_donations d USING(tenant_id,donation_id)
+    WHERE e.tenant_id=$1 AND e.provider=$2 AND e.provider_event_id=$3`,[tenantId,PROVIDER,event.eventId]);
+   if(prior){
+    if(prior.body_sha256!==digest)conflict('That provider event was already recorded with other content.');
+    return {donationId:prior.donation_id,status:prior.status,replayed:true};
+   }
+   const found=await about(db,{tenantId,...event});
+   if(!found)missing('donation');
+   await insertPayment(db,`/*giving:event*/ INSERT INTO online_donation_events(tenant_id,provider,provider_event_id,event_type,provider_account_id,donation_id,object_id,outcome,provider_reference,body_sha256)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[tenantId,PROVIDER,event.eventId,event.type,event.account,found.donationId,event.objectId,outcome,reference,digest]);
+   // A donation under review stays there until staff deal with it, also when its payment is confirmed late.
+   const status=found.status==='review'?'review':outcome;
+   await db.query('/*giving:mark*/ UPDATE online_donations SET status=$3,provider_reference=coalesce(provider_reference,$4) WHERE tenant_id=$1 AND donation_id=$2',
+    [tenantId,found.donationId,status,reference]);
+   return {donationId:found.donationId,status,replayed:false};
+  });
+ }
+ return Object.freeze({connectAccount,createPage,updatePage,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent});
+}

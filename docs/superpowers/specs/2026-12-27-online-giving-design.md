@@ -41,7 +41,7 @@ From `server/hostedGiving.js`, the ideas only: signature check on a bounded raw 
 
 ## Migration
 
-Next free number at merge time. 94 is held by grant spending, and the volunteer qualifications branch also adds a migration.
+94, because the planner requires consecutive numbers. The grant spending and volunteer qualifications branches also add migrations, so whichever merges later renumbers.
 
 ## Connectors
 

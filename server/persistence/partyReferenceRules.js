@@ -78,8 +78,8 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   fundraising_giving_statements.statement_id fundraising_pledges.pledge_id fundraising_receipts.receipt_id fundraising_recognition_events.recognition_id
   grant_applications.grant_id grant_documents.document_id grant_events.event_id grant_gift_links.gift_id grant_gift_links.link_id
   grant_milestones.milestone_id leads.lead_id marketing_audiences.audience_id marketing_campaigns.campaign_id marketing_templates.template_id
-  marketing_test_events.event_id marketing_test_runs.run_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
-  opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
+  giving_pages.page_id marketing_test_events.event_id marketing_test_runs.run_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
+  online_donations.donation_id opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
   payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
   sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
   volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
@@ -96,6 +96,9 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   crm_connections.credential_id crm_notices.credential_id users.user_id wimblo_platform.control_audit.target_id wimblo_platform.core_roles.role_id
   wimblo_platform.core_teams.team_id wimblo_platform.durable_job_attempts.worker_id wimblo_platform.invitations.invitation_id
   wimblo_platform.memberships.membership_id wimblo_platform.module_events.module_key wimblo_platform.tenant_modules.module_key`),
+ ...holdsNone('an ID the payment provider gave to its account, session, charge or event',`
+  giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id
+  online_donation_events.object_id online_donation_events.provider_account_id online_donation_events.provider_event_id`),
  ...holdsNone('the old record store, whose IDs are not party IDs',`
   audit_entries.record_id gift_allocations.designation_id gift_allocations.gift_id gift_ledger.campaign_id gift_ledger.constituent_id
   gift_ledger.gift_id records.record_id`)

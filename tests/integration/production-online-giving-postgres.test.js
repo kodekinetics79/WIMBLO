@@ -1,0 +1,202 @@
+// Online giving against real PostgreSQL: the public lookup, donations and provider events without an actor, two tenants.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {createGivingRepository} from '../../server/production/giving/givingRepository.js';
+import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
+import {assertRowLevelSecurityEffective} from '../../server/persistence/roles.js';
+import {mergeFixture,backup,restoresEqual,refusesDamaged,funds,code,pgCode} from './partyMergeFixture.js';
+
+const conflict={code:C.CONFLICT},missing={code:C.NOT_FOUND},isolated={code:C.ISOLATION};
+const refused=code('23514','online_giving_conflict');
+const unique=prefix=>prefix+randomBytes(6).toString('hex');
+const donor={donorName:'Sam Lee',donorEmail:'Sam@example.invalid'};
+const settings={title:'Winter appeal',designationId:null,minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open'};
+const insertSql=(table,row)=>[`INSERT INTO ${table}(${Object.keys(row)}) VALUES(${Object.keys(row).map((_,i)=>`$${i+1}`)})`,Object.values(row)];
+
+async function setup(t){
+ const f=await mergeFixture(t),giving=createGivingRepository(f.deps);
+ const admin=(sql,values=[])=>f.owner.withAdminSession(s=>s.query(sql,values)).then(result=>result.rows);
+ const charity=async()=>{
+  const w=await f.world({modules:['core','payments']}),{tenantId}=w,account=unique('acct_');await funds(f,w);
+  const page=(over={})=>w.run(auth=>giving.createPage(auth,{slug:unique('give-'),...settings,...over}));
+  const reserve=(slug,over={})=>giving.reserve({tenantId,slug,...donor,amountMinor:2500,...over});
+  // Direct writes as the application role with no actor, skipping the repository.
+  const raw=(sql,values=[])=>f.tenantPool.withTransaction(tenantId,s=>s.query(sql,values));
+  const donate=async(slug,over={})=>{
+   const [{page_id}]=await admin('SELECT page_id FROM giving_pages WHERE public_slug=$1',[slug]);
+   return raw(...insertSql('online_donations',{tenant_id:tenantId,donation_id:randomUUID(),page_id,provider:'stripe',provider_account_id:account,
+    donor_name:'Sam Lee',donor_email:'sam@example.invalid',amount_minor:2500,currency:'USD',...over}));
+  };
+  const started=async slug=>{const {donationId}=await reserve(slug),sessionId=unique('cs_test_');await giving.recordSession({tenantId,donationId,sessionId});return {donationId,sessionId};};
+  return {...w,account,page,reserve,raw,donate,started,
+   row:async id=>(await admin('SELECT * FROM online_donations WHERE donation_id=$1',[id]))[0],
+   event:(objectId,over={})=>({eventId:unique('evt_'),type:'checkout.session.completed',account,objectId,...over}),
+   record:(event,over={})=>giving.recordEvent({tenantId,event,body:JSON.stringify(event),outcome:'paid',reference:'ch_'+event.objectId,...over}),
+   connect:(id=account)=>w.run(auth=>giving.connectAccount(auth,{account:id}))};
+ };
+ return {f,giving,charity,admin};
+}
+
+test('the public page is found only when it can take money, and every other answer is the same',async t=>{
+ const {giving,charity,admin}=await setup(t),a=await charity();
+ const {slug}=await a.page();
+ assert.equal(await giving.publicPage(slug),null,'no connected account yet');
+ await a.connect();
+ assert.deepEqual(await giving.publicPage(slug),{tenantId:a.tenantId,title:'Winter appeal',currency:'USD',minimumMinor:500,maximumMinor:100000});
+ const closed=await a.page({status:'closed'});
+ for(const other of [closed.slug,'no-such-page'])assert.equal(await giving.publicPage(other),null);
+ const off=async(sql,undo)=>{
+  await admin(sql,[a.tenantId]);
+  assert.equal(await giving.publicPage(slug),null,sql);
+  await assert.rejects(a.reserve(slug),missing,sql);
+  // The guard refuses the same write when the lookup is skipped.
+  await assert.rejects(a.donate(slug),error=>['42501','23514'].includes(pgCode(error)),sql);
+  await admin(undo,[a.tenantId]);
+ };
+ const status=value=>`UPDATE tenants SET status='${value}' WHERE tenant_id=$1`;
+ for(const value of ['suspended','legal_hold','closed'])await off(status(value),status('active'));
+ const module=(key,state)=>`UPDATE wimblo_platform.tenant_modules SET state='${state}' WHERE tenant_id=$1 AND module_key='${key}'`;
+ for(const key of ['core','payments','fundraising'])await off(module(key,'suspended'),module(key,'enabled'));
+ assert.ok(await giving.publicPage(slug));
+ await assert.rejects(a.reserve(closed.slug),missing);
+ await assert.rejects(a.donate(closed.slug),refused);
+});
+
+test('only an owner or administrator can connect an account or change a page',async t=>{
+ const {f,giving,charity}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();
+ await assert.rejects(a.connect(unique('acct_')),conflict,'one account for each workspace');
+ await assert.rejects(b.connect(a.account),conflict,'two charities cannot share an account');
+ const page=await a.page();
+ const change={...settings,expectedVersion:1,title:'Spring appeal',status:'closed'},update=(w,body)=>w.run(auth=>giving.updatePage(auth,page.pageId,body));
+ assert.deepEqual(await update(a,change),{pageId:page.pageId,slug:page.slug,version:2,status:'closed'});
+ await assert.rejects(update(a,change),conflict,'stale version');
+ await assert.rejects(update(b,{...change,expectedVersion:2}),missing,'another tenant');
+ await assert.rejects(b.page({slug:page.slug}),conflict,'the address is taken');
+ await assert.rejects(a.page({designationId:randomUUID()}),conflict,'unknown designation');
+ await assert.rejects(giving.createPage(a.helperAuth,{slug:unique('x-'),...settings}),isolated);
+ // Skipping the service changes nothing: no actor, or a helper, is refused by the database.
+ for(const actor of ['',a.helperId]){
+  const as=(sql,values)=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return s.query(sql,values);});
+  await assert.rejects(as(...insertSql('giving_pages',{tenant_id:a.tenantId,page_id:randomUUID(),public_slug:unique('y-'),title:'No',currency:'USD',minimum_minor:500,maximum_minor:600,daily_limit:1,status:'open',actor_identity_id:a.identityId})),isolated);
+  await assert.rejects(as(...insertSql('giving_accounts',{tenant_id:a.tenantId,provider:'stripe',provider_account_id:'acct_x',actor_identity_id:a.identityId})),isolated);
+ }
+ await assert.rejects(a.raw("UPDATE giving_pages SET status='open',version=version+1"),isolated,'no actor');
+ await assert.rejects(a.q('UPDATE giving_pages SET public_slug=$1',[unique('moved-')]),isolated);
+ const audits=await a.q("SELECT action FROM wimblo_platform.sensitive_audit WHERE action LIKE 'giving.%' ORDER BY audit_id");
+ assert.deepEqual(audits.map(row=>row.action),['giving.account.connect','giving.page.create','giving.page.update']);
+});
+
+test('a donation is reserved inside the page limits, with no actor and no money or person touched',async t=>{
+ const {giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const {slug}=await a.page(),made=await a.reserve(slug);
+ assert.deepEqual({...made,donationId:null},{donationId:null,account:a.account,amountMinor:2500,currency:'USD',title:'Winter appeal'});
+ const saved=await a.row(made.donationId);
+ assert.deepEqual([saved.status,saved.session_id,saved.donor_email],['reserved',null,'Sam@example.invalid']);
+ for(const amountMinor of [499,100001])await assert.rejects(a.reserve(slug,{amountMinor}),{code:C.INVALID});
+ await assert.rejects(giving.reserve({tenantId:b.tenantId,slug,...donor,amountMinor:2500}),missing,'the page belongs to another tenant');
+ for(const [over,label] of [[{amount_minor:499},'below'],[{amount_minor:100001},'above'],[{provider_account_id:b.account},'account'],[{currency:'EUR'},'currency'],
+  [{status:'paid',session_id:'cs_test_z',provider_reference:'ch_z'},'already paid'],[{session_id:'cs_test_z'},'session set'],[{reserved_at:'2020-01-01T00:00:00Z'},'back-dated']])
+  await assert.rejects(a.donate(slug,over),refused,label);
+ await assert.rejects(a.donate(slug,{tenant_id:b.tenantId}),isolated);
+ const session={tenantId:a.tenantId,donationId:made.donationId,sessionId:unique('cs_test_')};
+ assert.deepEqual(await giving.recordSession(session),{donationId:made.donationId,replayed:false});
+ assert.deepEqual(await giving.recordSession(session),{donationId:made.donationId,replayed:true});
+ await assert.rejects(giving.recordSession({...session,sessionId:unique('cs_test_')}),conflict);
+ await assert.rejects(giving.recordSession({...session,tenantId:b.tenantId}),missing);
+ await assert.rejects(giving.recordSession({...session,donationId:(await a.reserve(slug)).donationId}),conflict,'one session, one donation');
+ for(const table of ['payment_requests','payment_intents','payment_events','fundraising_gifts','parties'])
+  assert.deepEqual(await admin(`SELECT count(*)::int n FROM ${table} WHERE tenant_id=$1`,[a.tenantId]),[{n:0}],table);
+});
+
+test('the daily limit holds for each page, also when donations arrive together',async t=>{
+ const {charity}=await setup(t),a=await charity(),limit={code:C.CONFLICT};
+ await a.connect();
+ const {slug}=await a.page({dailyLimit:3}),other=await a.page({dailyLimit:3});
+ const results=await Promise.allSettled(Array.from({length:8},()=>a.reserve(slug)));
+ assert.equal(results.filter(row=>row.status==='fulfilled').length,3);
+ for(const row of results.filter(result=>result.status==='rejected'))assert.equal(row.reason.code,limit.code);
+ await assert.rejects(a.donate(slug),code('23514','online_giving_daily_limit'));
+ await a.reserve(other.slug);
+});
+
+test('a provider event is recorded once and only for its own account',async t=>{
+ const {giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const {slug}=await a.page(),{donationId,sessionId}=await a.started(slug);
+ assert.equal(await giving.accountTenant(a.account),a.tenantId);
+ assert.equal(await giving.accountTenant('acct_unknown'),null);
+ const find=(w,account)=>giving.findDonation({tenantId:w.tenantId,account,objectId:sessionId});
+ assert.deepEqual(await find(a,a.account),{donationId,sessionId,account:a.account,amountMinor:2500,currency:'USD',status:'reserved',reference:null});
+ assert.equal(await find(a,b.account),null);assert.equal(await find(b,b.account),null);
+
+ const paid=a.event(sessionId),count=async()=>(await admin('SELECT count(*)::int n FROM online_donation_events WHERE donation_id=$1',[donationId]))[0].n;
+ await assert.rejects(a.record({...paid,account:b.account}),missing,'another charity account');
+ await assert.rejects(b.record({...paid,account:b.account}),missing,'another tenant');
+ await assert.rejects(a.record({...paid,objectId:'cs_test_other'}),missing);
+ assert.equal((await a.row(donationId)).status,'reserved');assert.equal(await count(),0);
+ assert.deepEqual(await a.record(paid),{donationId,status:'paid',replayed:false});
+ assert.deepEqual(await a.record(paid),{donationId,status:'paid',replayed:true});
+ await assert.rejects(a.record(paid,{body:JSON.stringify(paid)+' '}),conflict,'same event, other body');
+ assert.equal(await count(),1);
+ const same=a.event((await a.started(slug)).sessionId),together=await Promise.all([a.record(same),a.record(same)]);
+ assert.deepEqual(together.map(row=>row.replayed).sort(),[false,true]);
+ await assert.rejects(a.record(a.event(sessionId),{reference:'ch_different'}),conflict,'a second charge for one donation');
+
+ // A refund names the charge. It flags the donation, and a late paid event does not clear the flag.
+ const reference='ch_'+sessionId;
+ assert.equal((await a.record(a.event(reference,{type:'charge.refunded'}),{outcome:'review',reference:null})).status,'review');
+ assert.equal((await a.record(a.event(sessionId),{reference})).status,'review');
+ assert.equal(await count(),3);
+});
+
+test('money already taken is still recorded after the page is closed',async t=>{
+ const {giving,charity}=await setup(t),a=await charity();
+ await a.connect();
+ const page=await a.page(),{sessionId}=await a.started(page.slug);
+ await a.run(auth=>giving.updatePage(auth,page.pageId,{...settings,expectedVersion:1,status:'closed'}));
+ assert.equal((await a.record(a.event(sessionId))).status,'paid');
+});
+
+test('the database refuses a status without its event, and any rewrite of history',async t=>{
+ const {f,charity}=await setup(t),a=await charity();
+ await a.connect();
+ const {slug}=await a.page(),{donationId,sessionId}=await a.started(slug);
+ await assert.rejects(a.raw("UPDATE online_donations SET status='paid',provider_reference='ch_1'"),refused);
+ await assert.rejects(a.raw("UPDATE online_donations SET status='review'"),refused);
+ for(const sql of ['UPDATE online_donations SET amount_minor=1','UPDATE online_donations SET donor_email=donor_email','UPDATE online_donation_events SET outcome=outcome','UPDATE giving_accounts SET provider=provider'])
+  await assert.rejects(a.raw(sql),isolated,sql);
+ const event=over=>a.raw(...insertSql('online_donation_events',{tenant_id:a.tenantId,provider:'stripe',provider_event_id:unique('evt_'),event_type:'checkout.session.completed',
+  provider_account_id:a.account,donation_id:donationId,object_id:sessionId,outcome:'paid',provider_reference:'ch_1',body_sha256:'a'.repeat(64),...over}));
+ await assert.rejects(event({provider_account_id:'acct_other'}),refused);
+ await assert.rejects(event({object_id:'cs_test_other'}),refused);
+ await assert.rejects(event({}),/must mark its donation/,'an event cannot be stored without its effect');
+ await a.record(a.event(sessionId));
+ await assert.rejects(a.raw("UPDATE online_donations SET status='reserved'"),refused);
+ for(const sql of ['DELETE FROM online_donations','DELETE FROM giving_pages','DELETE FROM giving_accounts','DELETE FROM online_donation_events',
+  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_pages,online_donations,online_donation_events'])
+  await assert.rejects(f.owner.withTransaction(a.tenantId,s=>s.query(sql)),code('42501'),sql);
+ // Staff who are not administrators see no supporter.
+ const seen=actor=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return (await s.query('SELECT donation_id FROM online_donations')).rows.length;});
+ assert.equal(await seen(a.identityId),1);assert.equal(await seen(a.helperId),0);
+ await f.tenantPool.withAdminSession(s=>assertRowLevelSecurityEffective(s));
+});
+
+test('two tenants stay apart and a backup restores every row',async t=>{
+ const {f,charity}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const page=await a.page(),other=await b.page();
+ const paid=await a.started(page.slug);await a.record(a.event(paid.sessionId));
+ const flagged=await a.started(page.slug);await a.record(a.event(flagged.sessionId));
+ await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null});
+ await a.reserve(page.slug);await b.reserve(other.slug);
+ for(const [table,n] of [['giving_accounts',1],['giving_pages',1],['online_donations',1],['online_donation_events',0]])
+  assert.deepEqual((await b.raw(`SELECT tenant_id FROM ${table}`)).rows,Array(n).fill({tenant_id:b.tenantId}),table);
+ const saved=await backup(f,a.tenantId);
+ assert.equal(saved.dump.tenantData.online_donation_events.length,3);
+ await refusesDamaged(saved,data=>{data.online_donation_events=data.online_donation_events.filter(row=>row.outcome!=='review');},/requires its provider event/);
+ await refusesDamaged(saved,data=>{Object.assign(data.online_donations.find(row=>row.status==='paid'),{status:'reserved',provider_reference:null});},/must mark its donation/);
+ await restoresEqual(saved);
+});
