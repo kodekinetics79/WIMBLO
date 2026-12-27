@@ -10,6 +10,7 @@ import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {zonedTime} from './workspaceTime.js';
 import {renewalOpen} from '../../shared/membershipStatus.js';
+import './WorkspaceSystem.css';
 
 const statuses={active:'Active',scheduled:'Scheduled',cancelled:'Cancelled',grace:'In grace period',lapsed:'Lapsed'};
 const graceUntil=row=>new Date(Date.parse(row.endsOn)+row.graceDays*86400000).toISOString().slice(0,10);
@@ -167,7 +168,7 @@ export function MembershipSession({client,access}){
  function change(e){flight.current?.abort();setQuery(e.target.value);setView({idle:true});}
  function search(e){e.preventDefault();return load({q:query.trim(),page:1,search:true});}
  return <section className="fr-workspace mb-workspace" aria-label="Membership">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><h1>Membership</h1><p>Manage program terms for {lower(terms.person.plural)} and {lower(terms.organization.plural)}. These records do not change login access.</p></div>
    <div className="mb-labels"><span>Collection is disabled.</span>{!rights.write?<span>Read-only</span>:null}</div>
   </header>

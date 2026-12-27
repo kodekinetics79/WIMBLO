@@ -1,0 +1,83 @@
+/* Lists & views: a filter bar, private views as quiet rows, matching relationships as a ledger list.
+   The selector is doubled so these rules hold over the older shared ones whatever the load order. */
+.directory-workspace.directory-workspace{gap:1.75rem;max-width:72rem}
+.directory-workspace.directory-workspace .directory-head{margin:0}
+.directory-workspace.directory-workspace .directory-head p{margin:.25rem 0 0;color:var(--secondary-ink);max-width:60ch;font-size:.8125rem;line-height:1.5}
+.directory-workspace.directory-workspace>form,.directory-workspace.directory-workspace .directory-bulk,.directory-workspace.directory-workspace .directory-rows{border:0;border-radius:0;background:transparent;padding:0}
+.directory-workspace.directory-workspace .directory-hint{margin:0;color:var(--secondary-ink);font-size:.8125rem;line-height:1.5;max-width:64ch}
+.directory-workspace.directory-workspace .directory-hint a{color:var(--river)}
+
+.directory-workspace.directory-workspace label{font-weight:500;font-size:.8125rem;gap:.25rem;color:var(--ink)}
+.directory-workspace.directory-workspace :is(input:not([type=checkbox]),select){border:1px solid var(--field-border);border-radius:6px;padding:.5rem .75rem;font-size:1rem;font-weight:400}
+.directory-workspace.directory-workspace :is(input:not([type=checkbox]),select):hover:not(:disabled){border-color:var(--ink)}
+.directory-workspace.directory-workspace .directory-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:.75rem 1rem;margin:0 0 .75rem;padding-top:.5rem}
+
+/* Buttons: outlined by default; the filter submit and the confirmation are the filled ones. */
+.directory-workspace.directory-workspace button{border:1px solid var(--river);border-radius:6px;background:var(--paper);color:var(--river);font-weight:500;padding:.5rem 1rem;justify-self:start;align-self:flex-start;width:auto;min-height:44px}
+.directory-workspace.directory-workspace button:enabled:hover{background:var(--selected-context);color:var(--selected-ink)}
+.directory-workspace.directory-workspace button:disabled{border-color:var(--line);background:var(--surface-subtle);color:var(--muted)}
+.directory-workspace.directory-workspace button[type=submit]{background:var(--paper);color:var(--river)}
+.directory-workspace.directory-workspace .directory-filter-actions button[type=submit],.directory-workspace.directory-workspace .directory-review button:last-child{background:var(--river);color:var(--paper)}
+.directory-workspace.directory-workspace .directory-filter-actions button[type=submit]:enabled:hover,.directory-workspace.directory-workspace .directory-review button:last-child:enabled:hover{background:var(--accent-hover);color:var(--paper)}
+.directory-workspace.directory-workspace button.directory-quiet{border-color:transparent;background:transparent;color:var(--river);text-decoration:underline;text-underline-offset:.2em;padding-inline:.5rem}
+.directory-workspace.directory-workspace button.directory-quiet:enabled:hover{background:var(--selected-context)}
+.directory-workspace.directory-workspace .directory-filter-actions{margin-bottom:0}
+
+/* Headings: a ledger rule above each section. */
+.directory-workspace.directory-workspace :is(.directory-views>h2,.directory-results-head h2,.directory-bulk>h2){position:relative;font-size:1rem;font-weight:600;line-height:1.3;margin:0;padding-top:.75rem}
+.directory-workspace.directory-workspace .directory-views{border-bottom:0;padding-block-end:0;display:grid;gap:.75rem;align-content:start}
+.directory-workspace.directory-workspace .directory-views>h2::before,.directory-workspace.directory-workspace .directory-results-head h2::before,.directory-workspace.directory-workspace .directory-bulk>h2::before{content:'';position:absolute;inset-block-start:-1px;inset-inline-start:0;width:24px;height:2px;background:var(--river)}
+.directory-workspace.directory-workspace .directory-views>h2,.directory-workspace.directory-workspace .directory-results-head h2,.directory-workspace.directory-workspace .directory-bulk>h2{border-top:1px solid color-mix(in srgb,var(--ink) 12%,transparent)}
+
+.directory-workspace.directory-workspace .directory-views p{margin:0}
+.directory-workspace.directory-workspace .directory-views form{margin:0;align-items:end}
+.directory-workspace.directory-workspace .directory-views ul{margin:0;gap:.5rem 1rem}
+.directory-workspace.directory-workspace .directory-views li{gap:0;border:1px solid var(--line);border-radius:6px;background:var(--paper)}
+.directory-workspace.directory-workspace .directory-views li button{border-color:transparent;background:transparent}
+.directory-workspace.directory-workspace .directory-views li button+button{color:var(--muted);text-decoration:underline}
+.directory-workspace.directory-workspace .directory-review{margin-top:.5rem;display:grid;gap:.5rem;padding:1rem;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.directory-workspace.directory-workspace .directory-review h3{font-size:1rem;font-weight:600}
+
+.directory-workspace.directory-workspace .directory-results-head{justify-content:space-between;align-items:baseline;display:flex;flex-wrap:wrap;margin-bottom:.5rem}
+.directory-workspace.directory-workspace .directory-results-head h2{flex:1 1 auto}
+.directory-workspace.directory-workspace .directory-results-head [role=status]{color:var(--muted);font-size:.8125rem;font-variant-numeric:tabular-nums;padding-top:.75rem}
+.directory-workspace.directory-workspace .directory-layout{grid-template-columns:minmax(0,1fr) minmax(16rem,22rem);gap:2rem}
+
+.directory-workspace.directory-workspace .directory-rows{margin:.5rem 0 1rem;border-top:1px solid var(--line)}
+.directory-workspace.directory-workspace .directory-rows li{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1.4fr);gap:.5rem 1.5rem;align-items:center;padding:.625rem .25rem;border-bottom:1px solid var(--line)}
+.directory-workspace.directory-workspace .directory-rows li+li{border-top:0}
+.directory-workspace.directory-workspace .directory-row-name{display:flex;flex-wrap:nowrap;align-items:center;gap:.75rem;min-width:0;justify-content:flex-start}
+.directory-workspace.directory-workspace .directory-row-id{display:grid;min-width:0}
+.directory-workspace.directory-workspace .directory-row-id label{display:flex;align-items:center;gap:.5rem;min-height:24px;cursor:pointer;font-size:1rem}
+.directory-workspace.directory-workspace .directory-row-id strong{font-weight:500;overflow-wrap:anywhere}
+.directory-workspace.directory-workspace .directory-row-id>span{color:var(--muted);font-size:.8125rem}
+.directory-workspace.directory-workspace .directory-rows dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.25rem 1rem;margin:0;font-size:.8125rem}
+.directory-workspace.directory-workspace .directory-rows dl>div{min-width:0}
+.directory-workspace.directory-workspace .directory-rows dt{color:var(--muted);font-size:.75rem}
+.directory-workspace.directory-workspace .directory-rows dd{margin:0;overflow-wrap:anywhere}
+.directory-workspace.directory-workspace .directory-rows input[type=checkbox]{width:1.25rem;height:1.25rem;min-height:1.25rem;flex:0 0 1.25rem}
+
+.directory-workspace.directory-workspace .directory-bulk{display:grid;gap:.75rem;align-content:start;padding-inline-start:0}
+.directory-workspace.directory-workspace .directory-bulk fieldset{gap:.75rem}
+.directory-workspace.directory-workspace .directory-bulk p{margin:0;color:var(--secondary-ink);font-size:.8125rem}
+
+/* Loading: static blocks the shape of the rows that will appear. */
+.directory-skeleton{display:grid;border-top:1px solid var(--line);margin-top:.5rem}
+.directory-skeleton>div{display:grid;grid-template-columns:32px minmax(0,1fr) minmax(0,1.4fr);gap:1rem;align-items:center;padding:.875rem .25rem;border-bottom:1px solid var(--line)}
+.directory-skeleton span{display:block;height:12px;border-radius:4px;background:var(--surface-subtle)}
+.directory-skeleton span:first-child{height:32px;border-radius:6px}
+
+@media (max-width:860px){
+ .directory-workspace.directory-workspace .directory-filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .directory-workspace.directory-workspace .directory-layout{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px){
+ .directory-workspace.directory-workspace .directory-filters{grid-template-columns:minmax(0,1fr)}
+ .directory-workspace.directory-workspace .directory-rows li{grid-template-columns:minmax(0,1fr)}
+ .directory-workspace.directory-workspace .directory-filter-actions button{flex:1 1 auto}
+ .directory-skeleton>div{grid-template-columns:32px minmax(0,1fr)}
+ .directory-skeleton>div span:last-child{display:none}
+}
+@media (forced-colors:active){
+ .directory-workspace.directory-workspace button{border-color:ButtonText}
+}

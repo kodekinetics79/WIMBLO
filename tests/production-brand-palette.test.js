@@ -11,14 +11,16 @@ const token=key=>tokens[key]?.startsWith('var(--')?token(tokens[key].slice(6,-1)
 const luminance=hex=>hex.slice(1).match(/../g).map(value=>parseInt(value,16)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((result,value,index)=>result+value*[.2126,.7152,.0722][index],0);
 const contrast=(a,b)=>(Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
 
-test('production and documented Harbor & Canopy palette share intentional color roles and scope',()=>{
+test('production and documented ledger palette share intentional color roles and scope',()=>{
  const approved={
-  ink:['ink','#172c30'],rail:['rail','#15383c'],river:['accent','#0e6170'],'accent-hover':['accent-hover','#084a57'],
-  mineral:['canvas','#f3f6f5'],paper:['white','#ffffff'],muted:['muted','#53676a'],line:['line','#d5e2de'],
-  'highlight':['highlight','#e2ae61'],'selected-context':['selected-context','#e2f1ef'],'selected-ink':['selected-ink','#174b52'],
-  'field-border':['field-border','#718a8a'],'rail-text':['rail-text','#f4f9f8'],'rail-muted':['rail-muted','#adcac8'],'rail-active':['rail-active','#245258'],
+  ink:['ink','#19272a'],rail:['rail','#15383c'],river:['accent','#0e6170'],'accent-hover':['accent-hover','#084a57'],
+  mineral:['canvas','#f6f5f1'],paper:['white','#ffffff'],muted:['muted','#566467'],line:['line','#e0ddd3'],
+  'highlight':['highlight','#e2ae61'],'selected-context':['selected-context','#e3efed'],'selected-ink':['selected-ink','#174b52'],
+  'field-border':['field-border','#7a8588'],'rail-text':['rail-text','#f4f9f8'],'rail-muted':['rail-muted','#adcac8'],'rail-active':['rail-active','#245258'],
   alert:['danger','#b03343'],'danger-surface':['danger-surface','#fff1f1'],success:['success','#206c47'],'success-surface':['success-surface','#f2f9f3'],
   warning:['warning','#855006'],'warning-surface':['warning-surface','#fff5df'],info:['info','#295e9b'],'info-surface':['info-surface','#ecf4ff'],
+  'surface-subtle':['table-header','#efede6'],'secondary-ink':['secondary-ink','#3a4a4d'],
+  chrome:['chrome','#ffffff'],'chrome-line':['chrome-line','#e0ddd3'],
   'data-organization':['chart-secondary','#5575b5']
  };
  for(const [role,[brand,hex]] of Object.entries(approved)){
@@ -30,7 +32,7 @@ test('production and documented Harbor & Canopy palette share intentional color 
  assert.match(css,/\.brief-mix-person\{background:var\(--river\)\}/);
  assert.match(css,/\.brief-mix-organization\{background:var\(--data-organization\)\}/);
  assert.match(css,/\.brief-actions \.brief-primary\{background:var\(--river\)[^}]*color:var\(--paper\)/);
- assert.match(css,/\.prod-topbar\{[^}]*background:var\(--rail\)/);
+ assert.match(css,/\.prod-topbar\{[^}]*background:var\(--chrome\)[^}]*border-bottom:1px solid var\(--chrome-line\)/);
  assert.doesNotMatch(css,/background:(?:linear|radial)-gradient/i);
  assert.notEqual(token('river'),token('data-organization'));
  assert.match(css,/\.prod-notice\{background:var\(--info-surface\);color:var\(--info\)/);
@@ -38,9 +40,10 @@ test('production and documented Harbor & Canopy palette share intentional color 
  assert.match(css,/\.prod-inline-error,\.prod-error\{background:var\(--danger-surface\);color:var\(--alert\)/);
 });
 
-test('Harbor & Canopy common text, selected states, controls, semantic pairs and charts meet contrast targets',()=>{
+test('Ledger common text, selected states, controls, semantic pairs and charts meet contrast targets',()=>{
  const pairs=[
-  ['ink','paper',4.5],['ink','mineral',4.5],['muted','paper',4.5],['muted','surface-subtle',4.5],
+  ['ink','paper',4.5],['ink','mineral',4.5],['muted','paper',4.5],['muted','surface-subtle',4.5],['muted','mineral',4.5],['secondary-ink','surface-subtle',4.5],
+  ['ink','chrome',4.5],['muted','chrome',4.5],['river','chrome',4.5],['selected-ink','mineral',4.5],
   ['paper','river',4.5],['paper','accent-hover',4.5],['rail-text','rail',4.5],['rail-muted','rail',4.5],['rail-text','rail-active',4.5],
   ['rail-muted','rail-active',4.5],['highlight','rail-active',3],['ink','highlight',4.5],['selected-ink','selected-context',4.5],
   ['field-border','paper',3],['field-border','surface-subtle',3],['field-border','selected-context',3],['field-border','rail',3],
