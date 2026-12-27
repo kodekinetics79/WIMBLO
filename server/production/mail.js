@@ -19,7 +19,8 @@ function createMailer({apiToken,from,event,failure,compose,fetch=globalThis.fetc
   if(sent)return;
   // Numbers only, so an operator can tell a bad token or sender from a suppressed address.
   log({level:'error',event,status,errorCode});
-  throw new Error(failure);
+  // Only a clear no counts as refused. Without one the message may still arrive.
+  throw Object.assign(new Error(failure),{refused:(errorCode!==null&&errorCode!==0)||(status>=400&&status<500)});
  };
 }
 

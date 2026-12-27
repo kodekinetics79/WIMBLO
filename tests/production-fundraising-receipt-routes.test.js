@@ -270,7 +270,7 @@ test('receipt email routes exist only with mail set up, read the address, and se
     stub.guards.export=roles=>{exportCalls.push(roles);return [session];};
     installFundraisingReceiptRoutes(router,{receiptService:recordingService().service,guards:stub.guards,documentService:{downloadPdf:async()=>null,emailEnabled,
       recipient:async input=>{calls.push(['recipient',input]);return {contactId:receiptId,email:'donor@example.test'};},
-      email:async input=>{calls.push(['email',input]);return {email:'donor@example.test'};}}});
+      email:async input=>{calls.push(['email',input]);if(input.contactVersion===9)throw Object.assign(new Error('No clear answer.'),{code:'UNAVAILABLE',detail:{delivery:'unconfirmed'}});if(input.contactVersion===8)throw Object.assign(new Error('pool detail'),{code:'UNAVAILABLE'});return {email:'donor@example.test'};}}});
     app.use('/api/fundraising',router);
     app.use((error,req,res,next)=>res.status(error.status||(error.code==='INVALID'?400:500)).json({code:error.code??'ERROR'}));
     const server=app.listen(0,'127.0.0.1');await once(server,'listening');
@@ -286,10 +286,15 @@ test('receipt email routes exist only with mail set up, read the address, and se
       const seen=await fetch(`${on.base}/${path}/${receiptId}/email`);
       assert.deepEqual([seen.status,seen.headers.get('cache-control'),await seen.json()],[200,'no-store',{contactId:receiptId,email:'donor@example.test'}]);
       assert.deepEqual(calls.at(-1),['recipient',{kind,documentId:receiptId,tenantId,actorRole:'staff',actorIdentityId:sessionIdentity}]);
-      const sent=await post(`${on.base}/${path}/${receiptId}/email`,{contactId:receiptId});
+      assert.equal((await post(`${on.base}/${path}/${receiptId}/email`,{contactId:receiptId})).status,400,'the address version is required');
+      const unclear=await post(`${on.base}/${path}/${receiptId}/email`,{contactId:receiptId,contactVersion:9});
+      assert.deepEqual([unclear.status,await unclear.json()],[503,{code:'EMAIL_UNCONFIRMED',error:'No clear answer.'}]);
+      const broken=await post(`${on.base}/${path}/${receiptId}/email`,{contactId:receiptId,contactVersion:8});
+      assert.ok(!(await broken.text()).includes('pool detail'));
+      const sent=await post(`${on.base}/${path}/${receiptId}/email`,{contactId:receiptId,contactVersion:2});
       assert.deepEqual([sent.status,await sent.json()],[200,{email:'donor@example.test'}]);
       const {auditSession,...input}=calls.at(-1)[1];
-      assert.deepEqual(input,{kind,documentId:receiptId,contactId:receiptId,tenantId,actorRole:'staff',actorIdentityId:sessionIdentity});
+      assert.deepEqual(input,{kind,documentId:receiptId,contactId:receiptId,contactVersion:2,tenantId,actorRole:'staff',actorIdentityId:sessionIdentity});
       assert.equal(auditSession.identityId,sessionIdentity);
     }
     for(const body of [{},{contactId:'x'},{contactId:receiptId,email:'typed@example.test'}])assert.equal((await post(`${on.base}/receipts/${receiptId}/email`,body)).status,400,JSON.stringify(body));

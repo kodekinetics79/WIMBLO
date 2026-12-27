@@ -57,8 +57,10 @@ Scope: "Email to donor" on an issued receipt or annual receipt when `INVITATION_
 | Staff download and attach it themselves | Already possible; nothing is recorded. |
 
 - Receipts are issued printed and hand-signed, so the PDF has a blank signature line. The email says the copy is not signed. Issuing by email as a signed channel is not part of this.
-- The address is never typed. It is the donor's primary email, or their only one; the sender confirms it and the server refuses if it has changed since.
+- The address is never typed. It is the donor's primary email, or their only one; the sender confirms it and the server refuses if the contact or its version has changed since, because an address can be edited in place.
+- A merged donor is read at the surviving record. A donor marked do not contact, or with a record marked deceased, is not emailed; the screen says which. Treating a receipt like any other contact is the cautious choice: staff can still download and post it.
+- A send counts as failed only when the provider clearly refused it. A timeout or unreadable reply is recorded as `document.email_unconfirmed` and the sender is told it may have gone out.
 - Sending needs the same people as downloading, plus fundraising write access, so a suspended pack cannot send.
 - At most 3 per receipt in 24 hours, counted from `fundraising_events` under a lock. The attempt is recorded before the send, so failed attempts count.
 - History holds the contact ID, never the address.
-- Known limits: a receipt whose donor was merged away may show no address; a send that succeeds but whose outcome cannot be written shows only as requested.
+- Known limits: a send whose outcome cannot be written shows only as requested; a party that is merely inactive is still emailed.

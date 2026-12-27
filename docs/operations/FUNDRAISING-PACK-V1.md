@@ -103,7 +103,7 @@ One receipt per employee (party), calendar year and currency, covering that pers
 
 ## Receipt PDF and email
 
-An issued receipt has a stored PDF. With `INVITATION_DELIVERY=email` it can also be emailed to the donor's address on file, as an unsigned copy (see "Email" in `RENDER-SETUP.md`). Statements cannot be emailed.
+An issued receipt has a stored PDF. With `INVITATION_DELIVERY=email` it can also be emailed to the donor's address on file, as an unsigned copy (see "Email" in `RENDER-SETUP.md`). A donor marked do not contact or recorded as deceased is not emailed. If the screen says a send was not confirmed, check with the donor before sending again. Statements cannot be emailed.
 
 ## Deferred (not in v1)
 

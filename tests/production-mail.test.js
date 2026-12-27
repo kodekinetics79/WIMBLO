@@ -81,3 +81,14 @@ test('a receipt email attaches the PDF, says it is not signed and carries no lin
  assert.deepEqual([body.TrackOpens,body.TrackLinks],[false,'None']);
  assert.equal(receiptDeliveryFor({mail:null}),null);
 });
+
+test('a failed send says whether the provider refused it or never answered',async()=>{
+ const send=fetch=>createReceiptMailer({apiToken:'t',from:'a@example.test',fetch,log:()=>{}})({email:'d@example.test',organizationName:'Org',receiptNumber:'R-1',content:Buffer.from('%PDF'),filename:'r.pdf'});
+ const refused=async fetch=>send(fetch).then(()=>assert.fail('sent'),error=>error.refused);
+ assert.equal(await refused(reply(false,{ErrorCode:406})),true);
+ assert.equal(await refused(reply(true,{ErrorCode:300})),true);
+ assert.equal(await refused(async()=>({ok:false,status:422,json:async()=>{throw new Error('not json');}})),true);
+ assert.equal(await refused(async()=>{throw new Error('timeout');}),false);
+ assert.equal(await refused(async()=>({ok:false,status:500,json:async()=>({})})),false);
+ assert.equal(await refused(async()=>({ok:true,status:200,json:async()=>{throw new Error('cut off');}})),false);
+});

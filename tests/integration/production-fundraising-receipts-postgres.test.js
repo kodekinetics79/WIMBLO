@@ -737,19 +737,21 @@ test('an issued receipt is emailed to the confirmed address on file, recorded wi
   const partyId=await newDonor(tenantA),giftId=await gift(partyId,{amountCents:4321});
   const issued=await issueFor(tenantA,actorA,await prepareFor(tenantA,actorA,giftId));
   const about={...caller(tenantA,actorA),kind:'receipt',documentId:issued.receiptId};
-  assert.deepEqual(await outbox.recipient(about),{contactId:null,email:null});
+  const none={contactId:null,contactVersion:null,email:null,reason:'none'};
+  assert.deepEqual(await outbox.recipient(about),none);
 
   const first=`first-${partyId}@example.org`,second=`second-${partyId}@example.org`;
   await addEmail(partyId,first,false);
   const other=await addEmail(partyId,second,false);
-  assert.deepEqual(await outbox.recipient(about),{contactId:null,email:null},'two addresses and no primary is no address');
+  assert.deepEqual(await outbox.recipient(about),none,'two addresses and no primary is no address');
   await ownerRows('UPDATE contact_points SET is_primary=true WHERE tenant_id=$1 AND contact_id=$2',[tenantA,other]);
-  assert.deepEqual(await outbox.recipient(about),{contactId:other,email:second});
+  assert.deepEqual(await outbox.recipient(about),{contactId:other,contactVersion:1,email:second});
+  await assert.rejects(()=>outbox.email({...about,contactId:other,contactVersion:2}),conflictSaying(/changed/));
 
-  await assert.rejects(()=>outbox.email({...about,contactId:randomUUID()}),conflictSaying(/changed/));
+  await assert.rejects(()=>outbox.email({...about,contactId:randomUUID(),contactVersion:1}),conflictSaying(/changed/));
   await assert.rejects(()=>outbox.recipient({...caller(tenantB,actorB,'owner'),kind:'receipt',documentId:issued.receiptId}),{code:PERSISTENCE_CODES.NOT_FOUND});
   // Concurrent sends share one daily allowance.
-  const results=await Promise.allSettled(Array.from({length:5},()=>outbox.email({...about,contactId:other})));
+  const results=await Promise.allSettled(Array.from({length:5},()=>outbox.email({...about,contactId:other,contactVersion:1})));
   assert.equal(results.filter(result=>result.status==='fulfilled').length,3);
   assert.ok(results.filter(result=>result.status==='rejected').every(result=>/today/.test(result.reason.message)));
   assert.equal(sent.length,3);assert.ok(sent.every(message=>message.email===second&&message.content.subarray(0,5).toString()==='%PDF-'));
@@ -757,4 +759,9 @@ test('an issued receipt is emailed to the confirmed address on file, recorded wi
   const events=await ownerRows("SELECT action,details FROM fundraising_events WHERE target_id=$1 AND action LIKE 'document.email%' ORDER BY action",[issued.receiptId]);
   assert.deepEqual(events.map(event=>event.action),[...Array(3).fill('document.email_requested'),...Array(3).fill('document.emailed')]);
   assert.ok(!JSON.stringify(events).includes('@'),'history holds the contact, never the address');
+  const audited=await ownerRows("SELECT count(*)::int AS count FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_id::text=$2 AND action='financial.document.emailed'",[tenantA,issued.receiptId]);
+  assert.equal(audited[0].count,3,'the outcome reaches the sensitive audit too');
+
+  await ownerRows('UPDATE people SET is_deceased=true WHERE tenant_id=$1 AND party_id=$2',[tenantA,partyId]);
+  assert.deepEqual(await outbox.recipient(about),{...none,reason:'deceased'});
 });

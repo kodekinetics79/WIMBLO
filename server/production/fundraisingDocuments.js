@@ -14,6 +14,11 @@ export const EMAILS_PER_DOCUMENT_PER_DAY=3;
 const ADDRESS=/^[^\s@,;<>"]+@[^\s@,;<>"]+$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuid=(value,label)=>{if(typeof value!=='string'||!UUID.test(value))persistenceFail(PERSISTENCE_CODES.INVALID,`${label} must be a UUID.`);return value;};
+const NO_ADDRESS={
+  none:'This donor has no single email address on file. Add or mark a primary one first.',
+  held:'This donor is marked do not contact, so the receipt was not emailed.',
+  deceased:'This donor is recorded as deceased, so the receipt was not emailed.'
+};
 const RECEIPT_FACTS='status,receipt_number,party_id,snapshot,snapshot_sha256,issue_date::text AS issued_on';
 const KINDS={
   receipt:{noun:'receipt',event:'receipt',sql:`SELECT ${RECEIPT_FACTS} FROM fundraising_receipts WHERE tenant_id=$1 AND receipt_id=$2 FOR SHARE`},
@@ -94,12 +99,20 @@ export function createFundraisingDocumentService({tenantPool,moduleService,audit
   }
 
   // The donor's primary email, or their only one. Anything ambiguous is no address.
+  // A merged donor is read at the surviving record, whose holds and addresses are the current ones.
   async function addressOf(session,tenant,partyId){
+    const none=reason=>({contactId:null,contactVersion:null,email:null,reason});
+    const {rows:[donor]}=await session.query(
+      `SELECT g.ids[1] AS party_id,g.ids[1] IN (SELECT public.wimblo_crm_held_parties()) AS held,
+         EXISTS(SELECT 1 FROM people p WHERE p.tenant_id=$1 AND p.party_id=ANY(g.ids) AND p.is_deceased) AS deceased
+       FROM (SELECT public.wimblo_crm_party_group($2::uuid) AS ids) g`,[tenant,partyId]);
+    if(donor.deceased)return none('deceased');
+    if(donor.held)return none('held');
     const {rows}=await session.query(
-      `SELECT contact_id,normalized_value AS email,is_primary FROM contact_points
-       WHERE tenant_id=$1 AND party_id=$2 AND type='email' AND status='active' ORDER BY is_primary DESC,created_at LIMIT 2`,[tenant,partyId]);
+      `SELECT contact_id,version,normalized_value AS email,is_primary FROM contact_points
+       WHERE tenant_id=$1 AND party_id=$2 AND type='email' AND status='active' ORDER BY is_primary DESC,created_at LIMIT 2`,[tenant,donor.party_id]);
     const [first]=rows;
-    return first&&(first.is_primary||rows.length===1)&&ADDRESS.test(first.email)?{contactId:first.contact_id,email:first.email}:{contactId:null,email:null};
+    return first&&(first.is_primary||rows.length===1)&&ADDRESS.test(first.email)?{contactId:first.contact_id,contactVersion:Number(first.version),email:first.email}:none('none');
   }
   const emailable=input=>{
     if(!deliver)persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'Email is not set up.');
@@ -115,14 +128,16 @@ export function createFundraisingDocumentService({tenantPool,moduleService,audit
   }
 
   async function email(input){
-    const who=emailable(input),contactId=uuid(input.contactId,'Contact ID');
+    const who=emailable(input),contactId=uuid(input.contactId,'Contact ID'),{contactVersion}=input;
+    if(!Number.isInteger(contactVersion))persistenceFail(PERSISTENCE_CODES.INVALID,'Contact version is required.');
     // Sending needs more than the export a suspended pack keeps.
     await allow(who.tenant,[...EXPORT,['fundraising','write']]);
     // The attempt is committed before the send, so it is on record and counted even if this process stops.
     const ready=await withIssued(input,who,async(session,row,snapshot)=>{
       const to=await addressOf(session,who.tenant,row.party_id);
-      if(!to.email)refuse('This donor has no single email address on file. Add or mark a primary one first.');
-      if(to.contactId!==contactId)refuse('The donor\'s email address has changed. Check it and send again.');
+      if(!to.email)refuse(NO_ADDRESS[to.reason]);
+      // An address can be edited in place, so the version the sender saw has to match too.
+      if(to.contactId!==contactId||to.contactVersion!==contactVersion)refuse('The donor\'s email address has changed. Check it and send again.');
       await session.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`receipt-email:${who.tenant}:${who.documentId}`]);
       const {rows:[sent]}=await session.query(
         `SELECT count(*)::int AS count FROM fundraising_events
@@ -130,16 +145,21 @@ export function createFundraisingDocumentService({tenantPool,moduleService,audit
         [who.tenant,who.kind.event,who.documentId,now()]);
       if(sent.count>=EMAILS_PER_DOCUMENT_PER_DAY)refuse('This receipt has been emailed as often as allowed today. Try again tomorrow.');
       const file=await storedFile(session,who,input,row,snapshot);
-      const details={documentKind:input.kind,contactId};
+      const details={documentKind:input.kind,contactId,contactVersion};
       await record(session,who,'document.email_requested',{...details,contentSha256:file.contentSha256});
       return {details,message:{email:to.email,organizationName:snapshot.profile.organizationName,receiptNumber:row.receipt_number,content:file.content,filename:file.filename}};
     });
-    let delivered=true;
-    try{await deliver(ready.message);}catch{delivered=false;}
+    let outcome='emailed';
+    try{await deliver(ready.message);}catch(error){outcome=error?.refused?'email_failed':'email_unconfirmed';}
     // Not the signed-in session check again: the send has happened, and its outcome must be written.
-    try{await tenantPool.withTransaction(who.tenant,session=>record(session,who,delivered?'document.emailed':'document.email_failed',ready.details));}
+    try{await tenantPool.withTransaction(who.tenant,async session=>{
+      // Without the actor the sensitive audit copy of the event is silently left out.
+      await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[who.actor]);
+      await record(session,who,`document.${outcome}`,ready.details);
+    });}
     catch{log({level:'error',event:'receipt_email_outcome_not_recorded'});}
-    if(!delivered)persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'The email provider did not accept the message. Try again later.');
+    if(outcome==='email_failed')persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'The email provider did not accept the message. Try again later.',{delivery:'refused'});
+    if(outcome==='email_unconfirmed')persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'The email may have been sent, but the provider did not confirm it. Check with the donor before sending it again.',{delivery:'unconfirmed'});
     return {email:ready.message.email};
   }
   return Object.freeze({downloadPdf,recipient,email,emailEnabled:Boolean(deliver)});
