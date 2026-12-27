@@ -171,8 +171,8 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 .brief-filter button:hover{color:var(--ink)}
 .brief-filter button:hover .brief-mix-label{text-decoration:underline;text-underline-offset:3px}
 .brief-filter [aria-pressed=true]{color:var(--ink);font-weight:500}
-.brief-filter [aria-pressed=true]::after{content:'';position:absolute;inset-inline:20px;bottom:-1px;height:2px;background:var(--ink)}
-.brief-filter [aria-pressed=true]:first-child::after{inset-inline-start:0}
+.brief-filter>button{border-block-end:2px solid transparent}
+.brief-filter>[aria-pressed=true]{border-block-end-color:var(--ink)}
 .brief-mix-label{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
 .brief-mix-key{width:8px;height:8px;border-radius:2px;flex:none}
 .brief-mix-count{display:block;font-size:1.375rem;font-weight:500;line-height:1.25;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--secondary-ink)}
@@ -236,13 +236,14 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 }
 @media(prefers-reduced-motion:no-preference){
  /* The one content transition: a new route fades and rises 4px. */
- @keyframes wimblo-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+ @keyframes wimblo-enter{from{transform:translateY(4px)}to{opacity:1;transform:none}}
  .prod-route{animation:wimblo-enter 200ms var(--ease-out) backwards}
  :is(.prod-primary,.prod-secondary,.prod-quiet,.brief-row,.brief-workspace-link){transition:background-color 100ms ease,border-color 100ms ease}
 }
 @media(forced-colors:active){
  .brief-filter [aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
- .prod-page-head::after,.brief-filter [aria-pressed=true]::after{forced-color-adjust:none;background:Highlight}
+ .prod-page-head::after{forced-color-adjust:none;background:Highlight}
+ .brief-filter>button{border-block-end-color:Canvas}.brief-filter>[aria-pressed=true]{border-block-end-color:Highlight}
  .brief-mix-bar,.brief-mix-key{border:1px solid CanvasText}
 }
 /* Module screens: shared buttons, notices and states */
@@ -330,7 +331,6 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
  .brief-actions button{flex:1 1 auto}
  .brief-filter{grid-template-columns:minmax(0,.8fr) minmax(0,.9fr) minmax(0,1.3fr)}
  .brief-filter button{padding-inline:12px 6px}
- .brief-filter [aria-pressed=true]::after{inset-inline:12px 6px}
  .brief-filter button:first-child .brief-mix-count{font-size:1.375rem;line-height:1.25}
  .brief-mix-bar{width:100%;order:3}
  .brief-workspace-links{grid-template-columns:minmax(0,1fr)}

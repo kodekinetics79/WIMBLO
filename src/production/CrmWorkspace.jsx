@@ -263,12 +263,10 @@ function WorkspaceLaunchpad({navigation,navigate}){
   <div className="prod-section-head"><h2 id="brief-workspaces-heading">Workspaces</h2><p>The areas your role can open</p></div>
   <div className="brief-workspace-links">
    {links.map(item=>{
-    const name=item.key==='sales'?'Pipeline':item.label;
-    return <button type="button" className="brief-workspace-link" key={item.key} aria-label={item.key==='sales'?'Open pipeline':`Open ${name} workspace`}
-     aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
+       return <button type="button" className="brief-workspace-link" key={item.key} aria-describedby={item.readOnly?`brief-${item.key}-mode`:undefined}
      onClick={()=>navigate(item.key)}>
      <WorkspaceIcon name={item.key} size={18}/>
-     <span className="brief-workspace-copy"><strong>{name}</strong><small>{item.key!=='sales'?actions[item.key]:item.readOnly?`Sales is read-only. Review ${lower(terms.opportunity.plural)} by stage.`:'Sales pipeline · Review stages and ownership.'}</small></span>
+     <span className="brief-workspace-copy"><strong>{item.key==='sales'?'Open pipeline':`Open ${item.label} workspace`}</strong><small aria-hidden="true">{item.key!=='sales'?actions[item.key]:item.readOnly?`Sales is read-only. Review ${lower(terms.opportunity.plural)} by stage.`:'Sales pipeline · Review stages and ownership.'}</small></span>
      {item.readOnly?<span className="brief-workspace-readonly" id={`brief-${item.key}-mode`} aria-hidden="true">Read-only</span>:<span/>}
      <WorkspaceIcon name="next" size={16}/>
     </button>;
