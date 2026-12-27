@@ -388,3 +388,18 @@ test('link mode: one link from creation, two simultaneous acceptances give one m
  const serialized=JSON.stringify([page.data,audit,stored,securityEvents,refused.data]);
  for(const token of [first.token,second.token])assert.ok(!serialized.includes(token),'the link code is in the creation response only');
 });
+
+test('an owner who keeps re-inviting one address is stopped before another send',async t=>{
+ const sent=[];
+ const {issue,revoke}=await fixture(t,async message=>{sent.push(message);});
+ const email='repeat@example.test';
+ for(let i=0;i<3;i++){
+  const created=await issue(email);
+  assert.equal(created.status,201);
+  assert.equal((await revoke(created.data.invitation.invitationId,1)).status,200);
+ }
+ const refused=await issue(email);
+ assert.equal(refused.status,429);
+ assert.deepEqual(refused.data,{code:'INVITATION_LIMIT',error:'Invitation limit reached. Try again tomorrow.'});
+ assert.equal(sent.length,3);
+});

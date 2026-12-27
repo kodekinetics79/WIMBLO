@@ -209,6 +209,6 @@ test('emailed invitations need a provider token and a sender address, and are th
  assert.deepEqual(on.mail,{apiToken:'synthetic-postmark-token',from:'no-reply@wimblo.example'});
  assert.equal(resolveSaasRuntimeConfig({...validEnv(),...mail},'/srv/wimblo').mail,null);
  assert.ok(!JSON.stringify(on.publicMetadata()).includes('synthetic-postmark-token'));
- for(const missing of [{POSTMARK_SERVER_TOKEN:''},{MAIL_FROM:''},{MAIL_FROM:'not-an-address'},{MAIL_FROM:'a@b.example\r\nBcc: x@y.example'}])
+ for(const missing of [{POSTMARK_SERVER_TOKEN:''},{MAIL_FROM:''},{MAIL_FROM:'not-an-address'},{MAIL_FROM:'a@b.example\r\nBcc: x@y.example'},{MAIL_FROM:'a,b@c.example'},{MAIL_FROM:'a@b.example,'},{POSTMARK_SERVER_TOKEN:' '},{POSTMARK_SERVER_TOKEN:'POSTMARK_API_TEST'}])
   assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...mail,...missing,INVITATION_DELIVERY:'email'},'/srv/wimblo'),{message:'SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.'});
 });

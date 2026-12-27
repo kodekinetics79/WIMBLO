@@ -190,3 +190,13 @@ test('a stale sign-in on invitations, loading or sending, shows the shared sente
   const send=await ready((path,options)=>{if(options.method)throw staleSignIn();return page();});
   review(send);await send.click('Send invitation');assert.ok(send.html().includes(SIGN_IN_AGAIN_MESSAGE));
 });
+test('the daily invitation limit is named, not reported as an unconfirmed send',async()=>{
+  const h=await ready((path,options)=>{
+    if(!options.method)return page([]);
+    throw fail(429);
+  });
+  review(h);await h.click('Send invitation');await tick();
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
+  assert.match(h.html(),/Invitation limit reached\. Nothing was sent\./);
+  assert.doesNotMatch(h.html(),/couldn’t confirm this invitation/);
+});

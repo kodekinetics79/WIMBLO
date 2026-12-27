@@ -17,8 +17,9 @@ Not in this slice: self-service password reset, receipts, a send queue or retrie
 
 ## Decisions
 - The message is plain text and holds no organisation or person's name, so an owner cannot use it to send their own wording to strangers.
-- Open and click tracking are off: rewritten links would pass the token through the provider.
-- The send stops after 10 seconds. It counts as sent only for a successful response with `ErrorCode` 0. Failures keep no provider detail, which could repeat the token.
+- Open and click tracking are off, so the link is not rewritten through the provider's redirector. Postmark still stores the message, link included.
+- The send stops after 10 seconds. It counts as sent only for a successful response with `ErrorCode` 0. A failure logs only the HTTP status and Postmark's numeric error code, because other provider detail could repeat the token.
+- At most 3 invitations to an address and 50 per workspace in 24 hours, counted from the stored invitations: the existing rate limit is in memory and would allow hundreds of emails an hour from a shared sender.
 - No automatic retry: the invitation stays pending and the owner revokes and creates it again.
 
 ## Turning it on (operator, needs explicit authorization)

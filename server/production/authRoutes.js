@@ -70,6 +70,7 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
    res.status(201).json(result);
   }catch(error){
    if(error?.code!==PERSISTENCE_CODES.UNAVAILABLE)throw error;
+   if(error.detail?.delivery==='limit')return res.status(429).json({code:'INVITATION_LIMIT',error:'Invitation limit reached. Try again tomorrow.'});
    if(error.detail?.delivery==='disabled')return res.status(503).json({code:'INVITATION_DELIVERY_DISABLED',error:'Invitation delivery is unavailable.'});
    if(error.detail?.delivery==='unconfirmed')return res.status(503).json({code:'INVITATION_DELIVERY_UNCONFIRMED',error:'Delivery could not be confirmed. Check pending invitations.'});
    throw error;

@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {isAbsolute,resolve} from 'node:path';
 import {isIP} from 'node:net';
 import {BACKBLAZE_STORAGE_REGIONS,backblazeEndpoint} from '../objectStorage.js';
@@ -98,7 +99,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  const invitationDelivery=env.INVITATION_DELIVERY||null;
  let mail=null;
  if(invitationDelivery==='email'){
-  if(!env.POSTMARK_SERVER_TOKEN||!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(env.MAIL_FROM??''))fail('SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.');
+  if(!/^[\x21-\x7e]+$/.test(env.POSTMARK_SERVER_TOKEN??'')||env.POSTMARK_SERVER_TOKEN==='POSTMARK_API_TEST'||!z.string().email().safeParse(env.MAIL_FROM).success)fail('SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.');
   mail=Object.freeze({apiToken:env.POSTMARK_SERVER_TOKEN,from:env.MAIL_FROM});
  }
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');

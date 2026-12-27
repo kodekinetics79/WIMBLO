@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createInvitationMailer} from '../server/production/mail.js';
+import {createInvitationMailer,invitationDeliveryFor} from '../server/production/mail.js';
 
 const invite={email:'new@example.test',token:'abc.def~1',expiresAt:'2026-12-30T10:00:00.000Z'};
-const mailer=fetch=>createInvitationMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',fetch});
+const mailer=(fetch,log=()=>{})=>createInvitationMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',fetch,log});
 const reply=(ok,body)=>async()=>({ok,json:async()=>body});
 
 test('an invitation email carries the fragment link once and turns provider tracking off',async()=>{
@@ -19,7 +19,7 @@ test('an invitation email carries the fragment link once and turns provider trac
  assert.equal(body.From,'no-reply@wimblo.example');
  assert.equal(body.To,'new@example.test');
  assert.ok(body.TextBody.includes('https://app.wimblo.example/#invitation=abc.def~1'));
- assert.ok(body.TextBody.includes('30 December 2026'));
+ assert.ok(body.TextBody.includes('30 December 2026 at 10:00 (UTC)'));
  assert.equal(body.TrackOpens,false);
  assert.equal(body.TrackLinks,'None');
 });
@@ -28,4 +28,24 @@ test('a refused or unreadable send throws without repeating the token',async()=>
  for(const fetch of [reply(false,{ErrorCode:300,Message:invite.token}),reply(true,{ErrorCode:406}),async()=>({ok:true,json:async()=>{throw new Error('not json');}})]){
   await assert.rejects(mailer(fetch)(invite),error=>error.message==='Invitation email was not accepted.'&&!error.cause);
  }
+});
+
+test('a failed send is logged by status and provider code only',async()=>{
+ const cases=[[reply(false,{ErrorCode:10,Message:invite.token}),{status:401,errorCode:10}],[reply(true,{ErrorCode:406}),{status:200,errorCode:406}],
+  [async()=>{throw new Error(invite.token);},{status:null,errorCode:null}]];
+ for(const [fetch,expected] of cases){
+  const lines=[];
+  const coded=async()=>{const response=await fetch();return {...response,status:response.ok?200:401};};
+  await assert.rejects(mailer(coded,line=>lines.push(line))(invite));
+  assert.deepEqual(lines,[{level:'error',event:'invitation_email_failed',...expected}]);
+ }
+});
+
+test('only a configuration with mail settings gets a deliverer, linked to the app origin',async()=>{
+ assert.equal(invitationDeliveryFor({mail:null,appOrigin:'https://app.wimblo.example'}),null);
+ let sent;
+ const deliver=invitationDeliveryFor({mail:{apiToken:'server-token',from:'no-reply@wimblo.example'},appOrigin:'https://other.example'},
+  {fetch:async(url,init)=>{sent=JSON.parse(init.body);return {ok:true,status:200,json:async()=>({ErrorCode:0})};}});
+ await deliver(invite);
+ assert.ok(sent.TextBody.includes('https://other.example/#invitation=abc.def~1'));
 });

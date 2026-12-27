@@ -78,15 +78,19 @@ Backblaze B2 can hold the backups instead of S3. It cannot hold documents. Creat
 
 | Setting | Value |
 |---|---|
-| `INVITATION_DELIVERY` | Unset or empty: invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. `email`: Wimblo sends the link through Postmark and shows it to nobody. Any other value stops start-up. |
+| `INVITATION_DELIVERY` | Unset or empty: invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. `email`: Wimblo sends the link through Postmark and does not show it to the owner. Any other value stops start-up. |
 | `POSTMARK_SERVER_TOKEN` | Only for `email`. The Server API token of a Postmark server. Set it in the host's secret settings, never in a file. |
 | `MAIL_FROM` | Only for `email`. A plain address (`invites@example.org`) on a sender domain Postmark has verified. |
 
 The link is built from `APP_ORIGIN`. Anyone who has it can use it. It works once and ends after 72 hours. A lost link cannot be shown again; revoke the invitation and create another.
 
-Email is the only thing Wimblo sends: no receipts, reminders or password resets. Turning it on sends each invited person's address and link to Postmark, a provider in the United States. If the send is not confirmed, the invitation stays pending; revoke it before sending another.
+Email is the only thing Wimblo sends: no receipts, reminders or password resets. Turning it on sends each invited person's address and link to Postmark, a provider in the United States. Postmark stores each message, so anyone with access to that Postmark server can read a live link: limit who has it.
 
-Before turning this on, read the accepted limit under "Owner invitation links" in [the operations runbook](docs/operations/WIMBLO-CRM-RUNBOOK.md): the issuer can learn whether an email already has an account.
+If the send is not confirmed, the invitation stays pending; revoke it before sending another. The web log records `invitation_email_failed` with the HTTP status and Postmark's error code (406 means Postmark has suppressed that address). A confirmed send means Postmark accepted the message, not that it arrived: bounces are only visible in Postmark.
+
+One workspace can create at most 3 invitations to an address and 50 in total in any 24 hours, revoked ones included.
+
+Before turning on `link`, read the accepted limit under "Owner invitation links" in [the operations runbook](docs/operations/WIMBLO-CRM-RUNBOOK.md): the issuer can learn whether an email already has an account.
 
 ## Your own domain
 
