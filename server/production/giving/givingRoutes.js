@@ -7,9 +7,20 @@ import {givingPage,thanksPage,unavailablePage} from './givingPage.js';
 
 const assets=fileURLToPath(new URL('./assets',import.meta.url));
 
-// Setup by a signed-in owner or administrator.
+const choice=z.object({partyId:z.string().uuid(),designationId:z.string().uuid()}).strict();
+
+// Setup and the donation queue, for a signed-in owner or administrator.
 export function installGivingRoutes(app,{service,...guards}){
- const {write}=paymentGuards(guards);
+ const {read,write}=paymentGuards(guards);
+ app.get('/api/giving/account',...read,async(req,res)=>res.json(await service.accountStatus(req.productionSession)));
+ app.get('/api/giving/pages',...read,async(req,res)=>res.json({pages:await service.listPages(req.productionSession)}));
+ app.get('/api/giving/donations',...read,async(req,res)=>res.json(await service.listDonations(req.productionSession)));
+ app.post('/api/giving/donations/:donationId/record',...write,async(req,res)=>{
+  const body=choice.safeParse(req.body);
+  if(!body.success)persistenceFail(C.INVALID,'Choose a donor and a designation.');
+  const saved=await service.record(req.productionSession,req.params.donationId,body.data);
+  res.status(saved.created?201:200).json(saved);
+ });
  app.post('/api/giving/account/onboarding',...write,async(req,res)=>{
   if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected account details.');
   res.json(await service.startOnboarding(req.productionSession));

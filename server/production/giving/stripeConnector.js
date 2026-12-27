@@ -25,6 +25,11 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    if(!String(link.url).startsWith(ONBOARDING))throw new Error('Unexpected onboarding address');
    return link.url;
   },
+  // Stripe takes money for the charity only once it has the details and has checked them.
+  async accountStatus({account}){
+   const found=await stripe.accounts.retrieve(account);
+   return !found.details_submitted?'unfinished':found.charges_enabled?'finished':'pending';
+  },
   async createCheckout({donationId,account,amountMinor,currency,title,successUrl,cancelUrl}){
    const session=await stripe.checkout.sessions.create({mode:'payment',client_reference_id:donationId,success_url:successUrl,cancel_url:cancelUrl,
     // Stripe copies this to the charge, so a refund that overtakes the payment event still names its donation.

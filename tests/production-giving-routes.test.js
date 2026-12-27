@@ -8,6 +8,7 @@ import {createProductionApp} from '../server/production/app.js';
 import {createGivingService} from '../server/production/giving/givingService.js';
 import {createStripeConnector} from '../server/production/giving/stripeConnector.js';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../server/persistence/contract.js';
+import {giftRequestHash,normalizeGiftInput} from '../server/production/fundraisingRules.js';
 
 const origin='https://crm.example.test',webhookSecret='whsec_abc123',signer=new Stripe('sk_test_abc123').webhooks;
 const identityId=randomUUID(),tenantId=randomUUID();
@@ -25,7 +26,14 @@ function records(){
  };
  const step=async(name,input)=>{calls.push([name,input]);if(state.down===name)persistenceFail(C.UNAVAILABLE,'secret detail');};
  return {donations,events,state,calls,pages,repository:{
-  async connectedAccount(auth){await step('connectedAccount',auth);return state.account;},
+  async connectedAccount(auth,operation){await step('connectedAccount',operation);return state.account;},
+  async listPages(){await step('listPages');return [{pageId:'p',slug:'appeal',title:'Winter appeal',status:'open',version:1}];},
+  async listDonations(){await step('listDonations');return {waiting:[],review:[],recorded:[]};},
+  async donationToRecord(auth,id){
+   await step('donationToRecord',id);const row=donations.get(id);
+   if(!row)persistenceFail(C.NOT_FOUND,'missing');
+   return {sessionId:row.sessionId,status:row.status,amountCents:row.amountMinor,currency:row.currency,reference:row.reference,paidOn:'2026-12-26'};
+  },
   async connectAccount(auth,{account}){await step('connectAccount',account);if(state.account)persistenceFail(C.CONFLICT,'taken');state.account=account;return {provider:'stripe',account};},
   async createPage(auth,body){await step('createPage',body);return {pageId:'p',slug:body.slug,version:1,status:body.status};},
   async updatePage(auth,id,body){await step('updatePage',[id,body]);return {pageId:id,version:body.expectedVersion+1};},
@@ -51,10 +59,11 @@ function records(){
 
 // Stripe's side: the sessions and charges it would answer with.
 function stripe(){
- const calls=[],accounts=new Map(),sessions=new Map(),charges=new Map(),fail=new Set();
+ const calls=[],onboarded=new Map(),accounts=new Map(),sessions=new Map(),charges=new Map(),fail=new Set();
  const step=(name,...args)=>{calls.push([name,...args]);if(fail.has(name))throw Object.assign(new Error('stripe private detail'),{statusCode:402,code:'card_declined'});};
  const client={webhooks:signer,
-  accounts:{create:async(params,options)=>{step('account',params,options);const key=options.idempotencyKey;if(!accounts.has(key))accounts.set(key,'acct_New'+(accounts.size+1));return {id:accounts.get(key),type:'standard'};}},
+  accounts:{create:async(params,options)=>{step('account',params,options);const key=options.idempotencyKey;if(!accounts.has(key))accounts.set(key,'acct_New'+(accounts.size+1));return {id:accounts.get(key),type:'standard'};},
+   retrieve:async id=>{step('retrieve',id);return {id,details_submitted:false,charges_enabled:false,...onboarded.get(id)};}},
   accountLinks:{create:async params=>{step('link',params);return {url:'https://connect.stripe.com/setup/s/'+params.account+'/'+calls.length};}},
   checkout:{sessions:{
    create:async(params,options)=>{step('checkout',params,options);const id='cs_test_'+(sessions.size+1);
@@ -64,17 +73,23 @@ function stripe(){
     return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
    retrieve:async id=>{step('session',id);return sessions.get(id);}}},
   charges:{retrieve:async id=>{step('charge',id);return charges.get(id)??{id,metadata:{}};}}};
- return {client,calls,sessions,charges,fail,accounts};
+ return {client,calls,sessions,charges,fail,accounts,onboarded};
 }
 
 async function setup(t,{on=true,role='owner'}={}){
  const store=records(),pay=stripe(),log=[],session={identityId,tenantId,identity:{identityId,status:'active'},membership:{identityId,tenantId,role,status:'active',version:1}};
  const gates={csrf:true,recent:true,module:true};
+ const gifts=new Map();
+ const createGift=async input=>{
+  const hash=giftRequestHash(normalizeGiftInput(input)),prior=gifts.get(input.idempotencyKey);
+  if(prior){if(prior.hash!==hash)persistenceFail(C.CONFLICT,'This idempotency key was already used for a different gift request.');return {gift:prior.gift,created:false};}
+  const gift={giftId:randomUUID()};gifts.set(input.idempotencyKey,{hash,gift,input});return {gift,created:true};
+ };
  const services={
   identityService:{listActiveMemberships:async()=>[]},mfaService:{},
   sessionService:{cookieName:'wimblo_session',authenticate:async cookie=>cookie?session:null,verifyCsrf:()=>gates.csrf,isRecent:()=>gates.recent},
   moduleService:{authorize:async()=>({allowed:gates.module,state:gates.module?'enabled':'disabled'})},
-  ...(on?{givingService:createGivingService({repository:store.repository,appOrigin:origin,connector:createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:pay.client})})}:{})};
+  ...(on?{givingService:createGivingService({repository:store.repository,createGift,appOrigin:origin,connector:createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:pay.client})})}:{})};
  const app=createProductionApp({config,controlPool:pool(),tenantPool:pool(),services,log:line=>log.push(line)});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
  const send=async(path,{method='GET',body,headers={},signedIn=false}={})=>{
@@ -88,7 +103,7 @@ async function setup(t,{on=true,role='owner'}={}){
  const event=(type,object,over={})=>({id:'evt_'+(++sent),object:'event',type,account:'acct_Charity1',livemode:false,pending_webhooks:1,data:{object},...over});
  const hook=(value,signature)=>{const body=JSON.stringify(value);return send('/api/give/webhook',{method:'POST',body,headers:{'Stripe-Signature':signature??signer.generateTestHeaderString({payload:body,secret:webhookSecret})}});};
  const started=async()=>{assert.equal((await give()).status,200);const row=[...store.donations.values()].at(-1);return {row,charge:'ch_'+row.sessionId,completed:over=>event('checkout.session.completed',{id:row.sessionId,object:'checkout.session',payment_status:'paid'},over)};};
- return {store,pay,log,gates,session,send,give,event,hook,started};
+ return {store,pay,gifts,log,gates,session,send,give,event,hook,started};
 }
 const onboard='/api/giving/account/onboarding';
 const settings={title:'Winter appeal',designationId:null,minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open'};
@@ -263,4 +278,65 @@ test('a refund or dispute flags the donation, also when it overtakes the payment
   assert.equal((await f.hook(f.event(type,object(second.charge)))).status,200);assert.equal(second.row.status,'review');
   assert.equal((await f.hook(second.completed())).status,200,'the retry stops once staff have it');assert.equal(second.row.reference,null);
  }
+});
+
+const readRoutes=['/api/giving/account','/api/giving/pages','/api/giving/donations'];
+test('the queue routes are absent without keys and need a recently signed-in owner or administrator',async t=>{
+ const off=await setup(t,{on:false});
+ for(const path of readRoutes)assert.equal((await off.send(path,{signedIn:true})).status,404,path);
+ assert.equal((await off.send(`/api/giving/donations/${randomUUID()}/record`,{method:'POST',body:{},signedIn:true})).status,404);
+ const f=await setup(t),body={partyId:randomUUID(),designationId:randomUUID()};
+ for(const [path,method] of [...readRoutes.map(path=>[path,'GET']),[`/api/giving/donations/${randomUUID()}/record`,'POST']]){
+  const send=()=>f.send(path,{method,body:method==='POST'?body:undefined,signedIn:true});
+  assert.equal((await f.send(path,{method,body:method==='POST'?body:undefined,headers:{Origin:origin}})).status,401,path);
+  for(const gate of ['recent','module',...(method==='POST'?['csrf']:[])]){f.gates[gate]=false;assert.equal((await send()).status,403,path+gate);f.gates[gate]=true;}
+  for(const role of ['staff','viewer','helper']){f.session.membership.role=role;assert.equal((await send()).status,403,path+role);}
+  f.session.membership.role='owner';
+ }
+ assert.equal(f.store.calls.length+f.pay.calls.length+f.gifts.size,0,'nothing ran before every check passed');
+});
+
+test('the account says whether Stripe onboarding is finished, and the pages carry their public link',async t=>{
+ const f=await setup(t),read=path=>f.send(path,{signedIn:true});
+ assert.deepEqual((await read('/api/giving/account')).json,{connected:false,onboarding:null});
+ assert.equal(f.pay.calls.length,0);
+ f.store.state.account='acct_Charity1';
+ for(const [answer,onboarding] of [[{},'unfinished'],[{details_submitted:true},'pending'],[{details_submitted:true,charges_enabled:true},'finished']]){
+  f.pay.onboarded.set('acct_Charity1',answer);
+  assert.deepEqual((await read('/api/giving/account')).json,{connected:true,onboarding});
+ }
+ f.pay.fail.add('retrieve');
+ const down=await read('/api/giving/account');
+ assert.deepEqual(down.json,{connected:true,onboarding:'unknown'});
+ assert.ok(!down.text.includes('private'));
+ assert.equal((await read('/api/giving/pages')).json.pages[0].url,origin+'/give/appeal');
+ assert.deepEqual((await read('/api/giving/donations')).json,{waiting:[],review:[],recorded:[]});
+});
+
+test('a paid donation becomes one gift, keyed by its checkout session, with the money taken from the record',async t=>{
+ const f=await setup(t),{row,completed}=await f.started(),partyId=randomUUID(),designationId=randomUUID();
+ const record=(body={partyId,designationId},id=row.donationId)=>f.send(`/api/giving/donations/${id}/record`,{method:'POST',body,signedIn:true});
+ assert.equal((await record()).status,409,'not paid yet');assert.equal(f.gifts.size,0);
+ assert.equal((await f.hook(completed())).status,200);
+ for(const bad of [{partyId},{designationId},{partyId,designationId,amountCents:1},{partyId:'x',designationId}])assert.equal((await record(bad)).status,400,JSON.stringify(bad));
+ const first=await record();
+ assert.equal(first.status,201);
+ const [[key,{input}]]=[...f.gifts];
+ assert.equal(key,'online:'+row.sessionId);
+ assert.deepEqual([input.tenantId,input.actorIdentityId,input.actorRole,input.partyId],[tenantId,identityId,'owner',partyId]);
+ assert.deepEqual([input.amountCents,input.currency,input.giftDate,input.giftType,input.paymentMethod,input.externalRef],[2500,'USD','2026-12-26','cash','credit_card','ch_'+row.sessionId]);
+ assert.deepEqual(input.allocations,[{designationId,amountCents:2500}]);
+ const again=await record();
+ assert.equal(again.status,200);assert.equal(again.json.giftId,first.json.giftId);
+ assert.equal((await record({partyId:randomUUID(),designationId})).status,409,'another donor cannot record it again');
+ assert.equal(f.gifts.size,1);
+ assert.equal((await record(undefined,randomUUID())).status,404);
+});
+
+test('a refunded or disputed donation cannot be recorded from the queue',async t=>{
+ const f=await setup(t),{row,completed,charge}=await f.started();
+ assert.equal((await f.hook(completed())).status,200);
+ assert.equal((await f.hook(f.event('charge.refunded',{id:charge,object:'charge'}))).status,200);
+ const response=await f.send(`/api/giving/donations/${row.donationId}/record`,{method:'POST',body:{partyId:randomUUID(),designationId:randomUUID()},signedIn:true});
+ assert.equal(response.status,409);assert.equal(f.gifts.size,0);
 });

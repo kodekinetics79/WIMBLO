@@ -37,6 +37,22 @@ function parse(schema,value){
 const missing=what=>persistenceFail(C.NOT_FOUND,`The ${what} was not found.`);
 const conflict=message=>persistenceFail(C.CONFLICT,message);
 const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor)}:null;
+// The gift of an online donation is the one keyed by its checkout session, so no column links the two and the unique key
+// of fundraising_gifts stops a second one. The pay date is when the first confirmation arrived, in the workspace's zone.
+const QUEUE=`SELECT d.donation_id,d.session_id,d.status,d.donor_name,d.donor_email,d.amount_minor,d.currency,d.provider_reference,d.reserved_at,
+  p.title,p.designation_id,g.gift_id,g.status AS gift_status,
+  (SELECT min(e.at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome='paid') AS paid_at
+ FROM online_donations d JOIN giving_pages p ON p.tenant_id=d.tenant_id AND p.page_id=d.page_id
+ LEFT JOIN fundraising_gifts g ON g.tenant_id=d.tenant_id AND g.idempotency_key='online:'||d.session_id
+ WHERE d.tenant_id=$1`;
+const QUEUE_LIMIT=100;
+const dayIn=(zone,at)=>{
+ const format=timeZone=>new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
+ try{return format(zone||'UTC');}catch(error){if(!(error instanceof RangeError))throw error;return format('UTC');}
+};
+const queued=(row,zone)=>({donationId:row.donation_id,sessionId:row.session_id,status:row.status,donorName:row.donor_name,donorEmail:row.donor_email,
+ amountCents:Number(row.amount_minor),currency:row.currency,reference:row.provider_reference,pageTitle:row.title,designationId:row.designation_id??null,
+ paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null});
 const donation=row=>row?{donationId:row.donation_id,sessionId:row.session_id,account:row.provider_account_id,amountMinor:Number(row.amount_minor),
  currency:row.currency,status:row.status,reference:row.provider_reference}:null;
 
@@ -51,8 +67,10 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    refuse('Choose an active designation.');
  }
 
- async function connectedAccount(auth){
-  return access(auth,'write',async ctx=>(await ctx.db.query('/*giving:connected*/ SELECT provider_account_id FROM giving_accounts WHERE tenant_id=$1 AND provider=$2',
+ const zoneOf=async({db,tenantId})=>(await db.query("/*giving:zone*/ SELECT config->>'displayTimezone' AS zone FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'",[tenantId])).rows[0]?.zone;
+
+ async function connectedAccount(auth,operation='write'){
+  return access(auth,operation,async ctx=>(await ctx.db.query('/*giving:connected*/ SELECT provider_account_id FROM giving_accounts WHERE tenant_id=$1 AND provider=$2',
    [ctx.tenantId,PROVIDER])).rows[0]?.provider_account_id??null);
  }
  // A route must take the account ID from the provider's own onboarding reply, never from the browser: a typed ID could be
@@ -95,6 +113,33 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    if(!saved)conflict('The giving page has changed. Reload it and try again.');
    await ctx.audit(randomUUID(),'giving.page.update','giving_page',pageId,{...input,version:saved.version});
    return {pageId,slug:saved.public_slug,version:saved.version,status:saved.status};
+  });
+ }
+
+ async function listPages(auth){
+  return access(auth,'read',async ctx=>(await ctx.db.query(`/*giving:pages*/ SELECT page_id,public_slug,title,designation_id,currency,minimum_minor,maximum_minor,daily_limit,status,version
+    FROM giving_pages WHERE tenant_id=$1 ORDER BY status DESC,created_at DESC,page_id LIMIT 200`,[ctx.tenantId])).rows.map(row=>({pageId:row.page_id,slug:row.public_slug,
+    title:row.title,designationId:row.designation_id??null,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor),
+    dailyLimit:row.daily_limit,status:row.status,version:row.version})));
+ }
+ // Waiting: paid, no gift yet. Review: refunded or disputed, recorded or not. Recorded: paid and in Fundraising.
+ async function listDonations(auth){
+  return access(auth,'read',async ctx=>{
+   const zone=await zoneOf(ctx),list=async(where,order)=>{
+    const {rows}=await ctx.db.query(`/*giving:queue*/ ${QUEUE} AND ${where} ORDER BY ${order},d.donation_id LIMIT ${QUEUE_LIMIT+1}`,[ctx.tenantId]);
+    // The session ID stays on the server: it is the key the gift is recorded under.
+    return {items:rows.slice(0,QUEUE_LIMIT).map(row=>{const {sessionId,...item}=queued(row,zone);return item;}),more:rows.length>QUEUE_LIMIT};
+   };
+   return {waiting:await list("d.status='paid' AND g.gift_id IS NULL",'d.reserved_at'),review:await list("d.status='review'",'d.reserved_at DESC'),
+    recorded:await list("d.status='paid' AND g.gift_id IS NOT NULL",'d.reserved_at DESC')};
+  });
+ }
+ async function donationToRecord(auth,id){
+  const donationId=parse(uuid,id);
+  return access(auth,'write',async ctx=>{
+   const {rows:[row]}=await ctx.db.query(`/*giving:record*/ ${QUEUE} AND d.donation_id=$2`,[ctx.tenantId,donationId]);
+   if(!row)missing('donation');
+   return queued(row,await zoneOf(ctx));
   });
  }
 
@@ -158,5 +203,5 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    return {donationId:found.donationId,status,replayed:false};
   });
  }
- return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent});
+ return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent});
 }

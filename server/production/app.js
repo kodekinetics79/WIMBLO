@@ -189,7 +189,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentOfflineService:createOfflinePaymentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   paymentStatusService:createPaymentStatusService({tenantPool,auditService}),
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
-  givingService:config.giving?createGivingService({repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),appOrigin:config.appOrigin}):null,
+  givingService:config.giving?createGivingService({repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null,
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),

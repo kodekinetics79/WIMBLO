@@ -3,6 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createGivingRepository} from '../../server/production/giving/givingRepository.js';
+import {createGivingService} from '../../server/production/giving/givingService.js';
+import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
+import {createFundraisingService} from '../../server/production/fundraisingService.js';
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
 import {assertRowLevelSecurityEffective} from '../../server/persistence/roles.js';
 import {mergeFixture,backup,restoresEqual,refusesDamaged,funds,code,pgCode} from './partyMergeFixture.js';
@@ -205,4 +208,37 @@ test('two tenants stay apart and a backup restores every row',async t=>{
  await refusesDamaged(saved,data=>{data.online_donation_events=data.online_donation_events.filter(row=>row.outcome!=='review');},/requires its provider event/);
  await refusesDamaged(saved,data=>{Object.assign(data.online_donations.find(row=>row.status==='paid'),{status:'reserved',provider_reference:null});},/must mark its donation/);
  await restoresEqual(saved);
+});
+
+test('the queue records a paid donation as one gift and reads the link back without a column for it',async t=>{
+ const {f,giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const fundraising=createFundraisingService({moduleService:f.deps.moduleService,
+  repository:createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService})});
+ const service=createGivingService({repository:giving,connector:{},appOrigin:'https://crm.example.test',createGift:fundraising.createGift});
+ const designationId=randomUUID();
+ await a.q("INSERT INTO fundraising_designations(tenant_id,designation_id,name,status) VALUES($1,$2,'General','active')",[a.tenantId,designationId]);
+ const {slug}=await a.page({designationId}),{donationId,sessionId}=await a.started(slug),flagged=await a.started(slug);
+ const queue=w=>w.run(auth=>service.listDonations(auth)),partyId=await a.person(),other=await a.person('Other Person');
+ const record=(w,id,donor=partyId)=>w.run(auth=>service.record(auth,id,{partyId:donor,designationId}));
+ const ids=list=>list.items.map(row=>row.donationId);
+ assert.deepEqual(await queue(a),{waiting:{items:[],more:false},review:{items:[],more:false},recorded:{items:[],more:false}},'started is not paid');
+ await a.record(a.event(sessionId));await a.record(a.event(flagged.sessionId));
+ await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null});
+ let seen=await queue(a);
+ assert.deepEqual([ids(seen.waiting),ids(seen.review),ids(seen.recorded)],[[donationId],[flagged.donationId],[]]);
+ assert.ok(!('sessionId' in seen.waiting.items[0]));assert.match(seen.waiting.items[0].paidOn,/^\d{4}-\d{2}-\d{2}$/);
+ assert.deepEqual(ids((await queue(b)).waiting),[]);
+ await assert.rejects(record(b,donationId),missing,'another tenant');
+ await assert.rejects(record(a,flagged.donationId),conflict);
+ const both=await Promise.all([record(a,donationId),record(a,donationId)]);
+ assert.equal(both[0].giftId,both[1].giftId);assert.deepEqual(both.map(row=>row.created).sort(),[false,true]);
+ await assert.rejects(record(a,donationId,other),conflict,'another donor cannot record it again');
+ assert.deepEqual(await admin('SELECT idempotency_key,amount_cents::int AS amount,external_ref,payment_method FROM fundraising_gifts WHERE tenant_id=$1',[a.tenantId]),
+  [{idempotency_key:'online:'+sessionId,amount:2500,external_ref:'ch_'+sessionId,payment_method:'credit_card'}]);
+ seen=await queue(a);
+ assert.deepEqual([ids(seen.waiting),ids(seen.recorded),seen.recorded.items[0].giftStatus],[[],[donationId],'posted']);
+ assert.deepEqual((await a.run(auth=>giving.listPages(auth))).map(page=>page.slug),[slug]);
+ assert.deepEqual(await b.run(auth=>giving.listPages(auth)),[]);
+ await assert.rejects(giving.listDonations(a.helperAuth),isolated);await assert.rejects(giving.listPages(a.helperAuth),isolated);
 });
