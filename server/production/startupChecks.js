@@ -1,7 +1,14 @@
-import {SCHEMA_VERSION,assertControlPlaneRole,assertRowLevelSecurityEffective,assertSecurityDefinerOwnersBypassRls,readSchemaVersion} from '../persistence/index.js';
+import {PERSISTENCE_CODES,SCHEMA_VERSION,assertControlPlaneRole,assertRowLevelSecurityEffective,assertSecurityDefinerOwnersBypassRls,readSchemaVersion} from '../persistence/index.js';
+
+// A database behind this build also fails the role checks (its newest tables are missing), so the version is the reason
+// worth printing. The migration error is fixed text holding version numbers, safe to log.
+const readVersion=session=>readSchemaVersion(session).catch(error=>{if(error.code===PERSISTENCE_CODES.MIGRATION)error.configuration=true;throw error;});
 
 const inspect=async(pool,roleCheck,label)=>pool.withAdminSession(async session=>{
- const role=await roleCheck(session),schemaVersion=await readSchemaVersion(session);
+ let role;
+ try{role=await roleCheck(session);}
+ catch(error){await readVersion(session).catch(late=>{if(late.configuration)throw late;});throw error;}
+ const schemaVersion=await readVersion(session);
  if(schemaVersion!==SCHEMA_VERSION)throw new Error(`${label} database schema is not current.`);
  return {role:role.role,schemaVersion};
 });
