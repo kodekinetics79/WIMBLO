@@ -12,7 +12,7 @@ test('every status code has words for dues, and for gifts except part paid',()=>
  assert.deepEqual(PAYMENT_STATUS_CODES.map(code=>paymentStatusWords('dues',code)),['Not paid','Part paid','Paid','Holding more than is owed',
   'Nothing owed','Settled, nothing held','Payment disputed','Payment needs review','Payment status unavailable']);
  assert.deepEqual(PAYMENT_STATUS_CODES.map(code=>paymentStatusWords('gift',code)),['No payment linked',null,'Payment linked',
-  'Holding more than the gift amount','Nothing owed','Settled, nothing held','Payment disputed','Payment refunded or lost: needs review','Payment status unavailable']);
+  'Payments holds more than the gift amount','Nothing owed','Settled, nothing held','Payment disputed','Payments holds less than the gift amount: needs review','Payment status unavailable']);
  assert.equal(paymentStatusWords('dues','other'),null);
 });
 
