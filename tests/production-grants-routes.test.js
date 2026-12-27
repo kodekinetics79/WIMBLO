@@ -21,7 +21,7 @@ const modulesFor=(states={})=>{
     return {allowed,state,code,action};
   }};
 };
-const SERVICE_METHODS=['listGrants','getGrant','createGrant','updateGrant','changeStage','reopenGrant','amendAward','addDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','linkGift','unlinkGift','getReconciliation','getSummary'];
+const SERVICE_METHODS=['listGrants','getGrant','createGrant','updateGrant','changeStage','reopenGrant','amendAward','addDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','linkGift','unlinkGift','getReconciliation','getSummary','recordExpenditure','reverseExpenditure','createOutcome','recordOutcomeUpdate','retireOutcome'];
 function stubService(fail=null){
   const calls=[],service=Object.fromEntries(SERVICE_METHODS.map(name=>[name,async input=>{calls.push([name,input]);if(fail)throw fail;return {name,marker:true};}]));
   return {calls,service};
@@ -69,7 +69,12 @@ const ROUTES=[
   ['POST',`/${grantId}/documents`,externalDocument,'staff','addDocument',201],
   ['POST',`/${grantId}/milestones`,{expectedGrantVersion:1,name:'Final report',kind:'report',dueDate:'2026-12-01',ownerIdentityId:ownerId,reminderDaysBefore:14},'staff','createMilestone',201],
   ['POST',`/${grantId}/gift-links`,{giftId,expectedGiftVersion:2,expectedGrantVersion:3},'staff','linkGift',201],
-  ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200]
+  ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200],
+  ['POST',`/${grantId}/expenditures`,{amountCents:1000,spentOn:'2026-05-01',category:'Salaries',description:'May payroll'},'staff','recordExpenditure',201],
+  ['POST',`/expenditures/${linkId}/reverse`,{reason:'entered twice'},'admin','reverseExpenditure',201],
+  ['POST',`/${grantId}/outcomes`,{name:'Meals served',unit:'meals',targetValue:1000},'staff','createOutcome',201],
+  ['POST',`/outcomes/${linkId}/updates`,{asOf:'2026-06-01',value:12.5,note:'halfway'},'staff','recordOutcomeUpdate',201],
+  ['POST',`/outcomes/${linkId}/retire`,undefined,'staff','retireOutcome',200]
 ].map(([method,path,body,role,serviceMethod,ok])=>({method,path,body,role,serviceMethod,ok,write:method!=='GET'}));
 const call=(app,route,over={})=>request(app,route.path,{method:route.method,body:route.body,headers:{...route.headers,...over.headers}});
 const ROLE_RANK={viewer:0,staff:1,admin:2};

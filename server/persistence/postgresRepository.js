@@ -69,7 +69,7 @@ const RESTORE_MIRRORS=Object.freeze([
 // commit. The write gate, immutable ledger, all FK/check/RLS and financial guards stay enabled.
 const RESTORE_MERGE_GUARDS=Object.freeze([
  ['parties','crm_merge_party_guard'],
- ...['people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','crm_party_profiles','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
+ ...['grant_expenditures','grant_outcomes','grant_outcome_updates','people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','crm_party_profiles','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
 ]);
 const RESTORE_SUSPENDED_GUARDS=Object.freeze([['parties','crm_party_notice'],...RESTORE_MIRRORS,...RESTORE_MERGE_GUARDS]);
 const sqlIdentifier=value=>{if(!/^[a-z_][a-z0-9_]{0,62}$/.test(value))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'Tenant backup contains an unsafe SQL identifier.');return `"${value}"`;};
@@ -137,9 +137,11 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   for(const table of TENANT_DATA_TABLES){
    const rows=data[table]||[];
    if(!Array.isArray(rows))persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" must be an array.`);
-   // Backups are canonicalized by value. Replay recognition grants before their withdrawals.
+   // Backups are canonicalized by value. Replay recognition grants before their withdrawals,
+   // and grant_expenditures originals (no reverses_id) before the reversals that point at them.
    const ordered=table==='fundraising_recognition_events'
     ? [...rows].sort((left,right)=>left?.revision-right?.revision)
+    : table==='grant_expenditures'?[...rows].sort((left,right)=>Boolean(left?.reverses_id)-Boolean(right?.reverses_id))
     : rows;
    for(const row of ordered){
     if(!row||typeof row!=='object'||row.tenant_id!==tenant_id)persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" contains a row outside the selected tenant.`);

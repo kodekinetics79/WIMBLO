@@ -53,7 +53,7 @@ const MEMBERSHIP_REFERENCES=Object.freeze({
  event_sponsorships:['actor_identity_id'],event_sponsorship_actions:['actor_identity_id'],
  event_registration_credits:['actor_identity_id'],event_gift_links:['actor_identity_id'],
  grant_applications:['created_by_identity_id'],grant_documents:['added_by_identity_id','archived_by_identity_id'],
- grant_evidence_files:['actor_identity_id'],grant_events:['actor_identity_id'],
+ grant_evidence_files:['actor_identity_id'],grant_events:['actor_identity_id'],grant_expenditures:['actor_identity_id'],grant_outcomes:['created_by_identity_id'],grant_outcome_updates:['actor_identity_id'],
  fundraising_recognition_events:['actor_identity_id'],
  fundraising_gift_imports:['actor_identity_id'],fundraising_receipt_policies:['approved_by_identity_id'],
  fundraising_giving_statements:['issued_by_identity_id','voided_by_identity_id'],fundraising_document_files:['created_by_identity_id'],

@@ -281,3 +281,21 @@ export function normalizeMilestonePatch(existing,patch){
   if(!changedFields.length)fail('The update does not change anything.');
   return {next,changedFields};
 }
+
+// ---- spending and outcomes (migration 91) ------------------------------------
+// The database guard repeats the spending rules; these give the caller a readable refusal first.
+export const MAX_OUTCOME_VALUE=1e10;
+export function assertOutcomeValue(value,label){
+  if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>MAX_OUTCOME_VALUE||Number(value.toFixed(4))!==value)
+    fail(`${label} must be a number from 0 to 10,000,000,000 with at most four decimals.`);
+  return value;
+}
+export const normalizeExpenditureInput=input=>({
+  amountCents:assertCents(input.amountCents,'Amount spent'),spentOn:assertIsoDate(input.spentOn,'Spend date'),category:text(input.category,'Category',120),
+  description:text(input.description,'Description',2000),documentId:optionalUuid(input.documentId,'Document ID')
+});
+export function assertSpendingAllowed({grant,netCents,amountCents,spentOn}){
+  if(grant.stage!=='awarded')conflict('Spending can only be recorded on an awarded grant.');
+  if((grant.awardPeriodStart&&spentOn<grant.awardPeriodStart)||(grant.awardPeriodEnd&&spentOn>grant.awardPeriodEnd))fail('The spend date must be inside the award period.');
+  if(netCents+amountCents>grant.awardedCents)conflict('This would take spending above the awarded amount.');
+}

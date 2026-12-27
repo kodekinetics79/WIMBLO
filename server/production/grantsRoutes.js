@@ -2,7 +2,7 @@ import express from 'express';
 import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {MAX_MONEY_CENTS} from './fundraisingRules.js';
-import {DOCUMENT_CATEGORIES,DOCUMENT_SOURCES,DOCUMENT_STATUSES,DOCUMENT_VISIBILITIES,GRANT_STAGES,MILESTONE_KINDS} from './grantsRules.js';
+import {DOCUMENT_CATEGORIES,DOCUMENT_SOURCES,DOCUMENT_STATUSES,DOCUMENT_VISIBILITIES,GRANT_STAGES,MAX_OUTCOME_VALUE,MILESTONE_KINDS} from './grantsRules.js';
 import {roleCheck} from './recentSignIn.js';
 
 // Grants pack routes (plan section 4), one router at /api/grants. Guards mirror fundraising: reads need session, module read, any member role;
@@ -49,6 +49,12 @@ const milestoneUpdateSchema=z.object({expectedVersion:version,expectedGrantVersi
 const milestoneCompleteSchema=z.object({expectedVersion:version,expectedGrantVersion:version,completedOn:date,documentId:uuid,reference:text(2000),confirmed:z.literal(true)}).strict();
 const reasonSchema=z.object({expectedVersion:version,reason}).strict();
 const giftLinkSchema=z.object({giftId:uuid,expectedGiftVersion:version,expectedGrantVersion:version}).strict();
+
+const outcomeValue=z.number().min(0).max(MAX_OUTCOME_VALUE);
+const expenditureSchema=z.object({amountCents:award,spentOn:date,category:text(120),description:text(2000),documentId:uuid.optional()}).strict();
+const reversalSchema=z.object({reason}).strict();
+const outcomeSchema=z.object({name:text(250),unit:text(40),targetValue:outcomeValue}).strict();
+const outcomeUpdateSchema=z.object({asOf:date,value:outcomeValue,note:note(2000),documentId:uuid.optional()}).strict();
 
 const number=z.string().regex(/^\d{1,9}$/).transform(Number);
 const limit=number.pipe(z.number().int().min(1).max(100)).optional();
@@ -97,6 +103,10 @@ export function installGrantsRoutes(app,{grantsService,requireTenantSession,requ
   router.post('/documents/:documentId/archive',...admin,async(req,res)=>res.json({document:await service.archiveDocument({...parse(archiveSchema,req.body),documentId:id(req.params.documentId,'Document ID'),...context(req)})}));
   router.post('/gift-links/:linkId/unlink',...staff,async(req,res)=>res.json({giftLink:await service.unlinkGift({...parse(reasonSchema,req.body),linkId:id(req.params.linkId,'Gift link ID'),...context(req)})}));
 
+  router.post('/expenditures/:expenditureId/reverse',...admin,async(req,res)=>res.status(201).json({expenditure:await service.reverseExpenditure({...parse(reversalSchema,req.body),expenditureId:id(req.params.expenditureId,'Expenditure ID'),...context(req)})}));
+  router.post('/outcomes/:outcomeId/updates',...staff,async(req,res)=>res.status(201).json({update:await service.recordOutcomeUpdate({...parse(outcomeUpdateSchema,req.body),outcomeId:id(req.params.outcomeId,'Outcome ID'),...context(req)})}));
+  router.post('/outcomes/:outcomeId/retire',...staff,async(req,res)=>{parse(noQuery,req.body??{});res.json({outcome:await service.retireOutcome({outcomeId:id(req.params.outcomeId,'Outcome ID'),...context(req)})});});
+
   router.get('/:grantId',...read,async(req,res)=>{parse(noQuery,req.query,'Query');res.json(await service.getGrant({grantId:id(req.params.grantId,'Grant ID'),...context(req)}));});
   router.patch('/:grantId',...staff,async(req,res)=>res.json({grant:await service.updateGrant({...parse(updateGrantSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.post('/:grantId/stage',...staff,async(req,res)=>res.json({grant:await service.changeStage({...parse(stageSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
@@ -105,6 +115,8 @@ export function installGrantsRoutes(app,{grantsService,requireTenantSession,requ
   // Admin-visibility evidence needs owner or admin; the service enforces that after the generic write gate.
   router.post('/:grantId/documents',...staff,async(req,res)=>res.status(201).json({document:await service.addDocument({...parse(documentSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.post('/:grantId/milestones',...staff,async(req,res)=>res.status(201).json({milestone:await service.createMilestone({...parse(milestoneCreateSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
+  router.post('/:grantId/expenditures',...staff,async(req,res)=>res.status(201).json({expenditure:await service.recordExpenditure({...parse(expenditureSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
+  router.post('/:grantId/outcomes',...staff,async(req,res)=>res.status(201).json({outcome:await service.createOutcome({...parse(outcomeSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.post('/:grantId/gift-links',...staff,async(req,res)=>res.status(201).json({giftLink:await service.linkGift({...parse(giftLinkSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.get('/:grantId/reconciliation',...read,async(req,res)=>res.json(await service.getReconciliation({...query(asOfQuery,req),grantId:id(req.params.grantId,'Grant ID'),...context(req)})));
 

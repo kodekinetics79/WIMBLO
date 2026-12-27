@@ -25,7 +25,7 @@ const linkRow=(over={})=>({linkId,grantId,giftId,amountCentsAtLink:100000,curren
 // A recording fake of the grants repository: every method logs its arguments and returns a canned value.
 function fakeRepository(canned={}){
   const calls=[];
-  const names=['listGrants','getGrantDetail','getReconciliationState','createGrant','updateGrant','transitionStage','amendAward','createDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','createGiftLink','unlinkGift','listActiveGiftLinks','giftHasActiveGrantLink'];
+  const names=['listGrants','getGrantDetail','getReconciliationState','createGrant','updateGrant','transitionStage','amendAward','createDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','createGiftLink','unlinkGift','listActiveGiftLinks','giftHasActiveGrantLink','createOutcome','recordExpenditure','recordOutcomeUpdate','retireOutcome','reverseExpenditure'];
   const defaults={getReconciliationState:{version:3,linkIds:[]},getGrantDetail:{grant:grantRow(),milestones:[],documents:[],giftLinks:[],events:[],eventsTruncated:false},listActiveGiftLinks:[],giftHasActiveGrantLink:false,listGrants:{grants:[],nextCursor:null},listMilestones:{milestones:[],nextCursor:null},getMilestone:{milestone:{milestoneId},events:[]}};
   const repository=Object.fromEntries(names.map(name=>[name,async(...args)=>{calls.push([name,...args]);const value=name in canned?canned[name]:defaults[name]??{ok:name};return typeof value==='function'?value(...args):value;}]));
   return {calls,repository};
@@ -39,7 +39,7 @@ function build({states={},canned={},giftReader,summary=null}={}){
 test('the service is a frozen object with exactly the contract methods',()=>{
   const {service}=build();
   assert.ok(Object.isFrozen(service));
-  assert.deepEqual(Object.keys(service).sort(),['addDocument','amendAward','archiveDocument','changeStage','completeMilestone','createGrant','createMilestone','getGrant','getMilestone','getReconciliation','getSummary','linkGift','listGrants','listMilestones','reopenGrant','reopenMilestone','unlinkGift','updateGrant','updateMilestone']);
+  assert.deepEqual(Object.keys(service).sort(),['addDocument','amendAward','archiveDocument','changeStage','completeMilestone','createGrant','createMilestone','createOutcome','getGrant','getMilestone','getReconciliation','getSummary','linkGift','listGrants','listMilestones','recordExpenditure','recordOutcomeUpdate','reopenGrant','reopenMilestone','retireOutcome','reverseExpenditure','unlinkGift','updateGrant','updateMilestone']);
 });
 
 test('construction refuses missing dependencies',()=>{
@@ -57,6 +57,8 @@ const CALLS={
   createGrant:[['staff'],{funderPartyId:funderId}],updateGrant:[['staff'],{grantId,expectedVersion:1}],changeStage:[['staff'],{grantId,expectedVersion:1,toStage:'preparing'}],
   amendAward:[['staff'],{grantId,expectedVersion:1,awardedCents:1,reason:'x'}],addDocument:[['staff'],{grantId,visibility:'staff'}],createMilestone:[['staff'],{grantId}],
   updateMilestone:[['staff'],{milestoneId}],completeMilestone:[['staff'],{milestoneId,confirmed:true}],reopenMilestone:[['staff'],{milestoneId}],linkGift:[['staff'],selected],unlinkGift:[['staff'],{linkId}],
+  recordExpenditure:[['staff'],{grantId}],createOutcome:[['staff'],{grantId}],recordOutcomeUpdate:[['staff'],{outcomeId:milestoneId}],retireOutcome:[['staff'],{outcomeId:milestoneId}],
+  reverseExpenditure:[['admin'],{expenditureId:documentId,reason:'x'}],
   reopenGrant:[['admin'],{grantId,expectedVersion:1,toStage:'submitted',reason:'x'}],archiveDocument:[['admin'],{documentId,expectedVersion:1,reason:'x'}]
 };
 const ROLES=['owner','admin','staff','viewer'];
@@ -90,7 +92,7 @@ test('a suspended grants pack still reads but refuses every write',async()=>{
 });
 
 test('the role matrix: viewers only read, staff write, only owner and admin reopen grants and archive documents',async()=>{
-  const ADMIN_ONLY=['reopenGrant','archiveDocument'],READS=['listGrants','getGrant','listMilestones','getMilestone','getReconciliation','getSummary'];
+  const ADMIN_ONLY=['reopenGrant','archiveDocument','reverseExpenditure'],READS=['listGrants','getGrant','listMilestones','getMilestone','getReconciliation','getSummary'];
   for(const [method,[,extra]] of Object.entries(CALLS))for(const role of [...ROLES,'helper',undefined]){
     const {service,calls}=build({summary:summaryStub});
     const allowed=READS.includes(method)?['owner','admin','staff','viewer']:ADMIN_ONLY.includes(method)?['owner','admin']:['owner','admin','staff'];
@@ -144,7 +146,7 @@ test('the milestone calendar window is at most 366 days and must be ordered',asy
 });
 
 test('writes hand the whole input, including the session actor, to the matching repository method',async()=>{
-  const MAP={createGrant:'createGrant',updateGrant:'updateGrant',amendAward:'amendAward',addDocument:'createDocument',archiveDocument:'archiveDocument',createMilestone:'createMilestone',updateMilestone:'updateMilestone',reopenMilestone:'reopenMilestone',unlinkGift:'unlinkGift'};
+  const MAP={recordExpenditure:'recordExpenditure',reverseExpenditure:'reverseExpenditure',createOutcome:'createOutcome',recordOutcomeUpdate:'recordOutcomeUpdate',retireOutcome:'retireOutcome',createGrant:'createGrant',updateGrant:'updateGrant',amendAward:'amendAward',addDocument:'createDocument',archiveDocument:'archiveDocument',createMilestone:'createMilestone',updateMilestone:'updateMilestone',reopenMilestone:'reopenMilestone',unlinkGift:'unlinkGift'};
   for(const [method,target] of Object.entries(MAP)){
     const [[role],extra]=CALLS[method],{service,calls}=build();
     const input={...ctx(role),...extra,marker:method};
