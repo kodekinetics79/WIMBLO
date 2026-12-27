@@ -102,6 +102,12 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(!/^[\x21-\x7e]+$/.test(env.POSTMARK_SERVER_TOKEN??'')||env.POSTMARK_SERVER_TOKEN==='POSTMARK_API_TEST'||!z.string().email().safeParse(env.MAIL_FROM).success)fail('SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.');
   mail=Object.freeze({apiToken:env.POSTMARK_SERVER_TOKEN,from:env.MAIL_FROM});
  }
+ // Online giving is off unless both keys are set, and takes Stripe test keys only. The worker never talks to Stripe.
+ let giving=null;
+ if(env.PROCESS_ROLE==='web'&&(env.STRIPE_TEST_SECRET_KEY||env.STRIPE_TEST_WEBHOOK_SECRET)){
+  if(!/^sk_test_\w+$/.test(env.STRIPE_TEST_SECRET_KEY??'')||!/^whsec_\w+$/.test(env.STRIPE_TEST_WEBHOOK_SECRET??''))fail('SaaS production online giving requires STRIPE_TEST_SECRET_KEY (a Stripe test key) and STRIPE_TEST_WEBHOOK_SECRET together, or neither.');
+  giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET});
+ }
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');
  const tenantUrl=databaseUrl(env.DATABASE_URL),controlUrl=databaseUrl(env.CONTROL_DATABASE_URL);
  if(!tenantUrl||!controlUrl)fail('SaaS production database URLs must authenticate certificates and hostnames with sslmode=verify-full and cannot override authority host or port.');
@@ -170,7 +176,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  }
  const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze(documentsOff?{provider:'none'}:{provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
-  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,cookieName,
+  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,giving,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',tenantBackup,
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,

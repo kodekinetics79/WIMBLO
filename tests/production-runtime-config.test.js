@@ -212,3 +212,15 @@ test('emailed invitations need a provider token and a sender address, and are th
  for(const missing of [{POSTMARK_SERVER_TOKEN:''},{MAIL_FROM:''},{MAIL_FROM:'not-an-address'},{MAIL_FROM:'a@b.example\r\nBcc: x@y.example'},{MAIL_FROM:'a,b@c.example'},{MAIL_FROM:'a@b.example,'},{POSTMARK_SERVER_TOKEN:' '},{POSTMARK_SERVER_TOKEN:'POSTMARK_API_TEST'}])
   assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...mail,...missing,INVITATION_DELIVERY:'email'},'/srv/wimblo'),{message:'SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.'});
 });
+
+test('online giving is off without its keys and refuses anything but Stripe test keys',()=>{
+ const keys={STRIPE_TEST_SECRET_KEY:'sk_test_abc123',STRIPE_TEST_WEBHOOK_SECRET:'whsec_abc123'},read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
+ for(const off of [{},{STRIPE_TEST_SECRET_KEY:'',STRIPE_TEST_WEBHOOK_SECRET:''}])assert.equal(read(off).giving,null);
+ const on=read(keys);
+ assert.deepEqual(on.giving,{secretKey:keys.STRIPE_TEST_SECRET_KEY,webhookSecret:keys.STRIPE_TEST_WEBHOOK_SECRET});
+ assert.doesNotMatch(JSON.stringify(on.publicMetadata()),/sk_test|whsec/);
+ for(const bad of [{STRIPE_TEST_WEBHOOK_SECRET:undefined},{STRIPE_TEST_SECRET_KEY:undefined},{STRIPE_TEST_SECRET_KEY:'sk_live_abc123'},{STRIPE_TEST_SECRET_KEY:'rk_test_abc123'},{STRIPE_TEST_WEBHOOK_SECRET:'abc123'}])
+  assert.throws(()=>read({...keys,...bad}),error=>error.configuration===true&&!/abc123/.test(error.message));
+ // Only the web process talks to Stripe.
+ assert.equal(read({...keys,PROCESS_ROLE:'worker'}).giving,null);
+});

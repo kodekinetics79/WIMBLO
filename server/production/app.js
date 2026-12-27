@@ -63,6 +63,10 @@ import {createOfflinePaymentService} from './paymentOffline.js';
 import {installPaymentOfflineRoutes} from './paymentOfflineRoutes.js';
 import {createPaymentStatusService} from './paymentStatus.js';
 import {installPaymentStatusRoutes} from './paymentStatusRoutes.js';
+import {createGivingRepository} from './giving/givingRepository.js';
+import {createGivingService} from './giving/givingService.js';
+import {createStripeConnector} from './giving/stripeConnector.js';
+import {installGivingPublicRoutes,installGivingRoutes} from './giving/givingRoutes.js';
 import {createIntelligenceService} from './intelligenceService.js';
 import {installIntelligenceRoutes} from './intelligenceRoutes.js';
 import {createPaymentService} from './paymentService.js';
@@ -185,6 +189,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentOfflineService:createOfflinePaymentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   paymentStatusService:createPaymentStatusService({tenantPool,auditService}),
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
+  givingService:config.giving?createGivingService({repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null,
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
@@ -298,6 +303,9 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.post('/api/membership/enrollments/:enrollmentId/dues/:termVersion',integerCommand);
  app.use('/api/payments',integerCommand);
  app.post('/api/intelligence/policy',integerCommand);
+ app.use('/api/giving',integerCommand);
+ // Before the general parser: the provider signs the raw bytes, and a public request needs far less room.
+ if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({})});
  // Ticket prices and credits.
  app.use('/api/events',integerCommand);
  app.use(express.json({limit:'64kb',strict:true,type:'application/json'}));
@@ -359,6 +367,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.paymentSourceService)installPaymentSourceRoutes(app,{...connectionGuards,service:resolved.paymentSourceService,requireModule});
  if(resolved.paymentOfflineService)installPaymentOfflineRoutes(app,{...connectionGuards,service:resolved.paymentOfflineService,requireModule});
  if(resolved.paymentStatusService)installPaymentStatusRoutes(app,{...connectionGuards,service:resolved.paymentStatusService,requireModule});
+ if(resolved.givingService)installGivingRoutes(app,{...connectionGuards,service:resolved.givingService,requireModule});
  if(resolved.intelligenceService)installIntelligenceRoutes(app,{...connectionGuards,service:resolved.intelligenceService,requireModule});
  if(resolved.paymentService)installPaymentRoutes(app,{...connectionGuards,service:resolved.paymentService,requireModule});
  if(resolved.marketingRunService)installMarketingRunRoutes(app,{...connectionGuards,service:resolved.marketingRunService,requireModule});
