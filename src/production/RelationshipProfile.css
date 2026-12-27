@@ -1,37 +1,38 @@
+/* Tags, lists and custom fields on a record. It sits inside the record's sections, so it takes no card of its own. */
 .relationship-profile {
   min-width: 0;
-  padding: clamp(1rem, 3vw, 1.5rem);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 8px;
   overflow-wrap: anywhere;
   display: grid;
   gap: 1rem;
 }
 .relationship-profile :is(h3,h4,p,dl,fieldset) { margin: 0 }
-.relationship-profile :is(form,fieldset,label,.profile-grid) { display: grid; min-width: 0; gap: .85rem }
+.relationship-profile :is(form,fieldset,label,.profile-grid) { display: grid; min-width: 0; gap: .75rem }
 .relationship-profile fieldset { padding: 0; border: 0 }
 .relationship-profile form + form { padding-top: 1rem; border-top: 1px solid var(--line) }
-.relationship-profile legend { font-weight: 600; padding: 0; margin-bottom: .5rem }
+.relationship-profile legend { font-weight: 500; padding: 0; margin-bottom: .5rem }
+.relationship-profile h4 { font-weight: 500; margin-top: .5rem }
 .relationship-profile .profile-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); align-items: end }
-.relationship-profile label { gap: .4rem; font-weight: 600 }
+.relationship-profile label { gap: .25rem; font-weight: 500; font-size: .8125rem }
 .relationship-profile :is(input,select,button) {
   min-width: 0;
   max-width: 100%;
   min-height: 44px;
-  border: 1px solid var(--river);
+  border: 1px solid var(--field-border);
   border-radius: 6px;
-  padding: .6rem;
+  padding: .5rem .75rem;
   font: inherit;
   font-weight: 400;
   background: var(--paper);
   color: var(--ink);
   scroll-margin-block: 10rem 2rem;
 }
-.relationship-profile button { background: var(--river); color: var(--paper); padding-inline: 1rem; justify-self: start }
-.relationship-profile button:enabled:hover { background: var(--ink) }
-.relationship-profile button:disabled { opacity: .6; cursor: not-allowed }
-.relationship-profile dt { font-weight: 600 }
-.relationship-profile dd { margin: .25rem 0 .85rem }
+.relationship-profile input:hover:not(:disabled), .relationship-profile select:hover:not(:disabled) { border-color: var(--ink) }
+.relationship-profile button { border-color: var(--river); color: var(--river); font-weight: 500; padding-inline: 1rem; justify-self: start }
+.relationship-profile button:enabled:hover { background: var(--selected-context); color: var(--selected-ink) }
+.relationship-profile button:disabled { border-color: var(--line); color: var(--muted); background: var(--surface-subtle); cursor: not-allowed }
+.relationship-profile dl { display: grid; grid-template-columns: minmax(8rem,14rem) minmax(0,1fr); gap: 0 1.5rem; border-top: 1px solid var(--line) }
+.relationship-profile dt { color: var(--muted); font-size: .8125rem; padding: .625rem 0; border-bottom: 1px solid var(--line) }
+.relationship-profile dd { margin: 0; padding: .625rem 0; border-bottom: 1px solid var(--line) }
 .relationship-profile [aria-invalid] { border-color: var(--alert) }
 .relationship-profile [tabindex] { scroll-margin-block: 10rem 2rem }
+@media (max-width: 480px) { .relationship-profile dl { grid-template-columns: minmax(0,1fr) } .relationship-profile dt { border-bottom: 0; padding-bottom: 0 } }

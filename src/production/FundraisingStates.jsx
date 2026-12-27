@@ -4,7 +4,9 @@ import {STATUS_GLYPH,labelOf} from './fundraisingLabels.js';
 
 // Loading, error and empty views are plain functions so a screen's whole element tree stays inspectable in tests.
 
-export const loadingState=(label='Opening this view…')=> <section className="prod-state fr-state" role="status"><span className="prod-skeleton"/>{label}</section>;
+export const loadingState=(label='Opening this view…')=> <section className="prod-loading fr-state" role="status">
+ <span className="sr-only">{label}</span><span className="prod-loading-title" aria-hidden="true"/>
+ {[1,2,3].map(row=><span className="prod-loading-row" aria-hidden="true" key={row}/>)}</section>;
 
 // 409 asks for a reload (the data moved under the user); 403 is a plain refusal with no retry; everything else offers a retry.
 export function errorState(error,{onRetry,title}={}){

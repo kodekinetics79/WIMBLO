@@ -15,7 +15,7 @@ export function StillSignedIn({identity,onSignOut,onStay}){
     <h1 tabIndex={-1} ref={heading}>You are still signed in</h1>
     <p>This browser is signed in as {identity.displayName} ({identity.normalizedEmail}). To sign in with a different account or a new password, sign out first.</p>
     <button type="button" onClick={onSignOut}>Sign out</button>
-    <button type="button" className="prod-text" onClick={onStay}>Stay signed in</button>
+    <button type="button" className="prod-secondary" onClick={onStay}>Stay signed in</button>
   </main>;
 }
 

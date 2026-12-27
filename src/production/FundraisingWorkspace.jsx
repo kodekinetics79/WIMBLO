@@ -16,6 +16,7 @@ import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import './WorkspaceSystem.css';
 
 const TABS=[['overview','Overview'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],['statements','Statements'],
  ['recognition','Recognition'],['import','Import gifts'],['settings','Settings']];
@@ -41,7 +42,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
   const canRecognize=access.canWrite&&!synthetic&&!client.synthetic;
   const tabs=TABS.filter(([key])=>key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
   const active=tabs.some(([key])=>key===tab)?tab:'overview';
-  const header=<header className="fr-header"><div><span className="prod-eyebrow">Giving</span><h1 id="fr-title">Fundraising</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
+  const header=<header className="fr-header prod-page-head"><div><span className="prod-eyebrow">Giving</span><h1 id="fr-title">Fundraising</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
   const sample=synthetic?<p className="prod-notice" role="status">Sample fundraising data is read-only in this evaluation.</p>:null;
   const banner=access.suspended?<div className="prod-readonly-banner" role="status"><strong>Fundraising is suspended: read and export only.</strong>{' '}
     Existing records stay visible; nothing can be added or changed until it is restored.</div>:null;
