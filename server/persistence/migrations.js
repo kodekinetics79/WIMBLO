@@ -25,6 +25,7 @@ import {contactPermissionMigrations} from './contactPermissionMigrations.js';
 import {paymentAfterPostingMigrations} from './paymentAfterPostingMigrations.js';
 import {paymentOfflineMigrations} from './paymentOfflineMigrations.js';
 import {eventTicketMigrations} from './eventTicketMigrations.js';
+import {eventGiftMigrations} from './eventGiftMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
 const migration=(version,name,statements)=>Object.freeze({version,name,statements:Object.freeze(statements.map(s=>s.trim())),checksum:sha256(canonicalJson([version,name,statements.map(s=>s.trim().replace(/\s+/g,' '))]))});
@@ -6365,7 +6366,8 @@ export const MIGRATIONS=Object.freeze([
  ...paymentMigrations(migration),
  ...intelligenceMigrations(migration),
  ...fundraisingImportMigrations(migration),
- ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),...eventTicketMigrations(migration)
+ ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),...eventTicketMigrations(migration),
+  ...eventGiftMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

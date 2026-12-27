@@ -213,3 +213,11 @@ test('organization search uses the directory limit of 100 characters',async()=>{
  const h=createSponsorApi({request:async()=>{assert.fail('out-of-range query was sent');}});
  await assert.rejects(h.organizations('A'.repeat(101),0),/100/);
 });
+
+test('the sponsorship section reports a saved change to the screen around it',async()=>{
+ let changed=0;
+ const h=setup('EventSponsorships',()=>data(sponsor),{onChanged:()=>changed++});
+ await h.mount();assert.equal(changed,0);h.click('New sponsorship');
+ const command=create();await find(h.tree(),n=>n.type.name==='SponsorDialog').props.onSaved(command,receipt(command.body));
+ assert.equal(changed,1);
+});

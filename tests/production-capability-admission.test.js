@@ -80,8 +80,11 @@ test('Events admits the registration workspace with ticket and attendance histor
  assert.ok(impl.ui.includes('src/production/EventFollowUps.jsx'));
  assert.ok(read(impl.e2e).includes('--event-follow-ups'));
  assert.ok(impl.migrations.includes('54'));
- for(const table of ['event_sponsorships','event_sponsorship_actions','event_registration_credits'])assert.ok(impl.tables.includes(table));
+ for(const table of ['event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'])assert.ok(impl.tables.includes(table));
  assert.ok(impl.migrations.includes('89'));
+ assert.ok(impl.migrations.includes('90'));
+ for(const path of ['','/eligible','/:giftId/unlink'])assert.ok(impl.routes.includes('/api/events/:eventId/gifts'+path));
+ assert.ok(impl.ui.includes('src/production/EventGifts.jsx'));
  for(const path of ['','/:sponsorshipId/eligible-gifts','/:sponsorshipId/links','/:sponsorshipId/unlink','/:sponsorshipId/benefits'])
   assert.ok(impl.routes.includes('/api/events/:eventId/sponsorships'+path));
  assert.ok(impl.ui.includes('src/production/EventSponsorships.jsx'));
