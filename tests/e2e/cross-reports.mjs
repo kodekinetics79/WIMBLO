@@ -48,7 +48,7 @@ async function accessible(page,section){
 
 async function owner(page,mobile){
  const section=await openSection(page,mobile);
- assert.equal(await section.getByRole('radio').count(),4);
+ assert.equal(await section.getByRole('radio').count(),5);
  // Keyboard only: the chosen question, then Enter on the button.
  const members=section.getByRole('radio',{name:MEMBERS});
  await members.focus();
