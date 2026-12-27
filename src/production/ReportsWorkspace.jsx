@@ -93,7 +93,7 @@ export const REPORT_DATASETS=Object.freeze({
     fields:fields([['enrollmentId','Enrollment ID','id'],['status','Status','text'],['amountText','Amount with currency (text)','text'],['amountMinor','Amount (smallest currency unit)','integer'],['currency','Currency','text'],
       ['currencyScale','Currency decimal places','integer'],['assessedAt','Assessed','date']])}),
   service_cases:Object.freeze({label:'Service cases',pack:'service',pulse:'Case pulse',noun:'service cases',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Opened date (UTC)',defaultColumns:['queueName','status','openedAt','closedAt'],
-    fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer']])})
+    fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer'],['dueAt','Deadline','date'],['escalated','Escalated','text']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity,volunteer,case:cases}){

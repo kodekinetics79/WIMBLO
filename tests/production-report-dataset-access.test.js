@@ -77,6 +77,14 @@ test('each action asks the matching module permission for core and the owning mo
  for(const closed of ['core','sales'])await assert.rejects(()=>requireDataset(caller('owner'),'leads','read',{clock,allows:async code=>code!==closed}),{status:403});
 });
 
+test('the case report offers the due time and whether the case is escalated, as chosen columns',()=>{
+ const {fields,source}=REPORT_DATASETS.service_cases;
+ assert.deepEqual(Object.keys(fields),['queueName','status','openedAt','lastChangedAt','closedAt','reopenedCount','dueAt','escalated']);
+ assert.deepEqual([fields.dueAt.column,fields.dueAt.type,fields.dueAt.plainDate],['due_at','date',false]);
+ assert.deepEqual([fields.escalated.column,fields.escalated.type],['escalated','text']);
+ assert.match(source,/c\.due_at,CASE WHEN c\.escalated THEN 'yes' ELSE 'no' END AS escalated/);
+});
+
 test('the module map comes from the datasets',()=>{
  assert.deepEqual({...DATASET_MODULE},{leads:'sales',opportunities:'sales',gifts:'fundraising',pledges:'fundraising',grants:'grants',grant_milestones:'grants',events:'events',event_registrations:'events',volunteer_signups:'volunteer',volunteer_hours:'volunteer',payment_records:'payments',settlements:'payments',offline_payments:'payments',marketing_campaigns:'marketing',memberships:'membership',membership_dues:'membership',service_cases:'service'});
 });

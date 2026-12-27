@@ -25,6 +25,7 @@ export function accessFor(access){
 }
 function validQueue(row){
  check(id(row.queueId)&&line(row.name,1,120)&&line(row.description,0,500)&&bool(row.active)&&version(row.version));
+ check(row.targetHours===null||Number.isSafeInteger(row.targetHours)&&row.targetHours>=1&&row.targetHours<=8760);
 }
 function validCase(row){
  checkAttention(row);
@@ -89,8 +90,11 @@ export function serviceCommand(access,action,row,fields,terms=resolveTerms()){
   const edit=action==='editQueue'||action==='newQueue',source=edit?fields:row;
   check(line(source.name,1,120)&&line(source.description,0,500),'Enter a name of up to 120 characters and a description of up to 500 characters, each on one line.');
   const name=source.name.trim(),description=source.description.trim(),active=edit?row?.active??true:action==='reopenQueue';
-  check(!row||name!==row.name||description!==row.description||active!==row.active,'Change the queue before saving.');
-  return {isQueue,action,row,path:queueBase+(row?'/'+row.queueId:''),body:{requestId,expectedVersion:row?.version||0,name,description,active}};
+  const hours=String(source.targetHours??'').trim();
+  check(hours===''||/^[1-9]\d{0,3}$/.test(hours)&&Number(hours)<=8760,'Enter a response target of 1 to 8760 whole hours, or leave it empty.');
+  const targetHours=hours===''?null:Number(hours);
+  check(!row||name!==row.name||description!==row.description||active!==row.active||targetHours!==row.targetHours,'Change the queue before saving.');
+  return {isQueue,action,row,path:queueBase+(row?'/'+row.queueId:''),body:{requestId,expectedVersion:row?.version||0,name,description,active,targetHours}};
  }
  check(line(fields.reason,3,500),'Enter a reason of 3 to 500 characters on one line.');
  const {party,queue,owner}=fields,reason=fields.reason.trim();
@@ -196,7 +200,7 @@ export function verifySaved(data,{command,result},terms=resolveTerms()){
   if(!queue)return 'Queue saved. Browse the list for its latest version.';
   check(queue.version>=result.version);
   if(queue.version>result.version)return 'Queue saved. A newer version is shown.';
-  check(queue.active===result.active&&queue.name===body.name&&queue.description===body.description);
+  check(queue.active===result.active&&queue.name===body.name&&queue.description===body.description&&queue.targetHours===body.targetHours);
   return 'Queue saved.';
  }
  const {case:item,events}=data;

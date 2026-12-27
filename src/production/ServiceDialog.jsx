@@ -15,7 +15,7 @@ const instructions=(item,items)=>({
  wait:`Mark the ${item} as waiting. This keeps its current owner and queue.`,
  resume:`Return the ${item} to open work. This keeps its current owner and queue.`,
  close:'Retain the deadline in history and clear any escalation. No message will be sent.',
- reopen:`Reopen this ${item} in the same queue without a deadline or escalation.`,
+ reopen:`Reopen this ${item} in the same queue without an escalation. A new deadline is set only if the queue has a response target.`,
  deadline:`Waiting does not pause a deadline. A past time marks the ${item} overdue.`,
  removeDeadline:`Remove this deadline. The earlier time remains in ${item} history.`,
  escalate:`Flag this ${item} for attention. Its owner, queue and deadline stay unchanged.`,
@@ -72,7 +72,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
  const {terms}=useWording();
  const item=lower(terms.case.singular),help=instructions(item,lower(terms.case.plural))[action];
  const [zone]=useState(()=>zoneOf(access.timeZone));
- const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',reason:'',subject:'',party:null,queue:null,dueAt:toLocal(row?.dueAt,zone)});
+ const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',targetHours:String(row?.targetHours??''),reason:'',subject:'',party:null,queue:null,dueAt:toLocal(row?.dueAt,zone)});
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [options,setOptions]=useState({loading:route||assign});
  const flight=useRef(null),read=useRef(null),feedback=useRef(null);
@@ -148,7 +148,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
     {pending.party?<><strong>{pending.party.displayName}</strong><small>CRM record ID <code>{pending.party.partyId}</code></small></>:null}
     {pending.queue?<span>{pending.queue.name} · Queue version {pending.queue.version} · <code>{pending.queue.queueId}</code></span>:null}
     {assign?<span>{pending.owner?pending.owner.displayName+' · '+pending.owner.identityId:'Remove assignment'}</span>:null}
-    {values.name?<><strong>{values.name}</strong><p>{values.description}</p></>:null}
+    {values.name?<><strong>{values.name}</strong><p>{values.description}</p>{values.targetHours?<span>Response target · {values.targetHours} hours</span>:null}</>:null}
     {values.dueAt?<strong>New deadline · {zonedStamp(values.dueAt,zone)}</strong>:null}
     {values.subject?<strong>{values.subject}</strong>:null}
     {values.reason?<p>{values.reason}</p>:null}
@@ -157,6 +157,8 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
      <label>Queue name<input data-autofocus="" maxLength={120} aria-describedby="svc-queue-name-hint" {...bind('name')}/></label>
     <small id="svc-queue-name-hint">{`Queue names appear in reports. Do not use ${terms.person.singular==='Person'?"a person's name":`any ${lower(terms.person.singular)}'s name`} or private details.`}</small>
      <label>Description<input maxLength={500} {...bind('description')} required={false}/></label>
+     <label>Response target in hours (optional)<input inputMode="numeric" maxLength={4} aria-describedby="svc-queue-target-hint" {...bind('targetHours')} required={false}/></label>
+     <small id="svc-queue-target-hint">{`1 to 8760 hours. New and reopened ${lower(terms.case.plural)} are due this long after. Existing deadlines do not change.`}</small>
     </>:null}
     {action==='deadline'?<>
      <label>Deadline ({zone})<input data-autofocus="" type="datetime-local" step="0.001"

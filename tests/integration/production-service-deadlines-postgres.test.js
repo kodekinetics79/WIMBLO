@@ -320,6 +320,33 @@ test('Explicit UTC service deadlines, manual escalations and live queue counts t
   assert.deepEqual(await filter('attention=overdue&queueId='+clockQueue),[clockCase]);
  });
 
+ await t.test('a queue response target sets the deadline on create and reopen, in the application and the guard',async()=>{
+  const fields={name:'Targeted'},target=async(path,version,targetHours,expected=200)=>
+   owner(path,queue(version,{...fields,targetHours}),expected);
+  const {queueId}=await target(queues,0,24),queuePath=queues+'/'+queueId;
+  const caseId=await create(queueId),casePath=item(caseId);
+  const read=async()=>(await staff(casePath)).case;
+  const after=(record,hours)=>new Date(Date.parse(record.updatedAt)+hours*3600000).toISOString();
+  const created=await read();
+  assert.equal(created.dueAt,after(created,24));
+  await target(queuePath,1,2);
+  await target(queuePath,2,2,409);
+  assert.equal((await read()).dueAt,created.dueAt);
+  await staff(casePath+'/close',update(1));
+  const raw=dueAt=>tenantPool.withTransaction(tenantId,async db=>{
+   await db.query("SELECT public.wimblo_crm_write_gate(),set_config('wimblo.actor_identity_id',$1,true)",[a.staff.identityId]);
+   await db.query(`INSERT INTO service_cases(tenant_id,case_id,version,action,queue_id,queue_version,party_id,party_version,
+    subject,status,owner_identity_id,reason,actor_identity_id,request_id,due_at,escalated,at)
+    VALUES ($1,$2,3,'reopen',$3,2,$4,1,$5,'open',null,$6,$7,$8,$9::timestamptz,false,date_trunc('milliseconds',transaction_timestamp()))`,
+    [tenantId,caseId,queueId,partyId,subject,reason,a.staff.identityId,randomUUID(),dueAt]);
+   assert.fail('The SQL guard accepted a due time that is not the queue target');
+  });
+  for(const dueAt of [null,created.dueAt,future])await assert.rejects(()=>raw(dueAt),err=>err.detail?.pgCode==='23514');
+  await staff(casePath+'/reopen',update(2));
+  const reopened=await read();
+  assert.equal(reopened.dueAt,after(reopened,2));
+ });
+
  await t.test('all time and escalation changes have one private receipt and one audit without tasks, notices or jobs',async()=>{
   const data=await ledger();
   assert.equal(data.audit.length,data.cases.length);

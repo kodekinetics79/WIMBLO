@@ -13,7 +13,8 @@ const directory=paging.extend({
  attention:z.enum(['overdue','escalated']).optional(),
  status:z.enum(['open','waiting','closed','unresolved']).optional(),owner:z.enum(['mine','unassigned']).optional()
 });
-const queue=z.object({requestId:id,expectedVersion:version,name:line.min(1).max(120),description:line.max(500),active:z.boolean()}).strict();
+const queue=z.object({requestId:id,expectedVersion:version,name:line.min(1).max(120),description:line.max(500),active:z.boolean(),
+ targetHours:z.number().int().min(1).max(8760).nullable().optional()}).strict();
 const addQueue=queue.extend({expectedVersion:z.literal(0),active:z.literal(true)});
 const destination={queueId:id,queueVersion:version};
 const create=z.object({requestId:id,partyId:id,partyVersion:version,...destination,subject:line.min(1).max(160),reason}).strict();

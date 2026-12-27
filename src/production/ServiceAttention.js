@@ -20,7 +20,8 @@ export function checkAttention(row){
 }
 export function checkDecision(item,prior){
  flags(item);
- if(item.action==='create'||item.action==='reopen')check(item.dueAt===null&&!item.escalated);
+ // A new or reopened case may already be due, from its queue's response target.
+ if(item.action==='create'||item.action==='reopen')check(!item.escalated);
  if(item.action==='escalate')check(item.escalated);
  if(item.action==='resolve-escalation')check(!item.escalated);
  if(!prior)return;
