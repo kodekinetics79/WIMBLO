@@ -13,7 +13,7 @@ test('production migration runner applies the reviewed ledger and least-privileg
  assert.ok(module?.runProductionMigration,'production migration runner is missing');
  const calls=[];
  const pool={
-  async withAdminSession(fn){calls.push('session');return fn({query:async sql=>{calls.push(sql);return {rows:[]};}});},
+  async withAdminSession(fn){calls.push('session');return fn({query:async sql=>{calls.push(sql.includes('/*migrate:preflight*/')?'preflight':sql);return {rows:[]};}});},
   async end(){calls.push('close');}
  };
  const result=await module.runProductionMigration({
@@ -26,7 +26,7 @@ test('production migration runner applies the reviewed ledger and least-privileg
   verifyOwners:async()=>{calls.push('verify-owners');return {functions:4,ownersBypassRls:true};},
   verifyPrivileges:async(_session,roles)=>{calls.push('verify-privileges');assert.equal(roles.tenant,'wimblo_tenant_runtime');return {roles:2,leastPrivilege:true};}
  });
- assert.deepEqual(calls,['session','migrate','REVOKE broad','ALTER defaults','GRANT tenant','GRANT control','verify-owners','verify-privileges','close']);
+ assert.deepEqual(calls,['session','preflight','migrate','REVOKE broad','ALTER defaults','GRANT tenant','GRANT control','verify-owners','verify-privileges','close']);
  assert.deepEqual(result,{schemaVersion:22,appliedVersions:[22],tenantRole:'wimblo_tenant_runtime',controlRole:'wimblo_control_runtime',securityDefinerFunctions:4,runtimeRolesVerified:2});
  assert.doesNotMatch(JSON.stringify(result),/secret|postgresql:/);
 });
@@ -72,7 +72,9 @@ test('runtime hardening requires only the exact tenant and control function capa
    {role_name:roles.control,signature:'wimblo_platform.lock_first_owner_workspace(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.tenant_state(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.runnable_tenant_ids()'},
-   {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'}
+   {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'},
+   {role_name:roles.control,signature:'wimblo_platform.platform_workspaces(uuid)'},
+   {role_name:roles.control,signature:'wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)'}
   ]
  ];
  let index=0;
