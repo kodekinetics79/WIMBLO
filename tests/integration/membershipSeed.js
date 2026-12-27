@@ -1,4 +1,4 @@
-// Memberships and dues for an upgrade test whose schema is older than the current Membership service (before 92).
+// Memberships and dues for an upgrade test whose schema is older than the current Membership service (before 93).
 // Written as the runtime role with every guard on: each history row and its receipt in one transaction.
 import {randomUUID} from 'node:crypto';
 

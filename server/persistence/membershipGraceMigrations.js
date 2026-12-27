@@ -1,4 +1,4 @@
-// Membership grace periods and dues due dates (migration 92). Grace is a plan setting kept with each plan version,
+// Membership grace periods and dues due dates (migration 93). Grace is a plan setting kept with each plan version,
 // so a term keeps the grace it was sold with. Status stays derived: nothing about lapsing is stored.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
@@ -6,7 +6,7 @@ import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 const grace=term=>`(SELECT g.grace_days FROM public.membership_plans g WHERE g.tenant_id=NEW.tenant_id AND g.plan_id=${term}.plan_id AND g.version=${term}.plan_version)`;
 
 export const membershipGraceMigrations=migration=>[
- migration(92,'membership-grace-and-dues-dates',[
+ migration(93,'membership-grace-and-dues-dates',[
   driftCheck('membership grace periods'),
   'ALTER TABLE membership_plans ADD COLUMN grace_days integer NOT NULL DEFAULT 0 CHECK (grace_days BETWEEN 0 AND 90)',
   'ALTER TABLE membership_dues ADD COLUMN due_on date CHECK (due_on BETWEEN date \'0001-01-01\' AND date \'9999-12-31\')',
@@ -35,6 +35,6 @@ export const membershipGraceMigrations=migration=>[
   patchFunction('public.wimblo_crm_membership_guard()','event_day>prior.ends_on+1',`event_day-prior.ends_on>greatest(1,${grace('prior')})`),
   patchFunction('public.wimblo_crm_membership_self_guard()','event_day NOT BETWEEN term.effective_start AND term.ends_on',
    `event_day<term.effective_start OR event_day-term.ends_on>${grace('term')}`),
-  repin(92)
+  repin(93)
  ])
 ];

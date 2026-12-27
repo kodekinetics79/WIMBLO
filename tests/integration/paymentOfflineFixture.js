@@ -17,7 +17,7 @@ export const STATUS='SELECT id,part,status FROM public.wimblo_crm_payment_status
 
 export async function offlineWorkspace(f){
  const w=await f.world({modules:['core','membership','payments']}),deps={...f.deps,controlRepository:w.controlRepository},provider=createTestPaymentProvider();
- const {membership,dues}=f.upTo<92?oldSchemaMembership(w):
+ const {membership,dues}=f.upTo<93?oldSchemaMembership(w):
   {membership:createMembershipService(deps),dues:createMembershipDuesService(deps)};
  // The offline service runs with the provider production has: disabled.
  const offline=createOfflinePaymentService({...deps,provider:disabledPaymentProvider});

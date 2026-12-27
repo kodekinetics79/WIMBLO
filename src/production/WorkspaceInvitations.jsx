@@ -134,6 +134,7 @@ export default function WorkspaceInvitations({client, role}) {
       if (!current(token)) return;
       if (refused(cause)) return update(token, {...empty, error: signInAgain(cause) || denied, focus: 'message'});
       const warning = row ? 'Revocation was not confirmed. Check the invitation status before trying again.'
+        : cause?.status === 429 ? 'Invitation limit reached. Nothing was sent. Try again later.'
         : 'We couldn’t confirm this invitation. Check the history and revoke any pending invitation for this address before sending another.';
       update(token, {busy: '', review: null});
       await load(token, null, warning);

@@ -8,9 +8,9 @@ import {MEMBERSHIP_STATUS_SQL} from '../server/production/membershipRepository.j
 import {createMembershipService} from '../server/production/membershipService.js';
 import {installMembershipRoutes} from '../server/production/membershipRoutes.js';
 
-test('migration 92 adds the grace period and the dues date and moves the guards with them',()=>{
- const migration=MIGRATIONS[91];
- assert.equal(migration.version,92);assert.equal(migration.name,'membership-grace-and-dues-dates');
+test('migration 93 adds the grace period and the dues date and moves the guards with them',()=>{
+ const migration=MIGRATIONS[92];
+ assert.equal(migration.version,93);assert.equal(migration.name,'membership-grace-and-dues-dates');
  assert.equal(SCHEMA_VERSION,MIGRATIONS.at(-1).version);
  const sql=migration.statements.join('\n');
  assert.match(sql,/ADD COLUMN grace_days integer NOT NULL DEFAULT 0 CHECK \(grace_days BETWEEN 0 AND 90\)/);
@@ -23,7 +23,7 @@ test('migration 92 adds the grace period and the dues date and moves the guards 
  assert.ok(off>0&&off<fill&&fill<on&&on<required);
  for(const guard of ['wimblo_crm_membership_guard','wimblo_crm_membership_self_guard','wimblo_crm_membership_dues_guard'])
   assert.match(sql,new RegExp('pg_get_functiondef\\(\'public\\.'+guard+'\\(\\)'));
- assert.match(sql,/max\(version\) FROM public\.wimblo_schema_migrations\)=92/);
+ assert.match(sql,/max\(version\) FROM public\.wimblo_schema_migrations\)=93/);
 });
 
 test('grace runs for the plan days after the last covered day, then the membership lapses',()=>{

@@ -63,7 +63,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx','src/production/EventGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({
-  migrations:['63','64','65','92'],routes:[
+  migrations:['63','64','65','93'],routes:[
    '/api/membership/enrollments/:enrollmentId/dues','/api/membership/enrollments/:enrollmentId/dues/:termVersion',
    '/api/membership/enrollments/:enrollmentId/access','/api/membership/enrollments/:enrollmentId/renewal-request',
    '/api/member-self/enrollments','/api/member-self/enrollments/:enrollmentId/renewal-request',

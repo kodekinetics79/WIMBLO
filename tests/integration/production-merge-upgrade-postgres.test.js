@@ -24,7 +24,7 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const version=await w.partyVersion(a);
  const {planId}=await call(auth=>old.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
  const {enrollmentId}=await call(auth=>old.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
- // An assessment from before due dates existed: migration 92 has to fill its due date in place.
+ // An assessment from before due dates existed: migration 93 has to fill its due date in place.
  await call(auth=>dues.record({auth,enrollmentId,termVersion:1,body:body({expectedVersion:0,action:'assess',amountMinor:5000,currency:'USD',currencyScale:2,reason})}));
  // Written directly, history and receipts together: the current Service desk needs migration 91.
  const queueId=randomUUID(),caseId=randomUUID();
@@ -60,7 +60,7 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const before=await rows();
  // Before the upgrade these modules hold the merge back.
  assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91,92]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91,92,93]);
  assert.deepEqual((await f.migrate()).applied,[]);
  assert.deepEqual(await rows(),before);
  assert.deepEqual(await w.q('SELECT due_on::text AS due_on,version,amount_minor::int AS amount FROM membership_dues'),[{due_on:today,version:1,amount:5000}]);

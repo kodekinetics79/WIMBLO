@@ -145,7 +145,7 @@ test('SaaS invitation links are an explicit setting, off when unset, and need th
  assert.equal(resolveSaasRuntimeConfig(validEnv(),'/srv/wimblo').invitationDelivery,null);
  assert.equal(resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY:''},'/srv/wimblo').invitationDelivery,null);
  assert.equal(resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY:'link'},'/srv/wimblo').invitationDelivery,'link');
- for(const INVITATION_DELIVERY of ['email','true','LINK'])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY},'/srv/wimblo'),{message:'SaaS production INVITATION_DELIVERY must be unset or link.'});
+ for(const INVITATION_DELIVERY of ['mail','true','LINK'])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY},'/srv/wimblo'),{message:'SaaS production INVITATION_DELIVERY must be unset, link or email.'});
  for(const APP_ORIGIN of ['http://app.wimblo.example','http://localhost:3000',undefined])assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),INVITATION_DELIVERY:'link',APP_ORIGIN},'/srv/wimblo'),{message:'SaaS production requires APP_ORIGIN to be an exact HTTPS origin.'});
 });
 
@@ -200,4 +200,15 @@ test('a half backup credential pair is refused with documents on or off',()=>{
  const message='SaaS production requires BACKUP_AWS_ACCESS_KEY_ID and BACKUP_AWS_SECRET_ACCESS_KEY together, or neither.';
  for(const base of [validEnv(),documentsOff()])for(const half of ['BACKUP_AWS_ACCESS_KEY_ID','BACKUP_AWS_SECRET_ACCESS_KEY'])
   assert.throws(()=>resolveSaasRuntimeConfig({...base,[half]:'SYNTHETIC_HALF'},'/srv/wimblo'),{message},half);
+});
+
+test('emailed invitations need a provider token and a sender address, and are the only mode that reads them',()=>{
+ const mail={POSTMARK_SERVER_TOKEN:'synthetic-postmark-token',MAIL_FROM:'no-reply@wimblo.example'};
+ const on=resolveSaasRuntimeConfig({...validEnv(),...mail,INVITATION_DELIVERY:'email'},'/srv/wimblo');
+ assert.equal(on.invitationDelivery,'email');
+ assert.deepEqual(on.mail,{apiToken:'synthetic-postmark-token',from:'no-reply@wimblo.example'});
+ assert.equal(resolveSaasRuntimeConfig({...validEnv(),...mail},'/srv/wimblo').mail,null);
+ assert.ok(!JSON.stringify(on.publicMetadata()).includes('synthetic-postmark-token'));
+ for(const missing of [{POSTMARK_SERVER_TOKEN:''},{MAIL_FROM:''},{MAIL_FROM:'not-an-address'},{MAIL_FROM:'a@b.example\r\nBcc: x@y.example'},{MAIL_FROM:'a,b@c.example'},{MAIL_FROM:'a@b.example,'},{POSTMARK_SERVER_TOKEN:' '},{POSTMARK_SERVER_TOKEN:'POSTMARK_API_TEST'}])
+  assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...mail,...missing,INVITATION_DELIVERY:'email'},'/srv/wimblo'),{message:'SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.'});
 });

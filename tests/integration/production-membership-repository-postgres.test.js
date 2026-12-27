@@ -184,6 +184,27 @@ test('managed invitations bind current owners, recipients and single-use accepta
   assert.deepEqual((await rows(accepted.invitationId)).map(row=>row.action),['invitation.created','invitation.revoked']);
  });
 
+ await t.test('one workspace can invite an address 3 times and 50 addresses a day, revoked ones included',async()=>{
+  const tenant=randomUUID();
+  await sql("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Invitation limits','us-ca','us-east-1','us-east-1')",[tenant]);
+  const busy=await account(tenant),actor=await session(busy);
+  const send=async(email)=>{
+   const request=invite(email,actor);
+   await repo.createManagedInvitation(request);
+   await repo.revokeManagedInvitation({...actor,invitationId:request.invitationId,expectedVersion:1});
+  };
+  const limited=fn=>assert.rejects(fn,error=>error.code===C.UNAVAILABLE&&error.detail?.delivery==='limit');
+  for(let i=0;i<3;i++)await send('repeat@example.test');
+  await limited(()=>send('Repeat@Example.test'));
+  for(let i=0;i<47;i++)await send('person'+i+'@example.test');
+  await limited(()=>send('one-too-many@example.test'));
+  await repo.createManagedInvitation(invite());
+  const start=time;
+  time+=86400001;
+  try{await repo.createManagedInvitation(invite('repeat@example.test',await session(busy)));}
+  finally{time=start;}
+ });
+
  await t.test('expired, revoked and stale invitations cannot create an identity or membership',async()=>{
   for(const outcome of ['revoked','expired','issuer-suspended','email-drift','version-drift']){
    const request=invite(),input=acceptance(request);

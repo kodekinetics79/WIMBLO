@@ -466,6 +466,11 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
    // Do not reveal whether this address already belongs to an account.
    const at=currentTime();
    if(Date.parse(expiresAt)<=Date.parse(at))fail('Invitation must expire in the future.');
+   // Each invitation can send an email, and every workspace shares one sender. Revoked ones count too.
+   const {rows:[day]}=await session.query(
+    `SELECT count(*)::int AS workspace,(count(*) FILTER (WHERE normalized_email=$2))::int AS address
+     FROM wimblo_platform.invitations WHERE tenant_id=$1 AND created_at>$3::timestamptz-interval '24 hours'`,[tenant,normalizedEmail,at]);
+   if(day.address>=3||day.workspace>=50)persistenceFail(PERSISTENCE_CODES.UNAVAILABLE,'Invitation limit reached.',{delivery:'limit'});
    const {rows}=await session.query(
     `INSERT INTO wimblo_platform.invitations(invitation_id,tenant_id,token_hash,normalized_email,role,created_by,expires_at,created_at)
      SELECT $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz
