@@ -59,9 +59,10 @@ const FOUNDATION=[...TENANT_FOUNDATION_TABLES,'wimblo_platform.sensitive_audit']
 const goodRows=()=>[...TENANT_TABLES.map(relname=>({nspname:'public',relname})),...FOUNDATION].map(row=>({...row,relrowsecurity:true,relforcerowsecurity:true,isolating_policies:1}));
 const FUNCTIONS=['public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_write_gate()','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_current_tenant()','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'];
 
-function tenantSession({rls=goodRows(),privileges=[]}={}){
+function tenantSession({rls=goodRows(),privileges=[],reach=[]}={}){
  const seen={rlsParams:null,privilegeParams:null};
  const session={seen,async query(sql,params=[]){
+  if(sql.includes('/*role:unprotected-reach*/'))return {rows:reach.map(problem=>({problem}))};
   if(sql.includes('FROM pg_roles'))return {rows:[{name:'wimblo_tenant',rolsuper:false,rolbypassrls:false}]};
   if(sql.includes('/*role:rls-tables*/')){seen.rlsParams=params;return {rows:rls};}
   if(sql.includes('/*role:protected-privileges*/')){
@@ -89,6 +90,11 @@ test('boot accepts a correctly provisioned tenant role and asks about the platfo
  assert.equal(result.forced,true);
  assert.equal(result.tables,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+1);
  assert.deepEqual(session.seen.rlsParams[1],[...TENANT_FOUNDATION_TABLES,'wimblo_platform.sensitive_audit'].map(name=>name.split('.')[1]));
+});
+
+test('boot refuses a tenant role that can reach anything off its list, and names it',async()=>{
+ assert.match((await isolationFailure(tenantSession({reach:['relation public.leaky_view','membership in role neon_superuser']}))).message,
+  /leaky_view, membership in role neon_superuser/);
 });
 
 for(const table of TENANT_FOUNDATION_TABLES){

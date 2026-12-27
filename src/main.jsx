@@ -8,6 +8,8 @@ const mode=import.meta.env.VITE_WIMBLO_APP_MODE;
 // No default: an unset or unknown mode must not load any part of the old app.
 if(!['production','synthetic-evaluation','legacy'].includes(mode))throw new Error(`Unsupported Wimblo application mode: ${mode}`);
 async function loadEntry(){
+ // The operator console is its own entry: it shares no session, navigation or data with a workspace.
+ if(mode==='production'&&/^\/platform\/?$/.test(location.pathname)){const {default:PlatformConsole}=await import('./production/PlatformConsole.jsx');return <PlatformConsole/>;}
  if(mode==='production'){const {default:ProductionApp}=await import('./production/ProductionApp.jsx');return <ProductionApp mode="production"/>;}
  if(mode==='synthetic-evaluation'){
   const [{default:ProductionApp},{createSyntheticEvaluationClient}]=await Promise.all([import('./production/ProductionApp.jsx'),import('./production/syntheticEvaluationClient.js')]);

@@ -93,12 +93,15 @@ const CORE_TEAMS='wimblo_platform.core_teams';
 const CORE_TEAM_MEMBERS='wimblo_platform.core_team_members';
 export const CONTROL_PLANE_TABLES=Object.freeze([...CONTROL_CRUD_TABLES,CORE_TEAMS,CORE_TEAM_MEMBERS,CORE_ROLES]);
 const CONTROL_PLANE_SEQUENCE='wimblo_platform.control_audit_audit_id_seq';
-const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)']);
+const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']);
 const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
 export const SENSITIVE_AUDIT_TABLES=Object.freeze(['wimblo_platform.sensitive_audit']);
 export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_current_tenant()','public.wimblo_crm_write_gate()',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_payment_dues_chronology()','public.wimblo_crm_queue_notice()',...CONTROL_PLANE_FUNCTIONS,...TENANT_SECURITY_DEFINER_FUNCTIONS]);
-const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit']);
+// Operators are granted with the owner login only; the web role reads that list and manages operator sessions.
+const PLATFORM_OPERATORS='wimblo_platform.platform_operators';
+const OPERATOR_SESSIONS='wimblo_platform.operator_sessions';
+const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit',PLATFORM_OPERATORS,OPERATOR_SESSIONS]);
 
 const identifier=name=>{
  if(typeof name!=='string'||!/^[a-z_][a-z0-9_]{0,62}$/.test(name))persistenceFail(PERSISTENCE_CODES.INVALID,'A role name must be a simple lower-case identifier.');
@@ -187,6 +190,11 @@ export function controlPlaneRoleGrants(role){
   `GRANT EXECUTE ON FUNCTION wimblo_platform.runnable_tenant_ids() TO ${name}`,
   `GRANT EXECUTE ON FUNCTION wimblo_platform.dead_letter_count() TO ${name}`,
   `GRANT EXECUTE ON FUNCTION wimblo_platform.lock_first_owner_workspace(uuid) TO ${name}`,
+  `REVOKE ALL PRIVILEGES ON ${PLATFORM_OPERATORS}, ${OPERATOR_SESSIONS} FROM ${name}`,
+  `GRANT SELECT ON ${PLATFORM_OPERATORS} TO ${name}`,
+  `GRANT SELECT, INSERT, UPDATE ON ${OPERATOR_SESSIONS} TO ${name}`,
+  `GRANT EXECUTE ON FUNCTION wimblo_platform.platform_workspaces(uuid) TO ${name}`,
+  `GRANT EXECUTE ON FUNCTION wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text) TO ${name}`,
   `GRANT SELECT ON ${MIGRATION_LEDGER_TABLE} TO ${name}`
  ];
 }
@@ -238,12 +246,46 @@ export async function assertControlPlaneRole(session){
       OR (table_schema = 'wimblo_platform' AND table_name = ANY($2))`,[TENANT_TABLES,TENANT_FOUNDATION_TABLES.map(table=>table.split('.')[1])]);
  const exposed=business.filter(row=>row.has_business_access).map(row=>row.table_name);
  if(exposed.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,`The control-plane role "${role.name}" can access tenant business tables: ${exposed.join(', ')}.`);
+ const {rows:[operators]}=await session.query(
+  `/*role:operator-grant*/ SELECT has_any_column_privilege(current_user,$1,'INSERT,UPDATE') OR has_table_privilege(current_user,$1,'DELETE') AS writable`,[PLATFORM_OPERATORS]);
+ if(operators?.writable)persistenceFail(PERSISTENCE_CODES.ISOLATION,`The control-plane role "${role.name}" can change ${PLATFORM_OPERATORS}; only the owner login may grant operators.`);
  const {rows:[sequence]}=await session.query(`SELECT has_sequence_privilege(current_user,$1,'USAGE,SELECT') AS usable`,[CONTROL_PLANE_SEQUENCE]);
  if(!sequence?.usable)persistenceFail(PERSISTENCE_CODES.ISOLATION,`The control-plane role "${role.name}" cannot use the required control audit sequence.`);
  const {rows:functions}=await session.query(`SELECT signature,has_function_privilege(current_user,signature,'EXECUTE') AS executable FROM unnest($1::text[]) AS required(signature)`,[CONTROL_PLANE_FUNCTIONS]);
  const executable=new Map(functions.map(item=>[item.signature,item.executable])),missingFunctions=CONTROL_PLANE_FUNCTIONS.filter(signature=>!executable.get(signature));
  if(missingFunctions.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,`The control-plane role "${role.name}" cannot execute required runtime functions: ${missingFunctions.join(', ')}.`);
+ await assertNoUnprotectedReach(session,{who:`The control-plane role "${role.name}"`,relations:[...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit',PLATFORM_OPERATORS,OPERATOR_SESSIONS],functions:CONTROL_PLANE_FUNCTIONS});
  return {role:role.name,superuser:false,bypassRls:false,platformTables:CONTROL_PLANE_TABLES.length,businessTables:0,sequences:1,functions:CONTROL_PLANE_FUNCTIONS.length};
+}
+
+// The checks above cover the tables this build knows about. This covers what is actually in the database: a view
+// (it reads with its owner's rights), a table nobody listed, a definer function, or a role to SET ROLE into.
+// Lists what the role may touch and refuses anything else, so a new table, function or role membership is
+// closed until it is added to a list here. Row-level security on the listed tables is checked separately.
+async function assertNoUnprotectedReach(session,{who,relations,functions}){
+ const {rows}=await session.query(
+  `/*role:unprotected-reach*/
+   WITH open_schemas AS (
+    SELECT oid,nspname FROM pg_namespace
+     WHERE nspname NOT IN ('pg_catalog','information_schema') AND nspname !~ '^pg_(toast|temp)'
+       AND has_schema_privilege(current_user,oid,'USAGE'))
+   SELECT format('relation %s.%s',n.nspname,c.relname) AS problem
+     FROM pg_class c JOIN open_schemas n ON n.oid=c.relnamespace
+    WHERE c.relkind IN ('r','p','v','m','f')
+      AND NOT coalesce(c.oid = ANY(SELECT to_regclass(s) FROM unnest($1::text[]) AS listed(s)),false)
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
+      AND (has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE') OR has_table_privilege(current_user,c.oid,'DELETE,TRUNCATE'))
+   UNION ALL
+   SELECT format('function %s.%s(%s)',n.nspname,p.proname,oidvectortypes(p.proargtypes))
+     FROM pg_proc p JOIN open_schemas n ON n.oid=p.pronamespace
+    WHERE p.prosecdef AND has_function_privilege(current_user,p.oid,'EXECUTE')
+      AND NOT coalesce(p.oid = ANY(SELECT to_regprocedure(s) FROM unnest($2::text[]) AS listed(s)),false)
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')
+   UNION ALL
+   SELECT format('membership in role %s',r.rolname) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid
+    WHERE m.member=(SELECT oid FROM pg_roles WHERE rolname=current_user)`,
+  [[...relations,MIGRATION_LEDGER_TABLE],[...functions]]);
+ if(rows.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,`${who} can reach more than it should: ${rows.map(row=>row.problem).join(', ')}.`);
 }
 
 const TENANT_POLICY_EXPRESSIONS=['(tenant_id = wimblo_current_tenant())','(tenant_id = public.wimblo_current_tenant())'];
@@ -344,5 +386,6 @@ export async function assertRowLevelSecurityEffective(session){
   const details=[...exposedTables,...exposedFunctions,...missingFunctions.map(signature=>`${signature} (required execute missing)`)];
   persistenceFail(PERSISTENCE_CODES.ISOLATION,`The application role "${role.name}" has unsafe or incomplete control-plane privileges: ${details.join(', ')}.`);
  }
+ await assertNoUnprotectedReach(session,{who:`The application role "${role.name}"`,relations:[...TENANT_TABLES,...TENANT_FOUNDATION_TABLES,...SENSITIVE_AUDIT_TABLES],functions:TENANT_RUNTIME_FUNCTIONS});
  return {role:role.name,superuser:false,bypassRls:false,tables:TENANT_TABLES.length+tenantPlatformTables.length,forced:true,controlPlaneTables:0,tenantFunctions:TENANT_RUNTIME_FUNCTIONS.length};
 }

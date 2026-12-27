@@ -19,6 +19,7 @@
     "migrate:saas:production": "NODE_ENV=production node server/production/migrate.js",
     "bootstrap:saas:production": "NODE_ENV=production node server/production/bootstrap.js",
     "provision:tenant": "NODE_ENV=production node scripts/provision-tenant.mjs",
+    "platform:operator": "NODE_ENV=production node scripts/platform-operator.mjs",
     "test:production-foundation": "node --test tests/production-*.test.js && npm run verify:postgres-foundation && npm run test:discipline",
     "test": "node --test --test-concurrency=4 tests/*.test.js && node --test --test-concurrency=1 tests/serial/*.test.js",
     "test:discipline": "node scripts/tdd-gate.mjs",

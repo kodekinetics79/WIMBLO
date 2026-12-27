@@ -1,10 +1,10 @@
 // W03: receipt policy (78), giving statements (79), document files (80). Every migration here opens with the merge-inventory drift check and re-pins it to its own number.
-const driftCheck=area=>`DO $ddl$ BEGIN
+export const driftCheck=area=>`DO $ddl$ BEGIN
     IF public.wimblo_crm_merge_inventory_ok() IS DISTINCT FROM true THEN
      RAISE EXCEPTION 'Resolve schema drift before extending ${area}' USING ERRCODE='23514';
     END IF;
    END $ddl$`;
-const repin=version=>`DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
+export const repin=version=>`DO $ddl$ DECLARE expected text:=public.wimblo_crm_merge_inventory_fingerprint(); BEGIN
     EXECUTE format('CREATE OR REPLACE FUNCTION public.wimblo_crm_merge_inventory_ok() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS %L', 'SELECT (SELECT max(version) FROM public.wimblo_schema_migrations)=${version} AND public.wimblo_crm_merge_inventory_fingerprint()='||quote_literal(expected));
    END $ddl$`;
 const tenantIsolation=table=>[

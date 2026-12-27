@@ -129,6 +129,27 @@ Procedure:
 
 Slug uniqueness is enforced by the application, not by a database constraint: the `tenants` table has no slug column. The command takes advisory locks on the slug and key, then looks the slug and key up in earlier `tenant.provisioned` rows of `wimblo_platform.control_audit`. A tenant created any other way (direct SQL, `bootstrap:saas:production`) is invisible to that check, so provision additional tenants only through this command. The unit tests for the command (`tests/production-tenant-provisioning.test.js`, `tests/production-tenant-provisioning-cli.test.js`) are the only evidence this repository has for it; it has not been run against a real PostgreSQL, and the end-to-end invitation acceptance (sign-up, MFA enrolment, first sign-in) for a provisioned owner is UNVERIFIED.
 
+## Platform operators and the platform console
+
+The console at `/platform` lists every workspace (name, status, member count, modules, creation date), changes a workspace between active, suspended and legal hold with a recorded reason, and shows the platform activity log. It cannot read any workspace's business data. Suspension and legal hold end member sign-in, existing sessions, CRM connections and background jobs for that workspace. Creating a workspace stays in `provision:tenant`; closing, exporting and deleting one are not built.
+
+Operators are a separate identity from any workspace member. Grant and revoke them only from an operator environment holding the migration credential:
+
+```
+PLATFORM_CONFIRM=PLATFORM_OPERATOR MIGRATION_DATABASE_URL=... OPERATOR_EMAIL=... \
+OPERATOR_NAME=... OPERATOR_PASSWORD=... MFA_ENCRYPTION_KEY=... npm run platform:operator -- grant
+
+PLATFORM_CONFIRM=PLATFORM_OPERATOR MIGRATION_DATABASE_URL=... OPERATOR_EMAIL=... npm run platform:operator -- revoke
+```
+
+`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 14 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. There is no operator password or authenticator reset: revoke and grant a new address. Set the variables from a secret store or an environment file that is not committed, not on the command line, where shell history keeps them.
+
+Before deploying schema 81, check the live database (nothing here has been run against it):
+
+1. Neither web role (tenant or control) may be a member of any other role, or be able to reach a table, view or definer function that is not on its list, in any schema. Otherwise the new start-up check stops the web from starting and names what it found. Roles created in the Neon console are members of `neon_superuser`. `SELECT m.member::regrole, m.roleid::regrole FROM pg_auth_members m WHERE m.member IN ('<tenant role>'::regrole,'<control role>'::regrole);` must return no rows.
+2. `DATABASE_URL` should not be a transaction-pooling endpoint (for Neon, a `-pooler` host): the tenant scope is a session setting.
+3. Migrate with `npm run migrate:saas:production`, which also grants the control role its access to the new tables and functions.
+
 ## Owner invitation links
 
 With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`).
