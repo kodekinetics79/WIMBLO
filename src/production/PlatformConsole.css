@@ -1,0 +1,49 @@
+/* The operator console. Tokens and the focus ring come from production.css. */
+.platform-sign-in{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px}
+.platform-sign-in form{width:min(100%,400px);display:grid;gap:14px;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:28px}
+.platform-sign-in h1{font-size:1.375rem;font-weight:600;margin:0;text-wrap:balance}
+.platform-sign-in p{margin:0;font-size:.8125rem;line-height:1.55;color:var(--muted)}
+.platform-sign-in p.prod-inline-error{color:var(--alert)}
+.platform-sign-in a{color:var(--river)}
+.platform-shell label,.platform-sign-in label{display:grid;gap:5px;font-size:.8125rem;font-weight:500}
+.platform-shell textarea,.platform-sign-in input{font:inherit;font-size:1rem;min-height:44px;padding:9px 11px;border:1px solid var(--field-border);border-radius:6px;background:var(--paper);color:var(--ink);width:100%}
+.platform-shell textarea{min-height:5rem;resize:vertical}
+.platform-primary,.platform-quiet{min-height:44px;padding:8px 14px;border-radius:6px;font-weight:600;font-size:.8125rem;border:1px solid var(--river)}
+.platform-primary{background:var(--river);color:var(--paper)}
+.platform-primary:hover:not(:disabled){background:var(--accent-hover)}
+.platform-quiet{background:var(--paper);color:var(--river);border-color:var(--field-border)}
+.platform-quiet:hover:not(:disabled),.platform-quiet[aria-expanded=true]{background:var(--selected-context)}
+.platform-primary:disabled,.platform-quiet:disabled{opacity:.55;cursor:default}
+.platform-shell{min-height:100vh;font-size:.8125rem;line-height:1.55;font-variant-numeric:tabular-nums}
+.platform-shell ::selection,.platform-sign-in ::selection{background:var(--selected-context);color:var(--ink)}
+.platform-shell header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:10px clamp(16px,3vw,32px);background:var(--paper);border-bottom:1px solid var(--line)}
+.platform-shell header strong{font-size:1rem;margin-inline-end:auto}
+.platform-shell main{padding:24px clamp(16px,3vw,32px) 48px;max-width:1200px;margin:0 auto}
+.platform-shell h1{font-size:1.5rem;font-weight:600;margin:0}
+.platform-shell h2{font-size:1rem;font-weight:600;margin:40px 0 0}
+.platform-lead{margin:4px 0 16px;color:var(--muted)}
+.platform-table{width:100%;border-collapse:collapse;background:var(--paper);border:1px solid var(--line)}
+.platform-table th,.platform-table td{text-align:left;vertical-align:middle;padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.platform-table thead th{font-size:.75rem;font-weight:600;color:var(--muted);background:var(--surface-subtle)}
+.platform-table tbody th{font-weight:600}
+.platform-table .platform-number{text-align:right}
+.platform-status{display:inline-block;padding:2px 8px;border-radius:4px;font-weight:600;background:var(--success-surface);color:var(--success);white-space:nowrap}
+.platform-status.is-suspended,.platform-status.is-export_pending,.platform-status.is-deletion_scheduled{background:var(--warning-surface);color:var(--warning)}
+.platform-status.is-legal_hold,.platform-status.is-closed{background:var(--danger-surface);color:var(--alert)}
+.platform-actions{display:flex;flex-wrap:wrap;gap:8px}
+.platform-change{display:grid;gap:10px;max-width:640px}
+.platform-change p{margin:0}
+.platform-change-row td{background:var(--surface-subtle)}
+/* Narrow screens: each row becomes a labelled block, so nothing scrolls sideways. */
+@media(max-width:800px){
+ .platform-table,.platform-table tbody,.platform-table tr,.platform-table th,.platform-table td{display:block}
+ .platform-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .platform-table tr{border-bottom:1px solid var(--field-border);padding:6px 0}
+ .platform-table th,.platform-table td{border:0;padding:4px 12px}
+ .platform-table td[data-label]{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;align-items:center}
+ .platform-table td[data-label]::before{content:attr(data-label);color:var(--muted);font-size:.75rem}
+ .platform-table .platform-number{text-align:left}
+ .platform-status{justify-self:start}
+ .platform-shell header strong{flex-basis:100%}
+ .platform-shell header span{margin-inline-end:auto}
+}

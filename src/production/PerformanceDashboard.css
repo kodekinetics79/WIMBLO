@@ -1,0 +1,38 @@
+.perf-dashboard{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1.5rem}
+.perf-wide{grid-column:1/-1;min-width:0}
+.perf-panel{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:1.5rem;min-width:0;height:100%}
+.perf-panel h2{font-size:1rem;margin:0;color:var(--ink)}
+.perf-panel header p,.perf-note,.perf-rows p{font-size:.8125rem;color:var(--muted);margin:.25rem 0 0}
+.perf-panel .perf-takeaway{font-size:1.375rem;font-weight:600;color:var(--ink);margin:1rem 0 0}
+.perf-legend{display:flex;flex-wrap:wrap;gap:1rem;list-style:none;margin:1rem 0 0;padding:0;font-size:.8125rem;color:var(--secondary-ink)}
+.perf-legend li{display:flex;align-items:center;gap:.5rem}
+.perf-key{width:.75rem;height:.75rem;border-radius:2px}
+.perf-current{background:var(--river)}
+.perf-prior{background:var(--field-border)}
+.perf-plot{display:flex;gap:.5rem;margin-top:1.5rem}
+.perf-axis{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:12rem;font-size:.75rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.perf-months{flex:1;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));list-style:none;margin:0;padding:0;position:relative}
+.perf-month{display:flex;flex-direction:column;align-items:center;min-width:0}
+.perf-bars{display:flex;align-items:flex-end;justify-content:center;gap:2px;width:100%;height:12rem;border-bottom:1px solid var(--field-border)}
+.perf-bar{width:min(40%,1rem);border-radius:4px 4px 0 0;min-height:0}
+.perf-month-label{font-size:.75rem;color:var(--muted);margin-top:.5rem}
+.perf-month:hover .perf-bars,.perf-month:focus-visible .perf-bars{background:var(--surface-subtle)}
+/* The tip holds each month's figures for screen readers at all times and shows them on hover or focus. */
+.perf-tip{position:absolute;left:0;right:0;bottom:100%;margin-inline:auto;width:max-content;max-width:100%;padding:.5rem .75rem;border-radius:6px;background:var(--ink);color:var(--paper);font-size:.8125rem;text-align:center;opacity:0;pointer-events:none}
+.perf-month:hover .perf-tip,.perf-month:focus .perf-tip{opacity:1}
+.perf-table{margin-top:1rem;font-size:.8125rem}
+.perf-table summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--river)}
+.perf-table table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.perf-table th,.perf-table td{text-align:right;padding:.5rem;border-bottom:1px solid var(--line)}
+.perf-table th:first-child{text-align:left}
+.perf-rows{list-style:none;margin:1rem 0 0;padding:0;display:grid;gap:1rem}
+.perf-row-head{display:flex;justify-content:space-between;flex-wrap:wrap;gap:.25rem .75rem;font-size:.8125rem;color:var(--secondary-ink);font-variant-numeric:tabular-nums}
+.perf-row-head strong{color:var(--ink);overflow-wrap:anywhere}
+.perf-track{height:.5rem;margin-top:.5rem;border-radius:4px;background:var(--surface-subtle);overflow:hidden}
+.perf-fill{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--river)}
+@media (max-width:900px){.perf-dashboard{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){
+  .perf-panel{padding:1rem}
+  .perf-month:nth-child(even) .perf-month-label{visibility:hidden}
+}
+@media (forced-colors:active){.perf-current,.perf-fill{background:CanvasText}.perf-prior{background:GrayText}}
