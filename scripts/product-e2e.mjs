@@ -32,6 +32,9 @@ try{
  }else if(process.argv.includes('--intelligence-priorities')){
   const {runIntelligencePriorities}=await import('../tests/e2e/intelligence-priorities.mjs');
   console.log('INTELLIGENCE_PRIORITIES_RESULT '+JSON.stringify(await runIntelligencePriorities({root,chrome})));
+ }else if(process.argv.includes('--offline-payments')){
+  const {runOfflinePayments}=await import('../tests/e2e/offline-payments.mjs');
+  console.log('OFFLINE_PAYMENTS_RESULT '+JSON.stringify(await runOfflinePayments({root,chrome})));
  }else if(process.argv.includes('--payment-sources')){
   const {runPaymentSources}=await import('../tests/e2e/payment-sources.mjs');
   console.log('PAYMENT_SOURCES_RESULT '+JSON.stringify(await runPaymentSources({root,chrome})));

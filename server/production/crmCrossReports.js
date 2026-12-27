@@ -80,7 +80,9 @@ export const CROSS_REPORTS=Object.freeze({
  // membership has not been cancelled. Assessed and net settled stand side by side; no balance is worked out, because no
  // rule for fees exists. A posted settlement never changes, so refunds and losses made after posting come off its net
  // here; its net already leaves out earlier ones. A settlement with an open dispute is not settled and is left out.
- dues_settled:report(['membership_dues','settlements'],['enrollmentId','termVersion','assessedAt','assessedText','assessedMinor','netSettledText','netSettledMinor',
+ // Money recorded by hand stands in its own rows: it belongs to the term, so it shows against whichever version of the
+ // dues is current, and stays listed after a cancellation for as long as some of it is held.
+ dues_settled:report(['membership_dues','settlements','offline_payments'],['enrollmentId','termVersion','assessedAt','assessedText','assessedMinor','netSettledText','netSettledMinor',
    'currency','currencyScale','settlementSource','recordType','settlementStatus'],
   datasets=>`${MERGED}, settled AS (
     SELECT e.enrollment_id,e.term_version,e.source_version,s.currency,s.currency_scale,sum(s.net_minor-later.returned) AS net
@@ -93,23 +95,33 @@ export const CROSS_REPORTS=Object.freeze({
        COALESCE(sum(CASE WHEN v.type='dispute' THEN v.amount_minor WHEN v.type IN ('release','loss') THEN -v.amount_minor ELSE 0 END),0) AS disputed
       FROM payment_postings p JOIN payment_events v ON v.tenant_id=$1 AND v.intent_id=p.intent_id
       WHERE p.tenant_id=$1 AND p.settlement_id=s.settlement_id) later
-    WHERE e.kind='dues' AND e.linked AND s.status='posted' AND later.disputed=0 GROUP BY 1,2,3,4,5
+    WHERE e.kind='dues' AND e.linked AND s.status='posted' AND later.disputed=0
+     AND NOT EXISTS(SELECT 1 FROM membership_terms c WHERE c.tenant_id=$1 AND c.enrollment_id=e.enrollment_id AND c.action='cancel')
+    GROUP BY 1,2,3,4,5
+   ), by_hand AS (
+    SELECT offline_payments.enrollment_id,offline_payments.term_version,offline_payments.currency,offline_payments.currency_scale,
+      sum(offline_payments.net_minor) AS net
+    FROM ${datasets.offline_payments.source}
+    WHERE offline_payments.status='Received' GROUP BY 1,2,3,4 HAVING sum(offline_payments.net_minor)>0
+   ), found AS (
+    SELECT enrollment_id,term_version,source_version AS dues_version,currency,currency_scale,net,
+      'Settlements entered by staff' AS settlement_source,'Test only' AS record_type,'Posted, test only, no money moved' AS settlement_status FROM settled
+    UNION ALL SELECT enrollment_id,term_version,NULL,currency,currency_scale,net,
+      'Payments recorded by hand','Recorded by hand','Received, entered by staff' FROM by_hand
    )
    SELECT p.display_name AS person_name,p.party_id AS person_id,a.enrollment_id,r.term_version,membership_dues.assessed_at,
      membership_dues.amount_text AS assessed_text,membership_dues.amount_minor AS assessed_minor,
      ${exactText('a.currency','a.net','a.currency_scale')} AS net_settled_text,a.net AS net_settled_minor,
-     a.currency,a.currency_scale,
-     'Settlements entered by staff' AS settlement_source,'Test only' AS record_type,'Posted, test only, no money moved' AS settlement_status
+     a.currency,a.currency_scale,a.settlement_source,a.record_type,a.settlement_status
    FROM ${datasets.membership_dues.source}
    JOIN membership_dues r ON r.tenant_id=$1 AND r.request_id=membership_dues.request_id
-   JOIN settled a ON a.enrollment_id=r.enrollment_id AND a.term_version=r.term_version AND a.source_version=r.version
-     AND a.currency=membership_dues.currency AND a.currency_scale=membership_dues.currency_scale
+   JOIN found a ON a.enrollment_id=r.enrollment_id AND a.term_version=r.term_version AND (a.dues_version IS NULL OR a.dues_version=r.version)
+     AND a.currency=r.currency AND a.currency_scale=r.currency_scale
    JOIN membership_terms t ON t.tenant_id=$1 AND t.enrollment_id=r.enrollment_id AND t.version=r.term_version
    ${SURVIVOR('t')}
    JOIN parties p ON p.tenant_id=$1 AND p.party_id=COALESCE(m.person_id,t.party_id)
    WHERE membership_dues.status='assessed' AND ${utcDay('membership_dues.assessed_at')} BETWEEN $2::date AND $3::date
-     AND NOT EXISTS(SELECT 1 FROM membership_terms c WHERE c.tenant_id=$1 AND c.enrollment_id=r.enrollment_id AND c.action='cancel')
-   ORDER BY p.display_name,p.party_id,a.enrollment_id,r.term_version,a.currency`)
+   ORDER BY p.display_name,p.party_id,a.enrollment_id,r.term_version,a.currency,a.settlement_source`)
 });
 
 const reportFor=key=>Object.hasOwn(CROSS_REPORTS,key)?CROSS_REPORTS[key]:persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Report was not found.');

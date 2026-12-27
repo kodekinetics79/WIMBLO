@@ -272,6 +272,51 @@ test('Cross-module reports add each record once and follow each source',{timeout
   assert.deepEqual(await shown(earlier),[['USD 34.00',3400]]);
  });
 
+ // Hand payments are recorded through the real screens' API.
+ await t.test('settled dues also list money recorded by hand: what is still held, once a term, and never as a test',async()=>{
+  const key=()=>({requestId:randomUUID()}),reason='Local reporting check',offline='/api/payments/offline';
+  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'By hand',description:'Local',active:true});
+  const member=async name=>{
+   const partyId=(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
+   const {enrollmentId}=await owner('/api/membership/enrollments',{...key(),partyId,partyVersion:1,planId:plan,planVersion:1,startsOn:day(5),endsOn:day(-30),reason});
+   const dues=(expectedVersion,action,amountMinor)=>owner(`/api/membership/enrollments/${enrollmentId}/dues/1`,
+    {...key(),expectedTermVersion:1,expectedVersion,action,amountMinor,currency:'USD',currencyScale:2,reason});
+   await dues(0,'assess',5000);
+   const receive=(amountMinor,method='cash',reference=null)=>owner(offline,{...key(),kind:'dues',sourceId:enrollmentId,termVersion:1,duesVersion:1,
+    amountMinor,currency:'USD',currencyScale:2,method,reference,receivedOn:day(2),confirmDuplicate:false});
+   const change=(payment,action,extra)=>owner(`${offline}/${payment.paymentId}/${action}`,{...key(),expectedVersion:payment.version,reason,...extra});
+   return {enrollmentId,dues,receive,change};
+  };
+  const shown=async item=>(await run(owner,'dues_settled')).rows.filter(row=>row.enrollmentId===item.enrollmentId)
+   .map(row=>[row.assessedText,row.netSettledText,row.netSettledMinor,row.settlementSource,row.recordType,row.settlementStatus]);
+  const hand=(assessed,held,minor)=>[[assessed,held,minor,'Payments recorded by hand','Recorded by hand','Received, entered by staff']];
+  const two=await member('Max');
+  await two.receive(1000);await two.receive(1500,'cheque','CHQ-7');
+  assert.deepEqual(await shown(two),hand('USD 50.00','USD 25.00',2500),'two payments, one row');
+  const part=await member('Ned');
+  const kept=await part.receive(3000);
+  await part.change(kept,'return',{amountMinor:1000,returnedOn:day(1)});
+  assert.deepEqual(await shown(part),hand('USD 50.00','USD 20.00',2000));
+  const back=await member('Oda');
+  await back.change(await back.receive(3000),'return',{amountMinor:3000,returnedOn:day(1)});
+  assert.deepEqual(await shown(back),[],'all of it returned');
+  const voided=await member('Pia');
+  await voided.change(await voided.receive(3000),'void',{});
+  assert.deepEqual(await shown(voided),[]);
+  // The money belongs to the term: a reassessment keeps it, and so does a cancellation.
+  const reassessed=await member('Quin');
+  await reassessed.receive(1000);
+  await reassessed.dues(1,'void',5000);
+  assert.deepEqual(await shown(reassessed),[],'voided dues are not listed');
+  await reassessed.dues(2,'assess',7000);
+  assert.deepEqual(await shown(reassessed),hand('USD 70.00','USD 10.00',1000));
+  const cancelled=await member('Rae');
+  await cancelled.receive(1200);
+  await owner(`/api/membership/enrollments/${cancelled.enrollmentId}/cancel`,{...key(),expectedVersion:1,reason});
+  assert.deepEqual(await shown(cancelled),hand('USD 50.00','USD 12.00',1200));
+  for(const row of (await run(owner,'dues_settled')).rows.filter(row=>row.recordType!=='Test only'))assert.doesNotMatch(JSON.stringify(row),/test/i);
+ });
+
  await t.test('a membership covers no day from its cancellation, and none if cancelled before it began',async()=>{
   const names=['Never Began','Gone On New Year','Left In February'];
   await seed(async db=>{
@@ -320,6 +365,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
   assert.ok(text.split('\r\n').some(line=>line.startsWith(`'${FORMULA},`)),text);
   const settled=await file(owner,'dues_settled');
   assert.match(settled,/Settlements entered by staff,Test only,"Posted, test only, no money moved"/);
+  assert.match(settled,/USD 25\.00,2500,USD,2,Payments recorded by hand,Recorded by hand,"Received, entered by staff"/);
   assert.doesNotMatch(settled,/\bpaid\b/i);
   await file(owner,'event_then_giving');
   const {rows}=await privileged("SELECT action,target_type,target_id,details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND target_type='cross_report' ORDER BY target_id DESC",tenantId);
@@ -434,7 +480,10 @@ test('Cross-module reports add each record once and follow each source',{timeout
     `${id('st','n')},1,'post','posted',${id('i','n')},1,${id('post','n')},'SAR',2,1001+n,1,0,0,1000+n,${id('actor',1)},${id('stq','n')}`);
    await insert('payment_source_events','settlement_id,version,kind,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id',
     `${id('st','n')},1,'dues',${id('m','n')},1,1,true,${id('actor',1)},${id('srcq','n')}`);
-   for(const table of ['parties','membership_plans','event_sessions','volunteer_shifts','fundraising_gifts','event_registrations','volunteer_signups','volunteer_hour_events','membership_terms','membership_dues','payment_settlements','payment_source_events'])await db.query('ANALYZE '+table);
+   // Money recorded by hand against the same terms, so the dues report reads both kinds at this size.
+   await insert('payment_offline_events','payment_id,version,action,status,kind,enrollment_id,term_version,dues_version,amount_minor,currency,currency_scale,method,received_on,actor_identity_id,request_id,at',
+    `${id('h','n')},1,'record','received','dues',${id('m','n')},1,1,100,'SAR',2,'cash',${on},${id('actor',1)},${id('handq','n')},${at}`);
+   for(const table of ['payment_offline_events','parties','membership_plans','event_sessions','volunteer_shifts','fundraising_gifts','event_registrations','volunteer_signups','volunteer_hour_events','membership_terms','membership_dues','payment_settlements','payment_source_events'])await db.query('ANALYZE '+table);
   });
   const timed=async(label,work)=>{const start=performance.now(),result=await work();t.diagnostic(`${label}: ${Math.round(performance.now()-start)} ms`);return result;};
   const longest={from:day(366),to:day(0)};
@@ -444,7 +493,8 @@ test('Cross-module reports add each record once and follow each source',{timeout
    assert.equal(result.rows.length,1000,key);assert.equal(result.truncated,true);
    // One event holds at most 10,000 people, so its report always fits one file.
    if(key!=='event_then_giving')assert.equal((await timed(`${key} export of 366 days, refused`,()=>file(other,key,extra,422))).code,'REPORT_TOO_LARGE');
-   const short=key==='event_then_giving'?{from:day(365),to:day(0),eventId:event,withinDays:366}:{from:day(130),to:day(30)};
+   // Each seeded term has a settlement row and a hand row, so this report fills a file over half as many days.
+   const short=key==='event_then_giving'?{from:day(365),to:day(0),eventId:event,withinDays:366}:{from:day(key==='dues_settled'?80:130),to:day(30)};
    const text=await timed(`${key} export, a shorter period`,()=>file(other,key,short));
    assert.ok(text.split('\r\n').length>4000,`${key} ${text.split('\r\n').length}`);
   }

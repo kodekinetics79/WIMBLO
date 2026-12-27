@@ -31,7 +31,10 @@ function setup(name,reply,props={},source){
  const Component=component({...React,
   useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
   useRef(v){return state[i++]??={current:v};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}},source)[name];
- const client={request:async(path,options)=>{calls.push({path,...options});return reply(path,options,calls.length);}};
+ const client={request:async(path,options)=>{
+  // The payment status read has its own tests; it is not one of the dues calls counted here.
+  if(path.startsWith('/payment-status?'))return path.split('ids=')[1].split(',').map(item=>({id:item.split(':')[0],part:item.split(':')[1],status:'unpaid'}));
+  calls.push({path,...options});return reply(path,options,calls.length);}};
  const tree=()=>{i=0;effects.length=0;return Component({client,access,...props});};
  const click=label=>{
   const el=find(tree(),n=>n.type==='button'&&(n.props.children===label||n.props['aria-label']===label));

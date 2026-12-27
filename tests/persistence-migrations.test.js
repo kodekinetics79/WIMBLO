@@ -213,12 +213,12 @@ test('the application role receives only the grants it needs, and its name is va
  const events=['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions'];
  const volunteers=['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'];
  const intelligence=['intelligence_requests','intelligence_policy_events'];
- const payments=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events'];
+ const payments=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events'];
  const service=['service_requests','service_queues','service_cases','service_case_tasks'];
  const membership=['membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues'];
  const marketing=['marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'];
  // Events and Volunteer each grant column updates on two tables. Marketing records are append-only.
- assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+22+19+events.length+volunteers.length+marketing.length+membership.length+service.length+payments.length+intelligence.length+10);
+ assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+22+20+events.length+volunteers.length+marketing.length+membership.length+service.length+payments.length+intelligence.length+10);
  assert.ok(grants.includes('GRANT USAGE ON SCHEMA wimblo_platform TO wimblo_app'));
  for(const table of TENANT_TABLES.filter(name=>!['tenants','object_metadata','crm_party_merges','crm_report_schedules','crm_notices','sales_products'].includes(name))){
   const expected=[...events,...volunteers,...marketing,...membership,...service,...payments,...intelligence,'grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_receipt_policies','fundraising_document_files','party_contact_holds'].includes(table)

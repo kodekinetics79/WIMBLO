@@ -42,6 +42,7 @@ const MEMBERSHIP_REFERENCES=Object.freeze({
  payment_requests:['actor_identity_id'],payment_intents:['actor_identity_id'],
  payment_settlements:['actor_identity_id'],payment_postings:['actor_identity_id'],
  payment_source_events:['actor_identity_id'],
+  payment_offline_events:['actor_identity_id'],
  intelligence_requests:['actor_identity_id'],intelligence_policy_events:['actor_identity_id'],
  volunteer_opportunities:['created_by_identity_id'],volunteer_shifts:['created_by_identity_id'],volunteer_signups:['created_by_identity_id'],
  volunteer_activities:['actor_identity_id'],volunteer_requests:['actor_identity_id'],volunteer_hour_events:['actor_identity_id'],
