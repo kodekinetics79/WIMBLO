@@ -72,11 +72,60 @@ test('refusals read the same, and waiting or an unconfirmed result say what to d
   assert.match(await message(503),/try signing in with the new password/i);
 });
 
-test('the fixed help for a forgotten password asks for no email',()=>{
-  const app=source('ProductionApp');
-  const help=app.match(/<details className="auth-forgot">.*?<\/details>/s)?.[0]??'';
-  assert.match(help,/Forgotten password\?/);assert.match(help,/does not send reset emails/);
-  assert.doesNotMatch(help,/<input|<button|<form/);
+// The panel under "Forgotten password?" on the sign-in screen.
+function panel(reply){
+  const requests=[];
+  const client={request:async(path,options={})=>{requests.push({path,...options});return reply(path,options);}};
+  const h=harness('ForgottenPassword',{client});
+  const render=()=>h.render();
+  const open=async()=>{find(render(),node=>node.type==='details').props.onToggle({currentTarget:{open:true}});await flush();};
+  const html=()=>renderToStaticMarkup(render());
+  return {requests,render,open,html};
+}
+
+test('with reset email off, the help asks for no email address',async()=>{
+  const h=panel(()=>({email:false}));
+  assert.equal(h.requests.length,0,'Nothing is asked until the help is opened');
+  await h.open();
+  assert.match(h.html(),/Forgotten password\?/);assert.match(h.html(),/does not send reset emails/);
+  assert.doesNotMatch(h.html(),/<input|<button|<form/);
+  assert.deepEqual(h.requests.map(r=>r.path),['/auth/password-reset']);
+});
+
+test('with reset email on, one address is sent once and the answer does not say whether it has an account',async()=>{
+  const h=panel(path=>path==='/auth/password-reset'?{email:true}:{ok:true});
+  await h.open();
+  // Not type="email": the browser checks that inside the sign-in form, and a half-typed address would block "Sign in".
+  assert.match(h.html(),/<label>Email address<input type="text" inputMode="email"/);
+  assert.doesNotMatch(h.html(),/type="email"|disabled=""/);
+  // The help sits inside the sign-in form: no second form, and nothing that could stop "Sign in".
+  assert.doesNotMatch(h.html(),/<form|required|type="submit"/);
+  find(h.render(),node=>node.type==='input').props.onChange({target:{value:' person@example.test '}});
+  let prevented=0;
+  await find(h.render(),node=>node.type==='input').props.onKeyDown({key:'Enter',preventDefault(){prevented++;}});
+  assert.equal(prevented,1,'Enter must not submit the sign-in form');
+  assert.deepEqual(h.requests[1],{path:'/auth/password-reset/request',method:'POST',body:{email:'person@example.test'}});
+  assert.match(h.html(),/role="status"[^>]*>If that address has a Wimblo account with two-step verification/);
+});
+
+test('a refused or unreachable request says what to do and keeps the form',async()=>{
+  for(const [status,text] of [[400,/Enter the email address/],[429,/Too many attempts/],[500,/could not be sent/]]){
+    const h=panel(path=>{if(path==='/auth/password-reset')return {email:true};throw Object.assign(new Error(),{status});});
+    await h.open();
+    find(h.render(),node=>node.type==='input').props.onChange({target:{value:'a@b.test'}});
+    await find(h.render(),node=>node.type==='button').props.onClick();
+    assert.match(h.html(),text);assert.match(h.html(),/<input/);
+    assert.match(h.html(),/aria-invalid="true" aria-describedby="forgotten-error"/);assert.match(h.html(),/id="forgotten-error"/);
+  }
+});
+
+test('when the check itself fails, the help does not claim email is off, and asks again next time',async()=>{
+  let fail=true;
+  const h=panel(()=>{if(fail)throw new Error('offline');return {email:true};});
+  await h.open();
+  assert.match(h.html(),/could not check/i);assert.doesNotMatch(h.html(),/does not send reset emails/);
+  fail=false;await h.open();
+  assert.match(h.html(),/<input/);
 });
 
 function browser(hash){

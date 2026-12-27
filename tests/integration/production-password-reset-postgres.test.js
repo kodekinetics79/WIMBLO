@@ -248,3 +248,25 @@ test('the public route is limited per link and per address',async t=>{
  for(let i=0;i<11;i++)spread.push((await f.complete('junk-'+i,fresh(),{'X-Forwarded-For':'192.0.2.7'})).status);
  assert.deepEqual(spread,[409,409,409,409,409,409,409,409,409,409,429]);
 });
+
+test('emailed resets stop at three a day for an account, even when asked for at once, and an operator can still issue one',async t=>{
+ const f=await fixture(t),person=f.accounts.desktop.viewer,sent=[];
+ const resets=createPasswordResets({repository:createControlRepository({pool:f.controlPool}),secret:derivePasswordResetSecret(f.sessionSecret),
+  linkOrigin:f.origin,passwordHash:hashPassword,deliver:async message=>sent.push(message),log:line=>assert.fail(line.event)});
+ await Promise.all(Array.from({length:5},()=>resets.request({email:person.email})));
+ assert.equal(sent.length,3);
+ const issued=(await f.audit(person.identityId)).filter(row=>row.action==='identity.password_reset.issued');
+ assert.deepEqual(issued.map(row=>row.details.operator),['self-service','self-service','self-service']);
+ const byOperator=await f.command(person);
+ assert.equal((await f.complete(byOperator.token,fresh())).status,200);
+});
+
+test('an emailed request does not cancel a link an operator has just issued',async t=>{
+ const f=await fixture(t),person=f.accounts.desktop.viewer,sent=[];
+ const resets=createPasswordResets({repository:createControlRepository({pool:f.controlPool}),secret:derivePasswordResetSecret(f.sessionSecret),
+  linkOrigin:f.origin,passwordHash:hashPassword,deliver:async message=>sent.push(message),log:line=>assert.fail(line.event)});
+ const byOperator=await f.command(person);
+ await resets.request({email:person.email});
+ assert.equal(sent.length,0);
+ assert.equal((await f.complete(byOperator.token,fresh())).status,200);
+});

@@ -1,4 +1,4 @@
-// Operator-run password reset without email. Only scripts/reset-password.mjs starts one; the web app can only finish one.
+// Password reset. scripts/reset-password.mjs starts one for an operator; the web app starts one only by email, when email delivery is configured.
 import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
@@ -6,6 +6,9 @@ import {claimSigner,passwordRule} from './identityService.js';
 import {identitySecurityBinding} from './mfaService.js';
 
 export const RESET_TTL_MS=30*60*1000;
+export const EMAILED_RESETS_PER_DAY=3;
+export const EMAIL_QUEUE_LIMIT=100;
+const stderrLog=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 export const derivePasswordResetSecret=sessionSecret=>createHmac('sha256',sessionSecret).update('wimblo/password-reset/v1').digest('base64url');
 
 const resetClaims=z.strictObject({
@@ -13,11 +16,12 @@ const resetClaims=z.strictObject({
  expiresAt:z.string().datetime(),nonce:z.string().min(1),binding:z.string().regex(/^[a-f0-9]{64}$/)
 });
 const completion=z.strictObject({token:z.unknown(),password:passwordRule});
+const emailRequest=z.strictObject({email:z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+$/)});
 // One answer for every way a link can fail.
 const unavailable=()=>persistenceFail(PERSISTENCE_CODES.CONFLICT,'Reset link is invalid or unavailable.');
 const refuse=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 
-export function createPasswordResets({repository,secret,linkOrigin=null,passwordHash,clock=()=>new Date()}={}){
+export function createPasswordResets({repository,secret,linkOrigin=null,passwordHash,deliver=null,log=stderrLog,clock=()=>new Date()}={}){
  const signer=claimSigner(secret);
  const now=()=>new Date(clock()).getTime();
  const claimsOf=token=>{const parsed=resetClaims.safeParse(signer.open(token));return parsed.success?parsed.data:null;};
@@ -33,11 +37,53 @@ export function createPasswordResets({repository,secret,linkOrigin=null,password
   if(identity.status!=='active')refuse('This account is suspended or closed. A reset cannot reactivate it.');
   const withoutTwoStep=(await repository.getMfaState(identity.identityId))?.state!=='active';
   if(withoutTwoStep&&!allowWithoutTwoStep)refuse('This account has no two-step verification, so whoever holds the link could enrol their own. A second confirmation is required.');
-  const resetId=randomUUID(),expiresAt=new Date(now()+RESET_TTL_MS).toISOString(),binding=identitySecurityBinding(identity);
-  const token=signer.sign({kind:'password-reset-v1',resetId,identityId:identity.identityId,expiresAt,nonce:randomBytes(32).toString('base64url'),binding});
-  await repository.issuePasswordReset({identityId:identity.identityId,resetId,token,binding,expiresAt,withoutTwoStep,actorIdentityId:actor.identityId,operator:actor.label});
+  const {resetId,token,expiresAt}=await record(identity,{withoutTwoStep,actorIdentityId:actor.identityId,operator:actor.label});
   // The fragment is never sent to a server, so the link stays out of request logs.
   return {link:`${linkOrigin}/#reset=${token}`,resetId,expiresAt};
+ }
+
+ async function record(identity,details){
+  const resetId=randomUUID(),expiresAt=new Date(now()+RESET_TTL_MS).toISOString(),binding=identitySecurityBinding(identity);
+  const token=signer.sign({kind:'password-reset-v1',resetId,identityId:identity.identityId,expiresAt,nonce:randomBytes(32).toString('base64url'),binding});
+  const recorded=await repository.issuePasswordReset({identityId:identity.identityId,resetId,token,binding,expiresAt,...details});
+  return {resetId,token,expiresAt,recorded};
+ }
+
+ // One at a time, so a flood of requests cannot take the connection that signing in needs.
+ let waiting=0,turn=Promise.resolve(),dropping=false;
+ function queued(work){
+  if(waiting>=EMAIL_QUEUE_LIMIT){
+   if(!dropping)log({level:'error',event:'password_reset_requests_dropped'});
+   dropping=true;
+   return Promise.resolve(null);
+  }
+  waiting++;
+  const done=turn.then(work);
+  turn=done.catch(()=>{}).then(()=>{if(--waiting===0)dropping=false;});
+  return done;
+ }
+
+ // Only an account with two-step verification is emailed: there, reading the mailbox is not enough to sign in.
+ async function prepare(address){
+  const identity=await repository.findIdentityByEmail(address.toLowerCase());
+  if(identity?.status!=='active'||(await repository.getMfaState(identity.identityId))?.state!=='active')return null;
+  const {token,expiresAt,recorded}=await record(identity,{withoutTwoStep:false,actorIdentityId:null,operator:'self-service',dailyLimit:EMAILED_RESETS_PER_DAY});
+  return recorded?{email:identity.normalizedEmail,token,expiresAt}:null;
+ }
+ // Sending is outside the queue: a slow provider must not hold up the next person.
+ async function emailLink(address){
+  const message=await queued(()=>prepare(address));
+  if(message)await deliver(message);
+ }
+
+ const emailEnabled=Boolean(deliver&&linkOrigin);
+ // Refuses a malformed request at once. The rest runs after the caller has answered, so neither the reply
+ // nor its timing says whether the address has an account.
+ function request(input){
+  const parsed=emailRequest.safeParse(input);
+  if(!parsed.success)refuse('Enter the email address you sign in with.');
+  if(!emailEnabled)return Promise.resolve();
+  return emailLink(parsed.data.email).catch(()=>log({level:'error',event:'password_reset_request_failed'}));
  }
 
  async function cancel({email,actor}){
@@ -55,5 +101,5 @@ export function createPasswordResets({repository,secret,linkOrigin=null,password
   return {ok:true};
  }
 
- return Object.freeze({issue,cancel,complete,resetIdOf:token=>claimsOf(token)?.resetId??null});
+ return Object.freeze({issue,cancel,complete,request,emailEnabled,resetIdOf:token=>claimsOf(token)?.resetId??null});
 }

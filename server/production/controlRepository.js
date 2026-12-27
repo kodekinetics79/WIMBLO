@@ -238,12 +238,25 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
  const resetAudit=(session,id,resetId,action,{actorIdentityId,details={},at})=>
   appendAuditWith(session,{identityId:id,actorIdentityId,action:`identity.password_reset.${action}`,targetType:'password_reset',targetId:resetId,details,at});
 
- async function issuePasswordReset({identityId,resetId,token,binding,expiresAt,withoutTwoStep,actorIdentityId=null,operator}){
+ async function issuePasswordReset({identityId,resetId,token,binding,expiresAt,withoutTwoStep,actorIdentityId=null,operator,dailyLimit=null}){
   const id=uuid(identityId,'Identity ID'),reset=uuid(resetId,'Reset ID'),at=currentTime();
   const details={operator:text(operator,'Operator label',200),tokenDigest:digest(token),expiresAt:date(expiresAt,'Reset expiry'),withoutTwoStep:withoutTwoStep===true};
-  await transaction(async session=>{
+  return transaction(async session=>{
    await lockUnchanged(session,id,hash(binding));
+   // Counted under the identity lock, so requests arriving together cannot pass the limit.
+   if(dailyLimit!==null){
+    // A request from the sign-in page must not cancel a link an operator has handed over and that still works.
+    const latest=await latestReset(session,id);
+    if(latest?.action==='identity.password_reset.issued'&&latest.details.operator!==details.operator&&latest.details.expiresAt>at)return false;
+    // shortcut: no index for this count, add one on control_audit(identity_id,action,at) when the table is large.
+    const {rows}=await session.query(
+     `SELECT count(*)::int AS count FROM wimblo_platform.control_audit
+      WHERE identity_id=$1 AND action='identity.password_reset.issued' AND details->>'operator'=$2 AND at>$3::timestamptz-interval '24 hours'`,
+     [id,details.operator,at]);
+    if(rows[0].count>=dailyLimit)return false;
+   }
    await resetAudit(session,id,reset,'issued',{actorIdentityId,details,at});
+   return true;
   });
  }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createInvitationMailer,invitationDeliveryFor} from '../server/production/mail.js';
+import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor} from '../server/production/mail.js';
 
 const invite={email:'new@example.test',token:'abc.def~1',expiresAt:'2026-12-30T10:00:00.000Z'};
 const mailer=(fetch,log=()=>{})=>createInvitationMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',fetch,log});
@@ -48,4 +48,24 @@ test('only a configuration with mail settings gets a deliverer, linked to the ap
   {fetch:async(url,init)=>{sent=JSON.parse(init.body);return {ok:true,status:200,json:async()=>({ErrorCode:0})};}});
  await deliver(invite);
  assert.ok(sent.TextBody.includes('https://other.example/#invitation=abc.def~1'));
+});
+
+test('a password reset email carries the link in the fragment, with tracking off',async()=>{
+ const sent=[];
+ const fetch=async(url,init)=>{sent.push(JSON.parse(init.body));return {ok:true,status:200,json:async()=>({ErrorCode:0})};};
+ await passwordResetDeliveryFor({mail:{apiToken:'server-token',from:'no-reply@wimblo.example'},appOrigin:'https://app.wimblo.example'},{fetch})(
+  {email:'person@example.test',token:'abc.def',expiresAt:'2026-12-30T10:00:00.000Z'});
+ assert.equal(sent[0].To,'person@example.test');assert.equal(sent[0].Subject,'Reset your Wimblo password');
+ assert.equal(sent[0].TrackOpens,false);assert.equal(sent[0].TrackLinks,'None');
+ assert.ok(sent[0].TextBody.includes('https://app.wimblo.example/#reset=abc.def'));
+ assert.ok(sent[0].TextBody.includes('30 December 2026 at 10:00 (UTC)'));
+ assert.equal(passwordResetDeliveryFor({mail:null,appOrigin:'https://app.wimblo.example'}),null);
+});
+
+test('a refused reset email logs its own event without the address or link',async()=>{
+ const lines=[];
+ const deliver=createPasswordResetMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',
+  fetch:async()=>({ok:false,status:422,json:async()=>({ErrorCode:406})}),log:line=>lines.push(line)});
+ await assert.rejects(deliver({email:'person@example.test',token:'abc.def',expiresAt:'2026-12-30T10:00:00.000Z'}),{message:'Password reset email was not accepted.'});
+ assert.deepEqual(lines,[{level:'error',event:'password_reset_email_failed',status:422,errorCode:406}]);
 });
