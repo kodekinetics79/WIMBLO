@@ -45,7 +45,7 @@ test('a restore drill rebuilds event, member and volunteer access granted at a m
  await owner(`/api/events/${eventId}/helpers`,{...key(),expectedVersion:0,identityId,assigned:true,reason},200);
 
  const person=async name=>(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'})).party.partyId;
- const {planId}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Annual',description:'Annual',active:true},200);
+ const {planId}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Annual',description:'Annual',active:true,graceDays:0},200);
  const {enrollmentId}=await staff('/api/membership/enrollments',{...key(),partyId:await person('Bea'),partyVersion:1,planId,planVersion:1,startsOn:'2026-01-01',endsOn:'2099-01-01',reason},200);
  await owner(`/api/membership/enrollments/${enrollmentId}/access`,{...key(),expectedVersion:0,expectedTermVersion:1,identityId,assigned:true,reason},200);
 

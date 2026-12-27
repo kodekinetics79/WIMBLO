@@ -63,12 +63,12 @@ export const CAPABILITY_CATALOG=Object.freeze([
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx','src/production/EventGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({
-  migrations:['63','64','65'],routes:[
+  migrations:['63','64','65','93'],routes:[
    '/api/membership/enrollments/:enrollmentId/dues','/api/membership/enrollments/:enrollmentId/dues/:termVersion',
    '/api/membership/enrollments/:enrollmentId/access','/api/membership/enrollments/:enrollmentId/renewal-request',
    '/api/member-self/enrollments','/api/member-self/enrollments/:enrollmentId/renewal-request',
    '/api/membership/plans','/api/membership/plans/:planId','/api/membership/enrollments',
-   '/api/membership/enrollments/:enrollmentId','/api/membership/enrollments/:enrollmentId/renew','/api/membership/enrollments/:enrollmentId/cancel'],
+   '/api/membership/enrollments/:enrollmentId','/api/membership/attention','/api/membership/enrollments/:enrollmentId/follow-up','/api/membership/enrollments/:enrollmentId/renew','/api/membership/enrollments/:enrollmentId/cancel'],
   tables:['membership_plans','membership_terms','membership_requests','membership_access_events','membership_renewal_requests','membership_dues'],ui:['src/production/MembershipWorkspace.jsx','src/production/MemberSelf.jsx','src/production/MembershipDues.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('fundraising','Fundraising',['core'],implementation.available({

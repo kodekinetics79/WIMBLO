@@ -8,7 +8,7 @@ const tenantId=randomUUID(),partyId=randomUUID(),at='2028-03-01T00:00:00.000Z',t
 const session=role=>({tenantId,identityId:randomUUID(),tenant:{status:'active'},membership:{role,status:'active'}});
 const owner=session('owner'),admin=session('admin'),staff=session('staff');
 const plan=(planId=null,expectedVersion=0,active=true)=>({auth:owner,planId,
- body:{requestId:randomUUID(),expectedVersion,name:'Garden club',description:'Community plan',active}});
+ body:{requestId:randomUUID(),expectedVersion,name:'Garden club',description:'Community plan',active,graceDays:0}});
 const reason='Private reference';
 const enroll=(planId,startsOn=today,endsOn=today)=>({auth:staff,action:'enroll',
  body:{requestId:randomUUID(),planId,planVersion:1,partyId,partyVersion:1,startsOn,endsOn,reason}});
@@ -19,9 +19,11 @@ function setup(){
  const state={plans:[],terms:[],receipts:new Map(),audits:[],party:{party_id:partyId,display_name:'Ada Local',version:1,active:true}};
  const one=row=>({rows:row?[row]:[]});
  // Stands in for the status column that MEMBERSHIP_STATUS_SQL selects.
- const withStatus=r=>({...r,status:r.cancelled_on?'cancelled':r.initial_start>today?'scheduled':r.ends_on<today?'expired':'active'});
+ const withStatus=r=>({...r,status:r.cancelled_on?'cancelled':r.initial_start>today?'scheduled':r.ends_on>=today?'active':
+  (Date.parse(today)-Date.parse(r.ends_on))/86400000<=r.grace_days?'grace':'lapsed'});
  const latestPlans=()=>Array.from(new Map(state.plans.map(p=>[p.plan_id,p])).values());
- const map=t=>withStatus({...t,plan_name:state.plans.find(p=>p.plan_id===t.plan_id&&p.version===t.plan_version).name,
+ const planOf=t=>state.plans.find(p=>p.plan_id===t.plan_id&&p.version===t.plan_version);
+ const map=t=>withStatus({...t,plan_name:planOf(t).name,grace_days:planOf(t).grace_days,
   party_name:state.party.display_name,current_party_version:state.party.version,party_active:state.party.active,
   initial_start:state.terms.find(item=>item.enrollment_id===t.enrollment_id).starts_on,
   cancelled_on:t.action==='cancel'?today:null});
@@ -63,8 +65,8 @@ function setup(){
     assert.equal(stamp,at);state.receipts.set(id,{actor_identity_id,request_sha256,result:JSON.parse(json)});break;
    }
    case 'save-plan':{
-    const [,plan_id,version,name,description,active,actor_identity_id,request_id,stamp]=args;
-    state.plans.push({plan_id,version,name,description,active,actor_identity_id,request_id,at:stamp});break;
+    const [,plan_id,version,name,description,active,grace_days,actor_identity_id,request_id,stamp]=args;
+    state.plans.push({plan_id,version,name,description,active,grace_days,actor_identity_id,request_id,at:stamp});break;
    }
    case 'record':{
     const [,enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id,stamp]=args;
@@ -111,13 +113,13 @@ test('terms use the transaction UTC day and inclusive ends, including leap-day r
  const input=enroll(planId,'2028-01-01','2028-02-29'),first=await mutate(input),{enrollmentId}=first;
  assert.deepEqual(first,{requestId:input.body.requestId,enrollmentId,version:1,action:'enroll',replayed:false});
  const read=()=>get({auth:staff,enrollmentId});
- assert.equal((await read()).enrollment.status,'expired');
+ assert.equal((await read()).enrollment.status,'lapsed');
  const rename=plan(planId,1);rename.body.name='New plan';await savePlan(rename);
  await assert.rejects(mutate(renew(enrollmentId,1,today)),{status:409});
  const add=renew(enrollmentId,1,today,2);await mutate(add);
  const detail=await read();
  assert.deepEqual(detail.enrollment,{enrollmentId,planId,planName:'New plan',planVersion:2,partyId,partyName:'Ada Local',
-  partyVersion:1,partyActive:true,version:2,startsOn:'2028-01-01',endsOn:today,cancelledOn:null,status:'active',access:true,renewalRequested:false});
+  partyVersion:1,partyActive:true,version:2,startsOn:'2028-01-01',endsOn:today,cancelledOn:null,graceDays:0,dueOn:null,status:'active',access:true,renewalRequested:false});
  assert.equal(detail.asOf,today);
  assert.deepEqual(detail.events[0],{action:'renew',version:2,planVersion:2,planName:'New plan',startsOn:today,
   endsOn:today,reason,actorIdentityId:staff.identityId,at});
@@ -202,4 +204,24 @@ test('pages 25 distinct enrollments and history events while retaining access to
  const page=await list({auth:staff});
  assert.equal(page.enrollments.length,25);assert.equal(page.hasMore,true);
  assert.equal((await list({auth:staff,page:2})).enrollments.length,1);
+});
+
+test('grace keeps access and renewal open for the term plan version, and a later plan edit does not move it',async()=>{
+ const {savePlan,mutate,get}=setup(),graced=plan();graced.body.graceDays=5;
+ const {planId}=await savePlan(graced);
+ const inside=await mutate(enroll(planId,'2028-01-01','2028-02-25'));
+ const read=id=>get({auth:staff,enrollmentId:id});
+ let {enrollment}=await read(inside.enrollmentId);
+ assert.equal(enrollment.status,'grace');assert.equal(enrollment.access,true);assert.equal(enrollment.graceDays,5);
+ const shorter=plan(planId,1);shorter.body.graceDays=1;await savePlan(shorter);
+ assert.equal((await read(inside.enrollmentId)).enrollment.status,'grace');
+ // The renewal starts the day after the old end, so coverage has no gap.
+ await mutate(renew(inside.enrollmentId,1,'2028-12-31',2));
+ const renewed=(await read(inside.enrollmentId));
+ assert.equal(renewed.events[0].startsOn,'2028-02-26');assert.equal(renewed.enrollment.status,'active');
+ const past=plan(planId,2);past.body.graceDays=5;await savePlan(past);
+ const late=await mutate({...enroll(planId,'2027-01-01','2027-02-24'),body:{...enroll(planId,'2027-01-01','2027-02-24').body,planVersion:3}});
+ ({enrollment}=await read(late.enrollmentId));
+ assert.equal(enrollment.status,'lapsed');assert.equal(enrollment.access,false);
+ await assert.rejects(mutate(renew(late.enrollmentId,1,'2028-12-31',3)),/gap in coverage/);
 });

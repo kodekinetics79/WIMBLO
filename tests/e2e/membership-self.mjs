@@ -32,7 +32,7 @@ async function prepare(owner,mobile){
  await navigate(owner,mobile,'People & organizations');
  const person=await createParty(owner,'person','Riley Morgan');
  const other=await createParty(owner,'person','Avery Brooks');
- const {planId}=await post(owner,root+'/plans',{expectedVersion:0,name:planName,description:'Private plan notes',active:true});
+ const {planId}=await post(owner,root+'/plans',{expectedVersion:0,name:planName,description:'Private plan notes',active:true,graceDays:0});
  const {asOf}=await owner.evaluate(async path=>(await fetch(path+'?page=1')).json(),staffList);
  const startsOn=asOf,endsOn=addDays(asOf,10);
  const enroll=party=>post(owner,staffList,{planId,planVersion:1,partyId:party.partyId,partyVersion:party.version,
@@ -87,7 +87,7 @@ async function assign(owner,fixture,identityId,assigned){
 async function summary(page,fixture,data,version,requested,requestVersion){
  const {enrollmentId,startsOn,endsOn,person,other,unrelated}=fixture;
  assert.match(data.asOf,/^\d{4}-\d{2}-\d{2}$/);
- assert.deepEqual(data,{asOf:data.asOf,enrollments:[{enrollmentId,assignmentVersion:1,version,planName,startsOn,endsOn,
+ assert.deepEqual(data,{asOf:data.asOf,enrollments:[{enrollmentId,assignmentVersion:1,version,planName,startsOn,endsOn,graceDays:0,
   renewable:true,requested,requestVersion}]});
  const row=page.getByRole('listitem').filter({hasText:planName});
  await button(row,requested?'Withdraw request':'Request renewal').waitFor();

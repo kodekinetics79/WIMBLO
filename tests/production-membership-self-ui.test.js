@@ -46,7 +46,7 @@ const session={membership:{role:'helper',status:'active',membershipId}};
 const helper={identityId,displayName:'Assigned account',version:0,assigned:false};
 const assigned={...helper,assigned:true,version:1};
 const term={enrollmentId,version:2,partyId,partyName:'Person one',planName:'Supporters',access:true,renewalRequested:false};
-const row={enrollmentId,assignmentVersion:1,version:2,planName:'Supporters',startsOn:'2027-01-01',endsOn:'2027-12-31',
+const row={enrollmentId,assignmentVersion:1,version:2,planName:'Supporters',startsOn:'2027-01-01',endsOn:'2027-12-31',graceDays:0,
  renewable:true,requested:false,requestVersion:0};
 const requested={...row,requested:true,requestVersion:1};
 const list=(...enrollments)=>({asOf:'2027-02-01',enrollments});
@@ -105,6 +105,14 @@ test('foreign versions, inactive coverage, duplicate rows and malformed receipts
  for(const patch of [{requestId:randomUUID()},{enrollmentId:randomUUID()},{requested:false},{requestVersion:9},{replayed:1}]){
   await assert.rejects(createMemberSelfApi({request:async()=>receipt(cmd.body,patch)}).save(cmd));
  }
+});
+test('a membership in its grace period stays listed and says so; past it the reply is refused',async()=>{
+ const grace={...row,endsOn:'2027-01-31',graceDays:1};
+ assert.deepEqual(await createMemberSelfApi({request:async()=>list(grace)}).list(),list(grace));
+ for(const graceDays of [undefined,-1,91,1.5])
+  await assert.rejects(createMemberSelfApi({request:async()=>list({...row,graceDays})}).list());
+ const h=shell(()=>list(grace));await h.mount();assert.match(h.html(),/In grace period/);
+ const active=shell(()=>list(row));await active.mount();assert.doesNotMatch(active.html(),/grace period/i);
 });
 test('lost private request retry survives dismissal with exact body and fresh list verification',async()=>{
  const h=shell((path,{body},n)=>[list(row),null,body&&receipt(body,{replayed:true}),list(requested)][n-1]||fail(503));

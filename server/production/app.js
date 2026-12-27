@@ -180,7 +180,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   membershipDuesService:createMembershipDuesService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   serviceTaskService:createServiceTaskService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
   serviceDesk:createServiceDesk({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
-  membershipService:createMembershipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
+  membershipService:createMembershipService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
   paymentSettlementService:createPaymentSettlementService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
   paymentOfflineService:createOfflinePaymentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   paymentStatusService:createPaymentStatusService({tenantPool,auditService}),

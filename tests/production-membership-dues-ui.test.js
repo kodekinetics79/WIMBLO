@@ -45,12 +45,12 @@ function setup(name,reply,props={},source){
 }
 
 
-const plan={planId:randomUUID(),name:'Library friends',description:'Reading circle',active:true,version:1};
+const plan={planId:randomUUID(),name:'Library friends',description:'Reading circle',active:true,graceDays:0,version:1};
 const party={partyId:randomUUID(),partyType:'person',displayName:'王',version:3,status:'active'};
 const reason='Requested at the desk',asOf='2028-02-29',at=asOf+'T11:00:00.000Z';
 const term={renewalRequested:false,enrollmentId:randomUUID(),planId:plan.planId,planName:plan.name,planVersion:1,partyId:party.partyId,
  partyName:party.displayName,partyActive:true,partyVersion:party.version,version:1,startsOn:'2028-01-01',endsOn:asOf,
- status:'active',access:true,cancelledOn:null};
+ status:'active',access:true,cancelledOn:null,graceDays:0,dueOn:null};
 const renewed={...term,version:2,endsOn:'2029-02-28'};
 const cancelled={...renewed,version:3,status:'cancelled',cancelledOn:asOf,access:false};
 const actorIdentityId=randomUUID();
@@ -67,7 +67,7 @@ const session=(reply,props={})=>setup('MembershipSession',reply,props);
 const {enrollmentId}=term;
 const root=enroll+'/'+enrollmentId+'/dues';
 const kwd={amountMinor:12346,currency:'KWD',currencyScale:3};
-const first={...kwd,version:1,status:'assessed',reason:'Internal schedule',actorIdentityId,at};
+const first={...kwd,version:1,status:'assessed',dueOn:term.startsOn,reason:'Internal schedule',actorIdentityId,at};
 const removed={...first,version:2,status:'void',reason:'Wrong amount'};
 const last={...first,version:3,amountMinor:900,reason:'Corrected amount'};
 const line={termVersion:1,planName:plan.name,startsOn:term.startsOn,endsOn:term.endsOn,assessment:null};
@@ -98,6 +98,15 @@ test('typed amounts are exact integer minor units with no assumed currency or pr
  for(const [currency,amount] of [['','10'],['ZZZ','30'],['JPY','1.0'],['USD','2.001'],['USD','90071992547409.92'],
   ['KWD','-1'],['KWD','0'],['KWD','1e3'],['KWD','12.3465']])assert.throws(()=>duesCommand(access,term,line,'assess',{currency,amount,reason}));
  for(const reason of ['  ','🎁a','a\nreason','\ud800','x'.repeat(501)])assert.throws(()=>duesCommand(access,term,line,'assess',{...fields,reason}));
+});
+test('a due date is optional, sent only when assessing, shown, and confirmed after saving',async()=>{
+ assert.equal(duesCommand(access,term,line,'assess',{...fields,dueOn:asOf}).body.dueOn,asOf);
+ assert.throws(()=>duesCommand(access,term,line,'assess',{...fields,dueOn:'2027-02-29'}));
+ assert.ok(!('dueOn' in duesCommand(access,term,{...line,assessment:first},'void',{...fields,dueOn:asOf}).body));
+ await assert.rejects(createDuesApi({request:async()=>dues({...first,dueOn:undefined})}).list(term,1));
+ const h=panel(()=>dues(first));await h.mount();assert.match(h.html().replaceAll('<!-- -->',''),new RegExp('Due '+term.startsOn));
+ const form=panel(()=>dues());await form.mount();form.click('Assess dues');
+ assert.equal(find(form.tree(),n=>n.props.name==='dueOn').props.value,term.startsOn);
 });
 test('void copies the exact original amount even after cancellation or inactivity, without automatic adjustment',()=>{
  const assessed={...line,assessment:first};

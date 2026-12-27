@@ -148,7 +148,7 @@ test('Only a reviewed source may be compared to a simulated posting, without cha
  const fee=await postGift(owner,ada,designation,3000,{giftType:'fee_payment'});
  const inKind=await postGift(owner,ada,designation,3000,{giftType:'in_kind',paymentMethod:'in_kind'});
  const future=await postGift(owner,ada,designation,3000,{giftDate:day(5)});
- const {planId}=await owner('/api/membership/plans',{...action(0),name:'Local program',description:'Internal program',active:true});
+ const {planId}=await owner('/api/membership/plans',{...action(0),name:'Local program',description:'Internal program',graceDays:0,active:true});
  const enroll=async(partyId,start,end)=>(await staff(members,{...key(),partyId,partyVersion:1,planId,planVersion:1,
   startsOn:day(start),endsOn:day(end),reason})).enrollmentId;
  const dues=(id,termVersion,expectedTermVersion,expectedVersion,op,amount)=>owner(members+'/'+id+'/dues/'+termVersion,{
