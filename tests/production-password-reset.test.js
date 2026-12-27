@@ -5,7 +5,7 @@ import {request as httpRequest} from 'node:http';
 import {PERSISTENCE_CODES,persistenceFail} from '../server/persistence/contract.js';
 import {addressKey,createProductionApp} from '../server/production/app.js';
 import {identitySecurityBinding} from '../server/production/mfaService.js';
-import {createPasswordResets,derivePasswordResetSecret,RESET_TTL_MS} from '../server/production/passwordReset.js';
+import {createPasswordResets,derivePasswordResetSecret,EMAIL_QUEUE_LIMIT,RESET_TTL_MS} from '../server/production/passwordReset.js';
 
 const origin='https://crm.example.test',sessionSecret='s'.repeat(48);
 const secret=derivePasswordResetSecret(sessionSecret);
@@ -16,18 +16,19 @@ const claimsOf=token=>JSON.parse(Buffer.from(token.split('.')[0],'base64url'));
 const tokenOf=link=>link.slice(link.indexOf('#reset=')+7);
 const signed=(claims,key=secret)=>{const payload=Buffer.from(JSON.stringify(claims)).toString('base64url');return payload+'.'+createHmac('sha256',key).update(payload).digest('base64url');};
 
-function fixture({status='active',mfa='active'}={}){
+function fixture({status='active',mfa='active',deliver=null,limited=false}={}){
  let time=start;
  const identity={identityId:randomUUID(),normalizedEmail:'person@example.test',passwordHash:'old-hash',status,securityVersion:3};
- const seen={issued:[],completed:[],cancelled:[],hashed:[]};
+ const seen={issued:[],completed:[],cancelled:[],hashed:[],sent:[],logs:[]};
  const repository={
   async findIdentityByEmail(email){return email===identity.normalizedEmail?{...identity}:null;},
   async getMfaState(){return mfa?{state:mfa}:null;},
-  async issuePasswordReset(input){seen.issued.push(input);},
+  async issuePasswordReset(input){if(limited)return false;seen.issued.push(input);return true;},
   async completePasswordReset(input){seen.completed.push(input);},
   async cancelPasswordReset(input){seen.cancelled.push(input);return {cancelled:true};}
  };
- const service=createPasswordResets({repository,secret,linkOrigin:origin,clock:()=>new Date(time),passwordHash:async value=>{seen.hashed.push(value);return 'hash-of-new';}});
+ const service=createPasswordResets({repository,secret,linkOrigin:origin,clock:()=>new Date(time),
+  deliver:deliver&&(async message=>{seen.sent.push(message);await deliver(message);}),log:line=>seen.logs.push(line),passwordHash:async value=>{seen.hashed.push(value);return 'hash-of-new';}});
  return {identity,seen,repository,service,advance:ms=>{time+=ms;}};
 }
 
@@ -121,7 +122,7 @@ async function web(t,f){
    });
   request.on('error',reject);request.end(JSON.stringify(body));
  });
- return {post,logs};
+ return {post,logs,port:server.address().port};
 }
 const route='/api/auth/password-reset/complete';
 
@@ -147,13 +148,99 @@ test('the route needs this origin, a JSON body and no query',async t=>{
  assert.equal(f.seen.completed.length,0);
 });
 
-test('no web route starts a reset',async t=>{
+test('without email delivery no web route starts a reset',async t=>{
  const f=fixture(),{post}=await web(t,f);
  for(const path of ['/api/auth/password-reset','/api/auth/password-reset/issue','/api/auth/password-reset/request','/api/auth/forgot-password','/api/auth/password-reset/cancel']){
   const reply=await post(path,{email:'person@example.test'});
   assert.ok([401,404].includes(reply.status),path+' answered '+reply.status);
  }
  assert.equal(f.seen.issued.length,0);
+});
+
+const ask='/api/auth/password-reset/request';
+const accepted=async()=>{};
+
+test('a requested reset emails a working link to the account address, for thirty minutes',async()=>{
+ const f=fixture({deliver:accepted});
+ await f.service.request({email:'  Person@Example.test '});
+ assert.equal(f.seen.sent.length,1);
+ const sent=f.seen.sent[0];
+ assert.equal(sent.email,'person@example.test');
+ assert.equal(sent.expiresAt,new Date(start+RESET_TTL_MS).toISOString());
+ assert.equal(sent.token,f.seen.issued[0].token);
+ assert.equal(f.seen.issued[0].operator,'self-service');
+ assert.equal(f.seen.issued[0].actorIdentityId,null);
+ assert.equal(f.seen.issued[0].withoutTwoStep,false);
+ assert.equal(f.seen.issued[0].dailyLimit,3);
+ assert.deepEqual(await f.service.complete({token:sent.token,password}),{ok:true});
+});
+
+test('nothing is issued or sent for an unknown, inactive or one-step account, or past the daily limit',async()=>{
+ for(const [options,email] of [[{},'nobody@example.test'],[{status:'suspended'},'person@example.test'],[{status:'closed'},'person@example.test'],
+   [{mfa:null},'person@example.test'],[{mfa:'enrolling'},'person@example.test'],[{limited:true},'person@example.test']]){
+  const f=fixture({...options,deliver:accepted});
+  await f.service.request({email});
+  assert.equal(f.seen.issued.length,0);assert.equal(f.seen.sent.length,0);assert.deepEqual(f.seen.logs,[]);
+ }
+});
+
+test('a failure while sending is logged without the address and never rejects',async()=>{
+ const f=fixture({deliver:async()=>{throw new Error('person@example.test refused');}});
+ await f.service.request({email:'person@example.test'});
+ assert.deepEqual(f.seen.logs,[{level:'error',event:'password_reset_request_failed'}]);
+});
+
+test('emailed requests reach the database one at a time, and a flood is dropped and logged once',async()=>{
+ const f=fixture({deliver:accepted});
+ let open=0,most=0,looked=0,release;const held=new Promise(resolve=>{release=resolve;});
+ f.repository.findIdentityByEmail=async()=>{looked++;most=Math.max(most,++open);await held;open--;return null;};
+ const all=Array.from({length:EMAIL_QUEUE_LIMIT+5},()=>f.service.request({email:'person@example.test'}));
+ release();await Promise.all(all);
+ assert.equal(most,1,'the second database connection stays free for signing in');
+ assert.equal(looked,EMAIL_QUEUE_LIMIT);
+ assert.deepEqual(f.seen.logs,[{level:'error',event:'password_reset_requests_dropped'}]);
+});
+
+test('a slow email provider does not hold up the next request',async()=>{
+ let release;const held=new Promise(resolve=>{release=resolve;});
+ const f=fixture({deliver:()=>held});
+ const first=f.service.request({email:'person@example.test'}),second=f.service.request({email:'person@example.test'});
+ for(let i=0;i<50&&f.seen.sent.length<2;i++)await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.seen.sent.length,2);
+ release();await Promise.all([first,second]);
+});
+
+test('text that is not an email address is refused, not accepted and logged as a failure',()=>{
+ const f=fixture({deliver:accepted});
+ for(const email of ['jane','jane@','@x.test','a b@x.test'])assert.throws(()=>f.service.request({email}),/email address/,email);
+ assert.deepEqual(f.seen.logs,[]);
+});
+
+test('the request route answers the same with or without an account, before any sending',async t=>{
+ let release;const held=new Promise(resolve=>{release=resolve;});
+ const f=fixture({deliver:()=>held}),{post}=await web(t,f);
+ const known=await post(ask,{email:'person@example.test'}),unknown=await post(ask,{email:'nobody@example.test'});
+ release();
+ for(const reply of [known,unknown]){assert.equal(reply.status,202);assert.deepEqual(reply.data,{ok:true});assert.equal(reply.cookie,undefined);}
+});
+
+test('the request route needs this origin and one email address, and limits each network',async t=>{
+ const f=fixture({deliver:accepted}),{post}=await web(t,f);
+ assert.equal((await post(ask,{email:'person@example.test'},{from:'https://evil.example'})).status,403);
+ for(const body of [{},{email:''},{email:5},{email:'x'.repeat(255)},{email:'person@example.test',password}])
+  assert.equal((await post(ask,body,{address:'203.0.113.9'})).status,400);
+ assert.equal(f.seen.issued.length,0);
+ const statuses=[];
+ for(let i=0;i<11;i++)statuses.push((await post(ask,{email:'nobody@example.test'},{address:'198.51.100.5'})).status);
+ assert.equal(statuses.at(-1),429);assert.ok(statuses.slice(0,10).every(status=>status===202));
+});
+
+test('the sign-in screen can ask whether reset email is on',async t=>{
+ for(const [deliver,email] of [[accepted,true],[null,false]]){
+  const f=fixture({deliver}),{port}=await web(t,f);
+  const reply=await fetch(`http://127.0.0.1:${port}/api/auth/password-reset`,{headers:{'X-Forwarded-Proto':'https'}});
+  assert.equal(reply.status,200);assert.deepEqual(await reply.json(),{email});
+ }
 });
 
 test('an IPv6 address is counted by its /64; IPv4 and IPv4-mapped addresses are not grouped',()=>{
@@ -209,4 +296,18 @@ test('five tries per link and ten per address in five minutes',async t=>{
  const spread=[];
  for(let i=0;i<11;i++)spread.push((await post(route,{token:signed({kind:'x',n:i}),password},{address:'192.0.2.9'})).status);
  assert.deepEqual(spread,[409,409,409,409,409,409,409,409,409,409,429]);
+});
+
+test('the app hands the mail sender to the reset service it builds',async t=>{
+ // The services insist on pool methods when built; asking whether email is on never touches the database.
+ const pool={healthy:async()=>true,withAdminSession:async()=>assert.fail('no database use'),withTenantSession:async()=>assert.fail('no database use'),withTransaction:async()=>assert.fail('no database use')};
+ for(const [deliverPasswordReset,email] of [[async()=>{},true],[null,false]]){
+  const app=createProductionApp({config:{processRole:'web',appOrigin:origin,cookieName:'c',mfaEncryptionKey:'11'.repeat(32),sessionSecret,network:{trustedProxyCidrs:['127.0.0.1/32']},limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30000},publicMetadata:()=>({mode:'saas',processRole:'web'})},
+   controlPool:pool,tenantPool:pool,deliverPasswordReset,log:()=>{}});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const reply=await fetch(`http://127.0.0.1:${server.address().port}/api/auth/password-reset`,{headers:{'X-Forwarded-Proto':'https'}});
+  assert.deepEqual(await reply.json(),{email});
+ }
 });
