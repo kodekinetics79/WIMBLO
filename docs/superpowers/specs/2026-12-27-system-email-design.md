@@ -27,3 +27,21 @@ Open a Postmark account (paid), verify the sender domain (SPF and DKIM), then se
 
 ## Unverified
 No request has been made to Postmark: tests use a stand-in for `fetch`.
+
+## Second slice: password reset by email
+
+Scope: "Forgot password" on the sign-in page emails the existing reset link when `INVITATION_DELIVERY=email`. No migration.
+
+| Approach | Trade-off |
+|---|---|
+| Reuse the invitation switch and the operator reset token (**chosen**) | No new setting or token type; email cannot be turned on for one and not the other. |
+| A separate switch | Independent control, one more setting nobody has asked for. |
+| A new self-service token | A second security path to maintain. |
+
+- Only active accounts with two-step verification get a link, so a mailbox alone cannot take over an account.
+- The reply is the same whether or not the account exists, and is sent before the lookup finishes.
+- At most 3 per account in 24 hours, counted from the audit log inside the issuing transaction.
+- A request cancels the earlier emailed link, never a working one an operator issued.
+- Lookups run one at a time in the web process, at most 100 waiting, so a flood cannot take the connection signing in needs. The send is outside that queue.
+- Known limit: the daily count has no index of its own on `control_audit`. Add one with a later migration when the table is large.
+- Two-step verification is checked when the link is issued, not again at completion. A future lost-authenticator command must change the account's security version, which voids outstanding links.

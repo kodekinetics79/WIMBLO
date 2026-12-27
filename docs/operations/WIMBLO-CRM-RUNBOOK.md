@@ -157,7 +157,17 @@ The page removes the code from the address bar before its first request, but the
 
 ## Operator password reset
 
-Wimblo sends no reset email and has no "forgot password" form that takes an address. Only an operator with command-line access to the server can start a reset. The link works once, for 30 minutes. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+A reset link works once, for 30 minutes. With `INVITATION_DELIVERY=email` a person with two-step verification can ask for one by email from the sign-in page ("Forgotten password?"). In every other case, and whenever email is off, only an operator with command-line access to the server can start a reset. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+
+### Reset by email
+
+- Only an active account with two-step verification is sent a link. The reply on screen is the same whether or not the account exists, so tell a person who receives nothing to contact an operator.
+- At most 3 emails per account in 24 hours, also limited to 10 requests per network address in 5 minutes.
+- The audit row is `identity.password_reset.issued` with operator `self-service`. A new request cancels the earlier link.
+- A failed send is logged twice, as `password_reset_email_failed` and `password_reset_request_failed`; any other failure only as the second. Neither holds the address or the link. A failed send still counts toward the three a day.
+- A request never cancels a link an operator issued that still works; nothing is emailed until it expires or is used.
+- Requests are handled one at a time. Past 100 waiting, further ones are dropped and `password_reset_requests_dropped` is logged once, which means someone is flooding the route or the database is slow.
+- Anyone who has both the mailbox and the authenticator can take over the account. The identity check below applies to operator resets only.
 
 ### Identity check (proposal)
 

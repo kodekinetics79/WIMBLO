@@ -54,7 +54,14 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   if(Object.keys(req.query).length||!req.is('application/json'))persistenceFail(PERSISTENCE_CODES.INVALID,'Use a JSON request without query parameters.');
   next();
  };
- // Finishes a reset an operator started from the command line. Nothing here starts one, and it signs nobody in.
+ // Starting a reset here is by email only; without email delivery an operator starts one from the command line.
+ if(passwordReset)app.get('/api/auth/password-reset',(req,res)=>res.json({email:passwordReset.emailEnabled===true}));
+ if(passwordReset?.emailEnabled)app.post('/api/auth/password-reset/request',bodyOnly,(req,res)=>{
+  if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
+  void passwordReset.request(req.body);
+  res.status(202).json({ok:true});
+ });
+ // Finishes a reset. It signs nobody in.
  if(passwordReset)app.post('/api/auth/password-reset/complete',bodyOnly,async(req,res)=>{
   if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
   res.json(await passwordReset.complete(req.body));

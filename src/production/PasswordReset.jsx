@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import './InvitationAcceptance.css';
 
 // One answer for every way the link can fail: the screen does not say which.
-const refusal='This reset link cannot be used. Ask the person who gave it to you for a new one.';
+const refusal='This reset link cannot be used. Get a new one the same way you got this one.';
 const failureText=status=>status===429?'Too many attempts. Wait a few minutes before trying again.'
   :status===409||status===403?refusal
   :'We couldn’t confirm the change. Try signing in with the new password; if that fails, open the reset link again.';
