@@ -50,16 +50,17 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/service/cases/:caseId/resume','/api/service/cases/:caseId/close','/api/service/cases/:caseId/reopen'],
   tables:['service_queues','service_cases','service_requests','service_case_tasks'],ui:['src/production/ServiceWorkspace.jsx','src/production/ServiceOverview.jsx','src/production/ServiceTask.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('events','Events',['core'],implementation.available({
-  migrations:['51','52','53','54','89'],routes:[
+  migrations:['51','52','53','54','89','90'],routes:[
    '/api/events/:eventId/sponsorships','/api/events/:eventId/sponsorships/:sponsorshipId/eligible-gifts',
    '/api/events/:eventId/sponsorships/:sponsorshipId/benefits','/api/events/:eventId/sponsorships/:sponsorshipId/links','/api/events/:eventId/sponsorships/:sponsorshipId/unlink',
    '/api/events/:eventId/follow-ups','/api/events/:eventId/registrations/:registrationId/follow-up',
    '/api/events/:eventId/helpers','/api/event-checkin/events','/api/event-checkin/events/:eventId',
    '/api/event-checkin/events/:eventId/registrations/:registrationId/check-in','/api/events','/api/events/:eventId','/api/events/:eventId/registrations','/api/events/:eventId/registrations/:registrationId/cancel',
    '/api/events/:eventId/registrations/:registrationId/check-in','/api/events/:eventId/close',
-   '/api/events/:eventId/payment-status','/api/events/:eventId/registrations/:registrationId/credits','/api/events/:eventId/registrations/:registrationId/credits/:version/reverse'],
-  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits'],
-  ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx'],e2e:'tests/e2e/product.spec.mjs'
+   '/api/events/:eventId/payment-status','/api/events/:eventId/registrations/:registrationId/credits','/api/events/:eventId/registrations/:registrationId/credits/:version/reverse',
+   '/api/events/:eventId/gifts','/api/events/:eventId/gifts/eligible','/api/events/:eventId/gifts/:giftId/unlink'],
+  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'],
+  ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx','src/production/EventGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({
   migrations:['63','64','65'],routes:[
