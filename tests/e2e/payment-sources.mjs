@@ -65,7 +65,7 @@ async function buildPosting(page,mobile){
  const path=settlements+'/'+settlementId;
  await fixture(page,path+'/match',{expectedVersion:1,intentId,intentVersion:2});
  const {postingId}=await fixture(page,path+'/post',{expectedVersion:2,intentVersion:2});
- return {gift,enrollmentId,dues,settlementId,postingId,path};
+ return {gift,intentId,enrollmentId,dues,settlementId,postingId,path};
 }
 async function open(page,ctx,initial){
  const listing=responseFor(page,settlements,'GET');
@@ -124,6 +124,35 @@ async function change(page,ctx,reference,expectedVersion,linked,lose=false){
  await show(region(page,'Source comparison'),linked?'Source matches':'No comparison');
  await noOverflow(page);return expected;
 }
+// The linked gift says so. Money taken back from the capture asks for a gift refund, confirmed by keyboard.
+async function giftStatus(page,mobile,ctx){
+ const view=async()=>{
+  await button(page,/^View gift of/).press('Enter');
+  return page.getByRole('article');
+ };
+ const status=(detail,text)=>detail.getByRole('status').filter({hasText:text});
+ await navigate(page,mobile,'Fundraising');
+ await page.getByRole('tab',{name:'Gifts',exact:true}).click();
+ await status(await view(),'Payment linked').waitFor();
+ await noOverflow(page);
+ await fixture(page,payments+'/intents/'+ctx.intentId+'/refund',{expectedVersion:2,amountMinor:1000});
+ await enter(page,'Back to gifts');
+ const detail=await view();
+ await status(detail,'Payments holds less than the gift amount: needs review').waitFor();
+ await enter(detail,'Confirm gift refund');
+ const form=dialog(page,'Confirm gift refund');
+ assert.equal(await form.getByLabel(/^How much to refund/).inputValue(),'part');
+ assert.equal(await form.getByLabel(/^Amount refunded/).inputValue(),'');
+ await checkPanel(page,form);
+ await form.getByLabel(/^Reason/).fill('Returned to the donor');
+ const day=form.getByLabel(/^Refund date/);await day.fill(await day.getAttribute('max'));
+ await form.getByLabel(/^Amount refunded/).fill('10.00');
+ const refunding=responseFor(page,fundraising+'/gifts/'+ctx.gift.giftId+'/refund','POST');
+ await enter(form,'Refund gift');
+ assert.equal((await read(refunding)).gift.amountCents,money.amountMinor-1000);
+ await status(detail,'Payment linked').and(page.locator(':focus')).waitFor();
+ await noOverflow(page);
+}
 async function exercise(page,viewer,account,mobile){
  const ctx=await buildPosting(page,mobile);
  const assessment=await fixture(page,ctx.dues+'?page=1');
@@ -147,7 +176,8 @@ async function exercise(page,viewer,account,mobile){
  assert.deepEqual(await fixture(page,giftPath),before);
  assert.deepEqual(await fixture(page,ctx.dues+'?page=1').then(data=>data.totals),[]);
  await checkPanel(page,panel,{alignStart:true});await noOverflow(page);
- return {linked:true,reloaded:true,stale:true,unlinked:true,exactRetry:true,noPayment:true,keyboard:true,noOverflow:true,giftCompared:true};
+ await giftStatus(page,mobile,ctx);
+ return {giftStatus:true,linked:true,reloaded:true,stale:true,unlinked:true,exactRetry:true,noPayment:true,keyboard:true,noOverflow:true,giftCompared:true};
 }
 export async function runPaymentSources(options){
  return runWorkspace(options,exercise,{includePayments:true,paymentsTestOnly:true,includeMembership:true,includeFundraising:true});

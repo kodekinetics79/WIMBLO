@@ -337,7 +337,7 @@ test('Payment sources compare posted simulations to local records',async()=>{
  assert.equal(proof.cleanup,true);
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of proof.journeys){
-  for(const key of ['linked','reloaded','stale','unlinked','exactRetry','noPayment','keyboard','noOverflow','giftCompared'])assert.equal(row[key],true,key);
+  for(const key of ['linked','reloaded','stale','unlinked','exactRetry','noPayment','keyboard','noOverflow','giftCompared','giftStatus'])assert.equal(row[key],true,key);
  }
 });
 
