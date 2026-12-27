@@ -48,3 +48,20 @@ test('reads the money from Stripe before it counts as received',async()=>{
  for(const wrong of [{amount_total:2600},{currency:'eur'},{livemode:true},{client_reference_id:'other'},{payment_status:'unpaid'},{payment_intent:null}])
   assert.deepEqual(await connector(fake({retrieve:session(wrong)})).readPayment({...donation,sessionId:'cs_test_1'}),{paid:false,reference:null},JSON.stringify(wrong));
 });
+
+test('names the charge, not the dispute, because the charge is what a paid donation is stored with',()=>{
+ const client=fake(),read=object=>{const body=JSON.stringify({id:'evt_1',type:'charge.dispute.created',account:'acct_Charity1',livemode:false,data:{object}});
+  return connector(client).verifyEvent(Buffer.from(body),client.webhooks.generateTestHeaderString({payload:body,secret:webhookSecret})).objectId;};
+ assert.equal(read({id:'dp_1',object:'dispute',charge:'ch_1'}),'ch_1');
+ assert.equal(read({id:'dp_1',object:'dispute',charge:{id:'ch_1'}}),'ch_1');
+ assert.equal(read({id:'ch_1',object:'charge'}),'ch_1');
+});
+
+test('takes an account and its onboarding address only in the shape Stripe gives them',async()=>{
+ const reply={account:{id:'acct_New1'},link:{url:'https://connect.stripe.com/setup/s/x'}};
+ const client={accounts:{create:async()=>reply.account},accountLinks:{create:async()=>reply.link}},made=connector(client);
+ assert.equal(await made.createAccount({tenantId:'t'}),'acct_New1');
+ assert.equal(await made.onboardingLink({account:'acct_New1',returnUrl:'https://app.example/'}),reply.link.url);
+ reply.account={id:'cus_1'};reply.link={url:'https://connect.stripe.com.evil.example/'};
+ await assert.rejects(made.createAccount({tenantId:'t'}));await assert.rejects(made.onboardingLink({account:'acct_New1',returnUrl:'https://app.example/'}));
+});

@@ -68,6 +68,8 @@ test('only an owner or administrator can connect an account or change a page',as
  await a.connect();
  await assert.rejects(a.connect(unique('acct_')),conflict,'one account for each workspace');
  await assert.rejects(b.connect(a.account),conflict,'two charities cannot share an account');
+ assert.equal(await a.run(auth=>giving.connectedAccount(auth)),a.account);assert.equal(await b.run(auth=>giving.connectedAccount(auth)),null);
+ await assert.rejects(giving.connectedAccount(a.helperAuth),isolated);
  const page=await a.page();
  const change={...settings,expectedVersion:1,title:'Spring appeal',status:'closed'},update=(w,body)=>w.run(auth=>giving.updatePage(auth,page.pageId,body));
  assert.deepEqual(await update(a,change),{pageId:page.pageId,slug:page.slug,version:2,status:'closed'});
@@ -131,6 +133,10 @@ test('a provider event is recorded once and only for its own account',async t=>{
  const find=(w,account)=>giving.findDonation({tenantId:w.tenantId,account,objectId:sessionId});
  assert.deepEqual(await find(a,a.account),{donationId,sessionId,account:a.account,amountMinor:2500,currency:'USD',status:'reserved',reference:null});
  assert.equal(await find(a,b.account),null);assert.equal(await find(b,b.account),null);
+ // Stripe names the donation itself when neither the session nor the charge is stored yet.
+ const named=(w,account,id=donationId)=>giving.findDonation({tenantId:w.tenantId,account,donationId:id});
+ assert.equal((await named(a,a.account)).sessionId,sessionId);
+ for(const other of [named(a,b.account),named(b,b.account),named(a,a.account,randomUUID())])assert.equal(await other,null);
 
  const paid=a.event(sessionId),count=async()=>(await admin('SELECT count(*)::int n FROM online_donation_events WHERE donation_id=$1',[donationId]))[0].n;
  await assert.rejects(a.record({...paid,account:b.account}),missing,'another charity account');

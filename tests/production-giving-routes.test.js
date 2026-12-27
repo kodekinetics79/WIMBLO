@@ -1,0 +1,266 @@
+// Online giving over HTTP: the real application, routes, service and connector, with a stand-in Stripe client and records.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import Stripe from 'stripe';
+import {createProductionApp} from '../server/production/app.js';
+import {createGivingService} from '../server/production/giving/givingService.js';
+import {createStripeConnector} from '../server/production/giving/stripeConnector.js';
+import {PERSISTENCE_CODES as C,persistenceFail} from '../server/persistence/contract.js';
+
+const origin='https://crm.example.test',webhookSecret='whsec_abc123',signer=new Stripe('sk_test_abc123').webhooks;
+const identityId=randomUUID(),tenantId=randomUUID();
+const config={processRole:'web',appOrigin:origin,cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),
+ network:{trustedProxyCidrs:['127.0.0.1/32']},limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000},publicMetadata:()=>({})};
+const pool=()=>({healthy:async()=>true,withAdminSession:async()=>assert.fail('no database'),withTransaction:async()=>assert.fail('no database'),end:async()=>{}});
+
+// The rules of givingRepository.js that the routes rely on; its own tests run against PostgreSQL.
+function records(){
+ const donations=new Map(),events=new Map(),state={account:null,down:null},calls=[];
+ const pages=new Map([['appeal',{tenantId,title:'Winter <b>appeal</b>',currency:'USD',minimumMinor:500,maximumMinor:100000}]]);
+ const find=({account,objectId=null,donationId=null})=>{
+  const row=[...donations.values()].find(d=>d.account===account&&(objectId!==null&&(d.sessionId===objectId||d.reference===objectId)||d.donationId===donationId));
+  return row?{...row}:null;
+ };
+ const step=async(name,input)=>{calls.push([name,input]);if(state.down===name)persistenceFail(C.UNAVAILABLE,'secret detail');};
+ return {donations,events,state,calls,pages,repository:{
+  async connectedAccount(auth){await step('connectedAccount',auth);return state.account;},
+  async connectAccount(auth,{account}){await step('connectAccount',account);if(state.account)persistenceFail(C.CONFLICT,'taken');state.account=account;return {provider:'stripe',account};},
+  async createPage(auth,body){await step('createPage',body);return {pageId:'p',slug:body.slug,version:1,status:body.status};},
+  async updatePage(auth,id,body){await step('updatePage',[id,body]);return {pageId:id,version:body.expectedVersion+1};},
+  async publicPage(slug){await step('publicPage',slug);return pages.get(slug)??null;},
+  async reserve(input){
+   await step('reserve',input);
+   if(Object.keys(input).sort().join()!=='amountMinor,donorEmail,donorName,slug,tenantId'||!Number.isInteger(input.amountMinor))persistenceFail(C.INVALID,'Check');
+   const row={donationId:randomUUID(),account:'acct_Charity1',amountMinor:input.amountMinor,currency:'USD',status:'reserved',sessionId:null,reference:null};
+   donations.set(row.donationId,row);return {donationId:row.donationId,account:row.account,amountMinor:row.amountMinor,currency:'USD',title:pages.get(input.slug).title};
+  },
+  async recordSession({donationId,sessionId}){await step('recordSession',sessionId);donations.get(donationId).sessionId=sessionId;},
+  async accountTenant(account){await step('accountTenant',account);return account==='acct_Charity1'?tenantId:null;},
+  async findDonation(input){await step('findDonation',input);assert.equal(input.tenantId,tenantId);return find(input);},
+  async recordEvent({event,body,outcome,reference}){
+   await step('recordEvent',event);
+   assert.deepEqual(Object.keys(event).sort(),['account','eventId','objectId','type']);
+   if(events.has(event.eventId)){if(events.get(event.eventId)!==String(body))persistenceFail(C.CONFLICT,'other content');return {replayed:true};}
+   const row=donations.get(find(event)?.donationId);if(!row)persistenceFail(C.NOT_FOUND,'missing');
+   events.set(event.eventId,String(body));row.status=row.status==='review'?'review':outcome;row.reference??=reference;return {replayed:false};
+  }
+ }};
+}
+
+// Stripe's side: the sessions and charges it would answer with.
+function stripe(){
+ const calls=[],accounts=new Map(),sessions=new Map(),charges=new Map(),fail=new Set();
+ const step=(name,...args)=>{calls.push([name,...args]);if(fail.has(name))throw Object.assign(new Error('stripe private detail'),{statusCode:402,code:'card_declined'});};
+ const client={webhooks:signer,
+  accounts:{create:async(params,options)=>{step('account',params,options);const key=options.idempotencyKey;if(!accounts.has(key))accounts.set(key,'acct_New'+(accounts.size+1));return {id:accounts.get(key),type:'standard'};}},
+  accountLinks:{create:async params=>{step('link',params);return {url:'https://connect.stripe.com/setup/s/'+params.account+'/'+calls.length};}},
+  checkout:{sessions:{
+   create:async(params,options)=>{step('checkout',params,options);const id='cs_test_'+(sessions.size+1);
+    sessions.set(id,{id,livemode:false,mode:'payment',status:'complete',payment_status:'paid',client_reference_id:params.client_reference_id,amount_total:params.line_items[0].price_data.unit_amount,currency:'usd',
+     payment_intent:{latest_charge:{id:'ch_'+id,paid:true,amount_captured:params.line_items[0].price_data.unit_amount,amount_refunded:0,disputed:false}}});
+    charges.set('ch_'+id,{id:'ch_'+id,metadata:params.payment_intent_data.metadata});
+    return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
+   retrieve:async id=>{step('session',id);return sessions.get(id);}}},
+  charges:{retrieve:async id=>{step('charge',id);return charges.get(id)??{id,metadata:{}};}}};
+ return {client,calls,sessions,charges,fail,accounts};
+}
+
+async function setup(t,{on=true,role='owner'}={}){
+ const store=records(),pay=stripe(),log=[],session={identityId,tenantId,identity:{identityId,status:'active'},membership:{identityId,tenantId,role,status:'active',version:1}};
+ const gates={csrf:true,recent:true,module:true};
+ const services={
+  identityService:{listActiveMemberships:async()=>[]},mfaService:{},
+  sessionService:{cookieName:'wimblo_session',authenticate:async cookie=>cookie?session:null,verifyCsrf:()=>gates.csrf,isRecent:()=>gates.recent},
+  moduleService:{authorize:async()=>({allowed:gates.module,state:gates.module?'enabled':'disabled'})},
+  ...(on?{givingService:createGivingService({repository:store.repository,appOrigin:origin,connector:createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:pay.client})})}:{})};
+ const app=createProductionApp({config,controlPool:pool(),tenantPool:pool(),services,log:line=>log.push(line)});
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const send=async(path,{method='GET',body,headers={},signedIn=false}={})=>{
+  const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,redirect:'manual',body:typeof body==='object'?JSON.stringify(body):body,
+   headers:{'X-Forwarded-Proto':'https',...(body!==undefined?{'Content-Type':'application/json'}:{}),...(signedIn?{Cookie:'wimblo_session=x',Origin:origin,'X-CSRF-Token':'c'}:{}),...headers}});
+  const text=await response.text();return {status:response.status,headers:response.headers,text,json:(()=>{try{return JSON.parse(text);}catch{return null;}})()};
+ };
+ const donor={donorName:'Sam Lee',donorEmail:'sam@example.test',amountMinor:2500};
+ const give=(over={},slug='appeal',headers={Origin:origin})=>send(`/api/give/${slug}/checkout`,{method:'POST',body:{...donor,...over},headers});
+ let sent=0;
+ const event=(type,object,over={})=>({id:'evt_'+(++sent),object:'event',type,account:'acct_Charity1',livemode:false,pending_webhooks:1,data:{object},...over});
+ const hook=(value,signature)=>{const body=JSON.stringify(value);return send('/api/give/webhook',{method:'POST',body,headers:{'Stripe-Signature':signature??signer.generateTestHeaderString({payload:body,secret:webhookSecret})}});};
+ const started=async()=>{assert.equal((await give()).status,200);const row=[...store.donations.values()].at(-1);return {row,charge:'ch_'+row.sessionId,completed:over=>event('checkout.session.completed',{id:row.sessionId,object:'checkout.session',payment_status:'paid'},over)};};
+ return {store,pay,log,gates,session,send,give,event,hook,started};
+}
+const onboard='/api/giving/account/onboarding';
+const settings={title:'Winter appeal',designationId:null,minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open'};
+
+test('without test keys there is no giving route at all',async t=>{
+ const {send}=await setup(t,{on:false});
+ for(const [path,options] of [['/give/appeal',{}],['/api/give/appeal/checkout',{method:'POST',body:{},headers:{Origin:origin}}],['/api/give/webhook',{method:'POST',body:{}}],[onboard,{method:'POST',body:{},signedIn:true}],['/give/assets/give.js',{}]]){
+  const response=await send(path,options);assert.equal(response.status,404,path);assert.equal(response.json.code,'NOT_FOUND');
+ }
+});
+
+test('setup needs a recently signed-in owner or administrator, CSRF and the module',async t=>{
+ const f=await setup(t),calls=[[onboard,'POST',{}],['/api/giving/pages','POST',{slug:'spring',...settings}],[`/api/giving/pages/${randomUUID()}`,'PUT',{expectedVersion:1,...settings}]];
+ for(const [path,method,body] of calls){
+  assert.equal((await f.send(path,{method,body,headers:{Origin:origin}})).status,401,path);
+  for(const gate of ['csrf','recent','module']){f.gates[gate]=false;assert.equal((await f.send(path,{method,body,signedIn:true})).status,403,path+gate);f.gates[gate]=true;}
+  for(const role of ['staff','viewer','helper']){f.session.membership.role=role;assert.equal((await f.send(path,{method,body,signedIn:true})).status,403,path+role);}
+  f.session.membership.role='admin';
+  assert.equal(f.store.calls.length+f.pay.calls.length,0,'nothing ran before every check passed');
+  assert.equal((await f.send(path,{method,body,signedIn:true})).status,200,path);
+  f.store.calls.length=f.pay.calls.length=0;
+ }
+});
+
+test('one Stripe account however often it is clicked, and a fresh link after an abandoned onboarding',async t=>{
+ const f=await setup(t),click=()=>f.send(onboard,{method:'POST',body:{},signedIn:true});
+ assert.equal((await f.send(onboard,{method:'POST',body:{account:'acct_Someone'},signedIn:true})).status,400,'the browser never names an account');
+ assert.equal(f.pay.calls.length,0);
+ // Stripe made the account but the save failed: the next click is given the same account by its idempotency key.
+ f.store.state.down='connectAccount';assert.equal((await click()).status,503);assert.equal(f.store.state.account,null);
+ f.store.state.down=null;
+ const first=await click();
+ assert.equal(first.status,200);assert.deepEqual(Object.keys(first.json),['url']);assert.match(first.json.url,/^https:\/\/connect\.stripe\.com\//);
+ assert.equal(f.store.state.account,'acct_New1');
+ const made=f.pay.calls.filter(([name])=>name==='account');
+ assert.equal(made.length,2);assert.deepEqual(made[0],made[1]);assert.deepEqual(made[0][1],{type:'standard'});assert.match(made[0][2].idempotencyKey,new RegExp(tenantId));
+ const again=await click();
+ assert.equal(again.status,200);assert.notEqual(again.json.url,first.json.url);
+ assert.equal(f.pay.calls.filter(([name])=>name==='account').length,2,'a stored account is never created again');
+ const link=f.pay.calls.at(-1)[1];
+ assert.equal(link.account,'acct_New1');assert.equal(link.type,'account_onboarding');for(const url of [link.return_url,link.refresh_url])assert.ok(url.startsWith(origin+'/'));
+});
+
+test('two clicks at once end on the stored account',async t=>{
+ const f=await setup(t),replies=await Promise.all([1,2].map(()=>f.send(onboard,{method:'POST',body:{},signedIn:true})));
+ assert.deepEqual(replies.map(row=>row.status),[200,200]);assert.equal(f.pay.accounts.size,1);
+ assert.ok(f.pay.calls.filter(([name])=>name==='link').every(([,params])=>params.account===f.store.state.account));
+});
+
+test('a page change keeps exact whole amounts',async t=>{
+ const f=await setup(t),body=JSON.stringify({slug:'spring',...settings}).replace('500','500.00000000000000001');
+ assert.equal((await f.send('/api/giving/pages',{method:'POST',body,signedIn:true})).status,400);
+ assert.equal((await f.send('/api/giving/pages?x=1',{method:'POST',body:{slug:'spring',...settings},signedIn:true})).status,400);
+ assert.equal(f.store.calls.length,0);
+});
+
+test('the public page is plain, escaped and same-origin only',async t=>{
+ const f=await setup(t),page=await f.send('/give/appeal');
+ assert.equal(page.status,200);assert.match(page.headers.get('content-type'),/^text\/html/);assert.match(page.text,/<html lang="en">/);
+ assert.match(page.text,/Winter &lt;b&gt;appeal/);assert.doesNotMatch(page.text,/<b>/);
+ assert.ok(!page.text.includes(tenantId)&&!page.text.includes('acct_'));
+ for(const id of ['donorName','donorEmail','amount'])assert.match(page.text,new RegExp(`<label for="${id}">[^]*<input id="${id}"`));
+ assert.match(page.text,/role="alert"/);
+ // The content security policy allows neither inline code or styles nor another host.
+ assert.doesNotMatch(page.text,/<style|\sstyle=|\son\w+=|https?:/);assert.doesNotMatch(page.text,/<script(?![^>]*src="\/give\/assets\/give\.js")/);
+ assert.match(page.headers.get('content-security-policy'),/script-src 'self';/);assert.doesNotMatch(page.headers.get('content-security-policy'),/stripe/);
+ for(const [file,type] of [['give.js',/javascript/],['give.css',/css/]]){const asset=await f.send('/give/assets/'+file);assert.equal(asset.status,200);assert.match(asset.headers.get('content-type'),type);}
+ for(const path of ['/give/assets/../givingService.js','/give/assets/%2e%2e%2fgivingService.js'])assert.equal((await f.send(path)).status,404);
+});
+
+test('an unknown and a closed page answer the same everywhere',async t=>{
+ const f=await setup(t);f.store.pages.set('closed',null);
+ const seen=response=>[response.status,response.headers.get('content-type'),response.text];
+ const [closed,unknown,odd]=[await f.send('/give/closed'),await f.send('/give/unknown'),await f.send('/give/NO..such')];
+ assert.equal(closed.status,404);assert.deepEqual(seen(closed),seen(unknown));assert.deepEqual(seen(closed),seen(odd));
+ // Also for a supporter who comes back from paying after the page was closed.
+ const back=await f.send('/give/closed?done=1');assert.equal(back.status,200);assert.match(back.text,/Thank you/);
+ for(const slug of ['appeal','unknown'])assert.deepEqual(seen(await f.send(`/give/${slug}?done=1`)),seen(back));
+ const [a,b]=[await f.give({},'closed'),await f.give({},'unknown')];
+ assert.equal(a.status,404);assert.deepEqual(seen(a),seen(b));assert.equal(f.pay.calls.length,0);
+});
+
+test('a page that closes, or a module that goes off, during the request still answers as not found',async t=>{
+ for(const code of [C.NOT_FOUND,C.ISOLATION]){
+  const f=await setup(t);f.store.repository.reserve=async()=>persistenceFail(code,'secret detail');
+  const service=await f.give();assert.equal(service.status,404);assert.deepEqual(service.json,(await f.give({},'unknown')).json);
+ }
+});
+
+test('checkout stores the session before it hands out the address, and sends only that address',async t=>{
+ const f=await setup(t),response=await f.give();
+ assert.equal(response.status,200);assert.deepEqual(response.json,{url:'https://checkout.stripe.com/c/pay/cs_test_1'});
+ assert.equal([...f.store.donations.values()][0].sessionId,'cs_test_1');
+ const [,params,options]=f.pay.calls[0];
+ assert.equal(options.stripeAccount,'acct_Charity1');assert.equal(params.success_url,origin+'/give/appeal?done=1');assert.equal(params.cancel_url,origin+'/give/appeal');
+ f.store.state.down='recordSession';
+ const lost=await f.give();assert.equal(lost.status,503);assert.doesNotMatch(lost.text,/checkout\.stripe|secret|cs_test/);
+});
+
+test('checkout refuses another or no origin, a bad body and a large one, and hides why Stripe failed',async t=>{
+ const f=await setup(t);
+ for(const headers of [{},{Origin:'https://evil.example'},{Origin:'null'}]){const r=await f.give({},'appeal',headers);assert.equal(r.status,403);assert.equal(r.json.code,'ORIGIN_REFUSED');}
+ assert.equal(f.store.calls.length,0);
+ for(const over of [{amountMinor:25.5},{extra:1}])assert.equal((await f.give(over)).status,400);
+ assert.equal((await f.give({donorName:'x'.repeat(5000)})).status,413);
+ f.pay.fail.add('checkout');
+ const down=await f.give();assert.ok(down.status>=500);assert.doesNotMatch(down.text+JSON.stringify(f.log),/private|acct_|card_declined|sam@/);
+});
+
+test('one address may start only a few checkouts',async t=>{
+ const f=await setup(t),statuses=[];
+ for(let i=0;i<12;i++)statuses.push((await f.give()).status);
+ assert.deepEqual(statuses,[...Array(10).fill(200),429,429]);assert.equal(f.store.donations.size,10);
+});
+
+test('a signed payment event is checked with Stripe and recorded once',async t=>{
+ const f=await setup(t),{row,completed,charge}=await f.started(),event=completed();
+ assert.equal((await f.hook(event)).status,200);assert.deepEqual([row.status,row.reference],['paid',charge]);
+ assert.deepEqual(f.pay.calls.at(-1),['session',row.sessionId]);
+ // Stripe counts down pending_webhooks between deliveries of one event.
+ assert.equal((await f.hook({...event,pending_webhooks:0})).status,200);
+ assert.equal((await f.hook(completed())).status,200);assert.equal(f.store.events.size,1);
+});
+
+test('an unsigned, altered, live or oversized event touches nothing',async t=>{
+ const f=await setup(t),{completed}=await f.started(),event=completed(),before=f.store.calls.length;
+ for(const [value,signature] of [[event,''],[event,'t=1,v1=00'],[{...event,livemode:true},undefined]])assert.equal((await f.hook(value,signature)).status,400);
+ assert.equal((await f.send('/api/give/webhook',{method:'POST',body:JSON.stringify(event)})).status,400);
+ assert.equal((await f.hook({...event,pad:'x'.repeat(300_000)})).status,413);
+ assert.equal(f.store.calls.length,before);
+});
+
+test('a payment Stripe does not confirm is not recorded and is sent again',async t=>{
+ const f=await setup(t),{row,completed}=await f.started();
+ f.pay.sessions.get(row.sessionId).amount_total=1;
+ assert.equal((await f.hook(completed())).status,503);assert.equal(row.status,'reserved');
+ // A bank payment still on its way is not a failure; Stripe sends another event when it arrives.
+ const reads=f.pay.calls.length;
+ assert.equal((await f.hook(f.event('checkout.session.completed',{id:row.sessionId,object:'checkout.session',payment_status:'unpaid'}))).status,200);
+ assert.equal(f.pay.calls.length,reads);assert.equal(row.status,'reserved');
+ f.pay.sessions.get(row.sessionId).amount_total=2500;
+ assert.equal((await f.hook(f.event('checkout.session.async_payment_succeeded',{id:row.sessionId,object:'checkout.session',payment_status:'paid'}))).status,200);
+ assert.equal(row.status,'paid');
+});
+
+test('an event that arrives before its session is stored is sent again; one that is not ours is accepted and dropped',async t=>{
+ const f=await setup(t),{row,completed,charge}=await f.started(),session=row.sessionId;
+ row.sessionId=null;
+ assert.equal((await f.hook(completed({data:{object:{id:session,object:'checkout.session',payment_status:'paid'}}}))).status,503);
+ assert.equal((await f.hook(f.event('charge.refunded',{id:charge,object:'charge'}))).status,503);
+ assert.equal(row.status,'reserved');row.sessionId=session;
+ // The charity's own other sales, on the same Stripe account.
+ for(const reference of [null,'order-17',randomUUID()]){
+  f.pay.sessions.set('cs_test_shop',{id:'cs_test_shop',client_reference_id:reference});
+  assert.equal((await f.hook(f.event('checkout.session.completed',{id:'cs_test_shop',object:'checkout.session',payment_status:'paid'}))).status,200);
+ }
+ assert.equal((await f.hook(f.event('charge.refunded',{id:'ch_shop',object:'charge'}))).status,200);
+ assert.equal((await f.hook(completed({account:'acct_Unknown'}))).status,200);
+ assert.equal((await f.hook(completed({account:undefined}))).status,200);
+ assert.equal((await f.hook(f.event('customer.created',{id:'cus_1',object:'customer'}))).status,200);
+ assert.equal(f.store.events.size,0);assert.equal(row.status,'reserved');
+});
+
+test('a refund or dispute flags the donation, also when it overtakes the payment event',async t=>{
+ for(const [type,object] of [['charge.refunded',charge=>({id:charge,object:'charge'})],['charge.dispute.created',charge=>({id:'dp_1',object:'dispute',charge})]]){
+  const f=await setup(t),{row,completed,charge}=await f.started();
+  assert.equal((await f.hook(completed())).status,200);
+  assert.equal((await f.hook(f.event(type,object(charge)))).status,200,type);assert.equal(row.status,'review');
+  const second=await f.started();
+  Object.assign(f.pay.sessions.get(second.row.sessionId).payment_intent.latest_charge,{amount_refunded:2500,disputed:true});
+  assert.equal((await f.hook(second.completed())).status,503,'no longer simply paid');
+  assert.equal((await f.hook(f.event(type,object(second.charge)))).status,200);assert.equal(second.row.status,'review');
+  assert.equal((await f.hook(second.completed())).status,200,'the retry stops once staff have it');assert.equal(second.row.reference,null);
+ }
+});

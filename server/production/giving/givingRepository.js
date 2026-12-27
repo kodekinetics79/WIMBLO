@@ -24,7 +24,7 @@ const schemas={
  update:z.object({expectedVersion:z.number().int().min(1).max(2147483646),...pageFields}).strict().refine(ordered),
  reserve:z.object({tenantId:uuid,slug,donorName:line(1,200),donorEmail:line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value)),amountMinor:minor}).strict(),
  session:z.object({tenantId:uuid,donationId:uuid,sessionId:providerId}).strict(),
- find:z.object({tenantId:uuid,account,objectId:providerId}).strict(),
+ find:z.union([z.object({tenantId:uuid,account,objectId:providerId}).strict(),z.object({tenantId:uuid,account,donationId:uuid}).strict()]),
  event:z.object({tenantId:uuid,event:z.object({eventId:providerId,type:z.string().regex(/^[a-z0-9_.]{1,100}$/),account,objectId:providerId}).strict(),
   body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable()}).strict()
   .refine(input=>(input.outcome==='paid')===(input.reference!==null))
@@ -43,14 +43,18 @@ const donation=row=>row?{donationId:row.donation_id,sessionId:row.session_id,acc
 export function createGivingRepository({tenantPool,moduleService,auditService}){
  const access=createPaymentAccess({tenantPool,moduleService,auditService});
  const lookup=async(db,value)=>page((await db.query('/*giving:page*/ SELECT * FROM public.wimblo_crm_giving_page($1)',[value])).rows[0]);
- // The donation an event is about, by its session or, once paid, its charge. Another account's donation is not found.
- const about=async(db,{tenantId,account:id,objectId})=>donation((await db.query(`/*giving:about*/ SELECT * FROM online_donations
-  WHERE tenant_id=$1 AND provider=$2 AND provider_account_id=$3 AND (session_id=$4 OR provider_reference=$4)`,[tenantId,PROVIDER,id,objectId])).rows[0]);
+ // The donation an event is about, by its session, its own ID at the provider or, once paid, its charge. Another account's donation is not found.
+ const about=async(db,{tenantId,account:id,objectId=null,donationId=null})=>donation((await db.query(`/*giving:about*/ SELECT * FROM online_donations
+  WHERE tenant_id=$1 AND provider=$2 AND provider_account_id=$3 AND (session_id=$4 OR provider_reference=$4 OR donation_id=$5)`,[tenantId,PROVIDER,id,objectId,donationId])).rows[0]);
  async function designationExists({db,tenantId},id){
   if(id!==null&&!(await db.query("/*giving:designation*/ SELECT 1 FROM fundraising_designations WHERE tenant_id=$1 AND designation_id=$2 AND status='active'",[tenantId,id])).rows.length)
    refuse('Choose an active designation.');
  }
 
+ async function connectedAccount(auth){
+  return access(auth,'write',async ctx=>(await ctx.db.query('/*giving:connected*/ SELECT provider_account_id FROM giving_accounts WHERE tenant_id=$1 AND provider=$2',
+   [ctx.tenantId,PROVIDER])).rows[0]?.provider_account_id??null);
+ }
  // A route must take the account ID from the provider's own onboarding reply, never from the browser: a typed ID could be
  // another charity's account.
  async function connectAccount(auth,body){
@@ -154,5 +158,5 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    return {donationId:found.donationId,status,replayed:false};
   });
  }
- return Object.freeze({connectAccount,createPage,updatePage,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent});
+ return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent});
 }
