@@ -178,7 +178,7 @@ test('the database refuses a status without its event, and any rewrite of histor
  for(const sql of ['UPDATE online_donations SET amount_minor=1','UPDATE online_donations SET donor_email=donor_email','UPDATE online_donation_events SET outcome=outcome','UPDATE giving_accounts SET provider=provider'])
   await assert.rejects(a.raw(sql),isolated,sql);
  const event=over=>a.raw(...insertSql('online_donation_events',{tenant_id:a.tenantId,provider:'stripe',provider_event_id:unique('evt_'),event_type:'checkout.session.completed',
-  provider_account_id:a.account,donation_id:donationId,object_id:sessionId,outcome:'paid',provider_reference:'ch_1',body_sha256:'a'.repeat(64),...over}));
+  provider_account_id:a.account,donation_id:donationId,object_id:sessionId,outcome:'paid',provider_reference:'ch_1',body_sha256:'a'.repeat(64),provider_paid_at:'2026-12-31T00:00:00Z',...over}));
  await assert.rejects(event({provider_account_id:'acct_other'}),refused);
  await assert.rejects(event({object_id:'cs_test_other'}),refused);
  await assert.rejects(event({}),/must mark its donation/,'an event cannot be stored without its effect');
