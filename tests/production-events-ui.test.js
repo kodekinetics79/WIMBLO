@@ -18,8 +18,8 @@ const eventId=randomUUID(),ticketTypeId=randomUUID(),partyId=randomUUID(),regist
 const now='2026-10-10T12:00:00.000Z';
 const event={eventId,name:'Community workshop',location:'Town hall',startsAt:now,endsAt:'2026-10-10T16:00:00.000Z',capacity:1,status:'open',version:1,
  confirmedCount:1,waitlistedCount:1,checkedInCount:0};
-const ticket={ticketTypeId,name:'Morning',capacity:1,confirmedCount:1,waitlistedCount:1};
-const first={registrationId,partyId,ticketTypeId,displayName:'Avery Johnson',version:2,status:'confirmed',createdAt:now,checkedInAt:null,cancelledAt:null};
+const ticket={ticketTypeId,name:'Morning',capacity:1,confirmedCount:1,waitlistedCount:1,priceMinor:0,currency:null,currencyScale:null};
+const first={registrationId,partyId,ticketTypeId,displayName:'Avery Johnson',version:2,status:'confirmed',createdAt:now,checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:0};
 const waiting={...first,partyId:randomUUID(),registrationId:randomUUID(),status:'waitlisted',displayName:'Jamie Smith'};
 const history=[{activityId:randomUUID(),action:'registered',at:now,registrationId,actorIdentityId:randomUUID()}];
 const detail={event,ticketTypes:[ticket],registrations:[first,waiting],history};
@@ -59,10 +59,10 @@ test('event writes are absent for viewers and frozen memberships, only administr
  const closed=markup(EventDetail,{detail:{...detail,event:{...event,status:'closed'}},access:owner});
  assert.doesNotMatch(closed,/Register attendee|Check in<|Cancel registration|Close event/);
 });
-test('event creation uses UTC and bounded integer capacity per ticket without a monetary field',()=>{
+test('event creation uses UTC and bounded integer capacity per ticket, and free tickets without a currency',()=>{
  const {path,body}=eventCommand('create',null,null,draft);
  assert.equal(path,'/events');assert.deepEqual(body,{requestId:body.requestId,name:event.name,location:event.location,startsAt:now,endsAt:event.endsAt,
-  capacity:2,ticketTypes:[{name:'Morning',capacity:1}]});
+  capacity:2,ticketTypes:[{name:'Morning',capacity:1,priceMinor:0,currency:null,currencyScale:null}]});
  for(const patch of [{name:' '},{location:' '},{capacity:'1.5'},{capacity:'10001'},{endsAt:draft.startsAt},{startsAt:'2026-02-30T12:00'},
   {ticketTypes:[]},{ticketTypes:[...draft.ticketTypes,{name:'morning',capacity:1}]},{ticketTypes:[{name:'Bad',capacity:'3'}]}]){
   assert.throws(()=>eventCommand('create',null,null,{...draft,...patch}));

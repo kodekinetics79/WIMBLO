@@ -17,7 +17,7 @@ const dataset=(module,table,id,date,source,fixed,fields,readRoles=EXPORT_ROLES)=
   [name,{column,type,...(person?{person}:{}),...(plainDate?{plainDate}:{})}]))
 });
 // Exact text from whole minor units: numeric multiplication keeps trailing zeros and large integers.
-const exact=value=>`CASE x.currency_scale WHEN 0 THEN x.currency||' '||${value}::text
+export const exact=value=>`CASE x.currency_scale WHEN 0 THEN x.currency||' '||${value}::text
   WHEN 2 THEN x.currency||' '||(${value}*0.01)::text WHEN 3 THEN x.currency||' '||(${value}*0.001)::text END`;
 const money=column=>exact(`x.${column}`);
 // What is still held of a payment recorded by hand. A void one holds nothing.
@@ -52,23 +52,30 @@ export const PAYMENT_MARKETING_DATASETS=Object.freeze({
    createdAt:['created_at','date'],postedAt:['posted_at','date']}),
   // CSV header words for columns that need them; every other column is headed by its key.
   csvHeaders:Object.freeze({netText:'Net as entered (text)',netMinor:'Net as entered (smallest currency unit)'})}),
- // One row per payment, at its latest version, dated by when it was first recorded. The person is the one on the term.
- // The dues_settled cross report reads this source too.
+ // One row per payment, at its latest version, dated by when it was first recorded. The person is the one on the term,
+ // or on the registration for a ticket. The dues_settled and tickets_paid cross reports read this source too.
  offline_payments:dataset('payments','offline_payments','payment_id','recorded_at',
   // On old statistics the planner expects one row on each side, so it may find the term by organization alone and loop
   // over every term for every payment. FULL JOIN behind OFFSET 0 can only be hashed or merged.
   `SELECT x.tenant_id,x.payment_id,'Recorded by hand' AS record_type,initcap(x.status) AS status,x.party_id,
-    x.enrollment_id,x.term_version::bigint AS term_version,
+    CASE x.kind WHEN 'dues' THEN 'Membership dues' WHEN 'registration' THEN 'Event ticket' END AS paid_for,x.event_name,
+    x.enrollment_id,x.event_id,x.registration_id,x.term_version::bigint AS term_version,
     CASE x.method WHEN 'cash' THEN 'Cash' WHEN 'cheque' THEN 'Cheque' WHEN 'transfer' THEN 'Bank transfer' END AS method,x.reference,
     ${money('amount_minor')} AS amount_text,x.amount_minor,${money('returned_minor')} AS returned_text,x.returned_minor,
     ${exact(HELD)} AS net_text,${HELD} AS net_minor,x.currency,x.currency_scale::bigint AS currency_scale,
     x.received_on,x.returned_on,x.first_at AS recorded_at
-   FROM (SELECT p.*,t.party_id FROM (SELECT x.* FROM ${latest('payment_offline_events','payment_id')}) p
+   FROM (SELECT p.*,COALESCE(t.party_id,r.party_id) AS party_id,r.event_name
+     FROM (SELECT x.* FROM ${latest('payment_offline_events','payment_id')}) p
      FULL JOIN (SELECT enrollment_id,version AS term,party_id FROM membership_terms WHERE tenant_id=$1) t
-      ON t.enrollment_id=p.enrollment_id AND t.term=p.term_version OFFSET 0) x
+      ON t.enrollment_id=p.enrollment_id AND t.term=p.term_version
+     FULL JOIN (SELECT g.event_id,g.registration_id,g.party_id,e.name AS event_name
+       FROM (SELECT event_id,registration_id,party_id FROM event_registrations WHERE tenant_id=$1) g
+       FULL JOIN (SELECT event_id,name FROM event_sessions WHERE tenant_id=$1) e ON e.event_id=g.event_id OFFSET 0) r
+      ON r.event_id=p.event_id AND r.registration_id=p.registration_id OFFSET 0) x
    WHERE x.payment_id IS NOT NULL AND x.party_id IS NOT NULL`,
   'recordType',
-  {recordType:['record_type','text'],status:['status','text'],partyId:PARTY,termVersion:['term_version','integer'],method:['method','text'],
+  {recordType:['record_type','text'],status:['status','text'],paidFor:['paid_for','text'],partyId:PARTY,eventName:['event_name','text'],
+   termVersion:['term_version','integer'],method:['method','text'],
    reference:['reference','text'],amountText:['amount_text','text'],amountMinor:['amount_minor','integer'],returnedText:['returned_text','text'],
    returnedMinor:['returned_minor','integer'],netText:['net_text','text'],netMinor:['net_minor','integer'],currency:['currency','text'],
    currencyScale:['currency_scale','integer'],receivedOn:['received_on','date',false,true],returnedOn:['returned_on','date',false,true],

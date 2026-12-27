@@ -4,6 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import express from 'express';
 import {installPaymentOfflineRoutes} from '../server/production/paymentOfflineRoutes.js';
+import {installPaymentStatusRoutes} from '../server/production/paymentStatusRoutes.js';
+import {paymentStatusWords} from '../shared/paymentStatus.js';
 import {createProductionApp} from '../server/production/app.js';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../server/persistence/contract.js';
 
@@ -101,4 +103,43 @@ test('the application sends the duplicate warning as PAYMENT_DUPLICATE, keeps dr
  assert.equal(status,409);assert.ok(!JSON.stringify(body).includes('private'));
  for(const raw of ['1.00000000000000001','-1','1e2'])assert.equal((await send(raw))[0],400,raw);
  assert.equal(saved,2);
+});
+
+test('a registration is named by its event and registration, in lowercase, and never mixed with a term',async t=>{
+ const {auth,calls,request}=await setup(t),event=randomUUID(),registration=randomUUID(),{sourceId,termVersion,duesVersion,...shared}=record;
+ const body={...shared,kind:'registration',eventId:event,registrationId:registration};
+ assert.equal(await request(path,{...body,eventId:event.toUpperCase(),registrationId:registration.toUpperCase()}),200);
+ assert.deepEqual(calls.at(-1).input.body,body);
+ const query=`kind=registration&eventId=${event.toUpperCase()}&registrationId=${registration.toUpperCase()}`;
+ assert.equal(await request(`${path}?${query}&page=3`),200);
+ assert.deepEqual(calls.at(-1).input,{auth,kind:'registration',eventId:event,registrationId:registration,page:3});
+ const before=calls.length;
+ for(const bad of [{sourceId},{termVersion},{duesVersion},{eventId:'no'},{registrationId:undefined},{method:'transfer',reference:null},{amountMinor:0}])
+  assert.equal(await request(path,{...body,...bad}),400,JSON.stringify(bad));
+ assert.equal(await request(path,{...record,eventId:event}),400);
+ for(const url of [`${path}?kind=registration&eventId=${event}`,`${path}?${query}&termVersion=1`,`${path}?kind=dues&eventId=${event}&registrationId=${registration}`])
+  assert.equal(await request(url),400,url);
+ assert.equal(calls.length,before);
+});
+
+test('registration payment status takes event and registration pairs, for four roles, with Events readable',async t=>{
+ const app=express(),auth={identityId:randomUUID(),tenantId:randomUUID(),membership:{role:'owner'}},calls=[];
+ const gate=name=>(req,res,next)=>{if(req.get('x-deny')===name)return res.sendStatus(403);req.productionSession=auth;next();};
+ installPaymentStatusRoutes(app,{service:{read:async input=>{calls.push(input);return [];}},requireModule:(code,action)=>gate(code+'.'+action),requireTenantSession:gate('session')});
+ app.use((error,req,res,next)=>res.sendStatus(error.status||500));
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const get=async(query,deny='')=>{const response=await fetch(`http://127.0.0.1:${server.address().port}/api/payment-status?${query}`,{headers:{'x-deny':deny}});await response.text();return response.status;};
+ const event=randomUUID(),registration=randomUUID(),pair=`${event}:${registration}`;
+ const many=count=>'kind=registration&ids='+Array.from({length:count},()=>`${randomUUID()}:${randomUUID()}`).join(',');
+ assert.equal(await get(`kind=registration&ids=${pair.toUpperCase()}`),200);
+ assert.deepEqual([calls.at(-1).kind,calls.at(-1).asked],['registration',[{id:event,part:registration}]]);
+ assert.equal(await get(many(100)),200);assert.equal(calls.at(-1).asked.length,100);
+ for(const bad of [many(101),`kind=registration&ids=${event}`,`kind=registration&ids=${event}:1`,`kind=registration&ids=${pair}:1`])
+  assert.equal(await get(bad),400,bad.slice(0,80));
+ assert.equal(await get(`kind=registration&ids=${pair}`,'events.read'),403);
+ for(const role of ['admin','staff','viewer']){auth.membership.role=role;assert.equal(await get(`kind=registration&ids=${pair}`),200,role);}
+ auth.membership.role='helper';assert.equal(await get(`kind=registration&ids=${pair}`),403);
+ assert.deepEqual(['unpaid','part_paid','paid','refund_due','nothing_due','unavailable'].map(code=>paymentStatusWords('registration',code)),
+  ['Not paid','Part paid','Paid','Holding more than is owed','Nothing owed','Payment status unavailable']);
 });

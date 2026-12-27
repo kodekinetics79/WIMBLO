@@ -83,7 +83,7 @@ test('the module map comes from the datasets',()=>{
 
 test('payments recorded by hand show what is still held, keep dates as dates and never say test only',()=>{
  const spec=REPORT_DATASETS.offline_payments;
- assert.deepEqual(Object.keys(spec.fields),['recordType','status','partyId','termVersion','method','reference','amountText','amountMinor',
+ assert.deepEqual(Object.keys(spec.fields),['recordType','status','paidFor','partyId','eventName','termVersion','method','reference','amountText','amountMinor',
   'returnedText','returnedMinor','netText','netMinor','currency','currencyScale','receivedOn','returnedOn','recordedAt']);
  assert.deepEqual(spec.fixedColumns,['recordType']);
  assert.deepEqual([spec.module,spec.readRoles,spec.exportRoles,spec.recentAuth,spec.savable,spec.schedulable],['payments',['owner','admin'],['owner','admin'],true,false,false]);
