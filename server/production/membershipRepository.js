@@ -9,14 +9,13 @@ const pageRows=(rows,page,key,map)=>({[key]:rows.slice(0,size).map(map),page,has
 
 export function createMembershipAccess({tenantPool,moduleService,auditService}){
  return async function access(auth,operation,run){
-  // A 'report' is a read that writes nothing, so it takes no write lock and holds up nobody's saves.
-  const role=auth?.membership?.role,unlocked=operation==='report',mode=operation==='read'||unlocked?'read':'write',personal=operation==='self';
+  const role=auth?.membership?.role,mode=operation==='read'?'read':'write',personal=operation==='self';
   if(!auth?.tenantId||!auth.identityId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
      (personal?role!=='helper':!['owner','admin','staff'].includes(role))||(operation==='manage'&&role==='staff'))denied();
   const {tenantId,identityId:actor}=auth;
   return tenantPool.withTransaction(tenantId,async db=>{
-   if(!unlocked)await db.query('SELECT public.wimblo_crm_write_gate()');
-   for(const namespace of unlocked?[]:['membership','module']){
+   await db.query('SELECT public.wimblo_crm_write_gate()');
+   for(const namespace of ['membership','module']){
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended('wimblo:' || $2::text || ':' || $1::text,0))",[tenantId,namespace]);
    }
    await auditService.assertActor(db,tenantId,actor,auth);
@@ -27,7 +26,7 @@ export function createMembershipAccess({tenantPool,moduleService,auditService}){
    const {rows:[current]}=await db.query(`/*membership:actor*/ SELECT ${verify},
     date_trunc('milliseconds',transaction_timestamp()) AS at
     FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='membership'
-    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring')))${unlocked?'':' FOR SHARE'}`,[tenantId,actor,mode]);
+    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring'))) FOR SHARE`,[tenantId,actor,mode]);
    if(current?.role!==role||(personal&&(!current.membership_version||current.membership_version!==auth.membership.version)))denied();
    if(!(await moduleService.authorize({tenantId,code:'core',action:'write'},db))?.allowed||
       !(await moduleService.authorize({tenantId,code:'membership',action:mode},db))?.allowed)denied();
@@ -36,7 +35,7 @@ export function createMembershipAccess({tenantPool,moduleService,auditService}){
     tenantId,actorIdentityId:actor,auditSession:auth,transactionKey,action,targetType,targetId,details
    });
    return run({db,tenantId,actor,role,membershipVersion:current.membership_version,at,asOf:at.slice(0,10),audit});
-  },{readOnlySnapshot:unlocked});
+  });
  };
 }
 

@@ -5,21 +5,6 @@ import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 // The grace days of the plan version a guard row refers to.
 const grace=term=>`(SELECT g.grace_days FROM public.membership_plans g WHERE g.tenant_id=NEW.tenant_id AND g.plan_id=${term}.plan_id AND g.version=${term}.plan_version)`;
 
-// A READ ONLY transaction can neither write nor lock rows, so it has nothing to queue for. These three functions are
-// reached by row security and payment status, so without this a read-only report cannot run them at all.
-const readOnly=`current_setting('transaction_read_only')='on'`;
-// The same check as the locking one below it, without the row locks PostgreSQL refuses in a read-only transaction.
-const actorQuery=(column,target,actor,roles)=>`IF ${readOnly} THEN
-     SELECT m.${column} INTO ${target} FROM public.tenants t
-      JOIN wimblo_platform.memberships m ON m.tenant_id=t.tenant_id
-      JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id AND i.status='active'
-      JOIN wimblo_platform.tenant_modules c ON c.tenant_id=t.tenant_id AND c.module_key='core'
-      WHERE t.tenant_id=public.wimblo_current_tenant() AND t.status='active' AND m.identity_id=${actor} AND m.status='active'
-        AND m.role ${roles} AND c.state='enabled';
-     RETURN ${target};
-    END IF;
-    PERFORM public.wimblo_crm_write_gate();`;
-
 export const membershipGraceMigrations=migration=>[
  migration(92,'membership-grace-and-dues-dates',[
   driftCheck('membership grace periods'),
@@ -50,12 +35,6 @@ export const membershipGraceMigrations=migration=>[
   patchFunction('public.wimblo_crm_membership_guard()','event_day>prior.ends_on+1',`event_day-prior.ends_on>greatest(1,${grace('prior')})`),
   patchFunction('public.wimblo_crm_membership_self_guard()','event_day NOT BETWEEN term.effective_start AND term.ends_on',
    `event_day<term.effective_start OR event_day-term.ends_on>${grace('term')}`),
-  patchFunction('public.wimblo_crm_write_gate()','BEGIN',`BEGIN
-    IF ${readOnly} THEN RETURN; END IF;`),
-  patchFunction('public.wimblo_crm_customization_role(uuid)','PERFORM public.wimblo_crm_write_gate();',
-   actorQuery('role','actor_role','p_actor',"IN('owner','admin','staff','viewer')")),
-  patchFunction('public.wimblo_crm_event_helper_version(uuid)','PERFORM public.wimblo_crm_write_gate();',
-   actorQuery('version','active_version','p_identity',"='helper'")),
   repin(92)
  ])
 ];
