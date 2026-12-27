@@ -22,8 +22,17 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const version=await w.partyVersion(a);
  const {planId}=await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
  const {enrollmentId}=await call(auth=>membership.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
- const {queueId}=await call(auth=>desk.saveQueue({auth,body:body({expectedVersion:0,name:'General',description:'Cases',active:true})}));
- const {caseId}=await call(auth=>desk.mutate({auth,action:'create',body:body({queueId,queueVersion:1,partyId:a,partyVersion:version,subject:'Question',reason})}));
+ // Written directly, history and receipts together: the current Service desk needs migration 91.
+ const queueId=randomUUID(),caseId=randomUUID();
+ await w.tx(async db=>{
+  await db.query('SELECT public.wimblo_crm_write_gate()');
+  const receipt=async result=>db.query('INSERT INTO service_requests(tenant_id,request_id,actor_identity_id,request_sha256,result) VALUES($1,$2,$3,$4,$5::jsonb)',[w.tenantId,result.requestId,w.identityId,'a'.repeat(64),JSON.stringify(result)]);
+  const queueRequest=randomUUID(),caseRequest=randomUUID();
+  await receipt({requestId:queueRequest,queueId,version:1,active:true,replayed:false});
+  await db.query("INSERT INTO service_queues(tenant_id,queue_id,version,name,description,active,actor_identity_id,request_id) VALUES($1,$2,1,'General','Cases',true,$3,$4)",[w.tenantId,queueId,w.identityId,queueRequest]);
+  await receipt({requestId:caseRequest,caseId,version:1,action:'create',replayed:false});
+  await db.query("INSERT INTO service_cases(tenant_id,case_id,version,action,queue_id,queue_version,party_id,party_version,subject,status,reason,actor_identity_id,request_id) VALUES($1,$2,1,'create',$3,1,$4,$5,'Question','open',$6,$7,$8)",[w.tenantId,caseId,queueId,a,version,reason,w.identityId,caseRequest]);
+ });
  await call(auth=>payments.mutate({auth,action:'prepare',body:body({partyId:a,partyVersion:version,amountMinor:5000,currency:'USD',currencyScale:2})}));
  const contactId=randomUUID();
  await w.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,true)",[w.tenantId,contactId,a,`${contactId}@example.invalid`]);
@@ -40,7 +49,7 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const before=await rows();
  // Before the upgrade these modules hold the merge back.
  assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91]);
  assert.deepEqual((await f.migrate()).applied,[]);
  assert.deepEqual(await rows(),before);
  assert.equal((await f.owner.withAdminSession(s=>s.query('SELECT public.wimblo_crm_merge_inventory_ok() ok'))).rows[0].ok,true);

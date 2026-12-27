@@ -10,19 +10,23 @@ const stale=()=>persistenceFail(C.CONFLICT,'The case or queue changed. Reload be
 const events={create:'created',assign:'assigned',move:'moved',wait:'waiting',resume:'resumed',close:'closed',reopen:'reopened',
  deadline:'deadline',escalate:'escalated','resolve-escalation':'escalation_resolved'};
 
+const targetDue=(at,hours)=>hours==null?null:new Date(Date.parse(at)+hours*3600000).toISOString();
+
 async function writeQueue(ctx,queueId,body){
  const {requestId,expectedVersion,name,description,active}=body;
- if(queueId){
-  const prior=await currentServiceQueue(ctx,queueId);
+ const prior=queueId?await currentServiceQueue(ctx,queueId):null;
+ // An omitted target keeps the current one; null clears it.
+ const targetHours=body.targetHours===undefined?prior?.target_hours??null:body.targetHours;
+ if(prior){
   if(prior.version!==expectedVersion||new Date(prior.at)>new Date(ctx.at)||
-    (prior.name===name&&prior.description===description&&prior.active===active))stale();
+    (prior.name===name&&prior.description===description&&prior.active===active&&(prior.target_hours??null)===targetHours))stale();
  }else if(expectedVersion!==0||!active)stale();
  const id=queueId??randomUUID(),version=expectedVersion+1;
  if(active)await checkQueueName(ctx,id,name);
  await insertService(ctx.db,`/*service:save-queue*/ INSERT INTO service_queues
-  (tenant_id,queue_id,version,name,description,active,actor_identity_id,request_id,at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::timestamptz)`,
- [ctx.tenantId,id,version,name,description,active,ctx.actor,requestId,ctx.at]);
+  (tenant_id,queue_id,version,name,description,active,target_hours,actor_identity_id,request_id,at)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz)`,
+ [ctx.tenantId,id,version,name,description,active,targetHours,ctx.actor,requestId,ctx.at]);
  await ctx.audit(requestId,'service.queue_saved','service_queue',id,{version,active});
  return {queueId:id,version,active};
 }
@@ -30,14 +34,15 @@ async function writeQueue(ctx,queueId,body){
 async function destination(ctx,{queueId,queueVersion}){
  const row=await currentServiceQueue(ctx,queueId);
  if(!row.active||row.version!==queueVersion||new Date(row.at)>new Date(ctx.at))stale();
- return {queueId,queueVersion};
+ return {queueId,queueVersion,targetHours:row.target_hours};
 }
 
 async function intake(ctx,body){
  const {partyId,partyVersion,subject}=body;
  await requireUnmerged(ctx.db,ctx.tenantId,partyId);
  await requireServiceParty(ctx,partyId,partyVersion);
- return {partyId,partyVersion,subject,...await destination(ctx,body),version:1,status:'open',ownerIdentityId:null,dueAt:null,escalated:false};
+ const {targetHours,...queue}=await destination(ctx,body);
+ return {partyId,partyVersion,subject,...queue,version:1,status:'open',ownerIdentityId:null,dueAt:targetDue(ctx.at,targetHours),escalated:false};
 }
 
 async function revise(ctx,caseId,action,body){
@@ -84,7 +89,7 @@ async function revise(ctx,caseId,action,body){
    if(!row.party_active)persistenceFail(C.CONFLICT,'A case can only reopen for an active CRM record.');
    next.status='open';
    next.escalated=false;
-   next.dueAt=null;
+   next.dueAt=targetDue(ctx.at,row.queue_target_hours);
    break;
  }
  return next;

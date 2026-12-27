@@ -43,7 +43,7 @@ function setup(name,reply,props={},source){
 
 
 
-const queue={queueId:randomUUID(),version:1,name:'Garden',description:'Garden questions',active:true};
+const queue={queueId:randomUUID(),version:1,name:'Garden',description:'Garden questions',active:true,targetHours:null};
 const other={...queue,queueId:randomUUID(),name:'Tools',version:2};
 const party={partyId:randomUUID(),partyType:'person',displayName:'王',version:2,status:'active'};
 const owner={identityId:randomUUID(),displayName:'Desk colleague',role:'staff',status:'active'};
@@ -114,11 +114,15 @@ test('waiting preserves overdue state, closing retains the deadline, reopening s
  }
 });
 test('invalid clocks and mismatched prior revisions never appear as an actionable deadline',async()=>{
- for(const row of [{...again,dueAt},{...ended,escalated:true},{...ended,overdue:true},{...record,dueAt:'2025-02-29T12:00:00.000Z'},
+ for(const row of [{...again,escalated:true},{...ended,escalated:true},{...ended,overdue:true},{...record,dueAt:'2025-02-29T12:00:00.000Z'},
   {...due,dueAt:null},{...delayed,escalated:false},{...delayed,dueAt:null,overdue:false}]){
   const items=timeline.slice(0,row.version).reverse();items[0]=event(row,items[0].action);
   await assert.rejects(createServiceApi({request:async()=>detail(row,items)}).detail(row.caseId,1));
  }
+});
+test('a reopened case may already be due from its queue response target',async()=>{
+ const row={...again,dueAt},items=timeline.slice(0,row.version).reverse();items[0]=event(row,items[0].action);
+ assert.equal((await createServiceApi({request:async()=>detail(row,items)}).detail(row.caseId,1)).case.dueAt,dueAt);
 });
 test('overview requires complete consistent sums and never treats closed cases as unresolved',async()=>{
  const api=value=>createServiceApi({request:async()=>value}).overview();
