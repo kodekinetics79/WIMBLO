@@ -137,18 +137,19 @@ async function world(f){
   else await s.query("INSERT INTO organizations(tenant_id,party_id,legal_name) VALUES($1,$2,'Some Organization')",[T,id]);
   await s.query("INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id) VALUES($1,$2,'party',$2)",[T,id]);return id;});
  // Open parents for the second rows, written with keys and triggers off like the first rows.
- const event=randomUUID(),ticket=randomUUID(),opportunity=randomUUID(),shift=randomUUID();
+ const event=randomUUID(),ticket=randomUUID(),opportunity=randomUUID(),shift=randomUUID(),kind=randomUUID();
  await raw("INSERT INTO event_sessions(tenant_id,event_id,name,location,starts_at,ends_at,capacity,created_by_identity_id) VALUES($1,$2,'Gala','Hall','2030-01-01T09:00Z','2030-01-01T12:00Z',100,$3)",[T,event,A]);
  await raw("INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity) VALUES($1,$2,$3,'General',100)",[T,event,ticket]);
  await raw("INSERT INTO volunteer_opportunities(tenant_id,opportunity_id,name,description,location,created_by_identity_id) VALUES($1,$2,'Food bank','Sorting','Depot',$3)",[T,opportunity,A]);
  await raw("INSERT INTO volunteer_shifts(tenant_id,opportunity_id,shift_id,name,starts_at,ends_at,capacity,created_by_identity_id) VALUES($1,$2,$3,'Morning','2030-01-02T09:00Z','2030-01-02T12:00Z',100,$4)",[T,opportunity,shift,A]);
+ await raw("INSERT INTO volunteer_qualification_types(tenant_id,type_id,version,name,active,actor_identity_id,request_id,request_sha256) VALUES($1,$2,1,'First aid',true,$3,$4,$5)",[T,kind,A,randomUUID(),'a'.repeat(64)]);
  const plan=randomUUID(),queue=randomUUID();
  for(const [table,column,id] of [['membership_plans','plan_id',plan],['service_queues','queue_id',queue]])
   await raw(`INSERT INTO ${table}(tenant_id,${column},version,name,description,active,actor_identity_id,request_id) VALUES($1,$2,1,'Standard','For a test',true,$3,$4)`,[T,id,A,randomUUID()]);
- return {T,A,helper,plan,queue,event,ticket,opportunity,shift,designation,pipeline,stage,tx,q,raw,party};
+ return {T,A,helper,plan,queue,event,ticket,opportunity,shift,kind,designation,pipeline,stage,tx,q,raw,party};
 }
 function fixtures(w){
- const {T,A,helper,plan,queue,event,ticket,opportunity,shift,pipeline,stage,designation,q,tx,raw}=w,H='a'.repeat(64),uid=randomUUID;
+ const {T,A,helper,plan,queue,event,ticket,opportunity,shift,kind,pipeline,stage,designation,q,tx,raw}=w,H='a'.repeat(64),uid=randomUUID;
  const gift=(party,cents=100,type='cash',method='check')=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id) VALUES($1,$2,$3,'2025-03-01',$4,'USD',$5,$6,$7)",[T,id,party,cents,type,method,A]);await s.query("INSERT INTO fundraising_gift_allocations VALUES($1,$2,$3,$4,'USD')",[T,id,designation,cents]);return id;});
  const receipt=async party=>{const id=uid(),g=await gift(party);await q("INSERT INTO fundraising_receipts(tenant_id,receipt_id,gift_id,party_id,profile_version,snapshot,snapshot_sha256,monetary_cents,currency,prepared_by_identity_id) VALUES($1,$2,$3,$4,1,'{\"policy\":{\"version\":1}}',$5,100,'USD',$6)",[T,id,g,party,H,A]);return id;};
  const annual=(party,g)=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,prepared_by_identity_id) VALUES($1,$2,$3,2025,'USD',1,'{\"policy\":{\"version\":1}}',$4,100,1,$5)",[T,id,party,H,A]);await s.query("INSERT INTO fundraising_annual_receipt_gifts VALUES($1,$2,$3,100,'USD')",[T,id,g]);return id;});
@@ -197,6 +198,8 @@ function fixtures(w){
   'event_sponsorships.party_id':later('sponsorship_id',(id,p)=>["INSERT INTO event_sponsorships(tenant_id,event_id,sponsorship_id,party_id,title,amount_cents,currency,benefits,actor_identity_id,request_id) VALUES($1,$2,$3,$4,$6,100,'USD','[\"Logo\"]',$5,$3)",[T,event,id,p,A,`Gold ${id}`]],/Sponsor organization is unavailable/,'organization'),
   'volunteer_signups.party_id':later('signup_id',(id,p)=>["INSERT INTO volunteer_signups(tenant_id,opportunity_id,shift_id,signup_id,party_id,status,queue_number,created_by_identity_id) VALUES($1,$2,$3,$4,$5,'confirmed',(SELECT coalesce(max(queue_number),0)+1 FROM volunteer_signups WHERE tenant_id=$1 AND shift_id=$3),$6)",[T,opportunity,shift,id,p,A]],/Volunteer or opportunity is unavailable/),
   'volunteer_self_access.party_id':later('request_id',(id,p,assigned=false)=>["INSERT INTO volunteer_self_access(tenant_id,opportunity_id,identity_id,party_id,version,membership_version,assigned,reason,actor_identity_id,request_id) VALUES($1,$2,$3,$4,(SELECT coalesce(max(version),0)+1 FROM volunteer_self_access WHERE tenant_id=$1 AND opportunity_id=$2 AND identity_id=$3),1,$7,'Access for a test',$5,$6)",[T,opportunity,helper,p,A,id,assigned]],/Person is unavailable/),
+  'volunteer_applications.party_id':added('application_id',(id,p)=>["INSERT INTO volunteer_applications(tenant_id,application_id,party_id,action,version,actor_identity_id,request_id,request_sha256) VALUES($1,$2,$3,'submit',1,$4,$5,$6)",[T,id,p,A,uid(),H]],/Choose an active person/,true),
+  'volunteer_qualifications.party_id':added('qualification_id',(id,p)=>["INSERT INTO volunteer_qualifications(tenant_id,qualification_id,type_id,type_version,party_id,action,valid_from,version,actor_identity_id,request_id,request_sha256) VALUES($1,$2,$3,1,$4,'verify','2025-01-01',1,$5,$6,$7)",[T,id,kind,p,A,uid(),H]],/Choose an active person/,true),
   'membership_terms.party_id':added('enrollment_id',(id,p)=>["INSERT INTO membership_terms(tenant_id,enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id) VALUES($1,$2,1,'enroll',$3,1,$4,1,'2025-01-01','2025-12-31','Enrolled for a test',$5,$6)",[T,id,plan,p,A,uid()]],
    /Membership requires its eligible party and plan revision/,true),
   'service_cases.party_id':added('case_id',(id,p)=>["INSERT INTO service_cases(tenant_id,case_id,version,action,queue_id,queue_version,party_id,party_version,subject,status,reason,actor_identity_id,request_id) VALUES($1,$2,1,'create',$3,1,$4,1,'Help','open','Opened for a test',$5,$6)",[T,id,queue,p,A,uid()]],

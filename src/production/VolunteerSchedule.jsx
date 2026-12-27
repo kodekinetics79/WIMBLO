@@ -17,6 +17,7 @@ export function SignupList({shift,rows,write,act,label='Shift signups'}){
    <div className="ev-info" id={rowId}>
     <div className="ev-title"><strong>{row.displayName}</strong><Status status={row.status}/>
      {!row.eligible&&row.status!=='cancelled'?<span className="ev-badge is-waitlisted">Unavailable</span>:null}
+     {row.qualificationNeeded?<span className="ev-badge is-waitlisted">Qualification needed</span>:null}
     </div>
     {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
     {!row.eligible&&row.status!=='cancelled'?<small>{row.status==='confirmed'?

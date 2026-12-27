@@ -98,6 +98,7 @@ import {installVolunteerHourRoutes} from './volunteerHourRoutes.js';
 import {createVolunteerRepository} from './volunteerRepository.js';
 import {createVolunteerService} from './volunteerService.js';
 import {installVolunteerRoutes} from './volunteerRoutes.js';
+import {createVolunteerQualificationService,installVolunteerQualificationRoutes} from './volunteerQualifications.js';
 import {createEventsRepository} from './eventsRepository.js';
 import {createEventsService} from './eventsService.js';
 import {createEventSponsorshipService} from './eventSponsorships.js';
@@ -197,6 +198,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerService:createVolunteerService({repository:volunteerRepository}),
+  volunteerQualificationService:createVolunteerQualificationService({tenantPool,moduleService,auditService}),
   eventsService:createEventsService({repository:eventsRepository}),
   eventCreditService:createEventCreditService({tenantPool,moduleService,auditService}),
   eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -366,6 +368,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.contactPermissionService)installContactPermissionRoutes(app,{...connectionGuards,service:resolved.contactPermissionService});
  if(resolved.volunteerHoursService)installVolunteerHourRoutes(app,{...connectionGuards,service:resolved.volunteerHoursService});
  if(resolved.volunteerService)installVolunteerRoutes(app,{...connectionGuards,service:resolved.volunteerService,requireModule});
+ if(resolved.volunteerQualificationService)installVolunteerQualificationRoutes(app,{...connectionGuards,service:resolved.volunteerQualificationService,requireModule});
  if(resolved.eventsService)installEventsRoutes(app,{...connectionGuards,service:resolved.eventsService,creditService:resolved.eventCreditService,requireModule});
  if(tenantPool&&resolved.grantsService&&resolved.auditService&&resolved.moduleService){
   const currentTime=()=>new Date(nowMs(clock));

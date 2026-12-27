@@ -15,7 +15,7 @@ function refusal(action,status,terms){
  if(status===401||status===403)return `Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
  if(status===404)return `The opportunity, shift or ${lower(terms.person.singular)} is unavailable. Reload the current schedule.`;
  if(status===409)return action==='signup'?
-  `The ${volunteer} may already have a signup, an overlapping shift or an inactive record. Waitlisted shifts also count. Reload the schedule before trying again.`:
+  `The ${volunteer} may already have a signup, an overlapping shift, an inactive record or a missing or expired required qualification. Waitlisted shifts also count. Reload the schedule before trying again.`:
   'The schedule may have changed. Reload and check the current shift, signup and opportunity status.';
  return 'Check the entered details before submitting again.';
 }

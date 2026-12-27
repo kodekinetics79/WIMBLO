@@ -19,6 +19,7 @@ const filterRules={
  shiftId:value=>uuid.test(value)&&value.toLowerCase(),
  signupId:value=>uuid.test(value)&&value.toLowerCase(),
  status:value=>['confirmed','waitlisted','cancelled'].includes(value)&&value,
+ state:value=>['pending','approved','declined'].includes(value)&&value,
  q:value=>value.trim().length<=100&&!/[\x00-\x1f\x7f]/.test(value)&&value.trim()
 };
 

@@ -80,7 +80,11 @@ export const CAPABILITY_CATALOG=Object.freeze([
   ui:['src/production/GrantsWorkspace.jsx','src/production/GrantsEvidence.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('volunteer','Volunteer',['core'],implementation.available({
-  migrations:['55','56','57','58'],routes:[
+  migrations:['55','56','57','58','93'],routes:[
+   '/api/volunteer/applications','/api/volunteer/applications/:applicationId/approve','/api/volunteer/applications/:applicationId/decline',
+   '/api/volunteer/qualification-types','/api/volunteer/qualification-types/:typeId','/api/volunteer/people/:partyId/qualifications',
+   '/api/volunteer/qualifications/:qualificationId/renew','/api/volunteer/qualifications/:qualificationId/revoke',
+   '/api/volunteer/opportunities/:opportunityId/requirements','/api/volunteer/opportunities/:opportunityId/requirements/:typeId',
    '/api/volunteer/opportunities/:opportunityId/reminders','/api/volunteer/opportunities/:opportunityId/shifts/:shiftId/reminders',
    '/api/volunteer-self/opportunities/:opportunityId/reminders',
    '/api/volunteer/opportunities/:opportunityId/access','/api/volunteer-self/opportunities','/api/volunteer-self/opportunities/:opportunityId',
@@ -91,8 +95,9 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/volunteer/opportunities','/api/volunteer/opportunities/:opportunityId','/api/volunteer/opportunities/:opportunityId/history',
    '/api/volunteer/opportunities/:opportunityId/shifts','/api/volunteer/opportunities/:opportunityId/shifts/:shiftId/signups',
    '/api/volunteer/opportunities/:opportunityId/shifts/:shiftId/signups/:signupId/cancel','/api/volunteer/opportunities/:opportunityId/close'],
-  tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
-  ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences',
+   'volunteer_applications','volunteer_qualification_types','volunteer_qualifications','volunteer_requirements'],
+  ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx','src/production/VolunteerQualifications.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
   migrations:['69','70','71','72','87','88','89'],routes:[
    '/api/payments/offline','/api/payments/offline/:paymentId','/api/payments/offline/:paymentId/correct',

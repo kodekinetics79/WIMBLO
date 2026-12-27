@@ -19,6 +19,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('grant_applications',['funder_party_id']),
  map('event_registrations',['party_id']),map('event_sponsorships',['party_id']),
  map('volunteer_signups',['party_id']),map('volunteer_self_access',['party_id']),
+ map('volunteer_applications',['party_id']),map('volunteer_qualifications',['party_id']),
  map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
  map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
  map('party_contact_holds',['party_id']),
@@ -82,13 +83,15 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
   payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
   sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
-  volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
+  volunteer_shifts.shift_id volunteer_signups.signup_id
+  volunteer_applications.application_id volunteer_qualification_types.type_id volunteer_qualifications.qualification_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
  ...holdsNone('a client request, import or transaction key',`
   crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
   event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
   fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id party_contact_holds.request_id
   membership_requests.request_id payment_requests.request_id sales_quote_drafts.request_id sales_team_targets.request_id service_requests.request_id
-  volunteer_requests.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
+  volunteer_requests.request_id volunteer_applications.request_id volunteer_qualification_types.request_id
+  volunteer_qualifications.request_id volunteer_requirements.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
  ...holdsNone('a stored file or its storage key',`
   crm_attachment_links.object_id crm_document_revisions.object_id crm_document_scans.object_id grant_documents.object_id grant_evidence_files.object_id
   object_metadata.encryption_key_id object_metadata.object_id object_metadata.object_key`),

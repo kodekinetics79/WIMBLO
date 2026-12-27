@@ -80,6 +80,8 @@ async function signups(db,tenantId,opportunityId,shiftId,query,hoursVisible){
  if(!found.length)missing();
  const {rows}=await db.query(`/*volunteer:signups*/ SELECT v.signup_id,v.shift_id,v.party_id,p.display_name,v.status,v.version,v.created_at,
   v.queue_number::text AS queue_number,(${active}) IS TRUE AS eligible,${recordedColumns('v')},
+  (SELECT ${qualified('v.party_id','v.opportunity_id','s.starts_at','s.ends_at')} FROM volunteer_shifts s
+    WHERE s.tenant_id=v.tenant_id AND s.opportunity_id=v.opportunity_id AND s.shift_id=v.shift_id) AS qualified,
   $7::boolean AND coalesce((SELECT e.action IN ('submitted','approved') FROM volunteer_hour_events e
    WHERE e.tenant_id=v.tenant_id AND e.opportunity_id=v.opportunity_id AND e.shift_id=v.shift_id AND e.signup_id=v.signup_id
    ORDER BY e.version DESC LIMIT 1),false) AS hours_locked
@@ -91,7 +93,7 @@ async function signups(db,tenantId,opportunityId,shiftId,query,hoursVisible){
   ORDER BY v.queue_number LIMIT $8`,
  [tenantId,opportunityId,shiftId,filters.status??null,filters.q??null,queue,hoursVisible,limit+1]);
  return page(rows,v=>[v.queue_number],v=>({signupId:v.signup_id,shiftId:v.shift_id,partyId:v.party_id,displayName:v.display_name,
-  status:v.status,eligible:v.eligible,version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked,...recordedFields(v)}));
+  status:v.status,eligible:v.eligible,...(v.qualified===false&&v.status!=='cancelled'?{qualificationNeeded:true}:{}),version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked,...recordedFields(v)}));
 }
 
 async function activity(db,tenantId,opportunityId,query){
@@ -127,14 +129,19 @@ const overlap=`EXISTS (
   ON other.tenant_id=existing.tenant_id AND other.opportunity_id=existing.opportunity_id AND other.shift_id=existing.shift_id
  WHERE existing.tenant_id=p.tenant_id AND existing.party_id=ANY(public.wimblo_crm_party_group(p.party_id)) AND existing.status IN ('confirmed','waitlisted')`;
 
+// The same database function the signup guard uses; `opportunity` and the shift times are SQL.
+const qualified=(party,opportunity,starts,ends)=>`public.wimblo_crm_volunteer_qualified(${party},${opportunity},${starts}::timestamptz,${ends}::timestamptz)`;
+
 async function requireAvailable(ctx,partyId,shift){
  const {rows:[party]}=await ctx.db.query(`/*volunteer:person*/ SELECT (${active}) AS eligible,
-  ${overlap} AND other.starts_at<$4::timestamptz AND other.ends_at>$3::timestamptz) AS overlap
+  ${overlap} AND other.starts_at<$4::timestamptz AND other.ends_at>$3::timestamptz) AS overlap,
+  ${qualified('$2','$5','$3','$4')} AS qualified
   FROM parties p LEFT JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
-  WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[ctx.tenantId,partyId,shift.starts_at,shift.ends_at]);
+  WHERE p.tenant_id=$1 AND p.party_id=$2 FOR SHARE OF p`,[ctx.tenantId,partyId,shift.starts_at,shift.ends_at,ctx.opportunityId]);
  if(!party)missing();
  if(!party.eligible)conflict('Choose an active person for this shift.');
  if(party.overlap)conflict('This volunteer already has a confirmed or waitlisted signup during that time.');
+ if(party.qualified===false)conflict('A required qualification is missing or not current for this shift.');
 }
 
 async function remainingSeats(ctx,shift){
@@ -151,6 +158,7 @@ async function promote(ctx,shift,limit){
   FROM volunteer_signups v JOIN parties p ON p.tenant_id=v.tenant_id AND p.party_id=(public.wimblo_crm_party_group(v.party_id))[1]
   JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   WHERE v.tenant_id=$1 AND v.opportunity_id=$2 AND v.shift_id=$3 AND v.status='waitlisted' AND ${active}
+   AND ${qualified('v.party_id','v.opportunity_id','$5','$6')}
    AND NOT ${overlap} AND (existing.opportunity_id,existing.shift_id)<>(v.opportunity_id,v.shift_id)
     AND other.starts_at<$6::timestamptz AND other.ends_at>$5::timestamptz)
   ORDER BY v.queue_number LIMIT $4 FOR UPDATE OF v FOR SHARE OF p,person`,
@@ -249,8 +257,9 @@ async function execute(ctx,{action,body,shiftId,signupId}){
  return allocate(ctx,shift,body.partyId);
 }
 
-export function createVolunteerRepository({tenantPool,moduleService,auditService,clock=()=>new Date()}){
- async function run(auth,action,fn){
+// The one way into volunteer data: serialized with CRM, membership and module changes, with current access re-read.
+export function createVolunteerTransaction({tenantPool,moduleService,auditService}){
+ return async function run(auth,action,fn){
   const role=auth?.membership?.role,mode=action==='read'?'read':'write';
   if(!auth?.tenantId||!auth.identityId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
      !['owner','admin','staff','viewer'].includes(role)||(role==='viewer'&&mode==='write')||(action==='close'&&role==='staff'))denied();
@@ -271,7 +280,11 @@ export function createVolunteerRepository({tenantPool,moduleService,auditService
       !(await moduleService.authorize({tenantId,code:'volunteer',action:mode},db))?.allowed)denied();
    return fn(db,tenantId,identityId);
   });
- }
+ };
+}
+
+export function createVolunteerRepository({tenantPool,moduleService,auditService,clock=()=>new Date()}){
+ const run=createVolunteerTransaction({tenantPool,moduleService,auditService});
 
  async function mutate(input){
   const {auth,body,action,opportunityId=null,shiftId=null,signupId=null}=input;

@@ -19,6 +19,7 @@ function fixture(){
   created_at:new Date(stamp),queue_number:'1',cancellation_reason:'private',email:'hidden'};
  const state={opportunity,shift,entry,taken:1,waiting:[],person:{eligible:true,overlap:false},role:'staff',
   receipts:new Map(),activities:[],audits:[],queries:[]};
+ const sql_={};
  const one=value=>({rows:value?[value]:[]});
  const db={async query(sql,args=[]){
   if(sql.includes('wimblo_crm_write_gate()')||sql.includes('pg_advisory_xact_lock'))return one();
@@ -26,6 +27,7 @@ function fixture(){
   if(sql.includes('/*party:unmerged*/'))return {rows:[]};
   const op=sql.match(/\/\*volunteer:([a-z-]+)\*\//)?.[1];
   state.queries.push(op);
+  sql_[op]=sql;
   switch(op){
    case 'actor':
     assert.match(sql,/wimblo_crm_customization_role/);
@@ -97,7 +99,7 @@ function fixture(){
    state.audits.push(audit);
   }}
  });
- return {state,...repo};
+ return {state,sql:sql_,...repo};
 }
 const waiter=()=>({signup_id:randomUUID(),version:1});
 
@@ -227,4 +229,21 @@ test('close is administrator-only and versioned; staff cannot bypass role, lifec
  await assert.rejects(list({auth:input.auth}),{status:403});
  state.paused=null;
  assert.deepEqual(await mutate(input),{...saved,replayed:true});
+});
+
+test('signup, promotion and the roster all ask the one database eligibility function',async()=>{
+ const call='public.wimblo_crm_volunteer_qualified(';
+ const {state,mutate,signups,sql}=fixture();
+ state.person={eligible:true,overlap:false,qualified:false};
+ await assert.rejects(mutate(signup()),{code:'PERSISTENCE_CONFLICT',message:/qualification/});
+ assert.equal(state.assigned,undefined);
+ assert.equal(state.activities.length,0);
+ state.person={eligible:true,overlap:false,qualified:true};
+ await mutate(signup());
+ for(const op of ['person','waiting'])assert.ok(sql[op].includes(call),op);
+ const roster={auth,opportunityId,shiftId};
+ assert.equal('qualificationNeeded' in (await signups(roster)).items[0],false);
+ assert.ok(sql.signups.includes(call));
+ state.entry.qualified=false;
+ assert.equal((await signups(roster)).items[0].qualificationNeeded,true);
 });

@@ -32,6 +32,7 @@ export const TENANT_TABLES=Object.freeze([
  ,'fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_document_files'
  ,'event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'
  ,'volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'
+ ,'volunteer_applications','volunteer_qualification_types','volunteer_qualifications','volunteer_requirements'
  ,'marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'
  ,'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues'
  ,'service_requests','service_queues','service_cases','service_case_tasks'
@@ -55,7 +56,7 @@ export const OBJECT_METADATA_TENANT_UPDATABLE_COLUMNS=Object.freeze([
  'object_key','provider','bucket','namespace','region','residency_profile','custody','content_type','size_bytes','sha256',
  'ciphertext_sha256','encryption_algorithm','encryption_key_id','provider_version','created_at','state_changed_at','deleted_at'
 ]);
-const VOLUNTEER_TABLES=['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'];
+const VOLUNTEER_TABLES=['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences','volunteer_applications','volunteer_qualification_types','volunteer_qualifications','volunteer_requirements'];
 const INTELLIGENCE_TABLES=['intelligence_requests','intelligence_policy_events'];
 const PAYMENT_TABLES=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events'];
 const SERVICE_TABLES=['service_requests','service_queues','service_cases','service_case_tasks'];
@@ -99,7 +100,7 @@ const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)
 const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_payment_status(text,uuid[],text[])','public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
 export const SENSITIVE_AUDIT_TABLES=Object.freeze(['wimblo_platform.sensitive_audit']);
 export const TENANT_RUNTIME_FUNCTIONS=Object.freeze(['public.wimblo_crm_event_gift_in_use(uuid)','public.wimblo_crm_party_group(uuid)','public.wimblo_crm_held_parties()','public.wimblo_crm_same_person(uuid,uuid)','public.wimblo_crm_import_assert_party_reversible(uuid,uuid)','public.wimblo_current_tenant()','public.wimblo_crm_write_gate()','public.wimblo_crm_payment_due(text,uuid,text)',
- 'public.wimblo_crm_workspace_today()',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
+ 'public.wimblo_crm_workspace_today()','public.wimblo_crm_volunteer_qualified(uuid,uuid,timestamptz,timestamptz)',...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_payment_dues_chronology()','public.wimblo_crm_queue_notice()',...CONTROL_PLANE_FUNCTIONS,...TENANT_SECURITY_DEFINER_FUNCTIONS]);
 const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit']);
 
@@ -292,7 +293,7 @@ export async function assertRowLevelSecurityEffective(session){
  // Least privilege on the two tables whose columns decide tenant lifecycle and evidence retention.
  const probes=[
   ...[...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...INTELLIGENCE_TABLES].map(target=>({target,privilege:'UPDATE'})),
-  ...['volunteer_shifts','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'].map(target=>({target,privilege:'UPDATE'})),
+  ...['volunteer_shifts','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences','volunteer_applications','volunteer_qualification_types','volunteer_qualifications','volunteer_requirements'].map(target=>({target,privilege:'UPDATE'})),
   ...['tenant_id','opportunity_id','name','description','location','created_by_identity_id','created_at'].map(column_name=>({target:'volunteer_opportunities',column_name,privilege:'UPDATE'})),
   ...['tenant_id','opportunity_id','shift_id','signup_id','party_id','queue_number','created_by_identity_id','created_at'].map(column_name=>({target:'volunteer_signups',column_name,privilege:'UPDATE'})),
   ...[...EVENT_TABLES,...VOLUNTEER_TABLES,...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...INTELLIGENCE_TABLES].flatMap(target=>['DELETE','TRUNCATE'].map(privilege=>({target,privilege}))),

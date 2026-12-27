@@ -62,7 +62,9 @@ function setup(name,reply,props={},source){
   assert.ok(el,label);assert.ok(!el.props.disabled);return el.props.onClick();
  };
  const mount=async()=>{tree();const cleanup=effects[0]();await tick();return cleanup;};
- return {calls,tree,click,mount,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
+ // Children rendered statically start with fresh state, not the slots another view left behind.
+ const html=()=>{const node=tree();state.length=i;return renderToStaticMarkup(node);};
+ return {calls,tree,click,mount,html,submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
 }
 
 
@@ -264,4 +266,13 @@ test('a plain refresh after a verified save does not repeat its notice',async()=
  find(h.tree(),n=>n.type.name==='OpportunityDetail').props.refresh();await tick();
  assert.ok(find(h.tree(),n=>n.type.name==='OpportunityDetail'));
  assert.equal(notice(),undefined);
+});
+
+test('a signup lacking a required qualification is marked and a refused signup names that reason',async()=>{
+ const html=schedule({access,detail:{...detail,signups:[{...signup,qualificationNeeded:true},waiter]}});
+ assert.equal(html.match(/Qualification needed/g)?.length,1);
+ assert.equal((await createVolunteerApi({request:async()=>paged([{...signup,qualificationNeeded:true}])}).signups(opportunityId,shiftId,{})).items[0].qualificationNeeded,true);
+ const h=setup('VolunteerDialog',()=>fail(409),{...props,action:'signup'},'VolunteerDialog');
+ find(h.tree(),n=>n.type.name==='PeopleSearch').props.choose(person);
+ await h.submit();assert.match(h.html(),/missing or expired required qualification/);
 });

@@ -97,6 +97,13 @@ test('Events admits the registration workspace with ticket and attendance histor
 
 test('Volunteer scheduling admission includes shifts, waitlist history and browser proof',()=>{
  const impl=CAPABILITY_CATALOG.find(item=>item.code==='volunteer').implementation;
+ assert.ok(impl.migrations.includes('93'));
+ for(const table of ['volunteer_applications','volunteer_qualification_types','volunteer_qualifications','volunteer_requirements'])assert.ok(impl.tables.includes(table),table);
+ for(const path of ['applications','applications/:applicationId/approve','applications/:applicationId/decline','qualification-types','qualification-types/:typeId',
+  'people/:partyId/qualifications','qualifications/:qualificationId/renew','qualifications/:qualificationId/revoke',
+  'opportunities/:opportunityId/requirements','opportunities/:opportunityId/requirements/:typeId'])assert.ok(impl.routes.includes('/api/volunteer/'+path),path);
+ assert.ok(impl.ui.includes('src/production/VolunteerQualifications.jsx'));
+ read('src/production/VolunteerQualifications.jsx');
  assert.ok(impl.migrations.includes('55'));
  for(const table of ['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests'])assert.ok(impl.tables.includes(table));
  for(const path of ['','/:opportunityId','/:opportunityId/shifts','/:opportunityId/shifts/:shiftId/signups',

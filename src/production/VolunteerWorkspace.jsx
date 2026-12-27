@@ -4,6 +4,7 @@ import {VolunteerReminders} from './VolunteerReminders.jsx';
 import {VolunteerSelfAccess} from './VolunteerSelf.jsx';
 import {VolunteerHours} from './VolunteerHours.jsx';
 import {VolunteerDialog} from './VolunteerDialog.jsx';
+import {OpportunityRequirements,VolunteerRecords} from './VolunteerQualifications.jsx';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {HistoryList,ShiftList,Status} from './VolunteerSchedule.jsx';
 import {createVolunteerApi,verifyVolunteerSave,volunteerAccess} from './VolunteerApi.js';
@@ -34,6 +35,8 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
    <small>Opportunity ID <code>{opportunityId}</code></small>
    {!open?<p className="fr-note">This opportunity is closed. Existing assignments remain on the schedule. Cancellations do not promote waitlisted {lower(terms.volunteer.plural)}.</p>:null}
   </div>
+  {access.write&&!recovering?<OpportunityRequirements key={'requirements-'+opportunityId} {...{client,opportunityId}} admin={access.admin}
+   onChanged={()=>setRevision(value=>value+1)}/>:null}
   <div className="ev-line">
    <h3>Shifts</h3>
    {open&&access.write&&!recovering?<button type="button" onClick={()=>act({action:'shift'})}>Add shift</button>:null}
@@ -134,6 +137,7 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
      <button type="button" aria-label={'Open '+item.name} onClick={()=>load(item.opportunityId)}>Open opportunity</button>
     </li>)}</ul>}
    <LoadMore pages={pages} noun="opportunities" one="opportunity"/>
+   {listed&&access.write?<VolunteerRecords client={client} admin={access.admin}/>:null}
   </div>:null}
   {!pending&&view.detail?<OpportunityDetail detail={view.detail} pinned={view.pinned} {...{access,locale,timeZone,heading,client,identityId}} act={setDialog} refresh={reload} back={()=>load()}/>:null}
   {dialog?<VolunteerDialog {...dialog} {...{client,access,locale,timeZone}}
