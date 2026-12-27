@@ -14,8 +14,9 @@ const reason=z.string().refine(s=>s.isWellFormed())
 const command=z.object({
  requestId:id,expectedTermVersion:version,expectedVersion:version.or(z.literal(0)),action:z.enum(['assess','void']),
  amountMinor:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),currency:z.string().regex(/^[A-Z]{3}$/),
- currencyScale:z.union([z.literal(0),z.literal(2),z.literal(3)]),reason
-}).strict().refine(row=>isSalesCurrency(row.currency,row.currencyScale));
+ currencyScale:z.union([z.literal(0),z.literal(2),z.literal(3)]),reason,
+ dueOn:z.iso.date().refine(s=>!s.startsWith('0000-')).optional()
+}).strict().refine(row=>isSalesCurrency(row.currency,row.currencyScale)&&(row.action==='assess'||row.dueOn===undefined));
 
 function parse(schema,value){
  const result=schema.safeParse(value);

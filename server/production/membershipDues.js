@@ -7,11 +7,11 @@ const stale=()=>persistenceFail(C.CONFLICT,'The enrollment or assessment changed
 const invalid=()=>persistenceFail(C.INVALID,'Check the dues amount and currency.');
 const termSource=`SELECT t.version AS term_version,plan.name AS plan_name,
  to_char(t.starts_on,'YYYY-MM-DD') AS starts_on,to_char(t.ends_on,'YYYY-MM-DD') AS ends_on,
- d.version,d.status,d.amount_minor,d.currency,d.currency_scale,d.reason,d.actor_identity_id,d.at
+ d.version,d.status,d.amount_minor,d.currency,d.currency_scale,d.reason,d.actor_identity_id,d.at,to_char(d.due_on,'YYYY-MM-DD') AS due_on
  FROM membership_terms t JOIN membership_plans plan
   ON plan.tenant_id=t.tenant_id AND plan.plan_id=t.plan_id AND plan.version=t.plan_version
  LEFT JOIN LATERAL (
-  SELECT version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,at
+  SELECT version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,at,due_on
   FROM membership_dues WHERE tenant_id=t.tenant_id AND enrollment_id=t.enrollment_id AND term_version=t.version
   ORDER BY version DESC LIMIT 1
  ) d ON true
@@ -19,7 +19,7 @@ const termSource=`SELECT t.version AS term_version,plan.name AS plan_name,
 
 function decision(row){
  return {version:row.version,status:row.status,amountMinor:Number(row.amount_minor),currency:row.currency,
-  currencyScale:row.currency_scale,reason:row.reason,actorIdentityId:row.actor_identity_id,at:new Date(row.at).toISOString()};
+  currencyScale:row.currency_scale,dueOn:row.due_on,reason:row.reason,actorIdentityId:row.actor_identity_id,at:new Date(row.at).toISOString()};
 }
 
 async function term(ctx,enrollmentId,termVersion){
@@ -49,7 +49,7 @@ async function listDues(ctx,enrollmentId,page){
 
 async function history(ctx,enrollmentId,termVersion,page){
  await term(ctx,enrollmentId,termVersion);
- const {rows}=await ctx.db.query(`/*membership:dues-history*/ SELECT version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,at
+ const {rows}=await ctx.db.query(`/*membership:dues-history*/ SELECT version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,at,to_char(due_on,'YYYY-MM-DD') AS due_on
   FROM membership_dues WHERE tenant_id=$1 AND enrollment_id=$2 AND term_version=$3
   ORDER BY version DESC LIMIT 26 OFFSET $4`,[ctx.tenantId,enrollmentId,termVersion,(page-1)*size]);
  return {enrollmentId,termVersion,events:rows.slice(0,size).map(decision),page,hasMore:rows.length>size};
@@ -67,11 +67,13 @@ async function record(ctx,enrollmentId,termVersion,body){
  }else if(prior.status!=='assessed'||Number(prior.amount_minor)!==amountMinor||
           prior.currency!==currency||prior.currency_scale!==currencyScale)stale();
  const version=expectedVersion+1,status=action==='assess'?'assessed':'void';
+ // A void keeps the date of the assessment it cancels.
+ const dueOn=action==='void'?prior.due_on:body.dueOn??prior.starts_on;
  await insertMembership(ctx.db,`/*membership:dues-record*/ INSERT INTO membership_dues
   (tenant_id,enrollment_id,term_version,version,enrollment_version,status,amount_minor,currency,currency_scale,
-   reason,actor_identity_id,request_id,at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10,$11,$12,$13::timestamptz)`,
- [ctx.tenantId,enrollmentId,termVersion,version,current.version,status,amountMinor,currency,currencyScale,reason,ctx.actor,requestId,ctx.at]);
+   reason,actor_identity_id,request_id,at,due_on)
+  VALUES ($1,$2,$3,$4,$5,$6,$7::bigint,$8,$9,$10,$11,$12,$13::timestamptz,$14::date)`,
+ [ctx.tenantId,enrollmentId,termVersion,version,current.version,status,amountMinor,currency,currencyScale,reason,ctx.actor,requestId,ctx.at,dueOn]);
  await ctx.audit(requestId,action==='assess'?'membership.dues_assessed':'membership.dues_voided','membership_enrollment',
   enrollmentId,{termVersion,version,enrollmentVersion:current.version});
  return {enrollmentId,termVersion,version,status};

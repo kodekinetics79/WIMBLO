@@ -16,6 +16,7 @@
 
 import {membershipMigrations} from './membershipMigrations.js';
 import {serviceMigrations,serviceTargetMigrations} from './serviceMigrations.js';
+import {membershipGraceMigrations} from './membershipGraceMigrations.js';
 import {paymentMigrations} from './paymentMigrations.js';
 import {intelligenceMigrations} from './intelligenceMigrations.js';
 import {fundraisingImportMigrations} from './fundraisingImportMigrations.js';
@@ -6368,7 +6369,7 @@ export const MIGRATIONS=Object.freeze([
  ...fundraisingImportMigrations(migration),
  ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),...eventTicketMigrations(migration),
   ...eventGiftMigrations(migration),
-  ...serviceTargetMigrations(migration)
+  ...serviceTargetMigrations(migration), ...membershipGraceMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

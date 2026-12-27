@@ -1,4 +1,5 @@
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
+import {membershipStatus,membershipAccess,renewalOpen} from '../../shared/membershipStatus.js';
 const planBase='/membership/plans',base='/membership/enrollments';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const version=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647;
@@ -11,6 +12,8 @@ const actions=['enroll','renew','cancel'];
 export const actionTitles=(terms=resolveTerms())=>({create:'New plan',edit:'Edit plan',retire:'Retire plan',reopen:'Reopen plan',
  enroll:`Enroll ${lower(terms.member.singular)}`,renew:'Renew membership',cancel:'Cancel membership'});
 export const titles=actionTitles();
+export const attentionViews={ending:'Ending within 30 days',grace:'In grace period',lapsed:'Lapsed',overdue:'Unpaid dues'};
+const graceValid=n=>Number.isInteger(n)&&n>=0&&n<=90;
 function check(ok,message='Could not verify membership data.'){if(!ok)throw new Error(message);}
 export function nextDay(s){
  if(!date(s)||s==='9999-12-31')return null;
@@ -21,7 +24,7 @@ export function accessFor(access){
  return {read,write,plans:Boolean(write&&access.admin&&access.role!=='staff')};
 }
 function planValid(row){
- check(id(row.planId)&&line(row.name,1,120)&&line(row.description,0,500)&&bool(row.active)&&version(row.version));
+ check(id(row.planId)&&line(row.name,1,120)&&line(row.description,0,500)&&bool(row.active)&&graceValid(row.graceDays)&&version(row.version));
 }
 function validTerm(row,asOf){
  check(id(row.enrollmentId)&&id(row.planId)&&id(row.partyId)&&line(row.planName,1,120)&&text(row.partyName));
@@ -29,8 +32,9 @@ function validTerm(row,asOf){
  check(version(row.version)&&version(row.planVersion)&&version(row.partyVersion)&&bool(row.renewalRequested)&&bool(row.partyActive));
  check(date(asOf)&&date(row.startsOn)&&date(row.endsOn)&&row.startsOn<=row.endsOn);
  check(row.cancelledOn===null||(date(row.cancelledOn)&&row.cancelledOn<=asOf&&row.cancelledOn<=row.endsOn));
- const status=row.cancelledOn?'cancelled':asOf<row.startsOn?'scheduled':asOf>row.endsOn?'expired':'active';
- check(row.status===status&&row.access===(status==='active'&&row.partyActive));
+ check(graceValid(row.graceDays)&&(row.dueOn===null||date(row.dueOn)));
+ const status=membershipStatus({cancelled:Boolean(row.cancelledOn),startsOn:row.startsOn,endsOn:row.endsOn,graceDays:row.graceDays},asOf);
+ check(row.status===status&&row.access===(membershipAccess(status)&&row.partyActive));
 }
 function validHistory({enrollment,events,asOf,page,hasMore},enrollmentId,requested){
  validTerm(enrollment,asOf);check(enrollment.enrollmentId===enrollmentId&&page===requested&&Array.isArray(events));
@@ -57,7 +61,7 @@ function activeParty(p){
 }
 export function renewable(row,asOf,plan){
  const start=nextDay(row.endsOn);
- return Boolean(row.partyActive&&row.status!=='cancelled'&&start&&asOf<=start&&plan?.planId===row.planId&&plan.active&&plan.version>=row.planVersion);
+ return Boolean(row.partyActive&&row.status!=='cancelled'&&start&&renewalOpen(row.endsOn,row.graceDays,asOf)&&plan?.planId===row.planId&&plan.active&&plan.version>=row.planVersion);
 }
 export function memberCommand(access,action,row,fields,terms=resolveTerms()){
  const rights=accessFor(access);
@@ -70,8 +74,10 @@ export function memberCommand(access,action,row,fields,terms=resolveTerms()){
   check(line(source.name,1,120)&&line(source.description,0,500),'Enter a name of up to 120 characters and a description of up to 500 characters, each on one line.');
   const name=source.name.trim(),description=source.description.trim();
   const active=edit?row?.active??true:action==='reopen';
-  check(!row||name!==row.name||description!==row.description||active!==row.active,'Change the plan before saving.');
-  return {isPlan,action,row,path:planBase+(row?'/'+row.planId:''),body:{requestId,expectedVersion:row?.version||0,name,description,active}};
+  const days=String(source.graceDays??0).trim(),graceDays=/^\d{1,2}$/.test(days)?Number(days):NaN;
+  check(graceValid(graceDays),'Enter a grace period of 0 to 90 days.');
+  check(!row||name!==row.name||description!==row.description||active!==row.active||graceDays!==row.graceDays,'Change the plan before saving.');
+  return {isPlan,action,row,path:planBase+(row?'/'+row.planId:''),body:{requestId,expectedVersion:row?.version||0,name,description,active,graceDays}};
  }
  check(line(fields.reason,3,500),'Enter a reason of 3 to 500 characters on one line.');
  const {party,plan,startsOn,endsOn}=fields,reason=fields.reason.trim();
@@ -127,6 +133,23 @@ export function createMembershipApi(client){
    const data=await client.request(base+'?'+new URLSearchParams({q:query.trim(),page:String(page)}),{signal});
    check(date(data.asOf));collection(data,'enrollments','enrollmentId',page).forEach(row=>validTerm(row,data.asOf));return data;
   },
+  async attention(view,page,signal){
+   pageNumber(page);check(Object.hasOwn(attentionViews,view));
+   const data=await client.request('/membership/attention?'+new URLSearchParams({view,page:String(page)}),{signal});
+   check(data.view===view&&date(data.asOf));
+   collection(data,'enrollments','enrollmentId',page).forEach(row=>{
+    validTerm(row,data.asOf);
+    check(view==='overdue'?date(row.overdueSince):row.status===(view==='ending'?'active':view));
+   });
+   return data;
+  },
+  async followUp({enrollmentId,version:expectedVersion},signal){
+   check(id(enrollmentId)&&version(expectedVersion));
+   const result=await client.request(base+'/'+enrollmentId+'/follow-up',{method:'POST',body:{expectedVersion},signal});
+   check(result.enrollmentId===enrollmentId&&id(result.taskId));
+   check(result.version===expectedVersion&&bool(result.created));
+   return result;
+  },
   async detail(enrollmentId,page,signal){
    pageNumber(page);check(id(enrollmentId));
    return validHistory(await client.request(base+'/'+enrollmentId+'?page='+page,{signal}),enrollmentId,page);
@@ -147,7 +170,7 @@ export function verifySaved(data,{command,result}){
   if(!plan)return 'Plan saved. Browse the list for its latest version.';
   check(plan.version>=result.version);
   if(plan.version>result.version)return 'Plan saved. A newer version is shown.';
-  check(plan.active===result.active&&plan.name===body.name&&plan.description===body.description);
+  check(plan.active===result.active&&plan.name===body.name&&plan.description===body.description&&plan.graceDays===body.graceDays);
   return 'Plan saved.';
  }
  const {enrollment:term,events}=data;

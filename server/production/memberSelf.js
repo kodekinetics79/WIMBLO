@@ -58,7 +58,7 @@ async function mine({db,tenantId,actor,membershipVersion,asOf},enrollmentId=null
    FROM membership_access_events WHERE tenant_id=$1 AND identity_id=$2 AND ($4::uuid IS NULL OR enrollment_id=$4)
    ORDER BY enrollment_id,version DESC
   ) SELECT a.enrollment_id,a.version AS assignment_version,t.version,plan.name AS plan_name,
-    to_char(first_term.starts_on,'YYYY-MM-DD') AS initial_start,to_char(t.ends_on,'YYYY-MM-DD') AS ends_on,
+    to_char(first_term.starts_on,'YYYY-MM-DD') AS initial_start,to_char(t.ends_on,'YYYY-MM-DD') AS ends_on,plan.grace_days,
     (current_plan.active AND t.ends_on<DATE '9999-12-31') AS renewable,
     coalesce(req.requested,false) AS requested,coalesce(req.version,0) AS request_version
   FROM latest a JOIN LATERAL (
@@ -73,11 +73,11 @@ async function mine({db,tenantId,actor,membershipVersion,asOf},enrollmentId=null
   JOIN people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
   ${membershipRequestJoin}
   WHERE a.assigned AND a.membership_version=$3 AND t.action<>'cancel'
-   AND first_term.starts_on<=$5::date AND t.ends_on>=$5::date AND p.party_type='person'
+   AND first_term.starts_on<=$5::date AND $5::date-t.ends_on<=plan.grace_days AND p.party_type='person'
    AND p.status='active' AND p.import_retired_at IS NULL AND NOT person.is_deceased
   ORDER BY t.ends_on,t.enrollment_id FOR SHARE OF p,person`,[tenantId,actor,membershipVersion,enrollmentId,asOf]);
  return rows.map(r=>({enrollmentId:r.enrollment_id,assignmentVersion:r.assignment_version,version:r.version,
-  planName:r.plan_name,startsOn:r.initial_start,endsOn:r.ends_on,renewable:r.renewable,
+  planName:r.plan_name,startsOn:r.initial_start,endsOn:r.ends_on,graceDays:r.grace_days,renewable:r.renewable,
   requested:r.requested,requestVersion:r.request_version}));
 }
 

@@ -22,6 +22,7 @@ function Decision({item,access}){
    <strong>{amount(item)}</strong>
    <div className="mb-labels"><span>{item.status==='void'?'Void':'Assessed'}</span><span>Decision {item.version}</span></div>
   </div>
+  <span>Due {item.dueOn}</span>
   <p>{item.reason}</p>
   <small>Recorded by <code>{item.actorIdentityId}</code> · <time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time></small>
  </div>;
@@ -83,7 +84,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
  useEffect(()=>{if(error)alert.current?.focus();},[error]);
  if(!allowed)return null;
  function open(term){
-  setFields({currency:'',amount:'',reason:''});setError('');
+  setFields({currency:'',amount:'',dueOn:term.startsOn,reason:''});setError('');
   const code=view.payments?.codes?.[term.termVersion];
   setChosen({...term,held:!code||code==='unavailable'?'unknown':HOLDING.includes(code)?'yes':'no'});
  }
@@ -207,6 +208,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
      </select></label>
      <label>Amount<input type="text" inputMode="decimal" maxLength={40} autoComplete="off" aria-describedby="mb-amount-help" {...bind('amount')}/></label>
      <small id="mb-amount-help">{scale===null?'Select a currency to see the allowed precision.':scale===0?'Whole units only.':'Use up to '+scale+' decimal places.'}</small>
+     <label>Due date<input type="date" min="0001-01-01" max="9999-12-31" {...bind('dueOn')}/></label>
     </>}
     <label>Reason<input minLength={3} maxLength={500} data-autofocus={voiding?'':undefined} {...bind('reason')}/></label>
     <small>Use 3 to 500 characters. Leave payment details out of this permanent record.</small>

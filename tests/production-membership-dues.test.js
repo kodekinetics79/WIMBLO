@@ -50,10 +50,10 @@ function setup(){
     assert.match(sql,/ORDER BY version DESC LIMIT 26 OFFSET/);
     return {rows:state.dues.filter(d=>d.term_version===args[2]).reverse().slice(args[3],args[3]+26)};
    case 'dues-record':{
-    const [,id,term_version,version,enrollment_version,status,amount,currency,currency_scale,reason,actor_identity_id,request_id,stamp]=args;
+    const [,id,term_version,version,enrollment_version,status,amount,currency,currency_scale,reason,actor_identity_id,request_id,stamp,due_on]=args;
     assert.equal(id,enrollmentId);assert.equal(stamp,at);
     state.dues.push({term_version,version,enrollment_version,status,amount_minor:String(amount),currency,currency_scale,reason,
-     actor_identity_id,request_id,at:stamp});break;
+     actor_identity_id,request_id,at:stamp,due_on});break;
    }
    case 'request':return one(state.receipts.get(args[1]));
    case 'remember':{
@@ -94,7 +94,7 @@ test('historical term assessment, exact reversal and correction preserve private
  const log=await history({...base,termVersion:1});
  assert.equal(log.events.length,3);assert.equal(log.hasMore,false);assert.equal(log.page,1);
  assert.deepEqual(log.events[0],{version:3,status:'assessed',amountMinor:321,currency:'JPY',currencyScale:0,
-  reason:input.body.reason,actorIdentityId:owner.identityId,at});
+  dueOn:'2025-01-01',reason:input.body.reason,actorIdentityId:owner.identityId,at});
  assert.deepEqual(await record(input),{...result,replayed:true});
  assert.deepEqual(state.audits.map(a=>a.action),['membership.dues_assessed','membership.dues_voided','membership.dues_assessed']);
  assert.deepEqual(state.audits[0].details,{version:1,termVersion:1,enrollmentVersion:1});
@@ -160,4 +160,14 @@ test('rejects missing, inconsistent and unsupported scales, zero amounts and uns
  for(const fields of [{currencyScale:undefined},{currencyScale:2},{currency:'BTC'},{amountMinor:0},{amountMinor:1.5},{amountMinor:2**53}]){
   const input=assess();Object.assign(input.body,fields);await assert.rejects(record(input),{status:400});
  }
+});
+
+test('dues fall due when the term starts unless a date is given, and a void keeps the assessed date',async()=>{
+ const {state,list,record}=setup();
+ await record(assess());
+ assert.equal((await list(base)).terms[0].assessment.dueOn,'2025-01-01');
+ await record(cancel());
+ const chosen=assess(1,2);chosen.body.dueOn='2025-02-15';await record(chosen);
+ await record(cancel(3));
+ assert.deepEqual(state.dues.map(d=>d.due_on),['2025-01-01','2025-01-01','2025-02-15','2025-02-15']);
 });

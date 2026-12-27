@@ -39,7 +39,7 @@ const BOTH=/Current Name[\s\S]*Recorded under Old Name/;
 const at='2026-10-10T12:00:00.000Z';
 const owner={membership:{role:'owner'},tenant:{status:'active'},read:true,write:true,admin:true,writable:true,role:'owner'};
 const term={enrollmentId,planId,partyId:earlier,planName:'Annual',partyName:'Current Name',version:1,planVersion:1,partyVersion:1,
- renewalRequested:false,partyActive:true,startsOn:'2026-10-01',endsOn:'2026-12-31',cancelledOn:null,status:'active',access:true,...recorded};
+ renewalRequested:false,partyActive:true,startsOn:'2026-10-01',endsOn:'2026-12-31',cancelledOn:null,status:'active',access:true,graceDays:0,dueOn:null,...recorded};
 const serviceCase={caseId,version:1,subject:'Card lost',updatedAt:at,queueId,queueVersion:1,queueName:'General',queueActive:true,
  partyId:earlier,partyName:'Current Name',partyActive:true,status:'open',ownerIdentityId:null,ownerActive:false,
  dueAt:null,escalated:false,overdue:false,...recorded};

@@ -61,7 +61,7 @@ const source={kind:'dues',enrollmentId,termVersion:1};
 const enrollment={enrollmentId,version:1,status:'active',partyActive:true,startsOn:'2026-01-01',endsOn:'2026-12-31',
  planName:'Friends',partyName:'Riley',partyId:randomUUID()};
 const term={termVersion:1,planName:'Friends',startsOn:'2026-01-01',endsOn:'2026-12-31',assessment:{version:1,status:'assessed',
- amountMinor:10000,currency:'USD',currencyScale:2,reason:'Annual dues',actorIdentityId:actor,at}};
+ amountMinor:10000,currency:'USD',currencyScale:2,dueOn:'2026-01-01',reason:'Annual dues',actorIdentityId:actor,at}};
 const payment={paymentId,version:1,status:'received',amountMinor:4000,returnedMinor:0,currency:'USD',currencyScale:2,method:'cheque',
  reference:'1042',receivedOn:'2026-12-20',returnedOn:null,recordedAt:at,changedAt:at};
 const listing=(changes={})=>({kind:'dues',sourceId:enrollmentId,termVersion:1,today:'2026-12-26',status:'part_paid',dueMinor:10000,heldMinor:4000,
@@ -235,7 +235,7 @@ test('a retry refused for lost access or a missing record says the earlier save 
  }
 });
 test('the Membership screen shows what the panel adds to an access refusal',async()=>{
- const row={...enrollment,renewalRequested:false,planId:randomUUID(),planVersion:1,partyVersion:1,access:true,cancelledOn:null};
+ const row={...enrollment,renewalRequested:false,planId:randomUUID(),planVersion:1,partyVersion:1,access:true,cancelledOn:null,graceDays:0,dueOn:null};
  const events=[{version:1,planVersion:1,planName:row.planName,startsOn:row.startsOn,endsOn:row.endsOn,action:'enroll',
   reason:'Joined at the desk',actorIdentityId:actor,at}];
  const h=screen('MembershipWorkspace','MembershipSession',{access},path=>path.startsWith('/membership/enrollments?')?

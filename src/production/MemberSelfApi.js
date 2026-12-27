@@ -1,3 +1,4 @@
+import {membershipStatus,membershipAccess} from '../../shared/membershipStatus.js';
 import {accessFor} from './MembershipApi.js';
 
 const base='/member-self/enrollments';
@@ -11,10 +12,11 @@ function check(ok,message='Could not verify membership access.'){if(!ok)throw ne
 function path(enrollmentId,suffix){
  check(id(enrollmentId));return '/membership/enrollments/'+enrollmentId+'/'+suffix;
 }
-function validateMember({enrollmentId,assignmentVersion,version:term,planName,startsOn,endsOn,renewable,requested,requestVersion}){
- check(id(enrollmentId)&&positive(assignmentVersion)&&positive(term)&&text(planName)&&date(startsOn)&&date(endsOn)&&startsOn<=endsOn);
+function validateMember({enrollmentId,assignmentVersion,version:term,planName,startsOn,endsOn,graceDays,renewable,requested,requestVersion}){
+ check(id(enrollmentId)&&positive(assignmentVersion)&&positive(term)&&text(planName)&&date(startsOn)&&date(endsOn)&&startsOn<=endsOn&&
+  Number.isInteger(graceDays)&&graceDays>=0&&graceDays<=90);
  check(bool(renewable)&&bool(requested)&&version(requestVersion)&&(!requested||requestVersion>0));
- return {enrollmentId,assignmentVersion,version:term,planName,startsOn,endsOn,renewable,requested,requestVersion};
+ return {enrollmentId,assignmentVersion,version:term,planName,startsOn,endsOn,graceDays,renewable,requested,requestVersion};
 }
 export function requestCommand(row){
  const {enrollmentId,assignmentVersion,version:expectedTermVersion,requested,renewable,requestVersion:expectedRequestVersion}=validateMember(row);
@@ -43,7 +45,8 @@ export function createMemberSelfApi(client){
    const {asOf,enrollments}=await client.request(base,{signal});
    check(date(asOf)&&Array.isArray(enrollments)&&new Set(enrollments.map(r=>r.enrollmentId)).size===enrollments.length);
    const rows=enrollments.map(validateMember);
-   check(rows.every(r=>r.startsOn<=asOf&&asOf<=r.endsOn));
+   // Only memberships with access are listed: inside the term or its grace period.
+   check(rows.every(r=>membershipAccess(membershipStatus({cancelled:false,...r},asOf))));
    return {asOf,enrollments:rows};
   },
   async helpers(enrollmentId,signal){
