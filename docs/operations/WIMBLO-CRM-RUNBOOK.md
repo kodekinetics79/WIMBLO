@@ -143,9 +143,9 @@ Slug uniqueness is enforced by the application, not by a database constraint: th
 
 ## Owner invitation links
 
-With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`).
+With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`). With `email` the link goes straight to the invited address and the limit below does not apply.
 
-Accepted limit, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
+Accepted limit of `link`, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
 
 - Using the link while signed out tells the issuer whether the invited email already has a Wimblo account (refused with 409).
 - If it has none, the same step creates that account, with a password and authenticator the issuer chose.
