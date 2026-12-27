@@ -34,7 +34,7 @@ async function login(t,origin,{email,password,secret}){
 const plans='/api/membership/plans',enrollments='/api/membership/enrollments';
 const entry=id=>enrollments+'/'+id;
 const key=()=>({requestId:randomUUID()});
-const fields={name:'Local program',description:'Internal program description',active:true};
+const fields={name:'Local program',description:'Internal program description',active:true,graceDays:0};
 const plan=(expectedVersion=0,changes={})=>({...key(),expectedVersion,...fields,...changes});
 const reason='Private program evidence';
 const cancel=expectedVersion=>({...key(),expectedVersion,reason});
@@ -178,7 +178,7 @@ test('Administrative membership dues stay separate from coverage, payment, donat
   await owner(first,command(1,1),409);
   const current=await summary(1,[total(kwd)]);
   const assessment=current.terms[0].assessment;
-  assert.deepEqual(assessment,{version:1,status:'assessed',...kwd,reason:privateReason,
+  assert.deepEqual(assessment,{version:1,status:'assessed',...kwd,dueOn:day(-2),reason:privateReason,
    actorIdentityId:a.owner.identityId,at:new Date(assessment.at).toISOString()});
   assert.deepEqual((await admin(first)).events,[assessment]);
   assert.deepEqual(await coverage(),untouched);
@@ -319,7 +319,7 @@ test('Administrative membership dues stay separate from coverage, payment, donat
   await owner(plans+'/'+planId,plan(1,{active:false}));
   await owner(oldDues+'/1',command(1,1,'void'));
   assert.deepEqual((await admin(oldDues)).totals,[]);
-  assert.equal((await staff(entry(expired))).enrollment.status,'expired');
+  assert.equal((await staff(entry(expired))).enrollment.status,'lapsed');
   const before=(await ledger()).dues;
   await staff(path+'/cancel',cancel(26));
   assert.deepEqual((await ledger()).dues,before);

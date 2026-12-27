@@ -116,7 +116,7 @@ test('Campaign results: counts and totals that followed a test run, over authent
  await owner(eventPath+'/registrations/'+beaPlace+'/cancel',{...command(1),reason:'Schedule change'});
 
  // Memberships: Ada joins and renews (two records, one person); Bea's cancelled enrollment is left out.
- const {planId}=await owner('/api/membership/plans',{...command(),name:'Local program',description:'Internal plan',active:true});
+ const {planId}=await owner('/api/membership/plans',{...command(),name:'Local program',description:'Internal plan',active:true,graceDays:0});
  const enroll=async name=>(await owner('/api/membership/enrollments',{...key(),partyId:people[name].partyId,partyVersion:1,planId,planVersion:1,
   startsOn:day(-1),endsOn:day(10),reason:'Local evidence'})).enrollmentId;
  const adaTerm=await enroll('Ada'),beaTerm=await enroll('Bea');

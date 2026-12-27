@@ -35,7 +35,7 @@ async function personActive({db,tenantId},survivorId){
  return row?.active===true;
 }
 
-async function holdState({db,tenantId},ids){
+export async function holdState({db,tenantId},ids){
  const {rows}=await db.query(`/*permission:holds*/ SELECT DISTINCT ON (party_id) party_id,version,held,reason,actor_identity_id,at
   FROM party_contact_holds WHERE tenant_id=$1 AND party_id=ANY($2::uuid[]) ORDER BY party_id,version DESC`,[tenantId,ids]);
  const held=rows.filter(row=>row.held).sort((a,b)=>b.at-a.at);

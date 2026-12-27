@@ -98,7 +98,7 @@ export async function mergeFixture(t,{upTo}={}){
   assert.fail(`No actual PostgreSQL lock wait observed for ${writers} writers`);
  };
  const migrate=()=>owner.withAdminSession(async s=>{const applied=await applyMigrations(s);await grant(s);return applied;});
- return {migrate,owner,restoreTarget,closing,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
+ return {upTo,migrate,owner,restoreTarget,closing,tenantPool,auditService,moduleService,repository,deps,world,waitBlocked};
 }
 
 export async function backup(f,tenantId){

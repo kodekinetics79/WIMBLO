@@ -265,6 +265,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
     <li key={row.enrollmentId} className="mb-line">
      <div className="mb-identity" id={'ms-'+row.enrollmentId}>
       <h3>{row.planName}</h3><span>{row.startsOn} through {row.endsOn}</span>
+      {view.data.asOf>row.endsOn?<strong>In grace period. Ask to renew to keep access.</strong>:null}
       <small>Enrollment ID <code>{row.enrollmentId}</code></small>
       {row.requested?<><strong>Renewal requested</strong><span>Awaiting staff review. Your term has not changed.</span></>:null}
       {!row.renewable?<p>New renewal requests are unavailable for this term.</p>:null}

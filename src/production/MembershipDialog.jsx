@@ -55,7 +55,7 @@ export function MemberPicker({client,party,onChange,onRefused,disabled}){
 export function MembershipDialog({client,access,action,row,recovery,onClose,onRefused,onSaved}){
  const {terms}=useWording();
  const enroll=action==='enroll',renew=action==='renew',term=enroll||renew||action==='cancel';
- const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',reason:'',startsOn:'',endsOn:'',party:null,plan:null});
+ const [fields,setFields]=useState({name:row?.name||'',description:row?.description||'',graceDays:String(row?.graceDays??0),reason:'',startsOn:'',endsOn:'',party:null,plan:null});
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [options,setOptions]=useState({loading:enroll||renew});
  const flight=useRef(null),read=useRef(null),feedback=useRef(null);
@@ -128,13 +128,15 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
    {pending?<div className="mb-identity">
     {member?<><strong>{member.displayName}</strong><small>CRM record ID <code>{member.partyId}</code></small></>:null}
     {plan?<span>{plan.name} · Plan version {plan.version} · <code>{plan.planId}</code></span>:null}
-    {values.name?<><strong>{values.name}</strong><p>{values.description}</p></>:null}
+    {values.name?<><strong>{values.name}</strong><p>{values.description}</p><span>Grace period: {values.graceDays} days</span></>:null}
     {values.endsOn?<span>{values.startsOn||nextDay(row.endsOn)} through {values.endsOn} inclusive</span>:null}
     {values.reason?<p>{values.reason}</p>:null}
    </div>:<>
     {action==='create'||action==='edit'?<>
      <label>Plan name<input data-autofocus="" maxLength={120} {...bind('name')}/></label>
      <label>Description<input maxLength={500} {...bind('description')} required={false}/></label>
+     <label>Grace period (days)<input type="number" inputMode="numeric" min="0" max="90" step="1" aria-describedby="mb-grace-help" {...bind('graceDays')}/></label>
+     <small id="mb-grace-help">Days of continued access after a term ends, 0 to 90. A change applies to terms recorded from now on.</small>
      <small>Choose dates for each {lower(terms.member.singular)} when enrolling. No fee or automatic renewal is set here.</small>
     </>:null}
     {action==='retire'?<p>Retiring this plan blocks new enrollments and renewals. Existing terms keep their original dates and access.</p>:null}

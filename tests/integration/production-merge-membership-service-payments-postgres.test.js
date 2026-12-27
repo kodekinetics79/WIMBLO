@@ -30,7 +30,7 @@ async function modules(f){
  const payments=createPaymentService({...deps,provider}),settlements=createPaymentSettlementService({...deps,provider}),sources=createPaymentSourceService({...deps,provider});
  const call=(fn,auth)=>w.run(fn,auth);
  const body=extra=>({requestId:randomUUID(),...extra});
- const plan=async(name=`Plan ${randomUUID()}`)=>(await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name,description:'Members',active:true})}))).planId;
+ const plan=async(name=`Plan ${randomUUID()}`)=>(await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name,description:'Members',active:true,graceDays:0})}))).planId;
  const enroll=async(planId,partyId,startsOn,endsOn)=>(await call(async auth=>membership.mutate({auth,action:'enroll',
   body:body({planId,planVersion:1,partyId,partyVersion:await w.partyVersion(partyId),startsOn,endsOn,reason})}))).enrollmentId;
  const term=enrollmentId=>call(auth=>membership.get({auth,enrollmentId})).then(r=>r.enrollment);

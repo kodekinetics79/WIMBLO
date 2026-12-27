@@ -50,10 +50,10 @@ async function plan(page,existing=null){
  const response=await posting;
  const body=response.request().postDataJSON(),result=await read(response);
  const planId=existing?.planId??result.planId,version=active?1:2;
- assert.deepEqual(body,{requestId:result.requestId,expectedVersion:version-1,name:planName,description,active});
+ assert.deepEqual(body,{requestId:result.requestId,expectedVersion:version-1,name:planName,description,active,graceDays:0});
  assert.deepEqual(result,{requestId:body.requestId,planId,version,active,replayed:false});
  await form.waitFor({state:'hidden'});
- const saved={planId,version,name:planName,description,active};
+ const saved={planId,version,name:planName,description,active,graceDays:0};
  assert.deepEqual(await read(refresh),{plans:[saved],page:1,hasMore:false});
  await button(page,active?'Retire plan':'Reopen plan').waitFor();
  await noOverflow(page);
@@ -176,7 +176,7 @@ async function enroll(page,selected,person,today){
  const {enrollment,events:[first]}=data;
  assert.deepEqual(enrollment,{enrollmentId:enrollment.enrollmentId,planId:selected.planId,planName,planVersion:1,
   partyId:person.partyId,partyName,partyVersion:person.version,partyActive:true,version:1,
-  startsOn:today,endsOn:fields.endsOn,cancelledOn:null,status:'active',access:true,renewalRequested:false});
+  startsOn:today,endsOn:fields.endsOn,cancelledOn:null,status:'active',access:true,renewalRequested:false,graceDays:0,dueOn:null});
  assert.equal(first.startsOn,today);
  assert.equal(first.endsOn,fields.endsOn);
  return data;

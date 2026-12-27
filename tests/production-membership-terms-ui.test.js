@@ -42,12 +42,12 @@ function setup(name,reply,props={},source){
 }
 
 
-const plan={planId:randomUUID(),name:'Library friends',description:'Reading circle',active:true,version:1};
+const plan={planId:randomUUID(),name:'Library friends',description:'Reading circle',active:true,graceDays:0,version:1};
 const party={partyId:randomUUID(),partyType:'person',displayName:'王',version:3,status:'active'};
 const reason='Requested at the desk',asOf='2028-02-29',at=asOf+'T11:00:00.000Z';
 const term={renewalRequested:false,enrollmentId:randomUUID(),planId:plan.planId,planName:plan.name,planVersion:1,partyId:party.partyId,
  partyName:party.displayName,partyActive:true,partyVersion:party.version,version:1,startsOn:'2028-01-01',endsOn:asOf,
- status:'active',access:true,cancelledOn:null};
+ status:'active',access:true,cancelledOn:null,graceDays:0,dueOn:null};
 const renewed={...term,version:2,endsOn:'2029-02-28'};
 const cancelled={...renewed,version:3,status:'cancelled',cancelledOn:asOf,access:false};
 const actorIdentityId=randomUUID();
@@ -80,7 +80,7 @@ test('only owners and admins manage plans, staff can maintain terms, suspended m
 });
 test('plan command is versioned with explicit retirement, reopening, edit and no permission escalation',()=>{
  const save=memberCommand(access,'create',null,fields);
- assert.equal(save.path,planBase);assert.deepEqual(save.body,{requestId:save.body.requestId,expectedVersion:0,name:plan.name,description:plan.description,active:true});
+ assert.equal(save.path,planBase);assert.deepEqual(save.body,{requestId:save.body.requestId,expectedVersion:0,name:plan.name,description:plan.description,active:true,graceDays:0});
  const retire=memberCommand(access,'retire',plan,{});
  assert.equal(retire.path,planBase+'/'+plan.planId);assert.equal(retire.body.active,false);assert.equal(retire.body.expectedVersion,1);
  const reopen=memberCommand(access,'reopen',{...plan,active:false,version:2},{});
@@ -99,8 +99,8 @@ test('calendar arithmetic handles years 0001–9999 and never infers a price, du
  assert.throws(()=>memberCommand(access,'enroll',null,{...fields,plan:{...plan,active:false}}));
  assert.throws(()=>memberCommand(access,'enroll',null,{...fields,party:{...party,person:{isDeceased:true}}}));
  for(const reason of ['  ','a','ab','🎁x','a\nbc','a\u2066bc','x'.repeat(501)])assert.throws(()=>memberCommand(access,'enroll',null,{...fields,reason}));
- assert.ok(renewable(term,asOf,plan));assert.ok(renewable({...term,status:'expired',access:false},'2028-03-01',plan));
- assert.ok(!renewable({...term,status:'expired',access:false},'2028-03-02',plan));
+ assert.ok(renewable(term,asOf,plan));assert.ok(renewable({...term,status:'lapsed',access:false},'2028-03-01',plan));
+ assert.ok(!renewable({...term,status:'lapsed',access:false},'2028-03-02',plan));
  assert.ok(!renewable(term,asOf,{...plan,active:false}));
 });
 test('renewal binds the latest plan and current person version; cancellation needs only the enrollment version and reason',()=>{
@@ -167,11 +167,11 @@ test('new plan form preserves literal characters and reloads only after the matc
 test('one-day schedules, expired terms, cancelled and inactive records display access as blocked',async()=>{
  const today={...term,startsOn:asOf};
  const rows=[today,{...term,startsOn:'2028-03-01',endsOn:'2028-03-01',status:'scheduled',access:false},
-  {...term,endsOn:'2028-02-28',status:'expired',access:false},cancelled,{...term,partyActive:false,access:false}]
+  {...term,endsOn:'2028-02-28',status:'lapsed',access:false},cancelled,{...term,partyActive:false,access:false}]
   .map(r=>({...r,enrollmentId:randomUUID()}));
  const h=session(()=>list(...rows));await h.mount();
  assert.equal(h.html().match(/Access granted/g).length,1);assert.equal(h.html().match(/Access blocked/g).length,4);
- assert.match(h.html(),/Scheduled/);assert.match(h.html(),/Expired/);assert.match(h.html(),/Cancelled/);
+ assert.match(h.html(),/Scheduled/);assert.match(h.html(),/Lapsed/);assert.match(h.html(),/Cancelled/);
 });
 test('literal searches discard old replies including before a new name is submitted',async()=>{
  let finish;
@@ -193,7 +193,7 @@ test('plan resolution for renewals uses the latest revision even when listed on 
 test('paging term history detects a new decision, prevents stale edits and requires a fresh first page',async()=>{
  const day=n=>'2028-02-'+String(n).padStart(2,'0');
  const records=Array.from({length:27},(_,i)=>event(i?'renew':'enroll',{...term,version:i+1,endsOn:day(i+1)},day(i+1)));
- const record=n=>({...term,version:n,startsOn:day(1),endsOn:day(n),status:'expired',access:false});
+ const record=n=>({...term,version:n,startsOn:day(1),endsOn:day(n),status:'lapsed',access:false});
  let latest=26;
  const h=session(path=>{
   if(path.startsWith(planBase))return plans(plan);
@@ -257,4 +257,66 @@ test('history times follow the workspace zone and language while calendar days d
   // Program access is decided on UTC calendar days, so these keep their label.
   assert.ok(html.includes('Cancelled on '+asOf+' UTC'),timeZone);assert.ok(html.includes('As of '+asOf+' UTC'),timeZone);
  }
+});
+
+const graced={...term,endsOn:'2028-02-27',graceDays:5,status:'grace',access:true,dueOn:'2028-01-01'};
+
+test('the browser verifies grace and lapsed rows and keeps renewal open through grace only',async()=>{
+ const read=row=>createMembershipApi({request:async()=>list(row)}).list('',1);
+ await read(graced);
+ await read({...term,endsOn:'2028-02-27',status:'lapsed',access:false});
+ await assert.rejects(read({...graced,status:'active'}));
+ await assert.rejects(read({...graced,status:'lapsed',access:false}));
+ await assert.rejects(read({...graced,graceDays:91}));
+ assert.equal(renewable(graced,asOf,plan),true);
+ assert.equal(renewable({...graced,endsOn:'2028-02-23'},asOf,plan),false);
+ assert.throws(()=>memberCommand(access,'cancel',{...graced,asOf},fields),/Only active and scheduled/);
+});
+
+test('plan form takes a grace period of 0 to 90 days and verifies it after saving',()=>{
+ const command=memberCommand(access,'create',null,{...fields,graceDays:'14'});
+ assert.equal(command.body.graceDays,14);
+ for(const graceDays of ['','-1','91','1.5','x'])
+  assert.throws(()=>memberCommand(access,'create',null,{...fields,graceDays}),/0 to 90/);
+ assert.equal(memberCommand(access,'edit',plan,{...fields,graceDays:'7'}).body.graceDays,7);
+ assert.equal(memberCommand(access,'retire',{...plan,graceDays:9},fields).body.graceDays,9);
+ assert.throws(()=>memberCommand(access,'edit',plan,{...fields,graceDays:'0'}),/Change the plan/);
+ const form=setup('MembershipDialog',()=>({}),{action:'create',row:null},'MembershipDialog').html();
+ assert.match(form,/<label>Grace period \(days\)<input[^>]*type="number"[^>]*min="0"[^>]*max="90"[^>]*value="0"/);
+});
+
+test('rows show grace and the dues date, and the attention view lists each group with a follow-up',async()=>{
+ const followed=[];
+ const h=session((path,options)=>{
+  if(path.startsWith('/membership/attention?')){
+   const view=new URLSearchParams(path.split('?')[1]).get('view');
+   return {view,asOf,page:1,hasMore:false,enrollments:view==='grace'?[graced]:view==='overdue'?[{...graced,overdueSince:'2028-01-01'}]:[],...(view==='overdue'?{paymentsKnown:true}:{})};
+  }
+  if(path.endsWith('/follow-up')){followed.push(options.body);return {enrollmentId:term.enrollmentId,version:1,taskId:randomUUID(),created:followed.length===1};}
+  return data(path,graced);
+ });
+ await h.mount();
+ assert.match(h.html(),/In grace period/);assert.match(h.html(),/Grace period until 2028-03-03/);assert.match(h.html(),/Dues due 2028-01-01/);
+ await h.click('Attention');
+ assert.equal(h.calls.at(-1).path,'/membership/attention?view=ending&page=1');
+ assert.match(h.html(),/No enrollments need attention in this group/);
+ await h.click('In grace period');assert.match(h.html(),/Access granted/);
+ await h.click('Create follow-up task');await tick();
+ assert.deepEqual(followed[0],{expectedVersion:1});assert.match(h.html(),/Follow-up task created and assigned to you/);
+ await h.click('Create follow-up task');await tick();assert.match(h.html(),/A follow-up task for this term already exists/);
+ await h.click('Unpaid dues');assert.match(h.html(),/Dues unpaid since 2028-01-01/);
+ const staff=session(path=>path.startsWith('/membership/attention?')?{view:'ending',asOf,page:1,hasMore:false,enrollments:[]}:data(path),
+  {access:{...access,role:'staff'}});
+ await staff.mount();await staff.click('Attention');assert.doesNotMatch(staff.html(),/Unpaid dues/);
+});
+
+test('when Payments is off the unpaid view says status is unknown and claims nothing',async()=>{
+ const h=session(path=>{
+  if(!path.startsWith('/membership/attention?'))return data(path);
+  const view=new URLSearchParams(path.split('?')[1]).get('view');
+  return {view,asOf,page:1,hasMore:false,enrollments:[],...(view==='overdue'?{paymentsKnown:false}:{})};
+ });
+ await h.mount();await h.click('Attention');await h.click('Unpaid dues');
+ assert.match(h.html(),/cannot tell which dues are unpaid/);assert.doesNotMatch(h.html(),/No enrollments need attention|Dues unpaid since/);
+ await assert.rejects(createMembershipApi({request:async()=>({view:'overdue',asOf,page:1,hasMore:false,enrollments:[]})}).attention('overdue',1));
 });

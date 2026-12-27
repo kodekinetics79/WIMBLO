@@ -7,7 +7,7 @@ import {installMembershipRoutes} from '../server/production/membershipRoutes.js'
 
 
 const planId=randomUUID(),enrollmentId=randomUUID(),plans='/api/membership/plans',terms='/api/membership/enrollments',item=terms+'/'+enrollmentId;
-const plan={requestId:randomUUID(),expectedVersion:0,name:'Associate',description:'Community program',active:true};
+const plan={requestId:randomUUID(),expectedVersion:0,name:'Associate',description:'Community program',active:true,graceDays:0};
 const cancel={requestId:randomUUID(),expectedVersion:1,reason:'Member request'};
 const renew={...cancel,planVersion:2,partyVersion:1,endsOn:'2028-02-29'};
 const enroll={requestId:randomUUID(),startsOn:'2026-03-01',endsOn:'2027-02-28',partyId:randomUUID(),partyVersion:1,planId,planVersion:2,reason:'Application on record'};

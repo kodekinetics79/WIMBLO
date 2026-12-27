@@ -28,7 +28,7 @@ async function workspace(f){
  const money=await funds(f,w);
  const call=fn=>w.run(fn);
  const body=extra=>({requestId:randomUUID(),...extra});
- const plan=async()=>(await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true})}))).planId;
+ const plan=async()=>(await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true,graceDays:0})}))).planId;
  const term=enrollmentId=>call(auth=>membership.get({auth,enrollmentId})).then(r=>r.enrollment);
  // One enrolled person with assessed dues.
  const owing=async(partyId,amountMinor=5000)=>{
