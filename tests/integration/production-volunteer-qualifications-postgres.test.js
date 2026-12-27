@@ -78,6 +78,15 @@ test('a required, unexpired qualification decides every volunteer assignment',as
   const after=await rows(),of=id=>after.find(row=>row.partyId===id);
   assert.equal(of(cal).status,'confirmed');assert.equal(of(bea).status,'waitlisted');
   assert.equal(of(bea).qualificationNeeded,true);assert.equal(of(cal).qualificationNeeded,undefined);
+  assert.equal((await viewer(url)).items.some(row=>'qualificationNeeded' in row),false);
+ });
+ await t.test('renewing early, from a later date, leaves no gap before it',async()=>{
+  const fay=await person('Fay');
+  await verify(fay,'2099-01-31');
+  const {items:[record]}=await staff('/api/volunteer/people/'+fay+'/qualifications');
+  await staff('/api/volunteer/qualifications/'+record.qualificationId+'/renew',{...key(),expectedVersion:1,validFrom:'2099-01-01',expiresOn:'2100-01-01'});
+  const early=await owner(path+'/shifts',{...key(),name:'Evening',startsAt:'2025-07-01T18:00:00.000Z',endsAt:'2025-07-01T19:00:00.000Z',capacity:1},201);
+  await staff(path+'/shifts/'+early.shiftId+'/signups',{...key(),partyId:fay},201);
  });
  await t.test('a required type stays active, and history cannot be changed',async()=>{
   await owner('/api/volunteer/qualification-types/'+typeId,{...key(),expectedVersion:1,name:'First aid',active:false},409,'PUT');

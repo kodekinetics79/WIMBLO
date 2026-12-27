@@ -93,7 +93,7 @@ async function signups(db,tenantId,opportunityId,shiftId,query,hoursVisible){
   ORDER BY v.queue_number LIMIT $8`,
  [tenantId,opportunityId,shiftId,filters.status??null,filters.q??null,queue,hoursVisible,limit+1]);
  return page(rows,v=>[v.queue_number],v=>({signupId:v.signup_id,shiftId:v.shift_id,partyId:v.party_id,displayName:v.display_name,
-  status:v.status,eligible:v.eligible,...(v.qualified===false&&v.status!=='cancelled'?{qualificationNeeded:true}:{}),version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked,...recordedFields(v)}));
+  status:v.status,eligible:v.eligible,...(hoursVisible&&v.qualified===false&&v.status!=='cancelled'?{qualificationNeeded:true}:{}),version:v.version,createdAt:iso(v.created_at),hoursLocked:v.hours_locked,...recordedFields(v)}));
 }
 
 async function activity(db,tenantId,opportunityId,query){

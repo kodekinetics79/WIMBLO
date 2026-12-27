@@ -149,7 +149,11 @@ const writes={
   const latest=await currentQualification(db,tenantId,qualificationId,body.expectedVersion);
   const type=await latestType(db,tenantId,latest.type_id);
   if(!type.active)conflict('This qualification type is no longer used.');
-  await insertQualification(db,tenantId,{...body,id:qualificationId,version:latest.version+1,typeId:latest.type_id,
+  // Only the latest version counts, so a renewal that starts later but leaves no gap keeps the earlier start.
+  const {rows:[{early}]}=await db.query(`/*vq:early*/ SELECT $1::date>public.wimblo_crm_workspace_today() AND $1::date<=$2::date+1
+    AND $3::date<$1::date AS early WHERE $4::uuid IS NOT NULL`,[body.validFrom,latest.expires_on,latest.valid_from,tenantId]);
+  const validFrom=latest.action!=='revoke'&&early?latest.valid_from:body.validFrom;
+  await insertQualification(db,tenantId,{...body,validFrom,id:qualificationId,version:latest.version+1,typeId:latest.type_id,
    typeVersion:type.version,partyId:latest.party_id,action:'renew',hash,actor});
   await ctx.audit('qualification.renew','volunteer_qualification',qualificationId,{typeId:latest.type_id,partyId:latest.party_id});
   return {id:qualificationId,version:latest.version+1};
