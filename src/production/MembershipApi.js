@@ -137,6 +137,7 @@ export function createMembershipApi(client){
    pageNumber(page);check(Object.hasOwn(attentionViews,view));
    const data=await client.request('/membership/attention?'+new URLSearchParams({view,page:String(page)}),{signal});
    check(data.view===view&&date(data.asOf));
+   if(view==='overdue')check(bool(data.paymentsKnown)&&(data.paymentsKnown||data.enrollments?.length===0));
    collection(data,'enrollments','enrollmentId',page).forEach(row=>{
     validTerm(row,data.asOf);
     check(view==='overdue'?date(row.overdueSince):row.status===(view==='ending'?'active':view));

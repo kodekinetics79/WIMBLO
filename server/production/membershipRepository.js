@@ -9,13 +9,14 @@ const pageRows=(rows,page,key,map)=>({[key]:rows.slice(0,size).map(map),page,has
 
 export function createMembershipAccess({tenantPool,moduleService,auditService}){
  return async function access(auth,operation,run){
-  const role=auth?.membership?.role,mode=operation==='read'?'read':'write',personal=operation==='self';
+  // A 'report' is a read that writes nothing, so it takes no write lock and holds up nobody's saves.
+  const role=auth?.membership?.role,unlocked=operation==='report',mode=operation==='read'||unlocked?'read':'write',personal=operation==='self';
   if(!auth?.tenantId||!auth.identityId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
      (personal?role!=='helper':!['owner','admin','staff'].includes(role))||(operation==='manage'&&role==='staff'))denied();
   const {tenantId,identityId:actor}=auth;
   return tenantPool.withTransaction(tenantId,async db=>{
-   await db.query('SELECT public.wimblo_crm_write_gate()');
-   for(const namespace of ['membership','module']){
+   if(!unlocked)await db.query('SELECT public.wimblo_crm_write_gate()');
+   for(const namespace of unlocked?[]:['membership','module']){
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended('wimblo:' || $2::text || ':' || $1::text,0))",[tenantId,namespace]);
    }
    await auditService.assertActor(db,tenantId,actor,auth);
@@ -163,21 +164,35 @@ const attentionViews={
  grace:{where:`m.status='grace' AND NOT ${replaced}`,order:'m.ends_on'},
  lapsed:{where:`m.status='lapsed' AND NOT ${replaced}`,order:'m.ends_on DESC'},
  // The latest decision of each term, its due day passed, and Payments not saying it is settled.
- overdue:{join:`JOIN LATERAL (SELECT to_char(min(d.due_on),'YYYY-MM-DD') AS overdue_since FROM (
-     SELECT DISTINCT ON (term_version) term_version,status,due_on FROM membership_dues
-      WHERE tenant_id=$1 AND enrollment_id=m.enrollment_id ORDER BY term_version,version DESC) d
-    CROSS JOIN LATERAL public.wimblo_crm_payment_status('dues',ARRAY[m.enrollment_id],ARRAY[d.term_version::text]) paid
-    WHERE d.status='assessed' AND d.due_on<${today} AND paid.status NOT IN ('paid','settled_zero','nothing_due','refund_due')
-   ) owed ON owed.overdue_since IS NOT NULL`,where:`m.status<>'cancelled'`,order:'owed.overdue_since'}
+ overdue:{join:'JOIN owed ON owed.enrollment_id=m.enrollment_id',where:`m.status<>'cancelled'`,order:'owed.overdue_since'}
 };
+// The status function takes at most 100 terms at a time, so past-due terms are asked about in batches.
+const owedTerms=`WITH past AS (
+  SELECT enrollment_id,term_version,due_on,(row_number() OVER (ORDER BY enrollment_id,term_version)-1)/100 AS batch
+   FROM (SELECT DISTINCT ON (enrollment_id,term_version) enrollment_id,term_version,status,due_on FROM membership_dues
+    WHERE tenant_id=$1 ORDER BY enrollment_id,term_version,version DESC) d
+   WHERE d.status='assessed' AND d.due_on<${today}
+ ), owed AS (
+  SELECT past.enrollment_id,to_char(min(past.due_on),'YYYY-MM-DD') AS overdue_since
+   FROM (SELECT array_agg(enrollment_id ORDER BY enrollment_id,term_version) AS ids,
+     array_agg(term_version::text ORDER BY enrollment_id,term_version) AS parts FROM past GROUP BY batch) batch
+   CROSS JOIN LATERAL public.wimblo_crm_payment_status('dues',batch.ids,batch.parts) paid
+   JOIN past ON past.enrollment_id=paid.id AND past.term_version::text=paid.part
+   WHERE paid.status NOT IN ('paid','settled_zero','nothing_due','refund_due')
+   GROUP BY past.enrollment_id
+ )`;
 export const ATTENTION_VIEWS=Object.freeze(Object.keys(attentionViews));
 
 export async function membershipAttention({db,tenantId,asOf},view,page){
  const {join='',where,order}=attentionViews[view];
- const {rows}=await db.query(`/*membership:attention*/ SELECT m.*${join?',owed.overdue_since':''}
+ // Without Payments nothing says whether dues were paid, so none are called unpaid.
+ if(join&&!(await db.query(`/*membership:payments-on*/ SELECT 1 FROM wimblo_platform.tenant_modules
+   WHERE tenant_id=$1 AND module_key='payments' AND state='enabled'`,[tenantId])).rows.length)
+  return {view,asOf,paymentsKnown:false,enrollments:[],page,hasMore:false};
+ const {rows}=await db.query(`/*membership:attention*/ ${join?owedTerms:''} SELECT m.*${join?',owed.overdue_since':''}
   FROM (${effectiveRows(false)}) m ${join}
   WHERE ${where} ORDER BY ${order},m.enrollment_id LIMIT 26 OFFSET $2`,[tenantId,(page-1)*size]);
- return {view,asOf,...pageRows(rows,page,'enrollments',
+ return {view,asOf,...(join?{paymentsKnown:true}:{}),...pageRows(rows,page,'enrollments',
   row=>({...membershipRecord(row),...(join?{overdueSince:row.overdue_since}:{})}))};
 }
 

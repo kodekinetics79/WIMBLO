@@ -290,7 +290,7 @@ test('rows show grace and the dues date, and the attention view lists each group
  const h=session((path,options)=>{
   if(path.startsWith('/membership/attention?')){
    const view=new URLSearchParams(path.split('?')[1]).get('view');
-   return {view,asOf,page:1,hasMore:false,enrollments:view==='grace'?[graced]:view==='overdue'?[{...graced,overdueSince:'2028-01-01'}]:[]};
+   return {view,asOf,page:1,hasMore:false,enrollments:view==='grace'?[graced]:view==='overdue'?[{...graced,overdueSince:'2028-01-01'}]:[],...(view==='overdue'?{paymentsKnown:true}:{})};
   }
   if(path.endsWith('/follow-up')){followed.push(options.body);return {enrollmentId:term.enrollmentId,version:1,taskId:randomUUID(),created:followed.length===1};}
   return data(path,graced);
@@ -308,4 +308,15 @@ test('rows show grace and the dues date, and the attention view lists each group
  const staff=session(path=>path.startsWith('/membership/attention?')?{view:'ending',asOf,page:1,hasMore:false,enrollments:[]}:data(path),
   {access:{...access,role:'staff'}});
  await staff.mount();await staff.click('Attention');assert.doesNotMatch(staff.html(),/Unpaid dues/);
+});
+
+test('when Payments is off the unpaid view says status is unknown and claims nothing',async()=>{
+ const h=session(path=>{
+  if(!path.startsWith('/membership/attention?'))return data(path);
+  const view=new URLSearchParams(path.split('?')[1]).get('view');
+  return {view,asOf,page:1,hasMore:false,enrollments:[],...(view==='overdue'?{paymentsKnown:false}:{})};
+ });
+ await h.mount();await h.click('Attention');await h.click('Unpaid dues');
+ assert.match(h.html(),/cannot tell which dues are unpaid/);assert.doesNotMatch(h.html(),/No enrollments need attention|Dues unpaid since/);
+ await assert.rejects(createMembershipApi({request:async()=>({view:'overdue',asOf,page:1,hasMore:false,enrollments:[]})}).attention('overdue',1));
 });

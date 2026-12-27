@@ -54,7 +54,7 @@ const row=()=>({enrollment_id:enrollmentId,version:2,action:'renew',plan_id:rand
  subject_id:survivorId,renewal_requested:false,initial_start:'2027-01-01',starts_on:'2028-01-01',ends_on:'2028-02-28',
  cancelled_on:null,grace_days:5,due_on:'2028-01-01',status:'grace',at});
 function setup(change={}){
- const state={row:row(),held:false,tasks:new Map(),created:[],audits:[],list:[],queries:[],...change};
+ const state={row:row(),held:false,tasks:new Map(),created:[],audits:[],list:[],queries:[],paymentsOn:true,...change};
  const db={async query(sql,args=[]){
   state.queries.push({sql,args});
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
@@ -67,6 +67,7 @@ function setup(change={}){
   const op=sql.match(/\/\*membership:([a-z-]+)\*\//)?.[1];
   if(op==='actor')return {rows:[{role:state.role,at:new Date(at)}]};
   if(op==='enrollment')return {rows:[state.row]};
+  if(op==='payments-on')return {rows:state.paymentsOn?[{payments:true}]:[]};
   if(op==='attention')return {rows:state.list};
   if(op==='follow-up-task')return {rows:state.tasks.has(args[1])?[{task_id:args[1]}]:[]};
   assert.fail(sql);
@@ -128,6 +129,19 @@ test('attention views filter by the shared status, page by 25 and keep unpaid du
  await assert.rejects(call('staff','attention',{view:'overdue',page:1}),/unavailable|Administrator/i);
 });
 
+test('attention reads without the write lock, asks payment status in batches and never calls dues unpaid when Payments is off',async()=>{
+ const list=[{...row(),overdue_since:'2028-01-01'}];
+ const on=setup({list});
+ const result=await on.call('owner','attention',{view:'overdue',page:1});
+ assert.equal(result.paymentsKnown,true);assert.equal(result.enrollments.length,1);
+ assert.ok(!on.state.queries.some(q=>/write_gate|pg_advisory/.test(q.sql)));
+ // The status function takes at most 100 terms, so it is called per batch and not per term.
+ assert.match(on.state.queries.at(-1).sql,/\/100 AS batch[^]*array_agg[^]*wimblo_crm_payment_status\('dues',batch\.ids,batch\.parts\)/);
+ const off=setup({list,paymentsOn:false});
+ const unknown=await off.call('admin','attention',{view:'overdue',page:1});
+ assert.equal(unknown.paymentsKnown,false);assert.deepEqual(unknown.enrollments,[]);assert.equal(unknown.hasMore,false);
+ assert.ok(!off.state.queries.some(q=>/wimblo_crm_payment_status/.test(q.sql)));
+});
 test('attention and follow-up routes use the membership guards and strict input',async()=>{
  const calls=[],app=express();app.use(express.json());
  const role={value:'staff'},pass=(req,res,next)=>next();

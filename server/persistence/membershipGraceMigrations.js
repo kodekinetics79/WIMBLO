@@ -12,8 +12,16 @@ export const membershipGraceMigrations=migration=>[
   'ALTER TABLE membership_dues ADD COLUMN due_on date CHECK (due_on BETWEEN date \'0001-01-01\' AND date \'9999-12-31\')',
   // Dues rows are immutable. Only this backfill of the new column runs with the row guard off.
   'ALTER TABLE membership_dues DISABLE TRIGGER membership_dues_guard',
-  `UPDATE membership_dues d SET due_on=t.starts_on FROM membership_terms t
-    WHERE t.tenant_id=d.tenant_id AND t.enrollment_id=d.enrollment_id AND t.version=d.term_version`,
+  // The merge write gate is a statement trigger that needs a tenant, so the backfill runs one tenant at a time.
+  `DO $ddl$ DECLARE scope uuid; previous text:=current_setting('wimblo.tenant_id',true);
+    BEGIN
+     FOR scope IN SELECT DISTINCT tenant_id FROM public.membership_dues ORDER BY 1 LOOP
+      PERFORM set_config('wimblo.tenant_id',scope::text,true);
+      UPDATE public.membership_dues d SET due_on=t.starts_on FROM public.membership_terms t
+       WHERE d.tenant_id=scope AND t.tenant_id=d.tenant_id AND t.enrollment_id=d.enrollment_id AND t.version=d.term_version;
+     END LOOP;
+     PERFORM set_config('wimblo.tenant_id',COALESCE(previous,''),true);
+    END $ddl$`,
   'ALTER TABLE membership_dues ENABLE TRIGGER membership_dues_guard',
   'ALTER TABLE membership_dues ALTER COLUMN due_on SET NOT NULL',
   // A decision without its own due date is due when its term starts.

@@ -31,7 +31,7 @@ async function login(t,origin,{email,password,secret}){
 const plans='/api/membership/plans',enrollments='/api/membership/enrollments';
 const entry=id=>enrollments+'/'+id;
 const key=()=>({requestId:randomUUID()});
-const fields={name:'Local program',description:'Internal program description',active:true};
+const fields={name:'Local program',description:'Internal program description',active:true,graceDays:0};
 const plan=(expectedVersion=0,changes={})=>({...key(),expectedVersion,...fields,...changes});
 const reason='Private program evidence';
 const cancel=expectedVersion=>({...key(),expectedVersion,reason});
@@ -134,7 +134,7 @@ test('Internal program plans and effective terms through authenticated HTTPS and
   pair(enrolled,outcome(input,enrollmentId,1,'enroll'));
   const result=await state(enrollmentId,'active',true,1);
   assert.deepEqual(result.enrollment,{planId,planVersion:1,planName:fields.name,partyId:ada,partyName:'Ada Local',
-   partyVersion:1,partyActive:true,renewalRequested:false,enrollmentId,startsOn:day(-10),endsOn:today,cancelledOn:null,version:1,status:'active',access:true});
+   partyVersion:1,partyActive:true,renewalRequested:false,enrollmentId,startsOn:day(-10),endsOn:today,cancelledOn:null,version:1,status:'active',access:true,graceDays:0,dueOn:null});
   assert.deepEqual(result.events,[{version:1,action:'enroll',planVersion:1,planName:fields.name,startsOn:day(-10),
    endsOn:today,reason,actorIdentityId:a.staff.identityId,at:new Date(result.events[0].at).toISOString()}]);
   await foreign(path,undefined,404);
@@ -222,14 +222,14 @@ test('Internal program plans and effective terms through authenticated HTTPS and
 
  await t.test('expired service cannot be cancelled or renewed across a gap, but renewal on the next UTC day is contiguous',async()=>{
   const expired=await staff(enrollments,enrollAt(cal,-15,-2)),expiredPath=entry(expired.enrollmentId);
-  await state(expired.enrollmentId,'expired',false,1);
+  await state(expired.enrollmentId,'lapsed',false,1);
   await staff(expiredPath+'/cancel',cancel(1),409);
   await owner(expiredPath+'/renew',renew(1,10,2),409);
   await staff(enrollments,enrollAt(cal,-2,10),409);
   const next=await owner(enrollments,enrollAt(cal,0,10));
   await state(next.enrollmentId,'active',true,1);
   const previous=await owner(enrollments,enrollAt(dia,-5,-1));
-  await state(previous.enrollmentId,'expired',false,1);
+  await state(previous.enrollmentId,'lapsed',false,1);
   await staff(entry(previous.enrollmentId)+'/renew',renew(1,0,2));
   const {events}=await state(previous.enrollmentId,'active',true,2);
   assert.deepEqual([events[0].startsOn,events[0].endsOn],[today,today]);

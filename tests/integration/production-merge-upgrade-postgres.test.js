@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createMembershipService} from '../../server/production/membershipService.js';
+import {oldSchemaMembership} from './membershipSeed.js';
 import {createServiceDesk} from '../../server/production/serviceDesk.js';
 import {createPaymentService} from '../../server/production/paymentService.js';
 import {createMarketingService} from '../../server/production/marketingService.js';
@@ -17,11 +18,14 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const f=await mergeFixture(t,{upTo:84}),w=await f.world();
  const membership=createMembershipService(f.deps),desk=createServiceDesk(f.deps);
  const payments=createPaymentService({...f.deps,provider:createTestPaymentProvider()}),consent=createMarketingService({...f.deps,controlRepository:w.controlRepository});
+ const {membership:old,dues}=oldSchemaMembership(w);
  const call=fn=>w.run(fn),body=extra=>({requestId:randomUUID(),...extra});
  const [a,b]=[await w.person('Upgrade old'),await w.person('Upgrade kept')];
  const version=await w.partyVersion(a);
- const {planId}=await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
- const {enrollmentId}=await call(auth=>membership.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
+ const {planId}=await call(auth=>old.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
+ const {enrollmentId}=await call(auth=>old.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
+ // An assessment from before due dates existed: migration 92 has to fill its due date in place.
+ await call(auth=>dues.record({auth,enrollmentId,termVersion:1,body:body({expectedVersion:0,action:'assess',amountMinor:5000,currency:'USD',currencyScale:2,reason})}));
  // Written directly, history and receipts together: the current Service desk needs migration 91.
  const queueId=randomUUID(),caseId=randomUUID();
  await w.tx(async db=>{
@@ -49,9 +53,10 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const before=await rows();
  // Before the upgrade these modules hold the merge back.
  assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91,92]);
  assert.deepEqual((await f.migrate()).applied,[]);
  assert.deepEqual(await rows(),before);
+ assert.deepEqual(await w.q('SELECT due_on::text AS due_on,version,amount_minor::int AS amount FROM membership_dues'),[{due_on:today,version:1,amount:5000}]);
  assert.equal((await f.owner.withAdminSession(s=>s.query('SELECT public.wimblo_crm_merge_inventory_ok() ok'))).rows[0].ok,true);
 
  await w.merge(a,b);

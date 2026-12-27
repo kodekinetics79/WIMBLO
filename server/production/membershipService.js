@@ -101,7 +101,7 @@ export function createMembershipService(options){
   savePlan:({auth,planId=null,body})=>access(auth,'manage',ctx=>membershipOnce(ctx,
    {operation:'membership-plan',planId,body},()=>writePlan(ctx,planId,body))),
   list:({auth,q='',page=1})=>access(auth,'read',ctx=>membershipEnrollments(ctx,q,page)),
-  attention:({auth,view,page=1})=>access(auth,'read',ctx=>{
+  attention:({auth,view,page=1})=>access(auth,'report',ctx=>{
    if(view==='overdue'&&!['owner','admin'].includes(ctx.role))persistenceFail(C.ISOLATION,'Administrator access is required for membership dues.');
    return membershipAttention(ctx,view,page);
   }),

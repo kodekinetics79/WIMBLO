@@ -8,6 +8,7 @@ import {createPaymentSettlementService} from '../../server/production/paymentSet
 import {createPaymentSourceService} from '../../server/production/paymentSources.js';
 import {createTestPaymentProvider,disabledPaymentProvider} from '../../server/production/providers/paymentProvider.js';
 import {funds} from './partyMergeFixture.js';
+import {oldSchemaMembership} from './membershipSeed.js';
 
 export const today=new Date().toISOString().slice(0,10);
 export const date=offset=>new Date(Date.parse(today+'T00:00:00.000Z')+offset*86400000).toISOString().slice(0,10);
@@ -16,14 +17,15 @@ export const STATUS='SELECT id,part,status FROM public.wimblo_crm_payment_status
 
 export async function offlineWorkspace(f){
  const w=await f.world({modules:['core','membership','payments']}),deps={...f.deps,controlRepository:w.controlRepository},provider=createTestPaymentProvider();
- const membership=createMembershipService(deps),dues=createMembershipDuesService(deps);
+ const {membership,dues}=f.upTo<92?oldSchemaMembership(w):
+  {membership:createMembershipService(deps),dues:createMembershipDuesService(deps)};
  // The offline service runs with the provider production has: disabled.
  const offline=createOfflinePaymentService({...deps,provider:disabledPaymentProvider});
  const payments=createPaymentService({...deps,provider}),settlements=createPaymentSettlementService({...deps,provider}),sources=createPaymentSourceService({...deps,provider});
  const money=await funds(f,w);
  const call=fn=>w.run(fn);
  const body=extra=>({requestId:randomUUID(),...extra});
- const newPlan=async()=>(await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true})}))).planId;
+ const newPlan=async()=>(await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true,graceDays:0})}))).planId;
  const term=enrollmentId=>call(auth=>membership.get({auth,enrollmentId})).then(r=>r.enrollment);
  const decide=(item,action,expectedVersion,amountMinor,currency='USD',currencyScale=2)=>call(auth=>dues.record({auth,enrollmentId:item.id,termVersion:item.termVersion,
   body:body({action,expectedTermVersion:item.termVersion,expectedVersion,amountMinor,currency,currencyScale,reason})}));

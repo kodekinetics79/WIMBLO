@@ -239,7 +239,8 @@ export function MembershipSession({client,access}){
        {followUpControl(item)}
       </div>
      </li>)}
-    </ul>:<p>No enrollments need attention in this group.</p>}
+    </ul>:<p>{due.paymentsKnown===false?'Payments is off, so Wimblo cannot tell which dues are unpaid. Turn Payments on to see them.':
+     'No enrollments need attention in this group.'}</p>}
     <div className="fr-actions">
      {due.page>1?<button type="button" className="prod-secondary" onClick={()=>load({attention:due.view,page:due.page-1})}>Previous page</button>:null}
      {due.hasMore?<button type="button" onClick={()=>load({attention:due.view,page:due.page+1})}>Next page</button>:null}
