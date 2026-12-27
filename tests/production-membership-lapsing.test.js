@@ -55,8 +55,11 @@ const row=()=>({enrollment_id:enrollmentId,version:2,action:'renew',plan_id:rand
  cancelled_on:null,grace_days:5,due_on:'2028-01-01',status:'grace',at});
 function setup(change={}){
  const state={row:row(),held:false,tasks:new Map(),created:[],audits:[],list:[],queries:[],paymentsOn:true,...change};
+ let readOnly=false;
  const db={async query(sql,args=[]){
   state.queries.push({sql,args});
+  // PostgreSQL refuses row locks in a READ ONLY transaction.
+  if(readOnly)assert.doesNotMatch(sql,/FOR (NO KEY )?(SHARE|UPDATE)/);
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
   if(sql.includes('/*party:group*/'))return {rows:[{party_id:survivorId,survivor_id:survivorId,party_type:'person'},
    {party_id:partyId,survivor_id:survivorId,party_type:'person'}]};
@@ -73,7 +76,12 @@ function setup(change={}){
   assert.fail(sql);
  }};
  const service=createMembershipService({
-  tenantPool:{async withTransaction(id,fn){return fn(db);}},
+  // Like server/persistence/pool.js: every transaction takes the tenant write gate unless it is a read-only snapshot.
+  tenantPool:{async withTransaction(id,fn,{readOnlySnapshot=false}={}){
+   readOnly=readOnlySnapshot;
+   if(!readOnlySnapshot)await db.query('SELECT public.wimblo_crm_write_gate()');
+   return fn(db);
+  }},
   moduleService:{async authorize(){return {allowed:true};}},
   auditService:{async assertActor(){},async recordInTransaction(tx,entry){state.audits.push(entry);}},
   crmRepository:{async createTaskInTransaction(tx,input){
@@ -117,6 +125,7 @@ test('attention views filter by the shared status, page by 25 and keep unpaid du
   ['overdue',/wimblo_crm_payment_status\('dues'/]]){
   const {state,call}=setup({list});
   const result=await call('owner','attention',{view,page:2});
+  assert.ok(!state.queries.some(q=>/write_gate|pg_advisory/.test(q.sql)),view+' must not queue behind saves');
   assert.equal(result.view,view);assert.equal(result.asOf,'2028-03-01');assert.equal(result.page,2);
   assert.equal(result.hasMore,true);assert.equal(result.enrollments.length,25);
   const {sql,args}=state.queries.at(-1);
@@ -137,6 +146,7 @@ test('attention reads without the write lock, asks payment status in batches and
  assert.ok(!on.state.queries.some(q=>/write_gate|pg_advisory/.test(q.sql)));
  // The status function takes at most 100 terms, so it is called per batch and not per term.
  assert.match(on.state.queries.at(-1).sql,/\/100 AS batch[^]*array_agg[^]*wimblo_crm_payment_status\('dues',batch\.ids,batch\.parts\)/);
+ assert.match(on.state.queries.at(-1).sql,/paid\.status NOT IN \([^)]*'unavailable'/);
  const off=setup({list,paymentsOn:false});
  const unknown=await off.call('admin','attention',{view:'overdue',page:1});
  assert.equal(unknown.paymentsKnown,false);assert.deepEqual(unknown.enrollments,[]);assert.equal(unknown.hasMore,false);

@@ -27,7 +27,7 @@ export function createMembershipAccess({tenantPool,moduleService,auditService}){
    const {rows:[current]}=await db.query(`/*membership:actor*/ SELECT ${verify},
     date_trunc('milliseconds',transaction_timestamp()) AS at
     FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='membership'
-    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring'))) FOR SHARE`,[tenantId,actor,mode]);
+    AND (state='enabled' OR ($3='read' AND state IN ('suspended','retiring')))${unlocked?'':' FOR SHARE'}`,[tenantId,actor,mode]);
    if(current?.role!==role||(personal&&(!current.membership_version||current.membership_version!==auth.membership.version)))denied();
    if(!(await moduleService.authorize({tenantId,code:'core',action:'write'},db))?.allowed||
       !(await moduleService.authorize({tenantId,code:'membership',action:mode},db))?.allowed)denied();
@@ -36,7 +36,7 @@ export function createMembershipAccess({tenantPool,moduleService,auditService}){
     tenantId,actorIdentityId:actor,auditSession:auth,transactionKey,action,targetType,targetId,details
    });
    return run({db,tenantId,actor,role,membershipVersion:current.membership_version,at,asOf:at.slice(0,10),audit});
-  });
+  },{readOnlySnapshot:unlocked});
  };
 }
 
@@ -178,7 +178,7 @@ const owedTerms=`WITH past AS (
      array_agg(term_version::text ORDER BY enrollment_id,term_version) AS parts FROM past GROUP BY batch) batch
    CROSS JOIN LATERAL public.wimblo_crm_payment_status('dues',batch.ids,batch.parts) paid
    JOIN past ON past.enrollment_id=paid.id AND past.term_version::text=paid.part
-   WHERE paid.status NOT IN ('paid','settled_zero','nothing_due','refund_due')
+   WHERE paid.status NOT IN ('paid','settled_zero','nothing_due','refund_due','unavailable')
    GROUP BY past.enrollment_id
  )`;
 export const ATTENTION_VIEWS=Object.freeze(Object.keys(attentionViews));
