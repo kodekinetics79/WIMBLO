@@ -100,7 +100,7 @@ test('runtime hardening requires only the exact tenant and control function capa
 // The GitHub workflow's log is public: no host, role name or row value may reach it.
 test('on GitHub Actions the runner prints versions and identifiers, never names or messages',async()=>{
  const {runProductionMigration,successReport,failureLine}=await import('../server/production/migrate.js');
- const {applyMigrations,MIGRATIONS}=await import('../server/persistence/index.js');
+ const {applyMigrations,MIGRATIONS,classifyError}=await import('../server/persistence/index.js');
  const env={GITHUB_ACTIONS:'true'};
  const result={schemaVersion:95,appliedVersions:[95],tenantRole:'wimblo_tenant_runtime',controlRole:'wimblo_control_runtime',securityDefinerFunctions:4,runtimeRolesVerified:2};
  assert.deepEqual(successReport(result,env),{schemaVersion:95,appliedVersions:[95]});
@@ -108,7 +108,7 @@ test('on GitHub Actions the runner prints versions and identifiers, never names 
 
  const rejected=Object.assign(new Error('invalid input syntax for type uuid: "donor@private.example"'),{code:'22P02',constraint:'donors_pkey'});
  const [first]=MIGRATIONS;
- const failed=await applyMigrations({query:async sql=>{if(sql===first.statements[0])throw rejected;return {rows:sql.includes('rolsuper')?[{rolsuper:true}]:[]};}},{list:[first]}).catch(error=>error);
+ const failed=await applyMigrations({query:async sql=>{if(sql===first.statements[0])throw classifyError(rejected);return {rows:sql.includes('rolsuper')?[{rolsuper:true}]:[]};}},{list:[first]}).catch(error=>error);
  const line=failureLine(failed,env);
  assert.match(line,new RegExp(`Migration 1 \\(${first.name}\\)`));
  assert.match(line,/22P02/);

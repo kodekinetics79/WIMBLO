@@ -13,7 +13,7 @@ import {
 const roleName=value=>decodeURIComponent(value).toLowerCase();
 const roleIdentifier=value=>{
  const name=roleName(value);
- if(!/^[a-z_][a-z0-9_]{0,62}$/.test(name))throw new Error('Production migration role names must be simple lower-case identifiers.');
+ if(!/^[a-z_][a-z0-9_]{0,62}$/.test(name))misconfigured('Production migration role names must be simple lower-case identifiers.');
  return name;
 };
 const RUNTIME_SCHEMAS=Object.freeze(['public','wimblo_platform']);
