@@ -40,7 +40,8 @@ const table=name=>[
 ];
 const triggers=(name,guard)=>[
  `CREATE TRIGGER crm_merge_write_gate BEFORE INSERT OR UPDATE OR DELETE ON ${name} FOR EACH STATEMENT EXECUTE FUNCTION public.wimblo_crm_merge_statement_guard()`,
- `CREATE TRIGGER marketing_guard BEFORE INSERT OR UPDATE OR DELETE ON ${name} FOR EACH ROW EXECUTE FUNCTION public.${guard}()`
+ `CREATE TRIGGER marketing_guard BEFORE INSERT OR UPDATE OR DELETE ON ${name} FOR EACH ROW EXECUTE FUNCTION public.${guard}()`,
+ `CREATE TRIGGER marketing_no_truncate BEFORE TRUNCATE ON ${name} FOR EACH STATEMENT EXECUTE FUNCTION public.${guard}()`
 ];
 const CONFLICT="USING ERRCODE='23514',CONSTRAINT='marketing_send_conflict'";
 const PLAIN=(column,max)=>`${column}=btrim(${column}) AND char_length(${column}) BETWEEN 1 AND ${max}`;
@@ -148,7 +149,7 @@ export const campaignSendMigrations=migration=>[
     actor uuid:=nullif(current_setting('wimblo.actor_identity_id',true),'')::uuid;
     recipient record; earlier integer:=0; earlier_token text;
    BEGIN
-    IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Delivery history is kept' USING ERRCODE='42501'; END IF;
+    IF TG_OP IN ('DELETE','TRUNCATE') THEN RAISE EXCEPTION 'Delivery history is kept' USING ERRCODE='42501'; END IF;
     IF NEW.tenant_id IS DISTINCT FROM public.wimblo_current_tenant() THEN RAISE EXCEPTION 'Delivery tenant mismatch' USING ERRCODE='42501'; END IF;
     -- A logical restore by the table owner writes the rows as they were.
     IF TG_OP='INSERT' AND current_user=pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid=TG_RELID)) THEN RETURN NEW; END IF;

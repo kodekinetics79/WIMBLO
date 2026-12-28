@@ -53,18 +53,18 @@ export function createCampaignUnsubscribeService({tenantPool,clock=()=>new Date(
  return Object.freeze({lookup,confirm});
 }
 
-export function installCampaignUnsubscribeRoutes(app,{service,rateLimit}){
+export function installCampaignUnsubscribeRoutes(app,{service,pageLimit,submitLimit}){
  const path='/unsubscribe/:token';
  app.use('/unsubscribe/assets',express.static(assets,{index:false,dotfiles:'deny'}));
  const page=(res,status,html)=>res.status(status).set({'Cache-Control':'no-store','X-Robots-Tag':'noindex',
   // The default, no-referrer, makes browsers send "Origin: null" with the form, which the origin check refuses.
   'Referrer-Policy':'same-origin'}).type('html').send(html);
- app.get(path,rateLimit,async(req,res)=>{
+ app.get(path,pageLimit,async(req,res)=>{
   const found=await service.lookup({token:req.params.token});
   return found?page(res,200,unsubscribePage(found)):page(res,404,unsubscribeMissingPage());
  });
  // The body is ignored: a form post and a one-click post (RFC 8058) both mean stop.
- app.post(path,rateLimit,async(req,res)=>{
+ app.post(path,submitLimit,async(req,res)=>{
   const done=await service.confirm({token:req.params.token});
   return done?page(res,200,unsubscribedPage(done)):page(res,404,unsubscribeMissingPage());
  });

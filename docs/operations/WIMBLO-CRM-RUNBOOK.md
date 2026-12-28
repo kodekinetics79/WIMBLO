@@ -259,6 +259,7 @@ Many "Not sent" usually mean a wrong token, sender or stream. Fix that before co
 
 - `campaign_email_failed` in the log means that Postmark did not accept a message. `campaign_outcome_not_saved` means that the answer could not be stored; it names the workspace, the send, the position in the list and the real outcome. Neither holds an address.
 - An opt-out recorded after a message's check but before Postmark accepts it does not stop that one message. This window is at most 10 seconds, and every later message sees the opt-out.
+- A restore to an earlier point forgets the sends and opt-outs made after it: a campaign could go out twice, and people who unsubscribed could be emailed again. Before the restored web starts, unset `CAMPAIGN_EMAIL_DELIVERY`. Set it again only after comparing sends and unsubscribes since the restore point with Postmark's activity and recording the missing opt-outs.
 - To stop a send, close the page or press "Pause sending". To stop all of them, unset `CAMPAIGN_EMAIL_DELIVERY` and restart the web. What was already handed to Postmark cannot be taken back.
 
 ### Unsubscribing
