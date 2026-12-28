@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
-import {accessFor,createMembershipApi,renewable,nextDay,titles,verifySaved} from './MembershipApi.js';
+import {accessFor,createMembershipApi,renewable,nextDay,titles,verifySaved,attentionViews} from './MembershipApi.js';
 import {MembershipDialog} from './MembershipDialog.jsx';
 import {MemberSelfAccess} from './MemberSelf.jsx';
 import {createMemberSelfApi} from './MemberSelfApi.js';
@@ -9,9 +9,11 @@ import './Membership.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {zonedTime} from './workspaceTime.js';
+import {renewalOpen} from '../../shared/membershipStatus.js';
 import './WorkspaceSystem.css';
 
-const statuses={active:'Active',scheduled:'Scheduled',cancelled:'Cancelled',expired:'Expired'};
+const statuses={active:'Active',scheduled:'Scheduled',cancelled:'Cancelled',grace:'In grace period',lapsed:'Lapsed'};
+const graceUntil=row=>new Date(Date.parse(row.endsOn)+row.graceDays*86400000).toISOString().slice(0,10);
 const eventNames={enroll:'Enrolled',renew:'Renewed',cancel:'Cancelled'};
 function Member({row}){
  return <div className="mb-stack">
@@ -22,6 +24,8 @@ function Member({row}){
    <span>{row.planName} · Plan version {row.planVersion}</span>
    <span>{row.startsOn} through {row.endsOn} inclusive</span>
    {row.cancelledOn?<span>Cancelled on {row.cancelledOn} UTC</span>:null}
+   {row.status==='grace'?<span>Grace period until {graceUntil(row)} inclusive</span>:null}
+   {row.dueOn?<span>Dues due {row.dueOn}</span>:null}
    <small>Enrollment ID <code>{row.enrollmentId}</code></small>
   </div>
   <div className="mb-labels">
@@ -44,7 +48,7 @@ function guidance(row,plan,asOf){
  if(!plan)return 'The current plan could not be verified. Refresh before renewing.';
  if(!plan.active)return 'This plan is retired. Existing coverage continues through the recorded end date. New terms require an active plan.';
  if(!nextDay(row.endsOn))return 'The end date is the last supported calendar day.';
- if(asOf>nextDay(row.endsOn))return 'Coverage has lapsed. Start a new enrollment after the gap.';
+ if(!renewalOpen(row.endsOn,row.graceDays,asOf))return 'Coverage has lapsed. Start a new enrollment after the gap.';
  if(!row.partyActive)return '';
  return 'A renewal starts '+nextDay(row.endsOn)+' and uses '+plan.name+' (plan version '+plan.version+').';
 }
@@ -57,13 +61,15 @@ export function MembershipSession({client,access}){
  const [checking,setChecking]=useState(false);
  const [view,setView]=useState({loading:true}),[query,setQuery]=useState(''),[selection,setSelection]=useState({q:'',page:1});
  const [dialog,setDialog]=useState(null),[pending,setPending]=useState(null);
+ // What the last follow-up request did, and the list to go back to from an enrollment.
+ const [followed,setFollowed]=useState(null),[from,setFrom]=useState(null);
  const flight=useRef(null),focus=useRef(null);
  const hold=useLoadFocus();
  async function load(target={},saved=null){
-  flight.current?.abort();setDialog(null);setPending(null);setChecking(false);hold.start(!saved||saved===view.saved);
+  flight.current?.abort();setDialog(null);setPending(null);setChecking(false);setFollowed(null);hold.start(!saved||saved===view.saved);
   const controller=new AbortController(),{signal}=controller;flight.current=controller;
   setView({target,loading:true});
-  const {plans,enrollmentId,q='',page=1,version}=target;
+  const {plans,attention,enrollmentId,q='',page=1,version}=target;
   try{
    const api=createMembershipApi(client);
    if(plans){
@@ -71,8 +77,12 @@ export function MembershipSession({client,access}){
     hold.settle();
     setView({target,plans:data,notice:saved?verifySaved(data,saved):''});return;
    }
+   if(attention){
+    const data=await api.attention(attention,page,signal);if(signal.aborted)return;
+    setFrom(target);hold.settle();setView({target,due:data});return;
+   }
    if(!enrollmentId){
-    setSelection({q,page});setQuery(q);
+    setFrom(null);setSelection({q,page});setQuery(q);
     const data=await api.list(q,page,signal);
     if(signal.aborted)return;
     hold.settle();setView({target,list:data});return;
@@ -102,9 +112,11 @@ export function MembershipSession({client,access}){
   if(globalThis.document?.activeElement?.matches?.('#production-main:has(> .guided-tips),.guided-tips *'))return;
   if(free&&!view.loading&&!view.idle)focus.current?.focus();
  },[view,pending]);
- const {target={},list,plans,detail,plan}=view;
+ const {target={},list,plans,due,detail,plan}=view;
  const row=detail?.enrollment,asOf=detail?.asOf;
- const isPlans=Boolean(target.plans);
+ const isPlans=Boolean(target.plans),isAttention=Boolean(target.attention);
+ const back=()=>load(from||selection);
+ const backLabel=from?'Back to attention':'Back to enrollments';
  const history=page=>load({enrollmentId:row.enrollmentId,page,version:row.version});
  function open(action,item=null){setDialog({action,row:item});}
  function close(command){setPending(command||null);setDialog(null);}
@@ -114,6 +126,28 @@ export function MembershipSession({client,access}){
  function saved({command,result}){
   return load(command.isPlan?{plans:true}:{enrollmentId:result.enrollmentId},{command,result});
  }
+ async function followUp(item){
+  flight.current?.abort();
+  const controller=new AbortController(),{signal}=controller;flight.current=controller;setFollowed({id:item.enrollmentId,busy:true});
+  try{
+   const result=await createMembershipApi(client).followUp(item,signal);
+   if(signal.aborted)return;
+   setFollowed({id:item.enrollmentId,text:result.created?'Follow-up task created and assigned to you. Nothing was sent.':
+    'A follow-up task for this term already exists.'});
+  }catch(err){
+   if(signal.aborted)return;
+   if([401,403].includes(err?.status)){refuse(err.status);return;}
+   setFollowed({id:item.enrollmentId,failed:true,text:err?.status===409?
+    'No task was created. The record changed, is unavailable or is marked do not contact. Reload and check it.':
+    'The task could not be confirmed. Try again; a term never gets a second task.'});
+  }
+ }
+ const followUpControl=item=>rights.write&&item.status!=='cancelled'?<>
+  <button type="button" className="prod-secondary" disabled={locked||followed?.busy} aria-describedby={'mb-'+item.enrollmentId}
+   onClick={()=>followUp(item)}>Create follow-up task</button>
+  {followed?.id===item.enrollmentId&&followed.text?<p role={followed.failed?'alert':'status'}
+   className={followed.failed?'prod-inline-error':'fr-saved'}>{followed.text}</p>:null}
+ </>:null;
  function recoverPanel(panel,active){
   if(active){flight.current?.abort();setChecking(false);}
   setRecoveringPanel(active?panel:null);
@@ -139,8 +173,10 @@ export function MembershipSession({client,access}){
    <div className="mb-labels"><span>Collection is disabled.</span>{!rights.write?<span>Read-only</span>:null}</div>
   </header>
   <nav className="fr-actions" aria-label="Membership sections">
-   <button type="button" className={isPlans?'prod-secondary':''} aria-pressed={!isPlans} disabled={Boolean(pending||locked)}
+   <button type="button" className={isPlans||isAttention?'prod-secondary':''} aria-pressed={!isPlans&&!isAttention} disabled={Boolean(pending||locked)}
     onClick={()=>load()}>Enrollments</button>
+   <button type="button" className={isAttention?'':'prod-secondary'} aria-pressed={isAttention} disabled={Boolean(pending||locked)}
+    onClick={()=>load({attention:'ending'})}>Attention</button>
    <button type="button" className={isPlans?'':'prod-secondary'} aria-pressed={isPlans} disabled={Boolean(pending||locked)}
     onClick={()=>load({plans:true})}>Plans</button>
   </nav>
@@ -153,7 +189,7 @@ export function MembershipSession({client,access}){
    {view.error}
    <div className="fr-actions">
     <button type="button" onClick={()=>load(target,view.saved)}>Reload</button>
-    {target.enrollmentId?<button type="button" disabled={locked} className="prod-secondary" onClick={()=>load(selection)}>Back to enrollments</button>:null}
+    {target.enrollmentId?<button type="button" disabled={locked} className="prod-secondary" onClick={back}>{backLabel}</button>:null}
    </div>
   </div>:null}
   {view.notice&&!pending?<p className="fr-saved" role="status" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
@@ -168,7 +204,7 @@ export function MembershipSession({client,access}){
     {plans.plans.map(item=><li className="mb-stack" key={item.planId}>
      <div className="mb-line">
       <h3 id={'mb-'+item.planId}>{item.name}</h3>
-      <div className="mb-labels"><span className={item.active?'mb-eligible':''}>{item.active?'Active':'Retired'}</span><span>Version {item.version}</span></div>
+      <div className="mb-labels"><span className={item.active?'mb-eligible':''}>{item.active?'Active':'Retired'}</span><span>Grace period: {item.graceDays} days</span><span>Version {item.version}</span></div>
      </div>
      {item.description?<p>{item.description}</p>:null}
      <small>Plan ID <code>{item.planId}</code></small>
@@ -183,7 +219,36 @@ export function MembershipSession({client,access}){
     {plans.hasMore?<button type="button" onClick={()=>load({plans:true,page:plans.page+1})}>Next plans</button>:null}
    </div>
   </section>:null}
-  {!pending&&!isPlans&&!target.enrollmentId&&!view.error?<section aria-label="Enrollments" className="mb-panel mb-stack">
+  {!pending&&isAttention&&!view.error?<section aria-label="Attention" className="mb-panel mb-stack">
+   <h2 tabIndex={-1} ref={focus}>Needs attention</h2>
+   <div className="fr-actions" role="group" aria-label="Attention groups">
+    {Object.entries(attentionViews).filter(([key])=>key!=='overdue'||(access.admin&&access.role!=='staff')).map(([key,label])=>
+     <button type="button" key={key} className={target.attention===key?'':'prod-secondary'} aria-pressed={target.attention===key}
+      onClick={()=>load({attention:key})}>{label}</button>)}
+   </div>
+   {target.attention==='overdue'?<p>Assessed dues past their due date and not settled in Payments. This is a flag only: access does not change.</p>:
+    <p>Terms already followed by a later enrollment in the same plan are left out.</p>}
+   {due?<div className="mb-stack">
+    <small role="status">As of {due.asOf} UTC · Page {due.page}</small>
+    {due.enrollments.length?<ul aria-label={attentionViews[due.view]} className="mb-list">
+     {due.enrollments.map(item=><li className="mb-stack" key={item.enrollmentId}>
+      <div id={'mb-'+item.enrollmentId}><Member row={item}/>
+       {item.overdueSince?<div className="mb-labels"><span className="mb-block">Dues unpaid since {item.overdueSince}</span></div>:null}</div>
+      <div className="fr-actions">
+       <button type="button" className="prod-secondary" aria-describedby={'mb-'+item.enrollmentId}
+        onClick={()=>load({enrollmentId:item.enrollmentId})}>Open enrollment</button>
+       {followUpControl(item)}
+      </div>
+     </li>)}
+    </ul>:<p>{due.paymentsKnown===false?'Payments is off, so Wimblo cannot tell which dues are unpaid. Turn Payments on to see them.':
+     'No enrollments need attention in this group.'}</p>}
+    <div className="fr-actions">
+     {due.page>1?<button type="button" className="prod-secondary" onClick={()=>load({attention:due.view,page:due.page-1})}>Previous page</button>:null}
+     {due.hasMore?<button type="button" onClick={()=>load({attention:due.view,page:due.page+1})}>Next page</button>:null}
+    </div>
+   </div>:null}
+  </section>:null}
+  {!pending&&!isPlans&&!isAttention&&!target.enrollmentId&&!view.error?<section aria-label="Enrollments" className="mb-panel mb-stack">
    <div className="mb-line">
     <h2>Enrollments</h2>
     {rights.write?<button type="button" onClick={()=>open('enroll')}>{`Enroll ${member}`}</button>:null}
@@ -209,12 +274,12 @@ export function MembershipSession({client,access}){
   </section>:null}
   {detail&&!pending?<section className="mb-stack" aria-label="Enrollment details">
    <div className="fr-actions">
-    <button type="button" disabled={locked} className="prod-secondary" onClick={()=>load(selection)}>Back to enrollments</button>
+    <button type="button" disabled={locked} className="prod-secondary" onClick={back}>{backLabel}</button>
     <button type="button" disabled={locked} className="prod-secondary" onClick={()=>load({enrollmentId:row.enrollmentId})}>Refresh enrollment</button>
    </div>
    <div className="mb-panel mb-stack">
     <div className="mb-line"><h2 tabIndex={-1} ref={view.notice?null:focus}>Enrollment details</h2><small>As of {asOf} UTC</small></div>
-    <Member row={row}/>
+    <div id={'mb-'+row.enrollmentId}><Member row={row}/></div>
     <small>Plan ID <code>{row.planId}</code></small>
     <p>{guidance(row,plan,asOf)}</p>
     {row.renewalRequested?<p className="fr-note">The {member} requested a renewal. Review the term before deciding. The request does not change coverage.</p>:null}
@@ -222,6 +287,7 @@ export function MembershipSession({client,access}){
     {rights.write?<div className="fr-actions">
      {renewable(row,asOf,plan)?<button type="button" disabled={locked} onClick={()=>open('renew',{...row,asOf})}>Renew membership</button>:null}
      {['scheduled','active'].includes(row.status)?<button type="button" disabled={locked} className="prod-secondary" onClick={()=>open('cancel',{...row,asOf})}>Cancel membership</button>:null}
+     {followUpControl(row)}
     </div>:null}
    </div>
    {access.admin&&access.role!=='staff'&&recoveringPanel!=='access'?<MembershipDues key={'dues-'+row.enrollmentId+'-'+row.version}

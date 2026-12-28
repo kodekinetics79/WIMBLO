@@ -63,12 +63,12 @@ export const CAPABILITY_CATALOG=Object.freeze([
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx','src/production/EventGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({
-  migrations:['63','64','65'],routes:[
+  migrations:['63','64','65','93'],routes:[
    '/api/membership/enrollments/:enrollmentId/dues','/api/membership/enrollments/:enrollmentId/dues/:termVersion',
    '/api/membership/enrollments/:enrollmentId/access','/api/membership/enrollments/:enrollmentId/renewal-request',
    '/api/member-self/enrollments','/api/member-self/enrollments/:enrollmentId/renewal-request',
    '/api/membership/plans','/api/membership/plans/:planId','/api/membership/enrollments',
-   '/api/membership/enrollments/:enrollmentId','/api/membership/enrollments/:enrollmentId/renew','/api/membership/enrollments/:enrollmentId/cancel'],
+   '/api/membership/enrollments/:enrollmentId','/api/membership/attention','/api/membership/enrollments/:enrollmentId/follow-up','/api/membership/enrollments/:enrollmentId/renew','/api/membership/enrollments/:enrollmentId/cancel'],
   tables:['membership_plans','membership_terms','membership_requests','membership_access_events','membership_renewal_requests','membership_dues'],ui:['src/production/MembershipWorkspace.jsx','src/production/MemberSelf.jsx','src/production/MembershipDues.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('fundraising','Fundraising',['core'],implementation.available({
@@ -94,7 +94,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
   tables:['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'],
   ui:['src/production/VolunteerWorkspace.jsx','src/production/VolunteerSchedule.jsx','src/production/VolunteerPages.jsx','src/production/VolunteerHours.jsx','src/production/VolunteerSelf.jsx','src/production/VolunteerReminders.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('payments','Payments',['core'],implementation.available({
-  migrations:['69','70','71','72','87','88','89'],routes:[
+  migrations:['69','70','71','72','87','88','89','94'],routes:[
    '/api/payments/offline','/api/payments/offline/:paymentId','/api/payments/offline/:paymentId/correct',
    '/api/payments/offline/:paymentId/return','/api/payments/offline/:paymentId/void','/api/payment-status',
    '/api/payments/settlements/:settlementId/source','/api/payments/settlements/:settlementId/candidates',
@@ -103,7 +103,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/payments/intents/:intentId/refund','/api/payments/intents/:intentId/dispute',
    '/api/payments/intents/:intentId/release','/api/payments/intents/:intentId/loss','/api/payments/intents','/api/payments/intents/:intentId',
    '/api/payments/intents/:intentId/cancel','/api/payments/intents/:intentId/simulate'],
-  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events','payment_offline_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events','payment_offline_events','giving_accounts','giving_pages','online_donations','online_donation_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('intelligence','Intelligence',['core'],implementation.available({
   migrations:['73'],routes:['/api/intelligence/policy','/api/intelligence/priorities','/api/intelligence/priorities/:taskId'],
   tables:['intelligence_policy_events','intelligence_requests'],ui:['src/production/IntelligenceWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'

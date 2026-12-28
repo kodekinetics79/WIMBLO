@@ -80,6 +80,10 @@ const summaryQuery=z.object({
   groupBy:z.enum(['campaign','designation','fiscal_year','month']),from:date.optional(),to:date.optional(),includeFees:z.enum(['true','false']).transform(value=>value==='true').optional()
 }).strict();
 
+const retentionQuery=z.object({
+  basis:z.enum(['calendar','fiscal']).optional(),year:z.string().regex(/^\d{4}$/).transform(Number).optional(),limit:pageQuery.limit,offset:pageQuery.offset
+}).strict();
+
 const parse=(schema,value,label='Request body')=>{
   const result=schema.safeParse(value);
   if(!result.success)persistenceFail(PERSISTENCE_CODES.INVALID,`${label} is invalid.`);
@@ -89,6 +93,8 @@ const definedOnly=object=>Object.fromEntries(Object.entries(object).filter(([,va
 const idempotencyKeyOf=req=>{
   const key=(req.get('Idempotency-Key')??'').trim();
   if(!key||key.length>200||/[\u0000-\u001f\u007f]/.test(key))persistenceFail(PERSISTENCE_CODES.INVALID,'An Idempotency-Key header of 1 to 200 printable characters is required.');
+  // Online giving records its gifts under this prefix, so a caller may not.
+  if(key.startsWith('online:'))persistenceFail(PERSISTENCE_CODES.INVALID,'This Idempotency-Key is reserved.');
   return key;
 };
 const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId});
@@ -159,6 +165,11 @@ export function installFundraisingRoutes(app,{fundraisingService,requireTenantSe
   router.get('/summary',...read,async(req,res)=>{
     const query=parse(summaryQuery,req.query,'Query');
     res.json({summary:await service.givingSummary({groupBy:query.groupBy,from:query.from??null,to:query.to??null,includeFees:query.includeFees??false,...context(req)})});
+  });
+
+  router.get('/retention',...read,async(req,res)=>{
+    const query=parse(retentionQuery,req.query,'Query');
+    res.json({retention:await service.donorRetention({...definedOnly(query),basis:query.basis??'calendar',limit:query.limit??25,offset:query.offset??0,...context(req)})});
   });
 
   // The coordinator plugs the receipt routes in here without editing this file; they share the same guard chains.

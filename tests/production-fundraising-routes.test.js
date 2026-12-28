@@ -160,6 +160,8 @@ test('POST /gifts requires an Idempotency-Key and answers 201 for a new gift and
   assert.equal((await request(app,'/gifts',{method:'POST',body:giftBody})).status,400);
   assert.equal((await request(app,'/gifts',{method:'POST',body:giftBody,headers:{'Idempotency-Key':'   '}})).status,400);
   assert.equal((await request(app,'/gifts',{method:'POST',body:giftBody,headers:{'Idempotency-Key':'k'.repeat(201)}})).status,400);
+  // The key of an online donation's gift is the server's alone: an ordinary gift under it would hide the donation.
+  assert.equal((await request(app,'/gifts',{method:'POST',body:giftBody,headers:{'Idempotency-Key':'online:cs_test_1'}})).status,400);
   assert.equal(calls.length,0);
   const created=await request(app,'/gifts',{method:'POST',body:giftBody,headers:{'Idempotency-Key':'  key-1 '}});
   assert.equal(created.status,201);assert.deepEqual(created.json,{gift:{giftId}});

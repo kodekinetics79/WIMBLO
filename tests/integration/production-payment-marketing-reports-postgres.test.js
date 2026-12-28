@@ -124,7 +124,7 @@ test('Payment and marketing reports match the module screens',{timeout:900_000},
  // corrected to the largest exact amount, with a reference that looks like a formula.
  const reason=`${MARK} typed reason`,offline='/api/payments/offline';
  const term=async(partyId,amountMinor,currency,currencyScale)=>{
-  const {planId}=await owner('/api/membership/plans',{...command(),name:`Plan ${currency}`,description:'Local',active:true});
+  const {planId}=await owner('/api/membership/plans',{...command(),name:`Plan ${currency}`,description:'Local',graceDays:0,active:true});
   const {enrollmentId}=await owner('/api/membership/enrollments',{requestId:randomUUID(),partyId,partyVersion:1,planId,planVersion:1,startsOn:days(-5),endsOn:days(30),reason});
   await owner(`/api/membership/enrollments/${enrollmentId}/dues/1`,{...command(),expectedTermVersion:1,action:'assess',amountMinor,currency,currencyScale,reason});
   return {partyId,enrollmentId,currency,currencyScale};

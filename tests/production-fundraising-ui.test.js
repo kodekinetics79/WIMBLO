@@ -966,7 +966,7 @@ test('fundraising source has no float money maths, raw HTML, browser storage, di
   const files=['fundraisingMoney.js','fundraisingApi.js','fundraisingForms.js','fundraisingGiftDraft.js','fundraisingDonors.js','fundraisingLabels.js','FundraisingWorkspace.jsx','FundraisingSettings.jsx','FundraisingOverview.jsx',
     'FundraisingGifts.jsx','GiftDetail.jsx','GiftEntryForm.jsx','FundraisingPledges.jsx','FundraisingCampaigns.jsx','FundraisingDesignations.jsx','FundraisingReceipts.jsx','FundraisingReceiptDialogs.jsx',
     'ReceiptPrintView.jsx','DonorGivingPanel.jsx','FundraisingDialog.jsx','FundraisingActionDialog.jsx','FundraisingDonorPicker.jsx','FundraisingFields.jsx','FundraisingStates.jsx',
-    'FundraisingPdfDownload.jsx','FundraisingRefund.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx'];
+    'FundraisingPdfDownload.jsx','FundraisingEmailReceipt.jsx','FundraisingRefund.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx','FundraisingRetention.jsx'];
   for(const file of files){
     const text=source(`src/production/${file}`);
     assert.doesNotMatch(text,/dangerouslySetInnerHTML|\.innerHTML\s*=|localStorage|sessionStorage/,file);
@@ -1523,4 +1523,45 @@ test('a warning raised behind the correction dialog takes focus once it is close
   let focused=0;warning.props.ref.current={focus:()=>focused++};
   await runEffects({effects:()=>[after]});
   assert.equal(focused,1);
+});
+
+test('emailing a receipt confirms the address on file before sending, and says when there is none',async()=>{
+  const path=`/fundraising/receipts/${receipt.receiptId}/email`,contactId=ID(77);
+  const client=stubClient({[`GET ${path}`]:{contactId,contactVersion:3,email:'donor@example.org'},[`POST ${path}`]:{email:'donor@example.org'}});
+  const h=hookHarness('src/production/FundraisingEmailReceipt.jsx'),props={client,access:fundraisingAccess(packs.enabled,'staff'),collection:'receipts',documentId:receipt.receiptId};
+  const button=(tree,label)=>find(tree,node=>node.type==='button'&&textOf(node)===label);
+  assert.equal(h.render(props),null,'nothing until the address is known');
+  h.effects()[0].fn();await flush();
+  button(h.render(props),'Email to donor').props.onClick();
+  let tree=h.render(props);
+  assert.match(textOf(tree),/donor@example\.org/);assert.equal(client.calls.length,1,'confirming has sent nothing');
+  assert.equal(button(tree,'Cancel').props.autoFocus,true,'focus moves to the confirmation');
+  button(tree,'Cancel').props.onClick();tree=h.render(props);
+  assert.equal(button(tree,'Email to donor').props.autoFocus,true,'and comes back after cancelling');
+  button(tree,'Email to donor').props.onClick();tree=h.render(props);
+  await button(tree,'Send').props.onClick();await flush();
+  tree=h.render(props);
+  assert.equal(client.calls[1].method,'POST');assert.deepEqual(client.calls[1].body,{contactId,contactVersion:3});
+  assert.match(textOf(tree),/Sent to donor@example\.org/);
+
+  const {default:EmailReceipt}=bundle('src/production/FundraisingEmailReceipt.jsx');
+  assert.match(html(EmailReceipt,{...props,seed:{contactId:null,email:null}}),/no email address on file/i);
+  for(const [reason,pattern] of [['held',/do not contact/i],['deceased',/deceased/i]])assert.match(html(EmailReceipt,{...props,seed:{contactId:null,email:null,reason}}),pattern);
+  for(const extra of [{access:fundraisingAccess(packs.enabled,'viewer')},{client:{...client,synthetic:true}}])assert.equal(html(EmailReceipt,{...props,seed:{contactId,email:'donor@example.org'},...extra}),'');
+  // Where email is not set up the route does not exist, so nothing is shown at all.
+  const off=hookHarness('src/production/FundraisingEmailReceipt.jsx'),offProps={...props,client:stubClient({})};
+  off.render(offProps);off.effects()[0].fn();await flush();
+  assert.equal(off.render(offProps),null);
+  // A send can fail because there is no longer an address. What happened stays on screen and takes focus.
+  let gone=false;
+  const lost=hookHarness('src/production/FundraisingEmailReceipt.jsx'),lostProps={...props,client:stubClient({
+    [`GET ${path}`]:()=>gone?{contactId:null,contactVersion:null,email:null,reason:'none'}:{contactId,contactVersion:3,email:'donor@example.org'},
+    [`POST ${path}`]:()=>{gone=true;throw refusal(409,'It was not sent.','CONFLICT_REFUSED');}})};
+  lost.render(lostProps);lost.effects()[0].fn();await flush();
+  button(lost.render(lostProps),'Email to donor').props.onClick();
+  await button(lost.render(lostProps),'Send').props.onClick();await flush();
+  const after=lost.render(lostProps);
+  assert.match(textOf(after),/no email address on file/i);
+  const alert=find(after,node=>node.props?.role==='alert');
+  assert.equal(textOf(alert),'It was not sent.');assert.equal(typeof find(after,node=>typeof node.props?.ref==='function')?.props.ref,'function','focus moves to the explanation');
 });

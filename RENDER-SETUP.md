@@ -74,15 +74,25 @@ Backblaze B2 can hold the backups instead of S3. It cannot hold documents. Creat
 - The web service checks the bucket's region, access list, versioning and encryption, writes and reads back a small file, and confirms that nobody can read it without the key. Backblaze has no bucket policy or public access block to check, and no refusal of a second write to the same name; every backup gets its own random name and older versions are kept.
 - Change the values in `render.yaml` too if you use the Blueprint, or the next sync puts `s3` back.
 
-## Owner invitation links
+## Email: invitations, password reset and receipts
 
 | Setting | Value |
 |---|---|
-| `INVITATION_DELIVERY` | Unset or empty: invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. Any other value stops start-up. |
+| `INVITATION_DELIVERY` | Unset or empty: invitations cannot be created. `link`: the owner who creates an invitation is shown a link once and sends it by hand. `email`: Wimblo sends the link through Postmark and does not show it to the owner. It also turns on "Forgot password" by email on the sign-in page and "Email to donor" on issued receipts. Any other value stops start-up. |
+| `POSTMARK_SERVER_TOKEN` | Only for `email`. The Server API token of a Postmark server. Set it in the host's secret settings, never in a file. |
+| `MAIL_FROM` | Only for `email`. A plain address (`invites@example.org`) on a sender domain Postmark has verified. |
 
-The link is built from `APP_ORIGIN`. Wimblo sends no email: anyone who has the link can use it. It works once and ends after 72 hours. A lost link cannot be shown again; revoke the invitation and create another.
+The link is built from `APP_ORIGIN`. Anyone who has it can use it. It works once and ends after 72 hours. A lost link cannot be shown again; revoke the invitation and create another.
 
-Before turning this on, read the accepted limit under "Owner invitation links" in [the operations runbook](docs/operations/WIMBLO-CRM-RUNBOOK.md): the issuer can learn whether an email already has an account.
+Invitations, password reset links and issued donation receipts are the only things Wimblo emails: no statements or reminders. A reset link goes only to an account with two-step verification, at most 3 times a day (see "Operator password reset" in the runbook; a failed send logs `password_reset_email_failed`). Turning email on sends each recipient's address and link to Postmark, a provider in the United States. Postmark stores each message, so anyone with access to that Postmark server can read a live link: limit who has it.
+
+An owner, admin or staff member can email an issued receipt or annual receipt to the donor's primary email address, or their only one, after confirming it on screen. The message carries the stored PDF, names the organization and says the copy is not signed. One receipt can be emailed 3 times in any 24 hours, failed attempts included. The donor's address and the PDF also go to Postmark. A failed send logs `receipt_email_failed`.
+
+If the send is not confirmed, the invitation stays pending; revoke it before sending another. The web log records `invitation_email_failed` with the HTTP status and Postmark's error code (406 means Postmark has suppressed that address). A confirmed send means Postmark accepted the message, not that it arrived: bounces are only visible in Postmark.
+
+One workspace can create at most 3 invitations to an address and 50 in total in any 24 hours, revoked ones included.
+
+Before turning on `link`, read the accepted limit under "Owner invitation links" in [the operations runbook](docs/operations/WIMBLO-CRM-RUNBOOK.md): the issuer can learn whether an email already has an account.
 
 ## Your own domain
 
@@ -117,7 +127,7 @@ The cost: a database outage does not mark the service unhealthy. Point an extern
 
 - **No file scanner.** Uploads stay off. The application only talks to a ClamAV scanner on the same machine (`CLAMAV_SOCKET_PATH`, or `CLAMAV_HOST` with `CLAMAV_PORT`), and the Blueprint provides none.
 - **A scheduled backup is off until you turn it on** (`TENANT_BACKUP_ENABLED`). It holds one archive per workspace without accounts, memberships or file bytes, refuses a workspace larger than `TENANT_BACKUP_MAX_BYTES`, and sends no alert. Your database provider's recovery stays the primary route: set it up and test a restore.
-- **No email.** Invitations are not sent for you (see "Owner invitation links" above), and there is no self-service password reset.
+- **No email beyond invitations, password reset and receipts.** All are sent only with `INVITATION_DELIVERY=email` (see "Email: invitations, password reset and receipts" above).
 - **Payments and marketing sending** have no provider connected.
 - **Workspace connection change notices** have no receiver.
 - **One web instance only.** Request limits are held in memory.

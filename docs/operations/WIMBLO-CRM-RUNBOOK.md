@@ -141,11 +141,37 @@ Procedure:
 
 Slug uniqueness is enforced by the application, not by a database constraint: the `tenants` table has no slug column. The command takes advisory locks on the slug and key, then looks the slug and key up in earlier `tenant.provisioned` rows of `wimblo_platform.control_audit`. A tenant created any other way (direct SQL, `bootstrap:saas:production`) is invisible to that check, so provision additional tenants only through this command. The unit tests for the command (`tests/production-tenant-provisioning.test.js`, `tests/production-tenant-provisioning-cli.test.js`) are the only evidence this repository has for it; it has not been run against a real PostgreSQL, and the end-to-end invitation acceptance (sign-up, MFA enrolment, first sign-in) for a provisioned owner is UNVERIFIED.
 
+## Platform operators and the platform console
+
+The console at `/platform` lists every workspace (name, status, member count, modules, creation date), changes a workspace between active, suspended and legal hold with a recorded reason, and shows the platform activity log. It cannot read any workspace's business data. Suspension and legal hold end member sign-in, existing sessions, CRM connections and background jobs for that workspace. Creating a workspace stays in `provision:tenant`; closing, exporting and deleting one are not built.
+
+Operators are a separate identity from any workspace member. Grant and revoke them only from an operator environment holding the migration credential:
+
+Read the secrets with a silent prompt (see "Operator commands and secrets"), run the command, then unset them. `revoke` needs only `MIGRATION_DATABASE_URL`.
+
+```
+for name in MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD; do printf '%s: ' "$name"; read -rs "$name"; echo; export "$name"; done
+
+PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... OPERATOR_NAME=... npm run platform:operator -- grant
+
+PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... npm run platform:operator -- revoke
+
+unset MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD
+```
+
+`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 14 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. The "Operator password reset" script below also accepts an operator's address; the authenticator is still required and open console sessions end. There is no authenticator reset: revoke and grant a new address.
+
+Before deploying schema 92, check the live database (nothing here has been run against it):
+
+1. Neither web role (tenant or control) may be a member of any other role, or be able to reach a table, view or definer function that is not on its list, in any schema. Neither may own anything, hold TRUNCATE-class rights, or have CREATEDB, CREATEROLE or REPLICATION. Otherwise the new start-up check stops the web from starting and names what it found. `migrate:saas:production` refuses memberships, attributes, ownership and grants in other schemas before it changes the schema. Roles created in the Neon console are members of `neon_superuser`. `SELECT m.member::regrole, m.roleid::regrole FROM pg_auth_members m WHERE m.member IN ('<tenant role>'::regrole,'<control role>'::regrole);` must return no rows.
+2. `DATABASE_URL` should not be a transaction-pooling endpoint (for Neon, a `-pooler` host): the tenant scope is a session setting.
+3. Migrate with `npm run migrate:saas:production`, which also grants the control role its access to the new tables and functions.
+
 ## Owner invitation links
 
-With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`).
+With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`). With `email` the link goes straight to the invited address and the limit below does not apply.
 
-Accepted limit, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
+Accepted limit of `link`, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
 
 - Using the link while signed out tells the issuer whether the invited email already has a Wimblo account (refused with 409).
 - If it has none, the same step creates that account, with a password and authenticator the issuer chose.
@@ -155,9 +181,27 @@ Closing it needs delivery straight to the invited address, or another proof that
 
 The page removes the code from the address bar before its first request, but the original visit may remain in browser-wide history. If the invitation is unused, that entry works for up to 72 hours. Revoke the invitation if a link may have been seen.
 
+## Online giving (Stripe test mode only)
+
+Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 94 must be in place first.
+
+In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` and `charge.dispute.created`. An endpoint for your own account only never reports a gift.
+
+An owner or administrator starts the charity's Stripe account with `POST /api/giving/account/onboarding` and opens the returned link. The link works once and briefly; ask again for a new one, the account stays the same. A stored account cannot be replaced.
+
 ## Operator password reset
 
-Wimblo sends no reset email and has no "forgot password" form that takes an address. Only an operator with command-line access to the server can start a reset. The link works once, for 30 minutes. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+A reset link works once, for 30 minutes. With `INVITATION_DELIVERY=email` a person with two-step verification can ask for one by email from the sign-in page ("Forgotten password?"). In every other case, and whenever email is off, only an operator with command-line access to the server can start a reset. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+
+### Reset by email
+
+- Only an active account with two-step verification is sent a link. The reply on screen is the same whether or not the account exists, so tell a person who receives nothing to contact an operator.
+- At most 3 emails per account in 24 hours, also limited to 10 requests per network address in 5 minutes.
+- The audit row is `identity.password_reset.issued` with operator `self-service`. A new request cancels the earlier link.
+- A failed send is logged twice, as `password_reset_email_failed` and `password_reset_request_failed`; any other failure only as the second. Neither holds the address or the link. A failed send still counts toward the three a day.
+- A request never cancels a link an operator issued that still works; nothing is emailed until it expires or is used.
+- Requests are handled one at a time. Past 100 waiting, further ones are dropped and `password_reset_requests_dropped` is logged once, which means someone is flooding the route or the database is slow.
+- Anyone who has both the mailbox and the authenticator can take over the account. The identity check below applies to operator resets only.
 
 ### Identity check (proposal)
 

@@ -41,7 +41,7 @@ test('jobs, reports and leads follow a merged person in PostgreSQL',async t=>{
  const giftId=await gift(a,2500);
  const membership=createMembershipService(f.deps),payments=createPaymentService({...f.deps,provider:createTestPaymentProvider()});
  const today=new Date().toISOString().slice(0,10);
- const {planId}=await call(auth=>membership.savePlan({auth,body:{requestId:randomUUID(),expectedVersion:0,name:'Plan',description:'Members',active:true}}));
+ const {planId}=await call(auth=>membership.savePlan({auth,body:{requestId:randomUUID(),expectedVersion:0,name:'Plan',description:'Members',active:true,graceDays:0}}));
  await call(async auth=>membership.mutate({auth,action:'enroll',body:{requestId:randomUUID(),planId,planVersion:1,partyId:a,partyVersion:await w.partyVersion(a),startsOn:today,endsOn:today,reason}}));
  await call(async auth=>payments.mutate({auth,action:'prepare',body:{requestId:randomUUID(),partyId:a,partyVersion:await w.partyVersion(a),amountMinor:100,currency:'USD',currencyScale:2}}));
  const giftsBy=partyId=>({...owner(),name:`Gifts ${randomUUID()}`,definition:{dataset:'gifts',columns:['partyId','amountCents'],filters:[{field:'partyId',operator:'eq',value:partyId}]}});

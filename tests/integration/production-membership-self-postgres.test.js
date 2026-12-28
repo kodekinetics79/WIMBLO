@@ -35,7 +35,7 @@ async function login(t,origin,{email,password,secret}){
 const plans='/api/membership/plans',enrollments='/api/membership/enrollments';
 const entry=id=>enrollments+'/'+id;
 const key=()=>({requestId:randomUUID()});
-const fields={name:'Local program',description:'Internal program description',active:true};
+const fields={name:'Local program',description:'Internal program description',active:true,graceDays:0};
 const plan=(expectedVersion=0,changes={})=>({...key(),expectedVersion,...fields,...changes});
 const reason='Private program evidence';
 const cancel=expectedVersion=>({...key(),expectedVersion,reason});
@@ -100,7 +100,7 @@ test('Revocable member access and private renewal requests through authenticated
  });
  const initial=grant(),attempt=ask();
  const row=(changes={})=>({enrollmentId:id,assignmentVersion:1,version:1,planName:fields.name,
-  startsOn:day(-2),endsOn:today,renewable:true,requested:false,requestVersion:0,...changes});
+  startsOn:day(-2),endsOn:today,graceDays:0,renewable:true,requested:false,requestVersion:0,...changes});
  const personal=async(expected,actor=helper)=>{
   const data=await actor(portal);
   assert.deepEqual(data,{asOf:today,enrollments:[expected]});

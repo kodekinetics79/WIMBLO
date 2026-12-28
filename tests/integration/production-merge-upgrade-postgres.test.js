@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createMembershipService} from '../../server/production/membershipService.js';
+import {oldSchemaMembership} from './membershipSeed.js';
 import {createServiceDesk} from '../../server/production/serviceDesk.js';
 import {createPaymentService} from '../../server/production/paymentService.js';
 import {createMarketingService} from '../../server/production/marketingService.js';
@@ -17,11 +18,14 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const f=await mergeFixture(t,{upTo:84}),w=await f.world();
  const membership=createMembershipService(f.deps),desk=createServiceDesk(f.deps);
  const payments=createPaymentService({...f.deps,provider:createTestPaymentProvider()}),consent=createMarketingService({...f.deps,controlRepository:w.controlRepository});
+ const {membership:old,dues}=oldSchemaMembership(w);
  const call=fn=>w.run(fn),body=extra=>({requestId:randomUUID(),...extra});
  const [a,b]=[await w.person('Upgrade old'),await w.person('Upgrade kept')];
  const version=await w.partyVersion(a);
- const {planId}=await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
- const {enrollmentId}=await call(auth=>membership.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
+ const {planId}=await call(auth=>old.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
+ const {enrollmentId}=await call(auth=>old.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId:a,partyVersion:version,startsOn:today,endsOn:later,reason})}));
+ // An assessment from before due dates existed: migration 93 has to fill its due date in place.
+ await call(auth=>dues.record({auth,enrollmentId,termVersion:1,body:body({expectedVersion:0,action:'assess',amountMinor:5000,currency:'USD',currencyScale:2,reason})}));
  // Written directly, history and receipts together: the current Service desk needs migration 91.
  const queueId=randomUUID(),caseId=randomUUID();
  await w.tx(async db=>{
@@ -45,13 +49,22 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
   await db.query('INSERT INTO marketing_requests(tenant_id,request_id,actor_identity_id,request_sha256,result) VALUES($1,$2,$3,$4,$5::jsonb)',[w.tenantId,requestId,w.identityId,'a'.repeat(64),JSON.stringify({requestId,contactId,version:1,action:'grant',replayed:false})]);
  });
 
+ // A second workspace with its own assessment: the backfill has to reach every tenant.
+ const w2=await f.world(),other=oldSchemaMembership(w2);
+ const c=await w2.person('Upgrade other'),cVersion=await w2.partyVersion(c);
+ const otherPlan=await w2.run(auth=>other.membership.savePlan({auth,body:body({expectedVersion:0,name:'Plan',description:'Members',active:true})}));
+ const otherTerm=await w2.run(auth=>other.membership.mutate({auth,action:'enroll',body:body({planId:otherPlan.planId,planVersion:1,partyId:c,partyVersion:cVersion,startsOn:today,endsOn:later,reason})}));
+ await w2.run(auth=>other.dues.record({auth,enrollmentId:otherTerm.enrollmentId,termVersion:1,body:body({expectedVersion:0,action:'assess',amountMinor:700,currency:'USD',currencyScale:2,reason})}));
+
  const rows=async()=>Object.fromEntries(await Promise.all(TABLES.map(async table=>[table,(await w.q(`SELECT to_jsonb(x) r FROM ${table} x ORDER BY to_jsonb(x)::text`)).map(row=>row.r)])));
  const before=await rows();
  // Before the upgrade these modules hold the merge back.
  assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91,92,93,94]);
  assert.deepEqual((await f.migrate()).applied,[]);
  assert.deepEqual(await rows(),before);
+ assert.deepEqual(await w.q('SELECT due_on::text AS due_on,version,amount_minor::int AS amount FROM membership_dues'),[{due_on:today,version:1,amount:5000}]);
+ assert.deepEqual(await w2.q('SELECT due_on::text AS due_on,version,amount_minor::int AS amount FROM membership_dues'),[{due_on:today,version:1,amount:700}]);
  assert.equal((await f.owner.withAdminSession(s=>s.query('SELECT public.wimblo_crm_merge_inventory_ok() ok'))).rows[0].ok,true);
 
  await w.merge(a,b);

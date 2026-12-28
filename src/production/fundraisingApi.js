@@ -110,6 +110,8 @@ export function createFundraisingApi(client){
     donorSummary:async(partyId,values,options)=>(await get(`/parties/${partyId}/summary`,values,options)).summary,
     givingSummary:async(values,options)=>(await get('/summary',values,options)).summary,
 
+    donorRetention:async(values,options)=>(await get('/retention',values,options)).retention,
+
     getReceiptProfile:async options=>(await get('/receipt-profile',null,options)).profile??null,
     approveReceiptProfile:async(body,options)=>(await send('POST','/receipt-profile',body,options)).profile,
     getReceiptPolicy:async options=>{const body=await get('/receipt-policy',null,options);return {policy:body.policy??null,history:body.history||[]};},
@@ -117,6 +119,8 @@ export function createFundraisingApi(client){
 
     // Giving statements. Preview writes nothing; get also says whether the listed gifts have changed since.
     downloadPdf:(collection,id,options)=>send('POST',`/${collection}/${id}/pdf`,undefined,{...options,response:'blob'}),
+    emailRecipient:(collection,id,options)=>get(`/${collection}/${id}/email`,null,options),
+    emailDocument:(collection,id,body,options)=>send('POST',`/${collection}/${id}/email`,body,options),
     exportReconciliation:(body,options)=>send('POST','/reconciliation-export',body,options),
     previewStatement:(body,options)=>send('POST','/statements/preview',body,options),
     async listStatements(values,options){

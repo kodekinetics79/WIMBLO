@@ -28,6 +28,7 @@ const FundraisingWorkspace=lazy(()=>import('./FundraisingWorkspace.jsx'));
 const ServiceWorkspace=lazy(()=>import('./ServiceWorkspace.jsx'));
 const IntelligenceWorkspace=lazy(()=>import('./IntelligenceWorkspace.jsx'));
 const PaymentsWorkspace=lazy(()=>import('./PaymentsWorkspace.jsx'));
+const OnlineGiving=lazy(()=>import('./OnlineGiving.jsx'));
 const MembershipWorkspace=lazy(()=>import('./MembershipWorkspace.jsx'));
 const MarketingWorkspace=lazy(()=>import('./MarketingWorkspace.jsx'));
 const VolunteerWorkspace=lazy(()=>import('./VolunteerWorkspace.jsx'));
@@ -195,7 +196,7 @@ function renderWorkspaceRoute({route,navigation,modules,session,client,membershi
  const admitted=key=>navigation.some(item=>item.key===key);
  if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic} timeZone={config?.displayTimezone}/>;
  if(route==='service'&&admitted('service'))return <ServiceWorkspace key={membershipId} client={client} access={access}/>;
- if(route==='payments'&&admitted('payments'))return <PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/>;
+ if(route==='payments'&&admitted('payments'))return <><PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/><Suspense fallback={null}><OnlineGiving key={'giving-'+membershipId} client={client} access={access}/></Suspense></>;
  if(route==='intelligence'&&admitted('intelligence'))return <IntelligenceWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='membership'&&admitted('membership'))return <MembershipWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='marketing'&&admitted('marketing'))return <MarketingWorkspace key={membershipId} client={client} access={access}/>;

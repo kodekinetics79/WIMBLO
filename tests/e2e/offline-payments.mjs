@@ -30,7 +30,7 @@ async function post(page,path,data){
 async function assessed(page,mobile){
  await navigate(page,mobile,'People & organizations');
  const person=await createParty(page,'person','Riley Morgan');
- const {planId}=await post(page,membership+'/plans',{expectedVersion:0,name:'Workshop supporters',description:'Local workshop plan',active:true});
+ const {planId}=await post(page,membership+'/plans',{expectedVersion:0,name:'Workshop supporters',description:'Local workshop plan',active:true,graceDays:0});
  const {enrollmentId}=await post(page,membership+'/enrollments',{planId,planVersion:1,partyId:person.partyId,
   partyVersion:person.version,startsOn:'2025-01-01',endsOn:'2035-12-31',reason:'Local enrollment'});
  await post(page,membership+'/enrollments/'+enrollmentId+'/dues/1',{action:'assess',expectedTermVersion:1,expectedVersion:0,

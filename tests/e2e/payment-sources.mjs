@@ -54,7 +54,7 @@ async function buildPosting(page,mobile){
  await openPeople(page,mobile);
  const person=await createParty(page,'person','Harbor Mason');
  const gift=await seedGift(page,mobile,person);
- const {planId}=await fixture(page,membership+'/plans',{expectedVersion:0,name:'Arts plan',description:'Local plan',active:true});
+ const {planId}=await fixture(page,membership+'/plans',{expectedVersion:0,name:'Arts plan',description:'Local plan',active:true,graceDays:0});
  const {enrollmentId}=await fixture(page,membership+'/enrollments',{planId,planVersion:1,partyId:person.partyId,
   partyVersion:person.version,startsOn:'2025-01-01',endsOn:'2035-12-31',reason:'Local enrollment'});
  const dues=membership+'/enrollments/'+enrollmentId+'/dues';
