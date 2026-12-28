@@ -8,7 +8,7 @@ const missing=()=>persistenceFail(C.NOT_FOUND,'The giving page was not found.');
 // The provider sends an event again after an answer like this.
 const later=message=>persistenceFail(C.UNAVAILABLE,message);
 
-export function createGivingService({repository,connector,appOrigin,createGift}){
+export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false}){
  // The account is stored before anyone is sent to the provider, so an abandoned onboarding only needs a new link. A click
  // that finds another click's account uses that one.
  async function startOnboarding(auth){
@@ -47,9 +47,15 @@ export function createGivingService({repository,connector,appOrigin,createGift})
   return {giftId:gift.giftId,created};
  }
 
+ async function publicPage(slug){
+  const page=await repository.publicPage(slug);
+  return page&&{...page,offerMonthly};
+ }
  async function checkout(slug,body){
   const {frequency='once',...input}=body??{},monthly=frequency==='monthly';
   if(!monthly&&frequency!=='once')persistenceFail(C.INVALID,'Choose once or monthly.');
+  // Also for a page that was open in a browser when it was turned off.
+  if(monthly&&!offerMonthly)persistenceFail(C.INVALID,'Monthly gifts are not offered here now. You have not been charged. Reload the page to give once.',{field:'frequency'});
   const page=await repository.publicPage(slug);
   if(!page)missing();
   let started;
@@ -71,22 +77,34 @@ export function createGivingService({repository,connector,appOrigin,createGift})
  }
 
  // Brings the state of a monthly gift up to date with the provider. An event only says that it is time to look, so its age
- // and order do not matter. The version is read before the provider is asked: a save that lost to another looks again.
+ // and order do not matter. The version is read before the provider is asked, so a save that lost to another looks again. One
+ // that succeeded looks again too: the provider may have changed after it was asked, and the event about that may have come
+ // and found nothing to do. It ends only when the provider still says what is stored.
  async function follow({tenantId,account,monthlyId,subscriptionId}){
-  for(let tries=0;tries<3;tries++){
+  for(let tries=0;tries<5;tries++){
    const gift=await repository.findMonthly({tenantId,account,monthlyId});
    if(!gift||gift.state==='stopped'||(gift.subscriptionId??subscriptionId)!==subscriptionId)return gift?.state;
-   const state=await connector.monthlyState({account,monthlyId,subscriptionId});
+   const state=await connector.monthlyState({account,subscriptionId});
    if(state==='started'||state===gift.state)return gift.state;
-   if(await repository.saveMonthlyState({tenantId,monthlyId,subscriptionId,state,version:gift.version}))return state;
+   await repository.saveMonthlyState({tenantId,monthlyId,subscriptionId,state,version:gift.version});
   }
   later('The monthly gift is still changing.');
  }
- // One invoice of a monthly gift, or null for any other: another subscription can carry a copy of our label.
- async function monthOf({tenantId,account,invoiceId}){
-  const month=await connector.readInvoice({account,invoiceId}),gift=month&&await repository.findMonthly({tenantId,account,monthlyId:month.monthlyId});
-  return gift&&(gift.subscriptionId??month.subscriptionId)===month.subscriptionId&&gift.currency===month.currency?month:null;
+ // The subscription decides once it is known. Before that only the label can tell, and someone can remove or copy a label in Stripe.
+ async function giftOf({tenantId,account,subscriptionId,monthlyId}){
+  return await repository.findMonthly({tenantId,account,subscriptionId})??(monthlyId?repository.findMonthly({tenantId,account,monthlyId}):null);
  }
+ // One invoice of a monthly gift, null for any other, or why the invoice of a known gift does not count.
+ async function monthOf({tenantId,account,invoiceId,label=null}){
+  const month=await connector.readInvoice({account,invoiceId});
+  if(!month)return null;
+  const gift=await giftOf({tenantId,account,subscriptionId:month.subscriptionId,monthlyId:month.monthlyId??label});
+  if(!gift)return null;
+  const reason=(gift.subscriptionId??month.subscriptionId)!==month.subscriptionId?'subscription':gift.currency!==month.currency?'currency':month.taken?null:'nothing_taken';
+  return reason?refused({tenantId,invoiceId},reason):{...month,monthlyId:gift.monthlyId};
+ }
+ // What the log gets, without anything about the supporter.
+ const refused=({tenantId,invoiceId},reason)=>({rejected:{tenantId,invoiceId,reason}});
  const reserveMonth=({tenantId,account,invoiceId},{monthlyId,amountMinor})=>repository.reserveCharge({tenantId,account,monthlyId,invoiceId,amountMinor});
  // Stopped only when the provider says so, also when its answer to the request was lost.
  async function stopMonthly(auth,id){
@@ -103,13 +121,13 @@ export function createGivingService({repository,connector,appOrigin,createGift})
   return account?connector.portalLogin({account}):null;
  }
 
- // Returning normally tells the provider that it is done with this event.
+ // Returning normally tells the provider that it is done with this event. What is returned is for the log.
  async function receive(rawBody,signature){
   let event;
   try{event=connector.verifyEvent(rawBody,signature);}
   catch{persistenceFail(C.INVALID,'The provider event was refused.');}
-  const {pending,monthlyId,...facts}=event,paid=PAID.includes(event.type),{account}=event;
-  if(pending||!paid&&event.type!=='invoice.paid'&&!(monthlyId&&MONTHLY.includes(event.type))&&!REVIEW.includes(event.type))return;
+  const {pending,monthlyId,invoiceId:first,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
+  if(pending||!paid&&!changed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
   const tenantId=await repository.accountTenant(account);
   if(!tenantId)return;
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
@@ -117,16 +135,25 @@ export function createGivingService({repository,connector,appOrigin,createGift})
    const {pending_webhooks,...content}=JSON.parse(rawBody);
    return repository.recordEvent({tenantId,event:facts,body:canonicalJson(content),outcome,...payment});
   };
-  if(monthlyId)return void await follow({tenantId,account,monthlyId,subscriptionId:event.objectId});
-  if(event.type==='invoice.paid'){
-   const at={tenantId,account,invoiceId:event.objectId},month=await monthOf(at);
-   if(!month)return;
+  if(changed){
+   const at={tenantId,account,subscriptionId:event.objectId},gift=await giftOf({...at,monthlyId});
+   return gift?void await follow({...at,monthlyId:gift.monthlyId}):undefined;
+  }
+  // The first month is announced twice, by the checkout and by its invoice. Both lead to the invoice, and an invoice has one donation.
+  if(event.type==='invoice.paid'||paid&&monthlyId){
+   const invoiceId=paid?first:event.objectId;
+   if(!invoiceId)later('The provider has not named the invoice yet.');
+   const at={tenantId,account,invoiceId},month=await monthOf({...at,label:monthlyId});
+   if(!month||month.rejected)return month?.rejected;
    // The money first: a state that cannot be read must not hold it up.
-   const known=await repository.findDonation({tenantId,account,objectId:event.objectId});
+   const known=await repository.findDonation({tenantId,account,objectId:invoiceId});
    if(!known||known.status==='reserved'){
-    if(!month.paid)later('The provider does not confirm this payment.');
+    const charge=await connector.readCharge({account,invoiceId,amountMinor:month.amountMinor,currency:month.currency});
+    if(!charge)return refused(at,'paid_by_hand').rejected;
+    if(!charge.paid)later('The provider does not confirm this payment.');
     await reserveMonth(at,month);
-    await save('paid',{reference:month.reference,paidAt:month.paidAt});
+    facts.objectId=invoiceId;
+    await save('paid',{reference:charge.reference,paidAt:charge.paidAt});
    }
    return void await follow({...at,monthlyId:month.monthlyId,subscriptionId:month.subscriptionId});
   }
@@ -137,6 +164,7 @@ export function createGivingService({repository,connector,appOrigin,createGift})
    else if(!paid){
     // A refund that overtook the news of its month.
     const at={tenantId,account,invoiceId:await connector.invoiceOf({account,chargeId:event.objectId})},month=at.invoiceId&&await monthOf(at);
+    if(month?.rejected)return month.rejected;
     if(month)donation=await reserveMonth(at,month);
    }
    if(!donation)return;
@@ -154,7 +182,7 @@ export function createGivingService({repository,connector,appOrigin,createGift})
   }
   await save('review');
  }
- const {createPage,updatePage,publicPage}=repository;
+ const {createPage,updatePage}=repository;
  return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,listDonations:repository.listDonations,record,publicPage,checkout,receive,
   listMonthly:repository.listMonthly,stopMonthly,manageLink});
 }

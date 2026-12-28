@@ -1,5 +1,6 @@
 // Stripe Connect, direct charges: every call is made on the charity's own account, so Wimblo never holds the money.
 import Stripe from 'stripe';
+import {PERSISTENCE_CODES as C,persistenceFail} from '../../persistence/contract.js';
 
 const PAGE='https://checkout.stripe.com/c/pay/';
 const ONBOARDING='https://connect.stripe.com/';
@@ -44,12 +45,16 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
     {stripeAccount:account,idempotencyKey:'give:'+donationId}));
   },
   // The subscription, and with it every invoice, carries the monthly gift. The email address makes the customer that Stripe's
-  // portal later recognizes the supporter by. No client_reference_id: the first payment is known by its invoice only.
+  // portal later recognizes the supporter by. No client_reference_id: the first payment is known by its invoice. The session
+  // has the label too, so that its event tells whose invoice it names.
   async createMonthlyCheckout({monthlyId,account,amountMinor,currency,title,donorEmail,successUrl,cancelUrl}){
    return opened(await stripe.checkout.sessions.create({mode:'subscription',customer_email:donorEmail,success_url:successUrl,cancel_url:cancelUrl,
-    subscription_data:{metadata:{wimblo_monthly:monthlyId}},
+    metadata:{wimblo_monthly:monthlyId},subscription_data:{metadata:{wimblo_monthly:monthlyId}},
     line_items:[{quantity:1,price_data:{currency:currency.toLowerCase(),unit_amount:amountMinor,recurring:{interval:'month'},product_data:{name:title}}}]},
-    {stripeAccount:account,idempotencyKey:'give:'+monthlyId}));
+    {stripeAccount:account,idempotencyKey:'give:'+monthlyId}).catch(error=>{
+     if(error?.type!=='StripeInvalidRequestError'||error.param!=='customer_email')throw error;
+     persistenceFail(C.INVALID,'Stripe does not accept this email address. Check it and try again.',{field:'donorEmail'});
+    }));
   },
   // Where a supporter signs in by a link that Stripe emails to them, to stop a monthly gift. The settings are found again
   // by their label, so nothing is stored.
@@ -66,9 +71,10 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    if(event.livemode!==false)throw new Error('Live events are refused');
    const object=event.data.object;
    // A dispute is known by its charge, which is what a paid donation is stored with. Pending: the money is still on its way.
+   const monthlyId=object.object==='subscription'||object.object==='checkout.session'&&object.mode==='subscription'?uuidOf(object.metadata?.wimblo_monthly):null;
    return {eventId:event.id,type:event.type,account:event.account??null,objectId:object.object==='dispute'?idOf(object.charge):object.id,
     ...(object.object==='checkout.session'&&object.payment_status==='unpaid'?{pending:true}:{}),
-    ...(object.object==='subscription'&&uuidOf(object.metadata?.wimblo_monthly)?{monthlyId:uuidOf(object.metadata.wimblo_monthly)}:{})};
+    ...(monthlyId?{monthlyId,...(object.object==='checkout.session'?{invoiceId:idOf(object.invoice)??null}:{})}:{})};
   },
   // The donation Stripe has on a session or charge, or null for the charity's own other sales.
   async donationOf({account,objectId}){
@@ -83,25 +89,30 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    const {data}=await stripe.invoicePayments.list({payment:{type:'payment_intent',payment_intent:intent},limit:1},options);
    return idOf(data[0]?.invoice)??null;
   },
-  // One month of a monthly gift, or null for the charity's other invoices and those that Stripe took no money for.
+  // What a subscription's invoice says, or null for any other invoice. Not taken: zero, or settled outside Stripe.
   async readInvoice({account,invoiceId}){
    const options={stripeAccount:account},invoice=await stripe.invoices.retrieve(invoiceId,{},options);
    const {metadata,subscription}=invoice.parent?.subscription_details??{},monthlyId=uuidOf(metadata?.wimblo_monthly);
-   if(!monthlyId||!subscription||invoice.livemode!==false||!(invoice.amount_paid>0)||invoice.amount_paid_off_stripe>=invoice.amount_paid)return null;
+   if(!subscription||invoice.livemode!==false)return null;
+   return {monthlyId,subscriptionId:idOf(subscription),amountMinor:invoice.amount_paid,currency:invoice.currency.toUpperCase(),
+    taken:invoice.amount_paid>0&&!(invoice.amount_paid_off_stripe>=invoice.amount_paid)};
+  },
+  // The charge that paid an invoice, or null for one marked paid by hand.
+  async readCharge({account,invoiceId,amountMinor,currency}){
+   const options={stripeAccount:account};
    const {data}=await stripe.invoicePayments.list({invoice:invoiceId,status:'paid',limit:2},options);
-   // Marked paid by hand. No payment at all is different: it is asked for again, as money must not go missing.
+   // No payment at all is different: it is asked for again, as money must not go missing.
    if(data.length&&data.every(row=>row.payment.type==='payment_record'))return null;
-   const month={monthlyId,subscriptionId:idOf(subscription),amountMinor:invoice.amount_paid,currency:invoice.currency.toUpperCase()};
-   if(data.length!==1||data[0].payment.type!=='payment_intent')return {...month,...unpaid};
+   if(data.length!==1||data[0].payment.type!=='payment_intent')return unpaid;
    const charge=(await stripe.paymentIntents.retrieve(idOf(data[0].payment.payment_intent),{expand:['latest_charge']},options)).latest_charge;
-   const paid=charge?.paid===true&&Number.isInteger(charge.created)&&charge.amount_captured===invoice.amount_paid&&charge.currency===invoice.currency
+   const paid=charge?.paid===true&&Number.isInteger(charge.created)&&charge.amount_captured===amountMinor&&charge.currency===currency.toLowerCase()
     &&charge.amount_refunded===0&&charge.disputed===false;
-   return {...month,...(paid?{paid:true,reference:charge.id,paidAt:charge.created}:unpaid)};
+   return paid?{paid:true,reference:charge.id,paidAt:charge.created}:unpaid;
   },
   // Started: the first payment did not go through, or not yet.
-  async monthlyState({account,monthlyId,subscriptionId}){
+  async monthlyState({account,subscriptionId}){
    const found=await stripe.subscriptions.retrieve(subscriptionId,{},{stripeAccount:account});
-   if(found.livemode!==false||uuidOf(found.metadata?.wimblo_monthly)!==monthlyId)throw new Error('Unexpected subscription');
+   if(found.livemode!==false)throw new Error('Unexpected subscription');
    return {active:'active',trialing:'active',canceled:'stopped',incomplete:'started',incomplete_expired:'started'}[found.status]??'failing';
   },
   async stopMonthly({account,subscriptionId}){

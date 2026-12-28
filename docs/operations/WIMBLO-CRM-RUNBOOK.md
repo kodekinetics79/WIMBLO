@@ -185,18 +185,35 @@ The page removes the code from the address bar before its first request, but the
 
 Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 95 must be in place first.
 
-In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added: without `invoice.paid` monthly payments are taken and never reach Wimblo. An endpoint for your own account only never reports a gift.
+In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added. An endpoint for your own account only never reports a gift.
 
 An owner or administrator starts the charity's Stripe account with `POST /api/giving/account/onboarding` and opens the returned link. The link works once and briefly; ask again for a new one, the account stays the same. A stored account cannot be replaced.
 
 ### Monthly gifts
 
-- Stripe charges each month on the charity's own account. Every paid invoice becomes one donation in "Waiting to be recorded", and staff record each one by hand; the gift is of kind `recurring`. The first month comes from its invoice as well, not from the checkout.
-- Staff see each monthly gift under Payments, Online giving: active, payment failing or stopped, and since when. Whether and how often Stripe retries a failed payment is set in the charity's Stripe account.
-- An owner or administrator stops one with "Stop monthly gift". It ends at once and refunds nothing. "Stripe did not confirm this" means the state is unknown: try again or look in Stripe. The request is in the audit log as `giving.monthly.stop`.
+Off unless the web process also has `GIVING_MONTHLY=on`. **Turn it on only after the webhook endpoint listens to `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`.** Without them Stripe charges supporters every month and Wimblo records at most the first payment. Any value other than `on`, `off` or empty stops the web from starting. Turning it off only stops new monthly gifts: those that run go on, are still recorded, and can still be stopped.
+
+- Stripe charges each month on the charity's own account. Every paid invoice becomes one donation in "Waiting to be recorded", and staff record each one by hand; the gift is of kind `recurring`. The first month is reported by both the checkout and its invoice, and is counted once.
+- Staff see each monthly gift under Payments, Online giving: active, payment failing or stopped, and since when. The list shows 100 at a time; "Load more monthly gifts" brings the rest. Whether and how often Stripe retries a failed payment is set in the charity's Stripe account.
+- An owner or administrator stops one with "Stop monthly gift". It ends at once and refunds nothing. "Stripe did not confirm this" means the state is unknown: try again or look in Stripe. The request is in the audit log as `giving.monthly.stop`. This also works while Payments is suspended or retiring, when nothing else in online giving can be changed. It does not work once Payments is disabled or CRM Core is suspended: stop the gifts first, or stop them in Stripe.
 - The supporter stops their own at `<APP_ORIGIN>/give/<page>/manage`, which leads to Stripe's customer portal. They enter the email address they gave with, and Stripe emails them the link that opens it. Wimblo makes the portal settings on the charity's account at the first monthly gift, marked `wimblo_portal: monthly`. Do not switch them off in Stripe: links already sent to supporters would stop working. The page keeps working after a giving page is closed or the workspace is suspended.
 - A `server_error` log line with route `/give/:slug/manage` means supporters cannot reach the portal. Stop gifts for them until it is fixed.
-- Closing a giving page or suspending a workspace does not stop monthly gifts. Stop each one first.
+- A `giving_invoice_rejected` log line means an invoice of a known monthly gift was not recorded. It names the workspace, the invoice and the reason: `currency` (not the currency of the gift), `nothing_taken`, `paid_by_hand`, or `subscription` (a second subscription in Stripe carries the label of this gift). Look the invoice up in the charity's Stripe account; if money was received, record the gift by hand under Fundraising.
+- The portal covers the charity's whole Stripe account. A supporter who signs in can also see and stop other subscriptions that the same Stripe customer has there, not only those from Wimblo. Tell a charity that sells other subscriptions on that account.
+- Closing a giving page, or suspending Payments or the workspace, does not stop monthly gifts. Nobody can stop them from Wimblo while the workspace itself is suspended, so stop each one first.
+
+#### Test-mode checklist
+
+Not yet done against a real Stripe test account. Do it before `GIVING_MONTHLY=on` in any shared environment.
+
+1. Give monthly with a test card. One donation appears, not two, and the gift shows as active.
+2. Resend `invoice.paid` and `checkout.session.completed` from the Stripe dashboard. Still one donation.
+3. Move a test clock on by a month, or pay a second invoice. A second donation appears.
+4. Make a payment fail. The gift shows "Payment failing since".
+5. Open `/give/<page>/manage`, sign in with the emailed link and stop the gift. It shows as stopped.
+6. **Start two monthly gifts with one email address, then open the portal. Note which of them it can reach.** Each checkout makes its own Stripe customer, so it may be only one. If so, supporters need the charity to stop the other; decide on this before going further.
+7. On the charity's account, add a subscription that is not from Wimblo to the same Stripe customer. Confirm what the portal shows of it.
+8. Suspend Payments, then stop a gift as an administrator.
 
 ## Operator password reset
 

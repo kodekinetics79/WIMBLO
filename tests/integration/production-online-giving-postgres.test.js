@@ -258,6 +258,8 @@ test('a monthly gift starts on an open page, and its state moves by version unti
  assert.deepEqual(await m.find(),{monthlyId:m.monthlyId,account:a.account,subscriptionId:null,state:'started',version:1,currency:'USD'});
  assert.equal(await giving.findMonthly({tenantId:a.tenantId,account:b.account,monthlyId:m.monthlyId}),null);
  assert.equal(await giving.findMonthly({tenantId:b.tenantId,account:b.account,monthlyId:m.monthlyId}),null);
+ const bySubscription=(w,subscriptionId=m.subscriptionId)=>giving.findMonthly({tenantId:w.tenantId,account:w.account,subscriptionId});
+ assert.equal(await bySubscription(a),null,'not linked yet');
  const start=over=>giving.reserveMonthly({tenantId:a.tenantId,slug,...donor,amountMinor:2500,...over});
  for(const amountMinor of [499,100001])await assert.rejects(start({amountMinor}),{code:C.INVALID});
  await assert.rejects(start({tenantId:b.tenantId}),missing);
@@ -343,4 +345,33 @@ test('staff see monthly gifts and stop them, months are recurring gifts, and a b
  assert.deepEqual((await b.raw('SELECT 1 FROM online_monthly_gifts')).rows,[]);
  const saved=await backup(f,a.tenantId);assert.equal(saved.dump.tenantData.online_monthly_gifts.length,3);
  await restoresEqual(saved);
+});
+
+test('a monthly gift is found by its subscription, every one can be listed, and it can be stopped while Payments is suspended',async t=>{
+ const {f,giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const {slug}=await a.page({dailyLimit:1000}),gifts=[];
+ for(let n=0;n<103;n++){const gift=await monthly(giving,a,slug);await gift.move(n%3?'active':'failing',1);gifts.push(gift);}
+ const [one]=gifts,by=w=>giving.findMonthly({tenantId:w.tenantId,account:w.account,subscriptionId:one.subscriptionId});
+ assert.equal((await by(a)).monthlyId,one.monthlyId);assert.equal(await by(b),null);
+ const list=after=>a.run(auth=>giving.listMonthly(auth,after)),first=await list(),last=first.items.at(-1);
+ assert.equal(first.items.length,100);assert.ok(first.next.startsWith('active.')&&first.next.endsWith(last.monthlyId));
+ // The last gift shown moves to the end: the rest still follows from where it was.
+ await gifts.find(gift=>gift.monthlyId===last.monthlyId).move('stopped',2);
+ const rest=await list(first.next);
+ assert.equal(rest.next,null);
+ assert.deepEqual([...new Set([...first.items,...rest.items].map(row=>row.monthlyId))].sort(),gifts.map(gift=>gift.monthlyId).sort());
+ assert.deepEqual(rest.items.map(row=>row.state),['active','active','active','stopped']);
+ for(const after of ['','x','active.1.x',first.next+"'",['a']])await assert.rejects(list(after),{code:C.INVALID},String(after));
+ assert.deepEqual((await b.run(auth=>giving.listMonthly(auth,first.next))).items,[],'a cursor opens no other workspace');
+
+ const states=new Map(),connector={stopMonthly:async({subscriptionId})=>{states.set(subscriptionId,'stopped');},monthlyState:async({subscriptionId})=>states.get(subscriptionId)??'active'};
+ const service=createGivingService({repository:giving,connector,appOrigin:'https://crm.example.test'});
+ for(const [n,state] of ['suspended','retiring'].entries()){
+  await admin("UPDATE wimblo_platform.tenant_modules SET state=$2 WHERE tenant_id=$1 AND module_key='payments'",[a.tenantId,state]);
+  assert.deepEqual(await a.run(auth=>service.stopMonthly(auth,gifts[n+1].monthlyId)),{state:'stopped'},state);
+  await assert.rejects(giving.monthlyToStop(a.helperAuth,one.monthlyId),isolated);
+  await assert.rejects(a.run(auth=>giving.donationToRecord(auth,randomUUID())),isolated,'recording still waits');
+ }
+ assert.deepEqual(await a.q("SELECT count(*)::int n FROM wimblo_platform.sensitive_audit WHERE action='giving.monthly.stop'"),[{n:2}]);
 });

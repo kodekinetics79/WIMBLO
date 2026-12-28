@@ -87,23 +87,27 @@ test('a monthly checkout is a subscription that carries its monthly gift, with t
  const client=fake();
  await connector(client).createMonthlyCheckout({...donation,donationId:undefined,monthlyId,donorEmail:'sam@example.test'});
  const [,params,options]=client.calls[0];
- assert.equal(params.mode,'subscription');assert.deepEqual(params.subscription_data,{metadata:{wimblo_monthly:monthlyId}});assert.equal(params.customer_email,'sam@example.test');
+ assert.equal(params.mode,'subscription');assert.deepEqual([params.subscription_data,params.metadata],[{metadata:{wimblo_monthly:monthlyId}},{wimblo_monthly:monthlyId}]);assert.equal(params.customer_email,'sam@example.test');
  assert.deepEqual(params.line_items[0].price_data,{currency:'usd',unit_amount:2500,recurring:{interval:'month'},product_data:{name:'Winter appeal'}});
  assert.ok(!('payment_intent_data' in params)&&!('client_reference_id' in params));
  assert.deepEqual(options,{stripeAccount:account,idempotencyKey:'give:'+monthlyId});
 });
 
 test('a monthly charge counts only as Stripe took it',async()=>{
- const read=client=>connector(client).readInvoice({account,invoiceId:'in_1'}),client=billing();
- assert.deepEqual(await read(client),{monthlyId,subscriptionId:'sub_1',amountMinor:2500,currency:'USD',paid:true,reference:'ch_1',paidAt:1798675200});
+ const read=client=>connector(client).readInvoice({account,invoiceId:'in_1'}),pay=client=>connector(client).readCharge({account,invoiceId:'in_1',amountMinor:2500,currency:'USD'}),client=billing();
+ const month={monthlyId,subscriptionId:'sub_1',amountMinor:2500,currency:'USD',taken:true};
+ assert.deepEqual(await read(client),month);assert.deepEqual(await pay(client),{paid:true,reference:'ch_1',paidAt:1798675200});
  for(const [name,...args] of client.calls)assert.equal(args.at(-1).stripeAccount,account,name);
- // Not ours, live, nothing taken, or settled outside Stripe: never a donation.
- for(const bill of [invoice({parent:null}),invoice({parent:{subscription_details:{subscription:'sub_1',metadata:{}}}}),invoice({parent:{subscription_details:{subscription:'sub_1',metadata:{wimblo_monthly:'x'}}}}),
-  invoice({livemode:true}),invoice({amount_paid:0}),invoice({amount_paid_off_stripe:2500})])assert.equal(await read(billing({bill})),null,JSON.stringify(bill));
- assert.equal(await read(billing({payments:[{payment:{type:'payment_record',payment_record:'pr_1'}}]})),null);
+ // Live, or not from a subscription.
+ for(const bill of [invoice({parent:null}),invoice({livemode:true})])assert.equal(await read(billing({bill})),null,JSON.stringify(bill));
+ // A label can be missing; the subscription still tells whose it is.
+ for(const metadata of [{},null,{wimblo_monthly:'x'}])assert.deepEqual(await read(billing({bill:invoice({parent:{subscription_details:{subscription:'sub_1',metadata}}})})),{...month,monthlyId:null});
+ // Nothing taken, or settled outside Stripe: never a donation.
+ for(const extra of [{amount_paid:0},{amount_paid_off_stripe:2500}])assert.equal((await read(billing({bill:invoice(extra)}))).taken,false,JSON.stringify(extra));
+ assert.equal(await pay(billing({payments:[{payment:{type:'payment_record',payment_record:'pr_1'}}]})),null);
  // Ours, but not simply paid.
  for(const over of [{payments:[]},{payments:[viaIntent,viaIntent]},{taken:null},...[{paid:false},{amount_captured:2400},{amount_refunded:1},{disputed:true},{currency:'eur'}].map(extra=>({taken:charge(extra)}))])
-  assert.deepEqual(await read(billing(over)),{monthlyId,subscriptionId:'sub_1',amountMinor:2500,currency:'USD',paid:false,reference:null,paidAt:null},JSON.stringify(over));
+  assert.deepEqual(await pay(billing(over)),{paid:false,reference:null,paidAt:null},JSON.stringify(over));
 });
 
 test('the invoice of a charge is found, and a charge without one is not ours',async()=>{
@@ -114,10 +118,10 @@ test('the invoice of a charge is found, and a charge without one is not ours',as
 });
 
 test('the state of a monthly gift is read from its own subscription',async()=>{
- const state=subscription=>connector(billing({subscription})).monthlyState({account,monthlyId,subscriptionId:'sub_1'});
+ const state=subscription=>connector(billing({subscription})).monthlyState({account,subscriptionId:'sub_1'});
  for(const [status,expected] of [['active','active'],['trialing','active'],['past_due','failing'],['unpaid','failing'],['paused','failing'],['something_new','failing'],['canceled','stopped'],['incomplete','started'],['incomplete_expired','started']])
   assert.equal(await state({status}),expected,status);
- for(const other of [{livemode:true},{metadata:{}},{metadata:{wimblo_monthly:donation.donationId}}])await assert.rejects(state(other),JSON.stringify(other));
+ await assert.rejects(state({livemode:true}));assert.equal(await state({metadata:{}}),'active','a label that someone removed hides nothing');
  const client=billing();await connector(client).stopMonthly({account,subscriptionId:'sub_1'});
  assert.deepEqual(client.calls,[['cancel','sub_1',{},{stripeAccount:account}]]);
 });
@@ -142,4 +146,20 @@ test('an event about a subscription names its monthly gift, and any other subscr
   return connector(client).verifyEvent(Buffer.from(body),client.webhooks.generateTestHeaderString({payload:body,secret:webhookSecret}));};
  assert.equal(read({id:'sub_1',object:'subscription',metadata:{wimblo_monthly:monthlyId}}).monthlyId,monthlyId);
  for(const metadata of [{},{wimblo_monthly:'x'}])assert.ok(!('monthlyId' in read({id:'sub_1',object:'subscription',metadata})));
+});
+
+test('a finished monthly checkout names its gift and its first invoice, and any other subscription checkout names neither',()=>{
+ const client=fake(),read=object=>{const body=JSON.stringify({id:'evt_1',type:'checkout.session.completed',account,livemode:false,data:{object:{id:'cs_test_1',object:'checkout.session',mode:'subscription',payment_status:'paid',...object}}});
+  return connector(client).verifyEvent(Buffer.from(body),client.webhooks.generateTestHeaderString({payload:body,secret:webhookSecret}));};
+ const metadata={wimblo_monthly:monthlyId},seen=object=>{const {monthlyId:id,invoiceId}=read(object);return [id,invoiceId];};
+ assert.deepEqual(seen({metadata,invoice:'in_1'}),[monthlyId,'in_1']);assert.deepEqual(seen({metadata,invoice:{id:'in_1'}}),[monthlyId,'in_1']);
+ assert.deepEqual(seen({metadata,invoice:null}),[monthlyId,null]);
+ for(const object of [{metadata:{},invoice:'in_1'},{metadata,mode:'payment',invoice:'in_1'}])assert.deepEqual(seen(object),[undefined,undefined]);
+});
+
+test('only an address that Stripe refuses is the supporter\'s to correct',async()=>{
+ const refused=over=>connector({...fake(),checkout:{sessions:{create:async()=>{throw Object.assign(new Error('Invalid email address: a@b'),over);}}}})
+  .createMonthlyCheckout({...donation,monthlyId,donorEmail:'a@b'});
+ await assert.rejects(refused({type:'StripeInvalidRequestError',code:'email_invalid',param:'customer_email'}),error=>error.detail?.field==='donorEmail'&&!error.message.includes('a@b'));
+ for(const over of [{type:'StripeInvalidRequestError',param:'line_items'},{type:'StripeAPIError'}])await assert.rejects(refused(over),error=>!error.detail);
 });

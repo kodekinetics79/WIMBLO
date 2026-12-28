@@ -28,7 +28,15 @@ export const thanksPage=(slug=null)=>shell('Thank you',`<p>If you finished payin
 <p>This page does not confirm the payment. Your bank or card statement shows it.</p>`+(slug===null?'':`
 <p>The same amount is taken every month until you stop it. You can do that at any time: ${manage(slug)}. Stripe emails you a link to sign in.</p>`));
 
-export function givingPage({slug,title,currency,minimumMinor,maximumMinor}){
+const often=`<fieldset class="field">
+<legend>How often</legend>
+<label class="choice"><input type="radio" name="frequency" value="once" checked> Once</label>
+<label class="choice"><input type="radio" name="frequency" value="monthly" aria-describedby="monthly-hint"> Every month</label>
+<p class="hint" id="monthly-hint">Every month: the amount is taken today and then every month until you stop it.</p>
+</fieldset>
+`;
+
+export function givingPage({slug,title,currency,minimumMinor,maximumMinor,offerMonthly}){
  return shell(title,`<p>Give by card or another method on Stripe’s secure payment page. Wimblo never sees your card details.</p>
 <noscript><p class="error">This page needs JavaScript to take you to the payment page. Turn it on and reload.</p></noscript>
 <form id="give" novalidate data-slug="${escape(slug)}" data-minimum="${minimumMinor}" data-maximum="${maximumMinor}">
@@ -39,13 +47,7 @@ export function givingPage({slug,title,currency,minimumMinor,maximumMinor}){
 <input id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" required aria-describedby="amount-hint amount-error">
 <p class="error" id="amount-error"></p>
 </div>
-<fieldset class="field">
-<legend>How often</legend>
-<label class="choice"><input type="radio" name="frequency" value="once" checked> Once</label>
-<label class="choice"><input type="radio" name="frequency" value="monthly" aria-describedby="monthly-hint"> Every month</label>
-<p class="hint" id="monthly-hint">Every month: the amount is taken today and then every month until you stop it.</p>
-</fieldset>
-<div class="field">
+${offerMonthly?often:''}<div class="field">
 <label for="donorName">Your name</label>
 <input id="donorName" name="donorName" type="text" autocomplete="name" maxlength="200" required aria-describedby="donorName-error">
 <p class="error" id="donorName-error"></p>

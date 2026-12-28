@@ -11,12 +11,12 @@ const choice=z.object({partyId:z.string().uuid(),designationId:z.string().uuid()
 
 // Setup and the donation queue, for a signed-in owner or administrator.
 export function installGivingRoutes(app,{service,...guards}){
- const {read,write}=paymentGuards(guards);
+ const {read,write,stop}=paymentGuards(guards);
  app.get('/api/giving/account',...read,async(req,res)=>res.json(await service.accountStatus(req.productionSession)));
  app.get('/api/giving/pages',...read,async(req,res)=>res.json({pages:await service.listPages(req.productionSession)}));
  app.get('/api/giving/donations',...read,async(req,res)=>res.json(await service.listDonations(req.productionSession)));
- app.get('/api/giving/monthly',...read,async(req,res)=>res.json(await service.listMonthly(req.productionSession)));
- app.post('/api/giving/monthly/:monthlyId/stop',...write,async(req,res)=>{
+ app.get('/api/giving/monthly',...read,async(req,res)=>res.json(await service.listMonthly(req.productionSession,req.query.after)));
+ app.post('/api/giving/monthly/:monthlyId/stop',...stop,async(req,res)=>{
   if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected details.');
   res.json(await service.stopMonthly(req.productionSession,req.params.monthlyId));
  });
@@ -35,7 +35,7 @@ export function installGivingRoutes(app,{service,...guards}){
 }
 
 // No session is read here: a supporter is nobody Wimblo knows, and an event is trusted for its signature.
-export function installGivingPublicRoutes(app,{service,appOrigin,pageLimit,checkoutLimit,manageLimit,onManageFailure}){
+export function installGivingPublicRoutes(app,{service,appOrigin,pageLimit,checkoutLimit,manageLimit,onRejected,onManageFailure}){
  // Browsers always name their origin on a POST, so a request without one is refused too.
  const sameOrigin=(req,res,next)=>req.get('Origin')===appOrigin?next():res.status(403).json({error:'Origin is not allowed.',code:'ORIGIN_REFUSED'});
  app.use('/give/assets',express.static(assets,{index:false,dotfiles:'deny'}));
@@ -55,9 +55,17 @@ export function installGivingPublicRoutes(app,{service,appOrigin,pageLimit,check
   res.redirect(303,url);
  });
  app.post('/api/give/:slug/checkout',sameOrigin,checkoutLimit,express.json({limit:'4kb',strict:true,type:'application/json'}),
-  async(req,res)=>res.json(await service.checkout(req.params.slug,req.body)));
+  async(req,res)=>{
+   try{res.json(await service.checkout(req.params.slug,req.body));}
+   catch(error){
+    // Only a refusal written for the supporter names a field.
+    if(!error?.detail?.field)throw error;
+    res.status(400).json({error:error.message,code:'FIELD_REFUSED',field:error.detail.field});
+   }
+  });
  app.post('/api/give/webhook',express.raw({limit:'256kb',type:()=>true}),async(req,res)=>{
-  await service.receive(req.body,req.get('Stripe-Signature'));
+  const rejected=await service.receive(req.body,req.get('Stripe-Signature'));
+  if(rejected)onRejected(req,res,rejected);
   res.json({received:true});
  });
 }

@@ -73,10 +73,11 @@ function donationList({title,note,list,empty,detail}){
  </section>;
 }
 
-export default function OnlineGiving({client,access,assign=goTo}){
- const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write);
+// canStop: Stripe goes on charging while Payments is suspended, so a monthly gift can be stopped when nothing else can be changed.
+export default function OnlineGiving({client,access,canStop,assign=goTo}){
+ const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write),stoppable=canStop??writable;
  const [view,setView]=useState(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null);
+ const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[arrived,setArrived]=useState(null);
  const flight=useRef(false),latest=useRef(0),said=useRef(null);
 
  async function load(){
@@ -93,6 +94,8 @@ export default function OnlineGiving({client,access,assign=goTo}){
  }
  useEffect(()=>{if(permitted)load();return ()=>{latest.current++;};},[client,permitted]);
  useEffect(()=>{if(notice)said.current?.focus();},[notice]);
+ // The button that was used may be gone, so focus moves to the first gift that it brought.
+ useEffect(()=>{if(arrived)globalThis.document?.getElementById('og-'+arrived)?.focus();},[arrived]);
  // Swapping the dialog's form removes the focused control, so focus moves to the first field of the new one.
  useEffect(()=>{if(recording?.adding!==undefined)globalThis.document?.querySelector('.fr-dialog input,.fr-dialog select')?.focus();},[recording?.adding]);
 
@@ -155,6 +158,19 @@ export default function OnlineGiving({client,access,assign=goTo}){
     ?'This donation was already recorded with other details, or it changed. Close this and reload online giving.':message}));
  }
 
+ async function moreMonthly(){
+  if(flight.current)return;
+  flight.current=true;setBusy(true);setProblem('');setNotice('');
+  const turn=latest.current;
+  try{
+   const page=await client.request('/giving/monthly?after='+encodeURIComponent(monthly.next));
+   if(turn!==latest.current)return;
+   const added=page.items.filter(gift=>!monthly.items.some(known=>known.monthlyId===gift.monthlyId));
+   setView(current=>({...current,monthly:{items:[...monthly.items,...added],next:page.next}}));
+   setArrived(added[0]?.monthlyId??null);
+  }catch(error){setProblem(failure(error));}
+  finally{flight.current=false;setBusy(false);}
+ }
  function stopMonthly(event){
   event.preventDefault();
   const {gift}=stopping;
@@ -207,12 +223,13 @@ export default function OnlineGiving({client,access,assign=goTo}){
    <h3>Monthly gifts</h3>
    <p className="pay-guidance">Stripe takes these every month. Each payment waits above to be recorded. If a payment fails, Stripe may try again by the settings of your Stripe account.</p>
    {monthly.items.length?<ul className="pay-list">{monthly.items.map(gift=><li key={gift.monthlyId} className="pay-stack">
-    <div className="pay-headline"><strong id={'og-'+gift.monthlyId}>{gift.donorName}</strong><strong>{formatMoney(gift.amountCents,gift.currency)} a month</strong></div>
+    <div className="pay-headline"><strong id={'og-'+gift.monthlyId} tabIndex={-1}>{gift.donorName}</strong><strong>{formatMoney(gift.amountCents,gift.currency)} a month</strong></div>
     <div className="pay-meta"><small>{gift.donorEmail}</small><small>{gift.pageTitle}</small>
      <small>{MONTHLY_STATES[gift.state]} <time dateTime={gift.since}>{gift.since}</time></small></div>
-    {writable&&gift.state!=='stopped'?<div><button type="button" className="prod-secondary" disabled={busy} aria-describedby={'og-'+gift.monthlyId} onClick={()=>setStopping({gift})}>Stop monthly gift</button></div>:null}
+    {stoppable&&gift.state!=='stopped'?<div><button type="button" className="prod-secondary" disabled={busy} aria-describedby={'og-'+gift.monthlyId} onClick={()=>setStopping({gift})}>Stop monthly gift</button></div>:null}
    </li>)}</ul>:<p>No monthly gifts yet.</p>}
-   {monthly.more?<p>Only the first {monthly.items.length} are shown.</p>:null}
+   {monthly.items.length?<p role="status">{monthly.items.length} monthly {monthly.items.length===1?'gift':'gifts'} shown{monthly.next?'; there are more.':', and there are no more.'}</p>:null}
+   {monthly.next?<div><button type="button" className="prod-secondary" disabled={busy} onClick={moreMonthly}>{busy?'Loading…':'Load more monthly gifts'}</button></div>:null}
   </section>
 
   {stopping?<FundraisingDialog title="Stop this monthly gift?" idPrefix="og-stop" onClose={()=>{if(!busy)setStopping(null);}}
