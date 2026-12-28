@@ -8,7 +8,7 @@ const missing=()=>persistenceFail(C.NOT_FOUND,'The giving page was not found.');
 // The provider sends an event again after an answer like this.
 const later=message=>persistenceFail(C.UNAVAILABLE,message);
 
-export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false,registrations=null}){
+export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false,registrations=null,onEvent=()=>{}}){
  // The account is stored before anyone is sent to the provider, so an abandoned onboarding only needs a new link. A click
  // that finds another click's account uses that one.
  async function startOnboarding(auth){
@@ -125,7 +125,7 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
  }
 
  // Returning normally tells the provider that it is done with this event. What is returned is for the log.
- async function receive(rawBody,signature){
+ async function handle(rawBody,signature,organization){
   let event;
   try{event=connector.verifyEvent(rawBody,signature);}
   catch{persistenceFail(C.INVALID,'The provider event was refused.');}
@@ -135,6 +135,7 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
   if(pending||!paid&&!changed&&!closed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
   const tenantId=await repository.accountTenant(account);
   if(!tenantId)return;
+  organization(tenantId);
   // Ticket money is not a gift.
   if(await registrations?.receive({tenantId,event,rawBody})||registrationId||closed)return;
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
@@ -188,6 +189,12 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
    return void await save('paid',{reference:payment.reference,paidAt:payment.paidAt});
   }
   await save('review');
+ }
+ // The organization is told once its event is handled, so what follows from it can start at once.
+ async function receive(rawBody,signature){
+  let tenantId=null;
+  try{return await handle(rawBody,signature,id=>{tenantId=id;});}
+  finally{if(tenantId)onEvent(tenantId);}
  }
  const {createPage,updatePage}=repository;
  return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,listDonations:repository.listDonations,record,publicPage,checkout,receive,

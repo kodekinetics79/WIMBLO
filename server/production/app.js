@@ -94,6 +94,8 @@ import {createMarketingSendService} from './marketingSends.js';
 import {installMarketingSendRoutes} from './marketingSendRoutes.js';
 import {createCampaignUnsubscribeService,installCampaignUnsubscribeRoutes} from './campaignUnsubscribe.js';
 import {createDonorPortalService} from './donorPortal/donorPortalService.js';
+import {createAutomationService} from './automationService.js';
+import {installAutomationRoutes} from './automationRoutes.js';
 import {installDonorPortalPublicRoutes,installDonorPortalRoutes} from './donorPortal/donorPortalRoutes.js';
 import {installMarketingRunRoutes} from './marketingRunRoutes.js';
 import {createMarketingCampaignService} from './marketingCampaigns.js';
@@ -182,8 +184,9 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   retention:createFundraisingRetention({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   accountingExport:createAccountingExport({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
+ const automationService=createAutomationService({tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
  const registrationService=createRegistrationService({repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
- const givingService=config.giving?createGivingService({registrations:registrationService,repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null;
+ const givingService=config.giving?createGivingService({onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null;
  return {
   controlRepository,
   identityService,passwordResetService,
@@ -207,6 +210,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
   registrationService,
   givingService,
+  automationService,
   donorPortalService:createDonorPortalService({tenantPool,moduleService,auditService,appOrigin:config.appOrigin,deliver:deliverDonorLink,stopMonthly:givingService?.stopMonthlyFor}),
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
@@ -379,6 +383,12 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.volunteerSelfService)installVolunteerSelfRoutes(app,{...account,service:resolved.volunteerSelfService});
  if(resolved.eventHelperService)installEventHelperRoutes(app,{...account,service:resolved.eventHelperService});
  const auth={...account,requireTenantSession:ordinaryTenantSession(account.requireTenantSession)};
+ // Follow-up tasks are made while the organization is using the system: after a change at once, after a read now and then.
+ const automation=resolved.automationService;
+ if(automation)app.use('/api',(req,res,next)=>{
+  res.on('finish',()=>{if(req.productionSession?.tenantId&&res.statusCode<400)automation.nudge(req.productionSession.tenantId,{force:req.method!=='GET'&&req.method!=='HEAD'});});
+  next();
+ });
  app.post(BULK_PATHS,auth.requireTenantSession,bulkIdentityLimit);
  app.locals.moduleService=resolved.moduleService;if(resolved.auditService)installOperatorAuditRoutes(app,{auditService:resolved.auditService,requireTenantSession:auth.requireTenantSession,requireRecentAuthentication:auth.requireRecentAuthentication});installModuleRoutes(app,{moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.fundraisingService)installFundraisingRoutes(app,{fundraisingService:resolved.fundraisingService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule,receiptInstaller:resolved.fundraisingReceiptInstaller??null});
@@ -402,6 +412,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.paymentStatusService)installPaymentStatusRoutes(app,{...connectionGuards,service:resolved.paymentStatusService,requireModule});
  if(resolved.givingService)installGivingRoutes(app,{...connectionGuards,service:resolved.givingService,requireModule});
  if(resolved.donorPortalService)installDonorPortalRoutes(app,{...connectionGuards,service:resolved.donorPortalService,requireModule});
+ if(automation)installAutomationRoutes(app,{...connectionGuards,service:automation,requireModule});
  if(resolved.intelligenceService)installIntelligenceRoutes(app,{...connectionGuards,service:resolved.intelligenceService,requireModule});
  if(resolved.paymentService)installPaymentRoutes(app,{...connectionGuards,service:resolved.paymentService,requireModule});
  if(resolved.marketingRunService)installMarketingRunRoutes(app,{...connectionGuards,service:resolved.marketingRunService,requireModule});

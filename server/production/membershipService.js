@@ -69,7 +69,7 @@ async function writeTerm(ctx,enrollmentId,action,body){
 }
 
 // One follow-up task for each term: the ID comes from the term, so asking again finds the same task.
-function followUpTaskId(tenantId,enrollmentId,version){
+export function followUpTaskId(tenantId,enrollmentId,version){
  const hex=createHash('sha256').update(['membership-follow-up',tenantId,enrollmentId,version].join(':')).digest('hex');
  return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20,32)}`;
 }

@@ -440,3 +440,11 @@ Keep these states separate: implemented, locally verified, CI/PR, merged, deploy
 ## Grants pack
 
 The grants pack (`/api/grants`) is described in `docs/operations/GRANTS-PACK-V1.md`. It has never been run against a real PostgreSQL; do not enable it for a tenant holding real grant data until `npm run verify:postgres-boundaries` and the foundation verifier have passed on a disposable PostgreSQL 17 database.
+
+## Automation
+
+Schema 102. Run the migration and the role grants together (the normal migrate command does both). No new setting, service or `render.yaml` change.
+
+An owner or administrator switches the three fixed rules on under Settings: a thank-you task after a gift, a task when a recurring payment fails, and a task before a membership lapses. Every rule is off until then. Rules only create follow-up tasks; they send nothing and move no money.
+
+Automation runs inside the web service, not the worker: after a signed-in request or a payment provider event it checks that workspace, at most every ten minutes after read requests. A workspace nobody uses gets its membership-lapse tasks at the next sign-in. A payment that fails and recovers between two checks gets no task. Gifts recorded before a rule was switched on get none.
