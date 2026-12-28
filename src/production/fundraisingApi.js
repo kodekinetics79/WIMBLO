@@ -112,6 +112,10 @@ export function createFundraisingApi(client){
 
     donorRetention:async(values,options)=>(await get('/retention',values,options)).retention,
 
+    accountingExport:async(values,options)=>(await get('/accounting-export',values,options)).accountingExport,
+    createAccountingExport:(body,options)=>send('POST','/accounting-export',body,options),
+    downloadAccountingExport:(batchId,options)=>send('POST',`/accounting-export/${encodeURIComponent(batchId)}/download`,undefined,options),
+
     getReceiptProfile:async options=>(await get('/receipt-profile',null,options)).profile??null,
     approveReceiptProfile:async(body,options)=>(await send('POST','/receipt-profile',body,options)).profile,
     getReceiptPolicy:async options=>{const body=await get('/receipt-policy',null,options);return {policy:body.policy??null,history:body.history||[]};},

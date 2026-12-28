@@ -10,6 +10,7 @@ import FundraisingPledges from './FundraisingPledges.jsx';
 import FundraisingReconciliation from './FundraisingReconciliation.jsx';
 import FundraisingReceipts from './FundraisingReceipts.jsx';
 import FundraisingRetention from './FundraisingRetention.jsx';
+import FundraisingAccountingExport from './FundraisingAccountingExport.jsx';
 import FundraisingSettings from './FundraisingSettings.jsx';
 import FundraisingStatements from './FundraisingStatements.jsx';
 import {errorState,inlineError,loadingState,useResource} from './FundraisingStates.jsx';
@@ -20,6 +21,7 @@ import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 
 const TABS=[['overview','Overview'],['retention','Retention'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],['statements','Statements'],
+ ['accounting','Accounting export'],
  ['recognition','Recognition'],['import','Import gifts'],['settings','Settings']];
 const NO_REFERENCE={campaigns:[],designations:[]};
 
@@ -41,7 +43,8 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
   const tabWords={gifts:terms.gift.plural,import:`Import ${lower(terms.gift.plural)}`};
   const canImport=access.canAdmin&&!synthetic&&!client.synthetic;
   const canRecognize=access.canWrite&&!synthetic&&!client.synthetic;
-  const tabs=TABS.filter(([key])=>key==='retention'?!synthetic&&!client.synthetic:key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
+  const canAccount=access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic;
+  const tabs=TABS.filter(([key])=>key==='accounting'?canAccount:key==='retention'?!synthetic&&!client.synthetic:key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
   const active=tabs.some(([key])=>key===tab)?tab:'overview';
   const header=<header className="fr-header prod-page-head"><div><span className="prod-eyebrow">Giving</span><h1 id="fr-title">Fundraising</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
   const sample=synthetic?<p className="prod-notice" role="status">Sample fundraising data is read-only in this evaluation.</p>:null;
@@ -71,6 +74,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
     <div role="tabpanel" id={`fr-panel-${active}`} aria-labelledby={`fr-tab-${active}`} tabIndex={0} className="fr-panel">
       {active==='overview'?<><FundraisingOverview {...shared}/>{access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic?<FundraisingReconciliation client={client} locale={locale} today={today}/>:null}</>
         :active==='retention'?<FundraisingRetention {...shared}/>
+        :active==='accounting'?<FundraisingAccountingExport {...shared}/>
         :active==='gifts'?<FundraisingGifts {...shared} settings={settings.data} onReloadAll={()=>{settings.reload();reference.reload();}}/>
         :active==='pledges'?<FundraisingPledges {...shared} onReload={reference.reload}/>
         :active==='campaigns'?<FundraisingCampaigns {...shared} onChanged={reference.reload}/>
