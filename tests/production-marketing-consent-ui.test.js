@@ -243,3 +243,10 @@ test('decision times read in the workspace time zone and language',async()=>{
   assert.ok(html.includes(zonedTime(stamp,timeZone,locale)),timeZone);assert.doesNotMatch(html,/ UTC/);
  }
 });
+test('decision history shows a donor’s or recipient’s own choice, not the member the row was filed under',async()=>{
+ for(const [chosenBy,shown] of [['donor',/Recorded by the donor/],['recipient',/Recorded by the recipient/]]){
+  const h=setup('MarketingSession',path=>path.includes('?q=')?listing(granted):detail(granted,[{...history[2],chosenBy}]));
+  await h.mount();await h.click('Review permission');
+  const html=h.html();assert.match(html,shown);assert.ok(!html.includes(actorIdentityId));
+ }
+});

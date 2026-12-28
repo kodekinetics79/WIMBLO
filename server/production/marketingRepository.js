@@ -1,4 +1,6 @@
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {UNSUBSCRIBE_REASON} from '../persistence/campaignSendMigrations.js';
+import {DONOR_REASON} from '../persistence/donorPortalMigrations.js';
 import {currentName,recordedColumns,recordedFields} from './partyGroup.js';
 
 const denied=()=>persistenceFail(C.ISOLATION,'Marketing access is unavailable.');
@@ -87,7 +89,9 @@ export async function marketingHistory(ctx,contactId,page){
   FROM marketing_contact_events WHERE tenant_id=$1 AND contact_id=$2 ORDER BY version DESC LIMIT 26 OFFSET $3`,
  [ctx.tenantId,contactId,(page-1)*pageSize]);
  return {contact,page,hasMore:rows.length>pageSize,events:rows.slice(0,pageSize).map(r=>({
-  version:r.version,contactVersion:r.contact_version,action:r.action,reason:r.reason,actorIdentityId:r.actor_identity_id,at:new Date(r.at).toISOString()
+  version:r.version,contactVersion:r.contact_version,action:r.action,reason:r.reason,actorIdentityId:r.actor_identity_id,at:new Date(r.at).toISOString(),
+  // The person's own answer is filed under a member only because a row needs one.
+  ...(r.reason===DONOR_REASON?{chosenBy:'donor'}:r.reason===UNSUBSCRIBE_REASON?{chosenBy:'recipient'}:{})
  }))};
 }
 

@@ -6,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createProductionApp} from '../server/production/app.js';
 import {createDonorPortalService} from '../server/production/donorPortal/donorPortalService.js';
+import {dashboardPage,linkSentPage} from '../server/production/donorPortal/donorPortalPages.js';
 
 const origin='https://crm.example.test';
 const config={processRole:'web',appOrigin:origin,cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),
@@ -54,6 +55,14 @@ test('the sign-in page is public and escaped, and says the same thing for any ad
  assert.equal(known.text,unknown.text);
  assert.equal((await post(base+'/link',{email:'not an address'})).status,400);
  assert.equal(calls.length,2);
+});
+
+test('the pages say which address a yes is for, and what to do when no email arrives',()=>{
+ const organization={name:'Hope',slug:'hope-1234abcd'};
+ assert.match(linkSentPage(organization),/spam/);assert.match(linkSentPage(organization),/wait 15 minutes and ask again/);assert.match(linkSentPage(organization),/contact Hope/i);
+ const page=emails=>dashboardPage(organization,{email:'dana@example.test',known:true,canStopMonthly:true,monthly:[],gifts:[],receipts:[],emails});
+ assert.match(page({allowed:false,stopped:false,held:false,canAllow:true,canStop:true}),/Yes applies to dana@example\.test\. Stop applies to every email address we have for you\./);
+ assert.doesNotMatch(page({allowed:false,stopped:true,held:false,canAllow:false,canStop:false}),/Yes applies to/);
 });
 
 test('link requests are limited per address and per caller',async t=>{

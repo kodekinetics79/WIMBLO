@@ -23,6 +23,7 @@ export const signInPage=({name,slug},{problem=''}={})=>portalPage(name,`<p>See y
 <noscript><p class="error">Opening an emailed link needs JavaScript. Turn it on and open the link again.</p></noscript>`,'<script src="/donor/assets/portal.js" defer></script>\n');
 
 export const linkSentPage=({name,slug})=>portalPage(name,`<p>Check your email. If this address is on our records, a sign-in link is on its way. It works once and ends after 15 minutes.</p>
+<p>Nothing after a few minutes? Check your spam folder, then wait 15 minutes and ask again. If it still does not arrive, contact ${escape(name)}.</p>
 <p><a href="/donor/${escape(slug)}">Back</a></p>`);
 export const badLinkPage=({name,slug})=>portalPage(name,`<p role="alert">This sign-in link has been used or has ended.</p>
 <p><a href="/donor/${escape(slug)}">Ask for a new link</a></p>`);
@@ -39,9 +40,10 @@ export function dashboardPage({name,slug},data){
   ?post(`${at}/monthly/${gift.monthlyId}/stop`,`Stop the ${money(gift.amountMinor,gift.currency)} monthly gift`):''}${gift.state!=='stopped'&&!data.canStopMonthly?`<p class="hint">To stop it, contact ${escape(name)}.</p>`:''}</li>`);
  const gifts=data.gifts.map(gift=>`<li>${escape(gift.date)}: ${escape(money(gift.amountMinor,gift.currency))}${gift.refunded?' (refunded)':''}</li>`);
  const receipts=data.receipts.map(r=>`<li><a href="${escape(`${at}/receipts/${r.kind}/${r.id}.pdf`)}">Receipt ${escape(r.number)}</a> ${escape(money(r.amountMinor,r.currency))}, ${r.year?`for ${escape(r.year)}`:`issued ${escape(r.issuedOn)}`}</li>`);
+ const choices=data.emails&&[data.emails.canAllow&&`Yes applies to ${data.email}.`,data.emails.canStop&&'Stop applies to every email address we have for you.'].filter(Boolean).join(' ');
  const emails=data.emails?`<p>${data.emails.held?`${escape(name)} has marked your record "do not contact".`
    :data.emails.allowed?'You agreed to get email from us.':data.emails.stopped?'You asked us not to email you.':'You have not told us whether we may email you.'}</p>
-${data.emails.canAllow?post(`${at}/email/allow`,'Yes, email me'):''}${data.emails.canStop?post(`${at}/email/stop`,'Stop emailing me'):''}`
+${choices?`<p class="hint">${escape(choices)}</p>\n`:''}${data.emails.canAllow?post(`${at}/email/allow`,'Yes, email me'):''}${data.emails.canStop?post(`${at}/email/stop`,'Stop emailing me'):''}`
   :`<p>Contact ${escape(name)} to change your email choices.</p>`;
  return portalPage(name,`<p>Signed in as <strong>${escape(data.email)}</strong></p>
 ${post(`${at}/sign-out`,'Sign out')}

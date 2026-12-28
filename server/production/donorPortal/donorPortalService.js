@@ -4,7 +4,7 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,canonicalJson,persistenceFail,sha256} from '../../persistence/contract.js';
 import {DONOR_REASON} from '../../persistence/donorPortalMigrations.js';
-import {marketingOnce,recordMarketingDecision} from '../marketingRepository.js';
+import {marketingContact,marketingContactSource,marketingOnce,recordMarketingDecision} from '../marketingRepository.js';
 import {renderDocumentPdf} from '../fundraisingPdf.js';
 
 export const EMAIL_QUEUE_LIMIT=100;
@@ -147,22 +147,22 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
  const recordAction=({db,tenantId,sessionId},action,targetId)=>db.query(
   '/*donor:event*/ INSERT INTO donor_portal_events(tenant_id,event_id,session_id,action,record_id) VALUES($1,$2,$3,$4,$5)',[tenantId,randomUUID(),sessionId,action,targetId]);
 
- // The donor's one email contact, and what it says now.
+ // The answer campaigns would use for this person, and which of their email addresses a choice can change.
  async function preference({db,tenantId,email,partyId}){
   if(!partyId)return null;
-  const {rows:[row]}=await db.query(`/*donor:contact*/ SELECT c.contact_id,c.party_id,c.is_primary,c.version AS contact_version,p.version AS party_version,
-     coalesce(d.version,0) AS version,d.consent,d.suppressed,d.contact_version AS decided_contact_version,d.party_id AS decided_party_id,
-     (public.wimblo_crm_party_group(c.party_id))[1] IN (SELECT public.wimblo_crm_held_parties()) AS held
-    FROM contact_points c JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=c.party_id
-    LEFT JOIN LATERAL (SELECT version,consent,suppressed,contact_version,party_id FROM marketing_contact_events
-      WHERE tenant_id=c.tenant_id AND contact_id=c.contact_id ORDER BY version DESC LIMIT 1) d ON true
-    WHERE c.tenant_id=$1 AND c.type='email' AND c.status='active' AND c.import_retired_at IS NULL AND lower(c.normalized_value)=$2
-     AND c.party_id=ANY(public.wimblo_crm_party_group($3))
-    ORDER BY c.party_id=$3 DESC,c.is_primary DESC,c.contact_id LIMIT 1`,[tenantId,email,partyId]);
-  if(!row)return null;
-  const allowed=!row.held&&!row.suppressed&&row.consent==='granted'&&row.decided_contact_version===row.contact_version&&row.decided_party_id===row.party_id;
-  const stopped=Boolean(row.suppressed)||row.consent==='withdrawn';
-  return {...row,allowed,stopped,canAllow:!allowed&&!row.held&&!row.suppressed&&row.is_primary&&row.party_id===partyId,canStop:row.consent!=='withdrawn'};
+  const {rows}=await db.query(`/*donor:contacts*/ ${marketingContactSource} AND c.party_id=ANY(public.wimblo_crm_party_group($2))
+    ORDER BY c.contact_id`,[tenantId,partyId]);
+  const all=rows.map(marketingContact);
+  if(!all.length)return null;
+  // Campaigns write to the primary address of the current record.
+  const primary=all.filter(c=>c.primary&&c.partyId===partyId);
+  const own=primary.find(c=>c.active&&c.email.toLowerCase()===email);
+  const held=all.some(c=>c.held),allowed=primary.some(c=>c.eligible);
+  const refused=c=>c.suppressed||c.consent==='withdrawn'||Boolean(c.earlierWithdrawal);
+  // A malformed address takes no answer, and nothing can be sent to it.
+  const toStop=all.filter(c=>c.consent!=='withdrawn'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email));
+  return {allowed,held,stopped:!allowed&&(primary.length?primary:all).some(refused),own,toStop,
+   canAllow:Boolean(own)&&!allowed&&!held&&!own.suppressed,canStop:toStop.length>0};
  }
 
  function dashboard(found,session){
@@ -183,12 +183,12 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
         WHERE tenant_id=$1 AND party_id=ANY(public.wimblo_crm_party_group($2)) AND status='issued') r
       ORDER BY issued_on DESC,id LIMIT ${LIST_LIMIT}`,[tenantId,partyId])).rows;
    }
-   const contact=await preference(ctx);
+   const choices=await preference(ctx);
    return {email,known:Boolean(partyId),canStopMonthly:Boolean(stopMonthly),
     monthly:monthly.map(row=>({monthlyId:row.monthly_id,title:row.title,amountMinor:Number(row.amount_minor),currency:row.currency,state:row.state})),
     gifts:gifts.map(row=>({date:day(row.gift_date),amountMinor:Number(row.amount_cents),currency:row.currency,refunded:row.status==='refunded'})),
     receipts:receipts.map(row=>({kind:row.kind,id:row.id,number:row.receipt_number,issuedOn:day(row.issued_on),year:row.year,amountMinor:Number(row.monetary_cents),currency:row.currency})),
-    emails:contact&&{allowed:contact.allowed,stopped:contact.stopped,held:contact.held,canAllow:contact.canAllow,canStop:contact.canStop}};
+    emails:choices&&{allowed:choices.allowed,stopped:choices.stopped,held:choices.held,canAllow:choices.canAllow,canStop:choices.canStop}};
   });
  }
 
@@ -236,17 +236,30 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
  function chooseEmail(found,session,choice){
   if(!['allow','stop'].includes(choice))persistenceFail(C.INVALID,'Choose yes or stop.');
   return withSession(found,session,async ctx=>{
-   const {db,tenantId}=ctx,contact=await preference(ctx);
-   if(!contact||!(choice==='allow'?contact.canAllow:contact.canStop))return true;
+   const {db,tenantId}=ctx,emails=await preference(ctx);
+   if(!emails||!(choice==='allow'?emails.canAllow:emails.canStop))return true;
    const {rows:[portalRow]}=await db.query('/*donor:actor*/ SELECT actor_identity_id FROM donor_portals WHERE tenant_id=$1',[tenantId]);
-   const actor=portalRow.actor_identity_id,action=choice==='allow'?'grant':'withdraw',version=contact.version+1,contactId=contact.contact_id;
+   const actor=portalRow.actor_identity_id;
    await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);
-   const decision={db,tenantId,actor,at:new Date().toISOString()},body={requestId:randomUUID(),action,reason:DONOR_REASON};
-   await marketingOnce(decision,{operation:'donor-portal-email',contactId,body},async()=>{
-    await recordMarketingDecision(decision,{contactId,partyId:contact.party_id,contactVersion:contact.contact_version,partyVersion:contact.party_version},body,version);
-    return {contactId,version,action};
-   });
-   await recordAction(ctx,choice==='allow'?'email_allowed':'email_stopped',contactId);
+   const answer={db,tenantId,actor,at:new Date().toISOString()};
+   const record=async(contact,action,version)=>{
+    const {contactId}=contact,body={requestId:randomUUID(),action,reason:DONOR_REASON};
+    await marketingOnce(answer,{operation:'donor-portal-email',contactId,body},async()=>{
+     await recordMarketingDecision(answer,contact,body,version);
+     return {contactId,version,action};
+    });
+   };
+   if(choice==='stop')for(const contact of emails.toStop){
+    await record(contact,'withdraw',contact.version+1);
+    await recordAction(ctx,'email_stopped',contact.contactId);
+   }else{
+    const {own}=emails;
+    let version=own.version;
+    // A yes that an earlier record's no still overrides is withdrawn first: a yes is never recorded over a yes.
+    if(own.consent==='granted')await record(own,'withdraw',++version);
+    await record(own,'grant',++version);
+    await recordAction(ctx,'email_allowed',own.contactId);
+   }
    return true;
   });
  }

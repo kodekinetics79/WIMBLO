@@ -96,10 +96,10 @@ const donorEmail=`CREATE FUNCTION public.wimblo_crm_donor_email() RETURNS text L
     AND s.token_sha256=${sha("current_setting('wimblo.donor_session',true)")}
   $fn$`;
 
-// True only for an email contact of the signed-in donor, with the signed-in address.
-const donorProof=`CREATE FUNCTION public.wimblo_crm_donor_proof(contact uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+// The signed-in donor's own answer: a no for any email contact of their person, a yes only for the address they proved.
+const donorProof=`CREATE FUNCTION public.wimblo_crm_donor_proof(contact uuid,decision text) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $fn$
    SELECT EXISTS(SELECT 1 FROM public.contact_points c WHERE c.tenant_id=public.wimblo_current_tenant() AND c.contact_id=contact AND c.type='email'
-     AND lower(c.normalized_value)=public.wimblo_crm_donor_email()
+     AND (decision='withdraw' OR decision='grant' AND lower(c.normalized_value)=public.wimblo_crm_donor_email())
      AND (public.wimblo_crm_party_group(c.party_id))[1]=public.wimblo_crm_donor_party(public.wimblo_crm_donor_email()))
   $fn$`;
 
@@ -139,9 +139,9 @@ const signInGuard=guardFunction('wimblo_crm_donor_sign_in_guard','Sign-in links 
      OR NEW.expires_at IS DISTINCT FROM transaction_timestamp()+interval '15 minutes' THEN
     ${refuse('A sign-in link needs an open portal and lasts fifteen minutes')}
    END IF;
-   IF (SELECT count(*) FROM public.donor_sign_ins s WHERE s.tenant_id=NEW.tenant_id AND s.email=NEW.email
-     AND s.created_at>NEW.created_at-interval '24 hours')>=5 THEN
-    ${refuse('Too many sign-in links for this address today','donor_link_limit')}
+   IF (SELECT count(*) FILTER (WHERE s.created_at>NEW.created_at-interval '15 minutes')>=3 OR count(*)>=20
+     FROM public.donor_sign_ins s WHERE s.tenant_id=NEW.tenant_id AND s.email=NEW.email AND s.created_at>NEW.created_at-interval '24 hours') THEN
+    ${refuse('Too many sign-in links for this address','donor_link_limit')}
    END IF;
   ELSIF (to_jsonb(NEW)-'used_at') IS DISTINCT FROM (to_jsonb(OLD)-'used_at') OR OLD.used_at IS NOT NULL
     OR NEW.used_at IS DISTINCT FROM transaction_timestamp() OR OLD.expires_at<=transaction_timestamp() OR NOT ${open} THEN
@@ -170,15 +170,22 @@ const eventGuard=guardFunction('wimblo_crm_donor_event_guard','Donor portal hist
   END IF;`);
 
 const DECISION='public.wimblo_crm_marketing_guard()';
+const HOLD='public.wimblo_crm_contact_hold_guard()';
+const HOLD_CURRENT="IF NEW.held AND EXISTS(SELECT 1 FROM public.parties p";
 const CONTACT="coalesce(to_jsonb(NEW)->>'contact_id',to_jsonb(NEW)->'result'->>'contactId')::uuid";
 export const DONOR_PORTAL_PATCHES=Object.freeze([
  // A signed-in donor may say yes or no for their own address.
  [DECISION,"AND (NOT coalesce(public.wimblo_crm_customization_role(actor) IN ('owner','admin')",
-  `AND NOT (coalesce(decision,'') IN ('grant','withdraw') AND public.wimblo_crm_donor_proof(${CONTACT}))
+  `AND NOT (coalesce(decision,'') IN ('grant','withdraw') AND public.wimblo_crm_donor_proof(${CONTACT},decision))
         AND (NOT coalesce(public.wimblo_crm_customization_role(actor) IN ('owner','admin')`],
  // Nobody else may record an answer as the donor's own.
  [DECISION,`OR coalesce(to_jsonb(NEW)->>'reason','')='${UNSUBSCRIBE_REASON}') THEN`,
-  `OR coalesce(to_jsonb(NEW)->>'reason','') IN ('${UNSUBSCRIBE_REASON}','${DONOR_REASON}')) THEN`]
+  `OR coalesce(to_jsonb(NEW)->>'reason','') IN ('${UNSUBSCRIBE_REASON}','${DONOR_REASON}')) THEN`],
+ // A hold is a member's act, so it cannot carry the words that mark an answer as the person's own.
+ [HOLD,HOLD_CURRENT,`IF NEW.reason IN ('${UNSUBSCRIBE_REASON}','${DONOR_REASON}') THEN
+      RAISE EXCEPTION 'These words are kept for the answer a person gives' USING ERRCODE='42501';
+     END IF;
+     ${HOLD_CURRENT}`]
 ].map(patch=>Object.freeze(patch)));
 
 const protect=table=>[
@@ -204,7 +211,7 @@ export const donorPortalMigrations=migration=>[
   ...guard('donor_session_guard','donor_sessions','wimblo_crm_donor_session_guard'),
   ...guard('donor_event_guard','donor_portal_events','wimblo_crm_donor_event_guard'),
   `REVOKE ALL ON FUNCTION public.wimblo_crm_donor_portal(text),public.wimblo_crm_donor_party(text),public.wimblo_crm_donor_email(),
-    public.wimblo_crm_donor_proof(uuid),public.wimblo_crm_donor_portal_guard(),public.wimblo_crm_donor_sign_in_guard(),
+    public.wimblo_crm_donor_proof(uuid,text),public.wimblo_crm_donor_portal_guard(),public.wimblo_crm_donor_sign_in_guard(),
     public.wimblo_crm_donor_session_guard(),public.wimblo_crm_donor_event_guard() FROM PUBLIC`,
   ...DONOR_PORTAL_PATCHES.map(([signature,before,after])=>patchFunction(signature,before,after)),
   repin(101)

@@ -7,12 +7,16 @@ import {createDonorPortalService} from '../../server/production/donorPortal/dono
 import {createFundraisingReceiptService} from '../../server/production/fundraisingReceipts.js';
 import {createGivingRepository} from '../../server/production/giving/givingRepository.js';
 import {createGivingService} from '../../server/production/giving/givingService.js';
-import {createContactPermissionService} from '../../server/production/contactPermissionService.js';
+import {checkContactPermissions,createContactPermissionService} from '../../server/production/contactPermissionService.js';
+import {createMarketingService} from '../../server/production/marketingService.js';
+import {marketingContact,marketingContactSource,marketingOnce,recordMarketingDecision} from '../../server/production/marketingRepository.js';
+import {UNSUBSCRIBE_REASON} from '../../server/persistence/campaignSendMigrations.js';
 import {DONOR_REASON} from '../../server/persistence/donorPortalMigrations.js';
 import {H,backup,mergeFixture,restoresEqual} from './partyMergeFixture.js';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const status=expected=>error=>error.status===expected;
+const denied=error=>(error.detail?.pgCode??error.code)==='42501';
 const refusedByDatabase=error=>['42501','23514','23503','23505'].includes(error.detail?.pgCode??error.code)||[403,409].includes(error.status);
 
 async function setup(t){
@@ -29,8 +33,8 @@ async function setup(t){
   try{return await fn(s);}finally{await s.query("SELECT set_config('wimblo.tenant_id','',false)");}
  });
  // An organization with fundraising set up and an open portal.
- async function organization(){
-  const w=await f.world({modules:['core','payments']}),T=w.tenantId,A=w.identityId;
+ async function organization(modules=['core','payments']){
+  const w=await f.world({modules}),T=w.tenantId,A=w.identityId;
   const auth=w.context(),caller={tenantId:T,actorRole:'owner',actorIdentityId:A};
   const designation=randomUUID();
   await w.q("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[T]);
@@ -75,7 +79,27 @@ async function setup(t){
   };
   const signIn=async email=>portals.signIn(await found(),await link(email));
   const dashboard=async session=>portals.dashboard(await found(),session);
-  return {...w,auth,slug,person,contact,gift,receipt,monthly,found,link,signIn,dashboard};
+  const permissions=createContactPermissionService({...f.deps,controlRepository:{listAssignmentMembers:async()=>[{identityId:A,role:'owner',displayName:'Ola Owner'}]}});
+  const history=async partyId=>(await w.run(()=>permissions.read({auth,partyId}),auth)).history;
+  // An answer as the donor's session would write it, receipt and all, so only the guard can refuse it.
+  const answerAs=(contactId,{session=null,action='grant',reason=DONOR_REASON}={})=>w.tx(async db=>{
+   if(session)await db.query("SELECT set_config('wimblo.donor_session',$1,true)",[session]);
+   await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[w.helperId]);
+   const {rows:[c]}=await db.query(`SELECT c.party_id,c.version,p.version AS party_version,(SELECT coalesce(max(version),0)+1 FROM marketing_contact_events e WHERE e.contact_id=c.contact_id) AS next
+    FROM contact_points c JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=c.party_id WHERE c.contact_id=$1`,[contactId]);
+   const ctx={db,tenantId:T,actor:w.helperId,at:new Date().toISOString()},body={requestId:randomUUID(),action,reason};
+   await marketingOnce(ctx,{operation:'donor-portal-email',contactId,body},async()=>{
+    await recordMarketingDecision(ctx,{contactId,partyId:c.party_id,contactVersion:c.version,partyVersion:c.party_version},body,Number(c.next));
+    return {contactId,version:Number(c.next),action};
+   });
+  });
+  const mailable=async contactId=>{
+   const [c]=await w.q('SELECT version FROM contact_points WHERE contact_id=$1',[contactId]);
+   return (await w.tx(db=>checkContactPermissions({db,tenantId:T},{channel:'email',recipients:[{contactId,contactVersion:c.version}]})))[0].allowed;
+  };
+  // Whether a campaign would send to this contact.
+  const campaignSends=async contactId=>marketingContact((await w.q(`${marketingContactSource} AND c.contact_id=$2`,[T,contactId]))[0]).eligible;
+  return {...w,auth,slug,person,contact,gift,receipt,monthly,found,link,signIn,dashboard,permissions,history,answerAs,mailable,campaignSends};
  }
  return {f,portals,sent,stopped,organization,asOwner};
 }
@@ -127,11 +151,24 @@ test('a link reaches only a known address, works once, expires and is capped, an
  await portals.signOut(found,session);
  assert.equal(await o.dashboard(session),null);
 
- // Five links a day for one address: this one has two already.
- for(let i=0;i<3;i++)assert.ok(await o.link('dana@example.invalid'),`link ${i}`);
+ // Three links in fifteen minutes for one address: this one has one already.
+ for(let i=0;i<2;i++)assert.ok(await o.link('dana@example.invalid'),`link ${i}`);
  const count=sent.length;
  assert.equal(await o.link('dana@example.invalid'),null);
  assert.equal(sent.length,count);
+});
+
+test('a few requests from a stranger do not lock a donor out for the day, and the day still has a limit',async t=>{
+ const {organization,asOwner}=await setup(t),o=await organization();
+ await o.person('Dana Donor','dana@example.invalid');await o.person('Eli Elsewhere','eli@example.invalid');
+ await o.link('eli@example.invalid');
+ const earlier=(email,count)=>asOwner(o.tenantId,async s=>{
+  for(let i=0;i<count;i++)await s.query("INSERT INTO donor_sign_ins(tenant_id,link_id,email,token_sha256,created_at,expires_at) VALUES($1,$2,$3,$4,now()-interval '2 hours',now()-interval '105 minutes')",[o.tenantId,randomUUID(),email,hash(randomUUID())]);
+ });
+ await earlier('dana@example.invalid',5);
+ assert.ok(await o.link('dana@example.invalid'),'five older requests leave the donor able to sign in');
+ await earlier('eli@example.invalid',19);
+ assert.equal(await o.link('eli@example.invalid'),null,'twenty in a day is the limit');
 });
 
 test('a donor sees only their own giving and receipts, and nothing across organizations',async t=>{
@@ -209,27 +246,80 @@ test('an email choice is recorded in the contact history as the donor’s own',a
  assert.deepEqual((await o.q('SELECT contact_id,action,reason FROM marketing_contact_events ORDER BY version')),
   [{contact_id:dana.contactId,action:'grant',reason:DONOR_REASON},{contact_id:dana.contactId,action:'withdraw',reason:DONOR_REASON}]);
 
- const permissions=createContactPermissionService({...f.deps,controlRepository:{listAssignmentMembers:async()=>[{identityId:o.identityId,role:'owner',displayName:'Ola Owner'}]}});
- const history=(await o.run(()=>permissions.read({auth:o.auth,partyId:dana.partyId}),o.auth)).history;
+ const history=await o.history(dana.partyId);
  assert.ok(history.every(row=>row.by==='The donor'),JSON.stringify(history));
 
- // The database takes a donor answer only for the signed-in address, and only with the donor's session.
- const forged=(contactId,{secret=null,action='grant',reason=DONOR_REASON}={})=>o.tx(async db=>{
-  if(secret)await db.query("SELECT set_config('wimblo.donor_session',$1,true)",[secret]);
-  await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[o.helperId]);
-  const {rows:[c]}=await db.query('SELECT c.party_id,c.version,p.version AS party_version FROM contact_points c JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=c.party_id WHERE c.contact_id=$1',[contactId]);
-  await db.query(`INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id,at)
-   VALUES($1,$2,$3,(SELECT coalesce(max(version),0)+1 FROM marketing_contact_events WHERE contact_id=$2),$4,$5,$6,$7,false,$8,$9,$10,date_trunc('milliseconds',now()))`,
-   [o.tenantId,contactId,c.party_id,c.version,c.party_version,action,action==='grant'?'granted':'withdrawn',reason,o.helperId,randomUUID()]);
- });
- await assert.rejects(()=>forged(eli.contactId,{secret:session}),refusedByDatabase);
- await assert.rejects(()=>forged(dana.contactId),refusedByDatabase);
- await assert.rejects(()=>o.tx(async db=>{
-  await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[o.identityId]);
-  await db.query(`INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id,at)
-   SELECT $1,c.contact_id,c.party_id,1,c.version,p.version,'grant','granted',false,$3,$4,$5,date_trunc('milliseconds',now()) FROM contact_points c JOIN parties p USING(tenant_id,party_id) WHERE c.contact_id=$2`,
-   [o.tenantId,eli.contactId,DONOR_REASON,o.identityId,randomUUID()]);
- }),refusedByDatabase,'staff cannot write an answer as the donor');
+ // The database takes a donor answer only for the donor's own person, and only with the donor's session.
+ await assert.rejects(()=>o.answerAs(eli.contactId,{session}),denied);
+ await assert.rejects(()=>o.answerAs(eli.contactId,{session,action:'withdraw'}),denied);
+ await assert.rejects(()=>o.answerAs(dana.contactId),denied);
+ await assert.rejects(()=>o.answerAs(eli.contactId),denied,'staff cannot write an answer as the donor');
+});
+
+test('only a yes or no on a contact reads as the donor’s act, and a hold cannot borrow the words',async t=>{
+ const {organization,asOwner}=await setup(t),o=await organization();
+ const dana=await o.person('Dana Donor','dana@example.invalid');
+ for(const reason of [DONOR_REASON,UNSUBSCRIBE_REASON]){
+  await assert.rejects(()=>o.run(()=>o.permissions.setHold({auth:o.auth,partyId:dana.partyId,body:{requestId:randomUUID(),expectedVersion:0,held:true,reason}}),o.auth),error=>error.code==='PERSISTENCE_INVALID');
+  await assert.rejects(()=>o.tx(async db=>{
+   await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[o.identityId]);
+   await db.query('INSERT INTO party_contact_holds(tenant_id,party_id,version,held,reason,actor_identity_id,request_id,request_sha256) VALUES($1,$2,1,true,$3,$4,$5,$6)',[o.tenantId,dana.partyId,reason,o.identityId,randomUUID(),H]);
+  }),denied);
+ }
+ // A hold already there with those words is still the member's act.
+ await asOwner(o.tenantId,s=>s.query('INSERT INTO party_contact_holds(tenant_id,party_id,version,held,reason,actor_identity_id,request_id,request_sha256) VALUES($1,$2,1,true,$3,$4,$5,$6)',[o.tenantId,dana.partyId,DONOR_REASON,o.identityId,randomUUID(),H]));
+ assert.deepEqual((await o.history(dana.partyId)).map(row=>[row.action,row.by]),[['hold','Ola Owner']]);
+});
+
+test('stopping covers every address of the donor, while yes covers only the one signed in with',async t=>{
+ const {portals,organization}=await setup(t),o=await organization();
+ const dana=await o.person('Dana Donor','dana@example.invalid'),work=randomUUID();
+ await o.contact(dana.partyId,'dana.work@example.invalid',work,false);
+ const eli=await o.person('Eli Elsewhere','eli@example.invalid');
+ const found=await o.found();
+ await portals.chooseEmail(found,await o.signIn('dana@example.invalid'),'allow');
+ assert.equal(await o.mailable(dana.contactId),true);
+ assert.equal(await o.mailable(work),false);
+
+ const session=await o.signIn('dana.work@example.invalid');
+ assert.equal((await o.dashboard(session)).emails.canStop,true);
+ await portals.chooseEmail(found,session,'stop');
+ assert.equal(await o.mailable(dana.contactId),false,'campaigns use the primary address');
+ assert.equal(await o.campaignSends(dana.contactId),false);
+ assert.deepEqual((await o.q("SELECT contact_id FROM marketing_contact_events WHERE action='withdraw'")).map(e=>e.contact_id).sort(),[dana.contactId,work].sort());
+ assert.deepEqual((await o.dashboard(session)).emails,{allowed:false,stopped:true,held:false,canAllow:false,canStop:false});
+
+ // The database allows exactly that: a no for any address of this donor, a yes for none but the proven one.
+ const third=randomUUID();
+ await o.contact(dana.partyId,'dana.old@example.invalid',third,false);
+ await assert.rejects(()=>o.answerAs(dana.contactId,{session}),denied);
+ await assert.rejects(()=>o.answerAs(third,{session}),denied);
+ await assert.rejects(()=>o.answerAs(eli.contactId,{session,action:'withdraw'}),denied);
+ await o.answerAs(third,{session,action:'withdraw'});
+});
+
+test('the portal shows the answer campaigns use, and lets the donor agree again',async t=>{
+ const {portals,organization}=await setup(t),o=await organization();
+ const dana=await o.person('Dana Donor','dana@example.invalid'),old=await o.person('Dana Before','before@example.invalid');
+ const found=await o.found(),session=await o.signIn('dana@example.invalid');
+ await portals.chooseEmail(found,session,'allow');
+ await o.answerAs(old.contactId,{session:await o.signIn('before@example.invalid'),action:'withdraw'});
+ await o.merge(old.partyId,dana.partyId);
+ assert.equal(await o.campaignSends(dana.contactId),false);
+ const shown=(await o.dashboard(session)).emails;
+ assert.deepEqual([shown.allowed,shown.stopped,shown.canAllow],[false,true,true]);
+ await portals.chooseEmail(found,session,'allow');
+ assert.equal(await o.campaignSends(dana.contactId),true);
+ assert.equal((await o.dashboard(session)).emails.allowed,true);
+});
+
+test('Marketing’s decision history names the donor, not a member',async t=>{
+ const {f,portals,organization}=await setup(t),o=await organization(['core','payments','marketing']);
+ const dana=await o.person('Dana Donor','dana@example.invalid');
+ await portals.chooseEmail(await o.found(),await o.signIn('dana@example.invalid'),'allow');
+ const marketing=createMarketingService(f.deps);
+ const {events}=await o.run(()=>marketing.get({auth:o.auth,contactId:dana.contactId}),o.auth);
+ assert.deepEqual(events.map(event=>[event.action,event.chosenBy]),[['grant','donor']]);
 });
 
 test('the database keeps sessions tied to a used link, and donor history is kept',async t=>{

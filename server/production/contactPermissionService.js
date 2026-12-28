@@ -126,11 +126,13 @@ export function createContactPermissionService(options){
   const names=new Map(members.map(member=>[member.identityId,member.displayName]));
   const by=id=>names.get(id)??'A former member';
   const latest=result.hold.held[0];
+  // Only a yes or no on a contact can be the person's own act; the database keeps those words for it.
+  const answered=row=>Boolean(row.contact_id)&&(row.action==='grant'||row.action==='withdraw');
   return {...result,
    hold:{held:Boolean(latest),version:result.hold.version,...(latest?{reason:latest.reason,setBy:by(latest.actor_identity_id),at:iso(latest.at)}:{})},
    history:result.history.map(row=>({at:iso(row.at),action:row.action,...(row.contact_id?{contactId:row.contact_id,value:row.value}:{}),reason:row.reason,
-    // Only the holder of a campaign link can record this reason; the row names the sender because it needs a member.
-    by:row.reason===UNSUBSCRIBE_REASON&&row.action==='withdraw'?'The recipient':row.reason===DONOR_REASON?'The donor':by(row.actor_identity_id)}))};
+    // Only the holder of a campaign link or a donor session can record these; the row names a member because it needs one.
+    by:answered(row)&&row.reason===UNSUBSCRIBE_REASON&&row.action==='withdraw'?'The recipient':answered(row)&&row.reason===DONOR_REASON?'The donor':by(row.actor_identity_id)}))};
  }
 
  function decide({auth,contactId,body}){
@@ -161,6 +163,7 @@ export function createContactPermissionService(options){
  function setHold({auth,partyId,body}){
   return access(auth,true,async ctx=>{
    const {db,tenantId,actor}=ctx,{requestId,expectedVersion,held,reason}=body;
+   if([UNSUBSCRIBE_REASON,DONOR_REASON].includes(String(reason).trim()))persistenceFail(C.INVALID,'Write the reason in your own words.');
    const hash=recordChecksum({operation:'contact-hold',partyId,body});
    const answered=(rows,replayed)=>({requestId,partyId,held,version:expectedVersion+rows,replayed});
    const {rows:prior}=await db.query(`/*permission:request*/ SELECT actor_identity_id,request_sha256 FROM party_contact_holds
