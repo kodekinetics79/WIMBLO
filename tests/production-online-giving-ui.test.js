@@ -187,3 +187,11 @@ test('every monthly gift can be reached, however many there are',async()=>{
  await broken.click('Load more monthly gifts');assert.match(broken.html(),/role="alert"/);assert.match(broken.html(),/Bo Hart/);
  down=false;await broken.click('Load more monthly gifts');assert.match(broken.html(),/Cy Moss/);assert.doesNotMatch(broken.html(),/role="alert"/);
 });
+
+test('a refused giving page moves focus to the first field that is wrong',async()=>{
+ const ui=screen(server());await ui.mount();await ui.click('New giving page');
+ const form=ui.find(node=>node.type==='form'),asked=[];let focused=0;
+ form.props.ref.current={querySelector:selector=>{asked.push(selector);return {focus:()=>focused++};}};
+ await ui.submit();
+ assert.deepEqual(asked,['[aria-invalid="true"]']);assert.equal(focused,1);assert.equal(ui.posted().length,0);
+});

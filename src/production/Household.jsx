@@ -13,7 +13,7 @@ export default function Household({client,party,writable=false,giving=false,onOp
   const {partyId,status,version}=party;
   const path='/crm/parties/'+encodeURIComponent(partyId)+'/household';
   const [state,setState]=useState(initial);
-  const scope=useRef(null),section=useRef(null),feedback=useRef(null),opener=useRef(null),sent=useRef(null);
+  const scope=useRef(null),section=useRef(null),feedback=useRef(null),opener=useRef(null),sent=useRef(null),removing=useRef(null);
   const hold=useLoadFocus();
   const current=token=>token&&scope.current===token;
   function update(token,patch){
@@ -52,7 +52,11 @@ export default function Household({client,party,writable=false,giving=false,onOp
   const {data,loading,failed,totals,totalsFailed,form,values,found,leaving,busy,error,invalid,conflict,notice}=visible;
 
   useEffect(()=>{if(form)section.current?.querySelector('form input')?.focus();},[form]);
-  useEffect(()=>{if(leaving)section.current?.querySelector('[data-confirm]')?.focus();},[leaving]);
+  useEffect(()=>{
+    if(leaving)section.current?.querySelector('[data-confirm]')?.focus();
+    // Cancel: the Remove button was replaced by the question, so it is found again once it is back.
+    else if(removing.current){section.current?.querySelector(`[data-remove="${removing.current}"]`)?.focus();removing.current=null;}
+  },[leaving]);
   useEffect(()=>{
     if(!hold.claim())return;
     if(invalid)section.current?.querySelector('[aria-invalid="true"]')?.focus();
@@ -69,6 +73,7 @@ export default function Household({client,party,writable=false,giving=false,onOp
     update(token,{...clear,notice:'',...patch});
   }
   function cancel(){
+    removing.current=leaving;
     update(token,clear);
     opener.current?.focus?.();
   }
@@ -160,7 +165,7 @@ export default function Household({client,party,writable=false,giving=false,onOp
           {total?<p>Gave {line(total)}</p>:null}
           <div className="household-actions">
             {member.partyId!==partyId?<button type="button" aria-label={'Open '+member.displayName} disabled={busy} onClick={()=>visit(member.partyId)}>Open</button>:null}
-            {editable&&leaving!==member.partyId?<button type="button" className="quiet" aria-label={'Remove '+member.displayName+' from the household'} disabled={busy}
+            {editable&&leaving!==member.partyId?<button type="button" className="quiet" data-remove={member.partyId} aria-label={'Remove '+member.displayName+' from the household'} disabled={busy}
               onClick={event=>open({leaving:member.partyId},event)}>Remove</button>:null}
           </div>
           {editable&&leaving===member.partyId?<div role="group" aria-label={'Remove '+member.displayName}>

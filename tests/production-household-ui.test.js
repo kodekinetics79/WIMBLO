@@ -151,3 +151,11 @@ test('create again after the household ended: a new ID, so the server does not r
  const [first,again]=h.calls.filter(c=>c.method==='POST'&&c.url.endsWith('/household'));
  assert.notEqual(again.body.householdId,first.body.householdId);
 });
+
+test('cancelling a removal returns keyboard focus to the Remove button that had been replaced',async()=>{
+ const h=await open(reads(home()));
+ await h.press('Remove Omar Haddad from the household');
+ await h.press('Cancel');
+ assert.equal(h.button('Remove Omar Haddad from the household').props['data-remove'],omar);
+ assert.match(readFileSync(new URL('../src/production/Household.jsx',import.meta.url),'utf8'),/\[data-remove="\$\{removing\.current\}"\]/);
+});

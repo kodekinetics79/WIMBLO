@@ -3,6 +3,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import RelationshipCreate from './RelationshipCreate.jsx';
 import {selectField,textField} from './FundraisingFields.jsx';
+import {useFocusFirstError} from './FundraisingStates.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {designationOptions} from './fundraisingLabels.js';
 import {centsToDecimal,formatMoney,parseMoneyToCents} from './fundraisingMoney.js';
@@ -78,7 +79,9 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
  const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write),stoppable=canStop??writable;
  const [view,setView]=useState(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
  const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[arrived,setArrived]=useState(null);
+ const [refusals,setRefusals]=useState(0),pageForm=useRef(null);
  const flight=useRef(false),latest=useRef(0),said=useRef(null);
+ useFocusFirstError(pageForm,refusals);
 
  async function load(){
   const turn=++latest.current;
@@ -139,7 +142,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   event.preventDefault();
   const {page,draft}=editor,checked=checkPage(draft,!page);
   setEditor({...editor,errors:checked.errors,problem:''});
-  if(!checked.ok)return;
+  if(!checked.ok)return setRefusals(count=>count+1);
   return save(()=>client.request(page?`/giving/pages/${page.pageId}`:'/giving/pages',{method:page?'PUT':'POST',
     body:page?{...checked.body,expectedVersion:page.version}:checked.body}),page?'Page saved.':'Page created.',
    (message,error)=>setEditor(current=>current&&{...current,problem:error?.status===409&&error.code!=='CONFLICT_REFUSED'
@@ -244,7 +247,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   </FundraisingDialog>:null}
 
   {editor?<FundraisingDialog title={editor.page?'Edit giving page':'New giving page'} idPrefix="og-page" onClose={()=>{if(!busy)setEditor(null);}}>
-   <form className="fr-form" noValidate onSubmit={savePage}>
+   <form className="fr-form" noValidate ref={pageForm} onSubmit={savePage}>
     {editor.problem?<div role="alert" className="prod-inline-error">{editor.problem}</div>:null}
     {textField({prefix:'og',name:'title',label:'Title',value:editor.draft.title,onChange:typed,error:errors.title,required:true,maxLength:120})}
     {editor.page?null:textField({prefix:'og',name:'slug',label:'Page address',value:editor.draft.slug,onChange:typed,error:errors.slug,required:true,maxLength:80,

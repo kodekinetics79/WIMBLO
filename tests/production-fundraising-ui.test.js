@@ -1565,3 +1565,17 @@ test('emailing a receipt confirms the address on file before sending, and says w
   const alert=find(after,node=>node.props?.role==='alert');
   assert.equal(textOf(alert),'It was not sent.');assert.equal(typeof find(after,node=>typeof node.props?.ref==='function')?.props.ref,'function','focus moves to the explanation');
 });
+
+// The control that was used disappears when a donor is chosen or changed, so focus would otherwise fall to <body>.
+test('choosing or changing a donor moves keyboard focus to the control that replaced the one used',async()=>{
+  const h=hookHarness('src/production/FundraisingDonorPicker.jsx'),focused=[];
+  const props={client:stubClient({'GET /crm/parties':{parties:[donor]}}),value:null,onChange(){},delay:0};
+  const target=name=>({focus:()=>focused.push(name)});
+  let tree=h.render(props);find(tree,node=>node.type==='input').props.onChange({target:{value:'ave'}});h.render(props);
+  h.effects().at(-1).fn();await flush();tree=h.render(props);
+  find(tree,node=>node.type==='button').props.onClick();
+  tree=h.render({...props,value:donor});find(tree,node=>node.type==='button').props.ref.current=target('change');h.effects()[0].fn();
+  buttonLabelled(tree,'Change donor').props.onClick();
+  tree=h.render(props);find(tree,node=>node.type==='input').props.ref.current=target('search');h.effects()[0].fn();
+  assert.deepEqual(focused,['change','search']);
+});
