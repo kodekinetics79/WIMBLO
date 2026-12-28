@@ -301,7 +301,7 @@ test('real PG imports and reverses 10,000 people within the application pool lim
  assert.equal(receipt.reversedCount,10000);
  const counts=await f.query(a.tenantId,"SELECT count(*) FILTER (WHERE status='inactive')::integer AS retired,count(*)::integer AS n FROM parties WHERE tenant_id=$1",[a.tenantId]);
  assert.deepEqual(counts.rows[0],{retired:10000,n:20000});
- // A later file that changes every existing record is the slowest path: it writes one row at a time.
+ // A later file that changes every existing record updates them in the same bounded batches.
  const update={...a,entityType:'people',csv:many('seed').replaceAll('Synthetic seed','Renamed seed'),sourceSystem:'seed-source',idempotencyKey:randomUUID()};
  const second=await timed('update preview',()=>service.previewEntity(update));
  assert.equal(second.updatedCount,10000);

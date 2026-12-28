@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {createCrmImportService,parsePeopleCsv,parseCsv} from '../server/production/crmImportService.js';
 import {parseExtendedCsv} from '../server/production/crmImportEntities.js';
-import {IMPORT_LIMITS,suggestColumns} from '../shared/peopleCsvMapping.js';
+import {IMPORT_LIMITS,readPeopleCsv,suggestColumns} from '../shared/peopleCsvMapping.js';
 
 const HEADER='external_key,display_name,first_name,last_name';
 const people=count=>[HEADER,...Array.from({length:count},(_,i)=>`K${i},Person ${i},Person,N${i}`)].join('\n')+'\n';
@@ -54,6 +55,9 @@ test('common export column names are matched automatically, each column once',()
   {externalKey:'Contact ID',displayName:'Full Name',firstName:'FirstName',lastName:'LastName'});
  assert.deepEqual(suggestColumns('organizations',['Account ID','Account Name']),
   {externalKey:'Account ID',displayName:'Account Name',legalName:''});
+ // An account can be a household, so a person's own number wins over it.
+ for(const own of ['Contact ID','Supporter ID','Constituent Number'])
+  assert.equal(suggestColumns('people',['Account Number',own]).externalKey,own);
  // The template name wins over an alias, whatever the column order.
  assert.equal(suggestColumns('people',['ID','external_key']).externalKey,'external_key');
  // Unknown names are left for the person to choose.
@@ -84,4 +88,22 @@ test('commit writes changed people in bounded batches too',async()=>{
  assert.equal(result.updatedCount,1201);
  for(const marker of ['import-party:update','import-person:update','import-map:update','import-party-event:insert'])
   assert.equal(calls.filter(call=>call.marker===marker).length,3,marker);
+});
+
+// A malformed quote at the end proves the parser stopped at the limit instead of reading on.
+test('the parser stops at the row and column limits without reading the rest of the file',()=>{
+ const unread='"a"b\n';
+ assert.throws(()=>readPeopleCsv(people(10001)+unread),/row limit/);
+ assert.throws(()=>readPeopleCsv(Array(65).fill('h').join(',')+',x\n'+unread),/headers/);
+ assert.throws(()=>readPeopleCsv(HEADER+'\n'+','.repeat(64)+'\n'+unread),/column limit/);
+ assert.throws(()=>readPeopleCsv(HEADER+'\n'+'a'.repeat(5000)+'\n'+unread),/cell limit/);
+ assert.equal(readPeopleCsv(people(10000)+'\n\n').matrix.length,10001);
+ assert.equal(readPeopleCsv(HEADER+'\n'+','.repeat(63)).matrix[1].length,64);
+});
+
+test('a file of 1.4 million short rows is refused inside a small heap',()=>{
+ const script=`import {readPeopleCsv} from ${JSON.stringify(new URL('../shared/peopleCsvMapping.js',import.meta.url).href)};
+try{readPeopleCsv('a\\n'.repeat(1400000));}catch(error){console.log(error.message);}`;
+ const child=spawnSync(process.execPath,['--max-old-space-size=128','--input-type=module','-e',script],{encoding:'utf8'});
+ assert.equal(child.stdout.trim(),'CSV row limit was exceeded.',child.stderr.slice(-300));
 });

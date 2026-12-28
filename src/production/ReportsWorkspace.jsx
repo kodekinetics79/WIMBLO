@@ -123,7 +123,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const importCountKeys=['rowCount','validCount','invalidCount','insertedCount','updatedCount','unchangedCount'];
 const confirmedPeopleBatch=(batch,expected)=>Boolean(batch&&batch.status==='committed'&&UUID.test(batch.batchId)&&
   /^[a-f0-9]{64}$/.test(batch.sourceSha256)&&Number.isSafeInteger(batch.version)&&batch.version>=2&&
-  importCountKeys.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount>0&&batch.rowCount<=1000&&
+  importCountKeys.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount>0&&batch.rowCount<=IMPORT_LIMITS.maxRows&&
   batch.validCount===batch.rowCount&&batch.invalidCount===0&&batch.insertedCount+batch.updatedCount+batch.unchangedCount===batch.validCount&&
   (batch.entityType===undefined||batch.entityType==='people')&&(batch.sourceSystem===undefined||batch.sourceSystem==='wimblo-ui')&&
   (!expected||(batch.batchId===expected.batchId&&batch.sourceSha256===expected.sourceSha256&&batch.version===expected.version+1&&
@@ -404,7 +404,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
     const file=event.target.files?.[0];if(!file)return;
     const run=++fileRun.current;review.current=null;setImportMapping(null);setFileName('');clearImportApproval();
     try{
-      if(file.size>IMPORT_LIMITS.maxBytes)throw new Error('CSV byte limit was exceeded. Choose a file no larger than 1 MiB.');
+      if(file.size>IMPORT_LIMITS.maxBytes)throw new Error('CSV byte limit was exceeded. Choose a file no larger than 4 MiB.');
       const source=typeof file.arrayBuffer==='function'?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer()):await file.text();
       if(run!==fileRun.current)return;
       const {headers}=readPeopleCsv(source),mapping=Object.fromEntries(Object.entries(DEFAULT_PEOPLE_MAPPING).map(([field,header])=>[field,headers.includes(header)?header:'']));
