@@ -12,16 +12,17 @@ const iso=value=>value?new Date(value).toISOString():null;
 
 // One row per contact with its latest answer, and whether the person it belongs to now is held or active. `earlier_at` is migration 85's rule, one contact type at a time: a yes
 // on the current record does not stand when an earlier record of the same person said no at or after it.
-// It starts from the merge group, fenced with OFFSET 0, so old table statistics cannot make it scan every contact per row.
+// The merge group is worked out once per contact, and OFFSET 0 keeps it that way: inside a filter, a plan made from old
+// table statistics can call the function again for every row it scans.
 const contactSql=`SELECT c.contact_id,c.party_id,c.type,c.normalized_value,c.display_value,c.is_primary,c.version AS contact_version,
  (c.status='active' AND c.import_retired_at IS NULL) AS contact_active,p.version AS party_version,p.status='merged' AS retained,
- (public.wimblo_crm_party_group(c.party_id))[1] IN (SELECT public.wimblo_crm_held_parties()) AS held,
+ g.ids[1] IN (SELECT public.wimblo_crm_held_parties()) AS held,
  EXISTS (SELECT 1 FROM parties now_record LEFT JOIN people person ON person.tenant_id=now_record.tenant_id AND person.party_id=now_record.party_id
-  WHERE now_record.tenant_id=c.tenant_id AND now_record.party_id=(public.wimblo_crm_party_group(c.party_id))[1]
+  WHERE now_record.tenant_id=c.tenant_id AND now_record.party_id=g.ids[1]
    AND now_record.status='active' AND now_record.import_retired_at IS NULL AND coalesce(person.is_deceased,false)=false) AS person_active,
  d.version,d.consent,d.suppressed,d.contact_version AS decision_contact_version,d.party_id AS decision_party_id,d.at,
  CASE WHEN d.consent='granted' AND p.status<>'merged' THEN (
-  SELECT max(w.at) FROM unnest(public.wimblo_crm_party_group(c.party_id)) AS member(party_id)
+  SELECT max(w.at) FROM unnest(g.ids) AS member(party_id)
   JOIN LATERAL (SELECT o.tenant_id,o.contact_id FROM contact_points o WHERE o.tenant_id=c.tenant_id AND o.type=c.type
     AND o.party_id=member.party_id AND member.party_id<>c.party_id OFFSET 0) other ON true
   JOIN LATERAL (SELECT e.action,e.at FROM marketing_contact_events e WHERE e.tenant_id=other.tenant_id
@@ -29,6 +30,7 @@ const contactSql=`SELECT c.contact_id,c.party_id,c.type,c.normalized_value,c.dis
   WHERE w.action<>'grant' AND w.at>=d.at
  ) END AS earlier_at
  FROM contact_points c JOIN parties p ON p.tenant_id=c.tenant_id AND p.party_id=c.party_id
+ CROSS JOIN LATERAL (SELECT public.wimblo_crm_party_group(c.party_id) AS ids OFFSET 0) g
  LEFT JOIN LATERAL (SELECT version,consent,suppressed,contact_version,party_id,at FROM marketing_contact_events
    WHERE tenant_id=c.tenant_id AND contact_id=c.contact_id ORDER BY version DESC LIMIT 1) d ON true
  WHERE c.tenant_id=$1 AND c.type IN ('email','phone','address')`;
