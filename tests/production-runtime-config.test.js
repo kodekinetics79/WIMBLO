@@ -217,7 +217,10 @@ test('online giving is off without its keys and refuses anything but Stripe test
  const keys={STRIPE_TEST_SECRET_KEY:'sk_test_abc123',STRIPE_TEST_WEBHOOK_SECRET:'whsec_abc123'},read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
  for(const off of [{},{STRIPE_TEST_SECRET_KEY:'',STRIPE_TEST_WEBHOOK_SECRET:''}])assert.equal(read(off).giving,null);
  const on=read(keys);
- assert.deepEqual(on.giving,{secretKey:keys.STRIPE_TEST_SECRET_KEY,webhookSecret:keys.STRIPE_TEST_WEBHOOK_SECRET});
+ assert.deepEqual(on.giving,{secretKey:keys.STRIPE_TEST_SECRET_KEY,webhookSecret:keys.STRIPE_TEST_WEBHOOK_SECRET,monthly:false});
+ // Monthly gifts wait for the operator to say that the webhook endpoint has their events.
+ for(const [GIVING_MONTHLY,monthly] of [['on',true],['off',false],['',false]])assert.equal(read({...keys,GIVING_MONTHLY}).giving.monthly,monthly);
+ for(const GIVING_MONTHLY of ['true','1','ON',' on'])assert.throws(()=>read({...keys,GIVING_MONTHLY}),error=>error.configuration===true&&/GIVING_MONTHLY/.test(error.message));
  assert.doesNotMatch(JSON.stringify(on.publicMetadata()),/sk_test|whsec/);
  for(const bad of [{STRIPE_TEST_WEBHOOK_SECRET:undefined},{STRIPE_TEST_SECRET_KEY:undefined},{STRIPE_TEST_SECRET_KEY:'sk_live_abc123'},{STRIPE_TEST_SECRET_KEY:'rk_test_abc123'},{STRIPE_TEST_WEBHOOK_SECRET:'abc123'}])
   assert.throws(()=>read({...keys,...bad}),error=>error.configuration===true&&!/abc123/.test(error.message));
