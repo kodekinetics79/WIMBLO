@@ -33,14 +33,14 @@ const measures=row=>{
 };
 
 // Posted gifts only; fee payments only when asked for; one currency per tenant (the base currency).
-const GIFT_FILTER=`g.tenant_id=$1 AND g.status='posted' AND g.currency=$2 AND ($3::boolean OR g.gift_type<>'fee_payment') AND ($4::date IS NULL OR g.gift_date>=$4::date) AND ($5::date IS NULL OR g.gift_date<=$5::date)`;
+export const GIFT_FILTER=`g.tenant_id=$1 AND g.status='posted' AND g.currency=$2 AND ($3::boolean OR g.gift_type<>'fee_payment') AND ($4::date IS NULL OR g.gift_date>=$4::date) AND ($5::date IS NULL OR g.gift_date<=$5::date)`;
 const GIFT_MEASURES=`COUNT(*)::text AS gift_count, COUNT(DISTINCT COALESCE(merged.person_id,g.party_id))::text AS donor_count, COALESCE(SUM(g.amount_cents) FILTER (WHERE g.gift_type<>'in_kind'),0)::text AS cash_cents, COALESCE(SUM(g.amount_cents) FILTER (WHERE g.gift_type='in_kind'),0)::text AS noncash_cents`;
 // Designation rows add each allocation's amount, so one gift split across designations counts once per designation it touches.
 const ALLOCATION_MEASURES=`COUNT(DISTINCT g.gift_id)::text AS gift_count, COUNT(DISTINCT COALESCE(merged.person_id,g.party_id))::text AS donor_count, COALESCE(SUM(a.amount_cents) FILTER (WHERE g.gift_type<>'in_kind'),0)::text AS cash_cents, COALESCE(SUM(a.amount_cents) FILTER (WHERE g.gift_type='in_kind'),0)::text AS noncash_cents`;
 // The fiscal year a gift counts in: its latest reviewed assignment, otherwise derived from the gift date and the start month parameter.
 export const fiscalStartSql=month=>`COALESCE((SELECT fa.fiscal_start_year FROM fundraising_fiscal_assignments fa WHERE fa.tenant_id=g.tenant_id AND fa.gift_id=g.gift_id ORDER BY fa.assignment_version DESC LIMIT 1),(EXTRACT(YEAR FROM g.gift_date)::int - CASE WHEN ${month}::int=1 OR EXTRACT(MONTH FROM g.gift_date)::int>=${month}::int THEN 0 ELSE 1 END))`;
 // Merged records count as one donor. A source is merged once, so this join never repeats a gift.
-const PEOPLE=`LEFT JOIN (SELECT m.source_party_id,(public.wimblo_crm_party_group(m.source_party_id))[1] AS person_id FROM crm_party_merges m WHERE m.tenant_id=$1) merged ON merged.source_party_id=g.party_id`;
+export const PEOPLE=`LEFT JOIN (SELECT m.source_party_id,(public.wimblo_crm_party_group(m.source_party_id))[1] AS person_id FROM crm_party_merges m WHERE m.tenant_id=$1) merged ON merged.source_party_id=g.party_id`;
 const FISCAL_START=fiscalStartSql('$6');
 
 // Each template is complete, constant SQL; the caller binds [tenant,currency,includeFees,from,to] then the template extras (fiscal start month, row limit).

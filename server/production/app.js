@@ -48,6 +48,7 @@ import {createFundraisingRepository} from './fundraisingRepository.js';
 import {createFundraisingService} from './fundraisingService.js';
 import {installFundraisingRoutes} from './fundraisingRoutes.js';
 import {createFundraisingSummary} from './fundraisingSummary.js';
+import {createFundraisingRetention} from './fundraisingRetention.js';
 import {createFundraisingReceiptService} from './fundraisingReceipts.js';
 import {installFundraisingReceiptRoutes} from './fundraisingReceiptRoutes.js';
 import {createAnnualReceiptService} from './fundraisingAnnualReceipts.js';
@@ -167,7 +168,8 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const volunteerRepository=createVolunteerRepository({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))});
  const eventsRepository=createEventsRepository({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))});
  const grantsRepository=createGrantsRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
- const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
+ const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
+  retention:createFundraisingRetention({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  return {
   controlRepository,
   identityService,passwordResetService,
