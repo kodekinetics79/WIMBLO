@@ -216,16 +216,19 @@ test('the application role receives only the grants it needs, and its name is va
  const payments=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events'];
  const giving=['giving_accounts','giving_pages','online_monthly_gifts','online_donations','online_donation_events'];
  const registration=['event_public_pages','event_online_registrations','event_online_events'];
+ const donor=['donor_portals','donor_sign_ins','donor_sessions','donor_portal_events'];
  const service=['service_requests','service_queues','service_cases','service_case_tasks'];
  const membership=['membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues'];
  const marketing=['marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events','marketing_sends'];
  // Events and Volunteer grant column updates on two tables each, online giving on three. Online giving also has three lookups, campaign email two. Marketing records are append-only.
  assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+22+20+events.length+volunteers.length+marketing.length+membership.length+service.length+payments.length+giving.length+intelligence.length+18
   // Public registration: three narrowed tables, column updates on two of them and three functions.
-  +registration.length+2+3);
+  +registration.length+2+3
+  // Donor portal: four narrowed tables, column updates on three of them and four functions.
+  +donor.length+3+4);
  assert.ok(grants.includes('GRANT USAGE ON SCHEMA wimblo_platform TO wimblo_app'));
  for(const table of TENANT_TABLES.filter(name=>!['tenants','object_metadata','crm_party_merges','crm_report_schedules','crm_notices','sales_products'].includes(name))){
-  const expected=[...events,...volunteers,...marketing,...membership,...service,...payments,...giving,...registration,...intelligence,'grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_receipt_policies','fundraising_document_files','party_contact_holds','accounting_export_batches','accounting_export_entries'].includes(table)
+  const expected=[...events,...volunteers,...marketing,...membership,...service,...payments,...giving,...registration,...donor,...intelligence,'grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_receipt_policies','fundraising_document_files','party_contact_holds','accounting_export_batches','accounting_export_entries'].includes(table)
    ?`GRANT SELECT, INSERT ON ${table} TO wimblo_app`
    :['marketing_deliveries','crm_households','crm_household_members','crm_connections','crm_party_profiles','crm_directory_views','crm_documents','crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings','fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts','grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments','fundraising_giving_statements'].includes(table)
     ?`GRANT SELECT, INSERT, UPDATE ON ${table} TO wimblo_app`

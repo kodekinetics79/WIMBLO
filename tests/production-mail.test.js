@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor,createReceiptMailer,receiptDeliveryFor,campaignDeliveryFor} from '../server/production/mail.js';
+import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor,createReceiptMailer,receiptDeliveryFor,campaignDeliveryFor,createDonorLinkMailer,donorLinkDeliveryFor} from '../server/production/mail.js';
 
 const invite={email:'new@example.test',token:'abc.def~1',expiresAt:'2026-12-30T10:00:00.000Z'};
 const mailer=(fetch,log=()=>{})=>createInvitationMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',fetch,log});
@@ -109,4 +109,17 @@ test('a campaign email goes through the broadcast stream with the address, the l
  assert.equal(campaignDeliveryFor({appOrigin:config.appOrigin,mail:config.campaignMail}),null);
  const refusing=campaignDeliveryFor(config,{log:()=>{},fetch:async()=>({ok:false,status:422,json:async()=>({ErrorCode:406})})});
  await assert.rejects(refusing(message),{refused:true,errorCode:406});
+});
+
+test('a donor sign-in email names the organization and carries the link in the fragment of its own portal',async()=>{
+ const calls=[],send=createDonorLinkMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',
+  fetch:async(url,init)=>{calls.push(JSON.parse(init.body));return {ok:true,json:async()=>({ErrorCode:0})};},log:()=>{}});
+ await send({email:'donor@example.test',token:'T'.repeat(43),expiresAt:'2026-12-30T10:00:00.000Z',organizationName:'Hope Fund',slug:'hope-1234abcd'});
+ const [body]=calls;
+ assert.equal(body.To,'donor@example.test');
+ assert.equal(body.Subject,'Your sign-in link for Hope Fund');
+ assert.ok(body.TextBody.includes(`https://app.wimblo.example/donor/hope-1234abcd#signin=${'T'.repeat(43)}`));
+ assert.ok(body.TextBody.includes('ends after 15 minutes'));
+ assert.deepEqual([body.TrackOpens,body.TrackLinks],[false,'None']);
+ assert.equal(donorLinkDeliveryFor({}),null);
 });

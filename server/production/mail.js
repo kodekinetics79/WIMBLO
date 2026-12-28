@@ -38,6 +38,14 @@ export const createPasswordResetMailer=options=>createLinkMailer({...options,sub
  event:'password_reset_email_failed',failure:'Password reset email was not accepted.',
  textFor:({linkOrigin,token,until})=>`Someone asked to reset the password of the Wimblo account for this address.\n\nChoose a new password:\n${linkOrigin}/#reset=${token}\n\nThe link works once and ends on ${until}. Two-step verification still applies when you sign in. If you did not ask for this, ignore this message: your password has not changed.\n`});
 
+// A donor's sign-in link for one organization's portal.
+export const createDonorLinkMailer=({linkOrigin,...options})=>createMailer({...options,event:'donor_link_email_failed',failure:'Donor sign-in email was not accepted.',
+ compose:({token,organizationName,slug})=>{
+  const name=String(organizationName).replace(/\s+/g,' ').trim();
+  return {Subject:`Your sign-in link for ${name}`,
+   TextBody:`Sign in to see your gifts and receipts from ${name}:\n${linkOrigin}/donor/${slug}#signin=${token}\n\nThe link works once and ends after 15 minutes. If you did not ask for this, ignore this message.\n`};
+ }});
+
 // A donation receipt, sent on behalf of the organization that issued it. The PDF has no handwritten signature.
 export const createReceiptMailer=options=>createMailer({...options,event:'receipt_email_failed',failure:'Receipt email was not accepted.',
  compose:({organizationName,receiptNumber,content,filename})=>{
@@ -61,3 +69,4 @@ const deliveryFor=create=>(config,options)=>config.mail?create({...config.mail,l
 export const invitationDeliveryFor=deliveryFor(createInvitationMailer);
 export const passwordResetDeliveryFor=deliveryFor(createPasswordResetMailer);
 export const receiptDeliveryFor=deliveryFor(createReceiptMailer);
+export const donorLinkDeliveryFor=deliveryFor(createDonorLinkMailer);

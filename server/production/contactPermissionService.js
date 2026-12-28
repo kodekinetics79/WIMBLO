@@ -3,6 +3,7 @@
 import {z} from 'zod';
 import {HELD_REFUSAL} from './marketingService.js';
 import {UNSUBSCRIBE_REASON} from '../persistence/campaignSendMigrations.js';
+import {DONOR_REASON} from '../persistence/donorPortalMigrations.js';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {createMarketingAccess,marketingOnce,recordMarketingDecision} from './marketingRepository.js';
 import {requireUnmerged,resolveParty} from './partyGroup.js';
@@ -129,7 +130,7 @@ export function createContactPermissionService(options){
    hold:{held:Boolean(latest),version:result.hold.version,...(latest?{reason:latest.reason,setBy:by(latest.actor_identity_id),at:iso(latest.at)}:{})},
    history:result.history.map(row=>({at:iso(row.at),action:row.action,...(row.contact_id?{contactId:row.contact_id,value:row.value}:{}),reason:row.reason,
     // Only the holder of a campaign link can record this reason; the row names the sender because it needs a member.
-    by:row.reason===UNSUBSCRIBE_REASON&&row.action==='withdraw'?'The recipient':by(row.actor_identity_id)}))};
+    by:row.reason===UNSUBSCRIBE_REASON&&row.action==='withdraw'?'The recipient':row.reason===DONOR_REASON?'The donor':by(row.actor_identity_id)}))};
  }
 
  function decide({auth,contactId,body}){

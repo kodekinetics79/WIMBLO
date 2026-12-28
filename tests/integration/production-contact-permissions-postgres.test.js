@@ -11,6 +11,7 @@ import {checkContactPermissions,createContactPermissionService} from '../../serv
 import {createTestMarketingProvider} from '../../server/production/providers/marketingProvider.js';
 import {CONTACT_PERMISSION_PATCHES} from '../../server/persistence/contactPermissionMigrations.js';
 import {HOUSEHOLD_PATCHES} from '../../server/persistence/householdMigrations.js';
+import {DONOR_PORTAL_PATCHES} from '../../server/persistence/donorPortalMigrations.js';
 import {CAMPAIGN_SEND_PATCHES} from '../../server/persistence/campaignSendMigrations.js';
 import {H,H2,backup,code,mergeFixture,reason,refusesDamaged,restoresEqual} from './partyMergeFixture.js';
 
@@ -145,8 +146,8 @@ test('migration 86 patches each place once and keeps an answer given before the 
  const before=await events();
 
  const bodies=new Map();
- // The upgrade runs to the latest version, and migrations 97 and 98 change functions 86 also patched.
- const later=[...HOUSEHOLD_PATCHES,...CAMPAIGN_SEND_PATCHES].filter(([signature])=>CONTACT_PERMISSION_PATCHES.some(patch=>patch[0]===signature));
+ // The upgrade runs to the latest version, and migrations 97, 98 and 101 change functions 86 also patched.
+ const later=[...HOUSEHOLD_PATCHES,...CAMPAIGN_SEND_PATCHES,...DONOR_PORTAL_PATCHES].filter(([signature])=>CONTACT_PERMISSION_PATCHES.some(patch=>patch[0]===signature));
  for(const [signature,from,to] of [...CONTACT_PERMISSION_PATCHES,...later]){
   const body=bodies.get(signature)??await definitionOf(f,signature);
   assert.equal(times(body,from),1,`${signature} holds exactly one: ${from}`);
