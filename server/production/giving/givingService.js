@@ -8,7 +8,7 @@ const missing=()=>persistenceFail(C.NOT_FOUND,'The giving page was not found.');
 // The provider sends an event again after an answer like this.
 const later=message=>persistenceFail(C.UNAVAILABLE,message);
 
-export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false}){
+export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false,registrations=null}){
  // The account is stored before anyone is sent to the provider, so an abandoned onboarding only needs a new link. A click
  // that finds another click's account uses that one.
  async function startOnboarding(auth){
@@ -126,10 +126,14 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
   let event;
   try{event=connector.verifyEvent(rawBody,signature);}
   catch{persistenceFail(C.INVALID,'The provider event was refused.');}
-  const {pending,monthlyId,invoiceId:first,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
-  if(pending||!paid&&!changed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
+  const {pending,monthlyId,invoiceId:first,registrationId,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
+  // A closed dispute matters only to a ticket: a donation under review stays with staff.
+  const closed=event.type==='charge.dispute.closed';
+  if(pending||!paid&&!changed&&!closed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
   const tenantId=await repository.accountTenant(account);
   if(!tenantId)return;
+  // Ticket money is not a gift.
+  if(await registrations?.receive({tenantId,event,rawBody})||registrationId||closed)return;
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
   const save=(outcome,payment={reference:null,paidAt:null})=>{
    const {pending_webhooks,...content}=JSON.parse(rawBody);

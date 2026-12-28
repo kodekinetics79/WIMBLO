@@ -60,7 +60,7 @@ test('a version 84 workspace upgrades to 85 without rewriting a row and then mer
  const before=await rows();
  // Before the upgrade these modules hold the merge back.
  assert.ok((await w.blockers(a,b)).some(code=>code.startsWith('MODULE_NOT_READY:')));
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100]);
  assert.deepEqual((await f.migrate()).applied,[]);
  assert.deepEqual(await rows(),before);
  assert.deepEqual(await w.q('SELECT due_on::text AS due_on,version,amount_minor::int AS amount FROM membership_dues'),[{due_on:today,version:1,amount:5000}]);

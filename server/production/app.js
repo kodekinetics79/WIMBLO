@@ -69,6 +69,9 @@ import {createGivingRepository} from './giving/givingRepository.js';
 import {createGivingService} from './giving/givingService.js';
 import {createStripeConnector} from './giving/stripeConnector.js';
 import {installGivingPublicRoutes,installGivingRoutes} from './giving/givingRoutes.js';
+import {createRegistrationRepository} from './registration/registrationRepository.js';
+import {createRegistrationService} from './registration/registrationService.js';
+import {installRegistrationRoutes} from './registration/registrationRoutes.js';
 import {createIntelligenceService} from './intelligenceService.js';
 import {installIntelligenceRoutes} from './intelligenceRoutes.js';
 import {createPaymentService} from './paymentService.js';
@@ -177,6 +180,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   retention:createFundraisingRetention({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   accountingExport:createAccountingExport({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
+ const registrationService=createRegistrationService({repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
  return {
   controlRepository,
   identityService,passwordResetService,
@@ -198,7 +202,8 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentOfflineService:createOfflinePaymentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   paymentStatusService:createPaymentStatusService({tenantPool,auditService}),
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
-  givingService:config.giving?createGivingService({repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null,
+  registrationService,
+  givingService:config.giving?createGivingService({registrations:registrationService,repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null,
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
@@ -215,7 +220,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerService:createVolunteerService({repository:volunteerRepository}),
-  eventsService:createEventsService({repository:eventsRepository}),
+  eventsService:createEventsService({repository:eventsRepository,connector:config.giving?createStripeConnector(config.giving):null,registrations:registrationService}),
   eventCreditService:createEventCreditService({tenantPool,moduleService,auditService}),
   eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   eventGiftService:createEventGiftService({tenantPool,moduleService,auditService}),
@@ -320,6 +325,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({}),manageLimit:rateLimit({}),
   onRejected:(req,res,rejected)=>emit(req,res,'giving_invoice_rejected',200,'INVOICE_REJECTED',rejected),
   onManageFailure:(req,res,error)=>emit(req,res,'server_error',503,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR')});
+ // Event registration. Free tickets work without a payment provider, so the page is always there.
+ if(resolved.registrationService)installRegistrationRoutes(app,{service:resolved.registrationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),
+  // Higher than giving: one household or office often registers several people.
+  checkoutLimit:rateLimit({limit:20})});
  // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
  if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:600})});
  // Ticket prices and credits.

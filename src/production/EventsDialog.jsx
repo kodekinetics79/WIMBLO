@@ -9,7 +9,8 @@ import {salesScale} from '../../shared/salesMoney.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
- 'check-in':['Check in','Confirm check-in'],close:['Close event','Confirm closure']
+ 'check-in':['Check in','Confirm check-in'],close:['Close event','Confirm closure'],'public-page':['Public registration','Confirm'],
+ 'add-online':['Add to event','Add to event'],'release-online':['Release place','Release place']
 };
 
 function EventFields({fields,set,zone}){
@@ -104,7 +105,32 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
    <p className="fr-note">{free?free+(free===1?' place':' places')+' available.':'Full. New registrations join the waitlist.'} Availability is checked again when you save.</p>
   </>;
  }
- if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
+ if(action==='public-page'){
+  if(registration.status!=='open')return <p>Turn off the public registration page for <strong>{event.name}</strong>? Nobody new can register. Payments already started are still recorded.</p>;
+  return <>
+   <p>{detail.publicPage?.status==='open'?'Change the daily limit of':'Turn on'} the public registration page for <strong>{event.name}</strong>? Anyone with its address can register and take a place.</p>
+   <label>Unpaid or free registrations allowed per day<input type="number" min="1" max="10000" inputMode="numeric" aria-describedby="ev-limit-note"
+    value={fields.dailyLimit??detail.publicPage?.dailyLimit??''} onChange={e=>set('dailyLimit',e.target.value)}/></label>
+   <p className="fr-note" id="ev-limit-note">Stops one sender from filling the event. Paid registrations are not counted.{detail.publicPage?'':' Left empty: twice the capacity, and at least 200.'}</p>
+  </>;
+ }
+ if(action==='add-online')return <>
+  <p>Add <strong>{registration.name}</strong>{registration.email?' ('+registration.email+')':''} to {event.name}. Choose their record; create it in CRM first if they have none.</p>
+  <PeopleSearch client={client} person={fields.person} choose={person=>set('person',person)}/>
+ </>;
+ if(action==='release-online'&&registration.status==='review')return <p>Clear the refunded registration of <strong>{registration.name}</strong> from this list? Their attendee record, if any, stays.</p>;
+ if(action==='release-online'&&registration.added)return <p>Remove <strong>{registration.name}</strong> from this list? Their cancelled attendee record and payment stay on record.</p>;
+ if(action==='release-online')return <>
+  <p>Release the place held by <strong>{registration.name}</strong>?{registration.paid?' This does not return their money. Refund it in your Stripe account.':''}</p>
+  {registration.overdue?<label><input type="checkbox" checked={fields.checked===true} onChange={e=>set('checked',e.target.checked)}/> I checked in Stripe that no payment was taken. Needed only if Wimblo cannot reach your Stripe account.</label>:null}
+ </>;
+ if(action==='close'){
+  const pending=(detail.online??[]).filter(row=>!row.added&&['held','confirmed','full'].includes(row.status)).length;
+  return <>
+   <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>
+   {pending?<p>{pending===1?'1 public registration is':pending+' public registrations are'} not yet added to the event. You can still add or release {pending===1?'it':'them'} after closing.</p>:null}
+  </>;
+ }
  const costs=ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.priceMinor>0;
  return <>
   <div className="ev-person"><strong>{registration.displayName}</strong>
@@ -114,7 +140,7 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
    <span>{ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.name} · {event.name}</span>
   </div>
   {action==='cancel'?<>
-   <p>Any released place goes to the first eligible {lower(terms.person.singular)} on the waitlist.</p>
+   {event.status==='open'?<p>Any released place goes to the first eligible {lower(terms.person.singular)} on the waitlist.</p>:null}
    {costs?<p>This frees the seat. It does not return money. If money was paid, record the return under Payments and credits.</p>:null}
    <label>Cancellation reason<textarea data-autofocus="" required minLength={3} maxLength={500} rows={3} value={fields.reason} onChange={e=>set('reason',e.target.value)}/></label>
   </>:<>
@@ -134,8 +160,9 @@ export default function EventsDialog({action,client,detail,registration,access,r
  const flight=useRef(null),feedback=useRef(null);
  useEffect(()=>()=>flight.current?.abort(),[client]);
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
- if(!access.write||action==='close'&&!access.admin)return null;
- const [title,submitLabel]=labels[action],locked=Boolean(busy||pending||stale);
+ if(!access.write||['close','public-page'].includes(action)&&!access.admin)return null;
+ const [title,submitLabel]=action!=='release-online'?labels[action]:registration.status==='review'?['Clear registration','Clear']:
+  registration.added?['Remove from list','Dismiss']:labels[action],locked=Boolean(busy||pending||stale);
  // Starts from the workspace currency, which may arrive after the form opens.
  const currency=fields.currency??(salesScale(defaultCurrency)===null?'':defaultCurrency);
  function set(key,value){if(!locked){setFields({...fields,[key]:value});setError('');}}
@@ -165,6 +192,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
    else if([400,401,403,404,409].includes(err?.status)){
     setPending(null);setStale(err.status!==400);
     if(err.status===400)setError('Check the form values and try again.');
+    else if(err.status===409&&command.action==='release-online')setError('The place was not released. Reload the event. If Wimblo cannot reach your Stripe account, check the payment there, then tick the box.');
     else if(err.status===409)setError('This event changed or the attendee is already registered. Reload and review the roster.');
     else setError('This action is unavailable. Check your access and reload.');
    }else{
@@ -182,7 +210,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
    {busy?<p role="status">Saving…</p>:null}
    <div className="fr-actions">
     {stale?<button type="button" onClick={onReload}>Reload</button>:
-     <button type="submit" className={['cancel','close'].includes(action)?'prod-danger':''} disabled={busy}>{pending?'Retry save':submitLabel}</button>}
+     <button type="submit" className={['cancel','close','release-online'].includes(action)?'prod-danger':''} disabled={busy}>{pending?'Retry save':submitLabel}</button>}
     <button type="button" className="prod-secondary" onClick={close}>{pending||busy?'Keep for retry':'Go back'}</button>
    </div>
   </form>

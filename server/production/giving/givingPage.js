@@ -1,9 +1,9 @@
 // The public giving page. Plain HTML from the server: its script and styles are files, so the content security policy holds.
 const ENTITIES={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
-const escape=value=>String(value).replace(/[&<>"']/g,char=>ENTITIES[char]);
+export const escape=value=>String(value).replace(/[&<>"']/g,char=>ENTITIES[char]);
 const money=(minor,currency)=>new Intl.NumberFormat('en',{style:'currency',currency,currencyDisplay:'code'}).format(minor/100);
 
-const shell=(title,body,script='',css='/give/assets/give.css')=>`<!doctype html>
+export const shell=(title,body,script='',css='/give/assets/give.css')=>`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
