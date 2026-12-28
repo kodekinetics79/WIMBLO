@@ -54,6 +54,32 @@ test('the application role can add rows and change only the columns that move',(
   assert.ok(grants.some(row=>row.startsWith('GRANT EXECUTE')&&row.includes(fn)),fn);
 });
 
+const monthly=(MIGRATIONS[94]?.statements??[]).join('\n');
+test('migration 95 adds monthly gifts and leaves migration 94 as it was applied',()=>{
+ const history=MIGRATIONS.slice(0,94).map(({version,name,checksum})=>({version,name,checksum}));
+ assert.equal(history.at(-1).checksum,'392f1f4bae6f07eb82616efff0542a5850576ad10edb423e63d56fdfe2973c68');
+ assert.deepEqual(planMigrations(history,MIGRATIONS.slice(0,95)).pending.map(row=>[row.version,row.name]),[[95,'crm-monthly-gifts']]);
+ for(const fragment of ['wimblo_crm_merge_inventory_ok() IS DISTINCT FROM true','max(version) FROM public.wimblo_schema_migrations)=95',
+  'ALTER TABLE online_monthly_gifts FORCE ROW LEVEL SECURITY','CREATE POLICY online_monthly_gifts_tenant_isolation','CREATE POLICY online_monthly_gifts_administrator ON online_monthly_gifts AS RESTRICTIVE FOR SELECT',
+  'CREATE TRIGGER crm_merge_write_gate BEFORE INSERT OR UPDATE OR DELETE ON online_monthly_gifts','CREATE TRIGGER online_giving_guard BEFORE INSERT OR UPDATE OR DELETE ON online_monthly_gifts',
+  'CREATE TRIGGER online_giving_no_truncate BEFORE TRUNCATE ON online_monthly_gifts','UNIQUE (tenant_id,provider,subscription_id)',
+  // A charge has the workspace, page, account and currency of its promise.
+  'FOREIGN KEY (tenant_id,monthly_id,page_id,provider,provider_account_id,currency) REFERENCES online_monthly_gifts(tenant_id,monthly_id,page_id,provider,provider_account_id,currency)'])assert.ok(monthly.includes(fragment),fragment);
+ assert.doesNotMatch(monthly,/party_id|gift_id|secret/i);
+ assert.deepEqual([...monthly.matchAll(/CREATE FUNCTION (\S+?)\([^]*?SECURITY (DEFINER|INVOKER) SET search_path=pg_catalog/g)].map(row=>[row[1],row[2]]),
+  [['public.wimblo_crm_monthly_gift_guard','INVOKER'],['public.wimblo_crm_giving_page_account','DEFINER']]);
+});
+
+test('the application role can change only the state and subscription of a monthly gift',()=>{
+ assert.ok(TENANT_TABLES.indexOf('online_monthly_gifts')>TENANT_TABLES.indexOf('giving_pages'));
+ assert.ok(TENANT_TABLES.indexOf('online_monthly_gifts')<TENANT_TABLES.indexOf('online_donations'));
+ const grants=applicationRoleGrants('wimblo_app');
+ assert.deepEqual(grants.filter(row=>/ON online_monthly_gifts /.test(row)),['REVOKE ALL PRIVILEGES ON online_monthly_gifts FROM wimblo_app',
+  'GRANT SELECT, INSERT ON online_monthly_gifts TO wimblo_app','GRANT UPDATE (subscription_id, state, state_at, version) ON online_monthly_gifts TO wimblo_app']);
+ assert.ok(grants.some(row=>row.startsWith('GRANT EXECUTE')&&row.includes('public.wimblo_crm_giving_page_account(text)')));
+ assert.ok(!controlPlaneRoleGrants('wimblo_control').some(row=>row.startsWith('GRANT')&&row.includes('online_monthly_gifts')));
+});
+
 test('a refused giving write is a conflict, not an outage',()=>{
  for(const constraint of ['online_giving_conflict','online_giving_daily_limit'])
   assert.equal(classifyError(Object.assign(new Error('no'),{code:'23514',constraint})).code,C.CONFLICT,constraint);

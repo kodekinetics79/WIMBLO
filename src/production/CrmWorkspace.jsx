@@ -196,7 +196,7 @@ function renderWorkspaceRoute({route,navigation,modules,session,client,membershi
  const admitted=key=>navigation.some(item=>item.key===key);
  if(route==='fundraising')return <FundraisingWorkspace client={client} modules={modules} role={session.membership.role} synthetic={synthetic} timeZone={config?.displayTimezone}/>;
  if(route==='service'&&admitted('service'))return <ServiceWorkspace key={membershipId} client={client} access={access}/>;
- if(route==='payments'&&admitted('payments'))return <><PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/><Suspense fallback={null}><OnlineGiving key={'giving-'+membershipId} client={client} access={access}/></Suspense></>;
+ if(route==='payments'&&admitted('payments'))return <><PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/><Suspense fallback={null}><OnlineGiving key={'giving-'+membershipId} client={client} access={access} canStop={navigation.some(item=>item.key==='people'&&item.writable)}/></Suspense></>;
  if(route==='intelligence'&&admitted('intelligence'))return <IntelligenceWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='membership'&&admitted('membership'))return <MembershipWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='marketing'&&admitted('marketing'))return <MarketingWorkspace key={membershipId} client={client} access={access}/>;

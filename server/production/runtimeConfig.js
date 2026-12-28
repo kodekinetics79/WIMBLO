@@ -106,7 +106,9 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  let giving=null;
  if(env.PROCESS_ROLE==='web'&&(env.STRIPE_TEST_SECRET_KEY||env.STRIPE_TEST_WEBHOOK_SECRET)){
   if(!/^sk_test_\w+$/.test(env.STRIPE_TEST_SECRET_KEY??'')||!/^whsec_\w+$/.test(env.STRIPE_TEST_WEBHOOK_SECRET??''))fail('SaaS production online giving requires STRIPE_TEST_SECRET_KEY (a Stripe test key) and STRIPE_TEST_WEBHOOK_SECRET together, or neither.');
-  giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET});
+  // Off by default: without its webhook events a monthly gift would be charged and never reach Wimblo.
+  if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
+  giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET,monthly:env.GIVING_MONTHLY==='on'});
  }
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');
  const tenantUrl=databaseUrl(env.DATABASE_URL),controlUrl=databaseUrl(env.CONTROL_DATABASE_URL);

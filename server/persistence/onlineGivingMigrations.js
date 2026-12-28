@@ -2,7 +2,7 @@
 // started to give, and what the provider later said about it. The public request and the provider event have no signed-in
 // person, so donations and events are guarded by what they must match instead. Nothing here names a CRM record, a payment
 // or a gift, and no guard on those tables changes.
-import {driftCheck,repin} from './partyMergeMigrations.js';
+import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
 const TABLES=['giving_accounts','giving_pages','online_donations','online_donation_events'];
 const line=(column,min,max)=>`CHECK (${column}=btrim(${column},U&' \\00A0\\1680\\2000\\2001\\2002\\2003\\2004\\2005\\2006\\2007\\2008\\2009\\200A\\202F\\205F\\3000')
@@ -223,16 +223,76 @@ const accountTenant=`CREATE FUNCTION public.wimblo_crm_giving_account_tenant(p_p
    SELECT a.tenant_id FROM public.giving_accounts a WHERE a.provider=p_provider AND a.provider_account_id=p_account
   $fn$`;
 
-const guards={giving_accounts:'giving_setup_guard',giving_pages:'giving_setup_guard',online_donations:'online_donation_guard',online_donation_events:'online_donation_event_guard'};
+// Monthly gifts (95): what a supporter promised, and the state the provider last gave for it. Each charge is an online
+// donation of its own. A gift that was never paid stays 'started' and has no subscription.
+const monthlyGifts=`CREATE TABLE online_monthly_gifts(
+  tenant_id uuid NOT NULL,
+  monthly_id uuid NOT NULL,
+  page_id uuid NOT NULL,
+  provider text NOT NULL,
+  provider_account_id text NOT NULL,
+  donor_name text NOT NULL ${line('donor_name',1,200)},
+  donor_email text NOT NULL ${line('donor_email',3,254)} CHECK (donor_email ~ '^[^[:space:]@]+@[^[:space:]@]+$'),
+  amount_minor bigint NOT NULL CHECK (amount_minor>0),
+  currency char(3) NOT NULL,
+  state text NOT NULL DEFAULT 'started' CHECK (state IN ('started','active','failing','stopped')),
+  subscription_id text ${providerId('subscription_id')},
+  version integer NOT NULL DEFAULT 1 CHECK (version>=1),
+  started_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(started_at)),
+  state_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(state_at)),
+  PRIMARY KEY (tenant_id,monthly_id),
+  UNIQUE (tenant_id,provider,subscription_id),
+  UNIQUE (tenant_id,monthly_id,page_id,provider,provider_account_id,currency),
+  CHECK ((state='started')=(subscription_id IS NULL)),
+  FOREIGN KEY (tenant_id,page_id,currency) REFERENCES giving_pages(tenant_id,page_id,currency) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id,provider,provider_account_id) REFERENCES giving_accounts(tenant_id,provider,provider_account_id) ON DELETE RESTRICT
+ )`;
+const monthlyGuard=`CREATE FUNCTION public.wimblo_crm_monthly_gift_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+ DECLARE
+  restoring boolean:=current_user=pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid=TG_RELID));
+  page record;
+ BEGIN
+  IF TG_OP NOT IN ('INSERT','UPDATE') THEN RAISE EXCEPTION 'Monthly gifts cannot be removed' USING ERRCODE='42501'; END IF;
+  ${sameTenant}
+  IF TG_OP='UPDATE' THEN
+   IF (to_jsonb(NEW)-ARRAY['subscription_id','state','state_at','version']) IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['subscription_id','state','state_at','version']) THEN
+    RAISE EXCEPTION 'What a supporter promised cannot change' USING ERRCODE='42501';
+   END IF;
+   IF OLD.state='stopped' OR NEW.state IN ('started',OLD.state) OR NEW.version<>OLD.version+1 OR NEW.state_at IS DISTINCT FROM transaction_timestamp()
+     OR (OLD.subscription_id IS NOT NULL AND NEW.subscription_id IS DISTINCT FROM OLD.subscription_id) THEN
+    ${refuse('Invalid monthly gift change')}
+   END IF;
+   RETURN NEW;
+  END IF;
+  IF restoring THEN RETURN NEW; END IF;
+  IF NOT public.wimblo_crm_connection_enabled() OR NOT ${moduleOn('payments')}
+    OR NOT ${moduleOn('fundraising')} THEN
+   RAISE EXCEPTION 'Online giving is not available' USING ERRCODE='42501';
+  END IF;
+  SELECT p.* INTO page FROM public.giving_pages p WHERE p.tenant_id=NEW.tenant_id AND p.page_id=NEW.page_id;
+  IF page.status IS DISTINCT FROM 'open' OR NEW.currency IS DISTINCT FROM page.currency
+    OR NEW.amount_minor NOT BETWEEN page.minimum_minor AND page.maximum_minor
+    OR NEW.state<>'started' OR NEW.version<>1
+    OR NEW.started_at IS DISTINCT FROM transaction_timestamp() OR NEW.state_at IS DISTINCT FROM transaction_timestamp() THEN
+   ${refuse('A monthly gift requires an open page and its limits')}
+  END IF;
+  IF (SELECT count(*) FROM public.online_donations d WHERE d.tenant_id=NEW.tenant_id AND d.page_id=NEW.page_id
+     AND d.monthly_id IS NULL AND d.reserved_at>NEW.started_at-interval '24 hours')
+    +(SELECT count(*) FROM public.online_monthly_gifts m WHERE m.tenant_id=NEW.tenant_id AND m.page_id=NEW.page_id
+     AND m.started_at>NEW.started_at-interval '24 hours')>=page.daily_limit THEN
+   ${refuse('The giving page has reached its daily limit','online_giving_daily_limit')}
+  END IF;
+  RETURN NEW;
+ END $fn$`;
+// Where a supporter goes to stop a monthly gift. It answers for closed pages and suspended workspaces too: the charges go on.
+const pageAccount=`CREATE FUNCTION public.wimblo_crm_giving_page_account(p_slug text) RETURNS text
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+   SELECT a.provider_account_id FROM public.giving_pages p JOIN public.giving_accounts a ON a.tenant_id=p.tenant_id WHERE p.public_slug=p_slug
+  $fn$`;
 
-export const onlineGivingMigrations=migration=>[
- migration(94,'crm-online-giving',[
-  driftCheck('online giving'),
-  accounts,pages,donations,events,
-  `CREATE INDEX online_donations_page ON online_donations(tenant_id,page_id,reserved_at)`,
-  `CREATE INDEX online_donation_events_donation ON online_donation_events(tenant_id,donation_id)`,
-  setupGuard,donationGuard,eventGuard,publicPage,accountTenant,
-  ...TABLES.flatMap(table=>[
+const guards={giving_accounts:'giving_setup_guard',giving_pages:'giving_setup_guard',online_donations:'online_donation_guard',online_donation_events:'online_donation_event_guard',
+ online_monthly_gifts:'monthly_gift_guard'};
+const protect=table=>[
    `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`,
    `ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,
    `CREATE POLICY ${table}_tenant_isolation ON ${table} USING (tenant_id = wimblo_current_tenant()) WITH CHECK (tenant_id = wimblo_current_tenant())`,
@@ -246,11 +306,44 @@ export const onlineGivingMigrations=migration=>[
    `CREATE TRIGGER crm_merge_write_gate BEFORE INSERT OR UPDATE OR DELETE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION public.wimblo_crm_merge_statement_guard()`,
    `CREATE TRIGGER online_giving_guard BEFORE INSERT OR UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION public.wimblo_crm_${guards[table]}()`,
    `CREATE TRIGGER online_giving_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION public.wimblo_crm_${guards[table]}()`
-  ]),
+];
+
+export const onlineGivingMigrations=migration=>[
+ migration(94,'crm-online-giving',[
+  driftCheck('online giving'),
+  accounts,pages,donations,events,
+  `CREATE INDEX online_donations_page ON online_donations(tenant_id,page_id,reserved_at)`,
+  `CREATE INDEX online_donation_events_donation ON online_donation_events(tenant_id,donation_id)`,
+  setupGuard,donationGuard,eventGuard,publicPage,accountTenant,
+  ...TABLES.flatMap(protect),
   ...['online_donations','online_donation_events'].map(table=>`CREATE CONSTRAINT TRIGGER online_giving_evidence AFTER INSERT ON ${table} DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION public.wimblo_crm_${guards[table]}()`),
   `REVOKE ALL ON FUNCTION public.wimblo_crm_giving_setup_guard(),public.wimblo_crm_online_donation_guard(),public.wimblo_crm_online_donation_event_guard(),
    public.wimblo_crm_giving_page(text),public.wimblo_crm_giving_account_tenant(text,text) FROM PUBLIC`,
   repin(94)
+ ]),
+ migration(95,'crm-monthly-gifts',[
+  driftCheck('monthly gifts'),
+  monthlyGifts,
+  `CREATE INDEX online_monthly_gifts_page ON online_monthly_gifts(tenant_id,page_id,started_at)`,
+  `ALTER TABLE online_donations ADD COLUMN monthly_id uuid,
+   ADD FOREIGN KEY (tenant_id,monthly_id,page_id,provider,provider_account_id,currency) REFERENCES online_monthly_gifts(tenant_id,monthly_id,page_id,provider,provider_account_id,currency) ON DELETE RESTRICT`,
+  `CREATE INDEX online_donations_monthly ON online_donations(tenant_id,monthly_id) WHERE monthly_id IS NOT NULL`,
+  monthlyGuard,pageAccount,
+  ...protect('online_monthly_gifts'),
+  // A monthly charge has already been taken, so it needs its promise and nothing from the page.
+  patchFunction('public.wimblo_crm_online_donation_guard()','IF NOT public.wimblo_crm_connection_enabled() OR NOT',`IF NEW.monthly_id IS NOT NULL THEN
+    IF NEW.status<>'reserved' OR NEW.session_id IS NULL OR NEW.provider_reference IS NOT NULL OR NEW.reserved_at IS DISTINCT FROM transaction_timestamp()
+      OR NOT EXISTS(SELECT 1 FROM public.online_monthly_gifts m WHERE m.tenant_id=NEW.tenant_id AND m.monthly_id=NEW.monthly_id
+       AND m.donor_name=NEW.donor_name AND m.donor_email=NEW.donor_email) THEN
+     ${refuse('A monthly charge requires its monthly gift')}
+    END IF;
+    RETURN NEW;
+   END IF;
+   IF NOT public.wimblo_crm_connection_enabled() OR NOT`),
+  patchFunction('public.wimblo_crm_online_donation_guard()',"AND d.reserved_at>NEW.reserved_at-interval '24 hours')>=page.daily_limit",`AND d.monthly_id IS NULL AND d.reserved_at>NEW.reserved_at-interval '24 hours')
+     +(SELECT count(*) FROM public.online_monthly_gifts m WHERE m.tenant_id=NEW.tenant_id AND m.page_id=NEW.page_id AND m.started_at>NEW.reserved_at-interval '24 hours')>=page.daily_limit`),
+  `REVOKE ALL ON FUNCTION public.wimblo_crm_monthly_gift_guard(),public.wimblo_crm_giving_page_account(text) FROM PUBLIC`,
+  repin(95)
  ])
 ];
