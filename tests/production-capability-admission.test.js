@@ -189,8 +189,8 @@ test('Payments admission includes provider-disabled inspection and signed test e
  assert.ok(impl.migrations.includes('88'));
  assert.ok(impl.migrations.includes('89'));
  assert.ok(impl.tables.includes('payment_offline_events'));
- for(const table of ['giving_accounts','giving_pages','online_donations','online_donation_events'])assert.ok(impl.tables.includes(table));
- assert.ok(impl.migrations.includes('94'));
+ for(const table of ['giving_accounts','giving_pages','online_monthly_gifts','online_donations','online_donation_events'])assert.ok(impl.tables.includes(table));
+ assert.ok(['94','95'].every(version=>impl.migrations.includes(version)));
  assert.ok(impl.ui.includes('src/production/OfflinePayments.jsx'));
  for(const path of ['/api/payments/offline','/api/payments/offline/:paymentId/void','/api/payment-status'])assert.ok(impl.routes.includes(path));
  for(const path of ['source','candidates'])assert.ok(impl.routes.includes('/api/payments/settlements/:settlementId/'+path));
