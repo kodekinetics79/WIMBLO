@@ -6,7 +6,7 @@ const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
 const ADMIN_ROLES=new Set(['owner','admin']);
 
-export function createFundraisingService({repository,moduleService,summary=null,retention=null}={}){
+export function createFundraisingService({repository,moduleService,summary=null,retention=null,accountingExport=null}={}){
   if(!repository||typeof repository.createGift!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A fundraising repository is required.');
   if(!moduleService||typeof moduleService.authorize!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A module service is required.');
 
@@ -20,6 +20,7 @@ export function createFundraisingService({repository,moduleService,summary=null,
   const read=handler=>async input=>{await gate(input,'read',READ_ROLES);return handler(input);};
   const write=(handler,roles=WRITE_ROLES)=>async input=>{await gate(input,'write',roles);return handler(input);};
 
+  const exporter=()=>accountingExport??persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The accounting export is unavailable.');
   return Object.freeze({
     getSettings:read(input=>repository.getSettings(input.tenantId)),
     updateSettings:write(input=>repository.updateSettings(input),ADMIN_ROLES),
@@ -50,6 +51,10 @@ export function createFundraisingService({repository,moduleService,summary=null,
     donorRetention:read(input=>{
       if(!retention||typeof retention.report!=='function')persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The donor retention report is unavailable.');
       return retention.report(input);
-    })
+    }),
+    // The accounting export checks the role and the export capability itself; a suspended pack keeps it.
+    accountingExportStatus:input=>exporter().status(input),
+    createAccountingExport:input=>exporter().createBatch(input),
+    downloadAccountingExport:input=>exporter().download(input)
   });
 }

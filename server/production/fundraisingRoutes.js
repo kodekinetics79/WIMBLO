@@ -84,6 +84,10 @@ const retentionQuery=z.object({
   basis:z.enum(['calendar','fiscal']).optional(),year:z.string().regex(/^\d{4}$/).transform(Number).optional(),limit:pageQuery.limit,offset:pageQuery.offset
 }).strict();
 
+// 'none' asks for every gift; leaving it out keeps the start date of the last export.
+const accountingQuery=z.object({fromDate:z.union([z.literal('none'),date]).optional()}).strict();
+const accountingSchema=z.object({cashAccountCode:z.string().trim().min(1).max(100),fromDate:date.nullable().optional()}).strict();
+
 const parse=(schema,value,label='Request body')=>{
   const result=schema.safeParse(value);
   if(!result.success)persistenceFail(PERSISTENCE_CODES.INVALID,`${label} is invalid.`);
@@ -171,6 +175,16 @@ export function installFundraisingRoutes(app,{fundraisingService,requireTenantSe
     const query=parse(retentionQuery,req.query,'Query');
     res.json({retention:await service.donorRetention({...definedOnly(query),basis:query.basis??'calendar',limit:query.limit??25,offset:query.offset??0,...context(req)})});
   });
+
+  const exporting=guards.export(ADMIN_ROLES);
+  router.get('/accounting-export',...read,async(req,res)=>{
+    const {fromDate}=parse(accountingQuery,req.query,'Query');
+    res.json({accountingExport:await service.accountingExportStatus({fromDate:fromDate==='none'?null:fromDate,...context(req)})});
+  });
+  router.post('/accounting-export',...exporting,async(req,res)=>res.status(201).json(
+    await service.createAccountingExport({...parse(accountingSchema,req.body),actorName:req.productionSession.identity?.displayName,...context(req)})));
+  router.post('/accounting-export/:batchId/download',...exporting,async(req,res)=>
+    res.json(await service.downloadAccountingExport({batchId:parse(uuid,req.params.batchId,'Batch ID'),...context(req)})));
 
   // The coordinator plugs the receipt routes in here without editing this file; they share the same guard chains.
   if(typeof receiptInstaller==='function')receiptInstaller(router,{guards});
