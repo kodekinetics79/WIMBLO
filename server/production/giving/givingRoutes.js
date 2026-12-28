@@ -9,22 +9,46 @@ const assets=fileURLToPath(new URL('./assets',import.meta.url));
 
 const choice=z.object({partyId:z.string().uuid(),designationId:z.string().uuid()}).strict();
 
-// Setup and the donation queue, for a signed-in owner or administrator.
-export function installGivingRoutes(app,{service,...guards}){
- const {read,write,stop}=paymentGuards(guards);
- app.get('/api/giving/account',...read,async(req,res)=>res.json(await service.accountStatus(req.productionSession)));
- app.get('/api/giving/pages',...read,async(req,res)=>res.json({pages:await service.listPages(req.productionSession)}));
+// The donation queue, for a signed-in owner or administrator.
+export function installDonationQueueRoutes(app,{service,...guards}){
+ const {read,write}=paymentGuards(guards);
  app.get('/api/giving/donations',...read,async(req,res)=>res.json(await service.listDonations(req.productionSession)));
- app.get('/api/giving/monthly',...read,async(req,res)=>res.json(await service.listMonthly(req.productionSession,req.query.after)));
- app.post('/api/giving/monthly/:monthlyId/stop',...stop,async(req,res)=>{
-  if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected details.');
-  res.json(await service.stopMonthly(req.productionSession,req.params.monthlyId));
- });
  app.post('/api/giving/donations/:donationId/record',...write,async(req,res)=>{
   const body=choice.safeParse(req.body);
   if(!body.success)persistenceFail(C.INVALID,'Choose a donor and a designation.');
   const saved=await service.record(req.productionSession,req.params.donationId,body.data);
   res.status(saved.created?201:200).json(saved);
+ });
+}
+
+// Another system reports a donation. The signature is over the bytes as they arrived, so nothing may parse them first.
+export function installReportedDonationRoute(app,{service,rateLimit}){
+ app.post('/api/v1/donations',rateLimit,express.raw({limit:'8kb',type:()=>true}),async(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  try{
+   // A request with a cookie comes from a browser. A repeated header is joined with a comma, which no value may hold.
+   const saved=await service.receive({key:req.headers.cookie===undefined?req.get('Wimblo-Key'):undefined,timestamp:req.get('Wimblo-Timestamp'),signature:req.get('Wimblo-Signature'),body:req.body});
+   res.status(saved.replayed?200:201).json(saved);
+  }catch(error){
+   const refuse=(status,code,message,more)=>res.status(status).json({error:message,code,...more});
+   if(error?.code==='INVALID_CREDENTIAL')return refuse(401,error.code,'A valid connection credential and signature are required.');
+   if(error?.code===C.INVALID)return refuse(400,'DONATION_INVALID','The donation was refused. Check the request against the documentation.',error.detail?.field?{field:error.detail.field}:{});
+   if(error?.code===C.CONFLICT)return refuse(409,'DONATION_CONFLICT','This donation was already reported with other details.');
+   if(error?.code===C.UNAVAILABLE)return refuse(503,'DONATIONS_UNAVAILABLE','Donations cannot be taken now. Try again later.');
+   throw error;
+  }
+ });
+}
+
+// Setup, for a signed-in owner or administrator.
+export function installGivingRoutes(app,{service,...guards}){
+ const {read,write,stop}=paymentGuards(guards);
+ app.get('/api/giving/account',...read,async(req,res)=>res.json(await service.accountStatus(req.productionSession)));
+ app.get('/api/giving/pages',...read,async(req,res)=>res.json({pages:await service.listPages(req.productionSession)}));
+ app.get('/api/giving/monthly',...read,async(req,res)=>res.json(await service.listMonthly(req.productionSession,req.query.after)));
+ app.post('/api/giving/monthly/:monthlyId/stop',...stop,async(req,res)=>{
+  if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected details.');
+  res.json(await service.stopMonthly(req.productionSession,req.params.monthlyId));
  });
  app.post('/api/giving/account/onboarding',...write,async(req,res)=>{
   if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected account details.');

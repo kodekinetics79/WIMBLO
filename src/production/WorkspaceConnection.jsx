@@ -12,7 +12,7 @@ const labels = {
   enableNotices:'Enable notices', disableNotices:'Disable notices', dispatch:'Dispatch notices', retry:'Retry notice',
 };
 const effects = {
-  issue:'Anyone with this credential can read active relationship summaries for 90 days. It appears only once.',
+  issue:'Anyone with this credential can read active relationship summaries and send donations for staff to review, for 90 days. It appears only once.',
   rotate:'The current credential stops working immediately. Rotation turns off notices and cancels pending and failed notices.',
   revoke:'The credential stops working immediately. Pending and failed notices are cancelled.',
   enableNotices:'Queue ID-only notices for the configured local receiver. This does not send any notices now.',
@@ -174,7 +174,7 @@ export default function WorkspaceConnection({client,role}) {
       <h2 id="connection-title" {...focus('heading')}>Workspace connection</h2>
       <button type="button" disabled={locked} onClick={()=>load(token,true)}>Refresh connection</button>
     </div>
-    <p>Owners need a recent sign-in to manage this connection. The bearer credential grants read-only access to active relationship summaries through <code>GET /api/v1/relationships</code>.</p>
+    <p>Owners need a recent sign-in to manage this connection. The credential lets another system read active relationship summaries through <code>GET /api/v1/relationships</code> and send donations through <code>POST /api/v1/donations</code>. It can change nothing else.</p>
     <p>Each summary contains the record ID, type, display name and status.</p>
     {busy?<p role="status">{busy}</p>:null}
     {error?<p className="prod-inline-error" role="alert" {...focus('message')}>{error}</p>:null}
@@ -203,6 +203,17 @@ export default function WorkspaceConnection({client,role}) {
         <dt>Last updated</dt><dd><time dateTime={connection.updatedAt}>{utc(connection.updatedAt)}</time></dd>
       </dl>:<p>No credential issued.</p>}
       <div className="connection-actions">{connection?.enabled?<>{control('rotate')}{control('revoke')}</>:control('issue')}</div>
+    </div>
+    <div className="connection-panel">
+      <h3>Receive donations from another system</h3>
+      <p>Another payment gateway, a form tool or your website can send each donation here. It waits under Payments, Online giving, marked as reported by that system. Wimblo does not check the payment, and nothing becomes a gift until a person records it. Payments and Fundraising must be on.</p>
+      <p>Whoever looks after the other system needs the credential and these steps:</p>
+      <ol>
+        <li>Write the donation as JSON with exactly these fields: <code>id</code>, <code>source</code>, <code>donorName</code>, <code>donorEmail</code>, <code>amountMinor</code> (2500 is 25.00), <code>currency</code>, <code>paymentMethod</code> (<code>credit_card</code>, <code>ach</code>, <code>check</code> or <code>cash</code>) and <code>donatedAt</code> (such as <code>2026-12-28T15:04:05Z</code>).</li>
+        <li>Join the current Unix time in seconds, a full stop and that exact text. Sign the result with HMAC-SHA256, using the whole credential as the key.</li>
+        <li>Post the text to <code>{(globalThis.location?.origin??'')+'/api/v1/donations'}</code> with the headers <code>Wimblo-Key</code> (the credential without its last full stop and what follows it), <code>Wimblo-Timestamp</code> (the same time) and <code>Wimblo-Signature</code> (the signature in lowercase hexadecimal).</li>
+        <li>If no answer comes, or it is 429 or 503, sign and send the same donation again later. The same <code>id</code> and <code>source</code> are kept only once.</li>
+      </ol>
     </div>
     {receiver?<div className="connection-panel">
       <h3>Local notices</h3>

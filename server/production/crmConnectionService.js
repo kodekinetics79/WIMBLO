@@ -5,6 +5,8 @@ import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js
 const uuid=z.string().uuid();
 const actions=['issue','rotate','revoke','enableNotices','disableNotices'];
 const ttl=90*86400000;
+// How far the clock of a sender may be from ours, in seconds.
+const SIGNED_FOR=300;
 const invalid=()=>persistenceFail(C.INVALID,'Invalid connection request.');
 const conflict=()=>persistenceFail(C.CONFLICT,'The connection changed or the action is unavailable.');
 const denied=()=>persistenceFail(C.ISOLATION,'A recently verified Core owner is required.');
@@ -117,10 +119,9 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
   });
  }
 
- async function listRelationships({credential,limit=25,cursor=null}){
+ // Runs fn in the workspace of a credential that is current, enabled and not expired. Every refusal reads the same.
+ async function withCredential(credential,fn){
   const {tenantId,id}=verify(credential);
-  if(!Number.isSafeInteger(limit)||limit<1||limit>100)invalid();
-  const pageToken=partyId=>partyId+'.'+sign('cursor',[tenantId,id,partyId].join('.'));
   try{
    return await tenantPool.withTransaction(tenantId,async session=>{
     const {rows:[state]}=await session.query('SELECT public.wimblo_crm_connection_enabled() AS enabled');
@@ -128,6 +129,27 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
     const row=await read(session,tenantId);
     if(!row?.enabled||row.credential_id!==id||!equal(row.key_hash,hash(credential))||
        !(new Date(row.expires_at).getTime()>now()))persistenceFail(C.ISOLATION,'Connection is unavailable.');
+    return fn(session,{tenantId,id});
+   });
+  }catch(error){
+   if(error?.code===C.ISOLATION||error?.code===C.NOT_FOUND)unauthorized();
+   throw error;
+  }
+ }
+ // A request signed with the credential instead of carrying it. The sender names the first four parts; only this server can
+ // work out the fifth, so the names alone, or a copy of the database, sign nothing.
+ async function withSignedRequest({key,timestamp,signature,body},fn){
+  if(typeof key!=='string'||key.length>200||key.split('.').length!==4||!/^\d{10}$/.test(timestamp)||!Buffer.isBuffer(body))unauthorized();
+  const credential=key+'.'+sign('bearer',key),time=now();
+  if(!equal(signature,createHmac('sha256',credential).update(timestamp+'.').update(body).digest('hex'))||
+     Math.abs(Math.floor(time/1000)-Number(timestamp))>SIGNED_FOR)unauthorized();
+  return withCredential(credential,(session,{tenantId})=>fn(session,{tenantId,time}));
+ }
+
+ async function listRelationships({credential,limit=25,cursor=null}){
+  return withCredential(credential,async(session,{tenantId,id})=>{
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100)invalid();
+    const pageToken=partyId=>partyId+'.'+sign('cursor',[tenantId,id,partyId].join('.'));
     let after=null;
     if(cursor!==null){
      if(typeof cursor!=='string'||cursor.length>128)invalid();
@@ -142,11 +164,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
      partyId:party.party_id,partyType:party.party_type,displayName:party.display_name,status:party.status
     }));
     return {relationships,nextCursor:rows.length>limit?pageToken(relationships.at(-1).partyId):null};
-   });
-  }catch(error){
-   if(error?.code===C.ISOLATION||error?.code===C.NOT_FOUND)unauthorized();
-   throw error;
-  }
+  });
  }
- return Object.freeze({getConnection,changeConnection,listRelationships});
+ return Object.freeze({getConnection,changeConnection,listRelationships,withSignedRequest});
 }

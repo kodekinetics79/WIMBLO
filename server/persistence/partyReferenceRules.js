@@ -100,7 +100,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   wimblo_platform.core_teams.team_id wimblo_platform.durable_job_attempts.worker_id wimblo_platform.invitations.invitation_id
   wimblo_platform.memberships.membership_id wimblo_platform.module_events.module_key wimblo_platform.tenant_modules.module_key`),
  ...holdsNone('an ID the payment provider gave to its account, session, subscription, charge or event',`
-  giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id
+  giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id online_donations.reported_id
   online_donation_events.object_id online_donation_events.provider_account_id online_donation_events.provider_event_id
   online_monthly_gifts.provider_account_id online_monthly_gifts.subscription_id
   event_online_registrations.provider_account_id event_online_registrations.session_id

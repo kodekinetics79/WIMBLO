@@ -9,7 +9,7 @@
   padding-top:1.75rem;
   overflow-wrap:anywhere;
 }
-.workspace-connection :is(h2,h3,h4,p,dl,dd,ul) {margin:0}
+.workspace-connection :is(h2,h3,h4,p,dl,dd,ul,ol) {margin:0}
 .workspace-connection :is(p,li) {line-height:1.5}
 .workspace-connection :is(.connection-panel,.connection-review) {
   display:grid;
@@ -21,11 +21,12 @@
   background:var(--paper);
 }
 .workspace-connection .connection-review {border:1px solid var(--line);border-radius:8px}
-.workspace-connection .connection-actions,.workspace-connection li {display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+.workspace-connection .connection-actions,.workspace-connection ul>li {display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
 .workspace-connection h2 {margin-right:auto}
 .workspace-connection ul {list-style:none;padding:0}
-.workspace-connection li {justify-content:space-between;border-top:1px solid var(--line);padding-block:.85rem}
-.workspace-connection li>div {min-width:0;flex:1 1 20rem}
+.workspace-connection ul>li {justify-content:space-between;border-top:1px solid var(--line);padding-block:.85rem}
+.workspace-connection ul>li>div {min-width:0;flex:1 1 20rem}
+.workspace-connection ol {display:grid;gap:.6rem;padding-left:1.35rem}
 .workspace-connection dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6rem 1rem}
 .workspace-connection dd {font-weight:600}
 .workspace-connection label {display:grid;gap:.4rem;font-weight:600;min-width:0}

@@ -240,3 +240,10 @@ test('a stale sign-in on the connection shows the shared sentence, not an access
   const h=await ready(()=>{throw staleSignIn();});
   assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Check your access/);
 });
+
+test('the owner is told how another system sends a signed donation, and that Wimblo does not check it',async()=>{
+  const h=await ready(api(active)),html=h.html();
+  for(const part of ['Wimblo-Key','Wimblo-Timestamp','Wimblo-Signature','/api/v1/donations','HMAC-SHA256','amountMinor','donatedAt','does not check the payment'])assert.ok(html.includes(part),part);
+  const fresh=await ready(api(null));fresh.click('Issue credential');
+  assert.match(fresh.html(),/send donations for staff to review/);
+});

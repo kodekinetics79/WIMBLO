@@ -96,3 +96,13 @@ test('bad input is refused before any database call',async()=>{
  for(const bad of [{outcome:'other'},{outcome:'paid',reference:null},{outcome:'review',reference:'ch_1'},{body:''},{event:{...event,account:null}}])
   await assert.rejects(async()=>giving.recordEvent({tenantId,event,body:'{}',outcome:'paid',reference:'ch_1',...bad}),{code:C.INVALID},JSON.stringify(bad));
 });
+
+test('migration 103 adds reported donations after 102, and gives the application role nothing new to change',()=>{
+ const history=MIGRATIONS.slice(0,102).map(({version,name,checksum})=>({version,name,checksum}));
+ assert.equal(history.at(-1).checksum,'4f9bf8f140881a848c79dbc64e3463cbbb2146d68fa3eb37baa18d45da0b7fa2');
+ assert.deepEqual(planMigrations(history,MIGRATIONS.slice(0,103)).pending.map(row=>[row.version,row.name]),[[103,'crm-custom-connection']]);
+ const reported=MIGRATIONS[102].statements.join('\n');
+ for(const fragment of ['wimblo_crm_merge_inventory_ok() IS DISTINCT FROM true','max(version) FROM public.wimblo_schema_migrations)=103'])assert.ok(reported.includes(fragment),fragment);
+ assert.doesNotMatch(reported,/CREATE TABLE|GRANT|SECURITY DEFINER SET search_path=pg_catalog AS|fundraising_gifts|payment_intents/);
+ assert.ok(!applicationRoleGrants('wimblo_app').some(row=>/UPDATE \([^)]*reported_/.test(row)));
+});

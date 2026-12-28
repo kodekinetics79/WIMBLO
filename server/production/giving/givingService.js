@@ -8,7 +8,24 @@ const missing=()=>persistenceFail(C.NOT_FOUND,'The giving page was not found.');
 // The provider sends an event again after an answer like this.
 const later=message=>persistenceFail(C.UNAVAILABLE,message);
 
-export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false,registrations=null,onEvent=()=>{}}){
+// The staff queue. It needs no payment provider: donations also come from systems Wimblo does not run.
+export function createDonationQueue({repository,createGift}){
+ // Staff choose the donor and the designation. The money, date, reference and key come from the stored record, so the same
+ // request again returns the same gift and any other request for this donation is refused. The reference of a reported
+ // donation says who reported it wherever the gift goes: its page, receipts, reports and the accounting export.
+ async function record(auth,donationId,{partyId,designationId}){
+  const found=await repository.donationToRecord(auth,donationId),reported=found.status==='reported';
+  if(found.status!=='paid'&&!reported)persistenceFail(C.CONFLICT,'Only a paid or reported donation that needs no review can be recorded.');
+  const {gift,created}=await createGift({tenantId:auth.tenantId,actorIdentityId:auth.identityId,actorRole:auth.membership.role,auditSession:auth,
+   idempotencyKey:'online:'+found.sessionId,partyId,giftDate:found.paidOn,amountCents:found.amountCents,currency:found.currency,
+   giftType:'cash',paymentMethod:reported?found.paymentMethod:'credit_card',externalRef:reported?`Reported by ${found.reportedBy}: ${found.reportedId}`:found.reference,
+   giftKind:found.monthly?'recurring':undefined,allocations:[{designationId,amountCents:found.amountCents}]});
+  return {giftId:gift.giftId,created};
+ }
+ return Object.freeze({listDonations:repository.listDonations,record});
+}
+
+export function createGivingService({repository,connector,appOrigin,offerMonthly=false,registrations=null,onEvent=()=>{}}){
  // The account is stored before anyone is sent to the provider, so an abandoned onboarding only needs a new link. A click
  // that finds another click's account uses that one.
  async function startOnboarding(auth){
@@ -35,17 +52,6 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
   return {connected:true,onboarding};
  }
  const listPages=async auth=>(await repository.listPages(auth)).map(page=>({...page,url:`${appOrigin}/give/${page.slug}`}));
-
- // Staff choose the donor and the designation. The money, date, reference and key come from the verified record, so the
- // same request again returns the same gift and any other request for this donation is refused.
- async function record(auth,donationId,{partyId,designationId}){
-  const found=await repository.donationToRecord(auth,donationId);
-  if(found.status!=='paid')persistenceFail(C.CONFLICT,'Only a paid donation that needs no review can be recorded.');
-  const {gift,created}=await createGift({tenantId:auth.tenantId,actorIdentityId:auth.identityId,actorRole:auth.membership.role,auditSession:auth,
-   idempotencyKey:'online:'+found.sessionId,partyId,giftDate:found.paidOn,amountCents:found.amountCents,currency:found.currency,
-   giftType:'cash',paymentMethod:'credit_card',externalRef:found.reference,giftKind:found.monthly?'recurring':undefined,allocations:[{designationId,amountCents:found.amountCents}]});
-  return {giftId:gift.giftId,created};
- }
 
  async function publicPage(slug){
   const page=await repository.publicPage(slug);
@@ -197,6 +203,6 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
   finally{if(tenantId)onEvent(tenantId);}
  }
  const {createPage,updatePage}=repository;
- return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,listDonations:repository.listDonations,record,publicPage,checkout,receive,
+ return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,publicPage,checkout,receive,
   listMonthly:repository.listMonthly,stopMonthly,stopMonthlyFor,manageLink});
 }
