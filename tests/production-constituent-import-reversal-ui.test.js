@@ -209,7 +209,7 @@ test('empty history, close and manual lookup remain available after a safe retry
 });
 
 test('malformed history cannot supply a batch, cursor or sensitive fields',async()=>{
- const badRows=[{batchId:'bad'},{entityType:'sensitive'},{insertedCount:-1},{updatedCount:1000},{unchangedCount:0.5},
+ const badRows=[{batchId:'bad'},{entityType:'sensitive'},{insertedCount:-1},{updatedCount:10000},{unchangedCount:0.5},
   {reversedAt:'bad'},{committedAt:null},{createdAt:'2026-02-30T01:00:00Z'},{sourceSystem:'sensitive'}];
  for(const response of [null,{...page,nextBefore:'sensitive'}, {...page,nextBefore:older.batchId}, {...page,batches:[recent,recent]},
   {...page,batches:[older,recent]}, {...page,batches:Array(11).fill(recent)}, ...badRows.map(fields=>({...page,batches:[{...recent,...fields}]}))]){

@@ -113,7 +113,7 @@ test('typed CSV preserves the submitted UTF-8 bytes, including BOM, and rejects 
  assert.equal(f.calls[0].auditSession,f.session);
  assert.equal((await f.request(url,{raw:true,headers,body:Buffer.from([0x80,0xff])})).status,400);
  assert.equal((await f.request(url,{raw:true,headers:{...headers,'Content-Type':'text/csv;charset=latin1'},body})).status,400);
- assert.equal((await f.request(url,{raw:true,headers,body:'a'.repeat(1048577)})).status,413);
+ assert.equal((await f.request(url,{raw:true,headers,body:'a'.repeat(4*1024*1024+1)})).status,413);
  assert.equal(f.calls.length,1);
 });
 

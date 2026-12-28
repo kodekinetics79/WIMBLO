@@ -31,6 +31,7 @@ import {onlineGivingMigrations} from './onlineGivingMigrations.js';
 import {accountingExportMigrations} from './accountingExportMigrations.js';
 import {householdMigrations} from './householdMigrations.js';
 import {campaignSendMigrations} from './campaignSendMigrations.js';
+import {importLimitMigrations} from './importLimitMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
@@ -6376,7 +6377,8 @@ export const MIGRATIONS=Object.freeze([
   ...eventGiftMigrations(migration),
   ...serviceTargetMigrations(migration),
   ...platformMigrations(migration), ...membershipGraceMigrations(migration), ...onlineGivingMigrations(migration), ...accountingExportMigrations(migration),
-  ...householdMigrations(migration), ...campaignSendMigrations(migration)
+  ...householdMigrations(migration), ...campaignSendMigrations(migration),
+  ...importLimitMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

@@ -4,7 +4,10 @@ import {DEFAULT_PEOPLE_MAPPING,ENTITY_MAPPINGS,IMPORT_LIMITS,normalizeEntityMapp
 import {parseExtendedCsv,getExtendedImportAdapter} from './crmImportEntities.js';
 export {IMPORT_LIMITS};
 
-// shortcut: commit runs ~5 statements per row one by one in a single transaction, so rows are capped at 1000 (~5000 round trips). Batch the inserts with unnest before raising this.
+// New people and reversals are written in chunks. Everything else still runs row by row, so it keeps the smaller cap.
+const BATCH=500;
+const rowLimit=entityType=>entityType==='people'?IMPORT_LIMITS.maxRows:IMPORT_LIMITS.maxOtherRows;
+const chunks=list=>Array.from({length:Math.ceil(list.length/BATCH)},(_,index)=>list.slice(index*BATCH,(index+1)*BATCH));
 const REQUIRED=['external_key','display_name','first_name','last_name'];
 const IMPORT_ROLES=new Set(['owner','admin']);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -23,6 +26,7 @@ export function parseCsv(csv,{entityType='people',required,fieldLimits,mapping:t
   if(!strictHeaders)mapping=normalizeEntityMapping(entityType,selection===undefined?canonical:selection,headers);
  }catch(error){fail(error.message);}
  if(matrix.length===1)fail('CSV must contain at least one data row.');
+ if(matrix.length-1>rowLimit(entityType))fail('CSV row limit was exceeded.');
  const selected=strictHeaders?required:Object.values(mapping);
  for(const name of selected)if(!headers.includes(name))fail('CSV required header is missing.');
  const ignoredColumnCount=headers.filter(name=>!selected.includes(name)&&!optional.includes(name)).length;
@@ -108,21 +112,37 @@ const mapBatch=row=>({
 });
 
 // Mirrors crmRepository appendEvent. The event records source identity, not raw CSV rows.
+const EVENT_INSERT='/*import-party-event:insert*/ INSERT INTO party_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at)';
+const auditFailed=()=>persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import audit event could not be saved.');
+function creationAdapter(batch,targetType){
+ const adapter=reversalKinds[batch.entity_type];
+ if(!adapter||adapter.targetType!==targetType)fail('Import creation target type is invalid.');
+ return adapter;
+}
 async function appendImportEvent(session,{tenantId,targetId,targetType,action,batch,externalKey,at}){
  if(!['party','contact','relationship'].includes(targetType))fail('Import target type is invalid.');
- const adapter=reversalKinds[batch.entity_type],base=`/*import-party-event:insert*/ INSERT INTO party_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at)`;
  // Fingerprint only records that this batch actually creates. An update or
  // explicit existing-record link must never qualify as a fresh creation proof.
- const creation=action===`${targetType}.created`;
- if(creation&&(!adapter||adapter.targetType!==targetType))fail('Import creation target type is invalid.');
+ const creation=action===`${targetType}.created`,adapter=creation?creationAdapter(batch,targetType):null;
  const values=creation?`SELECT $1,$2,'${targetType}',$3,$4,$5,$6::jsonb||jsonb_build_object('targetSha256',${targetFingerprint(adapter)},'sourceRowHash',m.source_row_hash::text),$7::timestamptz
    FROM crm_import_source_mappings m ${adapter.join}
    WHERE m.tenant_id=$1 AND m.target_subject_id=$3 AND m.last_batch_id=($6::jsonb->>'batchId')::uuid
      AND m.source_system=$6::jsonb->>'sourceSystem' AND m.external_key=$6::jsonb->>'externalKey' AND m.entity_type='${batch.entity_type}'`
    :`VALUES($1,$2,'${targetType}',$3,$4,$5,$6::jsonb,$7::timestamptz)`;
- const inserted=await session.query(base+' '+values,
+ const inserted=await session.query(EVENT_INSERT+' '+values,
   [tenantId,randomUUID(),targetId,action,batch.actor_identity_id,JSON.stringify({batchId:batch.batch_id,sourceSystem:batch.source_system,externalKey}),at]);
- if(inserted.rowCount!==1)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import audit event could not be saved.');
+ if(inserted.rowCount!==1)auditFailed();
+}
+// The same creation proof as above, for many records in one statement.
+async function appendCreationEvents(session,{tenantId,batch,targetType,targetIds,at}){
+ const adapter=creationAdapter(batch,targetType);
+ const inserted=await session.query(
+  `${EVENT_INSERT} SELECT $1,t.event_id,'${targetType}',t.target_id,'${targetType}.created',$4,jsonb_build_object('batchId',$5::text,'sourceSystem',$6::text,'externalKey',m.external_key,'targetSha256',${targetFingerprint(adapter)},'sourceRowHash',m.source_row_hash::text),$7::timestamptz
+   FROM unnest($2::uuid[],$3::uuid[]) AS t(event_id,target_id)
+   JOIN crm_import_source_mappings m ON m.tenant_id=$1 AND m.target_subject_id=t.target_id AND m.last_batch_id=$5::uuid AND m.source_system=$6 AND m.entity_type='${batch.entity_type}'
+   ${adapter.join}`,
+  [tenantId,targetIds.map(()=>randomUUID()),targetIds,batch.actor_identity_id,batch.batch_id,batch.source_system,at]);
+ if(inserted.rowCount!==targetIds.length)auditFailed();
 }
 
 const peopleJoin='JOIN people pe ON pe.tenant_id=m.tenant_id AND pe.party_id=m.target_subject_id JOIN parties p ON p.tenant_id=pe.tenant_id AND p.party_id=pe.party_id';
@@ -184,26 +204,33 @@ async function resolvePeople(session,{tenantId,sourceSystem,parsed,byKey,lock,co
  return facts;
 }
 
-async function applyPeople(session,{tenantId,row,mapping,now,targetId}){
- if(mapping){
-  const {rows:[party]}=await session.query(
-   '/*import-party:update*/ UPDATE parties SET display_name=$3,version=version+1,updated_at=$4 WHERE tenant_id=$1 AND party_id=$2 AND version=$5 RETURNING version',
-   [tenantId,mapping.target_subject_id,row.displayName,now,mapping.target_version]
-  );
-  if(!party)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import target is stale.');
-  const person=await session.query(
-   '/*import-person:update*/ UPDATE people SET first_name=$3,last_name=$4,updated_at=$5 WHERE tenant_id=$1 AND party_id=$2',
-   [tenantId,mapping.target_subject_id,row.firstName,row.lastName,now]
-  );
-  if(person.rowCount!==1)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import target person subtype is missing or stale.');
-  return {targetId:mapping.target_subject_id,targetVersion:Number(party.version),targetType:'party',action:'party.updated'};
- }
- await session.query("/*import-party:insert*/ INSERT INTO parties(tenant_id,party_id,party_type,display_name,status,created_at,updated_at) VALUES($1,$2,'person',$3,'active',$4,$4)",[tenantId,targetId,row.displayName,now]);
- await session.query('/*import-person:insert*/ INSERT INTO people(tenant_id,party_id,first_name,last_name,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$5)',[tenantId,targetId,row.firstName,row.lastName,now]);
- await session.query("/*import-subject:insert*/ INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id,created_at,updated_at) VALUES($1,$2,'party',$2,$3,$3)",[tenantId,targetId,now]);
- return {targetId,targetVersion:1,targetType:'party',action:'party.created'};
+// People with a saved source mapping are updated in bounded batches, each row guarded by its reviewed version.
+async function updatePeople(session,{tenantId,sourceSystem,batch,rows,now}){
+ const ids=rows.map(row=>row.targetId),keys=rows.map(row=>row.externalKey),versions=rows.map(row=>row.targetVersion);
+ const save=async(sql,values,message)=>{
+  if((await session.query(sql,values)).rowCount!==rows.length)persistenceFail(PERSISTENCE_CODES.CONFLICT,message);
+ };
+ await save('/*import-party:update*/ UPDATE parties p SET display_name=t.display_name,version=p.version+1,updated_at=$5 FROM unnest($2::uuid[],$3::text[],$4::bigint[]) AS t(id,display_name,version) WHERE p.tenant_id=$1 AND p.party_id=t.id AND p.version=t.version',[tenantId,ids,rows.map(row=>row.displayName),versions,now],'Import target is stale.');
+ await save('/*import-person:update*/ UPDATE people p SET first_name=t.first_name,last_name=t.last_name,updated_at=$5 FROM unnest($2::uuid[],$3::text[],$4::text[]) AS t(id,first_name,last_name) WHERE p.tenant_id=$1 AND p.party_id=t.id',[tenantId,ids,rows.map(row=>row.firstName),rows.map(row=>row.lastName),now],'Import target person subtype is missing or stale.');
+ await save("/*import-map:update*/ UPDATE crm_import_source_mappings m SET source_row_hash=t.row_hash,target_version=t.version+1,last_batch_id=$6,updated_at=$7 FROM unnest($3::text[],$4::text[],$5::bigint[]) AS t(external_key,row_hash,version) WHERE m.tenant_id=$1 AND m.source_system=$2 AND m.entity_type='people' AND m.external_key=t.external_key",[tenantId,sourceSystem,keys,rows.map(row=>row.rowHash),versions,batch.batch_id,now],'Import source mapping is missing or stale.');
+ const events=await session.query(
+  `${EVENT_INSERT} SELECT $1,t.event_id,'party',t.target_id,'party.updated',$4,jsonb_build_object('batchId',$5::text,'sourceSystem',$6::text,'externalKey',t.external_key),$7::timestamptz FROM unnest($2::uuid[],$3::uuid[],$8::text[]) AS t(event_id,target_id,external_key)`,
+  [tenantId,rows.map(()=>randomUUID()),ids,batch.actor_identity_id,batch.batch_id,batch.source_system,now,keys]);
+ if(events.rowCount!==rows.length)auditFailed();
 }
-const PEOPLE_ADAPTER=Object.freeze({snapshotJoin:peopleJoin,resolve:resolvePeople,apply:applyPeople});
+// New people, in bounded batches. Rows with an explicit link are written one by one.
+async function createPeople(session,{tenantId,sourceSystem,batch,rows,now}){
+ const ids=rows.map(()=>randomUUID()),keys=rows.map(row=>row.externalKey);
+ const save=async(sql,values)=>{
+  if((await session.query(sql,values)).rowCount!==rows.length)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Imported records could not be saved.');
+ };
+ await save("/*import-party:insert*/ INSERT INTO parties(tenant_id,party_id,party_type,display_name,status,created_at,updated_at) SELECT $1,id,'person',display_name,'active',$4,$4 FROM unnest($2::uuid[],$3::text[]) AS row(id,display_name)",[tenantId,ids,rows.map(row=>row.displayName),now]);
+ await save('/*import-person:insert*/ INSERT INTO people(tenant_id,party_id,first_name,last_name,created_at,updated_at) SELECT $1,id,first_name,last_name,$5,$5 FROM unnest($2::uuid[],$3::text[],$4::text[]) AS row(id,first_name,last_name)',[tenantId,ids,rows.map(row=>row.firstName),rows.map(row=>row.lastName),now]);
+ await save("/*import-subject:insert*/ INSERT INTO crm_subjects(tenant_id,subject_id,subject_type,party_id,created_at,updated_at) SELECT $1,id,'party',id,$3,$3 FROM unnest($2::uuid[]) AS row(id)",[tenantId,ids,now]);
+ await save("/*import-map:insert*/ INSERT INTO crm_import_source_mappings(tenant_id,source_system,entity_type,external_key,target_subject_id,source_row_hash,target_version,last_batch_id,created_at,updated_at) SELECT $1,$2,'people',external_key,target_id,row_hash,1,$6,$7,$7 FROM unnest($3::text[],$4::uuid[],$5::text[]) AS row(external_key,target_id,row_hash)",[tenantId,sourceSystem,keys,ids,rows.map(row=>row.rowHash),batch.batch_id,now]);
+ await appendCreationEvents(session,{tenantId,batch,targetType:'party',targetIds:ids,at:now});
+}
+const PEOPLE_ADAPTER=Object.freeze({snapshotJoin:peopleJoin,resolve:resolvePeople,createMany:createPeople,updateMany:updatePeople});
 
 async function readSnapshot(session,{tenantId,sourceSystem,entityType,parsed,adapter,explicitMapping,lock=false}){
  const compareNames=entityType==='people'&&explicitMapping;
@@ -309,7 +336,7 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
   const adapter=reversalKinds[batch.entity_type],count=Number(batch.inserted_count);
   if(!adapter||batch.status!=='committed'||Number(batch.row_count)!==count||Number(batch.valid_count)!==count||
      Number(batch.invalid_count)!==0||Number(batch.updated_count)!==0||Number(batch.unchanged_count)!==0||
-     !Number.isSafeInteger(count)||count<1||count>IMPORT_LIMITS.maxRows)reversalConflict();
+     !Number.isSafeInteger(count)||count<1||count>rowLimit(batch.entity_type))reversalConflict();
   const {rows:targets}=await session.query(
    `/*import-reversal:targets*/ SELECT m.external_key,m.target_subject_id,m.source_row_hash,m.target_version,
      p.version,p.status,p.created_at,p.updated_at,m.created_at AS mapped_at,
@@ -324,13 +351,13 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
 
   const ids=targets.map(row=>row.target_subject_id);
   const {rows:links}=await session.query(
-   "/*import-reversal:aliases*/ SELECT target_subject_id,external_key,last_batch_id,source_system FROM crm_import_source_mappings WHERE tenant_id=$1 AND (entity_type=$2 OR ($2 IN ('people','organizations') AND entity_type IN ('people','organizations'))) AND target_subject_id=ANY($3::uuid[]) ORDER BY target_subject_id,source_system,external_key LIMIT 1001",
-   [tenantId,batch.entity_type,ids]);
+   "/*import-reversal:aliases*/ SELECT target_subject_id,external_key,last_batch_id,source_system FROM crm_import_source_mappings WHERE tenant_id=$1 AND (entity_type=$2 OR ($2 IN ('people','organizations') AND entity_type IN ('people','organizations'))) AND target_subject_id=ANY($3::uuid[]) ORDER BY target_subject_id,source_system,external_key LIMIT $4",
+   [tenantId,batch.entity_type,ids,count+1]);
   if(links.length!==count||links.some(link=>link.last_batch_id!==batch.batch_id||link.source_system!==batch.source_system))reversalConflict();
 
   const {rows:events}=await session.query(
-   "/*import-reversal:creation-events*/ SELECT event_id,target_type,target_id,action,actor_identity_id,details,at FROM party_events WHERE tenant_id=$1 AND details ? 'batchId' AND details->>'batchId'=$2 ORDER BY target_id,event_id LIMIT 1001",
-   [tenantId,batch.batch_id]);
+   "/*import-reversal:creation-events*/ SELECT event_id,target_type,target_id,action,actor_identity_id,details,at FROM party_events WHERE tenant_id=$1 AND details ? 'batchId' AND details->>'batchId'=$2 ORDER BY target_id,event_id LIMIT $3",
+   [tenantId,batch.batch_id,count+1]);
   if(events.length!==count)reversalConflict();
   const eventByTarget=new Map(events.map(event=>[event.target_id,event]));
   if(eventByTarget.size!==count)reversalConflict();
@@ -347,10 +374,10 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
    [tenantId,adapter.targetType,ids]);
   if(Number(history?.n)!==count)reversalConflict();
   if(adapter.targetType==='party'){
-   for(const id of ids){
+   for(const group of chunks(ids)){
     // The schema helper takes the same row lock as dependent insert guards.
     // Historical dependencies cannot be deleted merely to pass this gate.
-    try{await session.query('/*import-reversal:dependency*/ SELECT wimblo_crm_import_assert_party_reversible($1,$2)',[tenantId,id]);}
+    try{await session.query('/*import-reversal:dependency*/ SELECT wimblo_crm_import_assert_party_reversible($1,id) FROM unnest($2::uuid[]) AS target(id)',[tenantId,group]);}
     catch(error){if(error.code==='23514'||error.code==='23503'||['23514','23503'].includes(error.detail?.pgCode))reversalConflict();throw error;}
    }
   }
@@ -409,7 +436,7 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
   try{
    reviewed=readReviewedToken(input.reviewedToken);
    if(reviewed.kind!=='import-reversal-review'||reviewed.tenantId!==tenantId||reviewed.batchId!==batchId||reviewed.actorIdentityId!==actor||
-      !Object.hasOwn(reversalKinds,reviewed.entityType)||!Number.isSafeInteger(reviewed.reversedCount)||reviewed.reversedCount<1||reviewed.reversedCount>IMPORT_LIMITS.maxRows||
+      !Object.hasOwn(reversalKinds,reviewed.entityType)||!Number.isSafeInteger(reviewed.reversedCount)||reviewed.reversedCount<1||reviewed.reversedCount>rowLimit(reviewed.entityType)||
       !/^[a-f0-9]{64}$/.test(reviewed.snapshot)||typeof reviewed.expiresAt!=='string'||!Number.isFinite(Date.parse(reviewed.expiresAt)))throw new Error();
   }catch{reversalConflict();}
   const requestSha256=digest(JSON.stringify({reviewedToken:input.reviewedToken,key,reason}));
@@ -428,16 +455,21 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
    const {targets,adapter,snapshot}=await reversibleTargets(session,tenantId,batch);
    if(reviewed.snapshot!==snapshot||reviewed.reversedCount!==targets.length)reversalConflict();
    const reversedAt=new Date(clock()).toISOString();
-   for(const target of targets){
+   for(const group of chunks(targets)){
+    const ids=group.map(target=>target.target_subject_id);
     // Preserve all source mappings, subtype data, relationship dates and the
     // original immutable batch. Never delete or reassign a target.
     const changed=await session.query(
      `/*import-reversal:retire*/ UPDATE ${adapter.table} SET status=$3,version=version+1,updated_at=$4::timestamptz,import_retired_at=$4::timestamptz
-       WHERE tenant_id=$1 AND ${adapter.id}=$2 AND version=1 AND status='active' AND import_retired_at IS NULL`,
-     [tenantId,target.target_subject_id,adapter.status,reversedAt]);
-    if(changed.rowCount!==1)reversalConflict();
-    await appendImportEvent(session,{tenantId,targetId:target.target_subject_id,targetType:adapter.targetType,action:'import.reversed',
-     batch:{...batch,actor_identity_id:actor},externalKey:target.external_key,at:reversedAt});
+       WHERE tenant_id=$1 AND ${adapter.id}=ANY($2::uuid[]) AND version=1 AND status='active' AND import_retired_at IS NULL`,
+     [tenantId,ids,adapter.status,reversedAt]);
+    if(changed.rowCount!==group.length)reversalConflict();
+    const events=await session.query(
+     `/*import-party-event:insert*/ INSERT INTO party_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at)
+       SELECT $1,event_id,'${adapter.targetType}',target_id,'import.reversed',$4,jsonb_build_object('batchId',$5::text,'sourceSystem',$6::text,'externalKey',external_key),$7::timestamptz
+       FROM unnest($2::uuid[],$3::uuid[],$8::text[]) AS target(event_id,target_id,external_key)`,
+     [tenantId,ids.map(()=>randomUUID()),ids,actor,batch.batch_id,batch.source_system,reversedAt,group.map(target=>target.external_key)]);
+    if(events.rowCount!==group.length)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import audit event could not be saved.');
    }
    const receipt={batchId,entityType:batch.entity_type,reversedCount:targets.length,reversedAt,requestSha256};
    const inserted=await session.query(
@@ -551,12 +583,15 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
    const snapshot=await readSnapshot(session,{tenantId:input.tenantId,sourceSystem:source,entityType,parsed,adapter,explicitMapping:input.mapping!==undefined,lock:true});
    if(snapshot.digest!==batch.preview_sha256||snapshot.inserted!==Number(batch.inserted_count)||snapshot.updated!==Number(batch.updated_count)||snapshot.unchanged!==Number(batch.unchanged_count))persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import mappings or targets changed after preview.');
    let inserted=0,updated=0,unchanged=0;
+   const fresh=[],changed=[];
    for(const row of [...parsed.rows].sort((a,b)=>compareKeys(a.externalKey,b.externalKey))){
     const mapping=snapshot.byKey.get(row.externalKey),facts=snapshot.facts.get(row.externalKey),now=new Date(clock()).toISOString();
     if(mapping?.source_row_hash===row.rowHash||facts?.namesUnchanged){unchanged++;continue;}
     // Explicit links create a new reviewed source mapping only. They are counted as
     // unchanged records and cannot overwrite the selected existing party.
     const linked=!mapping&&facts?.linkedTargetId;
+    if(!mapping&&!linked&&adapter.createMany){fresh.push(row);continue;}
+    if(mapping&&adapter.updateMany){changed.push({...row,targetId:mapping.target_subject_id,targetVersion:Number(mapping.target_version)});continue;}
     const result=linked
       ?{targetId:facts.linkedTargetId,targetVersion:facts.linkedTargetVersion,targetType:'party',action:'import_mapping_linked'}
       :await adapter.apply(session,{tenantId:input.tenantId,sourceSystem:source,row,mapping,facts,now,targetId:mapping?.target_subject_id??randomUUID()});
@@ -578,6 +613,14 @@ export function createCrmImportService({tenantPool,moduleService,reconciliationS
      if(linked)unchanged++;else inserted++;
     }
     await appendImportEvent(session,{tenantId:input.tenantId,targetId,targetType,action,batch,externalKey:row.externalKey,at:now});
+   }
+   for(const rows of chunks(fresh)){
+    await adapter.createMany(session,{tenantId:input.tenantId,sourceSystem:source,batch,rows,now:new Date(clock()).toISOString()});
+    inserted+=rows.length;
+   }
+   for(const rows of chunks(changed)){
+    await adapter.updateMany(session,{tenantId:input.tenantId,sourceSystem:source,batch,rows,now:new Date(clock()).toISOString()});
+    updated+=rows.length;
    }
    if(inserted+updated+unchanged!==parsed.validCount||inserted!==Number(batch.inserted_count)||updated!==Number(batch.updated_count)||unchanged!==Number(batch.unchanged_count))persistenceFail(PERSISTENCE_CODES.CONFLICT,'Import reconciliation failed.');
    const committedAt=new Date(clock()).toISOString();

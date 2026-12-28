@@ -1,14 +1,16 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
-import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv} from '../../shared/peopleCsvMapping.js';
+import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,IMPORT_LIMITS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv,suggestColumns} from '../../shared/peopleCsvMapping.js';
 import {useWording} from './wording.jsx';
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
 import './WorkspaceSystem.css';
 
-const MAX_BYTES=1024*1024;
+const MAX_BYTES=IMPORT_LIMITS.maxBytes,MAX_SIZE=`${MAX_BYTES/1024/1024} MiB`;
+const rowLimit=type=>type==='people'?IMPORT_LIMITS.maxRows:IMPORT_LIMITS.maxOtherRows;
+const rowLimitText=type=>rowLimit(type).toLocaleString('en-US');
 const typesFor=({person,organization})=>({
  people:{label:person.plural,columns:'external_key,display_name,first_name,last_name',help:`Use stable ${lower(person.singular)} identifiers from the source system. Optional existing_party_id links an exact matching active ${lower(person.singular)} in this organization by record ID, without overwriting it.`},
  organizations:{label:organization.plural,columns:'external_key,display_name,legal_name',help:`Use stable ${lower(organization.singular)} identifiers from the source system. Optional existing_party_id links an exact matching active ${lower(organization.singular)} in this organization by record ID, without overwriting it.`},
@@ -36,7 +38,7 @@ const safeField=value=>typeof value==='string'&&/^[a-z_]{1,64}$/.test(value)?val
 const safeCode=value=>typeof value==='string'&&/^[A-Z_]{1,64}$/.test(value)?value:'REVIEW_REQUIRED';
 const validBatchId=value=>typeof value==='string'&&UUID.test(value);
 const validTime=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)&&Number.isFinite(Date.parse(value));
-const validReversalCount=value=>Number.isSafeInteger(value)&&value>0&&value<=1000;
+const validReversalCount=value=>Number.isSafeInteger(value)&&value>0&&value<=IMPORT_LIMITS.maxRows;
 const usableReceipt=(receipt,batchId,entityType,count)=>Boolean(receipt&&receipt.batchId===batchId&&
  Object.hasOwn(TYPES,receipt.entityType)&&(!entityType||receipt.entityType===entityType)&&
  validReversalCount(receipt.reversedCount)&&(count===undefined||receipt.reversedCount===count)&&validTime(receipt.reversedAt));
@@ -50,7 +52,7 @@ const matchesColumns=(result,review)=>!review.file.mapping||
 const columnMismatch='Could not verify the selected CSV columns. Check the mapping and preview the file again.';
 const usableBatch=(batch,review)=>Boolean(batch&&matchesColumns(batch,review)&&UUID.test(batch.batchId)&&SHA.test(batch.sourceSha256)&&
  Number.isSafeInteger(batch.version)&&batch.version>0&&['previewed','committed'].includes(batch.status)&&
- COUNT_KEYS.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount<=1000&&
+ COUNT_KEYS.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount<=rowLimit(review.entityType)&&
  batch.validCount+batch.invalidCount===batch.rowCount&&batch.insertedCount+batch.updatedCount+batch.unchangedCount===batch.validCount&&
  (batch.status!=='committed'||batch.invalidCount===0)&&
  (batch.entityType===undefined||batch.entityType===review.entityType)&&
@@ -98,7 +100,7 @@ function requestError(error,stage){
  if(status===403)return 'The import was not authorized. Check your role, or confirm your identity by signing in again.';
  if(status===409)return stage==='apply'?'The import review is stale. Preview the exact file again before applying.':'The import conflicts with saved source mappings or existing records. Review the source and its external keys before trying again.';
  if(status===400||status===422)return 'The file was not accepted. Verify the required columns, values, row limit and source system.';
- if(status===413)return 'The file exceeds the allowed size of 1 MiB.';
+ if(status===413)return `The file exceeds the allowed size of ${MAX_SIZE}.`;
  if(status===429)return 'Too many requests. Wait a moment and retry.';
  return stage==='apply'?'The import was not confirmed. Retry the same reviewed file.':'Could not complete the preview. Retry the same file.';
 }
@@ -114,8 +116,21 @@ function reversalError(error,stage){
  return 'Could not confirm the reversal review. Try again.';
 }
 
-function matchColumns(entityType,headers){
- return Object.fromEntries(Object.entries(ENTITY_MAPPINGS[entityType]).map(([field,name])=>[field,headers.includes(name)?name:'']));
+// Open the mapping only when the template cannot be used and another system's names were recognized.
+// A file with record links stays on the template, the only mode that reads them.
+function recognizedColumns(entityType,headers){
+ const names=Object.values(ENTITY_MAPPINGS[entityType]);
+ if(headers.includes('existing_party_id')||names.every(name=>headers.includes(name)))return null;
+ const found=suggestColumns(entityType,headers);
+ return Object.values(found).some(name=>name&&!names.includes(name))?found:null;
+}
+function mappedFile(entityType,file,mapping){
+ if(!mapping)return {...file,mapping:null,encoded:null};
+ try{
+  const complete=normalizeEntityMapping(entityType,mapping,file.headers);
+  return {...file,mapping:complete,encoded:encodeColumnMapping(complete)};
+ }
+ catch{return {...file,mapping,encoded:null}; /* Keep incomplete selections editable and block preview. */}
 }
 function csvHeaders(item){
  const headers={'Content-Type':'text/csv','X-Entity-Type':item.entityType,'X-Source-System':item.sourceSystem};
@@ -191,7 +206,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
   resetFile(false);
   if(!file)return;
   if(!validSource(sourceSystem)){if(fileInput.current)fileInput.current.value='';setError('Enter a valid source system before selecting a file.');return;}
-  if(!Number.isSafeInteger(file.size)||file.size<1||file.size>MAX_BYTES){if(fileInput.current)fileInput.current.value='';setError('Choose a nonempty CSV file no larger than 1 MiB.');return;}
+  if(!Number.isSafeInteger(file.size)||file.size<1||file.size>MAX_BYTES){if(fileInput.current)fileInput.current.value='';setError(`Choose a nonempty CSV file no larger than ${MAX_SIZE}.`);return;}
   const controller=start('read');
   if(!controller)return;
   try{
@@ -201,29 +216,22 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
    // Preserve a UTF-8 BOM, if present, in the exact source body; parsing can trim the header.
    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
    if(!text.trim())throw new Error('Empty file');
-   const {headers}=readPeopleCsv(text);
-   const selected={name:file.name,headers,mapping:null,encoded:null};
+   const {headers,matrix}=readPeopleCsv(text);
+   if(matrix.length-1>rowLimit(entityType))throw new Error('Too many rows');
+   const selected=mappedFile(entityType,{name:file.name,headers},recognizedColumns(entityType,headers));
    review.current={text,file:selected,idempotencyKey:newKey(),sourceSystem:sourceSystem.trim(),entityType,batch:null,confirmed:false};
    setSelectedFile(selected);
   }catch{if(isCurrent(controller)){
    if(fileInput.current)fileInput.current.value='';
-   setError('Choose a readable, nonempty UTF-8 CSV file with distinct column names. Check the quotes, column lengths and row limit.');
+   setError(`Choose a readable, nonempty UTF-8 CSV file with distinct column names and no more than ${rowLimitText(entityType)} data rows. Check the quotes and column lengths.`);
   }}
   finally{finish(controller);}
  }
  function changeColumns(mapping){
   const item=review.current;
   if(!allowed||!item||item.file!==selectedFile||operation.current||pendingOutcome.current||pendingReversal.current)return;
-  let encoded=null;
-  if(mapping){
-   try{
-    mapping=normalizeEntityMapping(item.entityType,mapping,selectedFile.headers);
-    encoded=encodeColumnMapping(mapping);
-   }
-   catch{ /* Keep incomplete selections editable and block preview. */ }
-  }
   // Each edit starts a separate review, including switches back to the standard template.
-  const file={...selectedFile,mapping,encoded};
+  const file=mappedFile(item.entityType,selectedFile,mapping);
   review.current={text:item.text,entityType:item.entityType,sourceSystem:item.sourceSystem,file,idempotencyKey:newKey(),batch:null,confirmed:false};
   setSelectedFile(file);clearApproval();
  }
@@ -463,18 +471,18 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
     <label htmlFor="constituent-type">Record type<select id="constituent-type" name="entityType" value={entityType} onChange={changeEntity} disabled={locked}>{Object.entries(types).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
     <div><label>Source system<input name="sourceSystem" autoComplete="off" maxLength={120} required placeholder="e.g. legacy-crm" value={sourceSystem} onChange={changeSource} disabled={locked} aria-describedby="import-source-help"/></label><small id="import-source-help">Reuse this identifier for related files and later imports.</small></div>
    </div>
-   <div className="constituent-import-template"><h3>CSV template</h3><code>{template.columns}</code><p>{template.help}</p><p>UTF-8 CSV, up to 1 MiB and 1,000 data rows. Do not include other personal data in the file.</p></div>
+   <div className="constituent-import-template"><h3>CSV template</h3><code>{template.columns}</code><p>{template.help}</p><p>UTF-8 CSV, up to {MAX_SIZE} and {rowLimitText(entityType)} data rows. Do not include other personal data in the file.</p></div>
    <label>CSV file<input ref={fileInput} name="csvFile" type="file" accept=".csv,text/csv" onChange={selectFile} disabled={locked||!validSource(sourceSystem)} aria-describedby="import-file-help"/></label><small id="import-file-help">The selected file stays in this review only. Wimblo sends the exact CSV for preview and apply.</small>
    {selectedFile?<>
     <p className="constituent-file-name">Selected file: <strong>{selectedFile.name}</strong></p>
     <label className="constituent-import-confirm">
      <input name="mapCsvColumns" type="checkbox" checked={Boolean(mapping)} disabled={locked}
-      aria-describedby="import-column-help" onChange={event=>changeColumns(event.target.checked?matchColumns(entityType,selectedFile.headers):null)}/>
+      aria-describedby="import-column-help" onChange={event=>changeColumns(event.target.checked?suggestColumns(entityType,selectedFile.headers):null)}/>
      Map CSV columns
     </label>
     {mapping?<fieldset className="import-columns" aria-describedby="import-column-help">
      <legend>CSV column mapping</legend>
-     <p id="import-column-help">Choose a different CSV column for each field. Matching names are selected automatically.</p>
+     <p id="import-column-help">Choose a different CSV column for each field. Template names and common export names are filled in; check each one.</p>
      {canLink?<p>Linking existing records by ID requires the standard template. With column mapping on, existing_party_id is treated as text only if selected.</p>:null}
      <div className="import-column-fields">
       {Object.entries(ENTITY_FIELD_LABELS[entityType]).map(([field,label])=><label key={field} htmlFor={'import-column-'+field}>{label}

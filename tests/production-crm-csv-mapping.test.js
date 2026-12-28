@@ -40,7 +40,7 @@ function fixture(){
    case 'import-map:snapshot':case 'import-map:commit-snapshot':return {rows:values[2].flatMap(key=>sourceMappings.has(key)?[sourceMappings.get(key)]:[])};
    case 'import-batch:insert':batch={tenant_id:tenantId,batch_id:values[1],idempotency_key:values[2],source_system:values[3],entity_type:'people',source_sha256:values[4],mapping_sha256:values[5],preview_sha256:values[6],row_count:values[8],valid_count:values[9],invalid_count:values[10],inserted_count:values[11],updated_count:values[12],unchanged_count:values[13],actor_identity_id:values[14],expires_at:values[15],status:'previewed',version:1};return {rows:[batch]};
    case 'import-batch:lock':return {rows:batch?[batch]:[]};
-   case 'import-map:insert':sourceMappings.set(values[2],{external_key:values[2],target_subject_id:values[3],source_row_hash:values[4],target_version:1,current_target_version:1,current_target_status:'active'});return {rows:[],rowCount:1};
+   case 'import-map:insert':values[2].forEach((key,i)=>sourceMappings.set(key,{external_key:key,target_subject_id:values[3][i],source_row_hash:values[4][i],target_version:1,current_target_version:1,current_target_status:'active'}));return {rows:[],rowCount:values[2].length};
    case 'import-batch:commit':batch={...batch,status:'committed',inserted_count:values[2],updated_count:values[3],unchanged_count:values[4],version:2};return {rows:[batch]};
    case 'import-map:review-conflicts':return {rows:values[2].map(external_key=>({external_key,target_subject_id:randomUUID(),source_row_hash:'a'.repeat(64),target_version:1,current_target_version:2}))};
    case 'import-party:insert':case 'import-person:insert':case 'import-subject:insert':case 'import-party-event:insert':return {rows:[],rowCount:1};
@@ -56,7 +56,7 @@ test('preview and commit bind selected mapping, exact source, idempotency and ca
  const commit={...f.base,batchId:preview.batchId,expectedVersion:preview.version,expectedSourceSha256:preview.sourceSha256};
  await assert.rejects(f.service.commitPeople({...commit,mapping:{...mapping,firstName:'Family name',lastName:'Given name'}}),{status:409});assert.equal(f.calls.some(call=>call.sql.includes('import-party:insert')),false);
  const result=await f.service.commitPeople(commit);assert.equal(result.status,'committed');assert.equal(result.insertedCount,1);
- const person=f.calls.find(call=>call.sql.includes('import-person:insert'));assert.deepEqual(person.values.slice(2,4),['Ada','Lovelace']);assert.equal(f.calls.find(call=>call.sql.includes('import-party:insert')).values[2],'Ada, Lovelace');
+ const person=f.calls.find(call=>call.sql.includes('import-person:insert'));assert.deepEqual(person.values.slice(2,4),[['Ada'],['Lovelace']]);assert.equal(f.calls.find(call=>call.sql.includes('import-party:insert')).values[2][0],'Ada, Lovelace');
  assert.equal((await f.service.commitPeople(commit)).status,'committed');assert.equal(f.calls.filter(call=>call.sql.includes('import-person:insert')).length,1);
 });
 test('reconciliation review derives keys from the selected source column and rejects invalid mappings before SQL',async()=>{
