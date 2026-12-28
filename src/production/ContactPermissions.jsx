@@ -109,6 +109,23 @@ export default function ContactPermissions({client,party,contacts=[],allowed=tru
     update(token,{busy:false,form:null,reason:'',notice:saved[form.kind]});
   }
 
+  // The workspace opens a whole record, so it is read first.
+  async function visit(target){
+    if(busy)return;
+    update(token,{busy:true,error:'',invalid:false,conflict:false,notice:''});
+    hold.start();
+    let party;
+    try{party=(await client.request('/crm/parties/'+encodeURIComponent(target),{signal:token.controller.signal}))?.party;if(!party)throw new Error();}
+    catch(e){
+      hold.settle();
+      update(token,{busy:false,error:signInAgain(e)||([401,403].includes(e?.status)?'Check your access and sign in again.':'The current record could not be opened. Try again.')});return;
+    }
+    if(!current(token))return;
+    hold.settle();
+    update(token,{busy:false});
+    onOpenParty?.(target,party);
+  }
+
   function editor(){
     return <form className="contact-answer" onSubmit={submit} noValidate
       onKeyDown={event=>{if(event.key==='Escape'&&!reason&&!busy){event.preventDefault();cancel();}}}>
@@ -138,7 +155,7 @@ export default function ContactPermissions({client,party,contacts=[],allowed=tru
     {conflict?<button type="button" disabled={busy} onClick={async()=>{const kept={form,reason};await load(token,true);update(token,kept);}}>Reload</button>:null}
     {data?<>
       {merged?<><p>This record was merged, so it is read only.</p>
-        {data.survivorPartyId?<button type="button" onClick={()=>onOpenParty?.(data.survivorPartyId)}>Open the current record</button>:null}</>:null}
+        {data.survivorPartyId?<button type="button" disabled={busy} onClick={()=>visit(data.survivorPartyId)}>Open the current record</button>:null}</>:null}
       {held?<p className="contact-held">Do not contact. Set by {data.hold.setBy} on {day(data.hold.at)}: {data.hold.reason}</p>:null}
       {data.contacts.length?<ul>{data.contacts.map(row=><li key={row.contactId}>
         <p><strong>{kinds[row.type]??row.type}:</strong> {row.value}</p>

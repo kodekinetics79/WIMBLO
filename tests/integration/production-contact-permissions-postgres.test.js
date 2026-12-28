@@ -7,7 +7,7 @@ import {createMarketingService} from '../../server/production/marketingService.j
 import {createMarketingDefinitionService} from '../../server/production/marketingDefinitions.js';
 import {createMarketingCampaignService} from '../../server/production/marketingCampaigns.js';
 import {createMarketingRunService} from '../../server/production/marketingRuns.js';
-import {createContactPermissionService} from '../../server/production/contactPermissionService.js';
+import {checkContactPermissions,createContactPermissionService} from '../../server/production/contactPermissionService.js';
 import {createTestMarketingProvider} from '../../server/production/providers/marketingProvider.js';
 import {CONTACT_PERMISSION_PATCHES} from '../../server/persistence/contactPermissionMigrations.js';
 import {HOUSEHOLD_PATCHES} from '../../server/persistence/householdMigrations.js';
@@ -426,6 +426,83 @@ test('a no on an earlier record offers no yes until a no and then a yes are reco
  assert.deepEqual(await w.reachable(),[kept.partyId]);
 });
 
+// The question a sender asks inside its own transaction, just before it records that it is sending.
+const ask=(w,channel,recipients)=>w.tx(db=>checkContactPermissions({db,tenantId:w.tenantId},{channel,recipients}));
+
+test('one answer says whether each person may be contacted on a channel, in the order asked',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f),other=await workspace(f);
+ const cases=[];
+ const add=async(name,contactId,allowed,reason,contactVersion=1)=>cases.push({name,contactId,allowed,reason,contactVersion});
+ const yes=await w.agreed('Said yes');await add('yes',yes.contactId,true,'allowed');
+ const none=await w.contact(await w.person('Never asked'));await add('no answer',none,false,'unknown');
+ const no=await w.agreed('Said no');await w.decide(no.partyId,no.contactId,'withdraw');await add('no',no.contactId,false,'withdrawn');
+ const held=await w.agreed('Held');await w.hold(held.partyId);await add('held',held.contactId,false,'held');
+ const blocked=await w.agreed('Blocked in Marketing');await marketingDecide(w,blocked.contactId,'suppress');await add('suppressed',blocked.contactId,false,'suppressed');
+ const dead=await w.agreed('Has died');await w.q('UPDATE people SET is_deceased=true WHERE party_id=$1',[dead.partyId]);await add('deceased',dead.contactId,false,'inactive');
+ const edited=await w.agreed('New address');
+ await w.q("UPDATE contact_points SET normalized_value='new@example.invalid',display_value='new@example.invalid',version=version+1 WHERE contact_id=$1",[edited.contactId]);
+ await add('address changed after the yes',edited.contactId,false,'changed',2);
+ const old=await w.agreed('Earlier record'),kept=await w.agreed('Current record'),second=await w.agreed('Held earlier'),current=await w.agreed('Current of held');
+ await w.decide(old.partyId,old.contactId,'withdraw');await w.merge(old.partyId,kept.partyId);await add('no on an earlier record',kept.contactId,false,'withdrawn_earlier');
+ await w.hold(second.partyId);await w.merge(second.partyId,current.partyId);await add('hold on an earlier record',current.contactId,false,'held');
+ const gone=await w.agreed('Merged away'),stays=await w.agreed('Stays');await w.merge(gone.partyId,stays.partyId);
+ await add('merged away',gone.contactId,false,'unknown');await add('survivor',stays.contactId,true,'allowed');
+ const theirs=await other.agreed('Another workspace');
+ await add('another workspace',theirs.contactId,false,'unknown');await add('no such contact',randomUUID(),false,'unknown');
+ await add('the sender saw an older address',yes.contactId,false,'changed',2);
+ const phone=await w.contact(yes.partyId,{type:'phone',primary:false}),post=await w.contact(yes.partyId,{type:'address'});
+ await w.decide(yes.partyId,phone,'grant');await w.decide(yes.partyId,post,'grant');
+ await add('a yes on the phone is not a yes by email',phone,false,'unknown');
+
+ const recipients=cases.map(({contactId,contactVersion})=>({contactId,contactVersion}));
+ const answers=await ask(w,'email',recipients);
+ assert.deepEqual(answers.map(({contactId,allowed,reason},i)=>({name:cases[i].name,contactId,allowed,reason})),
+  cases.map(({name,contactId,allowed,reason})=>({name,contactId,allowed,reason})));
+ assert.deepEqual(answers[0],{contactId:yes.contactId,allowed:true,reason:'allowed',value:`${yes.contactId}@example.invalid`,contactVersion:1,permissionVersion:1});
+ for(const answer of answers.filter(a=>!a.allowed))assert.deepEqual(Object.keys(answer),['contactId','allowed','reason'],'a refusal gives no address');
+ // The campaign preview and the person's own screen give the same answer.
+ assert.deepEqual(await w.reachable(),[yes.partyId,stays.partyId].sort());
+ for(const {partyId,contactId} of [yes,no,held,blocked,dead,edited,kept,current,stays]){
+  const {reason}=answers[cases.findIndex(c=>c.contactId===contactId)];
+  assert.equal((await w.row(partyId,contactId)).state,reason);
+ }
+ assert.deepEqual((await ask(w,'phone',[{contactId:phone,contactVersion:1}])).map(a=>[a.allowed,a.value]),[[true,'+15550100123']]);
+ assert.deepEqual((await ask(w,'post',[{contactId:post,contactVersion:1}])).map(a=>[a.allowed,a.value]),[[true,'1 High Street']]);
+
+ const one=recipients.slice(0,1);
+ for(const [channel,list] of [['sms',one],['website',one],['constructor',one],[undefined,one],['email',[]],['email',undefined],
+  ['email',Array(101).fill(one[0])],['email',[{contactId:yes.contactId}]],['email',[{contactId:'nope',contactVersion:1}]],['email',[{...one[0],allowed:true}]]])
+  await assert.rejects(()=>ask(w,channel,list),refused(400),String(channel));
+ await assert.rejects(()=>f.tenantPool.withTransaction(w.tenantId,db=>checkContactPermissions({db,tenantId:w.tenantId},{channel:'email',recipients:one}),{readOnlySnapshot:true}),
+  code('42501'),'a snapshot could hold an old answer');
+ assert.equal((await ask(w,'email',Array(100).fill(one[0]))).filter(a=>a.allowed).length,100);
+});
+
+test('an opt-out and a send never cross: whichever commits first is seen by the other',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ const sending=contactId=>()=>ask(w,'email',[{contactId,contactVersion:1}]).then(([answer])=>answer);
+ for(const kind of ['a no','a hold'])await t.test(kind,async()=>{
+  const p=await w.agreed(`Crossing ${kind}`);
+  const stop=kind==='a no'?await w.command(p.partyId,p.contactId,'withdraw'):await w.holdBody(p.partyId,true);
+  const stopping=()=>w.as('owner',auth=>kind==='a no'?w.permissions.decide({auth,contactId:p.contactId,body:stop}):w.permissions.setHold({auth,partyId:p.partyId,body:stop}));
+  const [stopped,sent]=await race(f,w,stopping,sending(p.contactId));
+  assert.ok(stopped.value,String(stopped.error));
+  assert.deepEqual([sent.value?.allowed,sent.value?.reason],[false,kind==='a no'?'withdrawn':'held'],String(sent.error));
+ });
+ await t.test('the answer holds until the sender commits',async()=>{
+  const p=await w.agreed('Sender first'),stop=await w.holdBody(p.partyId,true);
+  let stopped;
+  await w.tx(async db=>{
+   const [answer]=await checkContactPermissions({db,tenantId:w.tenantId},{channel:'email',recipients:[{contactId:p.contactId,contactVersion:1}]});
+   assert.equal(answer.allowed,true);
+   stopped=w.as('owner',auth=>w.permissions.setHold({auth,partyId:p.partyId,body:stop}));
+   await f.waitBlocked(1);
+  });
+  await stopped;
+  assert.equal((await sending(p.contactId)()).reason,'held');
+ });
+});
+
 // Many people who said yes, written as one statement per table. The decision and receipt constraints still apply.
 async function seedAgreed(w,count){
  await w.record(w.identityId,async s=>{
@@ -458,10 +535,10 @@ test('many holds stay quick whatever the table statistics say',async t=>{
   await admin(`ANALYZE public.${table}`);
  }
  await seedAgreed(w,3000);await seedHolds(w,10000);
- const timed=async(label,fn)=>{
+ const timed=async(label,fn,limit=10000)=>{
   const start=performance.now(),value=await fn(),ms=Math.round(performance.now()-start);
   t.diagnostic(`${label}: ${ms} ms`);
-  assert.ok(ms<10000,`${label} took ${ms} ms`);
+  assert.ok(ms<limit,`${label} took ${ms} ms`);
   return value;
  };
  for(const statistics of ['old','fresh']){
@@ -469,6 +546,9 @@ test('many holds stay quick whatever the table statistics say',async t=>{
   const next=await w.approval();
   await timed(`${statistics} statistics, approval`,next.send);
   await timed(`${statistics} statistics, run`,()=>w.simulate(next));
+  const ids=await w.q("SELECT contact_id FROM contact_points WHERE type='email' ORDER BY contact_id LIMIT 100");
+  const answers=await timed(`${statistics} statistics, one batch of 100 answers`,()=>ask(w,'email',ids.map(r=>({contactId:r.contact_id,contactVersion:1}))),1500);
+  assert.ok(answers.every(a=>a.allowed));
   await timed(`${statistics} statistics, contact list`,()=>w.as('owner',auth=>w.consent.list({auth})));
   assert.equal((await w.q('SELECT recipient_count FROM marketing_campaigns WHERE campaign_id=$1 AND version=2',[next.campaignId]))[0].recipient_count,3001);
  }
