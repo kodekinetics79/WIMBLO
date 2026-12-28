@@ -6450,7 +6450,7 @@ export async function applyMigrations(session,{list=MIGRATIONS,dryRun=false}={})
    await session.query('COMMIT');
   }catch(e){
    await session.query('ROLLBACK').catch(()=>{});
-   persistenceFail(PERSISTENCE_CODES.MIGRATION,`Migration ${entry.version} (${entry.name}) failed and was rolled back: ${e.message}`);
+   persistenceFail(PERSISTENCE_CODES.MIGRATION,`Migration ${entry.version} (${entry.name}) failed and was rolled back: ${e.message}`,{pgCode:e.detail?.pgCode??e.code,constraint:e.detail?.constraint??e.constraint});
   }
   applied.push({version:entry.version,name:entry.name,checksum:entry.checksum});
  }
