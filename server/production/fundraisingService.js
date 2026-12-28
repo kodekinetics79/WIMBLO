@@ -6,7 +6,7 @@ const READ_ROLES=new Set(['owner','admin','staff','viewer']);
 const WRITE_ROLES=new Set(['owner','admin','staff']);
 const ADMIN_ROLES=new Set(['owner','admin']);
 
-export function createFundraisingService({repository,moduleService,summary=null}={}){
+export function createFundraisingService({repository,moduleService,summary=null,retention=null}={}){
   if(!repository||typeof repository.createGift!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A fundraising repository is required.');
   if(!moduleService||typeof moduleService.authorize!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'A module service is required.');
 
@@ -46,6 +46,10 @@ export function createFundraisingService({repository,moduleService,summary=null}
     givingSummary:read(input=>{
       if(!summary||typeof summary.summarize!=='function')persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The giving summary is unavailable.');
       return summary.summarize(input);
+    }),
+    donorRetention:read(input=>{
+      if(!retention||typeof retention.report!=='function')persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The donor retention report is unavailable.');
+      return retention.report(input);
     })
   });
 }

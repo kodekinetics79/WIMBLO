@@ -966,7 +966,7 @@ test('fundraising source has no float money maths, raw HTML, browser storage, di
   const files=['fundraisingMoney.js','fundraisingApi.js','fundraisingForms.js','fundraisingGiftDraft.js','fundraisingDonors.js','fundraisingLabels.js','FundraisingWorkspace.jsx','FundraisingSettings.jsx','FundraisingOverview.jsx',
     'FundraisingGifts.jsx','GiftDetail.jsx','GiftEntryForm.jsx','FundraisingPledges.jsx','FundraisingCampaigns.jsx','FundraisingDesignations.jsx','FundraisingReceipts.jsx','FundraisingReceiptDialogs.jsx',
     'ReceiptPrintView.jsx','DonorGivingPanel.jsx','FundraisingDialog.jsx','FundraisingActionDialog.jsx','FundraisingDonorPicker.jsx','FundraisingFields.jsx','FundraisingStates.jsx',
-    'FundraisingPdfDownload.jsx','FundraisingEmailReceipt.jsx','FundraisingRefund.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx'];
+    'FundraisingPdfDownload.jsx','FundraisingEmailReceipt.jsx','FundraisingRefund.jsx','FundraisingStatements.jsx','FundraisingReconciliation.jsx','ReceiptPolicySettings.jsx','FundraisingRetention.jsx'];
   for(const file of files){
     const text=source(`src/production/${file}`);
     assert.doesNotMatch(text,/dangerouslySetInnerHTML|\.innerHTML\s*=|localStorage|sessionStorage/,file);
