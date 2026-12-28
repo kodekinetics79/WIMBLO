@@ -29,6 +29,7 @@ import {eventTicketMigrations} from './eventTicketMigrations.js';
 import {eventGiftMigrations} from './eventGiftMigrations.js';
 import {onlineGivingMigrations} from './onlineGivingMigrations.js';
 import {accountingExportMigrations} from './accountingExportMigrations.js';
+import {householdMigrations} from './householdMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
@@ -6373,7 +6374,8 @@ export const MIGRATIONS=Object.freeze([
  ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),...eventTicketMigrations(migration),
   ...eventGiftMigrations(migration),
   ...serviceTargetMigrations(migration),
-  ...platformMigrations(migration), ...membershipGraceMigrations(migration), ...onlineGivingMigrations(migration), ...accountingExportMigrations(migration)
+  ...platformMigrations(migration), ...membershipGraceMigrations(migration), ...onlineGivingMigrations(migration), ...accountingExportMigrations(migration),
+  ...householdMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

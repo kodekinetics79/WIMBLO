@@ -275,7 +275,7 @@ test('every dues status and dues guard result is the same as before 89',async t=
  assert.deepEqual(before.statuses,['unpaid','part_paid','paid','refund_due','nothing_due','nothing_due','refund_due','review','paid','part_paid']);
  assert.equal(before.guard.exact,'accepted');
  assert.equal(before.guard.tooMuch,'23514 payment_intent_conflict');
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[89,90,91,92,93,94,95,96]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[89,90,91,92,93,94,95,96,97]);
  assert.deepEqual(await everything(),before);
  // Dues are recorded as before and still stay with owners and administrators.
  await w.record(unpaid);

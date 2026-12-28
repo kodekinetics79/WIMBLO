@@ -22,6 +22,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
  map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
  map('party_contact_holds',['party_id']),
+ map('crm_household_members',['party_id']),
 
  ...['crm_activities','crm_attachment_links','crm_document_scans','crm_documents','crm_notes','crm_ownership_events','crm_tasks']
   .map(table=>child('crm_subjects',table,['subject_id'])),
@@ -69,6 +70,7 @@ const holdsNone=(reason,names)=>names.trim().split(/\s+/).map(column=>{const par
 export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('the ID of this row, or of another row of the same module',`
   accounting_export_batches.batch_id crm_activities.activity_id crm_attachment_links.link_id crm_directory_views.view_id crm_document_scans.scan_id crm_field_definitions.field_id
+  crm_household_members.membership_id crm_households.household_id
   crm_import_batches.batch_id crm_notes.note_id crm_notices.event_id crm_ownership_events.event_id crm_party_merges.merge_id
   crm_report_schedules.schedule_id crm_report_schedules.series_id crm_saved_reports.report_id crm_task_events.event_id crm_tasks.task_id
   event_activities.activity_id event_registrations.registration_id event_sessions.event_id event_sponsorships.sponsorship_id
