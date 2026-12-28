@@ -23,7 +23,7 @@ test('helper sign-in bypasses CRM bootstrap and switches roles only on a fresh s
    return {memberships:[{membershipId:'helper'},{membershipId:'staff'}],modules:[{code:'core'}]};
   }};
  const item={exports:{}};
- const require=id=>id==='react'?mock:wordingModules[id]?wordingModules[id]:id==='./CrmWorkspace.jsx'?{__esModule:true,default:crm}:
+ const require=id=>id==='react'?mock:id==='./giftBatchStore.js'?{__esModule:true,holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:wordingModules[id]?wordingModules[id]:id==='./CrmWorkspace.jsx'?{__esModule:true,default:crm}:
   id==='./MemberSelf.jsx'?{__esModule:true,MemberSelfWorkspace:member}:
   id==='./VolunteerSelf.jsx'?{__esModule:true,VolunteerSelfWorkspace:portal}:
   id==='./EventHelpers.jsx'?{__esModule:true,HelperWorkspace:helper}:{__esModule:true,default:()=>null};

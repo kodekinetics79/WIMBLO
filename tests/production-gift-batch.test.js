@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {transformSync} from 'esbuild';
 import {batchTotals,createGiftBatch,focusAfterRemove} from '../src/production/giftBatch.js';
-import {clearGiftBatches,giftBatchFor} from '../src/production/giftBatchStore.js';
+import {giftBatchFor,holdGiftBatches} from '../src/production/giftBatchStore.js';
 
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const donor=n=>({partyId:id(n),displayName:`Donor ${n}`}),fund=id(90);
@@ -190,7 +190,6 @@ test('stopping lets the row in flight record its outcome and sends no more',asyn
 });
 
 test('a kept batch belongs to one person in one organization until cleared',async()=>{
-  clearGiftBatches();
   const make=()=>createGiftBatch({api:server().api,today:'2026-12-28'});
   const mine=giftBatchFor('person-a|tenant-1',make);
   mine.setRow(mine.get().rows[0].id,{amount:'5'});
@@ -198,13 +197,12 @@ test('a kept batch belongs to one person in one organization until cleared',asyn
   assert.equal(giftBatchFor('person-b|tenant-1',make).unposted(),0);
   assert.equal(giftBatchFor('person-a|tenant-2',make).unposted(),0);
   assert.notEqual(giftBatchFor(null,make),giftBatchFor(null,make),'without an owner nothing is kept');
-  clearGiftBatches();
+  holdGiftBatches('person-a').clear();
   assert.equal(giftBatchFor('person-a|tenant-1',make).unposted(),0);
 });
 
-test('clearing while a run is in flight stops the run',async()=>{
-  clearGiftBatches();
-  const s=server(),batch=giftBatchFor('a|t',()=>filled({createGift:async(body,key)=>{clearGiftBatches();return s.api.createGift(body,key);}},['1','2']));
+test('holding while a run is in flight stops the run',async()=>{
+  const s=server(),batch=giftBatchFor('held|t',()=>filled({createGift:async(body,key)=>{holdGiftBatches('held');return s.api.createGift(body,key);}},['1','2']));
   await batch.post(options);
   assert.equal(s.calls.length,1);
 });
@@ -268,36 +266,107 @@ test('the workspace shows a kept batch only to its owner',()=>{
   assert.match(view('other|org'),/Enter a batch of gifts/);
 });
 
-// The app shell, driven without a DOM: which sign-outs drop kept batches.
-async function shell(){
+// The app shell, driven without a DOM, over the real batch store.
+async function shell({identityId='me',onLogout=async()=>{}}={}){
+  const store=await import('../src/production/giftBatchStore.js');
   const source=readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8');
-  let index=0,state=[],effects=[],listener,cleared=0;
+  let index=0,state=[],effects=[],listener,logouts=0;
   const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
     useRef(value){const i=index++;return state[i]??={current:value};},useEffect:effect=>effects.push(effect)};
   const client={synthetic:false,clear(){},setCsrf(){},subscribeSession:next=>{listener=next;return()=>{};},
-    restore:async()=>({identity:{identityId:'me'},membership:{membershipId:'m1',tenantId:'org',role:'staff'}}),
-    request:async path=>path==='/auth/tenants'?{memberships:[]}:path==='/modules'?{modules:[]}:{}};
+    restore:async()=>({identity:{identityId},membership:{membershipId:'m1',tenantId:'org',role:'staff'}}),
+    request:async path=>{if(path==='/auth/logout'){logouts++;await onLogout();return {};}return path==='/auth/tenants'?{memberships:[]}:{modules:[]};}};
   const module={exports:{}},code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
   const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./productionApi.js'?{__esModule:true,productionApi:client}
-    :id==='./giftBatchStore.js'?{clearGiftBatches:()=>cleared++}:{__esModule:true,default:function Stub(){return null;},WordingProvider:({children})=>children};
+    :id==='./giftBatchStore.js'?store:{__esModule:true,default:function Stub(){return null;},WordingProvider:({children})=>children};
   new Function('require','module','exports',code)(require,module,module.exports);
   const render=()=>{index=0;effects=[];return module.exports.default({client});};
   const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
   render();effects.forEach(effect=>effect());await flush();
-  const signOutProp=()=>{const find=node=>{if(!node||typeof node!=='object')return null;if(node.props?.onSignOut)return node.props.onSignOut;for(const child of React.Children.toArray(node.props?.children)){const hit=find(child);if(hit)return hit;}return null;};return find(render());};
-  return {signOutProp,emit:event=>listener(event),cleared:()=>cleared};
+  const workspace=()=>{const find=node=>{if(!node||typeof node!=='object')return null;if(node.props?.onSignOut)return node.props;for(const child of React.Children.toArray(node.props?.children)){const hit=find(child);if(hit)return hit;}return null;};return find(render());};
+  // Signs out, answering any question with `answer`; returns what was asked.
+  const signOut=async(answer=true)=>{
+    const asked=[];
+    globalThis.window={confirm:text=>{asked.push(text);return answer;}};
+    try{await workspace().onSignOut();}finally{delete globalThis.window;}
+    return asked;
+  };
+  return {signOut,dismiss:()=>workspace().banner.props.onDismiss(),emit:event=>listener(event),logouts:()=>logouts};
+}
+const kept=(owner,api,amounts=['1'])=>giftBatchFor(owner,()=>filled(api,amounts));
+const has=owner=>giftBatchFor(owner,()=>createGiftBatch({api:server().api,today:'2026-12-28'})).unposted();
+// A run whose first row is still waiting for its answer.
+function waiting(owner){
+  const s=server();
+  let answer,sent=0;
+  const gate=new Promise(resolve=>answer=resolve);
+  const batch=kept(owner,{createGift:async(body,key)=>{if(++sent===1)await gate;return s.api.createGift(body,key);}},['1','2','3']);
+  const run=batch.post(options);
+  return {batch,run,answer,sent:()=>sent};
 }
 
-test('signing out drops kept batches; an expired session does not',async()=>{
-  const out=await shell();
-  await out.signOutProp()();assert.equal(out.cleared(),1);
-  const expired=await shell();
-  expired.emit({type:'expired'});assert.equal(expired.cleared(),0);
+test('sign-out during a run asks first; cancelling keeps the batch and sends no further row',async()=>{
+  const app=await shell({identityId:'cancel'}),w=waiting('cancel|org');
+  const asked=await app.signOut(false);
+  w.answer();await w.run;
+  assert.equal(asked.length,1);
+  assert.match(asked[0],/0 rows were posted/);assert.match(asked[0],/1 row is unconfirmed/);assert.match(asked[0],/check the gift list before/i);
+  assert.equal(app.logouts(),0);
+  assert.equal(w.sent(),1);
+  assert.equal(has('cancel|org'),2);
+  await w.batch.post(options);
+  assert.equal(w.sent(),3,'after cancelling, Post works again');
 });
 
-test('signing out only to sign in again, as the server asked, keeps the batch',async()=>{
-  const app=await shell();
-  app.emit({type:'sign-in-again'});
-  await app.signOutProp()();
-  assert.equal(app.cleared(),0);
+test('confirming sign-out during a run stops it before logout, even if Post is pressed meanwhile',async()=>{
+  let w;
+  const app=await shell({identityId:'confirm',onLogout:async()=>{w.answer();await w.run;await w.batch.post(options);}});
+  w=waiting('confirm|org');
+  const asked=await app.signOut(true);
+  assert.equal(asked.length,1);assert.equal(app.logouts(),1);
+  assert.equal(w.sent(),1);
+  assert.equal(has('confirm|org'),0);
+});
+
+test('sign-out with an unconfirmed row asks and says so',async()=>{
+  const app=await shell({identityId:'unsure'}),s=server(call=>call===2?{lose:failure(0)}:null),batch=kept('unsure|org',s.api,['1','2']);
+  await batch.post(options);
+  const asked=await app.signOut(false);
+  assert.match(asked[0]??'',/1 row was posted.*1 row is unconfirmed/s);
+  assert.equal(app.logouts(),0);assert.equal(has('unsure|org'),1);
+});
+
+test('rows left after others posted are asked about; a batch nobody posted is not',async()=>{
+  const half=await shell({identityId:'half'}),batch=kept('half|org',server(call=>call===2?{refuse:failure(400)}:null).api,['1','2']);
+  await batch.post(options);
+  assert.equal((await half.signOut(false)).length,1);
+  const fresh=await shell({identityId:'typed'});
+  kept('typed|org',server().api);
+  assert.deepEqual(await fresh.signOut(true),[]);
+  assert.equal(has('typed|org'),0);
+});
+
+test('one person signing out leaves another\'s kept batch, and clears their own in every organization',async()=>{
+  kept('a|org',server().api);kept('b|org',server().api);kept('b|other',server().api);
+  await (await shell({identityId:'b'})).signOut();
+  assert.equal(has('a|org'),1);assert.equal(has('b|org'),0);assert.equal(has('b|other'),0);
+});
+
+test('an expired session keeps the batch, and so does signing out to sign in again as the server asked',async()=>{
+  const app=await shell({identityId:'stale'});
+  kept('stale|org',server().api);
+  app.emit({type:'expired'});
+  assert.equal(has('stale|org'),1);
+  const again=await shell({identityId:'stale'});
+  again.emit({type:'sign-in-again'});
+  assert.deepEqual(await again.signOut(),[]);
+  assert.equal(has('stale|org'),1);
+});
+
+test('dismissing the sign in again banner makes the next sign-out an ordinary one',async()=>{
+  const app=await shell({identityId:'dismissed'});
+  kept('dismissed|org',server().api);
+  app.emit({type:'sign-in-again'});app.dismiss();
+  await app.signOut();
+  assert.equal(has('dismissed|org'),0);
 });

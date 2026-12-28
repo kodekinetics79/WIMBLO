@@ -23,7 +23,7 @@ function harness(name,props,imports={}){
     useRef(value){return slots[i++]??={current:value};},
     useEffect(fn,next){const k=i++;if(!deps[k]||next.some((v,j)=>!Object.is(v,deps[k][j])))effects.push(()=>{cleanup[k]?.();deps[k]=next;cleanup[k]=fn();});}};
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
-  new Function('require','module','exports',code)(key=>key==='react'?mock:key==='./giftBatchStore.js'?{clearGiftBatches(){}}:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
+  new Function('require','module','exports',code)(key=>key==='react'?mock:key==='./giftBatchStore.js'?{holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
   const render=(component=module.exports.default,p=props,element)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(element)tree.props.ref.current=element;if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {props,render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.())};

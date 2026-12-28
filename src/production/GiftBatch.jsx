@@ -70,7 +70,7 @@ export default function GiftBatch({client,batch,currency,designations=[],locale,
 
   return <section className="fr-batch" aria-labelledby="fr-batch-title">
     <header className="fr-panel-head"><h2 id="fr-batch-title">{`Batch of ${giftsWord}`}</h2><button type="button" className="prod-secondary" disabled={posting} onClick={()=>onClose?.()}>{`Back to ${giftsWord}`}</button></header>
-    <p className="fr-note">Each row is one {giftWord} in {currency}, to one designation. To split a {giftWord} or apply it to a pledge or campaign, record it on its own. Press Enter for the next row. Rows are kept while this page stays open, including when you are asked to sign in again. Reloading, closing the page or signing out otherwise discards them. Leaving this screen stops posting after the row being sent.</p>
+    <p className="fr-note">Each row is one {giftWord} in {currency}, to one designation. To split a {giftWord} or apply it to a pledge or campaign, record it on its own. Press Enter for the next row. Rows are kept while this page stays open, including when you are asked to sign in again. Reloading or closing the page discards them. So does signing out, which asks first if rows are unconfirmed or only partly posted. Leaving this screen stops posting after the row being sent.</p>
     {options.length?null:<p className="fr-note" role="status">No active designations exist yet. Add one on the Designations tab first.</p>}
     <form aria-label={`Batch of ${giftsWord}`} noValidate onSubmit={event=>event.preventDefault()} onKeyDown={enter}>
       <ol className="fr-batch-rows">{rows.map(rowFields)}</ol>

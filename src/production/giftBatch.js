@@ -37,6 +37,7 @@ export const rowFocus=row=>`fr-batch-${row.id}-${row.status==='unknown'?'remove'
 
 export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
   const day=typeof today==='function'?today:()=>today;
+  let held=false;
   let lastId=0,state,stopRequested=false;
   const listeners=new Set();
   const row=(previous)=>({
@@ -56,7 +57,7 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
     allocations:[{designationId:item.designationId,amount:item.amount}]});
 
   async function post(options){
-    if(state.posting)return;
+    if(state.posting||held)return;
     stopRequested=false;
     const pending=state.rows.filter(item=>item.status!=='posted'&&!isBlankRow(item));
     if(!pending.length)return;
@@ -100,6 +101,9 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
     post,
     // Send nothing further; the row already in flight still records its outcome.
     stop(){stopRequested=true;},
+    // While someone is signing out, the run stops and Post does nothing.
+    hold(){held=true;stopRequested=true;},
+    release(){held=false;},
     refreshDates(){
       if(state.posting)return;
       const date=day(),stale=item=>isBlankRow(item)&&!item.dated&&item.giftDate!==date;
