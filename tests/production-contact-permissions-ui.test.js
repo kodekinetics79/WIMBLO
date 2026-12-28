@@ -124,10 +124,22 @@ test('failed and refused loads say not to contact; no contacts and a merged reco
  assert.match(denied.html(),/You do not have access to contact permissions\. Do not contact this person\./);assert.equal(denied.button('Try again'),undefined);
  const viewer=await open(()=>{throw new Error('asked');},{allowed:false,writable:false,administrator:false});
  assert.equal(viewer.calls.length,0);assert.match(viewer.html(),/You do not have access to contact permissions\. Do not contact this person\./);
- const opened=[];
- const merged=await open(()=>data([contact('11','unknown')],{survivorPartyId:otherId}),{onOpenParty:id=>opened.push(id)});
- assert.equal(merged.button('They said no: unknown@example.org'),undefined);
- await merged.press('Open the current record');assert.deepEqual(opened,[otherId]);
+});
+
+test('a merged record reads the current record before opening it, and says when it cannot',async()=>{
+ const opened=[],survivor={partyId:otherId,displayName:'Ana Current',version:1};let status=200;
+ const h=await open(url=>{
+  if(url.endsWith('/contact-permissions'))return data([contact('11','unknown')],{survivorPartyId:otherId});
+  if(status!==200)throw apiError(status,'x');
+  return {party:survivor};
+ },{onOpenParty:(...sent)=>opened.push(sent)});
+ assert.equal(h.button('They said no: unknown@example.org'),undefined);
+ await h.press('Open the current record');
+ assert.equal(h.calls[1].url,'/crm/parties/'+otherId);assert.deepEqual(opened,[[otherId,survivor]]);
+ for(const [next,words] of [[500,/role="alert"[^>]*>The current record could not be opened\. Try again\./],[403,/role="alert"[^>]*>Check your access and sign in again\./]]){
+  status=next;await h.press('Open the current record');
+  assert.match(h.html(),words);assert.equal(opened.length,1);assert.ok(!h.button('Open the current record').props.disabled);
+ }
 });
 
 test('Marketing says do not contact for a held person and offers no new yes',async()=>{
