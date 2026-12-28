@@ -67,7 +67,7 @@ function donationList({title,note,list,empty,detail}){
   <h3>{title}</h3>
   {note?<p className="pay-guidance">{note}</p>:null}
   {list.items.length?<ul className="pay-list">{list.items.map(item=><li key={item.donationId} className="pay-stack">
-   <div className="pay-headline"><strong>{item.donorName}</strong><strong>{formatMoney(item.amountCents,item.currency)}</strong></div>
+   <div className="pay-headline"><strong id={'og-'+item.donationId}>{item.donorName}</strong><strong>{formatMoney(item.amountCents,item.currency)}</strong></div>
    <div className="pay-meta"><small>{item.donorEmail}</small>{item.pageTitle?<small>{item.pageTitle}</small>:null}
     {item.reportedBy?<><small>Reported by {item.reportedBy}, not checked by Wimblo</small><small>Their ID <code>{item.reportedId}</code></small><small>{METHODS[item.paymentMethod]}</small></>:null}
     {item.monthly?<small>Monthly gift</small>:null}
@@ -83,7 +83,7 @@ function donationList({title,note,list,empty,detail}){
 export default function OnlineGiving({client,access,canStop,assign=goTo}){
  const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write),stoppable=canStop??writable;
  const [view,setView]=useState(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[arrived,setArrived]=useState(null);
+ const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[dismissing,setDismissing]=useState(null),[arrived,setArrived]=useState(null);
  const [refusals,setRefusals]=useState(0),pageForm=useRef(null);
  const flight=useRef(false),latest=useRef(0),said=useRef(null);
  useFocusFirstError(pageForm,refusals);
@@ -114,7 +114,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   flight.current=true;setBusy(true);setProblem('');setNotice('');
   try{
    await work();
-   setEditor(null);setRecording(null);setStopping(null);setNotice(done);
+   setEditor(null);setRecording(null);setStopping(null);setDismissing(null);setNotice(done);
    await load();
   }catch(error){refused(failure(error),error);}
   finally{flight.current=false;setBusy(false);}
@@ -167,6 +167,14 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
     ?'This donation was already recorded with other details, or it changed. Close this and reload online giving.':message}));
  }
 
+ function dismissReport(event){
+  event.preventDefault();
+  const {donation}=dismissing;
+  setDismissing({donation});
+  return save(()=>client.request(`/giving/donations/${donation.donationId}/dismiss`,{method:'POST',body:{}}),`The report from ${donation.reportedBy} is dismissed.`,
+   (message,error)=>setDismissing({donation,problem:error?.status===409?'This donation was already recorded, or it changed. Close this and refresh the donations.':message}));
+ }
+
  async function moreMonthly(){
   if(flight.current)return;
   flight.current=true;setBusy(true);setProblem('');setNotice('');
@@ -190,7 +198,8 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
 
  const designationSelect=(prefix,value,onChange,extra)=>selectField({prefix,name:'designationId',label:'Designation',value,onChange,
   options:designationOptions(designations,value?[value]:[]),...extra});
- const recordButton=item=>writable?<div><button type="button" disabled={busy} onClick={()=>setRecording({donation:item,donor:null,designationId:item.designationId||''})}>Record as gift</button></div>:null;
+ const recordButton=item=>writable?<div className="fr-actions"><button type="button" disabled={busy} onClick={()=>setRecording({donation:item,donor:null,designationId:item.designationId||''})}>Record as gift</button>
+  {item.status==='reported'?<button type="button" className="prod-secondary" disabled={busy} aria-describedby={'og-'+item.donationId} onClick={()=>setDismissing({donation:item})}>Dismiss</button>:null}</div>:null;
  const errors=editor?.errors||{};
 
  return <section className="pay-workspace pay-panel pay-stack" aria-label="Online giving">
@@ -224,12 +233,14 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
    <button type="button" className="prod-secondary" disabled={busy} onClick={()=>{setNotice('');setProblem('');return load();}}>Refresh donations</button></div>
   {account||donations.waiting.items.length?donationList({title:'Waiting to be recorded',list:donations.waiting,empty:'No paid donations are waiting.',detail:recordButton}):null}
   {donationList({title:'Reported by another system',list:donations.reported,empty:'No reported donations are waiting.',
-   note:'Another system sent these through the workspace connection. Wimblo has not checked that any money arrived: find the payment in that system or at your bank before you record it.',
+   note:'Another system sent these through the workspace connection. Wimblo has not checked that any money arrived: find the payment in that system or at your bank before you record it. Dismiss one that is a test or a mistake.',
    detail:recordButton})}
   {account||donations.review.items.length?donationList({title:'Needing review',list:donations.review,empty:'Nothing needs review.',
    note:'Stripe reported a refund or dispute. Wimblo changes no gift for it: check Stripe, then correct the gift under Fundraising if one was recorded.',
    detail:item=><p>{item.giftId?`Recorded as a gift (${item.giftStatus}).`:'Not recorded as a gift.'}</p>}):null}
   {donationList({title:'Recorded',list:donations.recorded,empty:'No online donations have been recorded.',detail:item=><p>Gift {item.giftStatus}.</p>})}
+  {donations.dismissed.items.length?donationList({title:'Dismissed',list:donations.dismissed,detail:()=>null,
+   note:'Reports that staff chose not to record. They stay here, also when the other system sends them again.'}):null}
 
   {account?<section className="pay-stack" aria-label="Monthly gifts">
    <h3>Monthly gifts</h3>
@@ -251,6 +262,17 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
     <div className="fr-actions">
      <button type="submit" className="prod-danger" disabled={busy}>{busy?'Stopping…':'Stop the gift'}</button>
      <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setStopping(null)}>Keep it</button>
+    </div>
+   </form>
+  </FundraisingDialog>:null}
+
+  {dismissing?<FundraisingDialog title="Dismiss this report?" idPrefix="og-dismiss" onClose={()=>{if(!busy)setDismissing(null);}}
+    description={`${formatMoney(dismissing.donation.amountCents,dismissing.donation.currency)} from ${dismissing.donation.donorName} (${dismissing.donation.donorEmail}), reported by ${dismissing.donation.reportedBy}. It leaves the waiting list and stays under Dismissed. This cannot be undone: if the money turns out to be real, enter the gift under Fundraising.`}>
+   <form className="fr-form" onSubmit={dismissReport}>
+    {dismissing.problem?<div role="alert" className="prod-inline-error">{dismissing.problem}</div>:null}
+    <div className="fr-actions">
+     <button type="submit" className="prod-danger" disabled={busy}>{busy?'Dismissing…':'Dismiss the report'}</button>
+     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setDismissing(null)}>Keep it waiting</button>
     </div>
    </form>
   </FundraisingDialog>:null}

@@ -19,6 +19,10 @@ export function installDonationQueueRoutes(app,{service,...guards}){
   const saved=await service.record(req.productionSession,req.params.donationId,body.data);
   res.status(saved.created?201:200).json(saved);
  });
+ app.post('/api/giving/donations/:donationId/dismiss',...write,async(req,res)=>{
+  if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected details.');
+  res.json(await service.dismiss(req.productionSession,req.params.donationId));
+ });
 }
 
 // Another system reports a donation. The signature is over the bytes as they arrived, so nothing may parse them first.
@@ -32,6 +36,7 @@ export function installReportedDonationRoute(app,{service,rateLimit}){
   }catch(error){
    const refuse=(status,code,message,more)=>res.status(status).json({error:message,code,...more});
    if(error?.code==='INVALID_CREDENTIAL')return refuse(401,error.code,'A valid connection credential and signature are required.');
+   if(error?.code==='DONATIONS_NOT_ALLOWED')return refuse(403,error.code,'This credential may not send donations. An owner can allow it under Workspace connection.');
    if(error?.code===C.INVALID)return refuse(400,'DONATION_INVALID','The donation was refused. Check the request against the documentation.',error.detail?.field?{field:error.detail.field}:{});
    if(error?.code===C.CONFLICT)return refuse(409,'DONATION_CONFLICT','This donation was already reported with other details.');
    if(error?.code===C.UNAVAILABLE)return refuse(503,'DONATIONS_UNAVAILABLE','Donations cannot be taken now. Try again later.');

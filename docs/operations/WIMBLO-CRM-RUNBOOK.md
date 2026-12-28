@@ -453,8 +453,8 @@ Automation runs inside the web service, not the worker: after a signed-in reques
 
 Schema 103. Run the migration and the role grants together (the normal migrate command does both). No new setting, service or `render.yaml` change.
 
-`POST /api/v1/donations` takes a signed donation from any gateway, form tool or website, with the credential an owner issues under Workspace connection. How to sign and send one is in `docs/operations/custom-connection.md`. Every credential already issued gains this right when the release goes live: tell the owners first, or have them rotate or revoke a credential whose holder should not have it.
+`POST /api/v1/donations` takes a signed donation from any gateway, form tool or website, with the credential an owner issues under Workspace connection. How to sign and send one is in `docs/operations/custom-connection.md`. No credential can send donations until an owner allows it there, and a rotated one must be allowed again. Allowing and stopping are in the audit log.
 
 A report waits under Payments, Online giving, marked as not checked by Wimblo. It posts nothing and sends nothing until a person records it. It works without a Stripe key. The first report also fixes the workspace's Fundraising currency, as a giving page does.
 
-A misused credential can fill the queue, at most 120 requests per address in 5 minutes. Revoke it: reports already taken stay, and cannot be deleted.
+A misused credential can fill the queue, at most 120 requests per address in 5 minutes. Stop its donations or revoke it. Reports already taken cannot be deleted; an owner or administrator dismisses them one at a time, which is also audited.

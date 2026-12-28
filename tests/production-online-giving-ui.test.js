@@ -55,7 +55,7 @@ const designationId=randomUUID(),partyId=randomUUID(),donationId=randomUUID();
 const page={pageId:randomUUID(),slug:'winter',title:'Winter appeal',designationId,currency:'USD',minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open',version:3,url:'https://crm.example.test/give/winter'};
 const donation=(over={})=>({donationId,status:'paid',donorName:'Sam Lee',donorEmail:'sam@example.test',amountCents:2500,currency:'USD',reference:'ch_1',pageTitle:'Winter appeal',designationId,paidOn:'2026-12-26',giftId:null,giftStatus:null,...over});
 const none={items:[],more:false};
-function server({account={connected:true,onboarding:'finished'},pages=[page],waiting=[donation()],reported=[],review=[],recorded=[],monthly=[],rest=[],post=()=>({})}={}){
+function server({account={connected:true,onboarding:'finished'},pages=[page],waiting=[donation()],reported=[],dismissed=[],review=[],recorded=[],monthly=[],rest=[],post=()=>({})}={}){
  return (path,options)=>{
   if(options.method&&options.method!=='GET')return post(path,options);
   if(path.startsWith('/giving/')&&path!=='/giving/donations'&&!account)return fail(404);
@@ -63,7 +63,7 @@ function server({account={connected:true,onboarding:'finished'},pages=[page],wai
   if(path==='/giving/pages')return {pages};
   if(path==='/giving/monthly')return {items:monthly,next:rest.length?'c 1':null};
   if(path==='/giving/monthly?after=c%201')return {items:rest,next:null};
-  if(path==='/giving/donations')return {waiting:{items:waiting,more:false},reported:{items:reported,more:false},review:{items:review,more:false},recorded:{items:recorded,more:false}};
+  if(path==='/giving/donations')return {waiting:{items:waiting,more:false},reported:{items:reported,more:false},dismissed:{items:dismissed,more:false},review:{items:review,more:false},recorded:{items:recorded,more:false}};
   if(path==='/fundraising/settings')return {settings:{configured:true,baseCurrency:'USD'}};
   if(path.startsWith('/fundraising/designations'))return {designations:[{designationId,name:'General',status:'active'}]};
   return fail(404);
@@ -143,6 +143,26 @@ test('a reported donation is never shown as paid, and staff are told to find the
  h.find(node=>node.props.name==='designationId').props.onChange({target:{value:designationId}});await h.settle();
  await h.submit();
  assert.deepEqual(h.posted(),[{path:`/giving/donations/${donationId}/record`,method:'POST',body:{partyId,designationId}}]);
+});
+
+test('a reported donation is dismissed after a confirmation, and stays in view as dismissed',async()=>{
+ const h=screen(server({waiting:[donation()],reported:[report()],dismissed:[report({donationId:randomUUID(),donorName:'Bo Hart',status:'dismissed'})]}));await h.mount();
+ assert.match(h.html(),/Dismissed[^]*Bo Hart[^]*Reported by Acme Forms, not checked by Wimblo/);
+ assert.equal(h.html().match(/>Dismiss</g).length,1,'only a waiting report can be dismissed');
+ await h.click('Dismiss');
+ assert.match(h.find(node=>node.props.idPrefix==='og-dismiss').props.description,/25\.00[^]*Sam Lee[^]*cannot be undone/);
+ await h.click('Keep it waiting');assert.deepEqual(h.posted(),[]);
+ await h.click('Dismiss');await h.submit();
+ assert.deepEqual(h.posted(),[{path:`/giving/donations/${donationId}/dismiss`,method:'POST',body:{}}]);
+ assert.match(h.html(),/The report from Acme Forms is dismissed/);
+ const read=screen(server({reported:[report()]}),{access:{...owner,writable:false}});await read.mount();assert.ok(!read.button('Dismiss'));
+});
+
+test('a dismissal that is refused keeps its reason beside the question, and an empty history takes no space',async()=>{
+ const h=screen(server({reported:[report()],post:()=>fail(409)}));await h.mount();
+ assert.doesNotMatch(h.html(),/Dismissed/);
+ await h.click('Dismiss');await h.submit();
+ assert.match(h.html(),/role="alert"[^>]*>This donation was already recorded, or it changed/);
 });
 
 test('without Stripe on the server, only reported and recorded donations are left',async()=>{

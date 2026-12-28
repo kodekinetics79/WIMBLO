@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../persistence/contract.js';
 
 const uuid=z.string().uuid();
-const actions=['issue','rotate','revoke','enableNotices','disableNotices'];
+const actions=['issue','rotate','revoke','enableNotices','disableNotices','enableDonations','disableDonations'];
 const ttl=90*86400000;
 // How far the clock of a sender may be from ours, in seconds.
 const SIGNED_FOR=300;
@@ -21,10 +21,10 @@ const equal=(actual,expected)=>{
  return bytes.length===expected.length&&timingSafeEqual(bytes,Buffer.from(expected));
 };
 const summary=row=>row?{
- credentialId:row.credential_id,version:Number(row.version),enabled:row.enabled,noticesEnabled:row.notices_enabled,
+ credentialId:row.credential_id,version:Number(row.version),enabled:row.enabled,noticesEnabled:row.notices_enabled,donationsEnabled:row.donations_enabled,
  updatedAt:new Date(row.updated_at).toISOString(),expiresAt:new Date(row.expires_at).toISOString()
 }:null;
-const columns='credential_id,version,enabled,notices_enabled,updated_at,expires_at';
+const columns='credential_id,version,enabled,notices_enabled,donations_enabled,updated_at,expires_at';
 const read=async(session,tenantId,write=false)=>(await session.query(
  '/*connection:read*/ SELECT '+columns+',key_hash FROM public.crm_connections WHERE tenant_id=$1 FOR '+(write?'UPDATE':'SHARE'),
  [tenantId])).rows[0];
@@ -88,8 +88,10 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
   return ownerTransaction(input,true,async(session,current,time)=>{
    if(Number(current?.version??0)!==expectedVersion)conflict();
    if(action==='issue'?current?.enabled:!current?.enabled)conflict();
+   if(['enableNotices','enableDonations'].includes(action)&&!(new Date(current.expires_at).getTime()>time))conflict();
+   if(action==='enableDonations'?current.donations_enabled:action==='disableDonations'&&!current.donations_enabled)conflict();
    if(action==='enableNotices'){
-    if(current.notices_enabled||!(new Date(current.expires_at).getTime()>time))conflict();
+    if(current.notices_enabled)conflict();
     if(!receiverAvailable)persistenceFail(C.UNAVAILABLE,'Notice delivery is unavailable.');
    }
    if(action==='disableNotices'&&!current.notices_enabled)conflict();
@@ -98,14 +100,17 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
    const credential=fresh?issue(tenantId,id):null;
    const digest=fresh?hash(credential):enabled?current.key_hash:null;
    const at=new Date(time).toISOString(),expires=fresh?new Date(time+ttl).toISOString():current.expires_at;
-   const values=[tenantId,id,digest,enabled,action==='enableNotices',at,expires,expectedVersion];
+   // A new credential starts with neither right; otherwise an action changes only the one that it names.
+   const right=(name,on,off)=>action===on||!fresh&&enabled&&action!==off&&current[name];
+   const values=[tenantId,id,digest,enabled,right('notices_enabled','enableNotices','disableNotices'),at,expires,expectedVersion,
+    right('donations_enabled','enableDonations','disableDonations')];
    const {rows:[saved]}=await session.query(current?
     `/*connection:save*/ UPDATE public.crm_connections SET credential_id=$2,key_hash=$3,enabled=$4,
-     notices_enabled=$5,updated_at=$6,expires_at=$7,version=version+1
+     notices_enabled=$5,donations_enabled=$9,updated_at=$6,expires_at=$7,version=version+1
      WHERE tenant_id=$1 AND version=$8 RETURNING ${columns}`:
     `/*connection:save*/ INSERT INTO public.crm_connections
-     (tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,version)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::int+1) ON CONFLICT (tenant_id) DO NOTHING RETURNING ${columns}`,values);
+     (tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,version,donations_enabled)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::int+1,$9) ON CONFLICT (tenant_id) DO NOTHING RETURNING ${columns}`,values);
    if(!saved)conflict();
    if(['rotate','revoke','disableNotices'].includes(action)){
     await session.query(
@@ -114,7 +119,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
    }
    await auditService.recordInTransaction(session,{tenantId,actorIdentityId,auditSession,
     action:'crm.connection.'+action,targetType:'crm_connection',targetId:id,
-    details:{fromVersion:expectedVersion,toVersion:Number(saved.version),enabled,noticesEnabled:saved.notices_enabled}});
+    details:{fromVersion:expectedVersion,toVersion:Number(saved.version),enabled,noticesEnabled:saved.notices_enabled,donationsEnabled:saved.donations_enabled}});
    return {connection:summary(saved),...(credential?{credential}:{})};
   });
  }
@@ -129,7 +134,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
     const row=await read(session,tenantId);
     if(!row?.enabled||row.credential_id!==id||!equal(row.key_hash,hash(credential))||
        !(new Date(row.expires_at).getTime()>now()))persistenceFail(C.ISOLATION,'Connection is unavailable.');
-    return fn(session,{tenantId,id});
+    return fn(session,{tenantId,id,donationsEnabled:row.donations_enabled});
    });
   }catch(error){
    if(error?.code===C.ISOLATION||error?.code===C.NOT_FOUND)unauthorized();
@@ -143,7 +148,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
   const credential=key+'.'+sign('bearer',key),time=now();
   if(!equal(signature,createHmac('sha256',credential).update(timestamp+'.').update(body).digest('hex'))||
      Math.abs(Math.floor(time/1000)-Number(timestamp))>SIGNED_FOR)unauthorized();
-  return withCredential(credential,(session,{tenantId})=>fn(session,{tenantId,time}));
+  return withCredential(credential,(session,{tenantId,donationsEnabled})=>fn(session,{tenantId,time,donationsEnabled}));
  }
 
  async function listRelationships({credential,limit=25,cursor=null}){

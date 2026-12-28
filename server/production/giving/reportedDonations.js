@@ -37,15 +37,17 @@ function read(body,now){
 
 export function createReportedDonationService({connectionService}){
  const digest=value=>createHash('sha256').update(canonicalJson(value)).digest('hex');
- // The same donation again is answered as before; the same ID with other facts is refused. Every write of a workspace queues
- // at its write gate, so two copies cannot both find nothing.
+ // The same donation again is answered as before, also once staff dismissed it; the same ID with other facts is refused.
+ // Every write of a workspace queues at its write gate, so two copies cannot both find nothing.
  async function receive({key,timestamp,signature,body}){
-  return connectionService.withSignedRequest({key,timestamp,signature,body},async(db,{tenantId,time})=>{
+  const saved=await connectionService.withSignedRequest({key,timestamp,signature,body},async(db,{tenantId,time,donationsEnabled})=>{
+   if(!donationsEnabled)return null;
    const input=read(body,time),facts=digest(input),reference='custom_'+digest([input.source,input.id]);
-   const {rows:[prior]}=await db.query(`/*reported:prior*/ SELECT donation_id,body_sha256 FROM online_donation_events WHERE tenant_id=$1 AND provider='custom' AND provider_event_id=$2`,[tenantId,reference]);
+   const {rows:[prior]}=await db.query(`/*reported:prior*/ SELECT e.donation_id,e.body_sha256,d.status FROM online_donation_events e JOIN online_donations d USING(tenant_id,donation_id)
+    WHERE e.tenant_id=$1 AND e.provider='custom' AND e.provider_event_id=$2`,[tenantId,reference]);
    if(prior){
     if(prior.body_sha256!==facts)persistenceFail(C.CONFLICT,'The donation was already reported with other details.');
-    return {donationId:prior.donation_id,status:'reported',replayed:true};
+    return {donationId:prior.donation_id,status:prior.status,replayed:true};
    }
    const {rows:[ready]}=await db.query(`/*reported:ready*/ SELECT (SELECT count(*)::int FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key IN ('payments','fundraising') AND state='enabled') AS modules,
      (SELECT base_currency::text FROM fundraising_settings WHERE tenant_id=$1) AS base_currency`,[tenantId]);
@@ -59,6 +61,8 @@ export function createReportedDonationService({connectionService}){
    await db.query(`/*reported:mark*/ UPDATE online_donations SET status='reported' WHERE tenant_id=$1 AND donation_id=$2`,[tenantId,donationId]);
    return {donationId,status:'reported',replayed:false};
   });
+  if(!saved)throw Object.assign(new Error('The credential may not send donations.'),{status:403,code:'DONATIONS_NOT_ALLOWED'});
+  return saved;
  }
  return Object.freeze({receive});
 }

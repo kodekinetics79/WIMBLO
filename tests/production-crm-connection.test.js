@@ -19,9 +19,9 @@ async function fixture(t,{receiver=async()=>{}}={}){
   assert.equal(args[0],tenantId);
   if(sql.includes('/*connection:read*/'))return {rows:f.row?[{...f.row}]:[]};
   if(sql.includes('/*connection:save*/')){
-   const [tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,expected]=args;
+   const [tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,expected,donations_enabled]=args;
    if(expected!==(f.row?.version??0))return {rows:[]};
-   f.row={tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,version:expected+1};
+   f.row={tenant_id,credential_id,key_hash,enabled,notices_enabled,donations_enabled,updated_at,expires_at,version:expected+1};
    return {rows:[{...f.row}]};
   }
   if(sql.includes('UPDATE public.crm_notices')){
@@ -80,7 +80,7 @@ test('issue returns the credential once, stores only a digest and requires expli
  const response=await f.change('issue',0);assert.equal(response.status,200);
  const {connection,credential}=await response.json();
  assert.equal(f.row.key_hash,createHash('sha256').update(credential).digest('hex'));
- assert.deepEqual(connection,{credentialId:f.row.credential_id,version:1,enabled:true,noticesEnabled:false,
+ assert.deepEqual(connection,{credentialId:f.row.credential_id,version:1,enabled:true,noticesEnabled:false,donationsEnabled:false,
   updatedAt:'2027-01-01T00:00:00.000Z',expiresAt:'2027-04-01T00:00:00.000Z'});
  assert.deepEqual(await (await f.get()).json(),{connection,receiverAvailable:true});
  assert.equal((await f.change('issue',1)).status,409);assert.equal((await f.change('rotate',0)).status,409);
@@ -109,6 +109,41 @@ test('rotation and revoke cancel old notices and retire prior credentials withou
  assert.equal((await f.machine(second.credential)).status,401);
  assert.equal((await f.change('rotate',4)).status,409);
  assert.equal((await f.change('issue',4)).status,200);
+});
+
+test('sending donations is allowed by an owner for one credential, audited, and never carried to the next one',async t=>{
+ const f=await fixture(t,{receiver:null});
+ assert.equal((await f.change('enableDonations',0)).status,409,'no credential');
+ const {connection,credential}=await (await f.change('issue',0)).json();
+ assert.equal(connection.donationsEnabled,false);
+ for(const refuse of [()=>f.change('enableDonations',1,{},'no'),async()=>{f.stale=true;const reply=await f.change('enableDonations',1);f.stale=false;return reply;},
+  async()=>{f.dbRole='admin';const reply=await f.change('enableDonations',1);f.dbRole='owner';return reply;}])assert.ok((await refuse()).status>=400);
+ assert.equal(f.row.donations_enabled,false);
+ assert.equal((await f.change('disableDonations',1)).status,409,'already off');
+ const on=await (await f.change('enableDonations',1)).json();
+ assert.deepEqual(on,{connection:{...connection,version:2,donationsEnabled:true}},'the credential and its expiry stay');
+ assert.equal((await f.change('enableDonations',2)).status,409);
+ assert.equal((await f.machine(credential)).status,200);
+ assert.equal((await (await f.change('disableDonations',2)).json()).connection.donationsEnabled,false);
+ await f.change('enableDonations',3);
+ const rotated=(await (await f.change('rotate',4)).json()).connection;
+ assert.equal(rotated.donationsEnabled,false,'a new credential starts without it');
+ await f.change('enableDonations',5);
+ assert.equal((await (await f.change('revoke',6)).json()).connection.donationsEnabled,false);
+ assert.deepEqual(f.audits.map(event=>[event.action.split('.').at(-1),event.details.donationsEnabled]),
+  [['issue',false],['enableDonations',true],['disableDonations',false],['enableDonations',true],['rotate',false],['enableDonations',true],['revoke',false]]);
+ assert.equal(f.cancelled.length,2,'only rotate and revoke cancel notices');
+});
+
+test('donations and notices are switched separately, and an expired credential cannot be allowed to send',async t=>{
+ const f=await fixture(t);await f.change('issue',0);await f.change('enableNotices',1);
+ const next=async(action,version)=>{const {connection}=await (await f.change(action,version)).json();return [connection.noticesEnabled,connection.donationsEnabled];};
+ assert.deepEqual(await next('enableDonations',2),[true,true]);
+ assert.deepEqual(await next('disableNotices',3),[false,true]);
+ assert.deepEqual(await next('enableNotices',4),[true,true]);
+ assert.deepEqual(await next('disableDonations',5),[true,false]);
+ f.now+=91*86400000;f.owner.mfaVerifiedAt=f.owner.recentAuthenticatedAt=new Date(f.now).toISOString();
+ assert.equal((await f.change('enableDonations',6)).status,409);
 });
 
 test('machine reads require a live isolated bearer, disallow cookies, expire at 90 days and page only active public projections',async t=>{

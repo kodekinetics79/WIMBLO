@@ -28,7 +28,7 @@ async function setup(t,options){
   const w=await f.world({modules:['core','payments']}),{tenantId}=w;await funds(f,w);
   const raw=(sql,values=[])=>f.tenantPool.withTransaction(tenantId,s=>s.query(sql,values));
   // The signature has its own tests; here the request is already the workspace's.
-  const {receive}=createReportedDonationService({connectionService:{withSignedRequest:({body},fn)=>f.tenantPool.withTransaction(tenantId,s=>fn(s,{tenantId,time:Date.now()}))}});
+  const {receive}=createReportedDonationService({connectionService:{withSignedRequest:({body},fn)=>f.tenantPool.withTransaction(tenantId,s=>fn(s,{tenantId,time:Date.now(),donationsEnabled:true}))}});
   const send=(over={})=>receive({body:Buffer.from(JSON.stringify({...gift,...over}))});
   const row=over=>({tenant_id:tenantId,donation_id:randomUUID(),provider:'custom',donor_name:'Sam Lee',donor_email:'sam@example.invalid',amount_minor:2500,currency:'USD',
    session_id:unique('custom_'),reported_by:'Acme Forms',reported_id:'txn-9',reported_method:'cash',...over});
@@ -107,18 +107,68 @@ test('staff see who reported a donation and record it once, marked in the gift i
  assert.equal((await a.run(auth=>queue.record(auth,long.donationId,{partyId,designationId}))).created,true);
 });
 
+test('staff dismiss a report for good: audited, kept, not brought back by a repeat, and never recorded',async t=>{
+ const {f,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ const repository=createGivingRepository(f.deps),fundraising=createFundraisingService({moduleService:f.deps.moduleService,repository:createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService})});
+ const queue=createDonationQueue({repository,createGift:fundraising.createGift});
+ const {donationId}=await a.send(),partyId=await a.person(),dismiss=(w,id=donationId)=>w.run(auth=>queue.dismiss(auth,id)),list=()=>a.run(auth=>queue.listDonations(auth));
+ const [{designation_id:designationId}]=await admin('SELECT designation_id FROM fundraising_designations WHERE tenant_id=$1',[a.tenantId]);
+ const record=id=>a.run(auth=>queue.record(auth,id,{partyId,designationId}));
+ const audits=()=>admin("SELECT target_id FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action='giving.donation.dismiss'",[a.tenantId]);
+ await assert.rejects(dismiss(b),{code:C.NOT_FOUND});
+ // Without a signed-in administrator, as the signed request runs, the table refuses.
+ await fails(a.raw("UPDATE online_donations SET status='dismissed' WHERE donation_id=$1",[donationId]),['23514']);
+ const both=await Promise.all([dismiss(a),dismiss(a)]);
+ assert.deepEqual(both,[{donationId,status:'dismissed'},{donationId,status:'dismissed'}]);
+ assert.deepEqual((await audits()).map(row=>row.target_id),[donationId],'audited once');
+ const seen=await list();
+ assert.deepEqual([seen.reported.items,seen.dismissed.items.map(row=>[row.donationId,row.reportedBy,row.status])],[[],[[donationId,'Acme Forms','dismissed']]]);
+ assert.deepEqual(await a.send(),{donationId,status:'dismissed',replayed:true});
+ await assert.rejects(a.send({amountMinor:2501}),conflict);
+ await assert.rejects(record(donationId),conflict);
+ for(const status of ['reported','reserved','paid'])await fails(a.raw('UPDATE online_donations SET status=$2 WHERE donation_id=$1',[donationId,status]),['23514'],status);
+ // A recording that read the report just before it was dismissed still makes no gift.
+ const late=await a.send({id:'late'});
+ const slow=createDonationQueue({repository:{...repository,donationToRecord:async(...args)=>{const found=await repository.donationToRecord(...args);await dismiss(a,late.donationId);return found;}},createGift:fundraising.createGift});
+ await assert.rejects(a.run(auth=>slow.record(auth,late.donationId,{partyId,designationId})),conflict);
+ assert.deepEqual(await admin('SELECT count(*)::int n FROM fundraising_gifts WHERE tenant_id=$1',[a.tenantId]),[{n:0}]);
+ // The other way round: what is recorded cannot be dismissed.
+ const kept=await a.send({id:'kept'});assert.equal((await record(kept.donationId)).created,true);
+ await assert.rejects(dismiss(a,kept.donationId),conflict);
+ assert.equal((await audits()).length,2);
+ await restoresEqual(await backup(f,a.tenantId));
+});
+
+test('dismissed reports take no place among the 100 shown',async t=>{
+ const {f,charity}=await setup(t),a=await charity(),queue=createDonationQueue({repository:createGivingRepository(f.deps),createGift:()=>assert.fail('no gift')});
+ const ids=[];for(let n=0;n<103;n++)ids.push((await a.send({id:'txn-'+n})).donationId);
+ const list=()=>a.run(auth=>queue.listDonations(auth)),{reported}=await list();
+ assert.deepEqual([reported.items.length,reported.more],[100,true]);
+ for(const id of ids.slice(0,3))await a.run(auth=>queue.dismiss(auth,id));
+ const seen=await list();
+ assert.deepEqual([seen.reported.items.map(row=>row.donationId),seen.reported.more],[ids.slice(3),false],'the newest three are reached');
+ assert.equal(seen.dismissed.items.length,3);
+});
+
 test('an upgrade keeps earlier donations, and a backup restores reported ones only with their event',async t=>{
  const {f,charity,admin}=await setup(t,{upTo:102}),a=await charity(),account=unique('acct_');
  const giving=createGivingRepository(f.deps),reserve=slug=>giving.reserve({tenantId:a.tenantId,slug,donorName:'Sam Lee',donorEmail:'sam@example.invalid',amountMinor:2500});
  await a.run(auth=>giving.connectAccount(auth,{account}));
  const {slug}=await a.run(auth=>giving.createPage(auth,{slug:unique('give-'),title:'Appeal',designationId:null,minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open'}));
  const {donationId}=await reserve(slug);
+ await a.raw("INSERT INTO crm_connections(tenant_id,credential_id,key_hash,enabled,expires_at) VALUES($1,$2,$3,true,now()+interval '1 day')",[a.tenantId,randomUUID(),'a'.repeat(64)]);
  assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[103]);
  assert.equal((await admin('SELECT status FROM online_donations WHERE donation_id=$1',[donationId]))[0].status,'reserved');
+ assert.deepEqual(await admin('SELECT enabled,donations_enabled FROM crm_connections WHERE tenant_id=$1',[a.tenantId]),[{enabled:true,donations_enabled:false}],'an existing credential gains nothing');
  await reserve(slug);await a.send();
+ await a.raw('UPDATE crm_connections SET donations_enabled=true');
  const saved=await backup(f,a.tenantId);
+ await refusesDamaged(saved,data=>{data.crm_connections[0].donations_enabled=true;},/requires disabled connections/);
  await refusesDamaged(saved,data=>{data.online_donation_events=[];},/requires its provider event/);
- await restoresEqual(saved);
+ // A backup made before this migration does not know the permission: it comes back off.
+ const older=structuredClone(saved.dump);delete older.tenantData.crm_connections[0].donations_enabled;
+ await saved.target.importTenant(older);
+ assert.deepEqual((await saved.target.exportTenant()).tenantData,saved.dump.tenantData);
 });
 
 test('over HTTP: issue a credential, sign, send, and find the donation in the staff queue',async t=>{
@@ -140,17 +190,24 @@ test('over HTTP: issue a credential, sign, send, and find the donation in the st
   const done=challenge.data.mfaRequired?await call('POST','/api/auth/mfa/verify',{Origin:origin},{challengeToken:challenge.data.challengeToken,code:totp(secret)}):challenge;
   assert.equal(done.status,200);return {Origin:origin,Cookie:done.cookie,'X-CSRF-Token':done.data.csrfToken};
  };
- const staff=await login(owner);
+ const staff=await login(owner),reader=await login(viewer);
  const {credential}=(await call('POST','/api/crm/connection',staff,{action:'issue',expectedVersion:0})).data;
  const post=(over={},timestamp=String(Math.floor(Date.now()/1000)))=>{const body=JSON.stringify({...gift,...over});
   return call('POST','/api/v1/donations',{'Wimblo-Key':credential.slice(0,credential.lastIndexOf('.')),'Wimblo-Timestamp':timestamp,
    'Wimblo-Signature':createHmac('sha256',credential).update(timestamp+'.'+body).digest('hex')},body);};
+ const refused=await post();assert.deepEqual([refused.status,refused.data.code],[403,'DONATIONS_NOT_ALLOWED']);
+ assert.equal((await call('POST','/api/crm/connection',reader,{action:'enableDonations',expectedVersion:1})).status,403);
+ assert.equal((await call('POST','/api/crm/connection',staff,{action:'enableDonations',expectedVersion:1})).status,200);
  const first=await post();assert.equal(first.status,201,JSON.stringify(first.data));
  assert.deepEqual([(await post()).data,(await post({amountMinor:9900})).status],[{...first.data,replayed:true},409]);
  assert.equal((await post({id:'old'},String(Math.floor(Date.now()/1000)-600))).status,401);
  const queue=await call('GET','/api/giving/donations',staff);
  assert.deepEqual([queue.status,queue.data.reported.items.map(row=>[row.donationId,row.reportedBy])],[200,[[first.data.donationId,'Acme Forms']]]);
- assert.equal((await call('GET','/api/giving/donations',await login(viewer))).status,403);
- await call('POST','/api/crm/connection',staff,{action:'revoke',expectedVersion:1});
+ assert.equal((await call('GET','/api/giving/donations',reader)).status,403);
+ const dismiss=headers=>call('POST',`/api/giving/donations/${first.data.donationId}/dismiss`,headers,{});
+ assert.equal((await dismiss(reader)).status,403);
+ assert.deepEqual((await dismiss(staff)).data,{donationId:first.data.donationId,status:'dismissed'});
+ assert.equal((await post()).data.status,'dismissed');
+ await call('POST','/api/crm/connection',staff,{action:'revoke',expectedVersion:2});
  assert.equal((await post({id:'after'})).status,401);
 });

@@ -130,7 +130,7 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
     dailyLimit:row.daily_limit,status:row.status,version:row.version})));
  }
  // Waiting: paid, no gift yet. Reported: another system says it was given, and there is no gift yet. Review: refunded or
- // disputed, recorded or not. Recorded: paid or reported, and in Fundraising.
+ // disputed, recorded or not. Recorded: paid or reported, and in Fundraising. Dismissed: reported, and staff said no.
  async function listDonations(auth){
   return access(auth,'read',async ctx=>{
    const zone=await zoneOf(ctx),list=async(where,order)=>{
@@ -138,7 +138,8 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
     // The session ID stays on the server: it is the key the gift is recorded under.
     return {items:rows.slice(0,QUEUE_LIMIT).map(row=>{const {sessionId,...item}=queued(row,zone);return item;}),more:rows.length>QUEUE_LIMIT};
    };
-   return {waiting:await list("d.status='paid' AND g.gift_id IS NULL",'d.reserved_at'),reported:await list("d.status='reported' AND g.gift_id IS NULL",'d.reserved_at'),review:await list("d.status='review'",'d.reserved_at DESC'),
+   return {waiting:await list("d.status='paid' AND g.gift_id IS NULL",'d.reserved_at'),reported:await list("d.status='reported' AND g.gift_id IS NULL",'d.reserved_at'),
+    dismissed:await list("d.status='dismissed'",'d.reserved_at DESC'),review:await list("d.status='review'",'d.reserved_at DESC'),
     recorded:await list("d.status IN ('paid','reported') AND g.gift_id IS NOT NULL",'d.reserved_at DESC')};
   });
  }
@@ -148,6 +149,21 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    const {rows:[row]}=await ctx.db.query(`/*giving:record*/ ${QUEUE} AND d.donation_id=$2`,[ctx.tenantId,donationId]);
    if(!row)missing('donation');
    return queued(row,await zoneOf(ctx));
+  });
+ }
+ // Staff will not record this report. The row stays, so the same report sent again finds it dismissed. For good: a gift that
+ // turns out to be real is entered under Fundraising.
+ async function dismissDonation(auth,id){
+  const donationId=parse(uuid,id);
+  return access(auth,'write',async ctx=>{
+   const {rows:[row]}=await ctx.db.query(`/*giving:dismissable*/ ${QUEUE} AND d.donation_id=$2`,[ctx.tenantId,donationId]);
+   if(!row)missing('donation');
+   if(row.status!=='dismissed'){
+    if(row.status!=='reported'||row.gift_id)conflict('Only a reported donation that is not recorded can be dismissed.');
+    await ctx.db.query("/*giving:dismiss*/ UPDATE online_donations SET status='dismissed' WHERE tenant_id=$1 AND donation_id=$2",[ctx.tenantId,donationId]);
+    await ctx.audit(randomUUID(),'giving.donation.dismiss','online_donation',donationId,{fromStatus:row.status,toStatus:'dismissed'});
+   }
+   return {donationId,status:'dismissed'};
   });
  }
  // Failing first. One that was never paid is not a monthly gift yet. The next page starts after the place of the last row
@@ -267,6 +283,6 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    return {donationId:found.donationId,status,replayed:false};
   });
  }
- return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
+ return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,dismissDonation,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
   reserveMonthly,findMonthly,saveMonthlyState,reserveCharge,listMonthly,monthlyToStop,manageAccount});
 }

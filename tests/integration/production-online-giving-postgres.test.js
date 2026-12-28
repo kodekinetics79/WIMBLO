@@ -222,7 +222,7 @@ test('the queue records a paid donation as one gift and reads the link back with
  const queue=w=>w.run(auth=>service.listDonations(auth)),partyId=await a.person(),other=await a.person('Other Person');
  const record=(w,id,donor=partyId)=>w.run(auth=>service.record(auth,id,{partyId:donor,designationId}));
  const ids=list=>list.items.map(row=>row.donationId);
- assert.deepEqual(await queue(a),{waiting:{items:[],more:false},reported:{items:[],more:false},review:{items:[],more:false},recorded:{items:[],more:false}},'started is not paid');
+ assert.deepEqual(await queue(a),{waiting:{items:[],more:false},reported:{items:[],more:false},dismissed:{items:[],more:false},review:{items:[],more:false},recorded:{items:[],more:false}},'started is not paid');
  await a.record(a.event(sessionId));await a.record(a.event(flagged.sessionId));
  await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null,paidAt:null});
  let seen=await queue(a);

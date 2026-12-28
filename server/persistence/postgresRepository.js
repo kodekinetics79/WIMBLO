@@ -111,7 +111,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
  // Never export usable connection keys or pending delivery work. The live source
  // is untouched, and verification still checks the restored rows without masking them.
  function offlineRow(table,row){
-  if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,key_hash:null};
+  if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,donations_enabled:false,key_hash:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   return row;
  }
@@ -143,7 +143,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
     : rows;
    for(const row of ordered){
     if(!row||typeof row!=='object'||row.tenant_id!==tenant_id)persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" contains a row outside the selected tenant.`);
-    if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||row.key_hash!==null))
+    if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||![false,undefined].includes(row.donations_enabled)||row.key_hash!==null))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');

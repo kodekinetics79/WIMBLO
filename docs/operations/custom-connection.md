@@ -1,11 +1,12 @@
 # Send donations to Wimblo from another system
 
-A payment gateway, a form tool or a website that Wimblo has no connector for can send its donations in. Each one waits under Payments, Online giving, in "Reported by another system". Wimblo does not check that the money arrived. Nothing becomes a gift, reaches the books or gets a receipt until a person records it, and the gift's reference then reads "Reported by" with the system and its ID.
+A payment gateway, a form tool or a website that Wimblo has no connector for can send its donations in. Each one waits under Payments, Online giving, in "Reported by another system". Wimblo does not check that the money arrived. Nothing becomes a gift, reaches the books or gets a receipt until an owner or administrator records it, and the gift's reference then reads "Reported by" with the system and its ID.
 
 ## Before you start
 
 - Core, Payments and Fundraising are on, and Fundraising has its currency set.
 - An owner issues a credential under Workspace connection. It is shown once and works for 90 days. Rotating or revoking it stops the old one at once.
+- The owner then chooses **Allow donations** there. Without it the credential only reads, and donations get 403. Every new credential starts without it, so allow it again after rotating.
 - The same credential also reads active relationship summaries. Keep it on a server, never in a web page or an app.
 
 ## The request
@@ -62,9 +63,10 @@ Sign the text you send. If a library writes the JSON again after signing, the si
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | 201 | Taken. `donationId` is Wimblo's ID | Nothing |
-| 200 | Already taken, with the same details (`replayed` is true) | Nothing |
+| 200 | Already taken, with the same details (`replayed` is true). `status` is `dismissed` if staff chose not to record it | Nothing |
 | 400 `DONATION_INVALID` | A field is missing, extra or wrong. `field` names it when it can | Correct it |
 | 401 `INVALID_CREDENTIAL` | The credential, signature or time is wrong, or the credential was rotated, revoked or has expired | Check the clock and the credential |
+| 403 `DONATIONS_NOT_ALLOWED` | The credential is right, but it may not send donations | Ask an owner to allow it under Workspace connection |
 | 409 `DONATION_CONFLICT` | This `id` and `source` were sent before with other details. The first report stands | Ask staff to compare the two |
 | 413 | The body is too large | Send only the fields above |
 | 429 | More than 120 requests from one address in 5 minutes | Wait as long as `Retry-After` says, then send again |
@@ -72,4 +74,4 @@ Sign the text you send. If a library writes the JSON again after signing, the si
 
 If no answer comes, sign the same donation with a new timestamp and send it again. It is kept only once.
 
-A report cannot be changed or withdrawn, and a refund in the other system does not reach Wimblo. Staff leave a wrong report unrecorded, or correct the gift under Fundraising.
+A report cannot be changed or withdrawn, and a refund in the other system does not reach Wimblo. Staff dismiss a wrong report, which keeps it for good and also covers the same donation sent again, or correct the gift under Fundraising.

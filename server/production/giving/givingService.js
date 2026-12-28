@@ -22,7 +22,7 @@ export function createDonationQueue({repository,createGift}){
    giftKind:found.monthly?'recurring':undefined,allocations:[{designationId,amountCents:found.amountCents}]});
   return {giftId:gift.giftId,created};
  }
- return Object.freeze({listDonations:repository.listDonations,record});
+ return Object.freeze({listDonations:repository.listDonations,dismiss:repository.dismissDonation,record});
 }
 
 export function createGivingService({repository,connector,appOrigin,offerMonthly=false,registrations=null,onEvent=()=>{}}){

@@ -24,14 +24,14 @@ async function fixture(t){
   assert.equal(args[0],tenantId);
   if(sql.includes('/*connection:read*/'))return {rows:f.row?[{...f.row}]:[]};
   if(sql.includes('/*connection:save*/')){
-   const [tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,expected]=args;
-   f.row={tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,version:expected+1};return {rows:[{...f.row}]};
+   const [tenant_id,credential_id,key_hash,enabled,notices_enabled,updated_at,expires_at,expected,donations_enabled]=args;
+   f.row={tenant_id,credential_id,key_hash,enabled,notices_enabled,donations_enabled,updated_at,expires_at,version:expected+1};return {rows:[{...f.row}]};
   }
   if(sql.includes('UPDATE public.crm_notices'))return {rows:[]};
   if(sql.includes('/*reported:prior*/')){const found=f.donations.get(args[1]);return {rows:found?[found]:[]};}
   if(sql.includes('/*reported:ready*/'))return {rows:[{modules:f.modules?2:1,base_currency:f.base}]};
   f.writes++;
-  if(sql.includes('/*reported:event*/'))f.donations.set(args[1],{donation_id:args[2],body_sha256:args[3]});
+  if(sql.includes('/*reported:event*/'))f.donations.set(args[1],{donation_id:args[2],body_sha256:args[3],status:'reported'});
   return {rows:[]};
  }};
  const tenantPool={withTransaction:async(id,fn)=>{f.transactions++;assert.equal(id,tenantId);if(f.down)persistenceFail(C.UNAVAILABLE,'secret detail');return fn(db);}};
@@ -41,7 +41,7 @@ async function fixture(t){
  installReportedDonationRoute(app,{service:createReportedDonationService({connectionService}),rateLimit:(req,res,next)=>{f.limited++;next();}});
  app.use((error,req,res,next)=>res.status(error?.type==='entity.too.large'?413:error.status||500).json({code:'GENERIC'}));
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
- f.credential=(await change('issue',0)).credential;f.change=change;
+ f.credential=(await change('issue',0)).credential;await change('enableDonations',1);f.change=change;
  f.sign=(body,{credential=f.credential,timestamp=String(Math.floor(f.now/1000))}={})=>({'Wimblo-Key':credential.slice(0,credential.lastIndexOf('.')),'Wimblo-Timestamp':timestamp,
   'Wimblo-Signature':createHmac('sha256',credential).update(timestamp+'.').update(body).digest('hex')});
  // node:http, because fetch joins repeated headers and drops cookies.
@@ -89,18 +89,36 @@ test('every request that is not signed with the current credential gets one and 
   assert.equal(reply.status,401,label);assert.deepEqual(reply.json,{code:'INVALID_CREDENTIAL',error:'A valid connection credential and signature are required.'},label);
  }
  assert.equal((await f.post(body.replace('2500','9500'),good)).status,401,'another body');
- assert.equal(f.transactions,1,'none of these reached the database: the one transaction issued the credential');
+ assert.equal(f.transactions,2,'none of these reached the database: the two transactions set the credential up');
  for(const timestamp of [now-300,now+300])assert.notEqual((await f.post(body,f.sign(body,{timestamp:String(timestamp)}))).status,401);
 });
 
 test('a rotated, revoked or expired credential and a workspace without Core are refused',async t=>{
  const f=await fixture(t),old=f.credential;
  f.core=false;assert.equal((await f.send()).status,401);f.core=true;
- f.credential=(await f.change('rotate',1)).credential;
+ f.credential=(await f.change('rotate',2)).credential;await f.change('enableDonations',3);
  assert.equal((await f.send({},{credential:old})).status,401);assert.equal((await f.send()).status,201);
  f.now=start+91*86400000;assert.equal((await f.send({id:'late'})).status,401);
- f.now=start;await f.change('revoke',2);assert.equal((await f.send({id:'after'})).status,401);
+ f.now=start;await f.change('revoke',4);assert.equal((await f.send({id:'after'})).status,401);
  assert.equal(f.donations.size,1);
+});
+
+test('a credential that may only read is told so, whatever it sends, and nothing is kept',async t=>{
+ const f=await fixture(t);await f.send();await f.change('disableDonations',2);const {writes}=f;
+ for(const reply of [await f.send({id:'txn-2'}),await f.send(),await f.post('{')]){
+  assert.equal(reply.status,403);assert.equal(reply.cache,'no-store');
+  assert.deepEqual(reply.json,{code:'DONATIONS_NOT_ALLOWED',error:'This credential may not send donations. An owner can allow it under Workspace connection.'});
+ }
+ assert.equal((await f.send({},{credential:f.credential.slice(0,-1)+(f.credential.endsWith('A')?'B':'A')})).status,401,'a wrong signature learns nothing');
+ assert.equal(f.writes,writes);
+ await f.change('enableDonations',3);assert.equal((await f.send({id:'txn-2'})).status,201);
+});
+
+test('a dismissed donation that is sent again stays dismissed',async t=>{
+ const f=await fixture(t),first=await f.send();for(const row of f.donations.values())row.status='dismissed';
+ const {writes}=f,again=await f.send();
+ assert.deepEqual([again.status,again.json],[200,{donationId:first.json.donationId,status:'dismissed',replayed:true}]);
+ assert.equal((await f.send({amountMinor:2600})).status,409);assert.equal(f.writes,writes);
 });
 
 test('the body is strict, and a refusal names the field and never repeats a value',async t=>{

@@ -121,7 +121,7 @@ test('one-time connection credentials expose only authorized relationship summar
  assert.equal(connection.enabled,true);
  assert.equal(connection.noticesEnabled,false);
  assert.ok(Math.abs(Date.parse(connection.expiresAt)-Date.parse(connection.updatedAt)-90*86400000)<60000);
- assert.deepEqual(Object.keys(connection).sort(),['credentialId','enabled','expiresAt','noticesEnabled','updatedAt','version']);
+ assert.deepEqual(Object.keys(connection).sort(),['credentialId','donationsEnabled','enabled','expiresAt','noticesEnabled','updatedAt','version']);
  const otherIssue=await result(manage('issue',0,other));
  const foreignKey=otherIssue.credential;
  const {key_hash:digest}=await state();
