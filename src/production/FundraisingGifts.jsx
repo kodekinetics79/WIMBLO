@@ -2,6 +2,7 @@ import React,{useMemo,useState} from 'react';
 import GiftDetail from './GiftDetail.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import GiftEntryForm from './GiftEntryForm.jsx';
+import GiftBatch from './GiftBatch.jsx';
 import {todayIn} from './fundraisingForms.js';
 import {checkField,selectField,textField} from './FundraisingFields.jsx';
 import {emptyState,inlineError,resourceGate,statusBadge,useResource} from './FundraisingStates.jsx';
@@ -19,7 +20,7 @@ const PAGE=25,NONE={status:'',campaignId:'',from:'',to:'',donor:null};
 const giftQuery=({donor,...rest})=>({...rest,...(donor?.partyId?{partyId:donor.partyId}:{}),limit:PAGE});
 
 // Gift register: filters, cursor paging (the server returns an opaque cursor), a gift detail view and the entry form.
-export default function FundraisingGifts({client,access,currency,settings,reference,donors,locale,seed=null,today,timeZone,onReloadAll}){
+export default function FundraisingGifts({client,access,currency,settings,reference,donors,locale,seed=null,today,timeZone,onReloadAll,batch}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   const [filters,setFilters]=useState(NONE),[applied,setApplied]=useState(NONE),[view,setView]=useState({name:'list'}),[more,setMore]=useState({busy:false,error:null});
   const rangeError=filters.from&&filters.to&&filters.from>filters.to?'The start date must be on or before the end date.':'';
@@ -46,12 +47,14 @@ export default function FundraisingGifts({client,access,currency,settings,refere
 
   if(view.name==='entry')return <section aria-label={isBuiltIn(terms.gift.singular)?`Record ${an(giftWord)}`:`New ${giftWord}`}><button type="button" className="prod-secondary" onClick={back}>{`Back to ${giftsWord}`}</button>
     <GiftEntryForm client={client} settings={settings} designations={designations} campaigns={campaigns} locale={locale} today={today||todayIn(timeZone)} onCancel={back} onReload={onReloadAll}/></section>;
+  if(view.name==='batch')return <GiftBatch client={client} batch={batch} currency={currency} designations={designations} locale={locale} onClose={back}/>;
   if(view.name==='detail')return <GiftDetail client={client} access={access} giftId={view.giftId} reference={reference} donors={donors} locale={locale} today={today} timeZone={timeZone}
     seed={seed} onClose={back} onChanged={()=>resource.reload()}/>;
 
   const gate=resourceGate(resource,{loading:`Opening ${giftsWord}…`}),gifts=resource.data?.gifts||[],filtered=Object.values(applied).some(Boolean);
   return <section className="fr-gifts" aria-labelledby="fr-gifts-title">
-    <header className="fr-panel-head"><h2 id="fr-gifts-title">{terms.gift.plural}</h2>{access.canWrite?<button type="button" onClick={()=>setView({name:'entry'})}>{`Record ${giftWord}`}</button>:null}</header>
+    <header className="fr-panel-head"><h2 id="fr-gifts-title">{terms.gift.plural}</h2>{access.canWrite?<div className="fr-actions"><button type="button" onClick={()=>setView({name:'entry'})}>{`Record ${giftWord}`}</button>
+      {batch?<button type="button" className="prod-secondary" onClick={()=>setView({name:'batch'})}>{batch.unposted()?`Continue batch (${batch.unposted()} not posted)`:`Enter a batch of ${giftsWord}`}</button>:null}</div>:null}</header>
     <form className="fr-filters" aria-label={`${terms.gift.singular} filters`} noValidate onSubmit={apply}>
       {selectField({prefix:'fr-gifts',name:'status',label:'Status',value:filters.status,onChange:set,placeholder:'Any status',options:GIFT_STATUSES})}
       {selectField({prefix:'fr-gifts',name:'campaignId',label:'Campaign',value:filters.campaignId,onChange:set,placeholder:'Any campaign',options:campaigns.map(item=>({value:item.campaignId,label:item.name}))})}

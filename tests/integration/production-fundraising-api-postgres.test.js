@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {applyMigrations,applicationRoleGrants,createPostgresPool,PERSISTENCE_CODES} from '../../server/persistence/index.js';
 import {createJobRepository} from '../../server/production/jobRepository.js';
 import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
+import {createGiftBatch} from '../../src/production/giftBatch.js';
 
 // Real-PostgreSQL checks for the fundraising core API. Like the other integration tests this needs a loopback server
 // (WIMBLO_FOUNDATION_VERIFY_PG_URL) and fails, rather than skips, when none is reachable.
@@ -74,6 +75,30 @@ test('concurrent gifts against one pledge can never take it past its pledged amo
     await repo.voidGift({tenantId:world.tenantId,actorRole:'owner',actorIdentityId:world.identityId,giftId:first.giftId,expectedVersion:first.version,reason:'entered twice'});
     await repo.createGift({...giftInput(world,designationId,{pledgeId:pledge.pledgeId}),idempotencyKey:'after-void'});
     await expectCode('over capacity again',repo.createGift({...giftInput(world,designationId,{pledgeId:pledge.pledgeId}),idempotencyKey:'over-again'}),PERSISTENCE_CODES.CONFLICT);
+  }finally{await f.cleanup();}
+});
+
+test('a gift batch whose answer is lost records each gift once when posted again',async()=>{
+  const f=await fixture();
+  try{
+    const world=await f.world(),pool=f.tenantPool(),repo=createFundraisingRepository({tenantPool:pool,jobRepository:createJobRepository({tenantPool:pool,clock}),clock});
+    const designationId=await seed(repo,world);
+    let sent=0;
+    const batch=createGiftBatch({today:'2026-06-01',api:{async createGift(body,key){
+      const result=await repo.createGift({...body,idempotencyKey:key,tenantId:world.tenantId,actorRole:'owner',actorIdentityId:world.identityId});
+      if(++sent===2)throw Object.assign(new Error('lost'),{code:'NETWORK_ERROR'});
+      return result.gift;
+    }}});
+    for(const [index,amount] of ['10.00','0.29','5.71'].entries()){
+      if(index)batch.addRow();
+      batch.setRow(batch.get().rows[index].id,{donor:{partyId:world.partyId,displayName:'Ada Donor'},amount,designationId});
+    }
+    await batch.post({currency:'USD'});
+    assert.deepEqual(batch.get().rows.map(row=>row.status),['posted','unknown','draft']);
+    await batch.post({currency:'USD'});
+    assert.deepEqual(batch.get().rows.map(row=>row.status),['posted','posted','posted']);
+    const {rows:[found]}=await f.owner.withAdminSession(session=>session.query('SELECT count(*)::int AS gifts,sum(amount_cents)::text AS total FROM fundraising_gifts WHERE tenant_id=$1',[world.tenantId]));
+    assert.deepEqual(found,{gifts:3,total:'1600'});
   }finally{await f.cleanup();}
 });
 

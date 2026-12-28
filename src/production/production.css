@@ -428,6 +428,11 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 .fr-picker-results{list-style:none;margin:0;padding:0;border:1px solid var(--line)}
 .fr-picker-results button{width:100%;background:var(--paper);color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left}
 /* Keep absolutely positioned table labels inside their scroll container. */
+.fr-batch-rows{list-style:none;margin:0 0 .75rem;padding:0;display:grid;gap:.75rem}
+.fr-batch-row{border:1px solid var(--line);border-radius:8px;padding:.8125rem;min-width:0;overflow-wrap:anywhere}
+.fr-batch-row fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:.6rem}
+.fr-batch-row legend{font-weight:600;padding:0}
+.fr-batch-row .fr-grid{grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr))}
 .fr-table-wrap{position:relative;min-width:0;overflow-x:auto}
 .fr-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .fr-table caption{text-align:left;font-weight:600;padding:.4rem 0}
