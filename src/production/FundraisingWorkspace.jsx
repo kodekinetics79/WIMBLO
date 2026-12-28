@@ -16,6 +16,9 @@ import FundraisingStatements from './FundraisingStatements.jsx';
 import {errorState,inlineError,loadingState,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
+import {createGiftBatch} from './giftBatch.js';
+import {giftBatchFor} from './giftBatchStore.js';
+import {todayIn} from './fundraisingForms.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
@@ -33,8 +36,10 @@ export default function FundraisingWorkspace(props){
 
 // Everything behind the capability check. Settings load first: until they exist every gift, campaign and pledge route
 // answers CONFLICT, so an unconfigured organization sees setup (owner/admin) or a plain explanation (everyone else).
-function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone}){
+function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone,batchOwner=null}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),donors=useMemo(()=>createDonorDirectory(client,seed?.donors),[client]);
+  // Kept outside the screen for this person and organization (see giftBatchStore.js).
+  const batch=useMemo(()=>giftBatchFor(batchOwner,()=>createGiftBatch({api,today:()=>today||todayIn(timeZone)})),[api,batchOwner]);
   const settings=useResource(signal=>api.getSettings({signal}),[client],seed?.settings);
   const configured=settings.data?.configured===true;
   const reference=useResource(async signal=>configured?{campaigns:await api.listAllCampaigns(null,{signal}),designations:await api.listAllDesignations(null,{signal})}:NO_REFERENCE,[client,configured],seed?.reference);
@@ -75,7 +80,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
       {active==='overview'?<><FundraisingOverview {...shared}/>{access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic?<FundraisingReconciliation client={client} locale={locale} today={today}/>:null}</>
         :active==='retention'?<FundraisingRetention {...shared}/>
         :active==='accounting'?<FundraisingAccountingExport {...shared}/>
-        :active==='gifts'?<FundraisingGifts {...shared} settings={settings.data} onReloadAll={()=>{settings.reload();reference.reload();}}/>
+        :active==='gifts'?<FundraisingGifts {...shared} batch={batch} settings={settings.data} onReloadAll={()=>{settings.reload();reference.reload();}}/>
         :active==='pledges'?<FundraisingPledges {...shared} onReload={reference.reload}/>
         :active==='campaigns'?<FundraisingCampaigns {...shared} onChanged={reference.reload}/>
         :active==='designations'?<FundraisingDesignations {...shared} onChanged={reference.reload}/>
