@@ -10,6 +10,7 @@ import {createMarketingRunService} from '../../server/production/marketingRuns.j
 import {createContactPermissionService} from '../../server/production/contactPermissionService.js';
 import {createTestMarketingProvider} from '../../server/production/providers/marketingProvider.js';
 import {CONTACT_PERMISSION_PATCHES} from '../../server/persistence/contactPermissionMigrations.js';
+import {HOUSEHOLD_PATCHES} from '../../server/persistence/householdMigrations.js';
 import {H,H2,backup,code,mergeFixture,reason,refusesDamaged,restoresEqual} from './partyMergeFixture.js';
 
 const refused=(status,pattern)=>error=>error.status===status&&(!pattern||pattern.test(error.message));
@@ -143,7 +144,9 @@ test('migration 86 patches each place once and keeps an answer given before the 
  const before=await events();
 
  const bodies=new Map();
- for(const [signature,from,to] of CONTACT_PERMISSION_PATCHES){
+ // The upgrade runs to the latest version, and migration 97 adds one line to a function 86 also patched.
+ const later=HOUSEHOLD_PATCHES.filter(([signature])=>CONTACT_PERMISSION_PATCHES.some(patch=>patch[0]===signature));
+ for(const [signature,from,to] of [...CONTACT_PERMISSION_PATCHES,...later]){
   const body=bodies.get(signature)??await definitionOf(f,signature);
   assert.equal(times(body,from),1,`${signature} holds exactly one: ${from}`);
   bodies.set(signature,body.replace(from,()=>to));
