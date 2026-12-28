@@ -93,6 +93,18 @@ Provision a third, non-runtime migration owner. It may be `NOSUPERUSER`, but it 
 
 Migrations are run by the operator, not on deploy: `render.yaml` has no `preDeployCommand` and does not declare `MIGRATION_DATABASE_URL`, so no Render environment holds the schema-owner (`BYPASSRLS`) credential. Before promoting a release, run `npm run migrate:saas:production` from an operator environment with `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` set, confirm it reports the expected schema version, then deploy. Deploying code that needs a newer schema than the database has will fail readiness, so migrate first. `tests/ci-render-blueprint.test.js` pins this arrangement. With the blueprint non-activating (`autoDeploy: false`), nothing has run on Render.
 
+### Running the migration from GitHub
+
+The **Migrate production database** workflow (`.github/workflows/migrate-production.yml`) runs the same command from GitHub, so the URLs are saved once instead of pasted each time. It starts only by hand and applies the migrations on `main`; then deploy that same commit. The web service still never holds the owner credential.
+
+One-time setup, in the GitHub repository under **Settings → Environments**:
+
+1. Create an environment named `production-database`.
+2. Under **Deployment branches and tags**, choose **Selected branches and tags** and add only `main`. Do this before adding secrets: without it, a workflow on any branch could read them.
+3. Add three environment secrets (not repository secrets): `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`. Each needs `sslmode=verify-full` and the direct (not `-pooler`) host.
+
+To run it: **Actions → Migrate production database → Run workflow**, with `main` selected. Success prints `"schemaVersion"`. This repository is public, so its run logs are public: GitHub masks the secret values, and the command prints only the schema version, role names and failure reasons.
+
 ## Health and readiness
 
 - `/health` is process liveness and deliberately works on Render's internal HTTP health probe without forwarded TLS headers: it is registered ahead of the HTTPS gate in `server/production/app.js`, returns a static body, and touches no database, so the probe does not wake a scale-to-zero database. `render.yaml` sets `healthCheckPath: /health`.
