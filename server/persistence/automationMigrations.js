@@ -94,6 +94,9 @@ export const automationMigrations=migration=>[
   driftCheck('automation'),
   rules,ledger,ruleGuard,ledgerGuard,
   ...TABLES.flatMap(protect),
+  // The sweep reads only recently recorded gifts and soon-ending terms.
+  `CREATE INDEX crm_automation_gift_scan ON fundraising_gifts(tenant_id,created_at) WHERE status='posted'`,
+  `CREATE INDEX crm_automation_term_ends ON membership_terms(tenant_id,ends_on)`,
   ...guard('automation_rule_guard','crm_automation_rules','wimblo_crm_automation_rule_guard'),
   ...guard('automation_task_guard','crm_automation_tasks','wimblo_crm_automation_task_guard'),
   `REVOKE ALL ON FUNCTION public.wimblo_crm_automation_rule_guard(),public.wimblo_crm_automation_task_guard() FROM PUBLIC`,

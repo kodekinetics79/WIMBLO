@@ -11,6 +11,8 @@ import {followUpTaskId} from './membershipService.js';
 export const AUTOMATION_RULES=Object.freeze(['gift_thank_you','payment_failed','membership_lapsing']);
 export const SWEEP_PAUSE_MS=10*60*1000;
 const PER_SWEEP=100;
+// Only gifts recorded this recently are looked at, so a sweep does not grow with the age of the rule.
+export const GIFT_SCAN_DAYS=30;
 const MODULES={gift_thank_you:['core','fundraising'],payment_failed:['core','payments','fundraising'],membership_lapsing:['core','membership']};
 const ADMIN=['owner','admin'],ASSIGNABLE=['owner','admin','staff'];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -30,15 +32,17 @@ const REACHABLE=`coalesce(person.is_deceased,false)=false AND p.party_id NOT IN 
 const RULE=name=>`JOIN crm_automation_rules r ON r.tenant_id=$1 AND r.rule='${name}' AND r.enabled`;
 const unseen=(name,key)=>`NOT EXISTS(SELECT 1 FROM crm_automation_tasks a WHERE a.tenant_id=$1 AND a.rule='${name}' AND a.source_key=${key})`;
 
-// New gifts only: recorded after the rule was switched on and not back-dated more than thirty days before it. An
-// imported gift is history, and an acknowledged one is already thanked.
+// New gifts only: recorded after the rule was switched on, not back-dated more than thirty days before it, and recorded
+// recently (read through crm_automation_gift_scan). An imported gift is history, and an acknowledged one is already thanked.
+const RECENT=`transaction_timestamp()-interval '${GIFT_SCAN_DAYS} days'`;
 const GIFTS=`SELECT g.gift_id::text AS key,p.party_id AS subject_id,g.amount_cents::text AS amount_cents,g.currency,g.gift_date::text AS gift_date,job.job_id
   FROM fundraising_gifts g ${RULE('gift_thank_you')} ${person('g.party_id')}
   LEFT JOIN wimblo_platform.durable_jobs job ON job.tenant_id=$1 AND job.kind='fundraising.acknowledgement_task'
    AND job.idempotency_key='fundraising.ack-task:'||g.gift_id::text
   WHERE g.tenant_id=$1 AND g.status='posted' AND g.acknowledged_on IS NULL AND g.gift_type IN ('cash','in_kind','employee_giving','sponsorship')
-   AND g.amount_cents>=r.minimum_cents AND g.created_at>r.enabled_at AND g.gift_date>=(r.enabled_at AT TIME ZONE 'UTC')::date-30
-   AND NOT EXISTS(SELECT 1 FROM fundraising_gift_imports i WHERE i.tenant_id=$1 AND (i.summary->'giftIds') ? g.gift_id::text)
+   AND g.created_at>${RECENT} AND g.amount_cents>=r.minimum_cents AND g.created_at>r.enabled_at AND g.gift_date>=(r.enabled_at AT TIME ZONE 'UTC')::date-30
+   AND g.gift_id::text NOT IN (SELECT jsonb_array_elements_text(i.summary->'giftIds') FROM fundraising_gift_imports i
+     WHERE i.tenant_id=$1 AND i.created_at>${RECENT} AND i.summary ? 'giftIds')
    AND ${unseen('gift_thank_you','g.gift_id::text')} AND ${REACHABLE}
   ORDER BY g.created_at,g.gift_id LIMIT ${PER_SWEEP}`;
 
@@ -56,15 +60,24 @@ const PAYMENTS=`WITH ${FAILING} SELECT f.key,p.party_id AS subject_id FROM faili
 const UNMATCHED=`WITH ${FAILING} SELECT count(*)::int AS unmatched FROM failing f
   WHERE f.party_id IS NULL AND ${unseen('payment_failed','f.key')}`;
 
-// The latest term of each enrollment that is not cancelled and ends within the window.
+// The latest term of each enrollment that is not cancelled and ends within the window, unless the same person already
+// holds a later enrollment in the same plan (the membership screen's own rule for "they have joined again").
+const TODAY=`(transaction_timestamp() AT TIME ZONE 'UTC')::date`;
+const newer=term=>`EXISTS(SELECT 1 FROM membership_terms c WHERE c.tenant_id=$1 AND c.enrollment_id=${term}.enrollment_id AND c.version>${term}.version)`;
 const MEMBERSHIPS=`SELECT t.enrollment_id||':'||t.version AS key,t.enrollment_id,t.version,p.party_id AS subject_id,t.ends_on::text AS ends_on,plan.name AS plan_name
-  FROM (SELECT DISTINCT ON (enrollment_id) * FROM membership_terms WHERE tenant_id=$1 ORDER BY enrollment_id,version DESC) t
-  ${RULE('membership_lapsing')} ${person('t.party_id')}
+  FROM membership_terms t ${RULE('membership_lapsing')} ${person('t.party_id')}
   JOIN membership_plans plan ON plan.tenant_id=$1 AND plan.plan_id=t.plan_id AND plan.version=t.plan_version
-  WHERE t.action<>'cancel' AND t.ends_on BETWEEN (transaction_timestamp() AT TIME ZONE 'UTC')::date
-    AND (transaction_timestamp() AT TIME ZONE 'UTC')::date+r.days_before
+  WHERE t.tenant_id=$1 AND t.action<>'cancel' AND t.ends_on BETWEEN ${TODAY} AND ${TODAY}+r.days_before AND NOT ${newer('t')}
+   AND NOT EXISTS(SELECT 1 FROM membership_terms n WHERE n.tenant_id=$1 AND n.plan_id=t.plan_id AND n.enrollment_id<>t.enrollment_id
+     AND n.party_id=ANY((SELECT public.wimblo_crm_party_group(t.party_id))::uuid[]) AND n.ends_on>t.ends_on AND n.action<>'cancel' AND NOT ${newer('n')})
    AND ${unseen('membership_lapsing',"t.enrollment_id||':'||t.version")} AND ${REACHABLE}
   ORDER BY t.ends_on,t.enrollment_id LIMIT ${PER_SWEEP}`;
+
+// Work nobody has started for a gift that was since voided or refunded.
+const REVERSED=`SELECT t.task_id,t.version FROM crm_automation_tasks a
+  JOIN crm_tasks t ON t.tenant_id=a.tenant_id AND t.task_id=a.task_id AND t.status='open'
+  JOIN fundraising_gifts g ON g.tenant_id=$1 AND g.gift_id=a.source_key::uuid AND g.status<>'posted'
+  WHERE a.tenant_id=$1 AND a.rule='gift_thank_you' LIMIT ${PER_SWEEP}`;
 
 const QUERIES={gift_thank_you:GIFTS,payment_failed:PAYMENTS,membership_lapsing:MEMBERSHIPS};
 const taskFor=(tenantId,rule,row)=>{
@@ -85,8 +98,8 @@ export function createAutomationService({tenantPool,moduleService,auditService,c
   const role=async id=>(await db.query('SELECT public.wimblo_crm_customization_role($1::uuid) AS role',[id])).rows[0]?.role;
   const setter=await role(row.actor_identity_id);
   if(!ADMIN.includes(setter))return {problem:'setter_inactive'};
-  if(!ASSIGNABLE.includes(await role(row.assignee_identity_id)))return {problem:'assignee_inactive',setter};
   for(const code of MODULES[row.rule])if(!(await moduleService.authorize({tenantId,code,action:'job'},db)).allowed)return {problem:'module_off',setter};
+  if(!ASSIGNABLE.includes(await role(row.assignee_identity_id)))return {problem:'assignee_inactive',setter};
   return {problem:null,setter};
  }
  const readRules=async(db,tenantId)=>(await db.query(RULE_ROWS,[tenantId])).rows;
@@ -166,14 +179,10 @@ export function createAutomationService({tenantPool,moduleService,auditService,c
   return created;
  }));
 
- // Work nobody has started for a gift that was since voided or refunded. This applies even after the rule is off.
- async function cancelReversed(tenantId,row,role){
-  const {rows}=await tenantPool.withTenantSession(tenantId,db=>db.query(`SELECT t.task_id,t.version FROM crm_automation_tasks a
-   JOIN crm_tasks t ON t.tenant_id=a.tenant_id AND t.task_id=a.task_id AND t.status='open'
-   JOIN fundraising_gifts g ON g.tenant_id=a.tenant_id AND g.gift_id::text=a.source_key AND g.status<>'posted'
-   WHERE a.tenant_id=$1 AND a.rule='gift_thank_you' LIMIT ${PER_SWEEP}`,[tenantId]));
+ // This applies even after the rule is off, but not while its module is off.
+ async function cancelReversed(tenantId,tasks,row,role){
   let cancelled=0;
-  for(const task of rows)await asSetter(tenantId,row,role,async principal=>{
+  for(const task of tasks)await asSetter(tenantId,row,role,async principal=>{
    try{
     await crmRepository.updateTask({tenantId,taskId:task.task_id,actorIdentityId:principal.identityId,expectedVersion:Number(task.version),status:'cancelled'});
     cancelled++;
@@ -182,24 +191,33 @@ export function createAutomationService({tenantPool,moduleService,auditService,c
   return cancelled;
  }
 
+ // What there is to do, read without the organization's write gate, so a quiet sweep never holds up its writes.
+ const findWork=tenantId=>tenantPool.withTenantSession(tenantId,async db=>{
+  const rows=await readRules(db,tenantId),work=[];
+  if(!rows.length)return work;
+  const {rows:[tenant]}=await db.query('SELECT status FROM tenants WHERE tenant_id=$1',[tenantId]);
+  if(tenant?.status!=='active')return work;
+  for(const row of rows){
+   let due=false,reversed=[];
+   // A broken rule must not stop the others, nor cancellation stop new tasks.
+   if(row.enabled)try{due=(await db.query(QUERIES[row.rule],[tenantId])).rows.length>0;}catch(error){log(error);}
+   if(row.rule==='gift_thank_you')try{reversed=(await db.query(REVERSED,[tenantId])).rows;}catch(error){log(error);}
+   if(due||reversed.length)work.push({row,due,reversed});
+  }
+  return work;
+ });
+
  async function sweep(tenantId){
   const result={created:0,cancelled:0};
   if(!UUID.test(tenantId??''))return result;
-  const found=await tenantPool.withTransaction(tenantId,async db=>{
-   const rows=await readRules(db,tenantId);
-   if(!rows.length)return [];
-   const {rows:[tenant]}=await db.query('SELECT status FROM tenants WHERE tenant_id=$1',[tenantId]);
-   if(tenant?.status!=='active')return [];
-   const checked=[];
-   for(const row of rows)checked.push({row,...await problem(db,tenantId,row)});
-   return checked;
-  });
-  for(const {row,problem:reason,setter} of found){
-   // A broken rule must not stop the others.
-   try{
-    if(row.rule==='gift_thank_you'&&ADMIN.includes(setter??''))result.cancelled+=await cancelReversed(tenantId,row,setter);
-    if(row.enabled&&!reason)result.created+=await runRule(tenantId,row,setter);
-   }catch(error){log(error);}
+  for(const {row,due,reversed} of await findWork(tenantId)){
+   let state;
+   try{state=await tenantPool.withTransaction(tenantId,db=>problem(db,tenantId,row));}
+   catch(error){log(error);continue;}
+   const {problem:reason,setter}=state;
+   if(reversed.length&&reason!=='module_off'&&ADMIN.includes(setter??''))
+    try{result.cancelled+=await cancelReversed(tenantId,reversed,row,setter);}catch(error){log(error);}
+   if(due&&!reason)try{result.created+=await runRule(tenantId,row,setter);}catch(error){log(error);}
   }
   return result;
  }

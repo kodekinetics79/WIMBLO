@@ -18,9 +18,9 @@ const unique=prefix=>prefix+randomBytes(6).toString('hex');
 
 async function setup(t){
  const f=await mergeFixture(t),deps={...f.deps,crmRepository:f.repository};
- const service=()=>createAutomationService({...deps,controlRepository:{listAssignmentMembers:async tenantId=>(await f.owner.withAdminSession(s=>s.query(
+ const service=(over={})=>createAutomationService({...deps,...over,controlRepository:{listAssignmentMembers:async tenantId=>(await f.owner.withAdminSession(s=>s.query(
   `SELECT m.identity_id AS "identityId",i.display_name AS "displayName",m.role FROM wimblo_platform.memberships m
-   JOIN wimblo_platform.global_identities i USING(identity_id) WHERE m.tenant_id=$1 AND m.status='active'`,[tenantId]))).rows},log:()=>{}});
+   JOIN wimblo_platform.global_identities i USING(identity_id) WHERE m.tenant_id=$1 AND m.status='active'`,[tenantId]))).rows},log:()=>{},...over});
  const automation=service();
  const organization=async()=>{
   const w=await f.world({modules:['core','payments','membership']}),T=w.tenantId,A=w.identityId;
@@ -32,10 +32,10 @@ async function setup(t){
    return automation.saveRule(auth,rule,{enabled:true,assigneeIdentityId:staffId,expectedVersion:now.version,
     ...rule==='gift_thank_you'?{minimumCents:1000}:{},...rule==='membership_lapsing'?{daysBefore:14}:{},...over});
   });
-  const gift=(partyId,amount=5000,{date=day(0),acknowledged=false}={})=>w.tx(async db=>{
+  const gift=(partyId,amount=5000,{date=day(0),acknowledged=false,recordedDaysAgo=0}={})=>w.tx(async db=>{
    const id=randomUUID();
-   await db.query(`INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id,acknowledged_on,acknowledgement_channel)
-    VALUES($1,$2,$3,$4,$5,'USD','cash','check',$6,$7,$8)`,[T,id,partyId,date,amount,A,acknowledged?date:null,acknowledged?'post':null]);
+   await db.query(`INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id,acknowledged_on,acknowledgement_channel,created_at)
+    VALUES($1,$2,$3,$4,$5,'USD','cash','check',$6,$7,$8,now()-make_interval(days=>$9))`,[T,id,partyId,date,amount,A,acknowledged?date:null,acknowledged?'post':null,recordedDaysAgo]);
    await db.query("INSERT INTO fundraising_gift_allocations VALUES($1,$2,$3,$4,'USD')",[T,id,designation,amount]);
    return id;
   });
@@ -238,4 +238,78 @@ test('a write runs the sweep at once, reads are throttled, and failures stay ins
  automation.nudge(o.tenantId,{force:true});await automation.idle();
  assert.equal((await o.tasks()).length,1);
  automation.nudge('not-a-tenant',{force:true});await automation.idle();
+});
+
+// Switches the rules on as if that happened long ago; only the table owner can do this.
+const enabledDaysAgo=(f,o,days)=>f.owner.withAdminSession(async session=>{
+ await session.query('ALTER TABLE crm_automation_rules DISABLE TRIGGER automation_rule_guard');
+ await o.q(`UPDATE crm_automation_rules SET enabled_at=now()-interval '${Number(days)} days'`);
+ await session.query('ALTER TABLE crm_automation_rules ENABLE TRIGGER automation_rule_guard');
+});
+
+test('a sweep with nothing to do never waits for the organization write gate',async t=>{
+ const {f,organization}=await setup(t),o=await organization(),party=await o.person();
+ const whileWritesAreHeld=()=>f.tenantPool.withTransaction(o.tenantId,async()=>{
+  let timer;
+  const late=new Promise(resolve=>{timer=setTimeout(resolve,4000,'blocked');});
+  const running=o.sweep();
+  const first=await Promise.race([running,late]);
+  clearTimeout(timer);
+  return {first,running};
+ });
+ const none=await whileWritesAreHeld();
+ assert.deepEqual(none.first,{created:0,cancelled:0},'no rules');await none.running;
+ await o.save('gift_thank_you');await o.save('payment_failed');await o.save('membership_lapsing');
+ await o.gift(party,999);
+ const quiet=await whileWritesAreHeld();
+ assert.deepEqual(quiet.first,{created:0,cancelled:0},'rules on, no candidates');await quiet.running;
+});
+
+test('only gifts recorded in the last thirty days are scanned, through an index',async t=>{
+ const {f,organization}=await setup(t),o=await organization(),party=await o.person();
+ await o.save('gift_thank_you');
+ await enabledDaysAgo(f,o,90);
+ await o.gift(party,2000,{recordedDaysAgo:31});
+ await o.gift(party,3000,{recordedDaysAgo:29});
+ assert.equal((await o.sweep()).created,1);
+ assert.match((await o.tasks())[0].title,/30\.00/);
+ assert.equal((await o.q("SELECT count(*)::int AS n FROM pg_indexes WHERE indexname='crm_automation_gift_scan'"))[0].n,1);
+});
+
+test('a member who already joined again in the same plan gets no ending task',async t=>{
+ const {f,organization}=await setup(t),o=await organization();
+ const membership=createMembershipService({...f.deps,crmRepository:f.repository});
+ const party=await o.person('Again');
+ const {planId}=await o.run(auth=>membership.savePlan({auth,body:{requestId:randomUUID(),expectedVersion:0,name:'Garden',description:'Garden plan',active:true,graceDays:0}}));
+ const enroll=(from,to)=>o.run(auth=>membership.mutate({auth,action:'enroll',body:{requestId:randomUUID(),partyId:party,partyVersion:1,planId,planVersion:1,startsOn:day(from),endsOn:day(to),reason:'Verify automation'}}));
+ await enroll(-30,7);
+ await enroll(8,370);
+ await o.save('membership_lapsing');
+ assert.equal((await o.sweep()).created,0);
+});
+
+test('open tasks of reversed gifts stay while the fundraising pack is off',async t=>{
+ const {f,organization}=await setup(t),o=await organization(),party=await o.person();
+ const fundraising=createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService});
+ await o.save('gift_thank_you');
+ const gift=await o.gift(party,2000);
+ assert.equal((await o.sweep()).created,1);
+ await o.run(auth=>fundraising.voidGift({...o.input(),auditSession:auth,giftId:gift,expectedVersion:1,reason:'Entered twice by mistake'}));
+ await f.owner.withAdminSession(s=>s.query("UPDATE wimblo_platform.tenant_modules SET state='disabled' WHERE tenant_id=$1 AND module_key='fundraising'",[o.tenantId]));
+ assert.deepEqual(await o.sweep(),{created:0,cancelled:0});
+ await f.owner.withAdminSession(s=>s.query("UPDATE wimblo_platform.memberships SET status='suspended',version=version+1 WHERE tenant_id=$1 AND identity_id=$2",[o.tenantId,o.staffId]));
+ assert.deepEqual(await o.sweep(),{created:0,cancelled:0},'off and no assignee');
+ assert.equal((await o.tasks())[0].status,'open');
+});
+
+test('a cancellation that fails does not stop new thank-you tasks',async t=>{
+ const {f,organization,service}=await setup(t),o=await organization(),party=await o.person();
+ const fundraising=createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService});
+ await o.save('gift_thank_you');
+ const gift=await o.gift(party,2000);
+ assert.equal((await o.sweep()).created,1);
+ await o.run(auth=>fundraising.voidGift({...o.input(),auditSession:auth,giftId:gift,expectedVersion:1,reason:'Entered twice by mistake'}));
+ await o.gift(party,3000);
+ const broken=service({crmRepository:{...f.repository,updateTask:async()=>{throw new Error('Cancellation is broken');}}});
+ assert.deepEqual(await broken.sweep(o.tenantId),{created:1,cancelled:0});
 });
