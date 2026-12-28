@@ -185,7 +185,7 @@ test('the database refuses a status without its event, and any rewrite of histor
  await a.record(a.event(sessionId));
  await assert.rejects(a.raw("UPDATE online_donations SET status='reserved'"),refused);
  for(const sql of ['DELETE FROM online_donations','DELETE FROM giving_pages','DELETE FROM giving_accounts','DELETE FROM online_donation_events',
-  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_pages,online_donations,online_donation_events'])
+  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_pages,online_monthly_gifts,online_donations,online_donation_events'])
   await assert.rejects(f.owner.withTransaction(a.tenantId,s=>s.query(sql)),code('42501'),sql);
  // Staff who are not administrators see no supporter.
  const seen=actor=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return (await s.query('SELECT donation_id FROM online_donations')).rows.length;});
@@ -241,4 +241,106 @@ test('the queue records a paid donation as one gift and reads the link back with
  assert.deepEqual((await a.run(auth=>giving.listPages(auth))).map(page=>page.slug),[slug]);
  assert.deepEqual(await b.run(auth=>giving.listPages(auth)),[]);
  await assert.rejects(giving.listDonations(a.helperAuth),isolated);await assert.rejects(giving.listPages(a.helperAuth),isolated);
+});
+
+// A monthly gift whose first payment went through, and one month of it.
+async function monthly(giving,w,slug,over={}){
+ const {tenantId,account}=w,{monthlyId}=await giving.reserveMonthly({tenantId,slug,...donor,amountMinor:2500,...over}),subscriptionId=unique('sub_');
+ const move=(state,version,extra={})=>giving.saveMonthlyState({tenantId,monthlyId,subscriptionId,state,version,...extra});
+ const charge=(invoiceId=unique('in_'),extra={})=>giving.reserveCharge({tenantId,account,monthlyId,invoiceId,amountMinor:2500,...extra});
+ return {monthlyId,subscriptionId,move,charge,find:()=>giving.findMonthly({tenantId,account,monthlyId})};
+}
+
+test('a monthly gift starts on an open page, and its state moves by version until it is stopped for good',async t=>{
+ const {giving,charity}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const {slug}=await a.page(),m=await monthly(giving,a,slug);
+ assert.deepEqual(await m.find(),{monthlyId:m.monthlyId,account:a.account,subscriptionId:null,state:'started',version:1,currency:'USD'});
+ assert.equal(await giving.findMonthly({tenantId:a.tenantId,account:b.account,monthlyId:m.monthlyId}),null);
+ assert.equal(await giving.findMonthly({tenantId:b.tenantId,account:b.account,monthlyId:m.monthlyId}),null);
+ const start=over=>giving.reserveMonthly({tenantId:a.tenantId,slug,...donor,amountMinor:2500,...over});
+ for(const amountMinor of [499,100001])await assert.rejects(start({amountMinor}),{code:C.INVALID});
+ await assert.rejects(start({tenantId:b.tenantId}),missing);
+ await assert.rejects(start({slug:(await a.page({status:'closed'})).slug}),missing);
+
+ assert.equal(await m.move('active',1),true);assert.equal(await m.move('failing',1),false,'a lost race changes nothing');
+ assert.equal(await m.move('failing',2),true);
+ await assert.rejects(m.move('active',3,{subscriptionId:unique('sub_')}),conflict,'one subscription');
+ assert.equal(await m.move('failing',3,{tenantId:b.tenantId}),false,'another tenant');
+ assert.equal(await m.move('stopped',3),true);await assert.rejects(m.move('active',4),conflict,'stopped is final');
+ const second=await monthly(giving,a,slug);
+ await assert.rejects(second.move('active',1,{subscriptionId:m.subscriptionId}),conflict,'one gift for each subscription');
+ for(const sql of ['UPDATE online_monthly_gifts SET amount_minor=1','UPDATE online_monthly_gifts SET donor_email=donor_email'])await assert.rejects(a.raw(sql),isolated,sql);
+ await assert.rejects(a.raw("UPDATE online_monthly_gifts SET state='active',version=version+1,state_at=now() WHERE state='started'"),code('23514'),'no subscription');
+});
+
+test('monthly starts and one-time gifts share the daily limit, and months already promised do not count',async t=>{
+ const {giving,charity}=await setup(t),a=await charity();
+ await a.connect();
+ const {slug}=await a.page({dailyLimit:3}),start=()=>giving.reserveMonthly({tenantId:a.tenantId,slug,...donor,amountMinor:2500});
+ const m=await monthly(giving,a,slug);await m.move('active',1);
+ for(let i=0;i<4;i++)await m.charge();
+ const results=await Promise.allSettled([start(),a.reserve(slug),start(),a.reserve(slug),start()]);
+ assert.equal(results.filter(row=>row.status==='fulfilled').length,2);
+ await assert.rejects(start(),conflict);await assert.rejects(a.reserve(slug),conflict);
+});
+
+test('each invoice is one donation with what Stripe took, also after the page closed',async t=>{
+ const {giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const page=await a.page(),m=await monthly(giving,a,page.slug),invoice=unique('in_');
+ await m.move('active',1);
+ const both=await Promise.all([m.charge(invoice),m.charge(invoice)]);
+ assert.equal(both[0].donationId,both[1].donationId);assert.deepEqual([both[0].sessionId,both[0].status],[invoice,'reserved']);
+ assert.equal((await a.record(a.event(invoice,{type:'invoice.paid'}))).status,'paid');
+ assert.equal((await m.charge(invoice)).status,'paid','asked again, nothing new');
+ await a.run(auth=>giving.updatePage(auth,page.pageId,{...settings,expectedVersion:1,status:'closed'}));
+ assert.equal(await giving.manageAccount(page.slug),a.account,'the supporter can still stop it');assert.equal(await giving.manageAccount('no-such-page'),null);
+ await m.move('stopped',2);
+ const late=await m.charge(undefined,{amountMinor:100001}),saved=await a.row(late.donationId);
+ assert.deepEqual([saved.monthly_id,saved.donor_name,saved.donor_email,Number(saved.amount_minor)],[m.monthlyId,'Sam Lee','Sam@example.invalid',100001]);
+ // A refund that came first: the invoice stands in for the charge.
+ assert.equal((await a.record(a.event(late.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null,paidAt:null})).status,'review');
+ await assert.rejects(m.charge(unique('in_'),{account:b.account}),missing);
+ await assert.rejects(m.charge(unique('in_'),{tenantId:b.tenantId,account:b.account}),missing);
+ // Skipping the repository: the donation must be what the monthly gift promised.
+ const [{page_id}]=await admin('SELECT page_id FROM giving_pages WHERE public_slug=$1',[page.slug]);
+ const raw=over=>a.raw(...insertSql('online_donations',{tenant_id:a.tenantId,donation_id:randomUUID(),page_id,provider:'stripe',provider_account_id:a.account,donor_name:'Sam Lee',
+  donor_email:'Sam@example.invalid',amount_minor:2500,currency:'USD',session_id:unique('in_'),monthly_id:m.monthlyId,...over}));
+ for(const [over,label] of [[{donor_name:'Someone Else'},'name'],[{donor_email:'other@example.invalid'},'email'],[{session_id:null},'no invoice'],[{monthly_id:randomUUID()},'unknown'],[{monthly_id:null},'closed page']])
+  await assert.rejects(raw(over),refused,label);
+ await assert.rejects(raw({page_id:randomUUID()}),code('23503'),'another page');
+});
+
+test('staff see monthly gifts and stop them, months are recurring gifts, and a backup restores them',async t=>{
+ const {f,giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
+ await a.connect();await b.connect();
+ const fundraising=createFundraisingService({moduleService:f.deps.moduleService,repository:createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService})});
+ const states=new Map(),connector={stopMonthly:async({subscriptionId})=>{states.set(subscriptionId,'stopped');},monthlyState:async({subscriptionId})=>states.get(subscriptionId)};
+ const service=createGivingService({repository:giving,connector,appOrigin:'https://crm.example.test',createGift:fundraising.createGift});
+ const designationId=randomUUID();
+ await a.q("INSERT INTO fundraising_designations(tenant_id,designation_id,name,status) VALUES($1,$2,'General','active')",[a.tenantId,designationId]);
+ const {slug}=await a.page({designationId}),active=await monthly(giving,a,slug),failing=await monthly(giving,a,slug),started=await monthly(giving,a,slug);
+ await active.move('active',1);await failing.move('failing',1);
+ const list=w=>w.run(auth=>service.listMonthly(auth)),stop=(w,id)=>w.run(auth=>service.stopMonthly(auth,id));
+ const seen=await list(a);
+ assert.deepEqual(seen.items.map(row=>[row.monthlyId,row.state]),[[failing.monthlyId,'failing'],[active.monthlyId,'active']]);
+ assert.deepEqual(Object.keys(seen.items[0]).sort(),['amountCents','currency','donorEmail','donorName','monthlyId','pageTitle','since','state']);
+ assert.deepEqual((await list(b)).items,[]);await assert.rejects(giving.listMonthly(a.helperAuth),isolated);
+ await assert.rejects(giving.monthlyToStop(a.helperAuth,active.monthlyId),isolated);
+ for(const [w,id] of [[b,active.monthlyId],[a,started.monthlyId],[a,randomUUID()]])await assert.rejects(stop(w,id),missing);
+ assert.deepEqual(await stop(a,active.monthlyId),{state:'stopped'});assert.deepEqual(await stop(a,active.monthlyId),{state:'stopped'});
+ assert.deepEqual(await a.q("SELECT count(*)::int n FROM wimblo_platform.sensitive_audit WHERE action='giving.monthly.stop'"),[{n:1}]);
+
+ const {donationId,sessionId}=await active.charge();await a.record(a.event(sessionId,{type:'invoice.paid'}));
+ assert.equal((await a.run(auth=>service.listDonations(auth))).waiting.items[0].monthly,true);
+ const partyId=await a.person();
+ assert.equal((await a.run(auth=>service.record(auth,donationId,{partyId,designationId}))).created,true);
+ assert.deepEqual(await admin('SELECT gift_kind,idempotency_key FROM fundraising_gifts WHERE tenant_id=$1',[a.tenantId]),[{gift_kind:'recurring',idempotency_key:'online:'+sessionId}]);
+
+ const visible=actor=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return (await s.query('SELECT 1 FROM online_monthly_gifts')).rows.length;});
+ assert.equal(await visible(a.identityId),3);assert.equal(await visible(a.helperId),0);
+ assert.deepEqual((await b.raw('SELECT 1 FROM online_monthly_gifts')).rows,[]);
+ const saved=await backup(f,a.tenantId);assert.equal(saved.dump.tenantData.online_monthly_gifts.length,3);
+ await restoresEqual(saved);
 });

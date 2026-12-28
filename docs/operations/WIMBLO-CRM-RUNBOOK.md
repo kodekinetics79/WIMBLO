@@ -183,11 +183,20 @@ The page removes the code from the address bar before its first request, but the
 
 ## Online giving (Stripe test mode only)
 
-Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 94 must be in place first.
+Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 95 must be in place first.
 
-In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` and `charge.dispute.created`. An endpoint for your own account only never reports a gift.
+In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added: without `invoice.paid` monthly payments are taken and never reach Wimblo. An endpoint for your own account only never reports a gift.
 
 An owner or administrator starts the charity's Stripe account with `POST /api/giving/account/onboarding` and opens the returned link. The link works once and briefly; ask again for a new one, the account stays the same. A stored account cannot be replaced.
+
+### Monthly gifts
+
+- Stripe charges each month on the charity's own account. Every paid invoice becomes one donation in "Waiting to be recorded", and staff record each one by hand; the gift is of kind `recurring`. The first month comes from its invoice as well, not from the checkout.
+- Staff see each monthly gift under Payments, Online giving: active, payment failing or stopped, and since when. Whether and how often Stripe retries a failed payment is set in the charity's Stripe account.
+- An owner or administrator stops one with "Stop monthly gift". It ends at once and refunds nothing. "Stripe did not confirm this" means the state is unknown: try again or look in Stripe. The request is in the audit log as `giving.monthly.stop`.
+- The supporter stops their own at `<APP_ORIGIN>/give/<page>/manage`, which leads to Stripe's customer portal. They enter the email address they gave with, and Stripe emails them the link that opens it. Wimblo makes the portal settings on the charity's account at the first monthly gift, marked `wimblo_portal: monthly`. Do not switch them off in Stripe: links already sent to supporters would stop working. The page keeps working after a giving page is closed or the workspace is suspended.
+- A `server_error` log line with route `/give/:slug/manage` means supporters cannot reach the portal. Stop gifts for them until it is fixed.
+- Closing a giving page or suspending a workspace does not stop monthly gifts. Stop each one first.
 
 ## Operator password reset
 

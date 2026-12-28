@@ -47,7 +47,14 @@ Our gifts are recognized by `wimblo_monthly` in the subscription metadata. The c
 - **An invoice that Stripe took no money for** (zero, or marked paid by hand): no donation.
 - **Payment fails:** Stripe retries by the charity's own settings and reports `past_due` or `unpaid`; staff see "Payment failing" and since when. If Stripe gives up and cancels, it shows as stopped.
 - **Staff stop, Stripe's answer is lost:** the state is read again. It shows stopped only if Stripe says so.
-- **Several payments on one invoice:** not confirmed, so answered with 503. Checkout never makes these.
+- **Several payments on one invoice, or one partly paid outside Stripe:** not confirmed, so answered with 503 until Stripe gives up. Checkout never makes these; the charity would have to in Stripe.
+- **Another subscription with a copy of our label:** only the subscription first linked to the monthly gift counts.
+- **The portal cannot be opened:** the supporter sees a plain page that says so, and the server logs an error, because someone may be trying to stop a gift.
+
+## Accepted
+
+- `/give/<page>/manage` answers differently for an address that exists and one that does not, also for a closed page. Page addresses are public and it says nothing about supporters.
+- Staff record every month by hand, as for one-time gifts.
 
 ## Schema 95
 

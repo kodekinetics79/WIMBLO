@@ -18,21 +18,21 @@ const pool=()=>({healthy:async()=>true,withAdminSession:async()=>assert.fail('no
 
 // The rules of givingRepository.js that the routes rely on; its own tests run against PostgreSQL.
 function records(){
- const donations=new Map(),events=new Map(),state={account:null,down:null},calls=[];
+ const donations=new Map(),monthly=new Map(),events=new Map(),state={account:null,down:null},calls=[];
  const pages=new Map([['appeal',{tenantId,title:'Winter <b>appeal</b>',currency:'USD',minimumMinor:500,maximumMinor:100000}]]);
  const find=({account,objectId=null,donationId=null})=>{
   const row=[...donations.values()].find(d=>d.account===account&&(objectId!==null&&(d.sessionId===objectId||d.reference===objectId)||d.donationId===donationId));
   return row?{...row}:null;
  };
  const step=async(name,input)=>{calls.push([name,input]);if(state.down===name)persistenceFail(C.UNAVAILABLE,'secret detail');};
- return {donations,events,state,calls,pages,repository:{
+ return {donations,monthly,events,state,calls,pages,repository:{
   async connectedAccount(auth,operation){await step('connectedAccount',operation);return state.account;},
   async listPages(){await step('listPages');return [{pageId:'p',slug:'appeal',title:'Winter appeal',status:'open',version:1}];},
   async listDonations(){await step('listDonations');return {waiting:[],review:[],recorded:[]};},
   async donationToRecord(auth,id){
    await step('donationToRecord',id);const row=donations.get(id);
    if(!row)persistenceFail(C.NOT_FOUND,'missing');
-   return {sessionId:row.sessionId,status:row.status,amountCents:row.amountMinor,currency:row.currency,reference:row.reference,paidOn:'2026-12-26'};
+   return {sessionId:row.sessionId,status:row.status,amountCents:row.amountMinor,currency:row.currency,reference:row.reference,paidOn:'2026-12-26',monthly:Boolean(row.monthlyId)};
   },
   async connectAccount(auth,{account}){await step('connectAccount',account);if(state.account)persistenceFail(C.CONFLICT,'taken');state.account=account;return {provider:'stripe',account};},
   async createPage(auth,body){await step('createPage',body);return {pageId:'p',slug:body.slug,version:1,status:body.status};},
@@ -44,6 +44,27 @@ function records(){
    const row={donationId:randomUUID(),account:'acct_Charity1',amountMinor:input.amountMinor,currency:'USD',status:'reserved',sessionId:null,reference:null};
    donations.set(row.donationId,row);return {donationId:row.donationId,account:row.account,amountMinor:row.amountMinor,currency:'USD',title:pages.get(input.slug).title};
   },
+  async reserveMonthly(input){
+   await step('reserveMonthly',input);
+   if(Object.keys(input).sort().join()!=='amountMinor,donorEmail,donorName,slug,tenantId'||!Number.isInteger(input.amountMinor))persistenceFail(C.INVALID,'Check');
+   const row={monthlyId:randomUUID(),account:'acct_Charity1',state:'started',subscriptionId:null,version:1,currency:'USD',amountMinor:input.amountMinor};
+   monthly.set(row.monthlyId,row);return {monthlyId:row.monthlyId,account:row.account,amountMinor:row.amountMinor,currency:'USD',title:pages.get(input.slug).title};
+  },
+  async findMonthly({account,monthlyId}){await step('findMonthly',monthlyId);const row=monthly.get(monthlyId);return row?.account===account?{...row}:null;},
+  async saveMonthlyState({monthlyId,subscriptionId,state:next,version}){
+   await step('saveMonthlyState',next);const row=monthly.get(monthlyId);
+   if(row.version!==version)return false;
+   assert.ok(row.state!=='stopped'&&next!==row.state&&next!=='started'&&(row.subscriptionId??subscriptionId)===subscriptionId);
+   Object.assign(row,{state:next,subscriptionId,version:version+1});return true;
+  },
+  async reserveCharge({account,monthlyId,invoiceId,amountMinor}){
+   await step('reserveCharge',invoiceId);
+   if(!find({account,objectId:invoiceId})){const row={donationId:randomUUID(),monthlyId,account,amountMinor,currency:'USD',status:'reserved',sessionId:invoiceId,reference:null};donations.set(row.donationId,row);}
+   return find({account,objectId:invoiceId});
+  },
+  async listMonthly(){await step('listMonthly');return {items:[...monthly.values()].filter(row=>row.state!=='started'),more:false};},
+  async monthlyToStop(auth,id){await step('monthlyToStop',id);const row=monthly.get(id);if(!row||row.state==='started')persistenceFail(C.NOT_FOUND,'missing');return {...row};},
+  async manageAccount(slug){await step('manageAccount',slug);return pages.has(slug)?'acct_Charity1':null;},
   async recordSession({donationId,sessionId}){await step('recordSession',sessionId);donations.get(donationId).sessionId=sessionId;},
   async accountTenant(account){await step('accountTenant',account);return account==='acct_Charity1'?tenantId:null;},
   async findDonation(input){await step('findDonation',input);assert.equal(input.tenantId,tenantId);return find(input);},
@@ -59,21 +80,41 @@ function records(){
 
 // Stripe's side: the sessions and charges it would answer with.
 function stripe(){
- const calls=[],onboarded=new Map(),accounts=new Map(),sessions=new Map(),charges=new Map(),fail=new Set();
+ const calls=[],onboarded=new Map(),accounts=new Map(),sessions=new Map(),charges=new Map(),subscriptions=new Map(),invoices=new Map(),portals=[],fail=new Set();
  const step=(name,...args)=>{calls.push([name,...args]);if(fail.has(name))throw Object.assign(new Error('stripe private detail'),{statusCode:402,code:'card_declined'});};
  const client={webhooks:signer,
   accounts:{create:async(params,options)=>{step('account',params,options);const key=options.idempotencyKey;if(!accounts.has(key))accounts.set(key,'acct_New'+(accounts.size+1));return {id:accounts.get(key),type:'standard'};},
    retrieve:async id=>{step('retrieve',id);return {id,details_submitted:false,charges_enabled:false,...onboarded.get(id)};}},
   accountLinks:{create:async params=>{step('link',params);return {url:'https://connect.stripe.com/setup/s/'+params.account+'/'+calls.length};}},
+  // The first month is billed at checkout; bill() is any later month.
+  subscriptions:{retrieve:async id=>{step('subscription',id);return subscriptions.get(id);},
+   cancel:async id=>{const found=subscriptions.get(id);if(fail.has('cancel-lost'))found.status='canceled';step('cancel',id);if(fail.has('cancel-lost'))throw new Error('stripe private detail');found.status='canceled';return found;}},
+  invoices:{retrieve:async id=>{step('invoice',id);return invoices.get(id)??{id,livemode:false,amount_paid:100,parent:null};}},
+  invoicePayments:{list:async({invoice,payment})=>{step('payments',invoice??payment.payment_intent);const id=invoice??'in_'+payment.payment_intent.slice(3);
+   return {data:invoices.has(id)?[{invoice:id,payment:{type:'payment_intent',payment_intent:'pi_'+id.slice(3)}}]:[]};}},
+  paymentIntents:{retrieve:async id=>{step('intent',id);return {id,latest_charge:charges.get('ch_'+id.slice(3))};}},
+  billingPortal:{configurations:{list:async()=>{step('portals');return {data:portals};},
+   create:async params=>{step('portal',params);const made={...params,login_page:{enabled:true,url:'https://billing.stripe.com/p/login/test_1'}};portals.push(made);return made;}}},
   checkout:{sessions:{
    create:async(params,options)=>{step('checkout',params,options);const id='cs_test_'+(sessions.size+1);
+    if(params.mode==='subscription'){
+     sessions.set(id,{id,livemode:false,mode:'subscription',status:'complete',payment_status:'paid',client_reference_id:params.client_reference_id??null});
+     subscriptions.set('sub_'+id.slice(8),{id:'sub_'+id.slice(8),object:'subscription',livemode:false,status:'active',metadata:params.subscription_data.metadata,amount:params.line_items[0].price_data.unit_amount});
+     return {id,url:'https://checkout.stripe.com/c/pay/'+id};
+    }
     sessions.set(id,{id,livemode:false,mode:'payment',status:'complete',payment_status:'paid',client_reference_id:params.client_reference_id,amount_total:params.line_items[0].price_data.unit_amount,currency:'usd',
      payment_intent:{latest_charge:{id:'ch_'+id,created:1798675200,paid:true,amount_captured:params.line_items[0].price_data.unit_amount,amount_refunded:0,disputed:false}}});
     charges.set('ch_'+id,{id:'ch_'+id,metadata:params.payment_intent_data.metadata});
     return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
    retrieve:async id=>{step('session',id);return sessions.get(id);}}},
   charges:{retrieve:async id=>{step('charge',id);return charges.get(id)??{id,metadata:{}};}}};
- return {client,calls,sessions,charges,fail,accounts,onboarded};
+ const bill=(subscription,over={})=>{
+  const n='m'+(invoices.size+1),{amount,metadata}=subscriptions.get(subscription);
+  invoices.set('in_'+n,{id:'in_'+n,object:'invoice',livemode:false,amount_paid:amount,currency:'usd',parent:{subscription_details:{subscription,metadata}}});
+  charges.set('ch_'+n,{id:'ch_'+n,object:'charge',payment_intent:'pi_'+n,metadata:{},created:1798675200,paid:true,currency:'usd',amount_captured:amount,amount_refunded:0,disputed:false,...over});
+  return {invoice:'in_'+n,charge:'ch_'+n};
+ };
+ return {client,calls,sessions,charges,subscriptions,invoices,portals,bill,fail,accounts,onboarded};
 }
 
 async function setup(t,{on=true,role='owner'}={}){
@@ -103,7 +144,15 @@ async function setup(t,{on=true,role='owner'}={}){
  const event=(type,object,over={})=>({id:'evt_'+(++sent),object:'event',type,account:'acct_Charity1',livemode:false,pending_webhooks:1,data:{object},...over});
  const hook=(value,signature)=>{const body=JSON.stringify(value);return send('/api/give/webhook',{method:'POST',body,headers:{'Stripe-Signature':signature??signer.generateTestHeaderString({payload:body,secret:webhookSecret})}});};
  const started=async()=>{assert.equal((await give()).status,200);const row=[...store.donations.values()].at(-1);return {row,charge:'ch_'+row.sessionId,completed:over=>event('checkout.session.completed',{id:row.sessionId,object:'checkout.session',payment_status:'paid'},over)};};
- return {store,pay,gifts,log,gates,session,send,give,event,hook,started};
+ // A monthly gift as Stripe has it once the supporter has paid the first month. Wimblo has heard nothing yet.
+ const monthly=async()=>{
+  assert.equal((await give({frequency:'monthly'})).status,200);
+  const row=[...store.monthly.values()].at(-1),subscription=[...pay.subscriptions.keys()].at(-1),first=pay.bill(subscription);
+  const paid=invoice=>event('invoice.paid',{id:invoice,object:'invoice'});
+  const changed=(status,type='customer.subscription.updated')=>{if(status)pay.subscriptions.get(subscription).status=status;return event(type,{...pay.subscriptions.get(subscription)});};
+  return {row,subscription,first,paid,changed,charges:()=>[...store.donations.values()].filter(d=>d.monthlyId===row.monthlyId)};
+ };
+ return {store,pay,gifts,log,gates,session,send,give,event,hook,started,monthly};
 }
 const onboard='/api/giving/account/onboarding';
 const settings={title:'Winter appeal',designationId:null,minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open'};
@@ -339,4 +388,147 @@ test('a refunded or disputed donation cannot be recorded from the queue',async t
  assert.equal((await f.hook(f.event('charge.refunded',{id:charge,object:'charge'}))).status,200);
  const response=await f.send(`/api/giving/donations/${row.donationId}/record`,{method:'POST',body:{partyId:randomUUID(),designationId:randomUUID()},signedIn:true});
  assert.equal(response.status,409);assert.equal(f.gifts.size,0);
+});
+
+test('a supporter chooses once or monthly, and a monthly gift cannot start without a way to stop it',async t=>{
+ const f=await setup(t),page=await f.send('/give/appeal');
+ assert.match(page.text,/<fieldset[^]*<legend>[^]*type="radio" name="frequency" value="once" checked[^]*type="radio" name="frequency" value="monthly"[^]*<\/fieldset>/);
+ assert.match(page.text,/every month/);assert.match(page.text,/href="\/give\/appeal\/manage"/);
+ const reply=await f.give({frequency:'monthly'});
+ assert.deepEqual(reply.json,{url:'https://checkout.stripe.com/c/pay/cs_test_1'});
+ assert.deepEqual(f.pay.calls.map(([name])=>name),['portals','portal','checkout'],'the way out exists before the way in');
+ const [,params,options]=f.pay.calls.at(-1),[row]=f.store.monthly.values();
+ assert.equal(params.mode,'subscription');assert.equal(params.subscription_data.metadata.wimblo_monthly,row.monthlyId);assert.equal(params.customer_email,'sam@example.test');
+ assert.equal(options.stripeAccount,'acct_Charity1');assert.equal(params.success_url,origin+'/give/appeal?done=monthly');
+ assert.equal(f.store.donations.size,0,'nothing is given until Stripe says so');
+ assert.equal((await f.give({frequency:'monthly'})).status,200);assert.equal(f.pay.calls.filter(([name])=>name==='portal').length,1);
+ for(const frequency of ['weekly','',null,1])assert.equal((await f.give({frequency})).status,400,String(frequency));
+ assert.equal((await f.give({frequency:'once'})).status,200);assert.equal(f.pay.calls.at(-1)[1].mode,'payment');
+ const broken=await setup(t);broken.pay.fail.add('portals');
+ const down=await broken.give({frequency:'monthly'});
+ assert.ok(down.status>=500);assert.doesNotMatch(down.text,/private/);assert.ok(!broken.pay.calls.some(([name])=>name==='checkout'));
+});
+
+test('every month is one donation, and the first is not counted twice',async t=>{
+ const f=await setup(t),m=await f.monthly();
+ // Checkout reports the first payment as well. Only its invoice counts.
+ assert.equal((await f.hook(f.event('checkout.session.completed',{id:'cs_test_1',object:'checkout.session',payment_status:'paid'}))).status,200);
+ assert.equal(f.store.donations.size,0);
+ const first=m.paid(m.first.invoice);
+ for(const copy of [first,{...first,pending_webhooks:0},m.paid(m.first.invoice)])assert.equal((await f.hook(copy)).status,200);
+ assert.deepEqual(m.charges().map(row=>[row.status,row.sessionId,row.reference,row.amountMinor]),[['paid',m.first.invoice,m.first.charge,2500]]);
+ assert.deepEqual([m.row.state,m.row.subscriptionId],['active',m.subscription]);
+ const second=f.pay.bill(m.subscription);
+ const replies=await Promise.all([1,2].map(()=>f.hook(m.paid(second.invoice))));
+ assert.ok(replies.every(row=>row.status===200));assert.equal(m.charges().length,2);
+ // The charity's own subscriptions on the same account.
+ f.pay.subscriptions.set('sub_shop',{id:'sub_shop',object:'subscription',livemode:false,status:'active',metadata:{},amount:900});
+ assert.equal((await f.hook(m.paid(f.pay.bill('sub_shop').invoice))).status,200);
+ assert.equal((await f.hook(f.event('customer.subscription.updated',f.pay.subscriptions.get('sub_shop')))).status,200);
+ f.pay.subscriptions.set('sub_copy',{...f.pay.subscriptions.get(m.subscription),id:'sub_copy'});
+ assert.equal((await f.hook(m.paid(f.pay.bill('sub_copy').invoice))).status,200,'a second subscription with a copied label');
+ assert.equal(f.store.donations.size,2);
+});
+
+test('a monthly charge Stripe does not confirm is sent again, and one that arrives late is still recorded',async t=>{
+ const f=await setup(t),m=await f.monthly(),charge=f.pay.charges.get(m.first.charge);
+ charge.paid=false;
+ assert.equal((await f.hook(m.paid(m.first.invoice))).status,503);assert.equal(m.charges().length,0);
+ charge.paid=true;
+ // The gift was stopped before the news of its last charge came.
+ assert.equal((await f.hook(m.changed('canceled','customer.subscription.deleted'))).status,200);assert.equal(m.row.state,'stopped');
+ assert.equal((await f.hook(m.paid(m.first.invoice))).status,200);assert.equal(m.charges()[0].status,'paid');assert.equal(m.row.state,'stopped');
+ // The donation is saved and the state is not: the next delivery finishes the work without a second donation.
+ const other=await f.monthly();f.store.state.down='saveMonthlyState';
+ assert.equal((await f.hook(other.paid(other.first.invoice))).status,503);assert.equal(other.charges()[0].status,'paid');
+ f.store.state.down=null;
+ assert.equal((await f.hook(other.paid(other.first.invoice))).status,200);assert.equal(other.charges().length,1);assert.equal(other.row.state,'active');
+});
+
+test('the state follows Stripe and not the order of its events',async t=>{
+ const f=await setup(t),m=await f.monthly(),old=m.changed('active');
+ assert.equal((await f.hook(m.changed('incomplete'))).status,200);assert.equal(m.row.state,'started','a first payment that never went through is no monthly gift');
+ m.changed('active');assert.equal((await f.hook(m.paid(m.first.invoice))).status,200);
+ assert.equal((await f.hook(m.changed('past_due'))).status,200);assert.equal(m.row.state,'failing');
+ assert.equal((await f.hook(old)).status,200);assert.equal(m.row.state,'failing','an old event does not hide the failure');
+ assert.equal((await f.hook(m.changed('active'))).status,200);assert.equal(m.row.state,'active');
+ // Another event saved first: this one reads again.
+ const save=f.store.repository.saveMonthlyState;let lost=1;
+ f.store.repository.saveMonthlyState=async input=>lost-->0?false:save(input);
+ assert.equal((await f.hook(m.changed('unpaid'))).status,200);assert.equal(m.row.state,'failing');
+ lost=9;assert.equal((await f.hook(m.changed('active'))).status,503);assert.equal(m.row.state,'failing');
+});
+
+test('a refund or dispute of a monthly charge flags that month only, also when it overtakes the payment event',async t=>{
+ for(const [type,object] of [['charge.refunded',charge=>({id:charge,object:'charge'})],['charge.dispute.created',charge=>({id:'dp_1',object:'dispute',charge})]]){
+  const f=await setup(t),m=await f.monthly();
+  assert.equal((await f.hook(m.paid(m.first.invoice))).status,200);
+  const second=f.pay.bill(m.subscription,{amount_refunded:2500,disputed:true});
+  assert.equal((await f.hook(m.paid(second.invoice))).status,503,'no longer simply paid');
+  assert.equal((await f.hook(f.event(type,object(second.charge)))).status,200,type);
+  assert.deepEqual(m.charges().map(row=>row.status),['paid','review']);
+  assert.equal((await f.hook(m.paid(second.invoice))).status,200,'the retry stops once staff have it');
+  assert.equal((await f.hook(f.event(type,object(m.first.charge)))).status,200);
+  assert.deepEqual(m.charges().map(row=>row.status),['review','review']);assert.equal(m.row.state,'active');
+ }
+});
+
+test('a recorded month is a recurring gift, and a one-time gift is as before',async t=>{
+ const f=await setup(t),m=await f.monthly(),once=await f.started();
+ assert.equal((await f.hook(m.paid(m.first.invoice))).status,200);assert.equal((await f.hook(once.completed())).status,200);
+ const record=id=>f.send(`/api/giving/donations/${id}/record`,{method:'POST',body:{partyId:randomUUID(),designationId:randomUUID()},signedIn:true});
+ assert.equal((await record(m.charges()[0].donationId)).status,201);assert.equal((await record(once.row.donationId)).status,201);
+ assert.equal(f.gifts.get('online:'+m.first.invoice).input.giftKind,'recurring');
+ assert.equal(f.gifts.get('online:'+once.row.sessionId).input.giftKind,undefined);
+});
+
+const stop=id=>`/api/giving/monthly/${id}/stop`;
+test('monthly gifts are read and stopped only by a recently signed-in owner or administrator',async t=>{
+ const off=await setup(t,{on:false});
+ assert.equal((await off.send('/api/giving/monthly',{signedIn:true})).status,404);
+ const f=await setup(t);
+ for(const [path,method] of [['/api/giving/monthly','GET'],[stop(randomUUID()),'POST']]){
+  const send=()=>f.send(path,{method,body:method==='POST'?{}:undefined,signedIn:true});
+  assert.equal((await f.send(path,{method,body:method==='POST'?{}:undefined,headers:{Origin:origin}})).status,401,path);
+  for(const gate of ['recent','module',...(method==='POST'?['csrf']:[])]){f.gates[gate]=false;assert.equal((await send()).status,403,path+gate);f.gates[gate]=true;}
+  for(const role of ['staff','viewer','helper']){f.session.membership.role=role;assert.equal((await send()).status,403,path+role);}
+  f.session.membership.role='owner';
+ }
+ assert.equal((await f.send(stop(randomUUID()),{method:'POST',body:{subscriptionId:'sub_1'},signedIn:true})).status,400,'the browser never names a subscription');
+ assert.equal(f.store.calls.length+f.pay.calls.length,0);
+ assert.equal((await f.send(stop(randomUUID()),{method:'POST',body:{},signedIn:true})).status,404);
+ assert.equal(f.pay.calls.length,0);
+});
+
+test('staff stop a monthly gift once Stripe confirms it, however its answer gets lost',async t=>{
+ const f=await setup(t),m=await f.monthly(),send=()=>f.send(stop(m.row.monthlyId),{method:'POST',body:{},signedIn:true});
+ assert.equal((await send()).status,404,'never paid, so there is nothing to stop');
+ assert.equal((await f.hook(m.paid(m.first.invoice))).status,200);
+ f.pay.fail.add('cancel');
+ const refused=await send();
+ assert.equal(refused.status,503);assert.doesNotMatch(refused.text,/private/);assert.equal(m.row.state,'active');
+ f.pay.fail.delete('cancel');f.pay.fail.add('cancel-lost');
+ assert.deepEqual((await send()).json,{state:'stopped'});assert.equal(m.row.state,'stopped');
+ const calls=f.pay.calls.length;
+ assert.deepEqual((await send()).json,{state:'stopped'});assert.equal(f.pay.calls.length,calls,'a stopped gift is not stopped again');
+ assert.equal((await f.hook(m.changed(null,'customer.subscription.deleted'))).status,200);
+ assert.equal(m.charges()[0].status,'paid','stopping refunds nothing');
+});
+
+test('a supporter reaches Stripe to stop a gift, also when the page is closed, and learns nothing else',async t=>{
+ const f=await setup(t);f.store.pages.set('closed',null);
+ for(const slug of ['appeal','closed']){
+  const reply=await f.send(`/give/${slug}/manage`);
+  assert.equal(reply.status,303);assert.equal(reply.headers.get('location'),'https://billing.stripe.com/p/login/test_1');
+ }
+ const unknown=await f.send('/give/unknown/manage');
+ assert.equal(unknown.status,404);assert.equal(unknown.text,(await f.send('/give/unknown')).text);
+ const thanks=await f.send('/give/appeal?done=monthly');
+ assert.equal(thanks.status,200);assert.match(thanks.text,/href="\/give\/appeal\/manage"/);assert.match(thanks.text,/every month/);
+ assert.doesNotMatch((await f.send('/give/%22%3E%3Cb%3E?done=monthly')).text,/"><b>/);
+ f.pay.fail.add('portals');
+ const down=await f.send('/give/appeal/manage');
+ assert.equal(down.status,503);assert.match(down.headers.get('content-type'),/^text\/html/);assert.doesNotMatch(down.text,/private|acct_/);
+ const statuses=[];for(let i=0;i<8;i++)statuses.push((await f.send('/give/appeal/manage')).status);
+ assert.equal(statuses.at(-1),429,'each visit asks Stripe, so one address gets a few');
 });

@@ -55,11 +55,12 @@ const designationId=randomUUID(),partyId=randomUUID(),donationId=randomUUID();
 const page={pageId:randomUUID(),slug:'winter',title:'Winter appeal',designationId,currency:'USD',minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open',version:3,url:'https://crm.example.test/give/winter'};
 const donation=(over={})=>({donationId,status:'paid',donorName:'Sam Lee',donorEmail:'sam@example.test',amountCents:2500,currency:'USD',reference:'ch_1',pageTitle:'Winter appeal',designationId,paidOn:'2026-12-26',giftId:null,giftStatus:null,...over});
 const none={items:[],more:false};
-function server({account={connected:true,onboarding:'finished'},pages=[page],waiting=[donation()],review=[],recorded=[],post=()=>({})}={}){
+function server({account={connected:true,onboarding:'finished'},pages=[page],waiting=[donation()],review=[],recorded=[],monthly=[],post=()=>({})}={}){
  return (path,options)=>{
   if(options.method&&options.method!=='GET')return post(path,options);
   if(path==='/giving/account')return account;
   if(path==='/giving/pages')return {pages};
+  if(path==='/giving/monthly')return {items:monthly,more:false};
   if(path==='/giving/donations')return {waiting:{items:waiting,more:false},review:{items:review,more:false},recorded:{items:recorded,more:false}};
   if(path==='/fundraising/settings')return {settings:{configured:true,baseCurrency:'USD'}};
   if(path.startsWith('/fundraising/designations'))return {designations:[{designationId,name:'General',status:'active'}]};
@@ -147,4 +148,25 @@ test('a failed load says so and can be tried again',async()=>{
  let down=true;const ok=server();
  const h=screen((path,options)=>down?fail(503):ok(path,options));await h.mount();
  assert.match(h.html(),/role="alert"/);down=false;await h.click('Reload online giving');assert.match(h.html(),/Winter appeal/);
+});
+
+const promise=(over={})=>({monthlyId:randomUUID(),donorName:'Ada Park',donorEmail:'ada@example.test',amountCents:1500,currency:'USD',pageTitle:'Winter appeal',state:'active',since:'2026-12-20',...over});
+
+test('monthly gifts show their state, and one that is running can be stopped after confirming',async()=>{
+ const failing=promise({state:'failing',donorName:'Bo Hart'}),stopped=promise({state:'stopped',donorName:'Cy Moss'});
+ let answer=()=>fail(503);
+ const h=screen(server({waiting:[donation({monthly:true})],monthly:[failing,stopped],post:()=>answer()}));await h.mount();
+ assert.match(h.html(),/Bo Hart[^]*\$15\.00[^]*Payment failing since[^]*2026-12-20[^]*Cy Moss[^]*Stopped/);
+ assert.match(h.html(),/Sam Lee[^]*Monthly gift/);
+ await h.click('Stop monthly gift');
+ assert.equal(h.posted().length,0,'nothing stops before it is confirmed');
+ assert.match(h.html(),/not refunded/);
+ await h.submit();
+ assert.match(h.html(),/may already have stopped/);assert.ok(h.find(node=>node.type==='form'),'the dialog stays open');
+ answer=()=>({state:'stopped'});await h.submit();
+ assert.deepEqual(h.posted().at(-1),{path:`/giving/monthly/${failing.monthlyId}/stop`,method:'POST',body:{}});
+ assert.match(h.html(),/The monthly gift from Bo Hart is stopped/);assert.ok(!h.find(node=>node.type==='form'));
+ const done=screen(server({monthly:[stopped]}));await done.mount();assert.ok(!done.button('Stop monthly gift'));
+ const readOnly=screen(server({monthly:[promise()]}),{access:{...owner,writable:false}});await readOnly.mount();
+ assert.match(readOnly.html(),/Ada Park[^]*Active since/);assert.ok(!readOnly.button('Stop monthly gift'));
 });
