@@ -21,7 +21,7 @@ const draftOf=rule=>{
 };
 
 export default function AutomationSettings({client,canWrite}){
- const [data,setData]=useState(null),[drafts,setDrafts]=useState({}),[problem,setProblem]=useState(''),[busy,setBusy]=useState(''),[attempt,setAttempt]=useState(0);
+ const [data,setData]=useState(null),[drafts,setDrafts]=useState({}),[problem,setProblem]=useState(''),[busy,setBusy]=useState(''),[attempt,setAttempt]=useState(0),[saved,setSaved]=useState('');
  const load=next=>{setData(next);setDrafts(Object.fromEntries(next.rules.map(rule=>[rule.rule,draftOf(rule)])));setProblem('');};
  useEffect(()=>{
   let live=true;
@@ -32,15 +32,15 @@ export default function AutomationSettings({client,canWrite}){
   event.preventDefault();
   if(busy)return;
   const draft=drafts[rule.rule],field=RULES[rule.rule].field;
-  setBusy(rule.rule);setProblem('');
+  setBusy(rule.rule);setProblem('');setSaved('');
   try{
    await client.request(`/automation/${rule.rule}`,{method:'PUT',body:{enabled:draft.enabled,assigneeIdentityId:draft.assigneeIdentityId,expectedVersion:rule.version,
     ...field?{[field.name]:Math.round(Number(draft.amount)*field.scale)}:{}}});
-   load(await client.request('/automation'));
+   load(await client.request('/automation'));setSaved(rule.rule);
   }catch(error){setProblem(refusal(error));}
   finally{setBusy('');}
  }
- const change=(rule,patch)=>setDrafts(current=>({...current,[rule]:{...current[rule],...patch}}));
+ const change=(rule,patch)=>{setSaved('');setDrafts(current=>({...current,[rule]:{...current[rule],...patch}}));};
  return <section className="workspace-settings" aria-labelledby="automation-title">
   <h2 id="automation-title">Automation</h2>
   <p>Each rule creates a follow-up task for a person to do. Nothing is sent and no money is changed. Tasks are created while your team is using Wimblo.</p>
@@ -61,6 +61,7 @@ export default function AutomationSettings({client,canWrite}){
     </label>
     {field?<label>{field.label}<input type="number" required min={field.min} max={field.max} step={field.step} value={draft.amount} disabled={!canWrite} onChange={event=>change(rule.rule,{amount:event.target.value})}/></label>:null}
     {canWrite?<button type="submit" disabled={Boolean(busy)}>Save</button>:null}
+    <p role="status">{saved===rule.rule?'Saved.':''}</p>
    </form>;
   }):problem?<button type="button" onClick={()=>{setProblem('');setAttempt(attempt+1);}}>Try again</button>:<p role="status">Loading…</p>}
  </section>;

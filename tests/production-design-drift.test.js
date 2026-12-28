@@ -89,3 +89,9 @@ test('every custom property used by production stylesheets is defined by them', 
   });
   assert.deepEqual([...undefinedUses].map(([token, names]) => `${token} used in ${[...new Set(names)].join(', ')}`), []);
 });
+
+// The shared workspace button hover paints teal and counts :enabled, so a tab's own hover rule must count it too.
+test('a hovered marketing section tab keeps a clear background',()=>{
+ const css=readFileSync(new URL('../src/production/WorkspaceSystem.css',import.meta.url),'utf8');
+ assert.match(css,/\.production-main nav\.mk-nav button:enabled:hover\{color:var\(--ink\);background:transparent\}/);
+});

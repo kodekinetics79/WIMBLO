@@ -218,3 +218,17 @@ test('one-character CRM names can be found with the same debounced, paged person
  assert.equal(query.get('search'),'王');assert.equal(query.get('limit'),'8');assert.equal(query.get('offset'),'0');
  assert.ok(picker.html().includes(person.partyId));cleanup();
 });
+
+// The control that was used disappears when a person is chosen or changed, so focus would otherwise fall to <body>.
+test('choosing or changing a person moves keyboard focus to the control that replaced the one used',async()=>{
+ const focused=[],target=name=>({focus:()=>focused.push(name)});
+ const props={client:{request:async()=>({parties:[person]})},person:null,choose:next=>{props.person=next;}};
+ const picker=harness('EventsDialog','PeopleSearch',props);
+ find(picker.render(),node=>node.type==='input').props.onChange({target:{value:'ja'}});picker.render();
+ const cleanup=picker.effects[0]();await new Promise(resolve=>setTimeout(resolve,300));cleanup();
+ find(picker.render(),node=>node.type==='button').props.onClick();
+ find(picker.render(),node=>node.type==='button').props.ref.current=target('change');picker.effects[1]();
+ picker.click('Change person');
+ find(picker.render(),node=>node.type==='input').props.ref.current=target('search');picker.effects[1]();
+ assert.deepEqual(focused,['change','search']);
+});

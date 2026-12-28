@@ -100,6 +100,8 @@ test('the page lists tickets with server prices, escaped, labelled and with sold
  assert.match(text,/id="problem" class="error" role="alert"/);
  assert.match(text,/<script src="\/register\/assets\/register\.js" defer>/);
  const script=await send('/register/assets/register.js');assert.equal(script.status,200);
+ // Served from a root, so an install under a directory whose name starts with a dot still styles the page.
+ const style=await send('/register/assets/give.css');assert.equal(style.status,200);
  const missing=await send('/register/other');assert.equal(missing.status,404);assert.match(missing.text,/not open/);
  assert.match((await send('/register/gala?done=1')).text,/Thank you/);
 });

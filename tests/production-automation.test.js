@@ -78,3 +78,17 @@ test('the settings screen offers the three rules and nothing else',async t=>{
  for(const words of ['Automation','Thank-you','payment fails','about to lapse','Sam Staff','Minimum gift','Days before','Paused','2 failing'])assert.match(html,new RegExp(words,'i'));
  assert.equal((html.match(/type="checkbox"/g)??[]).length,3);
 });
+
+test('saving a rule says that it was saved, beside that rule only',async()=>{
+ const code=buildSync({entryPoints:[fileURLToPath(screen)],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']}).outputFiles[0].text;
+ const settings={unmatchedPayments:0,members:[{identityId:'m1',displayName:'Sam Staff'}],rules:['gift_thank_you','payment_failed'].map(rule=>({rule,enabled:true,assigneeIdentityId:'m1',minimumCents:0,version:1,problem:null}))};
+ const state=[];let i=0;
+ const react={...React,useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},useEffect:fn=>{fn();}};
+ const module={exports:{}};
+ new Function('require','module','exports',code)(()=>react,module,module.exports);
+ const client={request:async()=>settings},tree=()=>{i=0;return module.exports.default({client,canWrite:true});};
+ const forms=node=>!React.isValidElement(node)?[]:node.type==='form'?[node]:React.Children.toArray(node.props.children).flatMap(forms);
+ tree();await new Promise(resolve=>setImmediate(resolve));
+ await forms(tree())[1].props.onSubmit({preventDefault(){}});
+ assert.deepEqual(forms(tree()).map(form=>renderToStaticMarkup(form).includes('<p role="status">Saved.</p>')),[false,true]);
+});

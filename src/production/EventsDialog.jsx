@@ -69,19 +69,23 @@ export function PeopleSearch({client,person,choose}){
   },220);
   return ()=>{clearTimeout(timer);request.abort();};
  },[client,search,offset,retry,person]);
+ // Choosing or changing removes the control that was used, so focus goes to its replacement.
+ const field=useRef(null),change=useRef(null),used=useRef(false);
+ useEffect(()=>{if(used.current){used.current=false;(person?change:field).current?.focus();}},[person]);
+ const pick=next=>{used.current=true;choose(next);};
  if(person)return <div className="ev-person">
   <strong>{person.displayName}</strong><small>Record ID <code>{person.partyId}</code></small>
-  <button type="button" className="prod-secondary" onClick={()=>{setPage(null);choose(null);}}>{`Change ${one}`}</button>
+  <button type="button" ref={change} className="prod-secondary" onClick={()=>{setPage(null);pick(null);}}>{`Change ${one}`}</button>
  </div>;
  const current=page?.search===search&&page.offset===offset?page:null;
  return <div>
-  <label>{terms.person.singular==='Person'?'Find a person':'Find '+many}<input type="search" autoComplete="off" maxLength={100} value={query} data-autofocus="" aria-describedby="ev-search-help"
+  <label>{terms.person.singular==='Person'?'Find a person':'Find '+many}<input ref={field} type="search" autoComplete="off" maxLength={100} value={query} data-autofocus="" aria-describedby="ev-search-help"
    onChange={e=>{setQuery(e.target.value);setOffset(0);}}/></label>
   <p id="ev-search-help" role="status">{!search?`Enter at least one character to search active CRM ${many}.`:!current?'Searching…':current.error?'Search failed.':
     current.people.length?current.people.length+' active matches on this page.':'No active matches on this page.'}</p>
   {current?.error?<button type="button" onClick={()=>{setPage(null);setRetry(n=>n+1);}}>Retry search</button>:null}
   {current?.people?.length?<ul className="ev-matches" aria-label={`Matching ${many}`}>{current.people.map(match=><li key={match.partyId}>
-   <button className="prod-secondary" type="button" onClick={()=>choose(match)}><strong>{match.displayName}</strong><small>Record ID <code>{match.partyId}</code></small></button>
+   <button className="prod-secondary" type="button" onClick={()=>pick(match)}><strong>{match.displayName}</strong><small>Record ID <code>{match.partyId}</code></small></button>
   </li>)}</ul>:null}
   <div className="fr-actions">
    {offset>0?<button type="button" className="prod-secondary" onClick={()=>setOffset(offset-8)}>{`Previous ${many}`}</button>:null}

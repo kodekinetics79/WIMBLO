@@ -4,12 +4,12 @@ import {fileURLToPath} from 'node:url';
 import {PERSISTENCE_CODES as C} from '../../persistence/contract.js';
 import {registeredPage,registrationPage,unavailableRegistrationPage} from './registrationPage.js';
 
-const assets=fileURLToPath(new URL('./assets',import.meta.url)),shared=fileURLToPath(new URL('../giving/assets/give.css',import.meta.url));
+const assets=fileURLToPath(new URL('./assets',import.meta.url)),shared=fileURLToPath(new URL('../giving/assets',import.meta.url));
 
 export function installRegistrationRoutes(app,{service,appOrigin,pageLimit,checkoutLimit}){
  // Browsers always name their origin on a POST, so a request without one is refused too.
  const sameOrigin=(req,res,next)=>req.get('Origin')===appOrigin?next():res.status(403).json({error:'Origin is not allowed.',code:'ORIGIN_REFUSED'});
- app.get('/register/assets/give.css',(req,res)=>res.sendFile(shared));
+ app.get('/register/assets/give.css',(req,res)=>res.sendFile('give.css',{root:shared}));
  app.use('/register/assets',express.static(assets,{index:false,dotfiles:'deny'}));
  app.get('/register/:slug',pageLimit,async(req,res)=>{
   // Shown without looking the page up: the last place may have gone while this registrant was paying.
