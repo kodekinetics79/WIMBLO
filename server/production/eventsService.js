@@ -22,6 +22,9 @@ const actions={
   new Set(draft.ticketTypes.map(ticket=>ticket.name.normalize('NFKC').toLowerCase())).size===draft.ticketTypes.length),
  register:z.object({requestId:id,partyId:id,ticketTypeId:id}).strict(),
  cancel:update.extend({reason:label(500,3)}),
+ 'public-page':z.object({requestId:id,status:z.enum(['open','closed'])}).strict(),
+ 'add-online':z.object({requestId:id,partyId:id}).strict(),
+ 'release-online':z.object({requestId:id}).strict(),
  'check-in':update,close:update
 };
 function parse(schema,input){
@@ -32,7 +35,7 @@ function parse(schema,input){
 function authorize(auth,action){
  const role=auth?.membership?.role;
  if(!auth?.identityId||!auth.tenantId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
-   !['owner','admin','staff','viewer'].includes(role)||(action!=='read'&&role==='viewer')||(action==='close'&&role==='staff'))
+   !['owner','admin','staff','viewer'].includes(role)||(action!=='read'&&role==='viewer')||(['close','public-page'].includes(action)&&role==='staff'))
   fail(C.ISOLATION,'This event action is unavailable.');
 }
 export function createEventsService({repository}){
@@ -40,12 +43,13 @@ export function createEventsService({repository}){
   list({auth}){authorize(auth,'read');return repository.list({auth});},
   get({auth,eventId}){authorize(auth,'read');return repository.get({auth,eventId:parse(id,eventId)});},
   paymentStatus({auth,eventId}){authorize(auth,'read');return repository.paymentStatus({auth,eventId:parse(id,eventId)});},
-  mutate({auth,action,eventId,registrationId,body}){
+  mutate({auth,action,eventId,registrationId,onlineId,body}){
    if(!Object.hasOwn(actions,action))fail(C.INVALID,'Unknown event action.');
    authorize(auth,action);
    const input={auth,action,body:parse(actions[action],body)};
    if(action!=='create')input.eventId=parse(id,eventId);
    if(action==='check-in'||action==='cancel')input.registrationId=parse(id,registrationId);
+   if(action==='add-online'||action==='release-online')input.onlineId=parse(id,onlineId);
    return repository.mutate(input);
   }
  });

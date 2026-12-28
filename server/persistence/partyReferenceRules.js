@@ -74,7 +74,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   crm_import_batches.batch_id crm_notes.note_id crm_notices.event_id crm_ownership_events.event_id crm_party_merges.merge_id
   crm_report_schedules.schedule_id crm_report_schedules.series_id crm_saved_reports.report_id crm_task_events.event_id crm_tasks.task_id
   event_activities.activity_id event_registrations.registration_id event_sessions.event_id event_sponsorships.sponsorship_id
-  event_ticket_types.ticket_type_id fundraising_annual_receipts.annual_receipt_id fundraising_campaigns.campaign_id
+  event_online_registrations.online_id event_ticket_types.ticket_type_id fundraising_annual_receipts.annual_receipt_id fundraising_campaigns.campaign_id
   fundraising_designations.designation_id fundraising_document_files.document_id fundraising_events.event_id
   fundraising_fiscal_assignments.assignment_id fundraising_gift_adjustments.adjustment_id fundraising_gift_imports.batch_id fundraising_gifts.gift_id
   fundraising_giving_statements.statement_id fundraising_pledges.pledge_id fundraising_receipts.receipt_id fundraising_recognition_events.recognition_id
@@ -87,7 +87,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
  ...holdsNone('a client request, import or transaction key',`
   crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
-  event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
+  event_online_registrations.request_key event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
   fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id party_contact_holds.request_id
   membership_requests.request_id payment_requests.request_id sales_quote_drafts.request_id sales_team_targets.request_id service_requests.request_id
   volunteer_requests.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
@@ -101,7 +101,9 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('an ID the payment provider gave to its account, session, subscription, charge or event',`
   giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id
   online_donation_events.object_id online_donation_events.provider_account_id online_donation_events.provider_event_id
-  online_monthly_gifts.provider_account_id online_monthly_gifts.subscription_id`),
+  online_monthly_gifts.provider_account_id online_monthly_gifts.subscription_id
+  event_online_registrations.provider_account_id event_online_registrations.session_id
+  event_online_events.object_id event_online_events.provider_account_id event_online_events.provider_event_id`),
  ...holdsNone('the old record store, whose IDs are not party IDs',`
   audit_entries.record_id gift_allocations.designation_id gift_allocations.gift_id gift_ledger.campaign_id gift_ledger.constituent_id
   gift_ledger.gift_id records.record_id`)

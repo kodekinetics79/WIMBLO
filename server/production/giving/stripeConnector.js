@@ -66,13 +66,32 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    if(!String(ours.login_page?.url).startsWith(PORTAL))throw new Error('Unexpected portal address');
    return ours.login_page.url;
   },
+  // No client_reference_id: that is how a donation is known. Cards only, so the money has arrived when the session completes.
+  async createRegistrationCheckout({onlineId,account,amountMinor,currency,title,email,expiresAt,successUrl,cancelUrl}){
+   const metadata={wimblo_event_registration:onlineId};
+   return opened(await stripe.checkout.sessions.create({mode:'payment',payment_method_types:['card'],customer_email:email,expires_at:expiresAt,success_url:successUrl,cancel_url:cancelUrl,
+    metadata,payment_intent_data:{metadata},line_items:[{quantity:1,price_data:{currency:currency.toLowerCase(),unit_amount:amountMinor,product_data:{name:title.slice(0,250)}}}]},
+    {stripeAccount:account,idempotencyKey:'register:'+onlineId}));
+  },
+  async registrationOf({account,chargeId}){
+   return uuidOf((await stripe.charges.retrieve(chargeId,{},{stripeAccount:account})).metadata?.wimblo_event_registration);
+  },
+  async readRegistrationPayment({sessionId,onlineId,account,amountMinor,currency}){
+   const session=await stripe.checkout.sessions.retrieve(sessionId,{expand:['payment_intent.latest_charge']},{stripeAccount:account});
+   const charge=session.payment_intent?.latest_charge;
+   const paid=session.id===sessionId&&session.livemode===false&&session.mode==='payment'&&session.status==='complete'&&session.payment_status==='paid'
+    &&session.metadata?.wimblo_event_registration===onlineId&&session.amount_total===amountMinor&&session.currency===currency.toLowerCase()
+    &&charge?.paid===true&&Number.isInteger(charge.created)&&charge.amount_captured===amountMinor&&charge.amount_refunded===0&&charge.disputed===false;
+   return paid?{paid:true,reference:charge.id,paidAt:charge.created}:unpaid;
+  },
   verifyEvent(rawBody,signature){
    const event=stripe.webhooks.constructEvent(rawBody,signature,webhookSecret);
    if(event.livemode!==false)throw new Error('Live events are refused');
    const object=event.data.object;
    // A dispute is known by its charge, which is what a paid donation is stored with. Pending: the money is still on its way.
    const monthlyId=object.object==='subscription'||object.object==='checkout.session'&&object.mode==='subscription'?uuidOf(object.metadata?.wimblo_monthly):null;
-   return {eventId:event.id,type:event.type,account:event.account??null,objectId:object.object==='dispute'?idOf(object.charge):object.id,
+   const registrationId=object.object==='checkout.session'?uuidOf(object.metadata?.wimblo_event_registration):null;
+   return {...(registrationId?{registrationId}:{}),eventId:event.id,type:event.type,account:event.account??null,objectId:object.object==='dispute'?idOf(object.charge):object.id,
     ...(object.object==='checkout.session'&&object.payment_status==='unpaid'?{pending:true}:{}),
     ...(monthlyId?{monthlyId,...(object.object==='checkout.session'?{invoiceId:idOf(object.invoice)??null}:{})}:{})};
   },

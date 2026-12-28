@@ -6,6 +6,7 @@ import EventGifts from './EventGifts.jsx';
 import {EventHelperAccess} from './EventHelpers.jsx';
 import EventsDialog from './EventsDialog.jsx';
 import {RegistrationCharges} from './RegistrationCharges.jsx';
+import {EventOnlineRegistrations} from './EventOnlineRegistrations.jsx';
 import {paymentStatusWords} from '../../shared/paymentStatus.js';
 import {activityLabels,createEventsApi,eventAccess,money,registrationLabels,saveMessage} from './EventsApi.js';
 import {zonedTime} from './workspaceTime.js';
@@ -115,6 +116,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
    {event.status==='closed'?<p className="fr-note">Registration and check-in have ended.</p>:null}
   </div>
   <Attendees {...{detail,write,act,locale,access,payments,retry,charge}}/>
+  <EventOnlineRegistrations {...{detail,write,act}} admin={access.admin}/>
   {access.write&&event.checkedInCount>0?<EventFollowUps key={'follow-ups-'+event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
   {access.write&&fundraisingEnabled?<EventSponsorships key={'sponsorships-'+event.eventId} {...{client,event,access}} onChanged={()=>setSponsorChanges(n=>n+1)}/>:null}

@@ -149,7 +149,7 @@ test('Event registration, capacity, waitlists and attendance over authenticated 
    ['confirmed','waitlisted','confirmed','waitlisted','waitlisted','waitlisted']);
   const entry=getRegistration(detail,adaId);
   assert.deepEqual(entry,{registrationId:adaId,ticketTypeId:studio,partyId:ada,displayName:'Ada Local',status:'confirmed',version:1,
-   createdAt:new Date(entry.createdAt).toISOString(),checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:0});
+   createdAt:new Date(entry.createdAt).toISOString(),checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,onlineMinor:0,dueMinor:0});
   assert.equal(JSON.stringify(detail).includes(email),false);
   for(const type of detail.ticketTypes)assert.deepEqual([type.confirmedCount,type.waitlistedCount],type.ticketTypeId===studio?[1,1]:[1,3]);
   await viewer(route(calId,'cancel'),cancel(),403);

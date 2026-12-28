@@ -59,8 +59,9 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/event-checkin/events/:eventId/registrations/:registrationId/check-in','/api/events','/api/events/:eventId','/api/events/:eventId/registrations','/api/events/:eventId/registrations/:registrationId/cancel',
    '/api/events/:eventId/registrations/:registrationId/check-in','/api/events/:eventId/close',
    '/api/events/:eventId/payment-status','/api/events/:eventId/registrations/:registrationId/credits','/api/events/:eventId/registrations/:registrationId/credits/:version/reverse',
-   '/api/events/:eventId/gifts','/api/events/:eventId/gifts/eligible','/api/events/:eventId/gifts/:giftId/unlink'],
-  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'],
+   '/api/events/:eventId/gifts','/api/events/:eventId/gifts/eligible','/api/events/:eventId/gifts/:giftId/unlink',
+   '/api/events/:eventId/public-page','/api/events/:eventId/online/:onlineId/add','/api/events/:eventId/online/:onlineId/release','/register/:slug','/api/register/:slug/checkout'],
+  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links','event_public_pages','event_online_registrations','event_online_events'],
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx','src/production/EventGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({

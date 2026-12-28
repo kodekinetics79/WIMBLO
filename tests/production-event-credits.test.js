@@ -62,6 +62,7 @@ function fixture(){
    case 'registrations':return rows(state.people.length?state.people.map(p=>registrationRow(...p)):[registrationRow()]);
    case 'credits':return rows(state.credits.length?[{registration_id:registrationId,version:state.credits.length,credited:String(total(registrationId))}]:[]);
    case 'history':return {rows:[]};
+   case 'public-page':case 'online':case 'paid-online':return {rows:[]};
    case 'payable':
     assert.match(sql,/price_minor>0/);
     assert.match(sql,/status<>'waitlisted'/);

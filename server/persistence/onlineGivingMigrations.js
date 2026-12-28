@@ -5,7 +5,7 @@
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
 const TABLES=['giving_accounts','giving_pages','online_donations','online_donation_events'];
-const line=(column,min,max)=>`CHECK (${column}=btrim(${column},U&' \\00A0\\1680\\2000\\2001\\2002\\2003\\2004\\2005\\2006\\2007\\2008\\2009\\200A\\202F\\205F\\3000')
+export const line=(column,min,max)=>`CHECK (${column}=btrim(${column},U&' \\00A0\\1680\\2000\\2001\\2002\\2003\\2004\\2005\\2006\\2007\\2008\\2009\\200A\\202F\\205F\\3000')
     AND char_length(${column}) BETWEEN ${min} AND ${max} AND ${column} !~ U&'[[:cntrl:]\\0080-\\009F\\00AD\\061C\\180E\\200B-\\200F\\2028-\\202E\\2060-\\206F\\FEFF]')`;
 const providerId=column=>`CHECK (${column} ~ '^[A-Za-z0-9_]{1,255}$')`;
 const moduleOn=key=>`EXISTS(SELECT 1 FROM wimblo_platform.tenant_modules WHERE tenant_id=NEW.tenant_id AND module_key='${key}' AND state='enabled' FOR SHARE)`;

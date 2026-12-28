@@ -9,7 +9,8 @@ import {salesScale} from '../../shared/salesMoney.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
- 'check-in':['Check in','Confirm check-in'],close:['Close event','Confirm closure']
+ 'check-in':['Check in','Confirm check-in'],close:['Close event','Confirm closure'],'public-page':['Public registration','Confirm'],
+ 'add-online':['Add to event','Add to event'],'release-online':['Release place','Release place']
 };
 
 function EventFields({fields,set,zone}){
@@ -104,6 +105,13 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
    <p className="fr-note">{free?free+(free===1?' place':' places')+' available.':'Full. New registrations join the waitlist.'} Availability is checked again when you save.</p>
   </>;
  }
+ if(action==='public-page')return <p>{registration.status==='open'?<>Turn on the public registration page for <strong>{event.name}</strong>? Anyone with its address can register and take a place.</>:
+  <>Turn off the public registration page for <strong>{event.name}</strong>? Nobody new can register. Payments already started are still recorded.</>}</p>;
+ if(action==='add-online')return <>
+  <p>Add <strong>{registration.name}</strong>{registration.email?' ('+registration.email+')':''} to {event.name}. Choose their record; create it in CRM first if they have none.</p>
+  <PeopleSearch client={client} person={fields.person} choose={person=>set('person',person)}/>
+ </>;
+ if(action==='release-online')return <p>Release the place held by <strong>{registration.name}</strong>?{registration.paid?' This does not return their money. Refund it in your Stripe account.':''}</p>;
  if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
  const costs=ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.priceMinor>0;
  return <>
@@ -134,7 +142,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
  const flight=useRef(null),feedback=useRef(null);
  useEffect(()=>()=>flight.current?.abort(),[client]);
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
- if(!access.write||action==='close'&&!access.admin)return null;
+ if(!access.write||['close','public-page'].includes(action)&&!access.admin)return null;
  const [title,submitLabel]=labels[action],locked=Boolean(busy||pending||stale);
  // Starts from the workspace currency, which may arrive after the form opens.
  const currency=fields.currency??(salesScale(defaultCurrency)===null?'':defaultCurrency);
@@ -182,7 +190,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
    {busy?<p role="status">Saving…</p>:null}
    <div className="fr-actions">
     {stale?<button type="button" onClick={onReload}>Reload</button>:
-     <button type="submit" className={['cancel','close'].includes(action)?'prod-danger':''} disabled={busy}>{pending?'Retry save':submitLabel}</button>}
+     <button type="submit" className={['cancel','close','release-online'].includes(action)?'prod-danger':''} disabled={busy}>{pending?'Retry save':submitLabel}</button>}
     <button type="button" className="prod-secondary" onClick={close}>{pending||busy?'Keep for retry':'Go back'}</button>
    </div>
   </form>
