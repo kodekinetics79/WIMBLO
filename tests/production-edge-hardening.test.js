@@ -204,3 +204,9 @@ test('refused step-ups are logged each time and an identity lockout once per win
  time+=15*60*1000;await send('recovery-codes');
  assert.equal(of('identity_locked').length,3);
 });
+
+test('a refused sign-in or code says which was wrong without repeating anything secret',async t=>{
+ const f=await start(t);
+ assert.equal((await (await login(f)).json()).error,'Email or password was not accepted.');
+ assert.equal((await (await verify(f,{token:'t'})).json()).error,'That code was not accepted. Try a new code, or start sign-in again.');
+});

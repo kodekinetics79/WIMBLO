@@ -11,6 +11,10 @@ export const memberChange=z.object({
 
 export const passwordRule=z.string().max(256).refine(value=>value.isWellFormed()&&value.trim().length>0&&[...value].length>=14);
 
+// Control, zero-width and direction characters can hide or reorder a name. Checked before trim, which would drop some silently.
+const HIDDEN=/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
+export const profileName=z.string().refine(value=>value.isWellFormed()&&!HIDDEN.test(value)).trim().min(1).max(200);
+
 const ownerAcceptance=z.strictObject({
  token:z.string().trim().min(1).max(4096),
  email:z.string().trim().toLowerCase().max(320).email(),
@@ -176,6 +180,11 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   return cleanIdentity(await repository.changeIdentity({identityId:account.identityId,passwordHash:await passwordHash(password),expectedSecurityVersion:account.securityVersion,actorIdentityId:account.identityId}));
  }
 
+ // A name is not a credential: no security version change, so sessions stay signed in.
+ async function renameSelf({identityId,displayName}){
+  return cleanIdentity(await repository.renameIdentity({identityId,displayName,actorIdentityId:identityId}));
+ }
+
  async function listActiveMemberships(identityId){
   const identity=await repository.getIdentity(identityId);
   if(identity.status!=='active')return [];
@@ -261,5 +270,5 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   updateCoreTeam:teamOperation('updateCoreTeam'),changeCoreAccess:teamOperation('changeCoreAccess')
  };
  const managedInvitations=createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,linkOrigin:invitationLinkOrigin,now});
- return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,changeOwnPassword,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
+ return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,changeOwnPassword,renameSelf,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
 }

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {memberChange,memberPage,passwordRule} from './identityService.js';
+import {memberChange,memberPage,passwordRule,profileName} from './identityService.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
 import {refuseForRole,refuseStaleSignIn,roleCheck} from './recentSignIn.js';
@@ -18,7 +18,7 @@ export function requireCsrf(sessionService,appOrigin){
 }
 export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession)){refuseForRole(req);refuseStaleSignIn();}next();}catch(error){next(error);}};}
 
-export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),passwordReset=null}){
+export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),profileRateLimit=(req,res,next)=>next(),passwordReset=null}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
  const identity=requireIdentitySession(sessionService),tenant=requireTenantSession(sessionService),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
  app.post('/api/auth/login',async(req,res)=>{
@@ -112,6 +112,16 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   command(z.strictObject({}),req);
   const result=await sessionService.revokeOthers(req.productionSessionToken,req.productionSession);
   res.json({ok:true,revoked:result.revoked});
+ });
+ // Read-only summary of the signed-in person. Nothing in the request chooses whose.
+ app.get(account,tenant,async(req,res)=>{
+  const {identity,membership}=req.productionSession;
+  res.json({email:identity.normalizedEmail,displayName:identity.displayName,role:membership.role,sessions:await sessionService.listOwn(req.productionSessionToken,req.productionSession)});
+ });
+ app.post(account+'/profile',tenant,csrf,recent,profileRateLimit,bodyOnly,async(req,res)=>{
+  const {displayName}=command(z.strictObject({displayName:profileName}),req);
+  const renamed=await identityService.renameSelf({identityId:req.productionSession.identityId,displayName});
+  res.json({displayName:renamed.displayName});
  });
  const startEnrollment=async(accepted,res)=>{
   const issued=await sessionService.issue({identity:accepted.identity,membership:accepted.membership,mfaVerifiedAt:null});

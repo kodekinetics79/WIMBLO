@@ -43,7 +43,7 @@ function signInHarness({loginResult={mfaEnrollmentRequired:true,csrfToken:'csrf'
 test('first-login MFA renders accessible provisioning material and clears it on cancel',async()=>{
  const h=signInHarness(),tree=await h.begin(),html=renderToStaticMarkup(tree);
  const provisioning=findNode(tree,node=>node.type==='a'&&node.props.href===h.enrollment.otpauthUrl),manual=findNode(tree,node=>node.type==='input'&&node.props['aria-label']==='Manual setup key');
- assert.ok(provisioning);assert.match(provisioning.props['aria-label'],/authenticator/i);
+ assert.ok(provisioning);assert.match(React.Children.toArray(provisioning.props.children).join(''),/authenticator/i);assert.equal(provisioning.props['aria-label'],undefined);
  assert.ok(manual);assert.equal(manual.props.readOnly,true);assert.equal(manual.props.value,h.enrollment.secret);
  assert.match(html,/ABCDEFGHIJKLMNOP234567/);
  findNode(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).join('').includes('Start sign-in again')).props.onClick();

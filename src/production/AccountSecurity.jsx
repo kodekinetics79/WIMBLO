@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
+import AccountProfile from './AccountProfile.jsx';
 import './WorkspaceSystem.css';
 
 const currentPassword=['currentPassword','Current password','password','current-password'];
@@ -9,7 +10,7 @@ const recoveryFields=[currentPassword,code];
 
 function validate(fields,values){
  const errors={};
- for(const [name,label] of fields)if(!values[name])errors[name]=`Enter the ${label.toLowerCase()}.`;
+ for(const [name,label] of fields)if(!values[name])errors[name]=name==='confirmPassword'?'Enter the new password again.':`Enter the ${label.toLowerCase()}.`;
  if(values.code&&!/^\d{6}$/.test(values.code))errors.code='Enter the six-digit code from your authenticator.';
  if(values.newPassword&&(!values.newPassword.trim()||[...values.newPassword].length<14||values.newPassword.length>256))errors.newPassword='Use 14 to 256 characters for the new password.';
  else if(values.newPassword&&values.newPassword===values.currentPassword)errors.newPassword='Choose a password that differs from the current one.';
@@ -58,8 +59,8 @@ function ProofForm({id,title,hint,fields,submitLabel,onSubmit}){
 }
 
 // While unsaved codes are on screen, leaveGuard holds a function the shell calls with the move it was about to make.
-export default function AccountSecurity({client,onRecoverySaved,leaveGuard}){
- const [leaving,setLeaving]=useState(null);
+export default function AccountSecurity({client,workspaceName,onProfileSaved,onRecoverySaved,leaveGuard}){
+ const [leaving,setLeaving]=useState(null),[sessionsRevision,setSessionsRevision]=useState(0);
  const [codes,setCodes]=useState(null),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState('');
  const status=useRef(null),codesHeading=useRef(null),error=useRef(null);
  useEffect(()=>{if(message)status.current?.focus();},[message]);
@@ -76,6 +77,7 @@ export default function AccountSecurity({client,onRecoverySaved,leaveGuard}){
  async function changePassword(values){
   setMessage('');setFailure('');
   await client.request('/auth/account/password',{method:'POST',body:{currentPassword:values.currentPassword,newPassword:values.newPassword,code:values.code}});
+  setSessionsRevision(value=>value+1);
   setMessage('Password changed. Other sessions were signed out.');
  }
  async function replaceCodes(values){
@@ -86,7 +88,7 @@ export default function AccountSecurity({client,onRecoverySaved,leaveGuard}){
  async function revokeOthers(){
   if(busy)return;
   setBusy(true);setMessage('');setFailure('');
-  try{const result=await client.request('/auth/account/sessions/revoke-others',{method:'POST',body:{}});setConfirming(false);setMessage(`Other sessions signed out: ${result.revoked}.`);}
+  try{const result=await client.request('/auth/account/sessions/revoke-others',{method:'POST',body:{}});setConfirming(false);setSessionsRevision(value=>value+1);setMessage(`Other sessions signed out: ${result.revoked}.`);}
   catch(cause){setConfirming(false);setFailure(refusal(cause?.status));}
   finally{setBusy(false);}
  }
@@ -112,12 +114,14 @@ export default function AccountSecurity({client,onRecoverySaved,leaveGuard}){
   <header className="prod-page-head"><div><h1 id="account-security-title">Account security</h1></div></header>
   {message?<p className="prod-notice" role="status" tabIndex={-1} ref={status}>{message}</p>:null}
   {failure?<p className="prod-inline-error" role="alert" tabIndex={-1} ref={error}>{failure}</p>:null}
+  <AccountProfile client={client} workspaceName={workspaceName} onProfileSaved={onProfileSaved} refreshKey={sessionsRevision}>
+   <p>Sign out everywhere else. This session stays signed in.</p>
+   <button type="button" onClick={()=>setConfirming(true)}>Sign out other sessions</button>
+  </AccountProfile>
   <ProofForm id="account-password" title="Change password" fields={passwordFields} submitLabel="Change password" onSubmit={changePassword}
    hint="Use at least 14 characters. Changing your password signs out every other session."/>
   <ProofForm id="account-recovery" title="Replace recovery codes" fields={recoveryFields} submitLabel="Replace recovery codes" onSubmit={replaceCodes}
    hint="Creates a new set of one-time codes. Your current codes stop working immediately."/>
-  <section><h2>Other sessions</h2><p>Sign out everywhere else. This session stays signed in.</p>
-   <button type="button" onClick={()=>setConfirming(true)}>Sign out other sessions</button></section>
   {confirming?<FundraisingDialog title="Sign out other sessions" description="Every other browser and device signed in to your account will need to sign in again." onClose={()=>setConfirming(false)} idPrefix="account-sessions">
    <div className="fr-actions"><button type="button" className="prod-secondary" data-autofocus onClick={()=>setConfirming(false)}>Cancel</button>
     <button type="button" disabled={busy} onClick={revokeOthers}>Sign out other sessions</button></div>

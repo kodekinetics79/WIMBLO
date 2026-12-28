@@ -845,6 +845,32 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   });
  }
 
+ async function renameIdentity({identityId,displayName,actorIdentityId}){
+  const identity=uuid(identityId,'Identity ID'),name=text(displayName,'Display name',200),at=currentTime();
+  return transaction(async session=>{
+   const {rows}=await session.query(
+    `UPDATE wimblo_platform.global_identities SET display_name=$2,updated_at=$3::timestamptz WHERE identity_id=$1 AND status='active'
+     RETURNING identity_id,normalized_email,display_name,password_hash,status,security_version,created_at,updated_at`,[identity,name,at]);
+   if(!rows[0])persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'Identity was not found.');
+   await appendAuditWith(session,{identityId:identity,actorIdentityId,action:'identity.profile.changed',targetType:'identity',targetId:identity,at});
+   return mapIdentity(rows[0]);
+  });
+ }
+
+ // The person's own sessions that would still be accepted. Token hashes are compared here and never returned.
+ async function listSessions({identityId,currentToken}){
+  const identity=uuid(identityId,'Identity ID'),current=digest(text(currentToken,'Current session token',4096)),at=currentTime();
+  const {rows}=await read(session=>session.query(
+   `SELECT s.created_at,s.expires_at,s.token_hash=$2 AS current
+    FROM wimblo_platform.opaque_sessions s
+    JOIN wimblo_platform.global_identities i ON i.identity_id=s.identity_id AND i.security_version=s.security_version
+    JOIN wimblo_platform.memberships m ON m.tenant_id=s.tenant_id AND m.identity_id=s.identity_id AND m.version=s.membership_version AND m.status='active'
+    WHERE s.identity_id=$1 AND s.revoked_at IS NULL AND s.mfa_verified_at IS NOT NULL AND s.expires_at>$3::timestamptz
+     AND EXISTS(SELECT 1 FROM wimblo_platform.tenant_state(s.tenant_id) WHERE status='active')
+    ORDER BY s.created_at DESC LIMIT 100`,[identity,current,at]));
+  return rows.map(row=>({signedInAt:iso(row.created_at),expiresAt:iso(row.expires_at),current:row.current===true}));
+ }
+
  async function getTenantState(tenantId){
   const {rows}=await read(session=>session.query('SELECT tenant_id,status,lifecycle_version FROM wimblo_platform.tenant_state($1)',[uuid(tenantId,'Tenant ID')]));
   return rows[0]?{tenantId:rows[0].tenant_id,status:rows[0].status,lifecycleVersion:Number(rows[0].lifecycle_version)}:null;
@@ -857,6 +883,6 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
   createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,
   getMfaState,putMfaState,replaceRecoveryCodes,acknowledgeRecoveryCodeDelivery,consumeRecoveryCode,countRecoveryCodes,createMfaChallenge,getMfaChallenge,updateMfaChallenge,
-  createSession,getSession,revokeSessions,revokeOtherSessions,getTenantState,appendAudit,listTenantAudit
+  createSession,getSession,revokeSessions,revokeOtherSessions,renameIdentity,listSessions,getTenantState,appendAudit,listTenantAudit
  });
 }

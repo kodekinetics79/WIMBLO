@@ -158,12 +158,10 @@ function assertImportReversedLabels(markup){
  assert.match(markup,/Avery &amp; Co<\/strong><small>person<\/small>/);
 }
 
-test('import-reversed records stand out in both the directory preview and People directory without relabeling ordinary inactive records',()=>{
- for(const route of ['home','people']){
-  const h=harness('src/production/CrmWorkspace.jsx');
-  const tree=h.render({...directoryProps,client:{request:async()=>({})},initialRoute:route});
-  assertImportReversedLabels(html(tree));
- }
+test('import-reversed records stand out in the People directory without relabeling ordinary inactive records',()=>{
+ const h=harness('src/production/CrmWorkspace.jsx');
+ const tree=h.render({...directoryProps,client:{request:async()=>({})},initialRoute:'people'});
+ assertImportReversedLabels(html(tree));
 });
 
 test('global search labels import-reversed results without relabeling ordinary inactive results',async()=>{

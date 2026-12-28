@@ -99,7 +99,8 @@ test('a credential security change invalidates old challenges but preserves the 
 
 test('enrollment and challenges stop after five failures and expire after five minutes',async()=>{
   const f=fixture(),enrollment=await f.service.beginEnrollment(f.identity.identityId);
-  for(let i=0;i<5;i++)await assert.rejects(()=>f.service.confirmEnrollment(f.identity.identityId,'000000'),/valid six-digit/i);
+  // 400, not 401: the person is signed in, and the browser reads 401 as an expired session.
+  for(let i=0;i<5;i++)await assert.rejects(()=>f.service.confirmEnrollment(f.identity.identityId,'000000'),error=>error.status===400&&/valid six-digit/i.test(error.message));
   await assert.rejects(()=>f.service.confirmEnrollment(f.identity.identityId,totp(enrollment.secret,f.time())),/too many/i);
   const replacement=await f.service.beginEnrollment(f.identity.identityId);
   await f.service.confirmEnrollment(f.identity.identityId,totp(replacement.secret,f.time()));

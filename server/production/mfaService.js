@@ -110,7 +110,7 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
    if(delivery.windowStartedAt+RECOVERY_DELIVERY_WINDOW_MS<=time)delivery={...delivery,windowStartedAt:time,failures:0};
    if(delivery.failures>=RECOVERY_DELIVERY_MAX_FAILURES)fail('Too many recovery-code delivery attempts. Wait before trying again or reproof your password to reset delivery.',429);
    const step=matchTotp(active.secret,code,active.lastStep,time),safeRetry=step===null&&matchesPendingRetry(active.secret,code,active.lastStep,time);
-   if(step===null&&!safeRetry){setPendingDelivery(active,{...delivery,failures:delivery.failures+1});await repository.putMfaState({identityId,state:'active',secretCiphertext:protect(active,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version,actorIdentityId:identityId});fail('Enter a valid unused six-digit authenticator code.');}
+   if(step===null&&!safeRetry){setPendingDelivery(active,{...delivery,failures:delivery.failures+1});await repository.putMfaState({identityId,state:'active',secretCiphertext:protect(active,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version,actorIdentityId:identityId});fail('Enter a valid unused six-digit authenticator code.',400);}
    setPendingDelivery(active,{...delivery,windowStartedAt:time,failures:0});if(step!==null)active.lastStep=step;
    await repository.putMfaState({identityId,state:'active',secretCiphertext:protect(active,identityId),enrolledAt:state.enrolledAt,expectedVersion:state.version,actorIdentityId:identityId});
    return {enabled:true,recoveryCodes:[...active.pendingRecoveryCodes],securityVersion:identity.securityVersion,reauthenticationRequired:true,recoveryAcknowledgementRequired:true,sessionCleanupConfirmed:false};
@@ -120,7 +120,7 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   if(payload.expiresAt<=time||payload.binding!==identitySecurityBinding(identity))fail('Enrollment expired. Start again.',409);
   if(payload.failures>=5)fail('Too many enrollment attempts. Start again.',429);
   const step=matchTotp(payload.secret,code,-1,time);
-  if(step===null){payload.failures++;await repository.putMfaState({identityId,state:'enrolling',secretCiphertext:protect(payload,identityId),enrolledAt:null,expectedVersion:state.version,actorIdentityId:identityId});fail('Enter a valid six-digit authenticator code.');}
+  if(step===null){payload.failures++;await repository.putMfaState({identityId,state:'enrolling',secretCiphertext:protect(payload,identityId),enrolledAt:null,expectedVersion:state.version,actorIdentityId:identityId});fail('Enter a valid six-digit authenticator code.',400);}
   const recoveryCodes=codes();
   const active={secret:payload.secret,lastStep:step,failures:0,pendingRecoveryCodes:recoveryCodes,pendingRecoveryIssuedAt:time,pendingRecoveryWindowStartedAt:time,pendingRecoveryFailures:0};
   const rotated=await repository.replaceRecoveryCodes({identityId,codeHashes:codeHashes(identityId,recoveryCodes),actorIdentityId:identityId,mfaState:{state:'active',secretCiphertext:protect(active,identityId),enrolledAt:new Date(time),expectedVersion:state.version},preserveSessionToken:sessionToken});

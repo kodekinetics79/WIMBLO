@@ -514,3 +514,21 @@ test('an unconfirmed apply that then meets an old sign-in says to check the impo
  assert.match(text,/After signing in, check the import history to see whether it was saved before trying again\./);
  assert.doesNotMatch(text,/Retry apply with the same reviewed file/);
 });
+
+test('each import type offers a CSV template whose header the server parser accepts',async()=>{
+ const sample={people:['P1','Sample Person','Sample','Person'],organizations:['O1','Sample Organization','Sample Organization'],
+  contacts:['C1','people','P1','email','sample@example.org'],relationships:['R1','people','P1','organizations','O1','member','2026-01-01']};
+ const h=await make({permitted:true});
+ for(const [type,row] of Object.entries(sample)){
+  byName(h.render(),'entityType').props.onChange({target:{value:type}});
+  const link=find(h.render(),node=>node.type==='a'&&node.props.download);
+  assert.ok(link,type);
+  assert.equal(link.props.download,type+'-import.csv');
+  assert.match(markup(link),/Download CSV template/);
+  const header=decodeURIComponent(link.props.href.replace('data:text/csv;charset=utf-8,',''));
+  assert.equal(header,peopleCsv.ENTITY_MAPPINGS[type]&&Object.values(peopleCsv.ENTITY_MAPPINGS[type]).join(',')+'\r\n');
+  const text=header+row.join(',')+'\r\n';
+  const parsed=type==='people'?parsePeopleCsv(text):parseExtendedCsv(text,type,parseCsv);
+  assert.deepEqual(parsed.errors,[],type);assert.equal(parsed.validCount,1,type);assert.equal(parsed.ignoredColumnCount,0,type);
+ }
+});
