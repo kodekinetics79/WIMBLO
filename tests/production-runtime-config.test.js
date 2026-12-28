@@ -227,3 +227,14 @@ test('online giving is off without its keys and refuses anything but Stripe test
  // Only the web process talks to Stripe.
  assert.equal(read({...keys,PROCESS_ROLE:'worker'}).giving,null);
 });
+
+test('campaign email is off unless set in full, and never uses the transactional stream',()=>{
+ const read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
+ const on={CAMPAIGN_EMAIL_DELIVERY:'email',POSTMARK_SERVER_TOKEN:'synthetic-postmark-token',CAMPAIGN_EMAIL_FROM:'news@wimblo.example',CAMPAIGN_EMAIL_STREAM:'broadcast'};
+ for(const off of [{},{...on,CAMPAIGN_EMAIL_DELIVERY:''},{...on,CAMPAIGN_EMAIL_DELIVERY:undefined}])assert.equal(read(off).campaignMail,null);
+ assert.deepEqual(read(on).campaignMail,{apiToken:on.POSTMARK_SERVER_TOKEN,from:on.CAMPAIGN_EMAIL_FROM,stream:'broadcast'});
+ assert.throws(()=>read({...on,CAMPAIGN_EMAIL_DELIVERY:'on'}),/CAMPAIGN_EMAIL_DELIVERY/);
+ for(const bad of [{POSTMARK_SERVER_TOKEN:''},{POSTMARK_SERVER_TOKEN:'POSTMARK_API_TEST'},{CAMPAIGN_EMAIL_FROM:''},{CAMPAIGN_EMAIL_FROM:'a@b.example\r\nBcc: x@y.example'},
+  {CAMPAIGN_EMAIL_STREAM:''},{CAMPAIGN_EMAIL_STREAM:'outbound'},{CAMPAIGN_EMAIL_STREAM:'a b'}])
+  assert.throws(()=>read({...on,...bad}),/broadcast stream, not outbound/);
+});

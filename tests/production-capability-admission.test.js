@@ -153,7 +153,11 @@ test('Marketing access names only implemented contact workflows and their local 
  assert.ok(impl.migrations.includes('62'));
  for(const table of ['marketing_test_runs','marketing_test_events'])assert.ok(impl.tables.includes(table));
  assert.ok(impl.routes.includes('/api/marketing/campaigns/:campaignId/test-run'));
- assert.ok(impl.routes.every(path=>!path.includes('/send')&&!path.includes('/webhook')));
+ assert.ok(impl.routes.every(path=>!path.includes('/webhook')));
+ assert.ok(impl.migrations.includes('98')&&impl.ui.includes('src/production/MarketingSend.jsx'));
+ for(const table of ['marketing_sends','marketing_deliveries'])assert.ok(impl.tables.includes(table));
+ for(const path of ['audiences/:audienceId/excluded','campaigns/:campaignId/send','campaigns/:campaignId/send/continue'])
+  assert.ok(impl.routes.includes('/api/marketing/'+path));
  assert.ok(impl.ui.includes('src/production/MarketingRuns.jsx'));
  assert.ok(read(impl.e2e).includes('--marketing-runs'));
 });

@@ -98,7 +98,7 @@ test('staff read retained recipients and historical draft versions without editi
  const h=workspace((path,opts,n)=>[list(approved),detail(approved),detail(draft,{current:false}),detail(approved)][n-1],
   {access:{...access,role:'staff'}});
  await h.mount();assert.doesNotMatch(h.html(),/New campaign/);await h.click('Open campaign');
- assert.match(h.html(),/Recipient snapshot/);assert.match(h.html(),/a@example.test/);assert.match(h.html(),/Not sent/);
+ assert.match(h.html(),/Recipient snapshot/);assert.match(h.html(),/a@example.test/);assert.doesNotMatch(h.html(),/Not sent/);
  assert.doesNotMatch(h.html(),/Edit campaign|Approve campaign/);await h.click('Previous version');
  assert.match(h.html(),/Historical/);assert.doesNotMatch(h.html(),/a@example.test|Preview recipients|Edit campaign/);
  await h.click('Next version');assert.match(h.calls.at(-1).path,/version=2&page=1$/);

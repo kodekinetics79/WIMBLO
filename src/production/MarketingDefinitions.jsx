@@ -2,7 +2,9 @@ import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {mayManage} from './MarketingApi.js';
-import {definitionCommand,createDefinitionsApi,savedNotice} from './MarketingDefinitionsApi.js';
+import {definitionCommand,createDefinitionsApi,givingFrom,savedNotice} from './MarketingDefinitionsApi.js';
+import {SKIP_REASONS} from './MarketingSendApi.js';
+import {centsToDecimal,formatMoney} from './fundraisingMoney.js';
 import './MarketingDefinitions.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
@@ -10,10 +12,15 @@ import {lower} from '../../shared/organizationWording.js';
 const partyNames=({person,organization})=>({all:`${person.plural} and ${lower(organization.plural)}`,person:person.plural,organization:organization.plural});
 const criteria='Only active CRM records matching every filter are included. Enter exact tag and list names without commas. A name that does not exist matches no one. Leave all filters open to include every eligible record.';
 
+const givingText=({rule,since,minimumCents})=>rule==='gave'?`Gave at least ${formatMoney(minimumCents)}${since?` since ${since}`:''}`:
+ `Gave at least ${formatMoney(minimumCents)}, none since ${since}`;
+const givingFields=giving=>giving?{givingRule:giving.rule,givingSince:giving.since??'',givingAmount:centsToDecimal(giving.minimumCents)}:{givingRule:'',givingSince:'',givingAmount:'0.01'};
+
 function Filters({row}){
  const {terms}=useWording();
  return <div className="mk-labels">
   <span>{partyNames(terms)[row.partyType]}</span><span>{row.tag?'Tag · '+row.tag:'Any tag'}</span><span>{row.list?'List · '+row.list:'Any list'}</span>
+  {row.giving?<span>{givingText(row.giving)}</span>:null}
  </div>;
 }
 function Content({row}){
@@ -26,7 +33,10 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
  const audience=kind==='audiences';
  const {terms}=useWording();
  const title=approve?'Approve template':(row?'Edit ':'New ')+(audience?'audience':'template');
- const [fields,setFields]=useState(recovery?.body||row||{partyType:'all',tag:null,list:null});
+ const [fields,setFields]=useState(()=>{
+  const initial=recovery?.body||row||{partyType:'all',tag:null,list:null};
+  return audience?{...initial,...givingFields(initial.giving)}:initial;
+ });
  const [pending,setPending]=useState(recovery),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const flight=useRef(null),feedback=useRef(null);
  useEffect(()=>()=>flight.current?.controller.abort(),[client]);
@@ -43,7 +53,7 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
  async function submit(e){
   e.preventDefault();if(flight.current||!mayManage(access))return;
   let command;
-  try{command=pending||definitionCommand(kind,access,row,fields,approve);}
+  try{command=pending||definitionCommand(kind,access,row,audience?{...fields,giving:givingFrom(fields)}:fields,approve);}
   catch(err){setError(err.message);return;}
   const controller=new AbortController(),{signal}=controller;
   flight.current={controller,command};setBusy(true);setError('');
@@ -66,7 +76,7 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
    {approve?<div className="mk-stack">
     <strong>{row.name} · Version {row.version}</strong>
     <Content row={row}/>
-    <p>Review the subject and full message. Approval saves this exact text for internal planning. No email will be sent.</p>
+    <p>Review the subject and full message. Approval saves this exact text for campaigns. Nothing is sent now.</p>
    </div>:<>
     {row?<small>Editing version {row.version}</small>:null}
     <label>{audience?'Audience name':'Template name'}<input data-autofocus="" required maxLength={120} {...bind('name')}/></label>
@@ -75,6 +85,14 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
       <option key={value} value={value}>{label}</option>)}</select></label>
      <label>Tag<input maxLength={80} placeholder="Any tag" {...bind('tag')}/></label>
      <label>List<input maxLength={80} placeholder="Any list" {...bind('list')}/></label>
+     <label>Giving<select {...bind('givingRule')}>
+      <option value="">Any giving</option><option value="gave">Gave</option><option value="lapsed">Gave before, but not since</option>
+     </select></label>
+     {fields.givingRule?<>
+      <label>{fields.givingRule==='gave'?'Since (leave empty for all time)':'Not since'}<input type="date" required={fields.givingRule==='lapsed'} {...bind('givingSince')}/></label>
+      <label>Least amount in total<input inputMode="decimal" required aria-describedby="mk-giving" {...bind('givingAmount')}/></label>
+      <small id="mk-giving">Recorded money gifts in your base currency. Refunded, voided and in-kind gifts do not count.</small>
+     </>:null}
      <small>{criteria}</small>
     </>:<>
      <label>Subject<input required maxLength={120} {...bind('subject')}/></label>
@@ -141,13 +159,26 @@ export default function MarketingDefinitions({kind,client,access,onRecovery}){
    setView({page:back,back,row:reset?null:row,error:failure(err?.status)});
   }
  }
+ async function excluded(page=1){
+  flight.current?.abort();hold.start();
+  const controller=new AbortController(),{signal}=controller,shown=view;
+  flight.current=controller;setView({loading:true});
+  try{
+   const people=await createDefinitionsApi(client).excluded(shown.preview.audience,page,signal);
+   if(signal.aborted)return;
+   hold.settle();setView({...shown,excluded:people});
+  }catch(err){
+   if(signal.aborted)return;
+   hold.settle();setView({back:shown.back,row:shown.preview.audience,error:failure(err?.status)});
+  }
+ }
  function close(command){
   setDialog(null);setPending(command||null);onRecovery(Boolean(command));
  }
  function refuse(status){
   close(null);setView({page:1,error:failure(status)});
  }
- const {list:data,preview:review,back}=view;
+ const {list:data,preview:review,back,excluded:left}=view;
  return <section className="mk-panel mk-stack" aria-label={review?'Audience preview':title}>
   {view.loading?<p role="status">Loading {kind}…</p>:null}
   {view.error?<div role="alert" className="prod-inline-error mk-stack" tabIndex={-1} ref={focus}>
@@ -201,7 +232,7 @@ export default function MarketingDefinitions({kind,client,access,onRecovery}){
   </>:null}
   {review?<>
    <div className="mk-line">
-    <h2 ref={focus} tabIndex={-1}>Audience preview</h2>
+    <h2 ref={left?null:focus} tabIndex={-1}>Audience preview</h2>
     <div className="fr-actions">
      <button type="button" className="prod-secondary" onClick={()=>list(back)}>Back to audiences</button>
      <button type="button" onClick={()=>preview(review.audience,back)}>Refresh preview</button>
@@ -215,6 +246,16 @@ export default function MarketingDefinitions({kind,client,access,onRecovery}){
     <div><dt>Excluded</dt><dd>{review.excludedCount}</dd></div>
    </dl>
    <p>Counts include each matching active CRM record once. Only active primary emails with current consent and no suppression qualify. Excluded addresses stay private.</p>
+   {left?<section className="mk-stack" aria-label="Excluded people">
+    <div className="mk-line"><h3 ref={focus} tabIndex={-1}>Excluded people</h3><small>Page {left.page}</small></div>
+    <p>{left.reasons.map(row=>`${SKIP_REASONS[row.reason]} · ${row.count}`).join(', ')||'Nobody is excluded.'}</p>
+    {left.people.length?<ul className="mk-list" aria-label="Excluded people">{left.people.map(p=><li key={p.partyId} className="mk-identity">
+     <strong>{p.partyName}</strong><small>{SKIP_REASONS[p.reason]}</small></li>)}</ul>:null}
+    {left.page>1||left.hasMore?<div className="fr-actions">
+     {left.page>1?<button type="button" className="prod-secondary" onClick={()=>excluded(left.page-1)}>Previous excluded</button>:null}
+     {left.hasMore?<button type="button" className="prod-secondary" onClick={()=>excluded(left.page+1)}>Next excluded</button>:null}
+    </div>:null}
+   </section>:review.excludedCount?<div><button type="button" className="prod-secondary" onClick={()=>excluded()}>Show who is excluded</button></div>:null}
    <small>Source digest <code>{review.sourceDigest}</code></small>
    <div className="mk-line"><h3>Eligible recipients</h3><small>Page {review.page}</small></div>
    {review.recipients.length?<ul className="mk-list" aria-label="Eligible recipients">{review.recipients.map(r=>

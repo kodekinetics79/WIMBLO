@@ -185,3 +185,13 @@ test('untouched optional filters are sent explicitly as null and new audiences d
  assert.deepEqual(f.calls[0].body,{requestId:f.calls[0].body.requestId,name:audience.name,partyType:'all',expectedVersion:0,tag:null,list:null});
  assert.match(h.html(),/Audience saved/);
 });
+test('a preview can name who is left out and why, without their address, and rejects a list that does not add up',async()=>{
+ const left={audienceId:audience.audienceId,version:1,page:1,excludedCount:2,hasMore:false,reasons:[{reason:'no_email',count:1},{reason:'withdrawn',count:1}],
+  people:[{partyId:randomUUID(),partyName:'Cy',reason:'no_email'},{partyId:randomUUID(),partyName:'Di',reason:'withdrawn'}]};
+ const open=async reply=>{const h=definitions((path,opts,n)=>n===1?listing([audience]):n===2?preview:reply);
+  await h.mount();await h.click('Preview audience');await h.click('Show who is excluded');return h;};
+ const h=await open(left);
+ assert.equal(h.calls.at(-1).path,'/marketing/audiences/'+audience.audienceId+'/excluded?version=1&page=1');
+ assert.match(h.html(),/No email address · 1, Said no · 1/);assert.match(h.html(),/Cy/);assert.match(h.html(),/Di/);
+ assert.doesNotMatch((await open({...left,reasons:[left.reasons[0]]})).html(),/Cy/);
+});

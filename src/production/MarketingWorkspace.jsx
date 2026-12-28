@@ -174,7 +174,7 @@ export function MarketingSession({client,access}){
  return <section className="fr-workspace mk-workspace" aria-label="Marketing">
   <header className="fr-header prod-page-head">
    <div><h1>Marketing</h1><p>Manage email permissions and plan audiences and messages.</p></div>
-   <div className="mk-labels"><span>Sending is disabled.</span>{!canWrite?<span>Read-only</span>:null}</div>
+   {!canWrite?<div className="mk-labels"><span>Read-only</span></div>:null}
   </header>
   <nav className="mk-nav" aria-label="Marketing sections">
    {Object.entries({permissions:'Email permissions',audiences:'Audiences',templates:'Templates',campaigns:'Campaigns'}).map(([value,label])=>

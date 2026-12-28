@@ -4,6 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {mayManage} from './MarketingApi.js';
 import {createDefinitionsApi} from './MarketingDefinitionsApi.js';
 import {draftCommand,approvalCommand,createCampaignApi,confirmSaved} from './MarketingCampaignsApi.js';
+import MarketingSend from './MarketingSend.jsx';
 import MarketingRuns from './MarketingRuns.jsx';
 import MarketingResults from './MarketingResults.jsx';
 import './MarketingCampaigns.css';
@@ -89,7 +90,7 @@ export function CampaignDialog({client,access,detail,preview,approve,recovery,on
     <Message template={detail.template}/>
     <strong>Recipients in the reviewed preview · {preview.eligibleCount}</strong>
     <Digest value={preview.sourceDigest}/>
-    <p>Approval preserves this message and the full recipient list across all pages. No email will be sent.</p>
+    <p>Approval preserves this message and the full recipient list across all pages. Nothing is sent until you send the campaign.</p>
    </div>:pending?<div className="mk-stack">
     <strong>{pending.expected.name}</strong>
     <p>{pending.expected.audienceName} · Audience version {pending.expected.audienceVersion}</p>
@@ -131,7 +132,7 @@ export function CampaignDialog({client,access,detail,preview,approve,recovery,on
 function Status({row}){
  return <div className="mk-labels">
   <span>Version {row.version}</span><span className={row.status==='approved'?'mk-eligible':''}>{row.status==='approved'?'Approved':'Draft'}</span>
-  <span>Not sent</span>
+  {row.status==='approved'?null:<span>Not sent</span>}
  </div>;
 }
 function Recipients({data}){
@@ -266,6 +267,8 @@ export default function MarketingCampaigns({client,access,onRecovery}){
     {!snapshot?<button type="button" onClick={()=>review()}>{preview?'Refresh preview':'Preview recipients'}</button>:null}
     <button type="button" disabled={recoveringRun} className="prod-secondary" onClick={()=>setDialog({})}>Edit campaign</button>
    </div>:null}
+   {snapshot?<MarketingSend key={'send-'+row.campaignId+'-'+row.version} {...{client,access}} campaign={row} current={detail.current}
+    onRecovery={recoverRun} onRefused={refuse}/>:null}
    {snapshot?<MarketingRuns key={row.campaignId+'-'+row.version} {...{client,access}} campaign={row} current={detail.current}
     onRecovery={recoverRun} onRefused={refuse} onHistorical={markHistorical}
     onUnavailable={off=>setNoResults(off?row.campaignId+'-'+row.version:'')}/>:null}
