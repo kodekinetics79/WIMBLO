@@ -17,7 +17,7 @@ const ZONE_SQL=`/*fr-workspace:zone*/ SELECT config->>'displayTimezone' AS zone 
 
 // $1-$5 are the giving summary's gift filter (no date range, fees excluded), $6 the chosen year, $7 the fiscal start month.
 // Gift dates are plain calendar dates, so no time zone moves a gift between years. Gifts after the chosen year are ignored.
-const donors=yearSql=>`WITH counted AS (
+const donors=yearSql=>`WITH counted AS MATERIALIZED (
   SELECT COALESCE(merged.person_id,g.party_id) AS person_id, ${yearSql} AS gift_year, g.gift_date, g.gift_type, g.amount_cents
   FROM fundraising_gifts g ${PEOPLE} WHERE ${GIFT_FILTER}
  ), donors AS (

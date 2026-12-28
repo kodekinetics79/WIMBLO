@@ -1,6 +1,6 @@
-import React,{useMemo,useState} from 'react';
+import React,{useMemo,useRef,useState} from 'react';
 import {selectField,textField} from './FundraisingFields.jsx';
-import {emptyState,inlineError,resourceGate,useResource} from './FundraisingStates.jsx';
+import {emptyState,inlineError,resourceGate,useFocusFirstError,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {linkPath} from './recordLink.js';
@@ -15,17 +15,21 @@ const PAGE=25;
 export default function FundraisingRetention({client,locale,seed}){
   const api=useMemo(()=>createFundraisingApi(client),[client]);
   // An empty year asks the server for the current one in the workspace time zone.
-  const [query,setQuery]=useState({basis:'calendar',year:'',offset:0}),[year,setYear]=useState(''),[error,setError]=useState('');
-  const resource=useResource(signal=>api.donorRetention({...query,limit:PAGE},{signal}),[client,query],seed);
+  const [query,setQuery]=useState({basis:'calendar',year:'',offset:0}),[year,setYear]=useState(''),[error,setError]=useState(''),[tick,setTick]=useState(0);
+  const formRef=useRef(null);
+  useFocusFirstError(formRef,tick);
+  const resource=useResource(signal=>api.donorRetention({...query,limit:PAGE},{signal}),[client,query],seed?.retention);
   const {terms}=useWording();
   const data=resource.data,gate=resourceGate(resource,{loading:'Calculating retention…'}),busy=resource.status==='loading';
   const show=event=>{
     event.preventDefault();
+    if(busy)return;
     const text=year.trim();
-    if(text&&!/^\d{4}$/.test(text)){setError('Enter a four-digit year.');return;}
+    if(text&&!/^\d{4}$/.test(text)){setError('Enter a four-digit year.');setTick(count=>count+1);return;}
     setError('');setQuery(current=>({...current,year:text,offset:0}));
   };
-  const turn=offset=>setQuery(current=>({...current,offset}));
+  // Buttons stay focusable while unavailable (aria-disabled, not disabled), so keyboard focus is not dropped.
+  const turn=(offset,unavailable)=>{if(!busy&&!unavailable)setQuery(current=>({...current,offset}));};
   const money=cents=>formatMoney(cents,data.currency,locale);
   const moneyHeads=()=>[data.priorYearLabel,data.yearLabel].flatMap(label=>[
     <th scope="col" className="fr-num" key={`${label}-cash`}>{label} cash</th>,<th scope="col" className="fr-num" key={`${label}-kind`}>{label} in-kind</th>]);
@@ -53,8 +57,8 @@ export default function FundraisingRetention({client,locale,seed}){
         </table></div>
         <p className="fr-help" role="status">{rows.length?`${offset+1}–${offset+rows.length} of ${total}`:`No rows on this page of ${total}`}</p>
         <div className="fr-actions">
-          <button type="button" className="prod-secondary" disabled={busy||offset===0} onClick={()=>turn(Math.max(0,offset-PAGE))}>Previous page</button>
-          <button type="button" className="prod-secondary" disabled={busy||offset+rows.length>=total} onClick={()=>turn(offset+PAGE)}>Next page</button>
+          <button type="button" className="prod-secondary" aria-disabled={busy||offset===0} onClick={()=>turn(Math.max(0,offset-PAGE),offset===0)}>Previous page</button>
+          <button type="button" className="prod-secondary" aria-disabled={busy||offset+rows.length>=total} onClick={()=>turn(offset+PAGE,offset+rows.length>=total)}>Next page</button>
         </div>
       </>}
       <p className="fr-basis">{data.basisText}</p>
@@ -62,12 +66,13 @@ export default function FundraisingRetention({client,locale,seed}){
   };
   return <section className="fr-overview" aria-labelledby="fr-retention-title">
     <h2 id="fr-retention-title">Donor retention</h2>
-    <form className="fr-filters" aria-label="Retention year" noValidate onSubmit={show}>
+    <form ref={formRef} className="fr-filters" aria-label="Retention year" noValidate onSubmit={show}>
       {selectField({prefix:'fr-retention',name:'basis',label:'Year type',value:query.basis,options:BASES,onChange:event=>setQuery({basis:event.target.value,year:query.year,offset:0})})}
       {textField({prefix:'fr-retention',name:'year',label:'Year',value:year,onChange:event=>setYear(event.target.value),inputMode:'numeric',maxLength:4,error:error||undefined,
         help:'Leave blank for the current year.'})}
-      <div className="fr-actions"><button type="submit" disabled={busy}>Show year</button></div>
+      <div className="fr-actions"><button type="submit" aria-disabled={busy}>Show year</button></div>
     </form>
+    <p className="sr-only" role="status">{!busy&&data?.currency?`Showing ${data.yearLabel} compared with ${data.priorYearLabel}, ${data.basis} year.`:''}</p>
     {gate||<>{resource.status==='error'?inlineError(resource.error,{onReload:resource.reload}):null}{data?.currency?view():data?<p className="fr-basis">{data.basisText}</p>:null}</>}
   </section>;
 }

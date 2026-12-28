@@ -36,9 +36,10 @@ async function fixture(t){
  const owner=poolFor(ownerRole);
  await owner.withAdminSession(async s=>{await applyMigrations(s);for(const grant of applicationRoleGrants(runtimeRole))await s.query(grant);});
  const tenantPool=poolFor(runtimeRole),auditService=createSensitiveAuditService({tenantPool}),moduleService=createModuleService({tenantPool});
- const crm=createCrmRepository({tenantPool,auditService});
+ const crm=createCrmRepository({tenantPool,auditService}),statements=[];
+ const recorded={withTransaction:(tenant,fn,options)=>tenantPool.withTransaction(tenant,session=>fn({query:(sql,values)=>{statements.push({sql,values});return session.query(sql,values);}}),options)};
  const fundraising=createFundraisingService({repository:createFundraisingRepository({tenantPool}),moduleService:allow,
-  retention:createFundraisingRetention({tenantPool,moduleService:allow,clock:()=>new Date('2026-12-27T12:00:00Z')})});
+  retention:createFundraisingRetention({tenantPool:recorded,moduleService:allow,clock:()=>new Date('2026-12-27T12:00:00Z')})});
 
  const world=async()=>{
   const T=randomUUID(),A=randomUUID(),des=randomUUID();
@@ -64,7 +65,7 @@ async function fixture(t){
    await q('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6)',[randomUUID(),JSON.stringify(r),'Reviewed these accidental duplicate records and confirmed the survivor',randomUUID(),'a'.repeat(64),'b'.repeat(64)]);};
   return {T,A,des,input,run,q,person,gift,merge};
  };
- return {fundraising,world};
+ return {fundraising,world,statements};
 }
 
 const group=(donors,priorCashCents,cashCents,priorNoncashCents=0,noncashCents=0)=>({donors,priorCashCents,priorNoncashCents,cashCents,noncashCents});
@@ -115,6 +116,15 @@ test('donor retention counts each legal donor once from posted gifts of the two 
  const moved=await w.gift(fresh,'2024-06-30',5);
  await w.run(()=>f.fundraising.assignGiftFiscalYear({...w.input,giftId:moved,expectedVersion:1,fiscalStartYear:2021,reason:'Belongs to the earlier campaign year'}));
  assert.equal((await report({basis:'fiscal',year:2024})).groups.reactivated.donors,2);
+
+ // The reviewed assignment is looked up once per gift, not once for every use of the gift's year.
+ f.statements.length=0;await report({basis:'fiscal',year:2024});
+ const queries=f.statements.filter(({sql})=>sql.includes('fundraising_gifts'));assert.equal(queries.length,2);
+ const lookups=node=>(node['Relation Name']==='fundraising_fiscal_assignments'?1:0)+(node.Plans??[]).reduce((sum,child)=>sum+lookups(child),0);
+ for(const {sql,values} of queries){
+  const [row]=await w.q(`EXPLAIN (FORMAT JSON) ${sql}`,values);
+  assert.equal(lookups(row['QUERY PLAN'][0].Plan),1);
+ }
 
  // Another organization sees only its own donors.
  const theirs=await f.fundraising.donorRetention({...other.input,basis:'calendar',year:2025});
