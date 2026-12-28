@@ -510,7 +510,8 @@ async function seedAgreed(w,count){
  await w.record(w.identityId,async s=>{
   const source=Array.from({length:count},(_,i)=>({party_id:randomUUID(),contact_id:randomUUID(),request_id:randomUUID(),n:i}));
   const items='jsonb_to_recordset($2::jsonb) AS x(party_id uuid,contact_id uuid,request_id uuid,n int)';
-  const insert=(sql,...more)=>s.query(`${sql} FROM ${items}`,[w.tenantId,JSON.stringify(source),...more]);
+  // In batches: with stale statistics one statement for every row can pass the statement timeout on a slow CI runner.
+  const insert=async(sql,...more)=>{for(let at=0;at<source.length;at+=500)await s.query(`${sql} FROM ${items}`,[w.tenantId,JSON.stringify(source.slice(at,at+500)),...more]);};
   await insert("INSERT INTO parties(tenant_id,party_id,party_type,display_name) SELECT $1,party_id,'person','Agreed '||n");
   await insert("INSERT INTO people(tenant_id,party_id,first_name,last_name) SELECT $1,party_id,'Local','Person'");
   await insert(`INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary)
