@@ -275,6 +275,14 @@ Not yet done against real Postmark. Use a test workspace whose only recipients a
 3. Try a wrong stream ID. The message shows as "Not sent" and leaves after the ID is fixed.
 4. Have the owner confirm the postal address and wording that the law requires where the recipients live.
 
+## Donor portal
+
+Schema 101. Run the migration and the role grants together (the normal migrate command does both). No new setting: donors sign in with a link sent by the system email already configured (Postmark token, sender and `APP_ORIGIN`). Without system email the portal cannot be opened.
+
+An owner or administrator opens it under Fundraising, Settings, Donor portal, and shares the address shown (`<APP_ORIGIN>/donor/<slug>`). While it is closed no donor page or session answers. It also needs the fundraising pack enabled. Stopping a monthly gift from the portal needs the online giving configuration.
+
+A link works once, for 15 minutes; an address gets at most three in any 15 minutes and twenty in 24 hours, and the page looks the same when the limit is reached, so someone who receives nothing should check spam, wait 15 minutes and ask again. A donor's Stop withdraws every email address on their record; their Yes covers only the address they signed in with, and only when it is the primary one. A session lasts one hour. The donor sees gifts, receipts and email choices only when the address belongs to exactly one living person record; an address shared by several records, or held by an organization, shows only that address's own monthly gifts. Staff who enter an address on a person record are giving its owner access to that person's giving, so correct wrong addresses promptly. Online donations that have not yet been recorded as gifts are not listed. Request limits are held in one web process.
+
 ## Operator password reset
 
 A reset link works once, for 30 minutes. With `INVITATION_DELIVERY=email` a person with two-step verification can ask for one by email from the sign-in page ("Forgotten password?"). In every other case, and whenever email is off, only an operator with command-line access to the server can start a reset. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.

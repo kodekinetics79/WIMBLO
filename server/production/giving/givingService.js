@@ -106,14 +106,17 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
  // What the log gets, without anything about the supporter.
  const refused=({tenantId,invoiceId},reason)=>({rejected:{tenantId,invoiceId,reason}});
  const reserveMonth=({tenantId,account,invoiceId},{monthlyId,amountMinor})=>repository.reserveCharge({tenantId,account,monthlyId,invoiceId,amountMinor});
- // Stopped only when the provider says so, also when its answer to the request was lost.
- async function stopMonthly(auth,id){
-  const {monthlyId,account,subscriptionId,state}=await repository.monthlyToStop(auth,id);
-  if(state==='stopped')return {state};
+ // Stopped only when the provider says so, also when its answer to the request was lost. The caller has already decided
+ // that whoever asks may stop this gift.
+ async function stopMonthlyFor({tenantId,monthlyId,account,subscriptionId}){
   try{await connector.stopMonthly({account,subscriptionId});}
   catch{/* It may have stopped all the same. */}
-  if(await follow({tenantId:auth.tenantId,account,monthlyId,subscriptionId})!=='stopped')later('The provider did not stop the monthly gift.');
+  if(await follow({tenantId,account,monthlyId,subscriptionId})!=='stopped')later('The provider did not stop the monthly gift.');
   return {state:'stopped'};
+ }
+ async function stopMonthly(auth,id){
+  const gift=await repository.monthlyToStop(auth,id);
+  return gift.state==='stopped'?{state:gift.state}:stopMonthlyFor({...gift,tenantId:auth.tenantId});
  }
  // The address where a supporter stops a monthly gift, or null for an unknown page.
  async function manageLink(slug){
@@ -188,5 +191,5 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
  }
  const {createPage,updatePage}=repository;
  return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,listDonations:repository.listDonations,record,publicPage,checkout,receive,
-  listMonthly:repository.listMonthly,stopMonthly,manageLink});
+  listMonthly:repository.listMonthly,stopMonthly,stopMonthlyFor,manageLink});
 }

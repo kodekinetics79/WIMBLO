@@ -247,7 +247,7 @@ export function MarketingSession({client,access}){
        <span>{item.action==='grant'?'This grant does not apply to the current contact version.':'This decision was recorded before the contact changed.'}</span>
       </div>:null}
       <p>{item.reason}</p>
-      <small>Decision {item.version} · Contact version {item.contactVersion} · Recorded by <code>{item.actorIdentityId}</code></small>
+      <small>Decision {item.version} · Contact version {item.contactVersion} · {item.chosenBy?`Recorded by the ${item.chosenBy}, as their own choice`:<>Recorded by <code>{item.actorIdentityId}</code></>}</small>
      </li>)}</ol></>:<p>No recorded decisions.</p>}
     {detail.page>1||detail.hasMore?<div className="fr-actions">
      {detail.page>1?<button type="button" className="prod-secondary" onClick={()=>historyPage(detail.page-1)}>Newer decisions</button>:null}

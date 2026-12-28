@@ -12,6 +12,7 @@ import FundraisingReceipts from './FundraisingReceipts.jsx';
 import FundraisingRetention from './FundraisingRetention.jsx';
 import FundraisingAccountingExport from './FundraisingAccountingExport.jsx';
 import FundraisingSettings from './FundraisingSettings.jsx';
+import DonorPortalSettings from './DonorPortalSettings.jsx';
 import FundraisingStatements from './FundraisingStatements.jsx';
 import {errorState,inlineError,loadingState,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
@@ -89,8 +90,9 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
         :active==='import'?<FundraisingImport {...shared} key={shared.currency} referenceStatus={reference.status} reloadReference={reference.reload}/>
         :active==='receipts'?<FundraisingReceipts {...shared}/>
         :active==='statements'?<FundraisingStatements {...shared} synthetic={synthetic} seed={seed?.statements?{statements:seed.statements}:null}/>
-        :<FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} canApprovePolicy={access.canWrite&&access.role==='owner'}
-          seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>}
+        :<><FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} canApprovePolicy={access.canWrite&&access.role==='owner'}
+          seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>
+          {!synthetic&&!client.synthetic?<DonorPortalSettings client={client} canWrite={access.canAdmin}/>:null}</>}
     </div>
   </section>;
 }
