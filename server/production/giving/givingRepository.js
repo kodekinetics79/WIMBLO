@@ -25,6 +25,10 @@ const schemas={
  reserve:z.object({tenantId:uuid,slug,donorName:line(1,200),donorEmail:line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value)),amountMinor:minor}).strict(),
  session:z.object({tenantId:uuid,donationId:uuid,sessionId:providerId}).strict(),
  find:z.union([z.object({tenantId:uuid,account,objectId:providerId}).strict(),z.object({tenantId:uuid,account,donationId:uuid}).strict()]),
+ findMonthly:z.union([z.object({tenantId:uuid,account,monthlyId:uuid}).strict(),z.object({tenantId:uuid,account,subscriptionId:providerId}).strict()]),
+ after:z.string().regex(/^(failing|active|stopped)\.\d{1,17}\.[0-9a-f-]{36}$/).transform(value=>value.split('.')).pipe(z.tuple([z.string(),z.string(),uuid])),
+ monthlyState:z.object({tenantId:uuid,monthlyId:uuid,subscriptionId:providerId,state:z.enum(['active','failing','stopped']),version:z.number().int().positive()}).strict(),
+ charge:z.object({tenantId:uuid,account,monthlyId:uuid,invoiceId:providerId,amountMinor:z.number().int().positive()}).strict(),
  event:z.object({tenantId:uuid,event:z.object({eventId:providerId,type:z.string().regex(/^[a-z0-9_.]{1,100}$/),account,objectId:providerId}).strict(),
   body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable(),paidAt:z.number().int().positive().nullable()}).strict()
   .refine(input=>(input.outcome==='paid')===(input.reference!==null)&&(input.reference===null)===(input.paidAt===null))
@@ -39,7 +43,7 @@ const conflict=message=>persistenceFail(C.CONFLICT,message);
 const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor)}:null;
 // The gift of an online donation is the one keyed by its checkout session, so no column links the two and the unique key
 // of fundraising_gifts stops a second one. The pay date is when the provider took the money, in the workspace's zone.
-const QUEUE=`SELECT d.donation_id,d.session_id,d.status,d.donor_name,d.donor_email,d.amount_minor,d.currency,d.provider_reference,d.reserved_at,
+const QUEUE=`SELECT d.donation_id,d.session_id,d.status,d.donor_name,d.donor_email,d.amount_minor,d.currency,d.provider_reference,d.reserved_at,d.monthly_id,
   p.title,p.designation_id,g.gift_id,g.status AS gift_status,
   (SELECT min(e.provider_paid_at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome='paid') AS paid_at
  FROM online_donations d JOIN giving_pages p ON p.tenant_id=d.tenant_id AND p.page_id=d.page_id
@@ -52,9 +56,10 @@ const dayIn=(zone,at)=>{
 };
 const queued=(row,zone)=>({donationId:row.donation_id,sessionId:row.session_id,status:row.status,donorName:row.donor_name,donorEmail:row.donor_email,
  amountCents:Number(row.amount_minor),currency:row.currency,reference:row.provider_reference,pageTitle:row.title,designationId:row.designation_id??null,
- paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null});
+ paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null,monthly:row.monthly_id!==null});
 const donation=row=>row?{donationId:row.donation_id,sessionId:row.session_id,account:row.provider_account_id,amountMinor:Number(row.amount_minor),
  currency:row.currency,status:row.status,reference:row.provider_reference}:null;
+const monthlyGift=row=>row?{monthlyId:row.monthly_id,account:row.provider_account_id,subscriptionId:row.subscription_id,state:row.state,version:row.version,currency:row.currency}:null;
 
 export function createGivingRepository({tenantPool,moduleService,auditService}){
  const access=createPaymentAccess({tenantPool,moduleService,auditService});
@@ -142,26 +147,56 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    return queued(row,await zoneOf(ctx));
   });
  }
+ // Failing first. One that was never paid is not a monthly gift yet. The next page starts after the place of the last row
+ // as it was read, so a gift that changes in between moves nothing else.
+ async function listMonthly(auth,after){
+  const [state,at,id]=after===undefined?[null,null,null]:parse(schemas.after,after);
+  return access(auth,'read',async ctx=>{
+   const zone=await zoneOf(ctx),{rows}=await ctx.db.query(`/*giving:monthly*/ SELECT m.monthly_id,m.donor_name,m.donor_email,m.amount_minor,m.currency,m.state,m.state_at,p.title,o.at
+     FROM online_monthly_gifts m JOIN giving_pages p ON p.tenant_id=m.tenant_id AND p.page_id=m.page_id
+     CROSS JOIN LATERAL (SELECT array_position(ARRAY['failing','active','stopped'],m.state) AS place,(extract(epoch FROM m.state_at)*1000000)::bigint AS at) o
+     WHERE m.tenant_id=$1 AND m.state<>'started'
+      AND ($2::text IS NULL OR (o.place,-o.at,m.monthly_id)>(array_position(ARRAY['failing','active','stopped'],$2::text),-$3::bigint,$4::uuid))
+     ORDER BY o.place,-o.at,m.monthly_id LIMIT ${QUEUE_LIMIT+1}`,[ctx.tenantId,state,at,id]);
+   const last=rows.length>QUEUE_LIMIT?rows[QUEUE_LIMIT-1]:null;
+   return {items:rows.slice(0,QUEUE_LIMIT).map(row=>({monthlyId:row.monthly_id,donorName:row.donor_name,donorEmail:row.donor_email,amountCents:Number(row.amount_minor),
+     currency:row.currency,pageTitle:row.title,state:row.state,since:dayIn(zone,row.state_at)})),next:last&&[last.state,last.at,last.monthly_id].join('.')};
+  });
+ }
+ // The request to stop is audited here; whether it worked is the provider's to say. Read access is enough: the provider goes
+ // on charging while Payments is suspended or retiring, and a workspace must be able to end that.
+ async function monthlyToStop(auth,id){
+  const monthlyId=parse(uuid,id);
+  return access(auth,'read',async ctx=>{
+   const {rows:[row]}=await ctx.db.query("/*giving:stop*/ SELECT * FROM online_monthly_gifts WHERE tenant_id=$1 AND monthly_id=$2 AND state<>'started'",[ctx.tenantId,monthlyId]);
+   if(!row)missing('monthly gift');
+   if(row.state!=='stopped')await ctx.audit(randomUUID(),'giving.monthly.stop','monthly_gift',monthlyId,{state:row.state});
+   return monthlyGift(row);
+  });
+ }
 
  // Null for every page that cannot take money now, whatever the reason.
  async function publicPage(value){
   return slug.safeParse(value).success?tenantPool.withAdminSession(db=>lookup(db,value)):null;
  }
- async function reserve(value){
+ // What a supporter is about to pay on an open page: a donation, or the promise of a monthly gift.
+ async function begin(value,table,key){
   const input=parse(schemas.reserve,value),{tenantId}=input;
   return tenantPool.withTransaction(tenantId,async db=>{
    const open=await lookup(db,input.slug);
    if(open?.tenantId!==tenantId)missing('giving page');
    if(input.amountMinor<open.minimumMinor||input.amountMinor>open.maximumMinor)persistenceFail(C.INVALID,'The amount is outside the limits of this page.');
-   const donationId=randomUUID();
-   const {rows:[saved]}=await db.query(`/*giving:reserve*/ INSERT INTO online_donations(tenant_id,donation_id,page_id,provider,provider_account_id,donor_name,donor_email,amount_minor,currency)
+   const id=randomUUID();
+   const {rows:[saved]}=await db.query(`/*giving:reserve*/ INSERT INTO ${table}(tenant_id,${key},page_id,provider,provider_account_id,donor_name,donor_email,amount_minor,currency)
     SELECT p.tenant_id,$3,p.page_id,a.provider,a.provider_account_id,$5,$6,$7,p.currency FROM giving_pages p JOIN giving_accounts a ON a.tenant_id=p.tenant_id AND a.provider=$4
     WHERE p.tenant_id=$1 AND p.public_slug=$2 RETURNING provider_account_id`,
-    [tenantId,input.slug,donationId,PROVIDER,input.donorName,input.donorEmail,input.amountMinor]);
+    [tenantId,input.slug,id,PROVIDER,input.donorName,input.donorEmail,input.amountMinor]);
    if(!saved)missing('giving page');
-   return {donationId,account:saved.provider_account_id,amountMinor:input.amountMinor,currency:open.currency,title:open.title};
+   return {id,account:saved.provider_account_id,amountMinor:input.amountMinor,currency:open.currency,title:open.title};
   });
  }
+ const reserve=async value=>{const {id,...saved}=await begin(value,'online_donations','donation_id');return {donationId:id,...saved};};
+ const reserveMonthly=async value=>{const {id,...saved}=await begin(value,'online_monthly_gifts','monthly_id');return {monthlyId:id,...saved};};
  async function recordSession(value){
   const {tenantId,donationId,sessionId}=parse(schemas.session,value);
   return tenantPool.withTransaction(tenantId,async db=>{
@@ -183,6 +218,32 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
   const input=parse(schemas.find,value);
   return tenantPool.withTransaction(input.tenantId,db=>about(db,input));
  }
+ async function findMonthly(value){
+  const {tenantId,account:id,monthlyId=null,subscriptionId=null}=parse(schemas.findMonthly,value);
+  return tenantPool.withTransaction(tenantId,async db=>monthlyGift((await db.query(`/*giving:find-monthly*/ SELECT * FROM online_monthly_gifts
+   WHERE tenant_id=$1 AND (monthly_id=$2 OR subscription_id=$5) AND provider=$3 AND provider_account_id=$4`,[tenantId,monthlyId,PROVIDER,id,subscriptionId])).rows[0]));
+ }
+ // False when another event saved first. The state was read from the provider after this version, so it is read again.
+ async function saveMonthlyState(value){
+  const {tenantId,monthlyId,subscriptionId,state,version}=parse(schemas.monthlyState,value);
+  return tenantPool.withTransaction(tenantId,async db=>(await db.query(`/*giving:monthly-state*/ UPDATE online_monthly_gifts SET subscription_id=$3,state=$4,state_at=now(),version=version+1
+   WHERE tenant_id=$1 AND monthly_id=$2 AND version=$5 RETURNING version`,[tenantId,monthlyId,subscriptionId,state,version])).rows.length===1);
+ }
+ // The donation of one month. The invoice ID takes the place of a session ID, so its unique key allows one for each invoice.
+ async function reserveCharge(value){
+  const {tenantId,account:id,monthlyId,invoiceId,amountMinor}=parse(schemas.charge,value);
+  return tenantPool.withTransaction(tenantId,async db=>{
+   await db.query(`/*giving:reserve-charge*/ INSERT INTO online_donations(tenant_id,donation_id,page_id,provider,provider_account_id,donor_name,donor_email,amount_minor,currency,session_id,monthly_id)
+    SELECT m.tenant_id,$3,m.page_id,m.provider,m.provider_account_id,m.donor_name,m.donor_email,$5,m.currency,$4,m.monthly_id FROM online_monthly_gifts m
+    WHERE m.tenant_id=$1 AND m.monthly_id=$2 AND m.provider=$6 AND m.provider_account_id=$7 ON CONFLICT (tenant_id,provider,session_id) DO NOTHING`,
+    [tenantId,monthlyId,randomUUID(),invoiceId,amountMinor,PROVIDER,id]);
+   return await about(db,{tenantId,account:id,objectId:invoiceId})??missing('monthly gift');
+  });
+ }
+ // The account a supporter's monthly gift is on, also when the page no longer takes money.
+ async function manageAccount(value){
+  return slug.safeParse(value).success?tenantPool.withAdminSession(async db=>(await db.query('/*giving:manage*/ SELECT public.wimblo_crm_giving_page_account($1) AS id',[value])).rows[0].id):null;
+ }
  async function recordEvent(value){
   const {tenantId,event,body,outcome,reference,paidAt}=parse(schemas.event,value),digest=createHash('sha256').update(body).digest('hex');
   return tenantPool.withTransaction(tenantId,async db=>{
@@ -203,5 +264,6 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    return {donationId:found.donationId,status,replayed:false};
   });
  }
- return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent});
+ return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
+  reserveMonthly,findMonthly,saveMonthlyState,reserveCharge,listMonthly,monthlyToStop,manageAccount});
 }

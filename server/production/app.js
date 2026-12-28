@@ -191,7 +191,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentOfflineService:createOfflinePaymentService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   paymentStatusService:createPaymentStatusService({tenantPool,auditService}),
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
-  givingService:config.giving?createGivingService({repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null,
+  givingService:config.giving?createGivingService({repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null,
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
@@ -307,7 +307,9 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.post('/api/intelligence/policy',integerCommand);
  app.use('/api/giving',integerCommand);
  // Before the general parser: the provider signs the raw bytes, and a public request needs far less room.
- if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({})});
+ if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({}),manageLimit:rateLimit({}),
+  onRejected:(req,res,rejected)=>emit(req,res,'giving_invoice_rejected',200,'INVOICE_REJECTED',rejected),
+  onManageFailure:(req,res,error)=>emit(req,res,'server_error',503,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR')});
  // Ticket prices and credits.
  app.use('/api/events',integerCommand);
  app.use(express.json({limit:'64kb',strict:true,type:'application/json'}));
