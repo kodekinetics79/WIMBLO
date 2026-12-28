@@ -22,7 +22,7 @@ function statefulComponent(path,dependencies={}){
  let index=0,state=[],effects=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};
  const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='react'?mock:id.endsWith('.css')?{}:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};
+ const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./giftBatchStore.js'?{clearGiftBatches(){}}:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects};
 }

@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useMemo,useState} from 'react';
 import {RecognitionDirectory} from './FundraisingRecognition.jsx';
 import FundraisingCampaigns from './FundraisingCampaigns.jsx';
 import FundraisingDesignations from './FundraisingDesignations.jsx';
@@ -17,6 +17,7 @@ import {errorState,inlineError,loadingState,useResource} from './FundraisingStat
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
 import {createGiftBatch} from './giftBatch.js';
+import {giftBatchFor} from './giftBatchStore.js';
 import {todayIn} from './fundraisingForms.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
@@ -35,16 +36,10 @@ export default function FundraisingWorkspace(props){
 
 // Everything behind the capability check. Settings load first: until they exist every gift, campaign and pledge route
 // answers CONFLICT, so an unconfigured organization sees setup (owner/admin) or a plain explanation (everyone else).
-function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone}){
+function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone,batchOwner=null}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),donors=useMemo(()=>createDonorDirectory(client,seed?.donors),[client]);
-  // Held here so the typed rows survive a change of tab.
-  const batch=useMemo(()=>createGiftBatch({api,today:today||todayIn(timeZone)}),[api]);
-  useEffect(()=>{
-    if(typeof window==='undefined')return undefined;
-    const warn=event=>{if(batch.unposted()){event.preventDefault();event.returnValue='';}};
-    window.addEventListener('beforeunload',warn);
-    return()=>window.removeEventListener('beforeunload',warn);
-  },[batch]);
+  // Kept outside the screen for this person and organization (see giftBatchStore.js).
+  const batch=useMemo(()=>giftBatchFor(batchOwner,()=>createGiftBatch({api,today:()=>today||todayIn(timeZone)})),[api,batchOwner]);
   const settings=useResource(signal=>api.getSettings({signal}),[client],seed?.settings);
   const configured=settings.data?.configured===true;
   const reference=useResource(async signal=>configured?{campaigns:await api.listAllCampaigns(null,{signal}),designations:await api.listAllDesignations(null,{signal})}:NO_REFERENCE,[client,configured],seed?.reference);

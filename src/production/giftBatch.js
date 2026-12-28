@@ -1,6 +1,6 @@
 // A stack of cheques or cash typed in one go. Each row is posted through the ordinary single-gift route with its own
 // Idempotency-Key, so the server's validation, permissions, audit and replay rules apply unchanged.
-// State lives here, not in the screen, so switching fundraising tabs keeps the typed rows and their keys.
+// State lives here, not in the screen, so leaving the screen keeps the typed rows and their keys (see giftBatchStore.js).
 import {describeFundraisingError} from './fundraisingApi.js';
 import {blankDraft,validateGiftDraft} from './fundraisingGiftDraft.js';
 import {formatMoney,parseMoneyToCents,sumCents} from './fundraisingMoney.js';
@@ -26,11 +26,22 @@ function controlProblem(rows,expected,{currency,locale}){
   return '';
 }
 
+// Where focus goes when a row is removed: the next row that can still be worked on, else the one before, else Add row.
+export function focusAfterRemove(rows,id){
+  if(rows.length<2)return null;
+  const at=rows.findIndex(row=>row.id===id),open=row=>row.status!=='posted';
+  const next=rows.slice(at+1).find(open)??rows.slice(0,at).reverse().find(open);
+  return next?rowFocus(next):'fr-batch-add';
+}
+export const rowFocus=row=>`fr-batch-${row.id}-${row.status==='unknown'?'remove':row.donor?'amount':'donor'}`;
+
 export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
-  let lastId=0,state;
+  const day=typeof today==='function'?today:()=>today;
+  let lastId=0,state,stopRequested=false;
   const listeners=new Set();
   const row=(previous)=>({
-    id:++lastId,donor:null,amount:'',externalRef:'',giftDate:previous?.giftDate??today,paymentMethod:previous?.paymentMethod??'check',designationId:previous?.designationId??'',
+    // Only a date someone typed is carried down; otherwise a new row is dated the day it is made.
+    id:++lastId,donor:null,amount:'',externalRef:'',giftDate:previous?.dated?previous.giftDate:day(),dated:Boolean(previous?.dated),paymentMethod:previous?.paymentMethod??'check',designationId:previous?.designationId??'',
     status:'draft',errors:{},message:'',key:null,body:null
   });
   const fresh=()=>({rows:[row()],expected:{count:'',total:''},posting:false,result:null});
@@ -46,6 +57,7 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
 
   async function post(options){
     if(state.posting)return;
+    stopRequested=false;
     const pending=state.rows.filter(item=>item.status!=='posted'&&!isBlankRow(item));
     if(!pending.length)return;
     // An unconfirmed row is sent again exactly as it was; everything else is checked before anything is sent.
@@ -58,7 +70,7 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
     set({rows,posting:true,result:null});
     let stopped=false;
     for(const {id,status} of pending){
-      if(stopped){result[status==='unknown'?'unknown':'notSent'].push(id);continue;}
+      if(stopped||stopRequested){result[status==='unknown'?'unknown':'notSent'].push(id);continue;}
       const current=state.rows.find(item=>item.id===id);
       const body=status==='unknown'?current.body:checked.get(id).payload;
       // Same body, same key: a retry replays. A changed body needs a new key.
@@ -69,12 +81,14 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
         patchRow(id,{status:'posted'});result.posted.push(id);
       }catch(error){
         const described=describeFundraisingError(error);
-        // Only these answers come from the recording step itself. After a lost answer, nothing else settles the row.
-        const settled=[400,404,409].includes(error?.status);
-        const unknown=!settled&&(status==='unknown'||!error?.status||error.status>=500);
+        // "Not recorded" needs a readable refusal. A lost, unreadable or timed-out answer is not one.
+        const refused=error?.status>=400&&error.status<500&&error.status!==408&&error.code!=='UNREADABLE_RESPONSE';
+        // After a lost answer only the server confirming the gift settles the row: a refusal cannot be told apart from
+        // one made before the Idempotency-Key lookup, or while the first request was still running.
+        const unknown=status==='unknown'||!refused;
         patchRow(id,{status:unknown?'unknown':'failed',message:described.message||'The request was interrupted.'});
         result[unknown?'unknown':'failed'].push(id);
-        stopped=!settled;
+        stopped=!refused||![400,404,409].includes(error.status);
       }
     }
     set({posting:false,result});
@@ -84,6 +98,13 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
     get:()=>state,
     subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
     post,
+    // Send nothing further; the row already in flight still records its outcome.
+    stop(){stopRequested=true;},
+    refreshDates(){
+      if(state.posting)return;
+      const date=day(),stale=item=>isBlankRow(item)&&!item.dated&&item.giftDate!==date;
+      if(state.rows.some(stale))set({rows:state.rows.map(item=>stale(item)?{...item,giftDate:date}:item)});
+    },
     addRow(){
       if(state.posting||state.rows.length>=MAX_BATCH_ROWS)return null;
       const next=row(state.rows.at(-1));
@@ -91,7 +112,7 @@ export function createGiftBatch({api,today='',newKey=()=>crypto.randomUUID()}){
       return next.id;
     },
     setRow(id,patch){
-      if(editable(state.rows.find(item=>item.id===id)))patchRow(id,{...patch,status:'draft',errors:{},message:''});
+      if(editable(state.rows.find(item=>item.id===id)))patchRow(id,{...patch,...('giftDate' in patch?{dated:true}:{}),status:'draft',errors:{},message:''});
     },
     removeRow(id){
       const item=state.rows.find(entry=>entry.id===id);
