@@ -31,6 +31,8 @@ export const MAX_ARCHIVE_BYTES=128*1024*1024;
 
 const MEMBERSHIP_REFERENCES=Object.freeze({
  party_contact_holds:['actor_identity_id'],
+ crm_households:['created_by_identity_id','updated_by_identity_id'],
+ crm_household_members:['joined_by_identity_id','left_by_identity_id'],
  marketing_requests:['actor_identity_id'],marketing_contact_events:['actor_identity_id'],
  marketing_audiences:['actor_identity_id'],marketing_templates:['actor_identity_id'],marketing_campaigns:['actor_identity_id'],
  marketing_test_runs:['actor_identity_id'],

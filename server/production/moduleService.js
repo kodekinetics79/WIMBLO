@@ -18,11 +18,11 @@ const entry=(code,name,dependencies=[],evidence=implementation.unavailable('Oper
 };
 export const CAPABILITY_CATALOG=Object.freeze([
  entry('core','CRM Core',[],implementation.available({
-  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86'],
+  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86','97'],
   routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships'],
   tables:['parties','people','organizations','contact_points','relationships','crm_*','marketing_contact_events','party_contact_holds',
    'wimblo_platform.core_teams','wimblo_platform.core_team_members','wimblo_platform.core_roles'],
-  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx',
+  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx','src/production/Household.jsx',
    'src/production/RelationshipProfile.jsx','src/production/DirectoryWorkspace.jsx','src/production/ReportsWorkspace.jsx','src/production/ReportSchedules.jsx',
    'src/production/AuditWorkspace.jsx','src/production/WorkspaceSettings.jsx','src/production/WorkspaceModules.jsx','src/production/WorkspaceAccess.jsx',
    'src/production/ConstituentImport.jsx','src/production/InvitationAcceptance.jsx','src/production/WorkspaceConnection.jsx',

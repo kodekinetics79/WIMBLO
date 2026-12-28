@@ -40,7 +40,7 @@ export const TENANT_TABLES=Object.freeze([
  ,'intelligence_requests','intelligence_policy_events'
  ,'crm_party_merges','crm_report_schedules'
  ,'crm_field_definitions','crm_party_profiles','crm_directory_views'
- ,'crm_connections','crm_notices','party_contact_holds'
+ ,'crm_connections','crm_notices','party_contact_holds','crm_households','crm_household_members'
 ]);
 // The tenant role may read these but never write them. `tenants` carries the lifecycle (status, retention,
 // scheduled deletion) and residency of the tenant itself; a role that serves tenant traffic must not be able to
@@ -66,7 +66,7 @@ const MARKETING_TABLES=['marketing_requests','marketing_contact_events','marketi
 const EVENT_TABLES=['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'];
 const PROTECTED_TABLE_GRANTS=Object.freeze([...EVENT_TABLES,...VOLUNTEER_TABLES,...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...ONLINE_GIVING_TABLES,...INTELLIGENCE_TABLES,'sales_products','crm_notices','crm_report_schedules','crm_party_merges','tenants','wimblo_platform.sensitive_audit','object_metadata']);
 const APPEND_ONLY_TENANT_TABLES=Object.freeze(['grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','fundraising_receipt_policies','grant_events','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_document_files','party_contact_holds']);
-const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_connections','crm_party_profiles','crm_directory_views','crm_documents','crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
+const MUTABLE_NO_DELETE_TENANT_TABLES=Object.freeze(['crm_households','crm_household_members','crm_connections','crm_party_profiles','crm_directory_views','crm_documents','crm_subjects','crm_tasks','crm_notes','crm_saved_reports','crm_import_batches','crm_import_source_mappings',
  'fundraising_settings','fundraising_receipt_counters','fundraising_campaigns','fundraising_designations','fundraising_pledges','fundraising_gifts','fundraising_receipts',
  'grant_applications','grant_documents','grant_milestones','grant_gift_links','fundraising_annual_receipts','fundraising_fiscal_assignments','fundraising_giving_statements']);
 // fundraising_gift_allocations keeps full CRUD on purpose: a gift correction replaces its allocation lines.
@@ -384,7 +384,7 @@ export async function assertRowLevelSecurityEffective(session){
   ...['tenant_id','event_id','credential_id','party_id','occurred_at'].map(column_name=>({target:'crm_notices',column_name,privilege:'UPDATE'})),
   ...['DELETE','TRUNCATE'].map(privilege=>({target:'crm_report_schedules',privilege})),
   ...['tenant_id','schedule_id','report_id','report_version','owner_identity_id','due_at','created_at','series_id','series_index','series_count','frequency'].map(column_name=>({target:'crm_report_schedules',column_name,privilege:'UPDATE'})),
-  ...['crm_field_definitions','crm_party_profiles','crm_directory_views'].flatMap(target=>['DELETE','TRUNCATE'].map(privilege=>({target,privilege}))),
+  ...['crm_field_definitions','crm_party_profiles','crm_directory_views','crm_households','crm_household_members'].flatMap(target=>['DELETE','TRUNCATE'].map(privilege=>({target,privilege}))),
   {target:'crm_field_definitions',privilege:'UPDATE'},
   ...TENANT_READ_ONLY_TABLES.flatMap(target=>['INSERT','UPDATE','DELETE','TRUNCATE'].map(privilege=>({target,privilege}))),
   ...['DELETE','TRUNCATE'].map(privilege=>({target:'object_metadata',privilege})),
