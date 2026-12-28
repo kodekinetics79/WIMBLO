@@ -199,7 +199,7 @@ The page removes the code from the address bar before its first request, but the
 
 Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 95 must be in place first.
 
-In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added. An endpoint for your own account only never reports a gift.
+In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed` (event registrations), and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added, and one made before schema 100 needs `charge.dispute.closed`. An endpoint for your own account only never reports a gift.
 
 An owner or administrator starts the charity's Stripe account with `POST /api/giving/account/onboarding` and opens the returned link. The link works once and briefly; ask again for a new one, the account stays the same. A stored account cannot be replaced.
 

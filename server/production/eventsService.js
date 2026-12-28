@@ -22,7 +22,7 @@ const actions={
   new Set(draft.ticketTypes.map(ticket=>ticket.name.normalize('NFKC').toLowerCase())).size===draft.ticketTypes.length),
  register:z.object({requestId:id,partyId:id,ticketTypeId:id}).strict(),
  cancel:update.extend({reason:label(500,3)}),
- 'public-page':z.object({requestId:id,status:z.enum(['open','closed'])}).strict(),
+ 'public-page':z.object({requestId:id,status:z.enum(['open','closed']),dailyLimit:z.number().int().min(1).max(10000).optional()}).strict(),
  'add-online':z.object({requestId:id,partyId:id}).strict(),
  'release-online':z.object({requestId:id}).strict(),
  'check-in':update,close:update
@@ -38,7 +38,24 @@ function authorize(auth,action){
    !['owner','admin','staff','viewer'].includes(role)||(action!=='read'&&role==='viewer')||(['close','public-page'].includes(action)&&role==='staff'))
   fail(C.ISOLATION,'This event action is unavailable.');
 }
-export function createEventsService({repository}){
+// The provider is asked before the change is made, never inside its transaction. Without a connector there are no payments.
+export function createEventsService({repository,connector=null}){
+ async function asked(work){
+  try{return await work();}
+  catch{fail(C.UNAVAILABLE,'The payment provider did not answer. Try again.');}
+ }
+ async function ready(input){
+  const account=await repository.paymentAccount(input);
+  if(account&&await asked(()=>connector.accountStatus({account}))!=='finished')
+   fail(C.CONFLICT,'Finish setting up Stripe before you take payments.');
+ }
+ // An unpaid place is given up only once its payment page can take no money.
+ async function closePayment(input){
+  const open=await repository.openPayment(input);
+  if(open&&await asked(()=>connector.expireRegistrationSession(open))==='complete')
+   fail(C.CONFLICT,'They have already paid. Refresh the event in a moment.');
+ }
+ const before=input=>input.action==='public-page'&&input.body.status==='open'?ready:input.action==='release-online'?closePayment:null;
  return Object.freeze({
   list({auth}){authorize(auth,'read');return repository.list({auth});},
   get({auth,eventId}){authorize(auth,'read');return repository.get({auth,eventId:parse(id,eventId)});},
@@ -50,7 +67,8 @@ export function createEventsService({repository}){
    if(action!=='create')input.eventId=parse(id,eventId);
    if(action==='check-in'||action==='cancel')input.registrationId=parse(id,registrationId);
    if(action==='add-online'||action==='release-online')input.onlineId=parse(id,onlineId);
-   return repository.mutate(input);
+   const check=connector&&before(input);
+   return check?check(input).then(()=>repository.mutate(input)):repository.mutate(input);
   }
  });
 }

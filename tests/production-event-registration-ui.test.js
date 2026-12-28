@@ -18,9 +18,9 @@ function component(name){
 const eventId=randomUUID(),ticketTypeId=randomUUID(),now='2026-10-10T12:00:00.000Z';
 const event={eventId,name:'Gala',location:'Hall',startsAt:now,endsAt:'2026-10-10T16:00:00.000Z',capacity:5,status:'open',version:1,confirmedCount:0,waitlistedCount:0,checkedInCount:0};
 const ticket={ticketTypeId,name:'Seat',capacity:5,confirmedCount:0,waitlistedCount:0,priceMinor:5000,currency:'USD',currencyScale:2};
-const online=(over={})=>({onlineId:randomUUID(),ticketTypeId,name:'Sam Lee',email:'sam@example.invalid',amountMinor:5000,currency:'USD',currencyScale:2,status:'confirmed',paid:true,createdAt:now,...over});
+const online=(over={})=>({onlineId:randomUUID(),ticketTypeId,name:'Sam Lee',email:'sam@example.invalid',amountMinor:5000,currency:'USD',currencyScale:2,status:'confirmed',paid:true,refundedMinor:0,disputed:false,added:false,createdAt:now,...over});
 const paid=online(),held=online({name:'Jo Park',status:'held',paid:false}),late=online({name:'Kim Day',status:'full'});
-const detail={event,ticketTypes:[ticket],registrations:[],history:[],publicPage:{status:'open',slug:'gala-0123456789ab'},online:[paid,held,late]};
+const detail={event,ticketTypes:[ticket],registrations:[],history:[],publicPage:{status:'open',slug:'gala-0123456789ab',dailyLimit:200},online:[paid,held,late]};
 const access=role=>eventAccess({membership:{role,membershipId:randomUUID()}},false);
 const html=(role,over={})=>renderToStaticMarkup(React.createElement(component('EventsWorkspace').EventDetail,{detail:{...detail,...over},access:access(role)}));
 const person={partyId:randomUUID(),displayName:'Sam Lee'};
@@ -52,6 +52,37 @@ test('the commands name the registrant and are checked against the refreshed eve
   assert.deepEqual(await createEventsApi({request:async()=>result}).save(command),result);
  assert.match(saveMessage(toggle,answer(toggle),{...detail,publicPage:{...detail.publicPage,status:'closed'}}),/turned off/);
  assert.match(saveMessage(release,answer(release),{...detail,online:[paid,late]}),/released/);
+});
+
+test('refunds, disputes and cancelled attendees are named, with what staff can still do',()=>{
+ const partly=online({name:'Ann One',refundedMinor:1000}),disputed=online({name:'Bo Two',disputed:true}),
+  refunded=online({name:'Cy Three',status:'review',refundedMinor:5000,added:true}),cancelled=online({name:'Di Four',added:true});
+ const text=html('owner',{online:[partly,disputed,refunded,cancelled]});
+ assert.match(text,/USD 10\.00 refunded/);assert.match(text,/Disputed/);assert.match(text,/Refunded in full/);assert.match(text,/Attendee cancelled/);
+ assert.equal((text.match(/>Add to event</g)||[]).length,3,'partly refunded, disputed and cancelled can be added');
+ assert.equal((text.match(/>Clear</g)||[]).length,1);assert.equal((text.match(/>Release place</g)||[]).length,2,'a cancelled attendee holds no place');
+});
+
+test('a closed event still lets staff add and release the people who registered',()=>{
+ const closed={...detail,event:{...event,status:'closed'}};
+ const text=html('staff',{event:closed.event});
+ assert.match(text,/>Add to event</);assert.match(text,/>Release place</);
+ assert.doesNotMatch(html('owner',{event:closed.event,publicPage:{...detail.publicPage,status:'closed'}}),/Turn on page|Turn off page|Change daily limit/);
+ assert.equal(eventCommand('add-online',closed,paid,{person}).path,`/events/${eventId}/online/${paid.onlineId}/add`);
+ assert.equal(eventCommand('release-online',closed,held,{}).path,`/events/${eventId}/online/${held.onlineId}/release`);
+ assert.throws(()=>eventCommand('public-page',closed,{status:'open'},{}),/closed/);
+ const dialog=component('EventsDialog').default;
+ const close=renderToStaticMarkup(React.createElement(dialog,{action:'close',detail,registration:{},access:access('owner'),client:{}}));
+ assert.match(close,/3 public registrations are not yet added/);
+});
+
+test('the daily limit is shown and can be changed',()=>{
+ assert.match(html('owner'),/Change daily limit/);
+ const command=eventCommand('public-page',detail,{status:'open'},{dailyLimit:'500'});
+ assert.deepEqual(command.body,{requestId:command.body.requestId,status:'open',dailyLimit:500});
+ assert.throws(()=>eventCommand('public-page',detail,{status:'open'},{dailyLimit:'0'}),/1 to 10,000/);
+ const dialog=renderToStaticMarkup(React.createElement(component('EventsDialog').default,{action:'public-page',detail,registration:{status:'open'},access:access('owner'),client:{}}));
+ assert.match(dialog,/per day/);assert.match(dialog,/value="200"/);
 });
 
 test('an attendee who paid online owes nothing, and the response is verified',async()=>{

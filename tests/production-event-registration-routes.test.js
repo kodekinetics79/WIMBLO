@@ -33,7 +33,7 @@ function records(){
    const ticket=tickets.find(t=>t.ticketTypeId===input.ticketTypeId);
    if(!ticket)persistenceFail(C.NOT_FOUND,'missing');
    const row={onlineId:randomUUID(),requestKey:input.requestKey,status:ticket.priceMinor?'held':'confirmed',amountMinor:ticket.priceMinor,currency:ticket.currency,
-    account:ticket.priceMinor?page.account:null,title:page.name,ticketName:ticket.name,email:input.email,heldUntil:ticket.priceMinor?'2027-01-01T00:45:00.000Z':null,replayed:false,sessionId:null,reference:null};
+    account:ticket.priceMinor?page.account:null,title:page.name,ticketName:ticket.name,email:input.email,heldUntil:ticket.priceMinor?new Date(Date.now()+45*60_000).toISOString():null,replayed:false,sessionId:null,reference:null};
    rows.set(row.onlineId,row);return {...row};
   },
   async recordSession({onlineId,sessionId}){calls.push(['recordSession',sessionId]);rows.get(onlineId).sessionId=sessionId;},
@@ -41,24 +41,29 @@ function records(){
    const row=[...rows.values()].find(r=>r.account===account&&(objectId!==null&&(r.sessionId===objectId||r.reference===objectId)||r.onlineId===onlineId));
    return row?{...row}:null;
   },
-  async recordEvent({onlineId,event,outcome,reference}){
-   events.push({onlineId,event,outcome});const row=rows.get(onlineId);row.status=outcome==='paid'?'confirmed':'review';row.reference??=reference;return {status:row.status,replayed:false};
+  async stale(){return [];},
+  async abandon({onlineId}){calls.push(['abandon',onlineId]);rows.get(onlineId).status='released';return {released:true};},
+  async recordEvent({onlineId,event,outcome,reference,refundedMinor,disputed}){
+   events.push({onlineId,event,outcome,refundedMinor,disputed});const row=rows.get(onlineId);
+   if(outcome==='paid')row.status='confirmed';row.reference??=reference;return {status:row.status,replayed:false};
   }
  }};
 }
 function stripe(){
- const sessions=new Map(),keys=new Map(),charges=new Map(),calls=[];
- return {sessions,charges,calls,client:{webhooks:signer,checkout:{sessions:{
+ const sessions=new Map(),keys=new Map(),charges=new Map(),disputes=new Map(),calls=[],state={refuse:null};
+ return {sessions,charges,disputes,calls,state,client:{webhooks:signer,checkout:{sessions:{
   create:async(params,options)=>{calls.push(['checkout',params,options]);
+   if(state.refuse)throw state.refuse;
    if(!keys.has(options.idempotencyKey)){
     const id='cs_test_'+(sessions.size+1),amount=params.line_items[0].price_data.unit_amount;
     sessions.set(id,{id,livemode:false,mode:'payment',status:'complete',payment_status:'paid',client_reference_id:null,metadata:params.metadata,amount_total:amount,currency:'usd',
      payment_intent:{latest_charge:{id:'ch_'+id,created:1798675200,paid:true,amount_captured:amount,amount_refunded:0,disputed:false}}});
-    charges.set('ch_'+id,{id:'ch_'+id,metadata:params.payment_intent_data.metadata});keys.set(options.idempotencyKey,id);
+    charges.set('ch_'+id,{id:'ch_'+id,metadata:params.payment_intent_data.metadata,amount,amount_refunded:0,disputed:false});keys.set(options.idempotencyKey,id);
    }
    const id=keys.get(options.idempotencyKey);return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
   retrieve:async id=>{calls.push(['session',id]);return sessions.get(id);}}},
-  charges:{retrieve:async id=>{calls.push(['charge',id]);return charges.get(id)??{id,metadata:{}};}}}};
+  charges:{retrieve:async id=>{calls.push(['charge',id]);return charges.get(id)??{id,metadata:{}};}},
+  disputes:{list:async({charge})=>({data:disputes.has(charge)?[{status:disputes.get(charge)}]:[]})}}};
 }
 async function setup(t,{keys=true}={}){
  const store=records(),pay=stripe(),donations=[];
@@ -66,6 +71,7 @@ async function setup(t,{keys=true}={}){
  const registrations=createRegistrationService({repository:store.repository,connector,appOrigin:origin});
  const giving=keys?createGivingService({connector,appOrigin:origin,registrations,repository:{
   accountTenant:async account=>account==='acct_Charity1'?tenantId:null,
+  recordEvent:async()=>assert.fail('no donation event'),
   findDonation:async input=>{donations.push(input);return null;}}}):null;
  const app=createProductionApp({config,controlPool:pool(),tenantPool:pool(),log:()=>{},services:{identityService:{},mfaService:{},
   sessionService:{cookieName:'wimblo_session',authenticate:async()=>null},moduleService:{},registrationService:registrations,...(giving?{givingService:giving}:{})}});
@@ -116,7 +122,7 @@ test('a priced ticket goes to Stripe at the server price, and a retry gets the s
  assert.deepEqual(again.json,first.json);assert.equal(f.store.rows.size,1);
  const [,params,options]=f.pay.calls[0],[row]=f.store.rows.values();
  assert.equal(params.line_items[0].price_data.unit_amount,5000);assert.equal(params.line_items[0].price_data.currency,'usd');
- assert.equal(params.expires_at,Date.parse(row.heldUntil)/1000-600,'the payment page closes before the hold ends');
+ assert.equal(params.expires_at,Math.floor(Date.parse(row.heldUntil)/1000)-600,'the payment page closes before the hold ends');
  assert.deepEqual(params.payment_method_types,['card']);assert.equal(params.client_reference_id,undefined,'never mistaken for a donation');
  assert.deepEqual(params.metadata,{wimblo_event_registration:row.onlineId});assert.deepEqual(params.payment_intent_data.metadata,params.metadata);
  assert.equal(params.success_url,origin+'/register/gala?done=1');
@@ -135,6 +141,46 @@ test('public registrations are rate limited',async t=>{
  assert.equal(last,429);
 });
 
+test('an email address Stripe refuses is named, and the place is given back',async t=>{
+ const f=await setup(t);
+ f.pay.state.refuse=Object.assign(new Error('secret detail'),{type:'StripeInvalidRequestError',param:'customer_email'});
+ const refused=await f.register();
+ assert.equal(refused.status,400);assert.equal(refused.json.field,'email');assert.match(refused.json.error,/email address/);assert.ok(!refused.text.includes('secret'));
+ assert.deepEqual([...f.store.rows.values()].map(r=>r.status),['released']);
+ f.pay.state.refuse=Object.assign(new Error('secret detail'),{type:'StripeAuthenticationError'});
+ const other=await f.register();
+ assert.deepEqual([other.status,other.json.field],[400,undefined]);assert.match(other.json.error,/not been charged/);assert.ok(!other.text.includes('secret'));
+ // Stripe did not answer: the hold stays, for the same request to be tried again.
+ f.pay.state.refuse=Object.assign(new Error('secret detail'),{type:'StripeConnectionError'});
+ assert.ok((await f.register()).status>=500);
+ assert.equal([...f.store.rows.values()].at(-1).status,'held');
+ const script=(await f.send('/register/assets/register.js')).text;
+ assert.match(script,/field==='email'/);assert.match(script,/asked=''/);
+});
+
+test('refunds and disputes are read from Stripe: how much went back, and whether it is still disputed',async t=>{
+ const f=await setup(t);await f.register();
+ const [row]=f.store.rows.values(),chargeId='ch_'+row.sessionId,charge=f.pay.charges.get(chargeId);
+ const paid={id:row.sessionId,object:'checkout.session',mode:'payment',payment_status:'paid',metadata:{wimblo_event_registration:row.onlineId}};
+ const news=async(type,object)=>{assert.equal((await f.hook(f.event(type,object))).status,200);const e=f.store.events.at(-1);return [e.outcome,e.refundedMinor,e.disputed];};
+ charge.amount_refunded=1000;f.pay.sessions.get(row.sessionId).payment_intent.latest_charge.amount_refunded=1000;
+ // The refund arrives before the news of the payment: the payment is read and recorded with it.
+ assert.deepEqual(await news('charge.refunded',{id:chargeId,object:'charge'}),['paid',1000,false]);
+ assert.equal((await f.hook(f.event('checkout.session.completed',paid))).status,200);
+ assert.equal(f.store.events.length,1,'already recorded');
+ assert.deepEqual(await news('charge.refunded',{id:chargeId,object:'charge'}),['review',1000,false]);
+ charge.disputed=true;
+ const dispute={id:'dp_1',object:'dispute',charge:chargeId};
+ for(const [status,expected] of [['needs_response',[1000,true]],['won',[1000,false]],['lost',[5000,false]]]){
+  f.pay.disputes.set(chargeId,status);
+  assert.deepEqual(await news(status==='needs_response'?'charge.dispute.created':'charge.dispute.closed',dispute),['review',...expected],status);
+ }
+ assert.equal(f.donations.length,0);
+ // A closed dispute about anything else is left alone.
+ assert.equal((await f.hook(f.event('charge.dispute.closed',{id:'dp_2',object:'dispute',charge:'ch_other'}))).status,200);
+ assert.equal(f.donations.length,0);
+});
+
 test('a signed provider event confirms a registration and a refund marks it, without touching donations',async t=>{
  const f=await setup(t);await f.register();
  const [row]=f.store.rows.values();
@@ -144,8 +190,9 @@ test('a signed provider event confirms a registration and a refund marks it, wit
  assert.equal((await f.hook(f.event('checkout.session.completed',session))).status,200);
  assert.deepEqual(f.store.events.map(e=>[e.onlineId,e.outcome]),[[row.onlineId,'paid']]);
  assert.deepEqual(Object.keys(f.store.events[0].event).sort(),['account','eventId','objectId','type']);
+ f.pay.charges.get('ch_'+row.sessionId).amount_refunded=5000;
  assert.equal((await f.hook(f.event('charge.refunded',{id:'ch_'+row.sessionId,object:'charge'}))).status,200);
- assert.equal(f.store.events.at(-1).outcome,'review');
+ assert.deepEqual([f.store.events.at(-1).outcome,f.store.events.at(-1).refundedMinor],['review',5000]);
  assert.equal(f.donations.length,0);
  // What Stripe does not confirm is not taken: it asks again later.
  await f.register();const other=[...f.store.rows.values()].at(-1);

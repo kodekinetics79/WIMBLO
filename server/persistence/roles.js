@@ -134,7 +134,7 @@ export function applicationRoleGrants(role){
   `GRANT UPDATE (title, designation_id, minimum_minor, maximum_minor, daily_limit, status, version, actor_identity_id, updated_at) ON giving_pages TO ${name}`,
   `GRANT UPDATE (session_id, provider_reference, status) ON online_donations TO ${name}`,
   `GRANT UPDATE (status, daily_limit, version, actor_identity_id, updated_at) ON event_public_pages TO ${name}`,
-  `GRANT UPDATE (status, session_id, provider_reference, registration_id) ON event_online_registrations TO ${name}`,
+  `GRANT UPDATE (status, session_id, provider_reference, registration_id, refunded_minor, disputed) ON event_online_registrations TO ${name}`,
   `GRANT UPDATE (subscription_id, state, state_at, version) ON online_monthly_gifts TO ${name}`,
   `REVOKE ALL PRIVILEGES ON grant_evidence_files FROM ${name}`,
   `REVOKE ALL PRIVILEGES ON fundraising_recognition_events FROM ${name}`,

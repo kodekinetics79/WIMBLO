@@ -127,11 +127,13 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
   try{event=connector.verifyEvent(rawBody,signature);}
   catch{persistenceFail(C.INVALID,'The provider event was refused.');}
   const {pending,monthlyId,invoiceId:first,registrationId,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
-  if(pending||!paid&&!changed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
+  // A closed dispute matters only to a ticket: a donation under review stays with staff.
+  const closed=event.type==='charge.dispute.closed';
+  if(pending||!paid&&!changed&&!closed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
   const tenantId=await repository.accountTenant(account);
   if(!tenantId)return;
   // Ticket money is not a gift.
-  if(await registrations?.receive({tenantId,event,rawBody})||registrationId)return;
+  if(await registrations?.receive({tenantId,event,rawBody})||registrationId||closed)return;
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
   const save=(outcome,payment={reference:null,paidAt:null})=>{
    const {pending_webhooks,...content}=JSON.parse(rawBody);

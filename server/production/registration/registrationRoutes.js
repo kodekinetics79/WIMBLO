@@ -22,6 +22,9 @@ export function installRegistrationRoutes(app,{service,appOrigin,pageLimit,check
   async(req,res)=>{
    try{res.json(await service.checkout(req.params.slug,req.body));}
    catch(error){
+    // Only a refusal written for the registrant says why.
+    const {field,notStarted}=error.detail??{};
+    if(field||notStarted)return res.status(400).json({error:error.message,code:notStarted?'NOT_STARTED':'FIELD_REFUSED',...(field?{field}:{})});
     if(error.code!==C.CONFLICT)throw error;
     res.status(409).json({error:'That ticket is no longer available.',code:error.detail?.constraint==='event_online_full'?'SOLD_OUT':'UNAVAILABLE'});
    }

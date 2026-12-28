@@ -220,7 +220,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerService:createVolunteerService({repository:volunteerRepository}),
-  eventsService:createEventsService({repository:eventsRepository}),
+  eventsService:createEventsService({repository:eventsRepository,connector:config.giving?createStripeConnector(config.giving):null}),
   eventCreditService:createEventCreditService({tenantPool,moduleService,auditService}),
   eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   eventGiftService:createEventGiftService({tenantPool,moduleService,auditService}),

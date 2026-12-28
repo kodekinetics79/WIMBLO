@@ -42,8 +42,8 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
       ON t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
      FULL JOIN (SELECT event_id,registration_id,sum(CASE action WHEN 'credit' THEN amount_minor ELSE -amount_minor END) AS credited
        FROM event_registration_credits WHERE tenant_id=$1 GROUP BY 1,2) c ON c.event_id=r.event_id AND c.registration_id=r.registration_id
-     FULL JOIN (SELECT event_id,registration_id,sum(amount_minor) AS paid FROM event_online_registrations
-       WHERE tenant_id=$1 AND registration_id IS NOT NULL AND status='confirmed' AND provider_reference IS NOT NULL GROUP BY 1,2) o
+     FULL JOIN (SELECT event_id,registration_id,sum(amount_minor-refunded_minor) AS paid FROM event_online_registrations
+       WHERE tenant_id=$1 AND registration_id IS NOT NULL AND status IN ('confirmed','review') AND provider_reference IS NOT NULL GROUP BY 1,2) o
       ON o.event_id=r.event_id AND o.registration_id=r.registration_id
      OFFSET 0) x
    WHERE x.registration_id IS NOT NULL`,

@@ -71,7 +71,29 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    const metadata={wimblo_event_registration:onlineId};
    return opened(await stripe.checkout.sessions.create({mode:'payment',payment_method_types:['card'],customer_email:email,expires_at:expiresAt,success_url:successUrl,cancel_url:cancelUrl,
     metadata,payment_intent_data:{metadata},line_items:[{quantity:1,price_data:{currency:currency.toLowerCase(),unit_amount:amountMinor,product_data:{name:title.slice(0,250)}}}]},
-    {stripeAccount:account,idempotencyKey:'register:'+onlineId}));
+    {stripeAccount:account,idempotencyKey:'register:'+onlineId}).catch(error=>{
+     if(error?.type!=='StripeInvalidRequestError'||error.param!=='customer_email')throw error;
+     persistenceFail(C.INVALID,'Stripe does not accept this email address. Check it and try again.',{field:'email'});
+    }));
+  },
+  async sessionState({sessionId,account}){
+   return (await stripe.checkout.sessions.retrieve(sessionId,{},{stripeAccount:account})).status;
+  },
+  // Stripe refuses to expire a page that already closed, so the page is then asked what became of it.
+  async expireRegistrationSession({sessionId,account}){
+   const options={stripeAccount:account};
+   try{await stripe.checkout.sessions.expire(sessionId,{},options);return 'expired';}
+   catch(error){
+    const {status}=await stripe.checkout.sessions.retrieve(sessionId,{},options);
+    if(status==='open')throw error;
+    return status;
+   }
+  },
+  // How much of the charge went back to the buyer, and whether it is disputed now. A lost dispute takes all of it.
+  async readRegistrationCharge({account,chargeId}){
+   const options={stripeAccount:account},charge=await stripe.charges.retrieve(chargeId,{},options);
+   const dispute=charge.disputed?(await stripe.disputes.list({charge:chargeId,limit:1},options)).data[0]?.status:null;
+   return {refundedMinor:dispute==='lost'?charge.amount:charge.amount_refunded,disputed:dispute!==null&&!['lost','won','warning_closed','prevented'].includes(dispute)};
   },
   async registrationOf({account,chargeId}){
    return uuidOf((await stripe.charges.retrieve(chargeId,{},{stripeAccount:account})).metadata?.wimblo_event_registration);
@@ -81,7 +103,7 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
    const charge=session.payment_intent?.latest_charge;
    const paid=session.id===sessionId&&session.livemode===false&&session.mode==='payment'&&session.status==='complete'&&session.payment_status==='paid'
     &&session.metadata?.wimblo_event_registration===onlineId&&session.amount_total===amountMinor&&session.currency===currency.toLowerCase()
-    &&charge?.paid===true&&Number.isInteger(charge.created)&&charge.amount_captured===amountMinor&&charge.amount_refunded===0&&charge.disputed===false;
+    &&charge?.paid===true&&Number.isInteger(charge.created)&&charge.amount_captured===amountMinor;
    return paid?{paid:true,reference:charge.id,paidAt:charge.created}:unpaid;
   },
   verifyEvent(rawBody,signature){

@@ -18,8 +18,11 @@ const schemas={
  reserve:z.object({tenantId:uuid,slug,...registrant}).strict(),
  session:z.object({tenantId:uuid,onlineId:uuid,sessionId:providerId}).strict(),
  find:z.union([z.object({tenantId:uuid,account,objectId:providerId}).strict(),z.object({tenantId:uuid,account,onlineId:uuid}).strict()]),
+ stale:z.object({tenantId:uuid,eventId:uuid}).strict(),
+ abandon:z.object({tenantId:uuid,onlineId:uuid}).strict(),
  event:z.object({tenantId:uuid,onlineId:uuid,event:z.object({eventId:providerId,type:z.string().regex(/^[a-z0-9_.]{1,100}$/),account,objectId:providerId}).strict(),
-  body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable(),paidAt:z.number().int().positive().nullable()}).strict()
+  body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable(),paidAt:z.number().int().positive().nullable(),
+  refundedMinor:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),disputed:z.boolean()}).strict()
   .refine(input=>(input.outcome==='paid')===(input.reference!==null)&&(input.reference===null)===(input.paidAt===null))
 };
 function parse(schema,value){
@@ -86,6 +89,23 @@ export function createRegistrationRepository({tenantPool}){
    return tenantPool.withTransaction(tenantId,async db=>stored((await db.query(`/*registration:about*/ SELECT * FROM event_online_registrations
      WHERE tenant_id=$1 AND provider=$2 AND provider_account_id=$3 AND (session_id=$4 OR provider_reference=$4 OR online_id=$5)`,[tenantId,PROVIDER,id,objectId,onlineId])).rows[0]));
   },
+  // Overdue holds that have a payment page. A few at a time, in no order, so that none waits behind the others.
+  async stale(body){
+   const {tenantId,eventId}=parse(schemas.stale,body);
+   return tenantPool.withTransaction(tenantId,async db=>(await db.query(`/*registration:stale*/ SELECT online_id,session_id,provider_account_id FROM event_online_registrations
+     WHERE tenant_id=$1 AND event_id=$2 AND status='held' AND session_id IS NOT NULL AND held_until<=transaction_timestamp() ORDER BY random() LIMIT 5`,[tenantId,eventId])).rows
+    .map(row=>({onlineId:row.online_id,sessionId:row.session_id,account:row.provider_account_id})));
+  },
+  // Gives up a hold that nobody can pay: no payment page was stored, or its time is up and the provider closed the page.
+  async abandon(body){
+   const {tenantId,onlineId}=parse(schemas.abandon,body);
+   return tenantPool.withTransaction(tenantId,async db=>{
+    await queued(db);
+    const {rowCount}=await db.query(`/*registration:abandon*/ UPDATE event_online_registrations SET status='released'
+      WHERE tenant_id=$1 AND online_id=$2 AND status='held' AND (session_id IS NULL OR held_until<=transaction_timestamp())`,[tenantId,onlineId]);
+    return {released:rowCount===1};
+   });
+  },
   async recordEvent(body){
    const input=parse(schemas.event,body),{tenantId,onlineId,event,outcome,reference,paidAt}=input,digest=createHash('sha256').update(input.body).digest('hex');
    return tenantPool.withTransaction(tenantId,async db=>{
@@ -99,22 +119,25 @@ export function createRegistrationRepository({tenantPool}){
     }
     await insertPayment(db,`/*registration:record*/ INSERT INTO event_online_events(tenant_id,provider,provider_event_id,event_type,provider_account_id,online_id,object_id,outcome,provider_reference,body_sha256,provider_paid_at)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,to_timestamp($11))`,[tenantId,PROVIDER,event.eventId,event.type,event.account,onlineId,event.objectId,outcome,reference,digest,paidAt]);
+    // What went back to the buyer never comes back, whatever order the news arrives in.
+    const amount=Number(row.amount_minor),refunded=Math.min(Math.max(Number(row.refunded_minor),input.refundedMinor),amount);
     let status=row.status;
-    if(outcome==='review')status='review';
-    else if(row.status==='released')status='full';
-    else if(row.status==='held'){
-     // The guard's own count: a running hold goes ahead of the waiting list, an expired one behind it.
+    if(outcome==='paid'&&row.status==='released')status='full';
+    else if(outcome==='paid'&&row.status==='held'){
+     // The guard's own count: the hold goes ahead of the waiting list.
      const {rows:[seat]}=await db.query(`/*registration:seat*/ SELECT
-       (SELECT count(*) FROM event_registrations x WHERE x.tenant_id=r.tenant_id AND x.event_id=r.event_id AND (x.status IN ('confirmed','checked_in') OR x.status='waitlisted' AND r.held_until<=transaction_timestamp()))+o.total<e.capacity
-       AND (SELECT count(*) FROM event_registrations x WHERE x.tenant_id=r.tenant_id AND x.event_id=r.event_id AND x.ticket_type_id=r.ticket_type_id AND (x.status IN ('confirmed','checked_in') OR x.status='waitlisted' AND r.held_until<=transaction_timestamp()))+o.ticket<t.capacity AS free
+       (SELECT count(*) FROM event_registrations x WHERE x.tenant_id=r.tenant_id AND x.event_id=r.event_id AND x.status IN ('confirmed','checked_in'))+o.total<e.capacity
+       AND (SELECT count(*) FROM event_registrations x WHERE x.tenant_id=r.tenant_id AND x.event_id=r.event_id AND x.ticket_type_id=r.ticket_type_id AND x.status IN ('confirmed','checked_in'))+o.ticket<t.capacity AS free
       FROM event_online_registrations r JOIN event_sessions e ON e.tenant_id=r.tenant_id AND e.event_id=r.event_id
       JOIN event_ticket_types t ON t.tenant_id=r.tenant_id AND t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
       CROSS JOIN LATERAL public.wimblo_crm_event_online_seats(r.event_id,r.ticket_type_id,r.online_id) o
       WHERE r.tenant_id=$1 AND r.online_id=$2`,[tenantId,onlineId]);
      status=seat.free?'confirmed':'full';
     }
-    await db.query('/*registration:apply*/ UPDATE event_online_registrations SET status=$3,provider_reference=coalesce(provider_reference,$4) WHERE tenant_id=$1 AND online_id=$2',
-     [tenantId,onlineId,status,reference]);
+    // A full refund frees the seat and waits for staff.
+    if(amount>0&&refunded===amount&&['held','confirmed','full'].includes(status))status='review';
+    await db.query('/*registration:apply*/ UPDATE event_online_registrations SET status=$3,provider_reference=coalesce(provider_reference,$4),refunded_minor=$5,disputed=$6 WHERE tenant_id=$1 AND online_id=$2',
+     [tenantId,onlineId,status,reference,refunded,input.disputed]);
     return {status,replayed:false};
    });
   }

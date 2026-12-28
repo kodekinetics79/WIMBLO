@@ -105,14 +105,28 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
    <p className="fr-note">{free?free+(free===1?' place':' places')+' available.':'Full. New registrations join the waitlist.'} Availability is checked again when you save.</p>
   </>;
  }
- if(action==='public-page')return <p>{registration.status==='open'?<>Turn on the public registration page for <strong>{event.name}</strong>? Anyone with its address can register and take a place.</>:
-  <>Turn off the public registration page for <strong>{event.name}</strong>? Nobody new can register. Payments already started are still recorded.</>}</p>;
+ if(action==='public-page'){
+  if(registration.status!=='open')return <p>Turn off the public registration page for <strong>{event.name}</strong>? Nobody new can register. Payments already started are still recorded.</p>;
+  return <>
+   <p>{detail.publicPage?.status==='open'?'Change the daily limit of':'Turn on'} the public registration page for <strong>{event.name}</strong>? Anyone with its address can register and take a place.</p>
+   <label>Unpaid or free registrations allowed per day<input type="number" min="1" max="10000" inputMode="numeric" aria-describedby="ev-limit-note"
+    value={fields.dailyLimit??detail.publicPage?.dailyLimit??''} onChange={e=>set('dailyLimit',e.target.value)}/></label>
+   <p className="fr-note" id="ev-limit-note">Stops one sender from filling the event. Paid registrations are not counted.{detail.publicPage?'':' Left empty: twice the capacity, and at least 200.'}</p>
+  </>;
+ }
  if(action==='add-online')return <>
   <p>Add <strong>{registration.name}</strong>{registration.email?' ('+registration.email+')':''} to {event.name}. Choose their record; create it in CRM first if they have none.</p>
   <PeopleSearch client={client} person={fields.person} choose={person=>set('person',person)}/>
  </>;
+ if(action==='release-online'&&registration.status==='review')return <p>Clear the refunded registration of <strong>{registration.name}</strong> from this list? Their attendee record, if any, stays.</p>;
  if(action==='release-online')return <p>Release the place held by <strong>{registration.name}</strong>?{registration.paid?' This does not return their money. Refund it in your Stripe account.':''}</p>;
- if(action==='close')return <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>;
+ if(action==='close'){
+  const pending=(detail.online??[]).filter(row=>!row.added&&['held','confirmed','full'].includes(row.status)).length;
+  return <>
+   <p>Close <strong>{event.name}</strong>? Registration, cancellation and check-in will end. The roster and history will remain available.</p>
+   {pending?<p>{pending===1?'1 public registration is':pending+' public registrations are'} not yet added to the event. You can still add or release {pending===1?'it':'them'} after closing.</p>:null}
+  </>;
+ }
  const costs=ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.priceMinor>0;
  return <>
   <div className="ev-person"><strong>{registration.displayName}</strong>
@@ -143,7 +157,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
  useEffect(()=>()=>flight.current?.abort(),[client]);
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
  if(!access.write||['close','public-page'].includes(action)&&!access.admin)return null;
- const [title,submitLabel]=labels[action],locked=Boolean(busy||pending||stale);
+ const [title,submitLabel]=action==='release-online'&&registration.status==='review'?['Clear registration','Clear']:labels[action],locked=Boolean(busy||pending||stale);
  // Starts from the workspace currency, which may arrive after the form opens.
  const currency=fields.currency??(salesScale(defaultCurrency)===null?'':defaultCurrency);
  function set(key,value){if(!locked){setFields({...fields,[key]:value});setError('');}}

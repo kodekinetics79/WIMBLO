@@ -40,6 +40,13 @@ form.addEventListener('submit',async event=>{
    if(String(url).startsWith('https://checkout.stripe.com/'))return location.assign(url);
   }
   message=failures[response.status]??message;
+  // Refused: the next try is a new registration. Anything else keeps the key, so it cannot hold a second place.
+  if(response.status===400||response.status===409)asked='';
+  if(response.status===400){
+   const {code,field,error}=await response.json();
+   if(field==='email'){busy(false);return show('email',form.email,error).focus();}
+   if(code==='NOT_STARTED')message=error;
+  }
  }catch{}
  busy(false);problem.textContent=message;
 });

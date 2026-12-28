@@ -2,7 +2,7 @@ import {formatSalesAmount,parseSalesAmount,salesScale} from '../../shared/salesM
 import {PAYMENT_STATUS_CODES} from '../../shared/paymentStatus.js';
 import {isBuiltIn,lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
 export const registrationLabels={confirmed:'Confirmed',waitlisted:'Waitlisted',checked_in:'Checked in',cancelled:'Cancelled'};
-export const onlineLabels={held:'Payment not finished',confirmed:'Confirmed, not yet added',full:'No place was left',review:'Refunded or disputed',released:'Released'};
+export const onlineLabels={held:'Payment not finished',confirmed:'Confirmed, not yet added',full:'No place was left',review:'Refunded in full',released:'Released'};
 export const activityLabels={created:'Event created',registered:'Registration confirmed',waitlisted:'Added to waitlist',promoted:'Promoted from waitlist',
  cancelled:'Registration cancelled',checked_in:'Checked in',closed:'Event closed'};
 
@@ -77,9 +77,9 @@ function verifyDetail(detail,eventId){
   activityIds.add(item.activityId);
  }
  const {publicPage=null,online=[]}=detail;
- check(publicPage===null||['open','closed'].includes(publicPage.status)&&/^[a-z0-9-]{8,80}$/.test(publicPage.slug));
+ check(publicPage===null||['open','closed'].includes(publicPage.status)&&/^[a-z0-9-]{8,80}$/.test(publicPage.slug)&&count(publicPage.dailyLimit));
  check(Array.isArray(online)&&online.every(row=>id(row.onlineId)&&tickets.has(row.ticketTypeId)&&text(row.name)&&typeof row.email==='string'&&
-  Object.hasOwn(onlineLabels,row.status)&&count(row.amountMinor)&&typeof row.paid==='boolean'&&(row.amountMinor===0||salesScale(row.currency)!==null)));
+  Object.hasOwn(onlineLabels,row.status)&&count(row.amountMinor)&&typeof row.paid==='boolean'&&count(row.refundedMinor)&&typeof row.disputed==='boolean'&&typeof row.added==='boolean'&&(row.amountMinor===0||salesScale(row.currency)!==null)));
  return detail;
 }
 
@@ -127,8 +127,15 @@ export function eventCommand(action,detail,registration,fields,terms=resolveTerm
  const event=detail?.event,eventId=event?.eventId,registrationId=registration?.registrationId;
  const command=(suffix,body)=>({action,eventId,registrationId,path:'/events'+(eventId?'/'+eventId:'')+suffix,body:{requestId:crypto.randomUUID(),...body}});
  if(action==='create')return command('',creation(fields));
- check(id(eventId)&&event.status==='open','This event is closed.');
- if(action==='public-page')return command('/public-page',{status:registration.status});
+ // People who registered on the public page are still added or released after closing.
+ check(id(eventId)&&(event.status==='open'||action==='add-online'||action==='release-online'),'This event is closed.');
+ if(action==='public-page'){
+  const {status}=registration,limit=fields.dailyLimit;
+  if(status!=='open'||limit===undefined||limit==='')return command('/public-page',{status});
+  const dailyLimit=Number(limit);
+  check(Number.isInteger(dailyLimit)&&dailyLimit>=1&&dailyLimit<=10000,'Enter a daily limit from 1 to 10,000.');
+  return command('/public-page',{status,dailyLimit});
+ }
  if(action==='add-online'||action==='release-online'){
   const row=detail.online.find(r=>r.onlineId===registration.onlineId);
   check(row,'Refresh this registration and try again.');
