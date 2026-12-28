@@ -320,7 +320,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({}),manageLimit:rateLimit({}),
   onRejected:(req,res,rejected)=>emit(req,res,'giving_invoice_rejected',200,'INVOICE_REJECTED',rejected),
   onManageFailure:(req,res,error)=>emit(req,res,'server_error',503,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR')});
- if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,rateLimit:rateLimit({limit:60})});
+ // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
+ if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:600})});
  // Ticket prices and credits.
  app.use('/api/events',integerCommand);
  app.use(express.json({limit:'64kb',strict:true,type:'application/json'}));

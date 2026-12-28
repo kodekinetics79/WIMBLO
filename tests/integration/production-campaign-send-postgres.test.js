@@ -266,6 +266,9 @@ test('The database answers on its own: tenants are apart, rows are final, and a 
  await assert.rejects(w.q("UPDATE marketing_sends SET sender_name='X'"),code('42501'));
  const {rows}=await f.owner.withAdminSession(s=>s.query("SELECT relname,relrowsecurity r,relforcerowsecurity f FROM pg_class WHERE relname IN ('marketing_sends','marketing_deliveries') ORDER BY 1"));
  assert.deepEqual(rows,[{relname:'marketing_deliveries',r:true,f:true},{relname:'marketing_sends',r:true,f:true}]);
+ // Not even the database owner can empty the history in one statement.
+ for(const table of ['marketing_deliveries','marketing_sends'])
+  await assert.rejects(f.owner.withAdminSession(s=>s.query(`TRUNCATE ${table} CASCADE`)),code('42501'),table);
 });
 
 test('Backup and restore keep the send, and a person merged after approval is asked about again',async t=>{
