@@ -1,6 +1,7 @@
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parsePostgresConnectionUrl} from '../persistence/databaseUrl.js';
+import {cause} from './errorCause.js';
 import {
  applyMigrations,
  applicationRoleGrants,
@@ -113,17 +114,20 @@ export async function assertMigratable(session,{tenant,control}){
  if(rows.length)throw new Error(`Production migration refused before changing the schema: ${rows.map(row=>row.problem).join(', ')}.`);
 }
 
+// This product's own fixed text, naming settings and never their values: safe to print anywhere.
+const misconfigured=message=>{throw Object.assign(new Error(message),{configuration:true});};
+
 function migrationConfig(env){
- if(env.NODE_ENV!=='production')throw new Error('Production migration requires NODE_ENV=production.');
+ if(env.NODE_ENV!=='production')misconfigured('Production migration requires NODE_ENV=production.');
  const urls={
-  migration:parsePostgresConnectionUrl(env.MIGRATION_DATABASE_URL,{label:'MIGRATION_DATABASE_URL',production:true,requireCredentials:true}),
-  tenant:parsePostgresConnectionUrl(env.DATABASE_URL,{label:'DATABASE_URL',production:true,requireCredentials:true}),
-  control:parsePostgresConnectionUrl(env.CONTROL_DATABASE_URL,{label:'CONTROL_DATABASE_URL',production:true,requireCredentials:true})
+  migration:parsePostgresConnectionUrl(env.MIGRATION_DATABASE_URL,{label:'MIGRATION_DATABASE_URL',production:true,requireCredentials:true,invalid:misconfigured}),
+  tenant:parsePostgresConnectionUrl(env.DATABASE_URL,{label:'DATABASE_URL',production:true,requireCredentials:true,invalid:misconfigured}),
+  control:parsePostgresConnectionUrl(env.CONTROL_DATABASE_URL,{label:'CONTROL_DATABASE_URL',production:true,requireCredentials:true,invalid:misconfigured})
  };
  const roles=Object.fromEntries(Object.entries(urls).map(([key,url])=>[key,roleIdentifier(url.username)]));
- if(new Set(Object.values(roles)).size!==3)throw new Error('Production migration requires three distinct database roles.');
+ if(new Set(Object.values(roles)).size!==3)misconfigured('Production migration requires three distinct database roles.');
  const target=url=>`${url.hostname.toLowerCase()}:${url.port||'5432'}${decodeURIComponent(url.pathname)}`;
- if(new Set(Object.values(urls).map(target)).size!==1)throw new Error('Production migration URLs must use the same database authority and name.');
+ if(new Set(Object.values(urls).map(target)).size!==1)misconfigured('Production migration URLs must use the same database authority and name.');
  return {urls,roles};
 }
 
@@ -159,6 +163,17 @@ export async function runProductionMigration({
  }finally{await pool.end();}
 }
 
+// A GitHub Actions log of a public repository is public, and error messages can name the host and roles or quote
+// rows. There, print versions, identifiers and fixed text only. Run the command locally to see the full message.
+const publicLog=env=>env.GITHUB_ACTIONS==='true';
+export const successReport=(result,env=process.env)=>publicLog(env)?{schemaVersion:result.schemaVersion,appliedVersions:result.appliedVersions}:result;
+export function failureLine(error,env=process.env){
+ const prefix='Wimblo production migration failed: ';
+ if(!publicLog(env)||error.configuration===true)return `${prefix}${error.message}\n`;
+ const stage=/^(Migration \d+ \([\w-]+\)|Production migration refused before changing the schema|Production runtime role hardening failed)/.exec(error.message)?.[0];
+ return `${prefix}${stage?`${stage} `:''}${JSON.stringify({errorClass:'Error',...cause(error)})}\n`;
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
- runProductionMigration().then(result=>process.stdout.write(`${JSON.stringify(result)}\n`)).catch(error=>{process.stderr.write(`Wimblo production migration failed: ${error.message}\n`);process.exitCode=1;});
+ runProductionMigration().then(result=>process.stdout.write(`${JSON.stringify(successReport(result))}\n`)).catch(error=>{process.stderr.write(failureLine(error));process.exitCode=1;});
 }

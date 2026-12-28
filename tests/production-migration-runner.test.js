@@ -96,3 +96,32 @@ test('runtime hardening requires only the exact tenant and control function capa
   await assert.rejects(()=>assertRuntimeRoleHardening(excessiveSession,roles),error=>error.message.includes(`${extra.role_name} ${extra.signature} unexpected EXECUTE`));
  }
 });
+
+// The GitHub workflow's log is public: no host, role name or row value may reach it.
+test('on GitHub Actions the runner prints versions and identifiers, never names or messages',async()=>{
+ const {runProductionMigration,successReport,failureLine}=await import('../server/production/migrate.js');
+ const {applyMigrations,MIGRATIONS}=await import('../server/persistence/index.js');
+ const env={GITHUB_ACTIONS:'true'};
+ const result={schemaVersion:95,appliedVersions:[95],tenantRole:'wimblo_tenant_runtime',controlRole:'wimblo_control_runtime',securityDefinerFunctions:4,runtimeRolesVerified:2};
+ assert.deepEqual(successReport(result,env),{schemaVersion:95,appliedVersions:[95]});
+ assert.equal(successReport(result,{}),result);
+
+ const rejected=Object.assign(new Error('invalid input syntax for type uuid: "donor@private.example"'),{code:'22P02',constraint:'donors_pkey'});
+ const [first]=MIGRATIONS;
+ const failed=await applyMigrations({query:async sql=>{if(sql===first.statements[0])throw rejected;return {rows:sql.includes('rolsuper')?[{rolsuper:true}]:[]};}},{list:[first]}).catch(error=>error);
+ const line=failureLine(failed,env);
+ assert.match(line,new RegExp(`Migration 1 \\(${first.name}\\)`));
+ assert.match(line,/22P02/);
+ assert.match(line,/donors_pkey/);
+ assert.doesNotMatch(line,/donor@private/);
+ assert.match(failureLine(failed,{}),/donor@private/);
+
+ const unreachable=Object.assign(new Error('getaddrinfo ENOTFOUND db.private.example'),{code:'ENOTFOUND'});
+ assert.match(failureLine(unreachable,env),/ENOTFOUND/);
+ assert.doesNotMatch(failureLine(unreachable,env),/private/);
+ assert.doesNotMatch(failureLine(new Error('Production migration refused before changing the schema: wimblo_tenant_runtime owns schema x.'),env),/wimblo_tenant_runtime/);
+ assert.match(failureLine(new Error('Production migration refused before changing the schema: wimblo_tenant_runtime owns schema x.'),env),/refused before changing the schema/);
+
+ const sslmode=await runProductionMigration({env:{...validEnv(),DATABASE_URL:'postgresql://u:p@db.example.test/neondb?sslmode=require'}}).catch(error=>error);
+ assert.match(failureLine(sslmode,env),/DATABASE_URL must authenticate.*sslmode=verify-full/);
+});

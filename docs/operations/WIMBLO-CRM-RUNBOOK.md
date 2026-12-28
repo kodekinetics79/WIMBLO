@@ -97,13 +97,15 @@ Migrations are run by the operator, not on deploy: `render.yaml` has no `preDepl
 
 The **Migrate production database** workflow (`.github/workflows/migrate-production.yml`) runs the same command from GitHub, so the URLs are saved once instead of pasted each time. It starts only by hand and applies the migrations on `main`; then deploy that same commit. The web service still never holds the owner credential.
 
-One-time setup, in the GitHub repository under **Settings → Environments**:
+One-time setup, in the GitHub repository:
 
-1. Create an environment named `production-database`.
-2. Under **Deployment branches and tags**, choose **Selected branches and tags** and add only `main`. Do this before adding secrets: without it, a workflow on any branch could read them.
-3. Add three environment secrets (not repository secrets): `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`. Each needs `sslmode=verify-full` and the direct (not `-pooler`) host.
+1. **Settings → Branches** (or **Rules**): protect `main` — require a pull request, block force pushes and deletion. Whatever is on `main` runs with the owner credential.
+2. **Settings → Environments**: create an environment named `production-database`.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags**, then **Add deployment branch or tag rule** with ref type **Branch** and name `main`. Do this before adding secrets: without it, a workflow on any branch could read them.
+4. In the same environment, turn on **Required reviewers** (yourself is enough; leave self-review allowed) and turn off **Allow administrators to bypass configured protection rules**. Each run then waits for a click.
+5. Add three environment secrets (not repository secrets): `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`. All three must name the same host, port and database, with three different roles. Each needs the direct (not `-pooler`) host and `sslmode=verify-full`; Neon's copied string says `sslmode=require`, so change it.
 
-To run it: **Actions → Migrate production database → Run workflow**, with `main` selected. Success prints `"schemaVersion"`. This repository is public, so its run logs are public: GitHub masks the secret values, and the command prints only the schema version, role names and failure reasons.
+To run it: **Actions → Migrate production database → Run workflow**, with `main` selected. Success prints `"schemaVersion"`. This repository is public, so its run logs are public: in GitHub Actions the command prints only the schema and migration versions, and on failure the migration number and error codes. For the full message, run the command from your own terminal.
 
 ## Health and readiness
 
