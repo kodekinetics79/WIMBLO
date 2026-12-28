@@ -1,5 +1,6 @@
 // Shared bounded CSV/header parsing; no Node, persistence or browser state dependencies.
-export const IMPORT_LIMITS=Object.freeze({maxBytes:1024*1024,maxRows:1000,maxColumns:64,maxCellBytes:4096,maxHeaderBytes:256});
+// maxRows applies to people; the other record types are written row by row and keep maxOtherRows.
+export const IMPORT_LIMITS=Object.freeze({maxBytes:4*1024*1024,maxRows:10000,maxOtherRows:1000,maxColumns:64,maxCellBytes:4096,maxHeaderBytes:256});
 export const DEFAULT_PEOPLE_MAPPING=Object.freeze({externalKey:'external_key',displayName:'display_name',firstName:'first_name',lastName:'last_name'});
 export const PEOPLE_IMPORT_FIELDS=Object.freeze({externalKey:'External key',displayName:'Display name',firstName:'First name',lastName:'Last name'});
 const encoder=new TextEncoder(),byteLength=value=>encoder.encode(value).length;
@@ -78,6 +79,39 @@ export function normalizeEntityMapping(entityType,mapping,headers=null){
  });
  if(new Set(selected.map(([,header])=>header)).size!==fields.length)fail('CSV mapping must use a different header for each field.');
  return Object.fromEntries(selected);
+}
+
+// Column names other systems commonly use. The template name always wins and every choice can be changed.
+const COLUMN_ALIASES=Object.freeze({
+ people:{
+  externalKey:['lgl constituent id','constituent id','donor id','account number','contact id','supporter id','constituent number','record id','id'],
+  displayName:['full name','constituent name','donor name','contact name','name'],
+  firstName:['first name','first','given name'],
+  lastName:['last name','last','surname','family name']
+ },
+ organizations:{
+  externalKey:['account id','organization id','constituent id','donor id','account number','record id','id'],
+  displayName:['organization name','organisation name','account name','company name','name'],
+  legalName:['legal name']
+ }
+});
+const plainName=value=>value.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+
+export function suggestColumns(entityType,headers){
+ const used=new Set(),aliases=COLUMN_ALIASES[entityType]??{};
+ const fields=Object.entries(ENTITY_MAPPINGS[entityType]);
+ const chosen=Object.fromEntries(fields.map(([field,name])=>{
+  if(!headers.includes(name))return [field,''];
+  used.add(name);return [field,name];
+ }));
+ for(const [field,name] of fields){
+  if(chosen[field])continue;
+  for(const alias of [name,...(aliases[field]??[])]){
+   const header=headers.find(value=>!used.has(value)&&plainName(value)===plainName(alias));
+   if(header){chosen[field]=header;used.add(header);break;}
+  }
+ }
+ return chosen;
 }
 
 export function normalizePeopleMapping(mapping=DEFAULT_PEOPLE_MAPPING,headers=null){

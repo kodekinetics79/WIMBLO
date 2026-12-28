@@ -298,7 +298,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  const bulkIpLimit=rateLimit({limit:60,rejectAtCapacity:true,keyFor:ipKey});
  const bulkIdentityLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:ipKey(req)});
  app.post(BULK_PATHS,bulkIpLimit);
- app.use('/api/crm/imports',express.raw({limit:'1mb',type:'text/csv'}));
+ app.use('/api/crm/imports',express.raw({limit:'4mb',type:'text/csv'}));
  // Allow all 50 profile text values and both label sets in UTF-8 without raising other request limits.
  app.put('/api/crm/parties/:partyId/profile',express.json({limit:'128kb',strict:true,type:'application/json'}));
  // The bounded CSV also needs room for JSON escaping and the signed review.

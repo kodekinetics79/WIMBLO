@@ -62,7 +62,7 @@ test('commit update path scopes the mapping update to people and refuses when it
   const run=()=>h.service.commitPeople(h.commit());
   if(rowCount===1)assert.equal((await run()).updatedCount,1);else await assert.rejects(run,/mapping|conflict|stale/i);
   const update=h.calls.find(call=>call.sql.includes('/*import-map:update*/'));
-  assert.match(update.sql,/WHERE tenant_id=\$1 AND source_system=\$2 AND entity_type='people' AND external_key=\$3/);
+  assert.match(update.sql,/WHERE m\.tenant_id=\$1 AND m\.source_system=\$2 AND m\.entity_type='people' AND m\.external_key=t\.external_key/);
   if(rowCount===0)assert.equal(h.calls.some(call=>call.sql.includes('/*import-batch:commit*/')),false);
  }
 });
@@ -75,14 +75,14 @@ test('commit appends party.created history for inserted parties in the commit tr
  const events=h.calls.filter(call=>call.sql.includes('/*import-party-event:insert*/'));
  assert.equal(events.length,1);
  assert.match(events[0].sql,/INSERT INTO party_events\(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at\)/);
- assert.match(events[0].sql,/SELECT \$1,\$2,'party',\$3,\$4,\$5,\$6::jsonb\|\|jsonb_build_object\('targetSha256',encode\(sha256/);
+ assert.match(events[0].sql,/SELECT \$1,t\.event_id,'party',t\.target_id,'party\.created',\$4,jsonb_build_object\('batchId',\$5::text,'sourceSystem',\$6::text,'externalKey',m\.external_key,'targetSha256',encode\(sha256/);
  assert.match(events[0].sql,/'sourceRowHash',m.source_row_hash::text/);
- assert.match(events[0].sql,/m\.last_batch_id=\(\$6::jsonb->>'batchId'\)::uuid/);
+ assert.match(events[0].sql,/m\.last_batch_id=\$5::uuid AND m\.source_system=\$6/);
  const partyInsert=h.calls.find(call=>call.sql.includes('/*import-party:insert*/'));
- const [tenantId,eventId,targetId,action,actor,details,at]=events[0].values;
- assert.equal(tenantId,h.tenantId);assert.match(eventId,/^[0-9a-f-]{36}$/);assert.equal(targetId,partyInsert.values[1]);
- assert.equal(action,'party.created');assert.equal(actor,h.identityId);assert.equal(at,NOW);
- assert.deepEqual(JSON.parse(details),{batchId:h.batchId,sourceSystem:'legacy',externalKey:'A-1'});
+ const [tenantId,eventIds,targetIds,actor,batchId,sourceSystem,at]=events[0].values;
+ assert.equal(tenantId,h.tenantId);assert.match(eventIds[0],/^[0-9a-f-]{36}$/);assert.deepEqual(targetIds,partyInsert.values[1]);
+ assert.equal(actor,h.identityId);assert.equal(at,NOW);
+ assert.deepEqual([batchId,sourceSystem],[h.batchId,'legacy']);
  assert.ok(h.calls.indexOf(events[0])<h.calls.findIndex(call=>call.sql.includes('/*import-batch:commit*/')));
 });
 
@@ -92,8 +92,10 @@ test('commit appends party.updated history for updated parties and none for unch
  await h.service.commitPeople(h.commit());
  const events=h.calls.filter(call=>call.sql.includes('/*import-party-event:insert*/'));
  assert.equal(events.length,1);
- assert.equal(events[0].values[2],mapping.target_subject_id);assert.equal(events[0].values[3],'party.updated');assert.equal(events[0].values[4],h.identityId);
- assert.deepEqual(JSON.parse(events[0].values[5]),{batchId:h.batchId,sourceSystem:'legacy',externalKey:'A-1'});
+ assert.match(events[0].sql,/'party\.updated',\$4,jsonb_build_object\('batchId',\$5::text,'sourceSystem',\$6::text,'externalKey',t\.external_key\)/);
+ const [,,targetIds,actor,batchId,sourceSystem,,keys]=events[0].values;
+ assert.deepEqual(targetIds,[mapping.target_subject_id]);assert.equal(actor,h.identityId);
+ assert.deepEqual([batchId,sourceSystem,keys],[h.batchId,'legacy',['A-1']]);
  const unchanged=harness({mapping:{...mapping,source_row_hash:parsed.rows[0].rowHash}});
  await unchanged.service.previewPeople(unchanged.base);await unchanged.service.commitPeople(unchanged.commit());
  assert.equal(unchanged.calls.some(call=>call.sql.includes('/*import-party-event:insert*/')),false);

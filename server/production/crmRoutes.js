@@ -302,7 +302,7 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     try{
      const charset=new MIMEType(req.get('Content-Type')).params.get('charset');
      if(charset&&!['utf-8','utf8'].includes(charset.toLowerCase()))throw new Error('Unsupported charset.');
-     // The raw production parser enforces 1 MiB. Fatal UTF-8 decoding rejects invalid
+     // The raw production parser enforces 4 MiB. Fatal UTF-8 decoding rejects invalid
      // bytes; ignoreBOM preserves a leading BOM as part of the submitted source hash.
      csv=Buffer.isBuffer(req.body)?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(req.body):req.body;
     }catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Import CSV encoding is invalid.');}
