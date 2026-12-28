@@ -185,7 +185,7 @@ test('the database refuses a status without its event, and any rewrite of histor
  await a.record(a.event(sessionId));
  await assert.rejects(a.raw("UPDATE online_donations SET status='reserved'"),refused);
  for(const sql of ['DELETE FROM online_donations','DELETE FROM giving_pages','DELETE FROM giving_accounts','DELETE FROM online_donation_events',
-  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_pages,online_monthly_gifts,online_donations,online_donation_events'])
+  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_pages,online_monthly_gifts,online_donations,online_donation_events,event_online_registrations,event_online_events'])
   await assert.rejects(f.owner.withTransaction(a.tenantId,s=>s.query(sql)),code('42501'),sql);
  // Staff who are not administrators see no supporter.
  const seen=actor=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return (await s.query('SELECT donation_id FROM online_donations')).rows.length;});
