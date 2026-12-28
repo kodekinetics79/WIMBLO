@@ -141,10 +141,11 @@ export function createMarketingAccess({tenantPool,moduleService,auditService,clo
    if(current?.role!==role)denied();
    if(!(await moduleService.authorize({tenantId,code:'core',action:'write'},db))?.allowed||
       !(await moduleService.authorize({tenantId,code:module,action:mode},db))?.allowed)denied();
+   const allows=async(code,action)=>Boolean((await moduleService.authorize({tenantId,code,action},db))?.allowed);
    const audit=(transactionKey,action,targetType,targetId,details)=>auditService.recordInTransaction(db,{
     tenantId,actorIdentityId:actor,auditSession:auth,transactionKey,action,targetType,targetId,details
    });
-   return run({db,tenantId,actor,audit,at:new Date(clock()).toISOString()});
+   return run({db,tenantId,actor,audit,allows,at:new Date(clock()).toISOString()});
   });
  };
 }

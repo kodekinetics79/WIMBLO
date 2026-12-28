@@ -182,7 +182,7 @@ async function persistedTemplates(page,reviewed){
 
 async function verifyStaff(staff,mobile,audience,expected,latest){
  await navigate(staff,mobile,'Marketing Read-only');
- await region(staff,'Marketing').getByText('Sending is disabled.',{exact:true}).waitFor();
+ await region(staff,'Marketing').getByText('Read-only',{exact:true}).waitFor();
  await persistedTemplates(staff,latest);
  for(const label of ['New template','Edit template','Approve template'])assert.equal(await button(staff,label).count(),0);
  const list=await switchTo(staff,'Audiences',audiences);
@@ -211,7 +211,7 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,worker,helper
  await contact(page,'Avery Brooks',excluded);
  const fixture=await contact(page,'Riley Morgan',email);
  await navigate(page,mobile,'Marketing');
- await region(page,'Marketing').getByText('Sending is disabled.',{exact:true}).waitFor();
+ await region(page,'Marketing').getByText('Manage email permissions and plan audiences and messages.',{exact:true}).waitFor();
  const eligible=await permission(page,fixture,true);
  await switchTo(page,'Audiences',audiences);
  const audience=await defineAudience(page);

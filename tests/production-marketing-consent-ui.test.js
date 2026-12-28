@@ -129,7 +129,7 @@ test('staff see escaped evidence, current status and identifiers with no write c
  const entry={...history[2],reason:'<img src=x onerror=alert(1)>'};
  const h=setup('MarketingSession',path=>path.includes('?q=')?listing(granted):detail(granted,[entry]),{access:{...access,role:'staff'}});
  await h.mount();await h.click('Review permission');const html=h.html();
- assert.match(html,/Sending is disabled\./);assert.match(html,/Eligible for planning/);assert.match(html,/&lt;img/);
+ assert.doesNotMatch(html,/Sending is disabled/);assert.match(html,/Eligible for planning/);assert.match(html,/&lt;img/);
  assert.ok(html.includes(contactId)&&html.includes(actorIdentityId));assert.doesNotMatch(html,/<img|Suppress email|Withdraw consent|Record consent/);
 });
 test('new searches discard older data and unmount aborts in-flight reads',async()=>{

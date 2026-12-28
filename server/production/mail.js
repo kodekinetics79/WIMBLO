@@ -20,7 +20,7 @@ function createMailer({apiToken,from,event,failure,compose,fetch=globalThis.fetc
   // Numbers only, so an operator can tell a bad token or sender from a suppressed address.
   log({level:'error',event,status,errorCode});
   // Only a clear no counts as refused. Without one the message may still arrive.
-  throw Object.assign(new Error(failure),{refused:(errorCode!==null&&errorCode!==0)||(status>=400&&status<500)});
+  throw Object.assign(new Error(failure),{refused:(errorCode!==null&&errorCode!==0)||(status>=400&&status<500),errorCode});
  };
 }
 
@@ -46,6 +46,16 @@ export const createReceiptMailer=options=>createMailer({...options,event:'receip
    TextBody:`${name} sent you the attached receipt ${receiptNumber}.\n\nThis emailed copy is not signed. It is for your records. If something on it is wrong, contact ${name}.\n`,
    Attachments:[{Name:filename,Content:content.toString('base64'),ContentType:'application/pdf'}]};
  }});
+
+// One campaign message, on the broadcast stream. The link in the text and in the header is the recipient's own.
+export const createCampaignMailer=({linkOrigin,stream,...options})=>createMailer({...options,event:'campaign_email_failed',failure:'Campaign email was not accepted.',
+ compose:({subject,body,senderName,postalAddress,replyTo,token})=>{
+  const link=`${linkOrigin}/unsubscribe/${token}`;
+  return {From:`"${senderName}" <${options.from}>`,ReplyTo:replyTo,MessageStream:stream,Subject:subject,
+   TextBody:`${body}\n\n--\n${senderName}\n${postalAddress}\n\nYou get this because you agreed to email from ${senderName}. To stop, open this link:\n${link}\n`,
+   Headers:[{Name:'List-Unsubscribe',Value:`<${link}>`},{Name:'List-Unsubscribe-Post',Value:'List-Unsubscribe=One-Click'}]};
+ }});
+export const campaignDeliveryFor=(config,options)=>config.campaignMail?createCampaignMailer({...config.campaignMail,linkOrigin:config.appOrigin,...options}):null;
 
 const deliveryFor=create=>(config,options)=>config.mail?create({...config.mail,linkOrigin:config.appOrigin,...options}):null;
 export const invitationDeliveryFor=deliveryFor(createInvitationMailer);

@@ -229,6 +229,52 @@ Not yet done against a real Stripe test account. Do it before `GIVING_MONTHLY=on
 7. On the charity's account, add a subscription that is not from Wimblo to the same Stripe customer. Confirm what the portal shows of it.
 8. Suspend Payments, then stop a gift as an administrator.
 
+## Campaign email
+
+Off unless the web process has `CAMPAIGN_EMAIL_DELIVERY=email`. It then also needs all three of these, or the web does not start:
+
+- `POSTMARK_SERVER_TOKEN`, the same token as for invitations.
+- `CAMPAIGN_EMAIL_FROM`, a sender address or domain that Postmark has verified. Every workspace sends from it; each campaign adds its own sender name and reply address.
+- `CAMPAIGN_EMAIL_STREAM`, the ID of a Postmark **broadcast** stream. `outbound`, the transactional stream, is refused.
+
+`render.yaml` does not set any of them. Schema 98 must be in place first. While it is off, staff can still see who would receive a campaign, but nothing can be started or continued.
+
+Create the broadcast stream with Postmark's custom unsubscribe handling, so that Postmark does not add its own link. Otherwise people can opt out at Postmark and Wimblo does not learn of it.
+
+### Sending
+
+- An owner or administrator opens an approved campaign, checks the list of who will and will not receive it, and presses "Send campaign". A campaign is sent once; to write again, make a new campaign.
+- The open browser page asks for one batch after another. Closing it pauses the work. "Continue sending" carries on from where it stopped.
+- Each person is checked again just before their message leaves. Those who may not be emailed are skipped, with the reason shown.
+
+| Shown as | Meaning | Sent again? |
+| --- | --- | --- |
+| Sent | Postmark accepted it. This does not prove that it arrived. | No |
+| Skipped | The person may not be emailed. | No |
+| Refused by the email provider | Postmark holds the address as bounced, complained or suppressed. | No |
+| Not sent | Postmark clearly refused the message, so it did not leave. Sending stops. | Yes, with "Continue sending" |
+| Unconfirmed | No clear answer, or the server stopped in between. It may have arrived. Sending stops. | Never |
+
+Many "Not sent" usually mean a wrong token, sender or stream. Fix that before continuing. For "Unconfirmed", look the message up in Postmark's activity.
+
+- `campaign_email_failed` in the log means that Postmark did not accept a message. `campaign_outcome_not_saved` means that the answer could not be stored; it names the workspace, the send, the position in the list and the real outcome. Neither holds an address.
+- An opt-out recorded after a message's check but before Postmark accepts it does not stop that one message. This window is at most 10 seconds, and every later message sees the opt-out.
+- A restore to an earlier point forgets the sends and opt-outs made after it: a campaign could go out twice, and people who unsubscribed could be emailed again. Before the restored web starts, unset `CAMPAIGN_EMAIL_DELIVERY`. Set it again only after comparing sends and unsubscribes since the restore point with Postmark's activity and recording the missing opt-outs.
+- To stop a send, close the page or press "Pause sending". To stop all of them, unset `CAMPAIGN_EMAIL_DELIVERY` and restart the web. What was already handed to Postmark cannot be taken back.
+
+### Unsubscribing
+
+Every message has its own link to `<APP_ORIGIN>/unsubscribe/...`, in the text and in the `List-Unsubscribe` headers. Opening the page changes nothing; the button, or the unsubscribe button of a mail program, records the opt-out. It keeps working when campaign email is off, so do not remove the web address that sent the messages.
+
+### Before the first real send
+
+Not yet done against real Postmark. Use a test workspace whose only recipients are your own addresses.
+
+1. Send a campaign to two mailboxes. Each gets one message, in the broadcast stream, with only Wimblo's link.
+2. Unsubscribe one with the link and the other with the mail program's button. Both show as unsubscribed, and a new campaign skips them.
+3. Try a wrong stream ID. The message shows as "Not sent" and leaves after the ID is fixed.
+4. Have the owner confirm the postal address and wording that the law requires where the recipients live.
+
 ## Operator password reset
 
 A reset link works once, for 30 minutes. With `INVITATION_DELIVERY=email` a person with two-step verification can ask for one by email from the sign-in page ("Forgotten password?"). In every other case, and whenever email is off, only an operator with command-line access to the server can start a reset. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.

@@ -2,6 +2,7 @@
 // person that covers every merged record. Core owns it, so it works without the Marketing module.
 import {z} from 'zod';
 import {HELD_REFUSAL} from './marketingService.js';
+import {UNSUBSCRIBE_REASON} from '../persistence/campaignSendMigrations.js';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {createMarketingAccess,marketingOnce,recordMarketingDecision} from './marketingRepository.js';
 import {requireUnmerged,resolveParty} from './partyGroup.js';
@@ -126,7 +127,9 @@ export function createContactPermissionService(options){
   const latest=result.hold.held[0];
   return {...result,
    hold:{held:Boolean(latest),version:result.hold.version,...(latest?{reason:latest.reason,setBy:by(latest.actor_identity_id),at:iso(latest.at)}:{})},
-   history:result.history.map(row=>({at:iso(row.at),action:row.action,...(row.contact_id?{contactId:row.contact_id,value:row.value}:{}),reason:row.reason,by:by(row.actor_identity_id)}))};
+   history:result.history.map(row=>({at:iso(row.at),action:row.action,...(row.contact_id?{contactId:row.contact_id,value:row.value}:{}),reason:row.reason,
+    // Only the holder of a campaign link can record this reason; the row names the sender because it needs a member.
+    by:row.reason===UNSUBSCRIBE_REASON&&row.action==='withdraw'?'The recipient':by(row.actor_identity_id)}))};
  }
 
  function decide({auth,contactId,body}){

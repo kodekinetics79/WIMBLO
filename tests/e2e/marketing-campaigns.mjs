@@ -71,7 +71,6 @@ async function prepare(page,mobile){
 }
 
 async function listing(page,campaign=null){
- await show(region(page,'Marketing'),'Sending is disabled.');
  const loading=responseFor(page,campaigns,'GET');
  await enter(page,'Campaigns');
  assert.deepEqual(await read(loading),{campaigns:campaign?[campaign]:[],page:1,hasMore:false});
@@ -86,7 +85,7 @@ async function detail(page,pending,campaign,recipients=[],current=true){
  assert.deepEqual(data,{campaign,template:copy,recipients,page:1,hasMore:false,current});
  const panel=region(page,'Campaign details');
  await show(panel,campaign.status==='draft'?'Draft':'Approved');
- await show(panel,'Not sent');
+ if(campaign.status==='draft')await show(panel,'Not sent');
  assert.equal(await panel.getByRole('button',{name:/^send\b/i}).count(),0);
  if(campaign.status==='approved'){
   const snapshot=region(page,'Recipient snapshot');
@@ -237,10 +236,11 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,worker,helper
  const checking=responseFor(page,runPath,'GET');
  await open(page,'Open campaign',approved,recipients);
  assert.deepEqual(await read(checking),{mode:'disabled',sent:0,current:true,eligible:false,run:null});
- const run=region(page,'Test run');
- await show(run,'Not available yet: no email provider is connected.');
- assert.equal(await run.locator('dl').count(),0);
- assert.equal(await run.getByRole('button').count(),0);
+ // Delivery is off: the panel says so and offers no way to send.
+ const send=region(page,'Send');
+ await show(send,'Not available yet: no email provider is connected.');
+ assert.equal(await send.getByRole('button').count(),0);
+ assert.equal(await region(page,'Test run').count(),0);
  assert.equal(await page.getByRole('region',{name:'Results',exact:true}).count(),0);
  await noOverflow(page);
  const latest=await draft(page,fields,approved);
