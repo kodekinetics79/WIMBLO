@@ -69,6 +69,16 @@ export const customConnectionMigrations=migration=>[
   `REVOKE ALL ON FUNCTION public.wimblo_crm_dismissed_donation_guard() FROM PUBLIC`,
   `CREATE TRIGGER dismissed_donation_guard BEFORE INSERT ON fundraising_gifts FOR EACH ROW
     WHEN (starts_with(NEW.idempotency_key,'online:custom_')) EXECUTE FUNCTION public.wimblo_crm_dismissed_donation_guard()`,
+  // A release still running from before this migration rotates and revokes without naming the column.
+  `CREATE FUNCTION public.wimblo_crm_connection_donations_off() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+   BEGIN
+    NEW.donations_enabled:=false;
+    RETURN NEW;
+   END $fn$`,
+  `REVOKE ALL ON FUNCTION public.wimblo_crm_connection_donations_off() FROM PUBLIC`,
+  `CREATE TRIGGER connection_donations_off BEFORE UPDATE ON crm_connections FOR EACH ROW
+    WHEN (NEW.donations_enabled AND (NEW.credential_id IS DISTINCT FROM OLD.credential_id OR NOT NEW.enabled))
+    EXECUTE FUNCTION public.wimblo_crm_connection_donations_off()`,
   repin(103)
  ])
 ];

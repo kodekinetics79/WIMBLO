@@ -162,6 +162,14 @@ test('an upgrade keeps earlier donations, and a backup restores reported ones on
  assert.deepEqual(await admin('SELECT enabled,donations_enabled FROM crm_connections WHERE tenant_id=$1',[a.tenantId]),[{enabled:true,donations_enabled:false}],'an existing credential gains nothing');
  await reserve(slug);await a.send();
  await a.raw('UPDATE crm_connections SET donations_enabled=true');
+ // A release still running from before this migration never names the column when it rotates or revokes.
+ const reset=`UPDATE crm_connections SET donations_enabled=true,enabled=true,key_hash='${'a'.repeat(64)}'`;
+ for(const change of ["credential_id=gen_random_uuid()","enabled=false,key_hash=NULL"]){
+  await a.raw(reset);
+  await a.raw(`UPDATE crm_connections SET ${change}`);
+  assert.equal((await admin('SELECT donations_enabled FROM crm_connections WHERE tenant_id=$1',[a.tenantId]))[0].donations_enabled,false,change);
+ }
+ await a.raw(reset);
  const saved=await backup(f,a.tenantId);
  await refusesDamaged(saved,data=>{data.crm_connections[0].donations_enabled=true;},/requires disabled connections/);
  await refusesDamaged(saved,data=>{data.online_donation_events=[];},/requires its provider event/);

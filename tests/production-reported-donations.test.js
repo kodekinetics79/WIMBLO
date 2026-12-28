@@ -34,7 +34,7 @@ async function fixture(t){
   if(sql.includes('/*reported:event*/'))f.donations.set(args[1],{donation_id:args[2],body_sha256:args[3],status:'reported'});
   return {rows:[]};
  }};
- const tenantPool={withTransaction:async(id,fn)=>{f.transactions++;assert.equal(id,tenantId);if(f.down)persistenceFail(C.UNAVAILABLE,'secret detail');return fn(db);}};
+ const tenantPool={withTransaction:async(id,fn)=>{f.transactions++;assert.equal(id,tenantId);if(f.down)persistenceFail(C.UNAVAILABLE,'secret detail');if(f.busy)persistenceFail(C.CONFLICT,'deadlock',{transactionRetryable:true});return fn(db);}};
  const connectionService=createCrmConnectionService({tenantPool,clock:()=>f.now,secret:'x'.repeat(48),auditService:{assertActor:async()=>{},recordInTransaction:async()=>{}}});
  const change=(action,expectedVersion)=>connectionService.changeConnection({tenantId,actorIdentityId:identityId,auditSession:owner,action,expectedVersion});
  const app=express();
@@ -149,4 +149,10 @@ test('a workspace that cannot take donations yet asks the sender to try later, w
  }
  f.base='JPY';assert.equal((await f.send({currency:'JPY'})).status,503,'amounts are in hundredths');
  assert.equal(f.writes,0);
+});
+
+test('a transaction the database rolled back asks the sender to try again, not to give up',async t=>{
+ const f=await fixture(t);f.busy=true;
+ const reply=await f.send();
+ assert.deepEqual([reply.status,reply.json.code],[503,'DONATIONS_UNAVAILABLE']);
 });
