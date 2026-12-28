@@ -18,7 +18,7 @@ function component(name){
 const eventId=randomUUID(),ticketTypeId=randomUUID(),now='2026-10-10T12:00:00.000Z';
 const event={eventId,name:'Gala',location:'Hall',startsAt:now,endsAt:'2026-10-10T16:00:00.000Z',capacity:5,status:'open',version:1,confirmedCount:0,waitlistedCount:0,checkedInCount:0};
 const ticket={ticketTypeId,name:'Seat',capacity:5,confirmedCount:0,waitlistedCount:0,priceMinor:5000,currency:'USD',currencyScale:2};
-const online=(over={})=>({onlineId:randomUUID(),ticketTypeId,name:'Sam Lee',email:'sam@example.invalid',amountMinor:5000,currency:'USD',currencyScale:2,status:'confirmed',paid:true,refundedMinor:0,disputed:false,added:false,createdAt:now,...over});
+const online=(over={})=>({onlineId:randomUUID(),ticketTypeId,name:'Sam Lee',email:'sam@example.invalid',amountMinor:5000,currency:'USD',currencyScale:2,status:'confirmed',paid:true,refundedMinor:0,disputed:false,added:false,overdue:false,createdAt:now,...over});
 const paid=online(),held=online({name:'Jo Park',status:'held',paid:false}),late=online({name:'Kim Day',status:'full'});
 const detail={event,ticketTypes:[ticket],registrations:[],history:[],publicPage:{status:'open',slug:'gala-0123456789ab',dailyLimit:200},online:[paid,held,late]};
 const access=role=>eventAccess({membership:{role,membershipId:randomUUID()}},false);
@@ -93,4 +93,32 @@ test('an attendee who paid online owes nothing, and the response is verified',as
  assert.deepEqual(await get(current),current);
  await assert.rejects(get({...current,registrations:[{...row,dueMinor:5000}]}));
  await assert.rejects(get({...current,online:[{...paid,status:'unknown'}]}));
+});
+
+test('an overdue place can be given up after checking the payment in Stripe',async()=>{
+ const stuck=online({name:'Jo Park',status:'held',paid:false,overdue:true});
+ const current={...detail,online:[stuck,held]};
+ const dialog=row=>renderToStaticMarkup(React.createElement(component('EventsDialog').default,{action:'release-online',detail:current,registration:row,access:access('staff'),client:{}}));
+ assert.match(dialog(stuck),/type="checkbox"/);assert.match(dialog(stuck),/no payment was taken/);
+ assert.doesNotMatch(dialog(held),/type="checkbox"/);
+ assert.equal(eventCommand('release-online',current,stuck,{checked:true}).body.checked,true);
+ assert.equal('checked' in eventCommand('release-online',current,stuck,{}).body,false);
+});
+
+test('a cancelled attendee can be dismissed, and cancelled on a closed event when they registered online',async()=>{
+ const gone=online({name:'Di Four',added:true});
+ const text=html('staff',{online:[gone]});
+ assert.match(text,/>Dismiss</);assert.doesNotMatch(text,/>Release place</);
+ const command=eventCommand('release-online',{...detail,online:[gone]},gone,{});
+ assert.equal(command.dismiss,true);
+ const answer={requestId:command.body.requestId,eventId,registrationId:null,promotedRegistrationId:null,alreadyCheckedIn:false,replayed:false};
+ assert.equal(saveMessage(command,answer,{...detail,online:[]}),'Removed from the list.');
+ const row=(over)=>({registrationId:randomUUID(),partyId:randomUUID(),ticketTypeId,displayName:'Sam Lee',version:1,status:'confirmed',createdAt:now,checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:5000,onlineMinor:0,...over});
+ const rows=[row({online:true,displayName:'Online One'}),row({displayName:'Walk In'})];
+ const closed={...detail,event:{...event,status:'closed',confirmedCount:2},ticketTypes:[{...ticket,confirmedCount:2}],registrations:rows,online:[]};
+ assert.equal((html('staff',closed).match(/>Cancel registration</g)||[]).length,1);
+ assert.doesNotMatch(html('viewer',closed),/>Cancel registration</);
+ assert.equal(eventCommand('cancel',closed,rows[0],{reason:'Wrong person'}).path,`/events/${eventId}/registrations/${rows[0].registrationId}/cancel`);
+ assert.throws(()=>eventCommand('cancel',closed,rows[1],{reason:'Wrong person'}),/closed/);
+ assert.deepEqual(await createEventsApi({request:async()=>closed}).detail(eventId),closed);
 });

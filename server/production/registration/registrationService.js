@@ -16,23 +16,55 @@ const SHORTEST_PAGE=1830;
 // Stripe answered and refused, so it made no session. Anything else may have made one.
 const REFUSED=['StripeInvalidRequestError','StripeAuthenticationError','StripePermissionError','StripeRateLimitError'];
 const NOT_STARTED='Payment could not be started. You have not been charged. Please try again.';
+// How long one event is left alone after the provider fails to answer about it.
+const REST=60_000;
 
-export function createRegistrationService({repository,connector=null,appOrigin}){
+export function createRegistrationService({repository,connector=null,appOrigin,settleMs=4000,now=Date.now}){
+ // One round per event at a time, and none for a while after a failed one.
+ const rounds=new Map(),resting=new Map();
+ // What the provider says of the charge now, so that the order news arrives in does not matter.
+ async function record(made,{tenantId,event,content,reference,paidAt}){
+  const {refundedMinor,disputed}=await connector.readRegistrationCharge({account:made.account,chargeId:made.reference??reference});
+  await repository.recordEvent({tenantId,onlineId:made.onlineId,event,body:canonicalJson(content),outcome:reference?'paid':'review',reference,paidAt,refundedMinor,disputed});
+ }
+ const paymentOf=made=>connector.readRegistrationPayment({sessionId:made.sessionId,onlineId:made.onlineId,account:made.account,amountMinor:made.amountMinor,currency:made.currency});
+ // The news of a payment never came: it is read from the provider and recorded as its event would be. The event that
+ // arrives afterwards, or a second reading, finds it recorded. True when the payment is on record.
+ async function recover({tenantId,account,onlineId}){
+  const made=await repository.find({tenantId,account,onlineId});
+  if(!made?.sessionId)return false;
+  if(made.reference)return true;
+  const {paid,reference,paidAt}=await paymentOf(made);
+  if(!paid)return false;
+  const {sessionId}=made;
+  await record(made,{tenantId,event:{eventId:'read_'+sessionId,type:'wimblo.session.read',account,objectId:sessionId},content:{sessionId,reference,paidAt},reference,paidAt});
+  return true;
+ }
  // An overdue payment page may have been paid with the news still on its way, so its place is given away only when
  // the provider says the page closed unpaid.
- async function settle({tenantId,eventId}){
-  let freed=false;
-  for(const {onlineId,...session} of await repository.stale({tenantId,eventId})){
-   try{
-    if(await connector.sessionState(session)==='expired')freed=(await repository.abandon({tenantId,onlineId})).released||freed;
-   }catch{/* Asked again on the next visit. The place stays held until then. */}
-  }
-  return freed;
+ async function round({tenantId,eventId},key){
+  let changed=false;
+  try{
+   for(const {onlineId,...session} of await repository.stale({tenantId,eventId})){
+    const state=await connector.sessionState(session);
+    if(state==='expired')changed=(await repository.abandon({tenantId,onlineId})).released||changed;
+    else if(state==='complete')changed=await recover({tenantId,account:session.account,onlineId})||changed;
+   }
+  }catch{resting.set(key,now()+REST);/* The places stay held until it can be asked again. */}
+  return changed;
+ }
+ // Asked for by whoever looks at the event. Nobody waits long: a slow round goes on by itself.
+ function settle({tenantId,eventId}){
+  const key=tenantId+'/'+eventId;
+  if(!connector||resting.get(key)>now())return Promise.resolve(false);
+  if(!rounds.has(key))rounds.set(key,round({tenantId,eventId},key).finally(()=>rounds.delete(key)));
+  let timer;
+  return Promise.race([rounds.get(key),new Promise(done=>{timer=setTimeout(done,settleMs,false);})]).finally(()=>clearTimeout(timer));
  }
  async function publicPage(slug){
   let page=await repository.publicPage(slug);
   if(!page)return null;
-  if(connector&&await settle(page))page=await repository.publicPage(slug);
+  if(await settle(page))page=await repository.publicPage(slug);
   if(!page)return null;
   const tickets=connector?page.tickets:page.tickets.filter(t=>t.priceMinor===0);
   return tickets.length?{...page,tickets}:null;
@@ -49,6 +81,12 @@ export function createRegistrationService({repository,connector=null,appOrigin})
   if(made.status!=='held')persistenceFail(C.CONFLICT,'This registration can no longer be paid.');
   const address=`${appOrigin}/register/${slug}`,expiresAt=Math.floor(Date.parse(made.heldUntil)/1000)-BEFORE_HOLD_ENDS;
   const giveUp=()=>repository.abandon({tenantId:page.tenantId,onlineId:made.onlineId});
+  // Sent again after the page was made: the same page, while it can still be paid.
+  if(made.sessionId){
+   const url=await connector.openPage({sessionId:made.sessionId,account:made.account});
+   if(url)return {url};
+   persistenceFail(C.CONFLICT,'This registration can no longer be paid.');
+  }
   // Too late for a page under this key. Nobody was given an address for one, so the place is free to take again.
   if(expiresAt-Date.now()/1000<SHORTEST_PAGE){
    await giveUp();
@@ -93,17 +131,14 @@ export function createRegistrationService({repository,connector=null,appOrigin})
   let payment={reference:null,paidAt:null};
   // A refund or dispute can overtake the news of its payment, so the payment is read and recorded first.
   if(!made.reference){
-   const read=await connector.readRegistrationPayment({sessionId:made.sessionId,onlineId:made.onlineId,account,amountMinor:made.amountMinor,currency:made.currency});
+   const read=await paymentOf(made);
    if(!read.paid)later('The provider does not confirm this payment.');
    payment={reference:read.reference,paidAt:read.paidAt};
    facts.objectId=made.sessionId;
   }
-  // What the provider says now, so that the order events arrive in does not matter.
-  const {refundedMinor,disputed}=await connector.readRegistrationCharge({account,chargeId:made.reference??payment.reference});
   const {pending_webhooks,...content}=JSON.parse(rawBody);
-  await repository.recordEvent({tenantId,onlineId:made.onlineId,event:{eventId:facts.eventId,type,account,objectId:facts.objectId},body:canonicalJson(content),
-   outcome:payment.reference?'paid':'review',...payment,refundedMinor,disputed});
+  await record(made,{tenantId,event:{eventId:facts.eventId,type,account,objectId:facts.objectId},content,...payment});
   return true;
  }
- return Object.freeze({publicPage,checkout,receive});
+ return Object.freeze({publicPage,checkout,receive,settle,recover});
 }

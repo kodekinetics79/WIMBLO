@@ -56,14 +56,14 @@ function stripe(){
    if(state.refuse)throw state.refuse;
    if(!keys.has(options.idempotencyKey)){
     const id='cs_test_'+(sessions.size+1),amount=params.line_items[0].price_data.unit_amount;
-    sessions.set(id,{id,livemode:false,mode:'payment',status:'complete',payment_status:'paid',client_reference_id:null,metadata:params.metadata,amount_total:amount,currency:'usd',
+    sessions.set(id,{id,url:'https://checkout.stripe.com/c/pay/'+id,livemode:false,mode:'payment',status:'complete',payment_status:'paid',client_reference_id:null,metadata:params.metadata,amount_total:amount,currency:'usd',
      payment_intent:{latest_charge:{id:'ch_'+id,created:1798675200,paid:true,amount_captured:amount,amount_refunded:0,disputed:false}}});
     charges.set('ch_'+id,{id:'ch_'+id,metadata:params.payment_intent_data.metadata,amount,amount_refunded:0,disputed:false});keys.set(options.idempotencyKey,id);
    }
    const id=keys.get(options.idempotencyKey);return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
   retrieve:async id=>{calls.push(['session',id]);return sessions.get(id);}}},
   charges:{retrieve:async id=>{calls.push(['charge',id]);return charges.get(id)??{id,metadata:{}};}},
-  disputes:{list:async({charge})=>({data:disputes.has(charge)?[{status:disputes.get(charge)}]:[]})}}};
+  disputes:{list:async({charge})=>({data:[disputes.get(charge)??[]].flat().map(d=>typeof d==='string'?{status:d,amount:charges.get(charge).amount}:d)})}}};
 }
 async function setup(t,{keys=true}={}){
  const store=records(),pay=stripe(),donations=[];
@@ -117,7 +117,9 @@ test('a free ticket is confirmed without payment, and the browser never names a 
 });
 
 test('a priced ticket goes to Stripe at the server price, and a retry gets the same payment page',async t=>{
- const f=await setup(t),body=f.person(),first=await f.register(body),again=await f.register(body);
+ const f=await setup(t),body=f.person(),first=await f.register(body);
+ for(const session of f.pay.sessions.values())session.status='open';
+ const again=await f.register(body);
  assert.equal(first.status,200);assert.match(first.json.url,/^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_/);
  assert.deepEqual(again.json,first.json);assert.equal(f.store.rows.size,1);
  const [,params,options]=f.pay.calls[0],[row]=f.store.rows.values();
@@ -206,4 +208,38 @@ test('without payment keys only free tickets are offered',async t=>{
  assert.ok(text.includes(freeTicket));assert.ok(!text.includes(paidTicket));
  assert.equal((await f.register()).status,404);
  assert.equal((await f.register(f.person({ticketTypeId:freeTicket}))).status,200);
+});
+
+test('a lost dispute about part of a payment takes that part, not all of it',async t=>{
+ const f=await setup(t);await f.register();
+ const [row]=f.store.rows.values(),chargeId='ch_'+row.sessionId,charge=f.pay.charges.get(chargeId);
+ charge.disputed=true;charge.amount_refunded=1000;
+ const read=()=>createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:f.pay.client}).readRegistrationCharge({account:'acct_Charity1',chargeId});
+ f.pay.disputes.set(chargeId,[{status:'lost',amount:1500}]);
+ assert.deepEqual(await read(),{refundedMinor:2500,disputed:false});
+ assert.deepEqual(await read(),{refundedMinor:2500,disputed:false},'read again, not added again');
+ f.pay.disputes.set(chargeId,[{status:'lost',amount:4500}]);
+ assert.deepEqual(await read(),{refundedMinor:5000,disputed:false},'never more than was paid');
+ f.pay.disputes.set(chargeId,[{status:'needs_response',amount:500},{status:'lost',amount:500}]);
+ assert.deepEqual(await read(),{refundedMinor:1500,disputed:true});
+});
+
+test('a slow or failing provider does not hold up the page, and is left alone for a moment',async()=>{
+ let time=1_000_000,asked=0,answer=()=>new Promise(()=>{});
+ const connector={sessionState:()=>{asked++;return answer();}};
+ const repository={publicPage:async()=>structuredClone(page),stale:async()=>[1,2,3,4,5].map(n=>({onlineId:'o'+n,sessionId:'cs_test_'+n,account:'acct_Charity1'})),
+  abandon:async()=>({released:false}),find:async()=>null};
+ const service=createRegistrationService({repository,connector,appOrigin:origin,settleMs:40,now:()=>time});
+ const started=Date.now();
+ const both=await Promise.all([service.publicPage('gala'),service.publicPage('gala')]);
+ assert.ok(both.every(Boolean));assert.ok(Date.now()-started<2000,'the page does not wait for the provider');
+ assert.equal(asked,1,'one check of an event runs at a time');
+ // It failed: nothing more is asked for a while.
+ let fail=()=>Promise.reject(new Error('down'));
+ const quick=createRegistrationService({repository,connector,appOrigin:origin,settleMs:40,now:()=>time});
+ asked=0;answer=fail;
+ await quick.publicPage('gala');await new Promise(setImmediate);
+ assert.equal(asked,1,'the first failure ends the round');
+ await quick.publicPage('gala');assert.equal(asked,1);
+ time+=61_000;await quick.publicPage('gala');assert.equal(asked,2);
 });

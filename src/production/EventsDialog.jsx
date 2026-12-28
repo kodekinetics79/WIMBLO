@@ -119,7 +119,11 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
   <PeopleSearch client={client} person={fields.person} choose={person=>set('person',person)}/>
  </>;
  if(action==='release-online'&&registration.status==='review')return <p>Clear the refunded registration of <strong>{registration.name}</strong> from this list? Their attendee record, if any, stays.</p>;
- if(action==='release-online')return <p>Release the place held by <strong>{registration.name}</strong>?{registration.paid?' This does not return their money. Refund it in your Stripe account.':''}</p>;
+ if(action==='release-online'&&registration.added)return <p>Remove <strong>{registration.name}</strong> from this list? Their cancelled attendee record and payment stay on record.</p>;
+ if(action==='release-online')return <>
+  <p>Release the place held by <strong>{registration.name}</strong>?{registration.paid?' This does not return their money. Refund it in your Stripe account.':''}</p>
+  {registration.overdue?<label><input type="checkbox" checked={fields.checked===true} onChange={e=>set('checked',e.target.checked)}/> I checked in Stripe that no payment was taken. Needed only if Wimblo cannot reach your Stripe account.</label>:null}
+ </>;
  if(action==='close'){
   const pending=(detail.online??[]).filter(row=>!row.added&&['held','confirmed','full'].includes(row.status)).length;
   return <>
@@ -136,7 +140,7 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
    <span>{ticketTypes.find(t=>t.ticketTypeId===registration.ticketTypeId)?.name} · {event.name}</span>
   </div>
   {action==='cancel'?<>
-   <p>Any released place goes to the first eligible {lower(terms.person.singular)} on the waitlist.</p>
+   {event.status==='open'?<p>Any released place goes to the first eligible {lower(terms.person.singular)} on the waitlist.</p>:null}
    {costs?<p>This frees the seat. It does not return money. If money was paid, record the return under Payments and credits.</p>:null}
    <label>Cancellation reason<textarea data-autofocus="" required minLength={3} maxLength={500} rows={3} value={fields.reason} onChange={e=>set('reason',e.target.value)}/></label>
   </>:<>
@@ -157,7 +161,8 @@ export default function EventsDialog({action,client,detail,registration,access,r
  useEffect(()=>()=>flight.current?.abort(),[client]);
  useEffect(()=>{if(error)feedback.current?.focus();},[error]);
  if(!access.write||['close','public-page'].includes(action)&&!access.admin)return null;
- const [title,submitLabel]=action==='release-online'&&registration.status==='review'?['Clear registration','Clear']:labels[action],locked=Boolean(busy||pending||stale);
+ const [title,submitLabel]=action!=='release-online'?labels[action]:registration.status==='review'?['Clear registration','Clear']:
+  registration.added?['Remove from list','Dismiss']:labels[action],locked=Boolean(busy||pending||stale);
  // Starts from the workspace currency, which may arrive after the form opens.
  const currency=fields.currency??(salesScale(defaultCurrency)===null?'':defaultCurrency);
  function set(key,value){if(!locked){setFields({...fields,[key]:value});setError('');}}
@@ -187,6 +192,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
    else if([400,401,403,404,409].includes(err?.status)){
     setPending(null);setStale(err.status!==400);
     if(err.status===400)setError('Check the form values and try again.');
+    else if(err.status===409&&command.action==='release-online')setError('The place was not released. Reload the event. If Wimblo cannot reach your Stripe account, check the payment there, then tick the box.');
     else if(err.status===409)setError('This event changed or the attendee is already registered. Reload and review the roster.');
     else setError('This action is unavailable. Check your access and reload.');
    }else{

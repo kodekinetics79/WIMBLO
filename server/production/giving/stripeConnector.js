@@ -79,6 +79,11 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
   async sessionState({sessionId,account}){
    return (await stripe.checkout.sessions.retrieve(sessionId,{},{stripeAccount:account})).status;
   },
+  // The address of a page that can still be paid.
+  async openPage({sessionId,account}){
+   const {status,url}=await stripe.checkout.sessions.retrieve(sessionId,{},{stripeAccount:account});
+   return status==='open'?url:null;
+  },
   // Stripe refuses to expire a page that already closed, so the page is then asked what became of it.
   async expireRegistrationSession({sessionId,account}){
    const options={stripeAccount:account};
@@ -89,11 +94,12 @@ export function createStripeConnector({secretKey,webhookSecret,client}){
     return status;
    }
   },
-  // How much of the charge went back to the buyer, and whether it is disputed now. A lost dispute takes all of it.
+  // How much of the charge went back to the buyer, and whether it is disputed now. A lost dispute takes its own amount.
   async readRegistrationCharge({account,chargeId}){
    const options={stripeAccount:account},charge=await stripe.charges.retrieve(chargeId,{},options);
-   const dispute=charge.disputed?(await stripe.disputes.list({charge:chargeId,limit:1},options)).data[0]?.status:null;
-   return {refundedMinor:dispute==='lost'?charge.amount:charge.amount_refunded,disputed:dispute!==null&&!['lost','won','warning_closed','prevented'].includes(dispute)};
+   const disputes=charge.disputed?(await stripe.disputes.list({charge:chargeId,limit:10},options)).data:[];
+   const lost=disputes.reduce((sum,dispute)=>dispute.status==='lost'?sum+dispute.amount:sum,0);
+   return {refundedMinor:Math.min(charge.amount,charge.amount_refunded+lost),disputed:disputes.some(({status})=>!['lost','won','warning_closed','prevented'].includes(status))};
   },
   async registrationOf({account,chargeId}){
    return uuidOf((await stripe.charges.retrieve(chargeId,{},{stripeAccount:account})).metadata?.wimblo_event_registration);

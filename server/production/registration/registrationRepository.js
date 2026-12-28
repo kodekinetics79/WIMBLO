@@ -54,7 +54,7 @@ export function createRegistrationRepository({tenantPool}){
     if(page?.tenant_id!==tenantId)missing('event');
     const ticket=page.tickets?.find(t=>t.ticketTypeId===input.ticketTypeId);
     if(!ticket)missing('ticket');
-    const answer=(row,replayed)=>{const {email,sessionId,reference,...rest}=stored(row);return {...rest,title:page.name,ticketName:ticket.name,email,replayed};};
+    const answer=(row,replayed)=>{const {email,reference,...rest}=stored(row);return {...rest,title:page.name,ticketName:ticket.name,email,replayed};};
     const {rows:[prior]}=await db.query('/*registration:prior*/ SELECT * FROM event_online_registrations WHERE tenant_id=$1 AND request_key=$2',[tenantId,input.requestKey]);
     if(prior){
      if(prior.event_id!==page.event_id||prior.ticket_type_id!==input.ticketTypeId||prior.name!==input.name||prior.email!==input.email)conflict('This request was already used.');

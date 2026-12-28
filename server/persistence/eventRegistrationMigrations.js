@@ -49,6 +49,7 @@ const registrations=`CREATE TABLE event_online_registrations(
   refunded_minor bigint NOT NULL DEFAULT 0 CHECK (refunded_minor>=0),
   disputed boolean NOT NULL DEFAULT false,
   registration_id uuid,
+  dismissed boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(created_at)),
   PRIMARY KEY (tenant_id,online_id),
   UNIQUE (tenant_id,request_key),
@@ -152,7 +153,7 @@ const registrationGuard=`CREATE FUNCTION public.wimblo_crm_event_online_guard() 
    SELECT t.* INTO ticket FROM public.event_ticket_types t WHERE t.tenant_id=NEW.tenant_id AND t.event_id=NEW.event_id AND t.ticket_type_id=NEW.ticket_type_id;
    IF page.status IS DISTINCT FROM 'open' OR event.status IS DISTINCT FROM 'open' OR event.ends_at<=transaction_timestamp() OR ticket.ticket_type_id IS NULL
      OR (NEW.amount_minor,NEW.currency,NEW.currency_scale) IS DISTINCT FROM (ticket.price_minor,ticket.currency,ticket.currency_scale)
-     OR NEW.session_id IS NOT NULL OR NEW.provider_reference IS NOT NULL OR NEW.registration_id IS NOT NULL
+     OR NEW.session_id IS NOT NULL OR NEW.provider_reference IS NOT NULL OR NEW.registration_id IS NOT NULL OR NEW.dismissed
      OR NEW.created_at IS DISTINCT FROM transaction_timestamp()
      OR NOT (CASE WHEN NEW.amount_minor=0 THEN NEW.status='confirmed'
        ELSE NEW.status='held' AND NEW.held_until=transaction_timestamp()+interval '45 minutes'
@@ -175,8 +176,8 @@ const registrationGuard=`CREATE FUNCTION public.wimblo_crm_event_online_guard() 
    RETURN NEW;
   END IF;
 
-  IF (to_jsonb(NEW)-ARRAY['status','session_id','provider_reference','registration_id','refunded_minor','disputed']) IS DISTINCT FROM
-     (to_jsonb(OLD)-ARRAY['status','session_id','provider_reference','registration_id','refunded_minor','disputed']) THEN
+  IF (to_jsonb(NEW)-ARRAY['status','session_id','provider_reference','registration_id','refunded_minor','disputed','dismissed']) IS DISTINCT FROM
+     (to_jsonb(OLD)-ARRAY['status','session_id','provider_reference','registration_id','refunded_minor','disputed','dismissed']) THEN
    RAISE EXCEPTION 'What a registrant asked for cannot change' USING ERRCODE='42501';
   END IF;
   IF (NEW.session_id IS DISTINCT FROM OLD.session_id AND (OLD.session_id IS NOT NULL OR OLD.status<>'held'))
@@ -191,12 +192,18 @@ const registrationGuard=`CREATE FUNCTION public.wimblo_crm_event_online_guard() 
    ${refuse('A refund or dispute requires its provider event')}
   END IF;
   -- A registration added for the wrong person can be linked again once that record is cancelled.
-  IF NEW.registration_id IS DISTINCT FROM OLD.registration_id AND (NEW.registration_id IS NULL
+  IF NEW.registration_id IS DISTINCT FROM OLD.registration_id AND (NEW.registration_id IS NULL OR OLD.dismissed
     OR OLD.registration_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.event_registrations x
       WHERE x.tenant_id=NEW.tenant_id AND x.event_id=NEW.event_id AND x.registration_id=OLD.registration_id AND x.status='cancelled')
     OR OLD.status<>'confirmed' OR NEW.status<>'confirmed'
     OR coalesce(public.wimblo_crm_customization_role(actor),'') NOT IN ('owner','admin','staff')) THEN
    ${refuse('Only staff add a confirmed registration to the event')}
+  END IF;
+  -- Taken off the staff list once its attendee is cancelled. It stays off, and on record.
+  IF NEW.dismissed IS DISTINCT FROM OLD.dismissed AND (OLD.dismissed OR coalesce(public.wimblo_crm_customization_role(actor),'') NOT IN ('owner','admin','staff')
+    OR NOT EXISTS(SELECT 1 FROM public.event_registrations x
+      WHERE x.tenant_id=NEW.tenant_id AND x.event_id=NEW.event_id AND x.registration_id=NEW.registration_id AND x.status='cancelled')) THEN
+   ${refuse('Only a cancelled attendee can be dismissed')}
   END IF;
   IF NEW.status=OLD.status THEN RETURN NEW; END IF;
   IF NEW.status='released' THEN
@@ -276,10 +283,11 @@ const staffCapacity=patchFunction('public.wimblo_crm_event_guard()',
  "IF (NEW.status='confirmed') IS DISTINCT FROM (occupied<seats AND ticket_occupied<ticket_seats) THEN",
  `SELECT occupied+o.total,ticket_occupied+o.ticket INTO occupied,ticket_occupied FROM public.wimblo_crm_event_online_seats(NEW.event_id,NEW.ticket_type_id,NULL) o;
      IF (NEW.status='confirmed') IS DISTINCT FROM (occupied<seats AND ticket_occupied<ticket_seats) THEN`);
-// Closing an event ends new registration, not the duty to people who registered: staff can still add them.
+// Closing an event ends new registration, not the duty to people who registered: staff can still add them, and cancel
+// one they added.
 const addAfterClosing=patchFunction('public.wimblo_crm_event_guard()',
  "WHERE tenant_id=NEW.tenant_id AND event_id=NEW.event_id AND status='open' FOR UPDATE;",
- `WHERE tenant_id=NEW.tenant_id AND event_id=NEW.event_id AND (status='open' OR TG_TABLE_NAME='event_registrations' AND TG_OP='INSERT'
+ `WHERE tenant_id=NEW.tenant_id AND event_id=NEW.event_id AND (status='open' OR TG_TABLE_NAME='event_registrations' AND (TG_OP='INSERT' OR to_jsonb(NEW)->>'status'='cancelled')
       AND EXISTS(SELECT 1 FROM public.event_online_registrations o WHERE o.tenant_id=NEW.tenant_id AND o.event_id=NEW.event_id AND o.registration_id=(to_jsonb(NEW)->>'registration_id')::uuid)) FOR UPDATE;`);
 // Money paid online is paid: it lowers what is owed, so it cannot be collected again by hand.
 const paymentDue=patchFunction('public.wimblo_crm_payment_due(text,uuid,text)',

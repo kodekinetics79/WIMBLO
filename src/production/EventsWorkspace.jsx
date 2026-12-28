@@ -66,7 +66,7 @@ export function Attendees({detail,write,act,locale,access={},payments={},retry,c
    </div>:null}
    <p role="status">Showing {rows.length} of {detail.registrations.length} registrations</p>
    <ul className="ev-list">{rows.map(row=>{
-    const cancel=write&&['confirmed','waitlisted'].includes(row.status),scan=write&&['confirmed','checked_in'].includes(row.status);
+    const cancel=(write||access.write&&row.online)&&['confirmed','waitlisted'].includes(row.status),scan=write&&['confirmed','checked_in'].includes(row.status);
     const rowId='ev-'+row.registrationId,ticket=tickets.get(row.ticketTypeId),costs=ticket.priceMinor>0,charged=costs&&access.charges;
     const code=costs&&row.status!=='waitlisted'&&codes?codes[row.registrationId]||'unavailable':null;
     return <li key={row.registrationId} className="ev-line">

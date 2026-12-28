@@ -33,6 +33,7 @@ export function EventOnlineRegistrations({detail,write,admin,act}){
      {write?<div className="ev-actions">
       {row.status==='confirmed'?<button type="button" aria-describedby={rowId} onClick={()=>act('add-online',row)}>Add to event</button>:null}
       {!row.added&&['held','confirmed','full'].includes(row.status)?<button type="button" aria-describedby={rowId} className="prod-secondary" onClick={()=>act('release-online',row)}>Release place</button>:null}
+      {row.added&&row.status==='confirmed'?<button type="button" aria-describedby={rowId} className="prod-secondary" onClick={()=>act('release-online',row)}>Dismiss</button>:null}
       {row.status==='review'?<button type="button" aria-describedby={rowId} className="prod-secondary" onClick={()=>act('release-online',row)}>Clear</button>:null}
      </div>:null}
     </li>;

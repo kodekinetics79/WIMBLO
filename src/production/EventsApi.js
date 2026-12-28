@@ -54,6 +54,7 @@ function verifyDetail(detail,eventId){
   check(id(row.registrationId)&&!ids.has(row.registrationId)&&id(row.partyId)&&text(row.displayName)&&positive(row.version)&&instant(row.createdAt));
   check(typeof row.status==='string'&&Object.hasOwn(registrationLabels,row.status)&&tickets.has(row.ticketTypeId));
   check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
+  check(row.online===undefined||typeof row.online==='boolean');
   check(owes(row,tickets.get(row.ticketTypeId).price));
   ids.add(row.registrationId);
   check(row.status==='checked_in'?instant(row.checkedInAt):row.checkedInAt===null);
@@ -79,7 +80,7 @@ function verifyDetail(detail,eventId){
  const {publicPage=null,online=[]}=detail;
  check(publicPage===null||['open','closed'].includes(publicPage.status)&&/^[a-z0-9-]{8,80}$/.test(publicPage.slug)&&count(publicPage.dailyLimit));
  check(Array.isArray(online)&&online.every(row=>id(row.onlineId)&&tickets.has(row.ticketTypeId)&&text(row.name)&&typeof row.email==='string'&&
-  Object.hasOwn(onlineLabels,row.status)&&count(row.amountMinor)&&typeof row.paid==='boolean'&&count(row.refundedMinor)&&typeof row.disputed==='boolean'&&typeof row.added==='boolean'&&(row.amountMinor===0||salesScale(row.currency)!==null)));
+  Object.hasOwn(onlineLabels,row.status)&&count(row.amountMinor)&&typeof row.paid==='boolean'&&count(row.refundedMinor)&&typeof row.disputed==='boolean'&&typeof row.added==='boolean'&&(row.overdue===undefined||typeof row.overdue==='boolean')&&(row.amountMinor===0||salesScale(row.currency)!==null)));
  return detail;
 }
 
@@ -127,8 +128,9 @@ export function eventCommand(action,detail,registration,fields,terms=resolveTerm
  const event=detail?.event,eventId=event?.eventId,registrationId=registration?.registrationId;
  const command=(suffix,body)=>({action,eventId,registrationId,path:'/events'+(eventId?'/'+eventId:'')+suffix,body:{requestId:crypto.randomUUID(),...body}});
  if(action==='create')return command('',creation(fields));
- // People who registered on the public page are still added or released after closing.
- check(id(eventId)&&(event.status==='open'||action==='add-online'||action==='release-online'),'This event is closed.');
+ // People who registered on the public page are still added, released or cancelled after closing.
+ check(id(eventId)&&(event.status==='open'||action==='add-online'||action==='release-online'||
+  action==='cancel'&&detail.registrations.some(r=>r.registrationId===registrationId&&r.online)),'This event is closed.');
  if(action==='public-page'){
   const {status}=registration,limit=fields.dailyLimit;
   if(status!=='open'||limit===undefined||limit==='')return command('/public-page',{status});
@@ -140,7 +142,7 @@ export function eventCommand(action,detail,registration,fields,terms=resolveTerm
   const row=detail.online.find(r=>r.onlineId===registration.onlineId);
   check(row,'Refresh this registration and try again.');
   const online=(suffix,body)=>({...command('/online/'+row.onlineId+suffix,body),registrationId:undefined});
-  if(action==='release-online')return online('/release',{});
+  if(action==='release-online')return row.added&&row.status==='confirmed'?{...online('/release',{}),dismiss:true}:online('/release',fields.checked?{checked:true}:{});
   check(row.status==='confirmed','Only a confirmed registration can be added.');
   const partyId=fields.person?.partyId;
   check(id(partyId),isBuiltIn(terms.person.singular)?`Select ${withArticle(lower(terms.person.singular))} from the results.`:`Select one of the ${lower(terms.person.plural)} from the results.`);
@@ -225,7 +227,7 @@ export function saveMessage(command,result,detail){
   check(detail.publicPage);
   return 'Public registration page turned '+(detail.publicPage.status==='open'?'on.':'off.');
  }
- if(command.action==='release-online')return 'Place released.'+promotionMessage(result,detail);
+ if(command.action==='release-online')return command.dismiss?'Removed from the list.':'Place released.'+promotionMessage(result,detail);
  const row=registrations.find(r=>r.registrationId===result.registrationId);
  check(row);
  if(command.action==='add-online'){check(row.partyId===command.body.partyId);return identity(row)+' added to the event.';}

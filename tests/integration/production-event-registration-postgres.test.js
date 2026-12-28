@@ -21,20 +21,26 @@ const daily=error=>error.code===C.CONFLICT&&error.detail?.constraint==='event_on
 const stripeError=(type,more={})=>Object.assign(new Error('provider detail'),{type},more);
 // Stands in for the Stripe connector: what it was asked for, and what it answers.
 function provider(){
- const calls=[],state={ready:'finished',checkout:null,session:'open',expire:'expired'};
+ const calls=[],state={ready:'finished',checkout:null,session:'open',expire:'expired',page:'open',paid:true,clock:0};
  const answer=value=>{if(value instanceof Error)throw value;return value;};
  return {calls,state,connector:{
   accountStatus:async input=>{calls.push(['account',input]);return answer(state.ready);},
   createRegistrationCheckout:async input=>{calls.push(['checkout',input]);answer(state.checkout);const sessionId='cs_test_'+input.onlineId.replaceAll('-','');return {sessionId,url:'https://checkout.stripe.com/c/pay/'+sessionId};},
   sessionState:async input=>{calls.push(['session',input]);return answer(state.session);},
-  expireRegistrationSession:async input=>{calls.push(['expire',input]);return answer(state.expire);}
+  expireRegistrationSession:async input=>{calls.push(['expire',input]);return answer(state.expire);},
+  openPage:async input=>{calls.push(['open-page',input]);return answer(state.page)==='open'?'https://checkout.stripe.com/c/pay/'+input.sessionId:null;},
+  readRegistrationPayment:async input=>{calls.push(['payment',input]);return answer(state.paid)?{paid:true,reference:'ch_'+input.sessionId,paidAt:1798675200}:{paid:false,reference:null,paidAt:null};},
+  readRegistrationCharge:async()=>({refundedMinor:0,disputed:false})
  }};
 }
 
 async function setup(t,{connector=null}={}){
  const f=await mergeFixture(t),repository=createRegistrationRepository(f.deps),giving=createGivingRepository(f.deps);
- const events=createEventsService({repository:createEventsRepository(f.deps),connector});
- const service=createRegistrationService({repository,connector,appOrigin:'https://crm.example.test'});
+ // The service's clock can be moved on, past the rest it takes after the provider failed.
+ let ahead=0;
+ const service=createRegistrationService({repository,connector,appOrigin:'https://crm.example.test',now:()=>Date.now()+ahead});
+ const events=createEventsService({repository:createEventsRepository(f.deps),connector,registrations:connector?service:null});
+ const later=()=>{ahead+=120_000;};
  const admin=(sql,values=[])=>f.owner.withAdminSession(s=>s.query(sql,values)).then(result=>result.rows);
  const charity=async({connected=true}={})=>{
   const w=await f.world({modules:['core','events','payments']}),{tenantId}=w,account=unique('acct_');await funds(f,w);
@@ -66,7 +72,7 @@ async function setup(t,{connector=null}={}){
   });
   return {...w,account,tools,change,open,detail,published,started,providerEvent,record,pay,news,row,expire};
  };
- return {f,repository,events,service,charity,admin};
+ return {f,repository,events,service,charity,admin,later};
 }
 
 test('the page exists only while staff leave it open and it can be used',async t=>{
@@ -169,16 +175,16 @@ test('an unpaid attempt holds a place only until it expires, and a late payment 
 });
 
 test('a page visit asks the provider about an overdue payment page before giving its place away',async t=>{
- const stripe=provider(),{charity,service}=await setup(t,{connector:stripe.connector}),a=await charity();
+ const stripe=provider(),{charity,service,later}=await setup(t,{connector:stripe.connector}),a=await charity();
  const page=await a.published([a.tools.usd(5000)],{capacity:1}),made=await a.started(page);
  await a.expire(made.onlineId);
- for(const answer of ['open','complete',stripeError('StripeConnectionError')]){
+ for(const answer of ['open',stripeError('StripeConnectionError')]){
   stripe.state.session=answer;
   assert.equal((await service.publicPage(page.slug)).tickets[0].available,0);
   assert.equal((await a.row(made.onlineId)).status,'held');
  }
  assert.deepEqual(stripe.calls.at(-1),['session',{sessionId:made.sessionId,account:a.account}]);
- stripe.state.session='expired';
+ stripe.state.session='expired';later();
  assert.equal((await service.publicPage(page.slug)).tickets[0].available,1);
  assert.equal((await a.row(made.onlineId)).status,'released');
 });
@@ -299,8 +305,9 @@ test('releasing an unpaid place closes its payment page first',async t=>{
  const stripe=provider(),{charity}=await setup(t,{connector:stripe.connector}),a=await charity();
  const page=await a.published([a.tools.usd(5000)],{capacity:3}),made=await a.started(page);
  const release=()=>a.change('release-online',{},{eventId:page.eventId,onlineId:made.onlineId});
- stripe.state.expire='complete';
- await assert.rejects(release(),conflict,'they have paid');
+ // A closed page whose payment the provider does not confirm: nothing is recorded and the place is not given up.
+ stripe.state.expire='complete';stripe.state.paid=false;
+ await assert.rejects(release(),conflict,'they may have paid');
  stripe.state.expire=stripeError('StripeConnectionError');
  await assert.rejects(release(),{code:C.UNAVAILABLE});
  assert.equal((await a.row(made.onlineId)).status,'held');
@@ -384,13 +391,13 @@ test('staff add a registrant to the event once, and the money paid online counts
  const report=await a.q(`SELECT due_minor::int AS due FROM ${ENGAGEMENT_DATASETS.event_registrations.source}`,[a.tenantId]);
  assert.deepEqual(report,[{due:0}],'reports agree');
  await assert.rejects(a.tools.payment(reg),'no second collection by hand');
+ await assert.rejects(a.change('release-online',{},{eventId:page.eventId,onlineId:made.onlineId}),conflict,'already an attendee');
  await a.tools.cancel(reg);
  assert.deepEqual(await a.tools.statuses([reg]),['refund_due']);
  // Releasing a hold frees its place.
  await a.change('release-online',{},{eventId:page.eventId,onlineId:waiting.onlineId});
  assert.equal((await a.row(waiting.onlineId)).status,'released');
  assert.equal((await a.pay(waiting)).status,'full','money after release is kept for staff');
- await assert.rejects(a.change('release-online',{},{eventId:page.eventId,onlineId:made.onlineId}),conflict,'already an attendee');
  await f.tenantPool.withAdminSession(s=>assertRowLevelSecurityEffective(s));
 });
 
@@ -402,4 +409,112 @@ test('two tenants stay apart and a backup restores every row',async t=>{
  assert.deepEqual(await b.q('SELECT * FROM event_online_registrations'),[]);
  assert.deepEqual(await b.q('SELECT * FROM event_public_pages'),[]);
  await restoresEqual(await backup(f,a.tenantId));
+});
+
+const session=made=>({onlineId:made.onlineId});
+
+test('a paid page whose news never came is recorded when it is asked about, once',async t=>{
+ const stripe=provider(),{charity,service,later}=await setup(t,{connector:stripe.connector}),a=await charity();
+ const page=await a.published([a.tools.usd(5000)],{capacity:2}),first=await a.started(page);
+ await a.expire(first.onlineId);
+ stripe.state.session='complete';
+ // Not confirmed by the provider's payment read: nothing is recorded and the place stays.
+ stripe.state.paid=false;
+ await service.publicPage(page.slug);
+ assert.equal((await a.row(first.onlineId)).status,'held');
+ stripe.state.paid=true;later();
+ await service.publicPage(page.slug);
+ const row=await a.row(first.onlineId);
+ assert.deepEqual([row.status,row.provider_reference],['confirmed','ch_'+first.sessionId]);
+ // The webhook arrives after all.
+ const event={registrationId:first.onlineId,eventId:unique('evt_'),type:'checkout.session.completed',account:a.account,objectId:first.sessionId};
+ assert.equal(await service.receive({tenantId:a.tenantId,event,rawBody:JSON.stringify(event)}),true);
+ assert.deepEqual(await a.q('SELECT count(*)::int n FROM event_online_events WHERE online_id=$1',[first.onlineId]),[{n:1}]);
+});
+
+test('staff can give up an overdue place that the provider no longer lets Wimblo ask about',async t=>{
+ const stripe=provider(),{charity}=await setup(t,{connector:stripe.connector}),a=await charity();
+ const page=await a.published([a.tools.usd(5000)],{capacity:2}),made=await a.started(page),running=await a.started(page);
+ await a.expire(made.onlineId);
+ const release=(row,body={})=>a.change('release-online',body,{eventId:page.eventId,onlineId:row.onlineId});
+ stripe.state.expire=stripeError('StripeConnectionError');
+ await assert.rejects(release(made,{checked:true}),{code:C.UNAVAILABLE},'a timeout is no refusal');
+ stripe.state.expire=stripeError('StripePermissionError');
+ await assert.rejects(release(made),conflict,'staff must say the payment was checked');
+ await assert.rejects(release(running,{checked:true}),{code:C.UNAVAILABLE},'its page may still be open');
+ assert.equal((await a.row(made.onlineId)).status,'held');
+ await release(made,{checked:true});
+ assert.equal((await a.row(made.onlineId)).status,'released');
+ // Closed at the provider and paid: recorded, not released.
+ const paid=await a.started(await a.published([a.tools.usd(5000)]));
+ stripe.state.expire='complete';
+ const [{event_id:eventId}]=await a.q('SELECT event_id FROM event_online_registrations WHERE online_id=$1',[paid.onlineId]);
+ await assert.rejects(a.change('release-online',{checked:true},{eventId,onlineId:paid.onlineId}),conflict);
+ assert.equal((await a.row(paid.onlineId)).status,'confirmed');
+});
+
+test('the staff view frees overdue places also when the page is off or the event closed',async t=>{
+ const stripe=provider(),{charity,later}=await setup(t,{connector:stripe.connector}),a=await charity();
+ for(const end of ['public-page','close']){
+  const page=await a.published([a.tools.usd(5000)],{capacity:1}),made=await a.started(page);
+  if(end==='close'){const {version}=(await a.detail(page.eventId)).event;await a.change('close',{expectedVersion:version},{eventId:page.eventId});}
+  else await a.change('public-page',{status:'closed'},{eventId:page.eventId});
+  await a.expire(made.onlineId);
+  stripe.state.session='open';
+  assert.deepEqual((await a.detail(page.eventId)).online.map(r=>[r.onlineId,r.overdue]),[[made.onlineId,true]]);
+  stripe.state.session='expired';later();
+  assert.deepEqual((await a.detail(page.eventId)).online,[],end);
+  assert.equal((await a.row(made.onlineId)).status,'released');
+ }
+});
+
+test('sending the same registration again opens the page already made for it',async t=>{
+ const stripe=provider(),{charity,service}=await setup(t,{connector:stripe.connector}),a=await charity();
+ const page=await a.published([a.tools.usd(5000)],{capacity:2});
+ const body={requestKey:randomUUID(),ticketTypeId:page.tickets[0].ticketTypeId,name:'Sam Lee',email:'sam@example.invalid'};
+ const {url}=await service.checkout(page.slug,body);
+ const [{online_id:id}]=await a.q('SELECT online_id FROM event_online_registrations WHERE event_id=$1',[page.eventId]);
+ await a.expire(id,"created_at+interval '39 minutes'");
+ assert.deepEqual(await service.checkout(page.slug,body),{url});
+ assert.equal(stripe.calls.filter(([name])=>name==='checkout').length,1);
+ assert.equal((await a.row(id)).status,'held');
+ stripe.state.page='complete';
+ await assert.rejects(service.checkout(page.slug,body),conflict);
+});
+
+test('on a closed event only an attendee who registered online can still be cancelled',async t=>{
+ const {charity}=await setup(t),a=await charity();
+ const page=await a.published([a.tools.usd(5000)],{capacity:3}),made=await a.started(page);await a.pay(made);
+ const ticketTypeId=page.tickets[0].ticketTypeId,eventId=page.eventId;
+ const plain=(await a.change('register',{partyId:await a.person('Walk In'),ticketTypeId},{eventId})).registrationId;
+ const linked=(await a.change('add-online',{partyId:await a.person('Wrong Lee')},{eventId,...session(made)})).registrationId;
+ const before=await a.detail(eventId);
+ assert.deepEqual(before.registrations.map(r=>r.online??false),[false,true]);
+ await a.change('close',{expectedVersion:before.event.version},{eventId});
+ const cancel=registrationId=>a.change('cancel',{expectedVersion:1,reason:'Wrong person'},{eventId,registrationId});
+ await assert.rejects(cancel(plain),conflict);
+ await assert.rejects(a.change('check-in',{expectedVersion:1},{eventId,registrationId:linked}),conflict);
+ // The database holds the same line without the service.
+ for(const sql of [`UPDATE event_registrations SET status='cancelled',cancelled_at=now(),cancel_reason='No reason',version=version+1 WHERE registration_id='${plain}'`,
+  `UPDATE event_registrations SET status='checked_in',checked_in_at=now(),version=version+1 WHERE registration_id='${linked}'`])await assert.rejects(a.q(sql),sql);
+ await cancel(linked);
+ const right=(await a.change('add-online',{partyId:await a.person('Right Lee')},{eventId,...session(made)})).registrationId;
+ assert.equal((await a.detail(eventId)).registrations.find(r=>r.registrationId===right).onlineMinor,5000);
+});
+
+test('a cancelled attendee can be taken off the list and the payment stays on record',async t=>{
+ const {charity}=await setup(t),a=await charity();
+ const page=await a.published([a.tools.usd(5000)],{capacity:2}),made=await a.started(page),eventId=page.eventId;await a.pay(made);
+ const linked=(await a.change('add-online',{partyId:await a.person('Sam Lee')},{eventId,...session(made)})).registrationId;
+ await assert.rejects(a.change('release-online',{},{eventId,...session(made)}),conflict,'an attendee is not taken off');
+ await assert.rejects(a.q('UPDATE event_online_registrations SET dismissed=true'));
+ await a.change('cancel',{expectedVersion:1,reason:'Cannot come'},{eventId,registrationId:linked});
+ assert.deepEqual((await a.detail(eventId)).online.map(r=>r.added),[true]);
+ await a.change('release-online',{},{eventId,...session(made)});
+ const after=await a.detail(eventId);
+ assert.deepEqual(after.online,[]);
+ assert.equal(after.registrations[0].onlineMinor,5000);
+ const row=await a.row(made.onlineId);
+ assert.deepEqual([row.status,row.registration_id,row.dismissed],['confirmed',linked,true]);
+ await assert.rejects(a.q('UPDATE event_online_registrations SET dismissed=false'),'it stays off');
 });
