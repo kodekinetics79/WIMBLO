@@ -5,7 +5,9 @@ import './WorkspaceSystem.css';
 
 const currentPassword=['currentPassword','Current password','password','current-password'];
 const code=['code','Authenticator code','text','one-time-code'];
-const passwordFields=[currentPassword,['newPassword','New password','password','new-password'],['confirmPassword','Confirm new password','password','new-password'],code];
+const passwordOnlyFields=[currentPassword];
+const newPasswordFields=[currentPassword,['newPassword','New password','password','new-password'],['confirmPassword','Confirm new password','password','new-password']];
+const passwordFields=[...newPasswordFields,code];
 const recoveryFields=[currentPassword,code];
 
 function validate(fields,values){
@@ -23,7 +25,7 @@ const refusal=status=>status===400?'Check your current password and authenticato
  :status===409?'Another attempt is in progress. Try again.'
  :'The change could not be confirmed. Sign in again to check before retrying.';
 
-function ProofForm({id,title,hint,fields,submitLabel,onSubmit}){
+function ProofForm({id,title,hint,fields,submitLabel,onSubmit,refused=refusal}){
  const [values,setValues]=useState({}),[errors,setErrors]=useState({}),[failure,setFailure]=useState(''),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0);
  const summary=useRef(null);
  useEffect(()=>{if(attempt)summary.current?.focus();},[attempt]);
@@ -35,7 +37,7 @@ function ProofForm({id,title,hint,fields,submitLabel,onSubmit}){
   if(Object.keys(problems).length){setAttempt(value=>value+1);return;}
   setBusy(true);
   try{await onSubmit(values);setValues({});}
-  catch(error){setFailure(refusal(error?.status));setValues(current=>({...current,code:''}));setAttempt(value=>value+1);}
+  catch(error){setFailure(refused(error?.status));setValues(current=>({...current,code:''}));setAttempt(value=>value+1);}
   finally{setBusy(false);}
  }
  const invalid=Object.entries(errors).filter(([,message])=>message);
@@ -63,6 +65,11 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
  const [leaving,setLeaving]=useState(null),[sessionsRevision,setSessionsRevision]=useState(0);
  const [codes,setCodes]=useState(null),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState('');
  const status=useRef(null),codesHeading=useRef(null),error=useRef(null);
+ // twoStep stays null until read; the page then assumes it is on, which the server checks either way.
+ const [twoStep,setTwoStep]=useState(null),[setup,setSetup]=useState(null);
+ const off=twoStep?.enabled===false;
+ const readTwoStep=()=>client.request('/auth/account/mfa').then(result=>setTwoStep(result),()=>{});
+ useEffect(()=>{readTwoStep();},[client]);
  useEffect(()=>{if(message)status.current?.focus();},[message]);
  useEffect(()=>{if(codes)codesHeading.current?.focus();},[codes]);
  useEffect(()=>{if(failure)error.current?.focus();},[failure]);
@@ -76,7 +83,7 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
 
  async function changePassword(values){
   setMessage('');setFailure('');
-  await client.request('/auth/account/password',{method:'POST',body:{currentPassword:values.currentPassword,newPassword:values.newPassword,code:values.code}});
+  await client.request('/auth/account/password',{method:'POST',body:{currentPassword:values.currentPassword,newPassword:values.newPassword,...(!off&&{code:values.code})}});
   setSessionsRevision(value=>value+1);
   setMessage('Password changed. Other sessions were signed out.');
  }
@@ -84,6 +91,20 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
   setMessage('');setFailure('');
   const result=await client.request('/auth/account/recovery-codes',{method:'POST',body:{currentPassword:values.currentPassword,code:values.code}});
   setCodes(result.recoveryCodes);
+ }
+ async function turnOff(values){
+  setMessage('');setFailure('');
+  await client.request('/auth/account/mfa/disable',{method:'POST',body:{currentPassword:values.currentPassword,code:values.code}});
+  setTwoStep(current=>({...current,enabled:false}));setSessionsRevision(value=>value+1);
+  setMessage('Two-step verification is off. Other sessions were signed out.');
+ }
+ async function turnOn(values){
+  setMessage('');setFailure('');
+  setSetup(await client.request('/auth/account/mfa/enable',{method:'POST',body:{currentPassword:values.currentPassword}}));
+ }
+ async function confirmSetup(values){
+  const result=await client.request('/auth/mfa/confirm',{method:'POST',body:{code:values.code}});
+  setSetup(null);setCodes(result.recoveryCodes);
  }
  async function revokeOthers(){
   if(busy)return;
@@ -101,7 +122,7 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
 
  if(codes)return <section className="workspace-settings" aria-labelledby="account-codes-title">
   <h1 id="account-codes-title" tabIndex={-1} ref={codesHeading}>Save these recovery codes</h1>
-  <p>Each code works once. Your earlier codes no longer work. Store these outside Wimblo; they are shown only now.</p>
+  <p>Each code works once. Any earlier codes no longer work. Store these outside Wimblo; they are shown only now.</p>
   {failure?<p className="prod-inline-error" role="alert" tabIndex={-1} ref={error}>{failure}</p>:null}
   <ul className="recovery-codes">{codes.map(value=><li key={value}><code>{value}</code></li>)}</ul>
   <button type="button" disabled={busy} onClick={acknowledge}>{busy?'Securing session…':'I saved the codes · sign in again'}</button>
@@ -118,10 +139,22 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
    <p>Sign out everywhere else. This session stays signed in.</p>
    <button type="button" onClick={()=>setConfirming(true)}>Sign out other sessions</button>
   </AccountProfile>
-  <ProofForm id="account-password" title="Change password" fields={passwordFields} submitLabel="Change password" onSubmit={changePassword}
+  <ProofForm id="account-password" title="Change password" fields={off?newPasswordFields:passwordFields} submitLabel="Change password" onSubmit={changePassword}
+   refused={off?status=>status===400?'Check your current password.':refusal(status):refusal}
    hint="Use at least 14 characters. Changing your password signs out every other session."/>
-  <ProofForm id="account-recovery" title="Replace recovery codes" fields={recoveryFields} submitLabel="Replace recovery codes" onSubmit={replaceCodes}
-   hint="Creates a new set of one-time codes. Your current codes stop working immediately."/>
+  {off?null:<ProofForm id="account-recovery" title="Replace recovery codes" fields={recoveryFields} submitLabel="Replace recovery codes" onSubmit={replaceCodes}
+   hint="Creates a new set of one-time codes. Your current codes stop working immediately."/>}
+  {twoStep?.enabled&&twoStep.required?<section><h2>Two-step verification</h2><p>On. Owners and administrators must keep it on, because their accounts can change who has access.</p></section>:null}
+  {twoStep?.enabled&&!twoStep.required?<ProofForm id="account-two-step-off" title="Turn off two-step verification" fields={recoveryFields} submitLabel="Turn off two-step verification" onSubmit={turnOff}
+   hint="Your password alone will then open this account and every record it can see. You will also not be able to request a password reset by email. Your recovery codes are deleted."/>:null}
+  {off&&!setup?<ProofForm id="account-two-step-on" title="Turn on two-step verification" fields={passwordOnlyFields} submitLabel="Set up authenticator" onSubmit={turnOn}
+   refused={status=>status===400?'Check your current password.':refusal(status)}
+   hint="Two-step verification is off. Turn it on to require a code from your authenticator app at sign-in."/>:null}
+  {setup?<><section><h2>Add Wimblo to your authenticator</h2>
+    <p><a href={setup.otpauthUrl}>Open authenticator setup</a>, or enter this key by hand: <code>{setup.secret}</code></p></section>
+   <ProofForm id="account-two-step-confirm" title="Confirm the code" fields={[code]} submitLabel="Confirm" onSubmit={confirmSetup}
+    refused={status=>status===400?'That code was not accepted. Try a new code.':status===409||status===429?'This setup has expired. Reload the page and start again.':refusal(status)}
+    hint="Enter the six-digit code the app shows for Wimblo."/></>:null}
   {confirming?<FundraisingDialog title="Sign out other sessions" description="Every other browser and device signed in to your account will need to sign in again." onClose={()=>setConfirming(false)} idPrefix="account-sessions">
    <div className="fr-actions"><button type="button" className="prod-secondary" data-autofocus onClick={()=>setConfirming(false)}>Cancel</button>
     <button type="button" disabled={busy} onClick={revokeOthers}>Sign out other sessions</button></div>

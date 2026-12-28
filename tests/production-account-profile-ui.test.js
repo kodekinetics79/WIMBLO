@@ -131,3 +131,57 @@ test('the shell passes the workspace name through and renames the signed-in pers
  assert.match(app,/<AccountSecurity [^>]*onProfileSaved=\{profileSaved\}/);
  assert.match(app,/function profileSaved\(displayName\)\{setSession\(current=>current&&\{\.\.\.current,identity:\{\.\.\.current\.identity,displayName\}\}\);\}/);
 });
+
+async function security(twoStep){
+ let index=0,state=[],effects=[];const calls=[],ran=[];
+ const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn,deps){effects.push({i:index++,fn,deps});}};
+ const Security=compile('AccountSecurity.jsx',{react:mock,'./AccountProfile.jsx':{__esModule:true,default:()=>null}}).default;
+ const client={async request(path,options={}){calls.push([path,options.body]);
+  if(path==='/auth/account/mfa')return {...twoStep};
+  if(path==='/auth/account/mfa/disable'){twoStep.enabled=false;return {ok:true};}
+  if(path==='/auth/account/mfa/enable')return {secret:'SYNTHETICKEY',otpauthUrl:'otpauth://totp/x'};
+  if(path==='/auth/mfa/confirm')return {recoveryCodes:['AAAA-1111']};
+  return {};}};
+ const render=()=>{index=0;effects=[];const tree=Security({client,leaveGuard:{current:null}});for(const {i,fn,deps} of effects){if(!ran[i]||(deps||[]).some((value,n)=>value!==ran[i][n])){ran[i]=deps||[];fn();}}return tree;};
+ const load=async()=>{render();await flush();return render();};
+ const forms=()=>Object.fromEntries(all(render(),node=>typeof node.type==='function'&&node.props.fields).map(node=>[node.props.id,node.props]));
+ const names=form=>form.fields.map(field=>field[0]);
+ await load();
+ return {calls,render,load,forms,names,html:()=>renderToStaticMarkup(render())};
+}
+
+test('a member can turn two-step verification off, with a plain warning about what that gives up',async()=>{
+ const h=await security({enabled:true,required:false});
+ const off=h.forms()['account-two-step-off'];
+ assert.match(off.hint,/password alone/);
+ assert.match(off.hint,/password reset by email/);
+ assert.deepEqual(h.names(off),['currentPassword','code']);
+ await off.onSubmit({currentPassword:'synthetic',code:'123456'});
+ assert.deepEqual(h.calls.find(call=>call[0]==='/auth/account/mfa/disable')[1],{currentPassword:'synthetic',code:'123456'});
+ await h.load();
+ assert.deepEqual(Object.keys(h.forms()).sort(),['account-password','account-two-step-on']);
+ assert.deepEqual(h.names(h.forms()['account-password']),['currentPassword','newPassword','confirmPassword']);
+});
+
+test('owners and administrators are told why it stays on and get no way to turn it off',async()=>{
+ const h=await security({enabled:true,required:true});
+ assert.deepEqual(Object.keys(h.forms()).sort(),['account-password','account-recovery']);
+ assert.match(h.html(),/Owners and administrators must keep it on/);
+});
+
+test('turning it on asks for the password, shows the setup key, then the recovery codes',async t=>{
+ const before=globalThis.window;globalThis.window={addEventListener(){},removeEventListener(){}};t.after(()=>{globalThis.window=before;});
+ const h=await security({enabled:false,required:false});
+ await h.forms()['account-two-step-on'].onSubmit({currentPassword:'synthetic'});
+ assert.match(h.html(),/SYNTHETICKEY/);
+ const confirm=h.forms()['account-two-step-confirm'];
+ assert.deepEqual(h.names(confirm),['code']);
+ await confirm.onSubmit({code:'123456'});
+ assert.match(h.html(),/AAAA-1111/);
+});
+
+test('a password change with two-step verification off sends no code',async()=>{
+ const h=await security({enabled:false,required:false});
+ await h.forms()['account-password'].onSubmit({currentPassword:'synthetic',newPassword:'another-synthetic-password'});
+ assert.deepEqual(h.calls.find(call=>call[0]==='/auth/account/password')[1],{currentPassword:'synthetic',newPassword:'another-synthetic-password'});
+});

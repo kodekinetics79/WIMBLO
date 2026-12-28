@@ -9,6 +9,9 @@ const forbidden=message=>persistenceFail(PERSISTENCE_CODES.ISOLATION,message);
 const unauthenticated=()=>{const error=new Error('Authentication is required.');error.status=401;error.code='AUTHENTICATION_REQUIRED';throw error;};
 const publicIdentity=identity=>({identityId:identity.identityId,normalizedEmail:identity.normalizedEmail,displayName:identity.displayName,status:identity.status});
 
+// Owners and administrators of any workspace may not turn two-step verification off.
+const requiresTwoStep=memberships=>memberships.some(membership=>membership.role==='owner'||membership.role==='admin');
+
 export function requireIdentitySession(sessionService,{allowUnverifiedMfa=true}={}){
  return async(req,res,next)=>{try{const token=cookieValue(req.headers.cookie,sessionService.cookieName),session=await sessionService.authenticate(token,{allowUnverifiedMfa});if(!session)return unauthenticated();req.productionSession=session;req.productionSessionToken=token;runWithAuditSession(session,next);}catch(error){next(error);}};
 }
@@ -27,11 +30,19 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   if(!membership)return forbidden('No active tenant membership is available.');
   const factor=await mfaService.status(account.identityId);
   if(factor.enabled){const challenge=await mfaService.createChallenge(account.identityId);return res.json({mfaRequired:true,...challenge});}
+  if(factor.turnedOff&&!requiresTwoStep(memberships)){
+   // mfaVerifiedAt records that sign-in is complete; this account has no second step to complete.
+   const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);return res.json({ok:true,csrfToken:issued.csrfToken});
+  }
   const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:null,recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({mfaEnrollmentRequired:true,csrfToken:issued.csrfToken});
  });
  const reported=(req,res)=>error=>{securityEvent(req,res,error);throw error;};
  app.post('/api/auth/mfa/verify',async(req,res)=>{const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code).catch(reported(req,res)),membership=await sessionService.signInMembership(await identityService.listActiveMemberships(verified.identity.identityId));if(!membership)return forbidden('No active tenant membership is available.');const issued=await sessionService.issue({identity:verified.identity,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});});
- app.post('/api/auth/mfa/enroll',identity,csrf,recent,async(req,res)=>res.json(await mfaService.beginEnrollment(req.productionSession.identityId)));
+ app.post('/api/auth/mfa/enroll',identity,csrf,recent,async(req,res)=>{
+  // A signed-in person adds an authenticator from the account page, which asks for the password first.
+  if(req.productionSession.mfaVerifiedAt)return forbidden('Turn on two-step verification from Account security.');
+  res.json(await mfaService.beginEnrollment(req.productionSession.identityId));
+ });
  app.post('/api/auth/mfa/confirm',identity,csrf,recent,mfaConfirmationRateLimit,async(req,res)=>res.json(await mfaService.confirmEnrollment(req.productionSession.identityId,req.body?.code,{sessionToken:req.productionSessionToken})));
  app.post('/api/auth/mfa/recovery/reset',identity,csrf,mfaConfirmationRateLimit,async(req,res)=>{
   // Refused before the password is looked at, so the answer cannot say whether it was right.
@@ -43,6 +54,11 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   res.setHeader('Set-Cookie',issued.cookie);res.json({recoveryCodes:reset.recoveryCodes,recoveryAcknowledgementRequired:true,csrfToken:issued.csrfToken});
  });
  app.post('/api/auth/mfa/recovery/ack',identity,csrf,recent,async(req,res)=>{await mfaService.acknowledgeRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});res.setHeader('Set-Cookie',sessionService.clearCookie());res.json({ok:true,reauthenticationRequired:true,sessionCleanupConfirmed:true});});
+ const refuseSwitchWithoutTwoStep=async req=>{
+  const memberships=await identityService.listActiveMemberships(req.productionSession.identityId);
+  const asked=String(req.body?.membershipId).toLowerCase(),target=memberships.filter(membership=>String(membership.membershipId).toLowerCase()===asked);
+  if(requiresTwoStep(target)&&!(await mfaService.status(req.productionSession.identityId)).enabled)forbidden('Sign out and sign in again to set up two-step verification for that workspace.');
+ };
  const owner=roleCheck((req,res,next)=>{
   if(req.productionSession?.membership?.role!=='owner')return forbidden('Only a workspace owner can manage members.');
   next();
@@ -99,14 +115,24 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   if(!parsed.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid account security request.');
   return parsed.data;
  };
- const passwordChange=z.strictObject({currentPassword:current,newPassword:passwordRule,code}).refine(input=>input.newPassword!==input.currentPassword);
+ const passwordChange=z.strictObject({currentPassword:current,newPassword:passwordRule,code:code.optional()}).refine(input=>input.newPassword!==input.currentPassword);
  const recoveryReplacement=z.strictObject({currentPassword:current,code});
+ const passwordOnly=z.strictObject({currentPassword:current});
+ // With two-step verification off there is no code to ask for; the password is still proven.
+ const provePassword=async(req,password)=>{
+  const proven=await identityService.authenticatePassword({email:req.productionSession.identity.normalizedEmail,password});
+  if(proven.identityId!==req.productionSession.identityId)return forbidden('Password reproof did not match the current identity.');
+  return proven;
+ };
  const prove=(req,res,input)=>mfaService.stepUp(req.productionSession.identityId,input.code,async()=>{
   const proven=await identityService.authenticatePassword({email:req.productionSession.identity.normalizedEmail,password:input.currentPassword});
   return proven.identityId===req.productionSession.identityId?proven:null;
  }).catch(reported(req,res));
  app.post(account+'/password',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
-  const input=command(passwordChange,req),proven=await prove(req,res,input);
+  const input=command(passwordChange,req);
+  // A request without a code is accepted only for an account that has two-step verification off.
+  const off=input.code===undefined&&!(await mfaService.status(req.productionSession.identityId)).enabled;
+  const proven=off?await provePassword(req,input.currentPassword).catch(reported(req,res)):await prove(req,res,input);
   const changed=await identityService.changeOwnPassword({account:proven,password:input.newPassword});
   const issued=await sessionService.issue({identity:changed,membership:req.productionSession.membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});
   res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});
@@ -115,6 +141,21 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   await prove(req,res,command(recoveryReplacement,req));
   const replaced=await mfaService.regenerateRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});
   res.json({recoveryCodes:replaced.recoveryCodes,recoveryAcknowledgementRequired:true});
+ });
+ app.get(account+'/mfa',tenant,async(req,res)=>{
+  const [factor,memberships]=await Promise.all([mfaService.status(req.productionSession.identityId),identityService.listActiveMemberships(req.productionSession.identityId)]);
+  res.json({enabled:factor.enabled,required:requiresTwoStep(memberships)});
+ });
+ app.post(account+'/mfa/disable',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
+  const input=command(recoveryReplacement,req);
+  if(requiresTwoStep(await identityService.listActiveMemberships(req.productionSession.identityId)))return forbidden('Owners and administrators keep two-step verification on.');
+  await prove(req,res,input);
+  await mfaService.disable(req.productionSession.identityId,{sessionToken:req.productionSessionToken});
+  res.json({ok:true});
+ });
+ app.post(account+'/mfa/enable',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
+  await provePassword(req,command(passwordOnly,req).currentPassword).catch(reported(req,res));
+  res.json(await mfaService.beginEnrollment(req.productionSession.identityId));
  });
  app.post(account+'/sessions/revoke-others',tenant,csrf,recent,sessionRevokeRateLimit,bodyOnly,async(req,res)=>{
   command(z.strictObject({}),req);
@@ -185,7 +226,7 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   res.json({member});
  });
  app.get('/api/auth/tenants',tenant,async(req,res)=>res.json({memberships:await identityService.listActiveMemberships(req.productionSession.identityId)}));
- app.post('/api/auth/tenant',tenant,csrf,async(req,res)=>{const issued=await sessionService.switchTenant(req.productionSessionToken,req.body?.membershipId);res.setHeader('Set-Cookie',issued.cookie);res.json({csrfToken:issued.csrfToken,tenantId:issued.session.tenantId});});
+ app.post('/api/auth/tenant',tenant,csrf,async(req,res)=>{await refuseSwitchWithoutTwoStep(req);const issued=await sessionService.switchTenant(req.productionSessionToken,req.body?.membershipId);res.setHeader('Set-Cookie',issued.cookie);res.json({csrfToken:issued.csrfToken,tenantId:issued.session.tenantId});});
  app.get('/api/auth/me',tenant,(req,res)=>res.json({identity:publicIdentity(req.productionSession.identity),membership:req.productionSession.membership,mfaVerifiedAt:req.productionSession.mfaVerifiedAt,csrfToken:req.productionSession.csrfToken}));
  app.post('/api/auth/logout',identity,csrf,async(req,res)=>{const result=await sessionService.logout(req.productionSessionToken);res.setHeader('Set-Cookie',result.cookie);res.json({ok:true});});
  return {requireIdentitySession:identity,requireTenantSession:tenant,requireCsrf:csrf,requireRecentAuthentication:recent};

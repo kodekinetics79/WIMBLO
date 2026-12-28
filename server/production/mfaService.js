@@ -84,11 +84,13 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
  // Only first-enrollment codes are held for redelivery. Replaced codes are not: replacing again covers a lost response.
  const redeliverable=payload=>Array.isArray(payload.pendingRecoveryCodes)&&!payload.pendingRecoveryReplacement;
 
+ const wasOff=(state,payload)=>state?.state==='disabled'||(state?.state==='enrolling'&&payload?.wasOff===true);
+
  async function status(identityId){
   await activeIdentity(identityId);
   const state=await repository.getMfaState(identityId);
-  if(state?.secretCiphertext)unprotect(state.secretCiphertext,identityId);
-  return {required:true,enabled:state?.state==='active',available:true,recoveryCodesRemaining:state?.state==='active'?await repository.countRecoveryCodes(identityId):0};
+  const payload=state?.secretCiphertext?unprotect(state.secretCiphertext,identityId):null;
+  return {required:true,enabled:state?.state==='active',turnedOff:wasOff(state,payload),available:true,recoveryCodesRemaining:state?.state==='active'?await repository.countRecoveryCodes(identityId):0};
  }
 
  async function beginEnrollment(identityId){
@@ -96,6 +98,7 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   if(current?.state==='active')fail('MFA is already enabled.',409);
   const secret=encodeBase32(randomBytes(20)),expiresAt=time+TTL_MS;
   const payload={secret,expiresAt,binding:identitySecurityBinding(identity),lastStep:-1,failures:0};
+  if(wasOff(current,current?.secretCiphertext?unprotect(current.secretCiphertext,identityId):null))payload.wasOff=true;
   await repository.putMfaState({identityId,state:'enrolling',secretCiphertext:protect(payload,identityId),enrolledAt:null,expectedVersion:current?.version??null,actorIdentityId:identityId});
   return {secret,expiresAt,otpauthUrl:`otpauth://totp/${encodeURIComponent(`${issuer}:${identity.normalizedEmail}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`};
  }
@@ -187,6 +190,12 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   return {recoveryCodes,securityVersion:rotated.securityVersion,reauthenticationRequired:true,recoveryAcknowledgementRequired:true};
  }
 
+ // The caller decides who may do this and has already checked their password and code.
+ async function disable(identityId,{sessionToken}={}){
+  await activeIdentity(identityId);const state=await repository.getMfaState(identityId);if(!state||state.state!=='active')fail('MFA is not enabled.',409);
+  await repository.replaceRecoveryCodes({identityId,codeHashes:[],actorIdentityId:identityId,mfaState:{state:'disabled',secretCiphertext:null,enrolledAt:null,expectedVersion:state.version},preserveSessionToken:sessionToken});
+ }
+
  async function pendingRecovery(identityId){
   await activeIdentity(identityId);const state=await repository.getMfaState(identityId);if(!state||state.state!=='active')fail('MFA recovery delivery is not pending.',409);
   const payload=unprotect(state.secretCiphertext,identityId);if(!redeliverable(payload))fail('MFA recovery delivery is not pending.',409);
@@ -202,5 +211,5 @@ export function createGlobalMfaService({repository,key,clock=Date.now,issuer='Wi
   return {recoveryCodes,securityVersion:rotated.securityVersion,reauthenticationRequired:true,recoveryAcknowledgementRequired:true};
  }
 
- return Object.freeze({stepUp,status,beginEnrollment,confirmEnrollment,acknowledgeRecoveryCodes,createChallenge,verifyChallenge,regenerateRecoveryCodes,assertRecoveryDeliveryPending,resetPendingRecoveryDelivery});
+ return Object.freeze({stepUp,status,disable,beginEnrollment,confirmEnrollment,acknowledgeRecoveryCodes,createChallenge,verifyChallenge,regenerateRecoveryCodes,assertRecoveryDeliveryPending,resetPendingRecoveryDelivery});
 }

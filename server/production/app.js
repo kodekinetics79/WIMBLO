@@ -338,7 +338,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  const invitationIssueLimit=rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>req.productionSession.identityId});
  const mfaConfirmationRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>req.productionSession?.identityId?`identity:${req.productionSession.identityId}`:ipKey(req)});
  // Password proof on a signed-in account is limited like sign-in: by address and by account.
- app.use(['/api/auth/account/password','/api/auth/account/recovery-codes'],rateLimit({}));
+ app.use(['/api/auth/account/password','/api/auth/account/recovery-codes','/api/auth/account/mfa/disable','/api/auth/account/mfa/enable'],rateLimit({}));
  const accountProofRateLimit=rateLimit({rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
  // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
  const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});

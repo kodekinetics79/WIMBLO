@@ -733,7 +733,8 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
 
  async function replaceRecoveryCodes({identityId,codeHashes,actorIdentityId=null,mfaState=null,preserveSessionToken=null}){
   const identity=uuid(identityId,'Identity ID'),codes=Array.isArray(codeHashes)?[...new Set(codeHashes.map(hash))]:fail('Recovery codes must be an array of hashes.'),at=currentTime();
-  if(codes.length<1||codes.length>20)fail('Recovery codes must contain between 1 and 20 unique hashes.');
+  // Turning two-step verification off is the one rotation that leaves no codes behind.
+  if(codes.length>20||(codes.length<1&&mfaState?.state!=='disabled'))fail('Recovery codes must contain between 1 and 20 unique hashes.');
   return transaction(async session=>{
    let savedMfa=null;
    if(mfaState){

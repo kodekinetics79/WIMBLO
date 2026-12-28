@@ -37,7 +37,7 @@ function SignIn({client,onReady,message='',invitation='',onInvitationUsed,leaveG
   const result=await client.request('/auth/login',{method:'POST',body:{email,password}});setPassword('');
   if(result.mfaRequired){setChallenge(result.challengeToken);setStep('challenge');return;}
   if(result.mfaEnrollmentRequired){client.setCsrf?.(result.csrfToken);setStep('enroll');return;}
-  await onReady();
+  client.setCsrf?.(result.csrfToken);await onReady();
  }catch(e){if(step==='confirm'&&e.status===429)setRecoveryReset(true);setError(e.message);}finally{setBusy(false);}}
  async function beginEnrollment(){setBusy(true);setError('');try{setEnrollment(await client.request('/auth/mfa/enroll',{method:'POST',body:{}}));setStep('confirm');}catch(e){if(signInAgain(e))setStep('password');setError(signInAgain(e)||e.message);}finally{setBusy(false);}}
  async function acknowledgeRecovery(){setBusy(true);setError('');try{await client.request('/auth/mfa/recovery/ack',{method:'POST',body:{}});setEnrollment(null);setRecovery(null);setStep('password');setCode('');}catch(e){setError(e.message);}finally{setBusy(false);}}

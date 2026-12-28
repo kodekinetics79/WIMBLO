@@ -45,7 +45,7 @@ test('identity security binding excludes tenant role and changes with credential
 
 test('all active production identities require MFA and enrollment stores only encrypted five-minute state',async()=>{
   const f=fixture();
-  assert.deepEqual(await f.service.status(f.identity.identityId),{required:true,enabled:false,available:true,recoveryCodesRemaining:0});
+  assert.deepEqual(await f.service.status(f.identity.identityId),{required:true,enabled:false,turnedOff:false,available:true,recoveryCodesRemaining:0});
   const enrollment=await f.service.beginEnrollment(f.identity.identityId);
   assert.match(enrollment.secret,/^[A-Z2-7]+$/);
   assert.equal(enrollment.expiresAt,f.time()+300000);
