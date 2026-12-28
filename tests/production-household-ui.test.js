@@ -137,3 +137,17 @@ test('loading failure says so and can be tried again',async()=>{
  assert.match(h.html(),/role="alert"[^>]*>The household could not be loaded/);
  broken=false;await h.press('Try again');assert.match(h.html(),/The Haddads/);
 });
+
+test('create again after the household ended: a new ID, so the server does not refuse it',async()=>{
+ let household=null;
+ const h=await open((url,options)=>{
+  if(options.method==='POST'){household=url.endsWith('/end')?null:home({version:1,members:[member(ana,'Ana Haddad')]});return {household};}
+  return url.endsWith('/giving')?totals:{partyId:ana,household};
+ });
+ const create=async()=>{await h.press('Create a household');h.type('name','The Haddads');h.type('salutation','Dear Ana');await h.save();};
+ await create();
+ await h.press('Remove Ana Haddad from the household');await h.press('Yes, remove Ana Haddad');
+ await create();
+ const [first,again]=h.calls.filter(c=>c.method==='POST'&&c.url.endsWith('/household'));
+ assert.notEqual(again.body.householdId,first.body.householdId);
+});

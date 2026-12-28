@@ -88,6 +88,7 @@ export default function Household({client,party,writable=false,giving=false,onOp
   }
   async function change(url,method,body,message){
     if(!await ask(url,{method,body}))return;
+    sent.current=null; // only a retry of an unconfirmed create reuses its household ID
     await load(token);
     if(current(token))hold.settle();
     update(token,{busy:false,...clear,notice:message});
