@@ -62,6 +62,7 @@ const MEMBERSHIP_REFERENCES=Object.freeze({
  accounting_export_batches:['created_by_identity_id'],
  sales_team_targets:['actor_identity_id'],sales_products:['created_by'],sales_quote_drafts:['created_by'],
  leads:['owner_identity_id'],opportunities:['owner_identity_id'],opportunity_stage_events:['actor_identity_id'],
+ crm_automation_rules:['assignee_identity_id','actor_identity_id'],
  crm_subjects:['owner_identity_id'],crm_activities:['actor_identity_id'],crm_tasks:['owner_identity_id'],crm_task_events:['actor_identity_id'],
  crm_document_scans:['actor_identity_id'],crm_document_revisions:['actor_identity_id'],crm_party_merges:['actor_identity_id'],
  crm_note_revisions:['actor_identity_id'],crm_attachment_links:['actor_identity_id'],

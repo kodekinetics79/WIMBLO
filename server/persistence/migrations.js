@@ -34,6 +34,7 @@ import {campaignSendMigrations} from './campaignSendMigrations.js';
 import {importLimitMigrations} from './importLimitMigrations.js';
 import {eventRegistrationMigrations} from './eventRegistrationMigrations.js';
 import {donorPortalMigrations} from './donorPortalMigrations.js';
+import {automationMigrations} from './automationMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
@@ -6382,7 +6383,8 @@ export const MIGRATIONS=Object.freeze([
   ...householdMigrations(migration), ...campaignSendMigrations(migration),
   ...importLimitMigrations(migration),
   ...eventRegistrationMigrations(migration),
-  ...donorPortalMigrations(migration)
+  ...donorPortalMigrations(migration),
+  ...automationMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

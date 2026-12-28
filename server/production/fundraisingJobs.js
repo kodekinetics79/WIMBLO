@@ -8,7 +8,7 @@ const isUuid=value=>typeof value==='string'&&UUID.test(value);
 const invalid=message=>{const error=new Error(message);error.code=PERSISTENCE_CODES.INVALID;return error;};
 
 // Integer minor units to a decimal string without floating point (amounts may arrive as bigint text).
-function formatMinorUnits(value,currency){
+export function formatMinorUnits(value,currency){
  const text=String(value);
  if(!/^\d+$/.test(text))throw invalid('Gift amount is invalid.');
  if(typeof currency!=='string'||!/^[A-Z]{3}$/.test(currency))throw invalid('Gift currency is invalid.');
