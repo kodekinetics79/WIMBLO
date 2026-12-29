@@ -9,11 +9,13 @@ import {GIFT_TYPES,labelOf} from './fundraisingLabels.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
 import {loadCampaigns,loadGiving} from './performanceData.js';
 import {GivingTrend} from './PerformanceDashboard.jsx';
+import {bars,monthColumns} from './AtAGlance.jsx';
 import {GUIDE_EVENT,guideTasks} from './screenGuide.js';
 
 const SHOWN=5,OPEN_STAGES=['prospect','preparing','submitted'];
 // The jobs offered first, most usual first. Only the ones this person's menu allows are shown.
 const JOBS=['record-gift','add-person','new-case','new-grant','register','record-pledge','add-note','find-person'],JOBS_SHOWN=4;
+const MEMBERSHIP_STATUSES=[['active','Active'],['grace','In grace period'],['scheduled','Scheduled'],['lapsed','Lapsed'],['cancelled','Cancelled']];
 export const plusDays=(day,days)=>new Date(Date.parse(`${day}T00:00:00Z`)+days*86_400_000).toISOString().slice(0,10);
 export const dayOf=(instant,zone)=>toLocal(instant,zone).slice(0,10);
 const sum=(items,value)=>items.reduce((total,item)=>total+value(item),0);
@@ -82,7 +84,10 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const wording=useWording(),{terms}=wording,zone=zoneOf(timeZone),region=locale||wording.locale;
  const today=dayOf(now.toISOString(),zone);
  const has=key=>navigation.some(item=>item.key===key),writes=key=>navigation.some(item=>item.key===key&&item.writable);
- const fundraising=has('fundraising'),grants=has('grants'),service=has('service'),work=has('work');
+ const fundraising=has('fundraising'),grants=has('grants'),service=has('service'),work=has('work'),events=has('events');
+ // Membership and volunteer hours are for staff; hours are also closed while the volunteer area is paused.
+ const staff=['owner','admin','staff'].includes(role),membership=staff&&has('membership');
+ const hours=staff&&navigation.some(item=>item.key==='volunteer'&&(item.state??'enabled')==='enabled');
  const get=(wanted,path,pick)=>async signal=>wanted?pick(await client.request(path,{signal})):null;
 
  // Due dates compare by UTC day on the server, so ask one day further and keep what is due in the workspace's zone.
@@ -94,6 +99,8 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const giving=useResource(get(fundraising,'/fundraising/summary?groupBy=fiscal_year',result=>result.summary),[client,fundraising]);
  const designations=useResource(get(writes('fundraising'),'/fundraising/designations',result=>result.designations),[client,writes('fundraising')]);
  const members=useResource(get(role==='owner'&&has('settings'),'/crm/members',result=>result.members),[client,role]);
+ const eventList=useResource(get(events,'/events',result=>result.events),[client,events]);
+ const totals=useResource(get(membership||hours,'/home/totals',result=>result),[client,membership,hours]);
  const monthly=useResource(async signal=>fundraising?loadGiving(createFundraisingApi(client),today,{locale:region,signal}):null,[client,fundraising,today,region]);
  const campaigns=useResource(async signal=>fundraising?loadCampaigns(createFundraisingApi(client),{signal}):null,[client,fundraising]);
  // Gift rows carry only the person's id, so their names are looked up before the list is shown.
@@ -172,6 +179,53 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
    when:dateText(item.dueDate,region),open:()=>navigate('grants')})),data.upcoming.some(item=>item.dueDate>today)?'No other milestones coming up.':'No milestones coming up.',full);
  }):null;
 
+ // At a glance: the other areas, drawn only from complete counts. An area with no records offers its first step instead.
+ const nothing=(text,label,route,allowed=writes(route))=><><p className="brief-note">{text}</p>{allowed?open(label,route):null}</>;
+ const number=new Intl.NumberFormat(region||undefined,{maximumFractionDigits:2}).format;
+ const amount=minutes=>{const text=number(minutes/60);return `${text} ${text===number(1)?'hour':'hours'}`;};
+ const monthName=(month,format)=>new Intl.DateTimeFormat(region||undefined,{...format,timeZone:'UTC'}).format(new Date(`${month}-01T00:00:00Z`));
+ const chart=(key,title,resource,content)=><div className="home-card" key={key}>{block(title,resource,content)}</div>;
+ // The server leaves out an area it will not count for this person, and then there is no panel.
+ const counted=(wanted,part)=>wanted&&!(totals.status==='ready'&&!totals.data[part]);
+ const glance=[
+  service?chart('cases',`${terms.case.plural} still to finish`,overview,({totals:{open:stillOpen,waiting,closed,overdue}})=>{
+   if(!stillOpen&&!waiting)return closed?<p className="brief-note">{`Nothing left to finish. ${closed} closed so far.`}</p>
+    :nothing(`No ${lower(terms.case.plural)} yet.`,`Add your first ${lower(terms.case.singular)}`,'service');
+   return <>
+    {bars([{key:'open',name:'Open',value:stillOpen,amount:stillOpen},{key:'waiting',name:'Waiting',value:waiting,amount:waiting}])}
+    <p className="brief-note">{`${overdue?`${overdue} overdue. `:''}${closed} closed so far.`}</p>
+   </>;
+  }):null,
+  counted(membership,'memberships')?chart('memberships','Memberships by status',totals,({memberships})=>{
+   const present=MEMBERSHIP_STATUSES.filter(([status])=>status==='active'||memberships[status]>0);
+   if(!MEMBERSHIP_STATUSES.some(([status])=>memberships[status]>0))return nothing('No memberships yet.','Add your first membership','membership');
+   return <>{bars(present.map(([status,name])=>({key:status,name,value:number(memberships[status]),amount:memberships[status]})))}{open('Open membership','membership')}</>;
+  }):null,
+  events?chart('events','Sign-ups for upcoming events',eventList,list=>{
+   if(!list.length)return nothing('No events yet.','Add your first event','events');
+   const ahead=list.filter(event=>event.status==='open'&&Date.parse(event.endsAt)>=now.getTime()).sort((a,b)=>Date.parse(a.startsAt)-Date.parse(b.startsAt));
+   if(!ahead.length)return nothing('No upcoming events are open for sign-up.','Add an event','events');
+   return <>
+    {bars(ahead.slice(0,SHOWN).map(event=>({key:event.eventId,name:event.name,value:`${event.confirmedCount} of ${event.capacity} places confirmed`,
+     amount:event.confirmedCount,of:event.capacity,
+     detail:[dateText(dayOf(event.startsAt,zone),region),event.waitlistedCount?`${event.waitlistedCount} on the waitlist`:null].filter(Boolean).join(' · ')})))}
+    {ahead.length>SHOWN?<p className="brief-note">{`Showing the next ${SHOWN} of ${ahead.length} upcoming events.`}</p>:null}
+    {open('Open events','events')}
+   </>;
+  }):null,
+  counted(hours,'volunteerHours')?chart('hours',`${terms.volunteer.singular} hours approved by month`,totals,({volunteerHours})=>{
+   const {months,pendingMinutes,hasRecords}=volunteerHours;
+   if(!hasRecords)return nothing(`No ${lower(terms.volunteer.singular)} hours recorded yet.`,'Record the first hours','volunteer');
+   return <>
+    {months.some(row=>row.approvedMinutes>0)?monthColumns(months.map(row=>({key:row.month,amount:row.approvedMinutes/60,text:amount(row.approvedMinutes),
+      label:monthName(row.month,{month:'short'}),full:monthName(row.month,{month:'long',year:'numeric'})})),'Hours approved',number)
+     :<p className="brief-note">No hours approved in the last 12 months.</p>}
+    {pendingMinutes?<p className="brief-note">{`${amount(pendingMinutes)} waiting for approval.`}</p>:null}
+    {open(`Open ${lower(terms.volunteer.plural)}`,'volunteer')}
+   </>;
+  }):null
+ ].filter(Boolean);
+
  const jobs=guideTasks(navigation,terms,{canImport}).filter(task=>JOBS.includes(task.id)).sort((a,b)=>JOBS.indexOf(a.id)-JOBS.indexOf(b.id)).slice(0,JOBS_SHOWN);
  const walk=id=>window.dispatchEvent(new CustomEvent(GUIDE_EVENT,{detail:id}));
 
@@ -204,6 +258,10 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
    </div>)}
   </section>:null}
   {banner.length?<section className="home-banner" aria-label="Summary">{banner}</section>:null}
+  {glance.length?<section className="home-glance" aria-labelledby="home-glance-heading">
+   <h2 id="home-glance-heading">At a glance</h2>
+   <div className="home-glance-grid">{glance}</div>
+  </section>:null}
   {fundraising?<div className="home-main">
    <section className="home-card" aria-label={`${terms.gift.plural} by month`}>
     {block(`${terms.gift.plural} by month`,monthly,data=><GivingTrend giving={data} locale={region}/>)}

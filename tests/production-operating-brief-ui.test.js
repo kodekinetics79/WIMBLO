@@ -19,7 +19,7 @@ function harness(screen='src/production/OperatingBrief.jsx'){
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
   useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};
  const load=path=>{const module={exports:{}},code=transformSync(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.')}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:id==='./OperatingBrief.jsx'?load('src/production/OperatingBrief.jsx'):wordingModules[id];
+  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.')}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:id==='./OperatingBrief.jsx'?load('src/production/OperatingBrief.jsx'):id==='./AtAGlance.jsx'?load('src/production/AtAGlance.jsx'):wordingModules[id];
   new Function('require','module','exports',code)(require,module,module.exports);return module.exports;};
  const Screen=load(screen).default;
  return {render(props){index=0;effects=[];return Screen(props);},run:async()=>{effects.forEach(fn=>fn());await new Promise(resolve=>setTimeout(resolve,0));}};
@@ -352,4 +352,89 @@ test('the work screen says when nothing is due, but not when the list was cut sh
 test('the work screen says so when tasks cannot be loaded and offers another try',async()=>{
  const page=html((await showWork(workProps({client:client({'/crm/due-tasks':new Error('offline')})}))).tree);
  assert.match(page,/Couldn’t load tasks/);assert.match(page,/Try again/);assert.doesNotMatch(page,/No tasks/);
+});
+
+// At a glance: charts for the areas outside fundraising and grants, each drawn from a complete count.
+const AREAS=nav('home','people','work','reports','service','membership','events','volunteer','settings');
+const months=(values={})=>Array.from({length:12},(_,index)=>{const month=`2026-${String(index+1).padStart(2,'0')}`;return {month,approvedMinutes:values[month]??0};});
+const happening=(eventId,name,day,over={})=>({eventId,name,startsAt:day+'T18:00:00Z',endsAt:day+'T21:00:00Z',capacity:40,status:'open',confirmedCount:12,waitlistedCount:0,...over});
+const EVENTS={events:[happening('past','Past gala','2026-12-01'),happening('later','Spring walk','2027-04-03',{capacity:100,confirmedCount:5}),
+ happening('soon','Winter supper','2027-01-08',{waitlistedCount:2}),happening('shut','Closed tour','2027-01-02',{status:'closed'})]};
+const TOTALS={memberships:{active:240,grace:3,scheduled:0,lapsed:7,cancelled:0},volunteerHours:{months:months({'2026-11':150,'2026-12':600}),pendingMinutes:90,hasRecords:true}};
+const areaClient=(over={})=>client({'/events':EVENTS,'/home/totals':TOTALS,...over});
+const areas=(over={})=>props({navigation:AREAS,client:areaClient(),...over});
+const glance=tree=>nodes(tree).find(node=>node.props?.['aria-labelledby']==='home-glance-heading');
+const asked=(given,path)=>given.client.calls.filter(([called])=>called===path).length;
+
+test('home draws the other areas at a glance, in words a screen reader can read',async()=>{
+ const given=areas(),{tree}=await show(given),page=html(glance(tree));
+ assert.match(page,/At a glance/);
+ for(const text of ['Cases still to finish','Waiting','1 overdue','9 closed so far',
+  'Memberships by status','Active','240','In grace period','Lapsed',
+  'Sign-ups for upcoming events','Winter supper','12 of 40 places confirmed','8 Jan 2027','2 on the waitlist','Spring walk','5 of 100 places confirmed',
+  'Volunteer hours approved by month','Show as a table','December 2026: 10 hours','November 2026: 2.5 hours','January 2026: 0 hours','1.5 hours waiting for approval'])assert.ok(page.includes(text),text);
+ assert.doesNotMatch(page,/Past gala|Closed tour|Scheduled|Cancelled|more not shown/);
+ assert.ok(page.indexOf('Winter supper')<page.indexOf('Spring walk'),'the soonest event comes first');
+ assert.match(page,/<table><thead><tr><th scope="col">Month<\/th><th scope="col">Hours approved<\/th>/);
+ assert.equal(page.match(/<div class="perf-track" aria-hidden="true">/g).length,7,'the bars repeat words already on the page');
+ assert.deepEqual(['/home/totals','/events','/service/overview'].map(path=>asked(given,path)),[1,1,1]);
+ assert.ok(given.client.calls.every(([,options])=>options.method===undefined&&options.body===undefined));
+ const loading=html(harness().render(areas()));
+ for(const name of ['cases still to finish','memberships by status','sign-ups for upcoming events','volunteer hours approved by month'])assert.match(loading,new RegExp('role="status"[^>]*>Loading '+name));
+});
+
+test('an area that is off or not open to the role has no panel and is not asked for',async()=>{
+ const none=areas({navigation:nav('home','people','work','reports')});
+ assert.doesNotMatch(html((await show(none)).tree),/At a glance/);
+ assert.deepEqual([asked(none,'/home/totals'),asked(none,'/events'),asked(none,'/service/overview')],[0,0,0]);
+ const viewer=areas({role:'viewer',canImport:false,navigation:nav('home','people','events','volunteer').map(item=>({...item,writable:false}))});
+ const seen=html(glance((await show(viewer)).tree));
+ assert.match(seen,/Winter supper/);assert.doesNotMatch(seen,/Volunteer hours|Membership|Cases/);
+ assert.equal(asked(viewer,'/home/totals'),0,'a viewer may not read hours or memberships');
+ const paused=areas({navigation:nav('home','volunteer').map(item=>({...item,state:item.key==='volunteer'?'suspended':'enabled'}))});
+ assert.doesNotMatch(html((await show(paused)).tree),/At a glance|Volunteer hours/);
+ assert.equal(asked(paused,'/home/totals'),0);
+ const refused=areas({client:areaClient({'/home/totals':{memberships:null,volunteerHours:null}})});
+ const page=html(glance((await show(refused)).tree));
+ assert.doesNotMatch(page,/Memberships|Volunteer hours/);assert.match(page,/Winter supper/);
+});
+
+const nothing={'/service/overview':{totals:{open:0,waiting:0,closed:0,unassigned:0,overdue:0,escalated:0,mine:0},queues:[{queueId:'q'}]},'/events':{events:[]},
+ '/home/totals':{memberships:{active:0,grace:0,scheduled:0,lapsed:0,cancelled:0},volunteerHours:{months:months(),pendingMinutes:0,hasRecords:false}}};
+
+test('an area with no records says so and offers the first step, without an empty chart',async()=>{
+ const seen=[],{tree}=await show(areas({client:areaClient(nothing),navigate:route=>seen.push(route)})),page=html(glance(tree));
+ for(const text of ['No cases yet.','No memberships yet.','No events yet.','No volunteer hours recorded yet.'])assert.ok(page.includes(text),text);
+ assert.doesNotMatch(page,/perf-track|perf-plot|<table/);
+ for(const label of ['Add your first case','Add your first membership','Add your first event','Record the first hours'])button(glance(tree),label).props.onClick();
+ assert.deepEqual(seen,['service','membership','events','volunteer']);
+ const reader=areas({client:areaClient(nothing),navigation:AREAS.map(item=>({...item,writable:false}))});
+ assert.doesNotMatch(html(glance((await show(reader)).tree)),/<button/,'someone who cannot add is not offered it');
+});
+
+test('finished work, past events and old hours are described, not charted as nothing',async()=>{
+ const {tree}=await show(areas({client:areaClient({'/service/overview':{totals:{open:0,waiting:0,closed:9,unassigned:0,overdue:0,escalated:0,mine:0},queues:[{queueId:'q'}]},
+  '/events':{events:[EVENTS.events[0]]},'/home/totals':{...TOTALS,volunteerHours:{months:months(),pendingMinutes:0,hasRecords:true}}})})),page=html(glance(tree));
+ assert.match(page,/Nothing left to finish\. 9 closed so far\./);
+ assert.match(page,/No upcoming events are open for sign-up\./);assert.ok(button(glance(tree),'Add an event'));
+ assert.match(page,/No hours approved in the last 12 months\./);
+ assert.doesNotMatch(page,/perf-plot|No events yet|No volunteer hours recorded|waiting for approval/);
+});
+
+test('a long list of events says how many it is showing',async()=>{
+ const many={events:Array.from({length:8},(_,index)=>happening('e'+index,'Event '+index,'2027-01-1'+index))};
+ const page=html(glance((await show(areas({client:areaClient({'/events':many})}))).tree));
+ assert.match(page,/Showing the next 5 of 8 upcoming events\./);
+ assert.match(page,/Event 4/);assert.doesNotMatch(page,/Event 5/);
+});
+
+test('totals that fail to load say so in their own panels and can be tried again',async()=>{
+ let fail=true;
+ const given=areas({client:areaClient({'/home/totals':()=>{if(fail)throw new Error('Server unavailable');return TOTALS;}})});
+ const {h,tree}=await show(given),page=html(glance(tree));
+ assert.match(page,/Couldn’t load memberships by status/);assert.match(page,/Couldn’t load volunteer hours approved by month/);
+ assert.match(page,/Winter supper/);
+ fail=false;button(glance(tree),'Try again: memberships by status').props.onClick();
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert.match(html(glance(h.render(given))),/In grace period/);
 });
