@@ -178,7 +178,7 @@ export async function runWorkspaceGuide(options){
   await navigate(page,mobile,'Home');
   await settled(page);
   assert.deepEqual(await page.locator('.prod-route').evaluate(el=>[getComputedStyle(el).animationName,el.getAnimations({subtree:true}).length]),['none',0]);
-  await button(brief,'Open service').press('Enter');
+  await button(brief,'Add your first case').press('Enter');
   await page.getByRole('heading',{name:'Service',exact:true}).waitFor();
   await navigate(page,mobile,'People & organizations');
   await checkLateDirectory(page,mobile);
