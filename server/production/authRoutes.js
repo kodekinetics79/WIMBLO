@@ -102,7 +102,8 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
  });
  const recipient=(req,res,next)=>{
   if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
-  if(!cookieValue(req.headers.cookie,sessionService.cookieName))return next();
+  // Someone proving an account by password is treated as signed out: a leftover cookie, perhaps for a suspended workspace, is not used.
+  if(req.body?.existingAccount===true||!cookieValue(req.headers.cookie,sessionService.cookieName))return next();
   return tenant(req,res,error=>error?next(error):csrf(req,res,denial=>denial?next(denial):recent(req,res,next)));
  };
  // Account security acts only on the signed-in identity: no route or body carries an identity ID.
@@ -187,7 +188,15 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   return startEnrollment(accepted,res);
  });
  app.post(invitations+'/accept',bodyOnly,recipient,async(req,res)=>{
-  const accepted=await identityService.acceptManagedInvitation({...ownerContext(req),body:req.body});
+  // The same check, count and lockout as signing in.
+  const proveSecondStep=async(identityId,code)=>{
+   if(!(await mfaService.status(identityId)).enabled)return;
+   const {challengeToken}=await mfaService.createChallenge(identityId);
+   await mfaService.verifyChallenge(challengeToken,code).catch(reported(req,res));
+  };
+  const accepted=await identityService.acceptManagedInvitation({...ownerContext(req),body:req.body,proveSecondStep});
+  // Signs nobody in: the person now signs in as usual, which applies the new workspace's own rules.
+  if(req.body.existingAccount===true)return res.json({accepted:true,mfaEnrollmentRequired:false,signInRequired:true});
   if(req.productionSession)return res.json({accepted:true,mfaEnrollmentRequired:false});
   return startEnrollment(accepted,res);
  });

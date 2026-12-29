@@ -270,6 +270,9 @@ test('managed invitations bind current owners, recipients and single-use accepta
    await unavailable(()=>repo.acceptManagedInvitation({...input,sessionToken:bad.sessionToken}));
   await unavailable(()=>repo.acceptManagedInvitation({...input,expectedSecurityVersion:2}));
   await unavailable(()=>repo.acceptManagedInvitation({...input,sessionToken:null}));
+  // Proof made while signed out is named by the service, tied to the security version, and never mixed with a session.
+  for(const bad of [{expectedSecurityVersion:2},{expectedSecurityVersion:undefined},{sessionToken:foreign.sessionToken},{accountProven:'yes'}])
+   await unavailable(()=>repo.acceptManagedInvitation({...input,sessionToken:null,accountProven:true,...bad}));
   assert.equal(await inspect(request.invitationId),'pending');
   const result=await repo.acceptManagedInvitation(input);
   assert.equal('passwordHash' in result.identity,false);
