@@ -1,4 +1,4 @@
-import React,{lazy,Suspense,useEffect,useRef,useState} from 'react';
+import React,{lazy,useEffect,useRef,useState} from 'react';
 import {holdGiftBatches} from './giftBatchStore.js';
 import {productionApi} from './productionApi.js';
 import {MemberSelfWorkspace} from './MemberSelf.jsx';
@@ -6,6 +6,7 @@ import {VolunteerSelfWorkspace} from './VolunteerSelf.jsx';
 import {HelperWorkspace} from './EventHelpers.jsx';
 import CrmWorkspace from './CrmWorkspace.jsx';
 import './production.css';
+import ScreenSuspense from './ScreenBoundary.jsx';
 import {SIGN_IN_AGAIN_MESSAGE,signInAgain} from '../../shared/signInAgain.js';
 import {WordingProvider} from './wording.jsx';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
@@ -168,7 +169,7 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  if(session?.membership?.role==='helper'){
   const options={client,session,memberships,onSwitchTenant:switchTenant,onSignOut:signOut};
   const onCheckIn=()=>setHelperView('events'),onSecurity=()=>setHelperView('security');
-  if(helperView==='security')return announce(<main className="production-main"><button type="button" className="prod-secondary" onClick={()=>leaveGuard.current?leaveGuard.current(onCheckIn):onCheckIn()}>Back to check-in</button><Suspense fallback={<p role="status">Loading…</p>}><AccountSecurity client={client} onRecoverySaved={recoverySaved} leaveGuard={leaveGuard}/></Suspense></main>);
+  if(helperView==='security')return announce(<main className="production-main"><button type="button" className="prod-secondary" onClick={()=>leaveGuard.current?leaveGuard.current(onCheckIn):onCheckIn()}>Back to check-in</button><ScreenSuspense fallback={<p role="status">Loading…</p>}><AccountSecurity client={client} onRecoverySaved={recoverySaved} leaveGuard={leaveGuard}/></ScreenSuspense></main>);
   // A link opens here for helpers too. Accepting clears the code, so the view holds the confirmation on screen.
   if(helperView==='invitation'||(invitation&&helperView==='events'))return announce(<main className="production-main"><button type="button" className="prod-secondary" onClick={()=>{setInvitation('');onCheckIn();}}>Back to check-in</button>
    <InvitationAcceptance key={session.membership.membershipId} client={client} signedIn email={session.identity.normalizedEmail} code={invitation} onAccepted={signal=>{setHelperView('invitation');setInvitation('');return refreshMemberships(signal);}}/>
