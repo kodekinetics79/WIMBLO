@@ -32,12 +32,14 @@ async function relationshipLayout(page){
  }finally{await page.setViewportSize(original);}
  return measurements;
 }
+// The menu button also holds a few words of help, so compare its name alone.
+const currentSection=page=>page.locator('nav [aria-current=page] > span:first-child').evaluate(el=>el.firstChild.textContent);
 async function historyNavigation(page,origin,mobile){
  const routes={home:{label:'Operating brief',heading:'Today’s operating brief'},people:{label:'People & organizations',heading:'People & organizations'},reports:{label:'Reports & data',heading:'Reports & data exchange'}};
  async function check(key){
   await page.getByRole('heading',{name:routes[key].heading,exact:true}).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('view'),key==='home'?null:key);
-  assert.equal(await page.locator('nav [aria-current=page]').textContent(),routes[key].label);
+  assert.equal(await currentSection(page),routes[key].label);
   await page.waitForFunction(()=>document.activeElement.id==='production-main');
   if(mobile)assert.equal(await page.getByRole('button',{name:'Menu, open navigation',exact:true}).getAttribute('aria-expanded'),'false');
  }
@@ -55,7 +57,7 @@ async function historyNavigation(page,origin,mobile){
  for(const view of ['unknown-view','marketing']){
   await page.goto(`${origin}/?view=${view}`);
   await page.getByRole('heading',{name:routes.home.heading,exact:true}).waitFor();
-  assert.equal(await page.locator('nav [aria-current=page]').textContent(),routes.home.label);
+  assert.equal(await currentSection(page),routes.home.label);
   await navigate('people');
   await page.goBack();await check('home');
  }

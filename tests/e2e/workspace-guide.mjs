@@ -130,7 +130,8 @@ export async function runWorkspaceGuide(options){
    await button(page,'Menu, open navigation').waitFor();
   }
   await checkManagementNavigation(page,mobile,options);
-  const payments=target=>target.locator('.prod-rail nav').getByRole('button',{name:'Payments',exact:true,includeHidden:true});
+  // Found by its description, because a closed drawer's hidden help text would otherwise count as part of the name.
+  const payments=target=>target.locator('.prod-rail nav button[aria-describedby="nav-hint-payments"]');
   assert.equal(await payments(page).count(),1);
   assert.equal(await payments(viewer).count(),0);
   await settled(viewer);
