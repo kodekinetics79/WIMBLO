@@ -20,7 +20,7 @@ export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}
     if(!signal.aborted)setView(data);
    }catch(err){
     if(signal.aborted)return;
-    if([401,403].includes(err?.status))onRefused(err.status);
+    if([401,403].includes(err?.status))onRefused(err.status,err);
     else setView({error:true});
    }
   },220);
@@ -100,7 +100,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     setPending(null);setReview(null);setError(err.message);
    }else if([400,401,403,404,409].includes(err?.status)){
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
-    onRefused(err.status,action);return;
+    onRefused(err.status,err,action);return;
    }else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted){

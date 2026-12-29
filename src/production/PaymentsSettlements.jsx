@@ -5,6 +5,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createPaymentsApi,currencies,formatMoney} from './PaymentsApi.js';
 import {amountLabels,checkMatch,createSettlementsApi,settlementCommand,verifyReceipt} from './PaymentsSettlementApi.js';
 import {salesScale} from '../../shared/salesMoney.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const titles={create:'New simulated payout',match:'Match capture',unmatch:'Remove match',post:'Post simulation'};
 const confirm={create:'Confirm payout',match:'Confirm match',unmatch:'Confirm removal',post:'Confirm posting'};
@@ -12,8 +13,8 @@ const labels={unmatched:'Unmatched',matched:'Matched',posted:'Posted internally'
 const changes={create:'Recorded',match:'Matched',unmatch:'Match removed',post:'Posted internally'};
 const money=(row,key)=>formatMoney({...row,amountMinor:row[key+'Minor']});
 const date=stamp=><time dateTime={stamp}>{stamp.slice(0,-1).replace('T',' ')} UTC</time>;
-function failure(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your Payments access.';
+function failure(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
  if(status===409||status===404)return 'The settlement, test provider or capture changed. Reload and review the latest records.';
  return 'Unable to verify simulated settlement data. Reload to try again.';
 }
@@ -79,7 +80,7 @@ function CapturePicker({client,row,onSelect,onDenied}){
    onSelect(candidate);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403].includes(err?.status))return onDenied(err.status);
+   if([401,403].includes(err?.status))return onDenied(err.status,err);
    hold.settle();setView({error:'Could not verify the capture. Search again.'});
   }
  }
@@ -148,7 +149,7 @@ export function SettlementDialog({action,client,access,provider,row,source,recov
    if(signal.aborted)return;
    if([400,401,403,404,409].includes(err?.status)){
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
-    return onDenied(err.status);
+    return onDenied(err.status,err);
    }
    setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
@@ -228,7 +229,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
    setView({target:next,detail:data,source:selected,notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({target:next,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target:next,saved,error:(saved?'Change accepted. ':'')+failure(err?.status,err)});
   }
  }
  useEffect(()=>{if(!restore)load({id:initialId});return ()=>flight.current?.abort();},[client,initialId]);
@@ -237,8 +238,8 @@ export default function PaymentsSettlements({client,access,provider,sources,init
  function close(command,candidate){
   setDialog(null);setPending(command?{command,candidate}:null);onGuard(Boolean(command));
  }
- function denied(status){
-  close();setView({target:{id:target.id,listPage},error:failure(status)});
+ function denied(status,cause){
+  close();setView({target:{id:target.id,listPage},error:failure(status,cause)});
  }
  return <section className="pay-stack" aria-label="Simulated settlements">
   {view.loading?<p role="status">Checking simulated settlements…</p>:null}

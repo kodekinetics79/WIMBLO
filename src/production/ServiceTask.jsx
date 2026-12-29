@@ -47,7 +47,7 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
    hold.settle();setView({task,roster,manual,notice:saved?'Core task linked.':''});
   }catch(err){
    if(signal.aborted)return;
-   if(conflict(err)){onRefused(err.status);return;}
+   if(conflict(err)){onRefused(err.status,err);return;}
    hold.settle();setView({error:(saved?'Task accepted. ':'')+'Could not verify the Core task. Refresh the follow-up to check its current status.',saved,manual});
   }
  }
@@ -81,7 +81,7 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
   catch(err){
    if(signal.aborted)return;
    if(conflict(err)){
-    setDialog(false);setPending(null);onRecovery(false);onRefused(err.status);return;
+    setDialog(false);setPending(null);onRecovery(false);onRefused(err.status,err);return;
    }
    if(err?.status===400){
     setPending(null);setError('Check the title, owner and due date before trying again.');onRecovery(false);

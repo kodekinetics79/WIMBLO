@@ -27,7 +27,7 @@ export default function MarketingSend({client,access,campaign,current,onRecovery
    hold.settle();setView({status,notice,manual});
   }catch(err){
    if(signal.aborted)return;
-   if(denied(err)){onRefused(err.status);return;}
+   if(denied(err)){onRefused(err.status,err);return;}
    hold.settle();setView({manual,error:refusal(err,'Could not load who will receive this campaign. Reload to try again.')});
   }
  }
@@ -49,7 +49,7 @@ export default function MarketingSend({client,access,campaign,current,onRecovery
    }
   }catch(err){
    if(signal.aborted)return;
-   if(denied(err)){setRunning(null);onRecovery(false);onRefused(err.status);return;}
+   if(denied(err)){setRunning(null);onRecovery(false);onRefused(err.status,err);return;}
    notice=refusal(err,'The connection was lost, so sending stopped. Nobody gets the message twice when you continue.');
   }
   setRunning(null);onRecovery(false);return load(1,notice);
@@ -71,7 +71,7 @@ export default function MarketingSend({client,access,campaign,current,onRecovery
    setBusy(false);
    if(denied(err)||[400,409].includes(err?.status)){
     setPending(null);onRecovery(false);
-    if(denied(err)){setFields(null);onRefused(err.status);return;}
+    if(denied(err)){setFields(null);onRefused(err.status,err);return;}
     setError(refusal(err,'Check the fields, or reload the campaign, before sending.'));return;
    }
    setPending(command);setError('Not confirmed. Retry to check: the same request cannot send twice.');return;

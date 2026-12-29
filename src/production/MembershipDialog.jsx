@@ -21,7 +21,7 @@ export function MemberPicker({client,party,onChange,onRefused,disabled}){
     if(!signal.aborted)setView(data);
    }catch(err){
     if(signal.aborted)return;
-    if([401,403].includes(err?.status))onRefused(err.status);
+    if([401,403].includes(err?.status))onRefused(err.status,'',err);
     else setView({error:true});
    }
   },220);
@@ -76,7 +76,7 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
    }
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404].includes(err?.status)){onRefused(err.status);return;}
+   if([401,403,404].includes(err?.status)){onRefused(err.status,'',err);return;}
    setOptions({failed:true,page});setError('The current plans could not be verified.');
   }
  }
@@ -105,7 +105,7 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
    if(signal.aborted)return;
    // Refused for a merged record: the sentence says what to do, and the form keeps what was typed.
    if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
-   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status,'',err);return;}
    else if(err?.status===400&&!pending)setError('Check the fields and dates before saving again.');
    else if(err?.status===400){onRefused(400);return;}
    else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}

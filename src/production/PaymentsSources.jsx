@@ -6,6 +6,7 @@ import {sourceApi,sourceCommand,verifySourceResult} from './PaymentsSourcesApi.j
 import {stillHeld} from './PaymentsSettlementApi.js';
 import {useWording} from './wording.jsx';
 import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 
 function Reference({item}){
@@ -16,8 +17,8 @@ function Reference({item}){
   <small>{item.kind==='gift'?gift+' version '+item.sourceVersion:'Term '+item.termVersion+' · Assessment version '+item.sourceVersion}</small>
  </div>;
 }
-function message(status){
- if(status===401||status===403)return 'Check access to the source module and sign in again before retrying.';
+function message(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Check access to the source module and sign in again before retrying.';
  if(status===409||status===404)return 'The source or comparison changed. Refresh before reviewing again.';
  return 'Unable to verify this comparison. Refresh the settlement to try again.';
 }
@@ -58,7 +59,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,a
    }
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({error:(saved?'Change accepted. ':'')+message(err?.status)});
+   hold.settle();setView({error:(saved?'Change accepted. ':'')+message(err?.status,err)});
   }finally{if(!signal.aborted)flight.current=null;}
  }
  useEffect(()=>{
@@ -85,13 +86,13 @@ export default function PaymentsSources({client,access,provider,sources={},row,a
   if(recoveryRef)recoveryRef.current={kind:'source',command};
   let result,denied;
   try{result=await api.save(command,signal);}
-  catch(err){if([400,401,403,404,409].includes(err?.status))denied=err.status;}
+  catch(err){if([400,401,403,404,409].includes(err?.status))denied=err;}
   if(signal.aborted)return;
   flight.current=null;setBusy(false);setReview(null);
   if(!result&&!denied){setPending(command);return;}
   if(recoveryRef?.current?.command===command)recoveryRef.current=null;
   onGuard(false);setPending(null);
-  if(denied){setView({error:message(denied)});return;}
+  if(denied){setView({error:message(denied.status,denied)});return;}
   await read(null,1,{command,result});
  }
  if(!accessFor(access).read||row.status!=='posted')return null;

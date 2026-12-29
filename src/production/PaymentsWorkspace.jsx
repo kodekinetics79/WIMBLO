@@ -9,6 +9,7 @@ import './Payments.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
 function Summary({row,children,showPrepared=false}){
@@ -62,8 +63,8 @@ function EventHistory({events,page,hasMore,onPage,focus}){
   </>:<p>No test events recorded.</p>}
  </section>;
 }
-function failure(status,action){
- if(status===401||status===403)return 'Sign out and sign in again, then check your Payments access.';
+function failure(status,action,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
  if(status===404)return 'This record is unavailable. Reload to review current intents.';
  if((status===409||status===400)&&['refund','dispute','release','loss'].includes(action))
   return 'This simulation could not be recorded. Reload and review the latest test balances.';
@@ -126,7 +127,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    hold.settle();setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status,undefined,err)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
@@ -159,7 +160,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  }
  function search(e){e.preventDefault();if(!provider)return;return load({q:query.trim(),page:1,search:true});}
  function close(command){setDialog(null);setPending(command||null);}
- function refuse(status,action){close();setView({target,error:failure(status,action)});}
+ function refuse(status,cause,action){close();setView({target,error:failure(status,action,cause)});}
  function saved({command,result}){return load({intentId:result.intentId},{command,result});}
  return <section className="fr-workspace pay-workspace" aria-label="Payments">
   <header className="fr-header prod-page-head">

@@ -6,6 +6,7 @@ import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {createReminderApi,preferenceCommand,ruleCommand,verifyReminder} from './VolunteerReminderApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 function interval(minutes){
  return minutes+(minutes===1?' minute':' minutes')+' before start';
@@ -41,7 +42,7 @@ export function ReminderDialog(props){
    result=await createReminderApi(client).save(request.command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)||err?.status===400&&(preference||disable)){onRefused(err.status);return;}
+   if([401,403,404,409].includes(err?.status)||err?.status===400&&(preference||disable)){onRefused(err.status,err);return;}
    if(err?.status===400){setPending(null);setError('Check the advance notice interval before saving again.');}
    else{setPending(request);setError('Save unconfirmed. Retry this exact request to verify your change.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
@@ -73,8 +74,8 @@ export function ReminderDialog(props){
  </FundraisingDialog>;
 }
 
-function explanation(status,terms){
- if(status===401||status===403)return `Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
+function explanation(status,terms,cause){
+ if(status===401||status===403)return signInAgain(cause)||`Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
  if(status===409||status===404)return 'The shift may have started or the schedule changed. Refresh the opportunity to verify the current rules.';
  return 'Could not verify the shift reminders. Refresh the opportunity for the latest schedule.';
 }
@@ -105,7 +106,7 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
    await pages.reload();
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status,terms)});
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+explanation(err?.status,terms,err)});
   }
  }
  useEffect(()=>{
@@ -158,9 +159,9 @@ export function VolunteerReminders({access,client,opportunity,timeZone,onRecover
     </li>;
    })}
   </ul>
-  <LoadMore pages={pages} noun="reminders" one="reminder" explain={status=>explanation(status,terms)}/>
+  <LoadMore pages={pages} noun="reminders" one="reminder" explain={(status,cause)=>explanation(status,terms,cause)}/>
   </>:null}
   {dialog?<ReminderDialog {...dialog} {...{client,access,opportunity,timeZone}} onClose={close} onSaved={(command,result)=>load({command,result})}
-   onRefused={status=>clear({error:explanation(status,terms)})}/>:null}
+   onRefused={(status,cause)=>clear({error:explanation(status,terms,cause)})}/>:null}
  </section>;
 }

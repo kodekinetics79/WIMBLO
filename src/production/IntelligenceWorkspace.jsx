@@ -6,6 +6,7 @@ import {useWording} from './wording.jsx';
 import './Intelligence.css';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 export function Time({value,precise=false}){
  const {locale}=useWording();
@@ -15,8 +16,8 @@ export function Time({value,precise=false}){
  const label=utcDay.format(date)+' at '+utcTime.format(date).replaceAll('\u202f',' ')+' UTC';
  return <time dateTime={value} title={exact}>{precise?exact:label}</time>;
 }
-function message(status){
- if(status===403||status===401)return 'Access needs to be checked. Sign out and sign in again if priorities are still unavailable.';
+function message(status,cause){
+ if(status===403||status===401)return signInAgain(cause)||'Access needs to be checked. Sign out and sign in again if priorities are still unavailable.';
  if(status===404||status===409)return 'The task, deadline or access changed. Refresh priorities to check what is still due.';
  return 'Priorities could not be checked. Refresh to try again.';
 }
@@ -42,12 +43,13 @@ export function IntelligenceSession({client,access}){
  function unknown(body){
   retry.current=body;setPending(body);setSaving(false);setView({});close();
  }
- function fail(status,accepted=false,confirmed,takeFocus=true){
+ function fail(cause,accepted=false,confirmed,takeFocus=true){
+  const status=cause?.status;
   hold.settle();
   setChecking(null);setSaving(false);close();
   // Keep opt-out available only after this read confirmed administrator access.
   const retain=write&&confirmed?.enabled&&![401,403,404].includes(status);
-  setView({policy:retain?confirmed:null,error:(accepted?'Setting saved. ':'')+message(status),focus:takeFocus});
+  setView({policy:retain?confirmed:null,error:(accepted?'Setting saved. ':'')+message(status,cause),focus:takeFocus});
  }
  function begin(type,body){
   cancel();
@@ -91,7 +93,7 @@ export function IntelligenceSession({client,access}){
      Date.parse(data.asOf)-Date.parse(checked.verifiedAt)<300000;
     return {policy:current,list:data,verified:keep?checked:null,focus:!quiet};
    });
-  }catch(err){if(!signal.aborted)fail(err?.status,Boolean(saved),active.current?.confirmed,active.current?.takeFocus);}
+  }catch(err){if(!signal.aborted)fail(err,Boolean(saved),active.current?.confirmed,active.current?.takeFocus);}
   finally{finish(signal);}
  }
  async function verify(item){
@@ -100,7 +102,7 @@ export function IntelligenceSession({client,access}){
   try{
    const current=await api.verify(list,item,signal);if(signal.aborted)return;
    setView({policy,list,verified:current});setChecking(null);
-  }catch(err){if(!signal.aborted)fail(err?.status);}
+  }catch(err){if(!signal.aborted)fail(err);}
   finally{finish(signal);}
  }
  function review(){
@@ -118,7 +120,7 @@ export function IntelligenceSession({client,access}){
   catch(err){
    if(signal.aborted)return;
    if([400,401,403,404,409].includes(err?.status)){
-    retry.current=null;setPending(null);fail(err.status);
+    retry.current=null;setPending(null);fail(err);
    }else unknown(body);
    return;
   }finally{finish(signal);}

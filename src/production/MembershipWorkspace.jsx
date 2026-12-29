@@ -11,6 +11,7 @@ import {lower} from '../../shared/organizationWording.js';
 import {zonedTime} from './workspaceTime.js';
 import {renewalOpen} from '../../shared/membershipStatus.js';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const statuses={active:'Active',scheduled:'Scheduled',cancelled:'Cancelled',grace:'In grace period',lapsed:'Lapsed'};
 const graceUntil=row=>new Date(Date.parse(row.endsOn)+row.graceDays*86400000).toISOString().slice(0,10);
@@ -37,8 +38,8 @@ function Member({row}){
   {!row.partyActive?<p>The CRM record is unavailable for program access or renewal.</p>:null}
  </div>;
 }
-function failure(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Membership.';
+function failure(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Membership.';
  if(status===404)return 'This record is unavailable. Check the latest list.';
  if(status===409)return 'The records changed, the term overlaps existing coverage or the plan name is already in use. Reload and check the selected records and dates.';
  return 'Could not verify membership data. Reload and check the current record.';
@@ -102,7 +103,7 @@ export function MembershipSession({client,access}){
    hold.settle();setView({target,detail,plan,notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({target,saved,error:(saved?'Save accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target,saved,error:(saved?'Save accepted. ':'')+failure(err?.status,err)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
@@ -120,8 +121,8 @@ export function MembershipSession({client,access}){
  const history=page=>load({enrollmentId:row.enrollmentId,page,version:row.version});
  function open(action,item=null){setDialog({action,row:item});}
  function close(command){setPending(command||null);setDialog(null);}
- function refuse(status,note){
-  close();setView({target:row?{enrollmentId:row.enrollmentId}:target,error:failure(status)+(note?' '+note:'')});
+ function refuse(status,note,cause){
+  close();setView({target:row?{enrollmentId:row.enrollmentId}:target,error:failure(status,cause)+(note?' '+note:'')});
  }
  function saved({command,result}){
   return load(command.isPlan?{plans:true}:{enrollmentId:result.enrollmentId},{command,result});
@@ -136,7 +137,7 @@ export function MembershipSession({client,access}){
     'A follow-up task for this term already exists.'});
   }catch(err){
    if(signal.aborted)return;
-   if([401,403].includes(err?.status)){refuse(err.status);return;}
+   if([401,403].includes(err?.status)){refuse(err.status,'',err);return;}
    setFollowed({id:item.enrollmentId,failed:true,text:err?.status===409?
     'No task was created. The record changed, is unavailable or is marked do not contact. Reload and check it.':
     'The task could not be confirmed. Try again; a term never gets a second task.'});
@@ -162,7 +163,7 @@ export function MembershipSession({client,access}){
    setView(old=>({...old,detail:{...old.detail,enrollment:{...row,renewalRequested}},
     notice:renewalRequested?`The ${member} is awaiting a renewal decision.`:'No pending renewal request.'}));
   }catch(err){
-   if(!signal.aborted)refuse(err?.status);
+   if(!signal.aborted)refuse(err?.status,'',err);
   }finally{if(!signal.aborted)setChecking(false);}
  }
  function change(e){flight.current?.abort();setQuery(e.target.value);setView({idle:true});}
