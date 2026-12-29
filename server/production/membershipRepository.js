@@ -154,7 +154,7 @@ export async function membershipEnrollments({db,tenantId,asOf},q,page){
 // What needs someone's attention. A term already followed by a later enrollment of the same person in the same plan
 // is left out: they have joined again. Unpaid dues are reported only; they never change status or access.
 const endingDays=30;
-const replaced=`EXISTS(SELECT 1 FROM membership_terms n WHERE n.tenant_id=$1 AND n.plan_id=m.plan_id
+export const replaced=`EXISTS(SELECT 1 FROM membership_terms n WHERE n.tenant_id=$1 AND n.plan_id=m.plan_id
   AND n.enrollment_id<>m.enrollment_id AND n.party_id=ANY((SELECT public.wimblo_crm_party_group(m.party_id))::uuid[])
   AND n.ends_on>m.ends_on::date AND n.action<>'cancel'
   AND NOT EXISTS(SELECT 1 FROM membership_terms c WHERE c.tenant_id=$1 AND c.enrollment_id=n.enrollment_id AND c.version>n.version))`;

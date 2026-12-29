@@ -199,6 +199,11 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 .operating-brief .home-banner button{margin-inline-start:0;border-color:var(--rail-line);background:transparent;color:var(--rail-text)}
 .operating-brief .home-banner button:enabled:hover{background:var(--rail-hover)}
 .operating-brief .home-banner button:focus-visible{outline-color:var(--apricot)}
+.home-glance{grid-column:1/-1;display:grid;gap:12px;min-width:0}
+.home-glance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(24rem,50% - 10px)),1fr));gap:20px}
+/* A phone shows every other month; count from the end so that this month is always named. */
+@media (max-width:600px){.home-glance .perf-month:nth-child(odd) .perf-month-label{visibility:hidden}.home-glance .perf-month:nth-child(even) .perf-month-label{visibility:visible}}
+.home-glance-grid>*{align-content:start}
 .brief-block{display:grid;gap:4px;min-width:0}
 .brief-list{list-style:none;margin:0;padding:0}
 .brief-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 16px;width:100%;min-height:48px;padding:8px 6px 8px 0;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);text-align:start;overflow-wrap:anywhere}
