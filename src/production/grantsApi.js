@@ -50,7 +50,8 @@ export function createGrantsApi(client){
     },
     async getGrant(id,options){
       const result=await get(`/${id}`,null,options);
-      return {grant:result.grant,milestones:result.milestones||[],documents:result.documents||[],giftLinks:result.giftLinks||[],events:result.events||[],eventsTruncated:result.eventsTruncated===true,...workspaceCurrency(result)};
+      return {grant:result.grant,milestones:result.milestones||[],documents:result.documents||[],giftLinks:result.giftLinks||[],
+        expenditures:result.expenditures||[],outcomes:result.outcomes||[],events:result.events||[],eventsTruncated:result.eventsTruncated===true,...workspaceCurrency(result)};
     },
     createGrant:async(body,options)=>(await send('POST','',body,options)).grant,
     updateGrant:async(id,body,options)=>(await send('PATCH',`/${id}`,body,options)).grant,
@@ -79,6 +80,16 @@ export function createGrantsApi(client){
 
     linkGift:async(grantId,body,options)=>(await send('POST',`/${grantId}/gift-links`,body,options)).giftLink,
     unlinkGift:async(linkId,body,options)=>(await send('POST',`/gift-links/${linkId}/unlink`,body,options)).giftLink,
+    recordExpenditure:async(grantId,body,options)=>(await send('POST',`/${grantId}/expenditures`,body,options)).expenditure,
+    reverseExpenditure:async(id,body,options)=>(await send('POST',`/expenditures/${id}/reverse`,body,options)).expenditure,
+    createOutcome:async(grantId,body,options)=>(await send('POST',`/${grantId}/outcomes`,body,options)).outcome,
+    // Each outcome change answers with the outcome as it now stands, its results included.
+    reviseOutcome:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/outcomes/${id}/revise`,body,options)).outcome,
+    retireOutcome:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/outcomes/${id}/retire`,body,options)).outcome,
+    submitResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/outcomes/${id}/results`,body,options)).outcome,
+    acceptResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/results/${id}/accept`,body,options)).outcome,
+    rejectResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/results/${id}/reject`,body,options)).outcome,
+    withdrawResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/results/${id}/withdraw`,body,options)).outcome,
     async getReconciliation(grantId,values,options){
       const result=await get(`/${grantId}/reconciliation`,values,options);
       return result.reconciliation??result;

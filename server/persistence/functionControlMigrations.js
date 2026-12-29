@@ -1,4 +1,4 @@
-// Migration 105: a platform operator sets each function of a workspace to read-only or off; no row means on. Nobody is
+// Migration 106: a platform operator sets each function of a workspace to read-only or off; no row means on. Nobody is
 // granted the table: the web's control role reads and writes it through two definer functions, and the workspace's own
 // database role cannot reach it at all.
 import {driftCheck,repin} from './fundraisingReceiptMigrations.js';
@@ -8,7 +8,7 @@ const ACTIVE_OPERATOR=`EXISTS(SELECT 1 FROM wimblo_platform.platform_operators o
     WHERE o.identity_id=actor AND o.revoked_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM wimblo_platform.memberships m WHERE m.identity_id=actor AND m.status='active'))`;
 
-export const functionControlMigrations=migration=>[migration(105,'platform-function-controls',[
+export const functionControlMigrations=migration=>[migration(106,'platform-function-controls',[
  driftCheck('function controls'),
  `CREATE TABLE wimblo_platform.tenant_function_controls(
    tenant_id uuid NOT NULL REFERENCES public.tenants(tenant_id) ON DELETE RESTRICT,
@@ -50,5 +50,5 @@ export const functionControlMigrations=migration=>[migration(105,'platform-funct
   END $fn$`,
  'REVOKE ALL ON FUNCTION wimblo_platform.function_controls(uuid) FROM PUBLIC',
  'REVOKE ALL ON FUNCTION wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text) FROM PUBLIC',
- repin(105)
+ repin(106)
 ])];

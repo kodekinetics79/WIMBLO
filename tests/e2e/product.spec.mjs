@@ -628,7 +628,7 @@ test('Grants awards reconcile to live receipts after amendment and unlinking',as
  assert.equal(proof.cleanup,true);
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of proof.journeys){
-  for(const key of ['grantCreated','awarded','secondPage','reviewedVersion','giftLinked','rejectedAmendment','amended','reconciled','unlinked','reloaded','giftUnchanged','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+  for(const key of ['grantCreated','awarded','secondPage','reviewedVersion','giftLinked','rejectedAmendment','amended','spent','reconciled','unlinked','reloaded','giftUnchanged','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
   assert.deepEqual([row.awardCents,row.receivedCents,row.balanceCents,row.finalBalanceCents],[250075,120025,130050,250075]);
  }
 });

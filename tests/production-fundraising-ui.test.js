@@ -602,7 +602,14 @@ test('the action dialog blocks empty reasons, focuses the first error, and turns
 test('dialogs are native modal dialogs closed by Escape, with no window.confirm or alert in any fundraising source',()=>{
   const dialog=source('src/production/FundraisingDialog.jsx');
   assert.match(dialog,/<dialog/);assert.match(dialog,/showModal/);assert.match(dialog,/onCancel=/);assert.match(dialog,/aria-labelledby/);
-  assert.match(html(bundle('src/production/FundraisingDialog.jsx').default,{title:'Void gift',description:'Why?',onClose(){},children:React.createElement('p',null,'Body')}),/<dialog[^>]*aria-labelledby="fr-dialog-title"[^>]*aria-describedby="fr-dialog-description"/);
+  assert.match(html(bundle('src/production/FundraisingDialog.jsx').default,{title:'Void gift',description:'Why?',onClose(){},children:React.createElement('p',null,'Body')}),/<dialog[^>]*aria-labelledby="fr-dialog-dialog-title"[^>]*aria-describedby="fr-dialog-dialog-description"/);
+});
+
+test('a dialog never shares an id with a Title or Description field inside it',()=>{
+  const markup=html(bundle('src/production/GrantsFormDialog.jsx').default,{title:'Add',description:'Why?',submitLabel:'Save',onSubmit(){},onClose(){},
+    fields:[{name:'title',label:'Title',type:'text'},{name:'description',label:'Description',type:'textarea'}]});
+  const ids=[...markup.matchAll(/ id="([^"]+)"/g)].map(match=>match[1]);
+  assert.ok(ids.length>=4);assert.deepEqual(ids.filter((id,index)=>ids.indexOf(id)!==index),[]);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

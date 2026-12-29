@@ -88,6 +88,15 @@ const CASES={
   await insert(s,'grant_applications',{tenant_id:tenantId,grant_id:grantId,funder_party_id:funder,name:'Order grant',currency:'USD',requested_cents:1000,application_deadline:'2026-06-01',created_by_identity_id:identityId});
   for(const [index,documentId] of ids.entries())await insert(s,'grant_documents',{tenant_id:tenantId,document_id:documentId,grant_id:grantId,title:`Draft ${index}`,category:'proposal',doc_status:'draft',evidence_date:'2026-01-01',source:'external',external_location:'Shared drive',sha256:'b'.repeat(64),integrity_basis:'staff_supplied',supersedes_document_id:ids[index-1]??null,added_by_identity_id:identityId,created_at:AT});
  }},
+ grant_expenditures:{key:'expenditure_id',seed:async(s,{tenantId,identityId},[entry,reversal])=>{
+  const funder=randomUUID(),grantId=randomUUID();
+  await insert(s,'parties',{tenant_id:tenantId,party_id:funder,party_type:'organization',display_name:'Order funder'});
+  await insert(s,'organizations',{tenant_id:tenantId,party_id:funder,legal_name:'Order funder'});
+  await insert(s,'grant_applications',{tenant_id:tenantId,grant_id:grantId,funder_party_id:funder,name:'Order grant',currency:'USD',requested_cents:1000,application_deadline:'2026-06-01',created_by_identity_id:identityId});
+  const spending={tenant_id:tenantId,grant_id:grantId,currency:'USD',spent_on:'2026-01-01',category:'Supplies',description:'Books',actor_identity_id:identityId,at:AT};
+  await insert(s,'grant_expenditures',{...spending,expenditure_id:entry,amount_cents:700});
+  await insert(s,'grant_expenditures',{...spending,expenditure_id:reversal,amount_cents:-700,reverses_id:entry,reason:'Wrong grant'});
+ }},
  fundraising_fiscal_assignments:{key:'assignment_id',seed:async(s,tenant,ids)=>{
   await seedDonor(s,tenant);
   const giftId=await seedGift(s,tenant);
@@ -125,7 +134,7 @@ for(const table of ['fundraising_designations','fundraising_receipts'])test(`${t
 
 for(const table of Object.keys(CASES))test(`${table}: a damaged backup is refused and leaves nothing`,async()=>{
  const {tenantId,key,ids:[first,later],dump,target}=await backupOf(table,2);
- const earlier={fundraising_designations:'parent_designation_id',grant_documents:'supersedes_document_id',fundraising_fiscal_assignments:'previous_assignment_id'}[table]??'prior_receipt_id';
+ const earlier={fundraising_designations:'parent_designation_id',grant_documents:'supersedes_document_id',grant_expenditures:'reverses_id',fundraising_fiscal_assignments:'previous_assignment_id'}[table]??'prior_receipt_id';
  const missing=structuredClone(dump);
  missing.tenantData[table].find(row=>row[key]===later)[earlier]=randomUUID();
  await assert.rejects(target.importTenant(missing),/foreign key/i);
@@ -136,6 +145,7 @@ for(const table of Object.keys(CASES))test(`${table}: a damaged backup is refuse
  head[earlier]=later;
  if('reissue_reason' in head)head.reissue_reason=tail.reissue_reason;
  if('assignment_version' in head)head.assignment_version=3;
+ if('reverses_id' in head)Object.assign(head,{reason:tail.reason,amount_cents:tail.amount_cents});
  await assert.rejects(target.importTenant(loop),/foreign key/i);
  await assertNothingLeft(tenantId);
 });

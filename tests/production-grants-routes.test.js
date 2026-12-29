@@ -21,7 +21,7 @@ const modulesFor=(states={})=>{
     return {allowed,state,code,action};
   }};
 };
-const SERVICE_METHODS=['listGrants','getGrant','createGrant','updateGrant','changeStage','reopenGrant','amendAward','addDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','linkGift','unlinkGift','getReconciliation','getSummary'];
+const SERVICE_METHODS=['listGrants','getGrant','createGrant','updateGrant','changeStage','reopenGrant','amendAward','addDocument','archiveDocument','listMilestones','getMilestone','createMilestone','updateMilestone','completeMilestone','reopenMilestone','linkGift','unlinkGift','getReconciliation','getSummary','recordExpenditure','reverseExpenditure','createOutcome','reviseOutcome','retireOutcome','submitResult','acceptResult','rejectResult','withdrawResult'];
 function stubService(fail=null){
   const calls=[],service=Object.fromEntries(SERVICE_METHODS.map(name=>[name,async input=>{calls.push([name,input]);if(fail)throw fail;return {name,marker:true};}]));
   return {calls,service};
@@ -49,6 +49,7 @@ async function request(app,path,{method='GET',body,headers={}}={}){
 
 const sha='a'.repeat(64);
 const externalDocument={title:'Award letter',category:'agreement',docStatus:'final',evidenceDate:'2026-05-01',source:'external',externalLocation:'https://example.org/letter.pdf',sha256:sha};
+const definition={name:'Meals served',measure:'Meals handed out',unitKind:'count',direction:'at_least',baseline:'0',target:'1000',targetDate:'2026-12-31'};
 // [method, path, body, minimum role, service method, success status]
 const ROUTES=[
   ['GET','/',undefined,'viewer','listGrants',200],
@@ -69,7 +70,16 @@ const ROUTES=[
   ['POST',`/${grantId}/documents`,externalDocument,'staff','addDocument',201],
   ['POST',`/${grantId}/milestones`,{expectedGrantVersion:1,name:'Final report',kind:'report',dueDate:'2026-12-01',ownerIdentityId:ownerId,reminderDaysBefore:14},'staff','createMilestone',201],
   ['POST',`/${grantId}/gift-links`,{giftId,expectedGiftVersion:2,expectedGrantVersion:3},'staff','linkGift',201],
-  ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200]
+  ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200],
+  ['POST',`/${grantId}/expenditures`,{requestId:linkId,amountCents:1000,spentOn:'2026-05-01',category:'Salaries',description:'May payroll'},'staff','recordExpenditure',201],
+  ['POST',`/expenditures/${linkId}/reverse`,{requestId:linkId,reason:'entered twice'},'admin','reverseExpenditure',201],
+  ['POST',`/${grantId}/outcomes`,{requestId:linkId,...definition},'staff','createOutcome',201],
+  ['POST',`/${grantId}/outcomes/${linkId}/revise`,{requestId:linkId,expectedVersion:1,reason:'funder changed it',...definition},'staff','reviseOutcome',200],
+  ['POST',`/${grantId}/outcomes/${linkId}/retire`,{requestId:linkId,expectedVersion:1,reason:'mistyped'},'admin','retireOutcome',200],
+  ['POST',`/${grantId}/outcomes/${linkId}/results`,{requestId:linkId,expectedVersion:1,periodStart:'2026-05-01',periodEnd:'2026-05-31',value:'12',method:'Sign-in sheets',documentId},'staff','submitResult',201],
+  ['POST',`/${grantId}/results/${linkId}/accept`,{requestId:linkId,expectedVersion:1},'admin','acceptResult',200],
+  ['POST',`/${grantId}/results/${linkId}/reject`,{requestId:linkId,expectedVersion:1,reason:'wrong period'},'admin','rejectResult',200],
+  ['POST',`/${grantId}/results/${linkId}/withdraw`,{requestId:linkId,expectedVersion:1,reason:'wrong file'},'staff','withdrawResult',200]
 ].map(([method,path,body,role,serviceMethod,ok])=>({method,path,body,role,serviceMethod,ok,write:method!=='GET'}));
 const call=(app,route,over={})=>request(app,route.path,{method:route.method,body:route.body,headers:{...route.headers,...over.headers}});
 const ROLE_RANK={viewer:0,staff:1,admin:2};

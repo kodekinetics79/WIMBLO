@@ -281,3 +281,45 @@ export function normalizeMilestonePatch(existing,patch){
   if(!changedFields.length)fail('The update does not change anything.');
   return {next,changedFields};
 }
+
+// ---- spending and outcomes (migration 105) ------------------------------------
+// The database guard repeats the spending rules; these give the caller a readable refusal first.
+export const OUTCOME_UNITS=Object.freeze(['count','hours','percent','score']);
+export const OUTCOME_DIRECTIONS=Object.freeze(['at_least','at_most']);
+export const OUTCOME_VALUE=/^(-?)(\d{1,11})(?:\.(\d{1,4}))?$/;
+// Outcome values travel as decimal text and are compared as whole ten-thousandths, so nothing is rounded. Returns the shortest form.
+export function assertOutcomeValue(value,unitKind,label){
+  const match=typeof value==='string'?OUTCOME_VALUE.exec(value):null;
+  const most=(unitKind==='percent'?100n:10000000000n)*10000n,least=unitKind==='score'?-most:0n;
+  const size=match?BigInt(match[2])*10000n+BigInt((match[3]??'').padEnd(4,'0')):0n,units=match?.[1]?-size:size;
+  if(!match||units<least||units>most)fail(`${label} must be a number from ${least/10000n} to ${most/10000n} with at most four decimals.`);
+  const part=String(size%10000n).padStart(4,'0').replace(/0+$/,'');
+  return `${units<0n?'-':''}${size/10000n}${part?`.${part}`:''}`;
+}
+export function normalizeOutcomeInput(input){
+  const unitKind=oneOf(input.unitKind,OUTCOME_UNITS,'Unit');
+  return {name:text(input.name,'Outcome name',200),measure:text(input.measure,'Measure',1000),unitKind,direction:oneOf(input.direction,OUTCOME_DIRECTIONS,'Direction'),
+    baseline:absent(input.baseline)?null:assertOutcomeValue(input.baseline,unitKind,'Baseline'),target:assertOutcomeValue(input.target,unitKind,'Target'),targetDate:assertIsoDate(input.targetDate,'Target date')};
+}
+export function normalizeResultInput(input,today){
+  // 'score' has the widest bounds. The outcome's own unit is checked once the outcome is read.
+  const fields={periodStart:assertIsoDate(input.periodStart,'Period start'),periodEnd:assertIsoDate(input.periodEnd,'Period end'),value:assertOutcomeValue(input.value,'score','Result'),
+    method:text(input.method,'Method',1000),documentId:assertUuid(input.documentId,'Document ID')};
+  if(fields.periodEnd<fields.periodStart)fail('The period cannot end before it starts.');
+  if(fields.periodEnd>today)fail('The period cannot end in the future.');
+  return fields;
+}
+export function normalizeExpenditureInput(input,today){
+  const fields={amountCents:assertCents(input.amountCents,'Amount spent'),spentOn:assertIsoDate(input.spentOn,'Spend date'),category:text(input.category,'Category',120),
+    description:text(input.description,'Description',2000),documentId:optionalUuid(input.documentId,'Document ID')};
+  if(fields.spentOn>today)fail('The spend date cannot be in the future.');
+  return fields;
+}
+export function assertOutcomeWorkAllowed(stage){
+  if(!['preparing','submitted','awarded'].includes(stage))conflict('Outcomes can change only while a grant is in preparation, submitted or awarded.');
+}
+export function assertSpendingAllowed({grant,netCents,amountCents,spentOn}){
+  if(grant.stage!=='awarded')conflict('Spending can only be recorded on an awarded grant.');
+  if((grant.awardPeriodStart&&spentOn<grant.awardPeriodStart)||(grant.awardPeriodEnd&&spentOn>grant.awardPeriodEnd))fail('The spend date must be inside the award period.');
+  if(netCents+amountCents>grant.awardedCents)conflict('This would take spending above the awarded amount.');
+}

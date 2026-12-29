@@ -79,7 +79,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   fundraising_designations.designation_id fundraising_document_files.document_id fundraising_events.event_id
   fundraising_fiscal_assignments.assignment_id fundraising_gift_adjustments.adjustment_id fundraising_gift_imports.batch_id fundraising_gifts.gift_id
   fundraising_giving_statements.statement_id fundraising_pledges.pledge_id fundraising_receipts.receipt_id fundraising_recognition_events.recognition_id
-  grant_applications.grant_id grant_documents.document_id grant_events.event_id grant_gift_links.gift_id grant_gift_links.link_id
+  grant_applications.grant_id grant_documents.document_id grant_events.event_id grant_expenditures.expenditure_id grant_outcomes.outcome_id grant_outcome_results.result_id grant_gift_links.gift_id grant_gift_links.link_id
   grant_milestones.milestone_id leads.lead_id marketing_audiences.audience_id marketing_campaigns.campaign_id marketing_templates.template_id
   giving_pages.page_id marketing_test_events.event_id marketing_test_runs.run_id marketing_sends.send_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
   online_donations.donation_id online_monthly_gifts.monthly_id opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
@@ -89,7 +89,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('a client request, import or transaction key',`
   crm_automation_tasks.source_key crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
   event_online_registrations.request_key event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
-  fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id party_contact_holds.request_id
+  fundraising_recognition_events.request_id grant_evidence_files.request_id grant_outcome_results.request_id grant_outcomes.request_id intelligence_requests.request_id marketing_requests.request_id party_contact_holds.request_id
   membership_requests.request_id payment_requests.request_id sales_quote_drafts.request_id sales_team_targets.request_id service_requests.request_id
   volunteer_requests.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
  ...holdsNone('a stored file or its storage key',`

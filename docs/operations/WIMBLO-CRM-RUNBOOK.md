@@ -165,7 +165,7 @@ Slug uniqueness is enforced by the application, not by a database constraint: th
 
 The console at `/platform` lists every workspace (name, status, member count, modules, creation date), changes a workspace between active, suspended and legal hold with a recorded reason, and shows the platform activity log. It cannot read any workspace's business data. Suspension and legal hold end member sign-in, existing sessions, CRM connections and background jobs for that workspace. Creating a workspace stays in `provision:tenant`; closing, exporting and deleting one are not built.
 
-"Functions" on a workspace row sets each function of its modules to On, Read-only or Off, with a recorded reason (schema 105). The server refuses the call from the member's next request: Off refuses everything, Read-only refuses changes. A switch that cannot be read refuses too. The list is `server/production/functionCatalog.js`; a test fails when an API route has neither a switch nor a place on its not-switchable list. Sign-in, account security, consent, the audit log and inbound provider webhooks are deliberately not switchable. A change that also writes another function's records (recording an online donation, importing gifts, creating a follow-up task, bulk label changes) needs both functions on; automations need Tasks on.
+"Functions" on a workspace row sets each function of its modules to On, Read-only or Off, with a recorded reason (schema 106). The server refuses the call from the member's next request: Off refuses everything, Read-only refuses changes. A switch that cannot be read refuses too. The list is `server/production/functionCatalog.js`; a test fails when an API route has neither a switch nor a place on its not-switchable list. Sign-in, account security, consent, the audit log and inbound provider webhooks are deliberately not switchable. A change that also writes another function's records (recording an online donation, importing gifts, creating a follow-up task, bulk label changes) needs both functions on; automations need Tasks on.
 
 Limits: a switched-off function's data can still appear on screens that combine several functions (home, a person's page, cross-module reports); menu entries stay visible with a notice on the screen; the donation-report email worker is not covered (no worker runs today). To undo, set the function back to On.
 
@@ -472,3 +472,21 @@ A misused credential can fill the queue, at most 120 requests per address in 5 m
 ## Event places and ticket waiting lists
 
 Schema 104. Run the migration and the role grants together (the normal migrate command does both). No new setting, table or grant. It changes what the public event page offers: people waiting for a full ticket type no longer count against the event's capacity, so an event that read as sold out with places empty offers them again. People waiting for a ticket type that still has room keep those places.
+
+## Grant spending and outcomes
+
+Schema 105. The normal migrate command runs the migration, then the role grants. Between the two, the running version keeps working: the migration itself lets roles that already read grants read the spending and results its award and document checks need. The new version needs the role grants, so if that step fails, run the command again before starting it. No new setting, service or `render.yaml` change.
+
+Owners, admins and staff record spending on an awarded grant, in the grant's currency. An entry must fit the remaining award and the award period, and cannot be dated in the future. The database repeats these checks, so two people cannot overspend an award together.
+
+A saved entry is never edited or deleted. An owner or admin reverses it in full with a reason, and it can then be recorded again. An award cannot be amended below what is spent, or to a period that leaves an entry outside. Sending the same reversal again after a lost answer returns the reversal already made. The reason is kept on the reversal, not in the grant history. A document used as evidence cannot be archived until the entry is reversed; the database checks this too.
+
+Outcomes measure results, never money: a name, how it is measured, a unit (count, hours, percent or score), a target and a target date. Staff define and revise them while a grant is in preparation, submitted or awarded. An owner or admin can also retire one. The unit cannot change afterwards.
+
+On an awarded grant, staff submit a result for a period, with a file uploaded to that grant that passed the scan. So results need private file storage and the scanner to be set up. An owner or admin other than the submitter accepts or rejects it. An organization with only one owner or admin cannot accept a result that person submitted: invite a second one, or have a staff member submit. Only accepted results count: counts and hours are added up, and percent and score use the latest accepted period. Two submitted or accepted results cannot cover the same day.
+
+To correct an accepted result, an owner or admin withdraws it with a reason and a new one is submitted. A person can withdraw their own result while it waits. The file behind a submitted or accepted result cannot be archived, and an award cannot be rescinded while it has accepted results. On a closed or rescinded grant nothing can be submitted or accepted, but a waiting result can still be rejected or withdrawn, which frees its file. An owner or admin can also still withdraw an accepted result, or reverse spending on a closed grant. Otherwise closed grants are read-only until reopened.
+
+Viewers see accepted results only. Staff and viewers see "restricted" in place of a file that only owners and admins can open.
+
+These records do not post to Fundraising, payments or the accounting export.
