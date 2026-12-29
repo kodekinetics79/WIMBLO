@@ -48,7 +48,7 @@ test('only helpers can open the minimal workspace and only administrators can ma
  const props={session,client:{},memberships:[session.membership,{membershipId:randomUUID(),tenantName:'Second'}]};
  const html=render('HelperWorkspace',props);
  assert.match(html,/Event check-in/);assert.match(html,/Sign out/);assert.match(html,/Organization/);
- assert.doesNotMatch(html,/CRM|Operating brief|People &amp; organizations|Manage helpers/);
+ assert.doesNotMatch(html,/CRM|<h1>Welcome|People &amp; organizations|Manage helpers/);
  for(const role of ['owner','admin','staff','viewer'])assert.doesNotMatch(render('HelperWorkspace',{...props,session:{membership:{role}}}),/Refresh events/);
  assert.equal(render('EventHelperAccess',{...props,event,access:{admin:false}}),'');
  assert.match(render('EventHelperAccess',{...props,event,access:{admin:true}}),/Manage helpers/);

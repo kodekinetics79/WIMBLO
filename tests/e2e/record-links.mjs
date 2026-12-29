@@ -64,7 +64,7 @@ export async function runRecordLinks({root,chrome}){
     assert.equal(new Set(screens).size,1,screens.join(' | '));
     await page.setViewportSize({width:320,height:844});await noOverflow(page);
     await page.getByRole('button',{name:'Go to Home',exact:true}).press('Enter');
-    await page.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
+    await page.getByRole('heading',{name:/^Welcome/,exact:true}).waitFor();
     assert.equal(address(page),'');
     assert.deepEqual(errors,[]);assert.deepEqual(serverErrors,[]);
     foreign=first;journeys.push({viewport:viewport.name,screens:screens.length});

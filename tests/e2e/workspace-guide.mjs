@@ -23,7 +23,7 @@ async function withSlowDirectory(page,act){
 
 async function checkLateDirectory(page,mobile){
  await createParty(page,'organization','A local organization');
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  await withSlowDirectory(page,async()=>{
   const search=page.getByPlaceholder('Search people and organizations');
   await search.fill('Riley');
@@ -32,7 +32,7 @@ async function checkLateDirectory(page,mobile){
  });
  await page.locator('.party-list').waitFor();
  assert.equal(await page.locator('.party-list button.active strong').textContent(),'Riley Morgan');
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  await withSlowDirectory(page,async()=>{
   await button(page.locator('.operating-brief'),'Add relationship').press('Enter');
   const form=page.getByRole('form',{name:'Add relationship'});
@@ -80,7 +80,7 @@ async function checkManagementNavigation(page,mobile,options){
   await waitForOpenRail(page);
  }
  assert.equal(await settings.getAttribute('aria-current'),'page');
- const home=button(rail.getByRole('group',{name:'Workspace',exact:true}),'Operating brief');
+ const home=button(rail.getByRole('group',{name:'Workspace',exact:true}),'Home');
  await home.scrollIntoViewIfNeeded();
  await home.press('Enter');
  await page.locator('.operating-brief').waitFor();
@@ -100,7 +100,7 @@ async function checkLateResponse(page,mobile){
  await page.route(pattern,async route=>{await hold;await route.continue();},{times:1});
  const brief=page.locator('.operating-brief');
  await navigate(page,mobile,'Payments');
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  const first=button(brief,'Add your first person or organization');
  await first.focus();
  assert.equal(await button(brief,'Create a service queue').count(),0);
@@ -122,7 +122,7 @@ export async function runWorkspaceGuide(options){
   if(mobile)await button(page,'Menu, open navigation').press('Enter');
   const rail=page.locator('.prod-rail nav');
   assert.deepEqual(await rail.getByRole('group').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Workspace','Giving & growth','Community','Operations','Management']);
-  assert.equal(await button(rail.getByRole('group',{name:'Workspace',exact:true}),'Operating brief').getAttribute('aria-current'),'page');
+  assert.equal(await button(rail.getByRole('group',{name:'Workspace',exact:true}),'Home').getAttribute('aria-current'),'page');
   assert.equal(await rail.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'Navigation groups must not widen the scrolling rail');
   assert.equal(await viewer.locator('.prod-nav-group[aria-label="Operations"]').count(),0);
   if(mobile){
@@ -140,7 +140,7 @@ export async function runWorkspaceGuide(options){
   assert.equal(await viewer.locator('.brief-actions button').count(),0);
   await navigate(page,mobile,'Payments');
   await page.getByRole('heading',{name:'Payments',exact:true}).waitFor();
-  await navigate(page,mobile,'Operating brief');
+  await navigate(page,mobile,'Home');
   await settled(page);
   await checkPanel(page,brief,{alignStart:true});
   const minTarget=mobile?44:24;
@@ -152,12 +152,12 @@ export async function runWorkspaceGuide(options){
   await checkLateResponse(page,mobile);
   await button(setup,'Add your first person or organization').press('Enter');
   await page.getByRole('form',{name:'Add relationship',exact:true}).waitFor();
-  await navigate(page,mobile,'Operating brief');
+  await navigate(page,mobile,'Home');
   await button(brief,'Add relationship').press('Enter');
   await page.getByRole('form',{name:'Add relationship',exact:true}).waitFor();
   await navigate(page,mobile,'People & organizations');
   await createParty(page,'person','Riley Morgan');
-  await navigate(page,mobile,'Operating brief');
+  await navigate(page,mobile,'Home');
   await settled(page);
   assert.equal(await button(brief,'Add your first person or organization').count(),0);
   assert.equal(await button(brief,'Import records from CSV').count(),0);
@@ -175,14 +175,14 @@ export async function runWorkspaceGuide(options){
   }
   await page.emulateMedia({reducedMotion:'reduce'});
   await navigate(page,mobile,'People & organizations');
-  await navigate(page,mobile,'Operating brief');
+  await navigate(page,mobile,'Home');
   await settled(page);
   assert.deepEqual(await page.locator('.prod-route').evaluate(el=>[getComputedStyle(el).animationName,el.getAnimations({subtree:true}).length]),['none',0]);
   await button(brief,'Open service').press('Enter');
   await page.getByRole('heading',{name:'Service',exact:true}).waitFor();
   await navigate(page,mobile,'People & organizations');
   await checkLateDirectory(page,mobile);
-  await navigate(page,mobile,'Operating brief');
+  await navigate(page,mobile,'Home');
   await settled(page);
   await checkPanel(page,brief,{alignStart:true});
   await options.captureDashboard?.(page,mobile?'mobile':'desktop');

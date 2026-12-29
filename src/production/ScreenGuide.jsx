@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {guideTasks,screenGuide} from './screenGuide.js';
+import {guideTasks,screenGuide,GUIDE_EVENT} from './screenGuide.js';
 import {useWording} from './wording.jsx';
 import './ScreenGuide.css';
 
-export const GUIDE_EVENT='wimblo:guide';
+export {GUIDE_EVENT};
 
 export function findTarget(buttons,label){
  return [...buttons].find(button=>!button.closest('.prod-guide')&&button.textContent.trim()===label)??null;

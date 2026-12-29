@@ -1,5 +1,8 @@
 import {isBuiltIn,lower,withArticle} from '../../shared/organizationWording.js';
 
+// Any screen can ask for the walk-through of one job by sending this event with the task id.
+export const GUIDE_EVENT='wimblo:guide';
+
 // Plain-language help for every screen, for people who do not know the software.
 // A step's `press` is the exact text on a button or tab, so the coach can point at it.
 // `file` is where that text is written (`code` when the source builds it from a word),

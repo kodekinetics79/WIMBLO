@@ -154,7 +154,7 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
  await button(banner,'Dismiss').click();
  await banner.waitFor({state:'detached'});
  // A refusal whose own message does not say it, as on a screen with no message of its own: the banner announces.
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  await page.route('**/api/crm/parties?*',route=>route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({...refused,error:'Search refused.'})}),{times:1});
  await page.getByRole('textbox',{name:'Search people and organizations'}).or(page.getByLabel('Search people and organizations',{exact:true})).first().fill('Harbor');
  await banner.getByRole('alert').filter({hasText:refused.error}).waitFor();

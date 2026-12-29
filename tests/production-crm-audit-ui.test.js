@@ -27,11 +27,11 @@ test('only owners and admins with Core read can open the audit route on desktop 
       const html=route(role,[core],mobile);
       assert.match(html,/<nav aria-label="Workspace sections"[^>]*>.*aria-current="page"[^>]*><span>Audit log<\/span>/);
       assert.equal(html.match(/<nav\b/g).length,1);
-      assert.doesNotMatch(html,/Today’s operating brief/);
+      assert.doesNotMatch(html,/<h1>Welcome/);
     }
     for(const [role,modules] of [['viewer',[core]],['staff',[core]],['support',[core]],['owner',[]],['admin',[{...core,state:'disabled'}]],['admin',[{...core,capabilities:[]}]]]){
       const html=route(role,modules,mobile);
-      assert.doesNotMatch(html,/Audit log/);assert.match(html,/Today’s operating brief/);
+      assert.doesNotMatch(html,/Audit log/);assert.match(html,/<h1>Welcome/);
     }
   }
 });

@@ -23,7 +23,7 @@ async function check(page,selector){
  assert.deepEqual(failures,[]);
  await noOverflow(page);
 }
-async function signIn(harness,page,user,password,heading='Today’s operating brief'){
+async function signIn(harness,page,user,password,heading=/^Welcome/){
  await harness.rewindAuthenticator(user.identityId);
  await page.goto(harness.origin);
  await field(page,'Email address').fill(user.email);
