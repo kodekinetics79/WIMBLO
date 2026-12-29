@@ -70,11 +70,11 @@ const ROUTES=[
   ['POST',`/${grantId}/milestones`,{expectedGrantVersion:1,name:'Final report',kind:'report',dueDate:'2026-12-01',ownerIdentityId:ownerId,reminderDaysBefore:14},'staff','createMilestone',201],
   ['POST',`/${grantId}/gift-links`,{giftId,expectedGiftVersion:2,expectedGrantVersion:3},'staff','linkGift',201],
   ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200],
-  ['POST',`/${grantId}/expenditures`,{amountCents:1000,spentOn:'2026-05-01',category:'Salaries',description:'May payroll'},'staff','recordExpenditure',201],
+  ['POST',`/${grantId}/expenditures`,{requestId:linkId,amountCents:1000,spentOn:'2026-05-01',category:'Salaries',description:'May payroll'},'staff','recordExpenditure',201],
   ['POST',`/expenditures/${linkId}/reverse`,{reason:'entered twice'},'admin','reverseExpenditure',201],
   ['POST',`/${grantId}/outcomes`,{name:'Meals served',unit:'meals',targetValue:1000},'staff','createOutcome',201],
   ['POST',`/outcomes/${linkId}/updates`,{asOf:'2026-06-01',value:12.5,note:'halfway'},'staff','recordOutcomeUpdate',201],
-  ['POST',`/outcomes/${linkId}/retire`,undefined,'staff','retireOutcome',200]
+  ['POST',`/outcomes/${linkId}/retire`,{reason:'mistyped'},'admin','retireOutcome',200]
 ].map(([method,path,body,role,serviceMethod,ok])=>({method,path,body,role,serviceMethod,ok,write:method!=='GET'}));
 const call=(app,route,over={})=>request(app,route.path,{method:route.method,body:route.body,headers:{...route.headers,...over.headers}});
 const ROLE_RANK={viewer:0,staff:1,admin:2};

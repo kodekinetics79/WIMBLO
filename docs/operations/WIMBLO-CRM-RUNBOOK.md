@@ -458,3 +458,15 @@ Schema 103. Run the migration and the role grants together (the normal migrate c
 A report waits under Payments, Online giving, marked as not checked by Wimblo. It posts nothing and sends nothing until a person records it. It works without a Stripe key. The first report also fixes the workspace's Fundraising currency, as a giving page does.
 
 A misused credential can fill the queue, at most 120 requests per address in 5 minutes. Stop its donations or revoke it. Reports already taken cannot be deleted; an owner or administrator dismisses them one at a time, which is also audited.
+
+## Grant spending and outcomes
+
+Schema 104. Run the migration and the role grants together (the normal migrate command does both). No new setting, service or `render.yaml` change.
+
+Owners, admins and staff record spending on an awarded grant, in the grant's currency. An entry must fit the remaining award and the award period, and cannot be dated in the future. The database repeats these checks, so two people cannot overspend an award together.
+
+A saved entry is never edited or deleted. An owner or admin reverses it in full with a reason, and it can then be recorded again. An award cannot be amended below what is spent, or to a period that leaves an entry outside. A document used as evidence cannot be archived until the entry is reversed or the outcome is retired.
+
+Outcomes have a name, a unit and a target. An update records the total reached by a date, and the newest update for the latest date counts. A target cannot be edited: an owner or admin retires the outcome with a reason. Nobody has to approve an update.
+
+These records do not post to Fundraising, payments or the accounting export.

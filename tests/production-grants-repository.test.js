@@ -196,7 +196,7 @@ test('updateGrant refuses a currency change once any gift link row exists (the c
  await assert.rejects(()=>blocked.repo.updateGrant({...ctx,grantId,expectedVersion:1,currency:'EUR'}),CONFLICT);
  assert.ok(!blocked.names().includes('gr-grant:update'),'no UPDATE is attempted');
  const probe=blocked.calls.find(call=>call.sql.includes('/*gr-grant:links-any*/'));
- assert.match(probe.sql,/FROM grant_gift_links WHERE tenant_id=\$1 AND grant_id=\$2 LIMIT 1/);assertScoped(blocked.calls);
+ assert.match(probe.sql,/FROM grant_gift_links WHERE tenant_id=\$1 AND grant_id=\$2\)/);assertScoped(blocked.calls);
  const free=make({'gr-grant:lock':[grantRow()],'gr-grant:links-any':[],'gr-grant:update':[grantRow({currency:'EUR',version:2})],'gr-grant:get':[viewRow({currency:'EUR',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
  assert.equal((await free.repo.updateGrant({...ctx,grantId,expectedVersion:1,currency:'EUR'})).currency,'EUR');
  const untouched=make({'gr-grant:lock':[grantRow()],'gr-grant:update':[grantRow({name:'Renamed',version:2})],'gr-grant:get':[viewRow({name:'Renamed',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
@@ -283,7 +283,7 @@ test('rescinding an award is a 409 while any active gift link exists, and clears
 });
 
 test('amendAward locks the grant, needs the awarded stage and a reason, and refuses an award below the active linked total',async()=>{
- const handlers=(linked,row=awardedRow())=>({'gr-grant:lock':[row],'gr-spend:total':[{net:'0'}],'gr-link:totals':[{linked_cents:linked,active_links:1}],'gr-grant:award':[awardedRow({awarded_cents:'900000',version:2})],'gr-grant:get':[viewRow({awarded_cents:'900000',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
+ const handlers=(linked,row=awardedRow())=>({'gr-grant:lock':[row],'gr-spend:total':[{net:'0'}],'gr-spend:outside':[],'gr-link:totals':[{linked_cents:linked,active_links:1}],'gr-grant:award':[awardedRow({awarded_cents:'900000',version:2})],'gr-grant:get':[viewRow({awarded_cents:'900000',version:2})],'gr-event:insert':{rows:[],rowCount:1}});
  const f=make(handlers('300000'));
  const grant=await f.repo.amendAward({...ctx,grantId,expectedVersion:1,awardedCents:900000,reason:'Funder increased the award'});
  assert.equal(grant.awardedCents,900000);
@@ -438,13 +438,13 @@ test('createDocument enforces roles, visibility, supersede ownership and grant p
 });
 
 const archiveHandlers=(over={})=>({'gr-document:peek':[{grant_id:grantId}],'gr-grant:share':[awardedRow()],'gr-document:lock':[documentRow()],
- 'gr-milestone:completed-by-doc':[],'gr-document:archive':[documentRow({archived_at:NOW,archived_by_identity_id:actorIdentityId,archive_reason:'Superseded',version:2})],'gr-event:insert':{rows:[],rowCount:1},...over});
+ 'gr-milestone:completed-by-doc':[],'gr-spend:evidence':[],'gr-document:archive':[documentRow({archived_at:NOW,archived_by_identity_id:actorIdentityId,archive_reason:'Superseded',version:2})],'gr-event:insert':{rows:[],rowCount:1},...over});
 
 test('archiveDocument is admin only, locks grant then document, and is a 409 while it is the evidence of a completed milestone',async()=>{
  const f=make(archiveHandlers());
  const document=await f.repo.archiveDocument({...adminCtx,documentId,expectedVersion:1,reason:'Superseded'});
  assert.equal(document.archived.reason,'Superseded');
- assert.deepEqual(f.names(),['BEGIN','membership:active','gr-document:peek','gr-grant:share','gr-document:lock','gr-milestone:completed-by-doc','gr-document:archive','gr-event:insert','COMMIT']);
+ assert.deepEqual(f.names(),['BEGIN','membership:active','gr-document:peek','gr-grant:share','gr-document:lock','gr-milestone:completed-by-doc','gr-spend:evidence','gr-document:archive','gr-event:insert','COMMIT']);
  assert.match(f.calls.find(call=>call.sql.includes('/*gr-document:lock*/')).sql,/FOR UPDATE$/);
  const used=f.calls.find(call=>call.sql.includes('/*gr-milestone:completed-by-doc*/'));
  assert.match(used.sql,/completion_document_id=\$2 AND status='completed'/);assert.doesNotMatch(used.sql,/admin_only/);

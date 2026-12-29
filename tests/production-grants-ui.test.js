@@ -1038,7 +1038,8 @@ test('synthetic dashboards and report previews answer the grants datasets from t
 
 test('grants source stays inside the house rules: no network, storage, dialogs, raw HTML or float money, and only token colours in the grants CSS', () => {
   const dir=new URL('../src/production/',import.meta.url),names=['GrantsWorkspace.jsx','GrantsPipeline.jsx','GrantsCalendar.jsx','GrantsDetail.jsx','GrantsStageDialog.jsx','GrantsMilestoneDialogs.jsx',
-    'GrantsDocumentDialog.jsx','GrantsFunderPicker.jsx','GrantsFormDialog.jsx','GrantsEditDialog.jsx','GrantsGiftDialogs.jsx','GrantsStates.jsx','grantsApi.js','grantsLabels.js','syntheticGrants.js'];
+    'GrantsDocumentDialog.jsx','GrantsFunderPicker.jsx','GrantsFormDialog.jsx','GrantsEditDialog.jsx','GrantsGiftDialogs.jsx','GrantsSpendingDialog.jsx','GrantsOutcomeDialog.jsx',
+    'GrantsStates.jsx','grantsApi.js','grantsLabels.js','syntheticGrants.js'];
   for(const name of names){
     const source=readFileSync(new URL(name,dir),'utf8');
     assert.doesNotMatch(source,/\bfetch\(|localStorage|sessionStorage|dangerouslySetInnerHTML|\bconfirm\(|\balert\(|parseFloat|toFixed|Math\.round/,`${name} uses a forbidden API`);
@@ -1072,9 +1073,10 @@ test('the grant detail shows spent and remaining totals, captioned spending and 
   const staff=detailMarkup({},tracked());
   for(const caption of ['Spending for Literacy programme 2027','Outcomes for Literacy programme 2027'])assert.match(staff,new RegExp(`<caption>${caption}</caption>`));
   assert.match(staff,/<dt>Spent<\/dt><dd>\$5,000\.00<\/dd>/);assert.match(staff,/<dt>Remaining<\/dt><dd>\$15,000\.00<\/dd>/);
-  for(const text of ['February payroll','Meals served','250\.5 meals','1000 meals','Record spending','Add outcome','Record update for Meals served','Retire outcome Meals served'])assert.match(staff,new RegExp(text));
-  assert.doesNotMatch(staff,/Reverse spending/);
+  for(const text of ['February payroll','Meals served','250\.5 meals','1000 meals','Record spending','Add outcome','Record update for Meals served'])assert.match(staff,new RegExp(text));
+  assert.doesNotMatch(staff,/Reverse spending|Retire outcome/);
   assert.match(detailMarkup(adminAccess,tracked()),/aria-label="Reverse spending of \$5,000\.00 dated 2027-02-01"/);
+  assert.match(detailMarkup(adminAccess,tracked()),/aria-label="Retire outcome Meals served"/);
   const viewer=detailMarkup(readAccess,tracked());
   assert.match(viewer,/February payroll/);assert.doesNotMatch(viewer,/Record spending|Reverse spending|Add outcome|Record update|Retire outcome/);
 });
@@ -1083,8 +1085,10 @@ test('a reversed entry cannot be reversed again, a closed grant only takes rever
   const reversed=detailMarkup(adminAccess,tracked({expenditures:[spent({expenditureId:ID(701),amountCents:-500000,reversesId:ID(700),reason:'Entered twice'}),spent()]}));
   assert.doesNotMatch(reversed,/aria-label="Reverse spending/);assert.match(reversed,/Entered twice/);assert.match(reversed,/<dt>Spent<\/dt><dd>\$0\.00<\/dd>/);
   const closed=detailMarkup(adminAccess,tracked({grant:grant({stage:'closed'})}));
-  assert.doesNotMatch(closed,/Record spending/);assert.match(closed,/Reverse spending of/);
-  assert.doesNotMatch(detailMarkup({},tracked({outcomes:[outcome({retiredAt:'2027-04-01T00:00:00.000Z'})]})),/Record update for|Retire outcome/);
+  assert.doesNotMatch(closed,/Record spending/);assert.match(closed,/Reverse spending of/);assert.doesNotMatch(closed,/Add outcome|Record update for|Retire outcome/);
+  const early=detailMarkup(adminAccess,tracked({expenditures:[],grant:grant({stage:'submitted',awardedCents:null})}));
+  assert.match(early,/Add outcome/);assert.doesNotMatch(early,/Record spending|Record update for/);
+  assert.doesNotMatch(detailMarkup(adminAccess,tracked({outcomes:[outcome({retiredAt:'2027-04-01T00:00:00.000Z'})]})),/Record update for|Retire outcome/);
 });
 
 test('the spending and outcome dialogs send the contract routes and bodies',async()=>{
@@ -1096,10 +1100,14 @@ test('the spending and outcome dialogs send the contract routes and bodies',asyn
   const record=spending.render({...base,remainingCents:100000},'SpendingRecordDialog');
   const spec=name=>record.props.fields.find(item=>item.name===name);
   assert.deepEqual(spec('documentId').options.map(option=>option.value),[ID(300)]);
-  assert.equal(spec('spentOn').min,grant().awardPeriodStart);assert.equal(spec('spentOn').max,grant().awardPeriodEnd);
+  assert.equal(spec('spentOn').min,grant().awardPeriodStart);assert.equal(spec('spentOn').max,'2027-03-10','no spending in the future');
   assert.match(spec('amountCents').validate(100001,{}),/remaining/i);assert.ok(!spec('amountCents').validate(100000,{}));
   await record.props.onSubmit({amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books',documentId:''});
-  assert.deepEqual(client.calls[0].body,{amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books'});
+  const {requestId,...sent}=client.calls[0].body;assert.match(requestId,/^[0-9a-f-]{36}$/);
+  // A second try from the same dialog repeats the request instead of recording the money twice.
+  await record.props.onSubmit({amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books',documentId:''});
+  assert.equal(client.calls[1].body.requestId,requestId);client.calls.splice(1,1);done.pop();
+  assert.deepEqual(sent,{amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books'});
   await spending.render({...base,expenditure:spent()},'SpendingReverseDialog').props.onSubmit({reason:'Entered twice'});
   assert.deepEqual(client.calls[1].body,{reason:'Entered twice'});
   const outcomes=hookHarness('src/production/GrantsOutcomeDialog.jsx');
@@ -1110,7 +1118,7 @@ test('the spending and outcome dialogs send the contract routes and bodies',asyn
   assert.deepEqual(client.calls[2].body,{name:'Meals served',unit:'meals',targetValue:1000});
   await outcomes.render({...base,outcome:outcome()},'OutcomeUpdateDialog').props.onSubmit({asOf:'2027-03-01',value:'12.5',note:'',documentId:ID(300)});
   assert.deepEqual(client.calls[3].body,{asOf:'2027-03-01',value:12.5,documentId:ID(300)});
-  await outcomes.render({...base,outcome:outcome()},'OutcomeRetireDialog').props.onSubmit({});
-  assert.equal(client.calls[4].body,undefined);
+  await outcomes.render({...base,outcome:outcome()},'OutcomeRetireDialog').props.onSubmit({reason:'Mistyped'});
+  assert.deepEqual(client.calls[4].body,{reason:'Mistyped'});
   assert.deepEqual(done,['Spending recorded.','Spending reversed.','Outcome added.','Outcome update recorded.','Outcome retired.']);
 });

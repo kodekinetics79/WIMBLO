@@ -51,12 +51,15 @@ export function allowedNextStages(grant,{writable=false,admin=false}={}){
 // Evidence that may complete a milestone: matching category, final or submitted, not archived, and admin-only documents only for owner/admin.
 export const eligibleEvidence=(documents,milestone,{admin=false}={})=>(Array.isArray(documents)?documents:[]).filter(item=>
   item.category===KIND_CATEGORY[milestone?.kind]&&EVIDENCE_STATUSES.includes(item.docStatus)&&!item.archived&&(item.visibility!=='admin'||admin));
+// Spending and outcomes are read by every role, so only current documents that every role can see may support them.
+export const supportOptions=documents=>documents.filter(item=>item.visibility==='staff'&&!item.archived).map(item=>({value:item.documentId,label:`${item.title} (${item.evidenceDate})`}));
 export const eligibleOwners=members=>(Array.isArray(members)?members:[]).filter(item=>STAFF_ROLES.includes(item.role));
 export const isOverdue=(item,today)=>item?.status==='open'&&typeof item.dueDate==='string'&&item.dueDate<today;
 
 const EVENT_LABELS=Object.freeze({'grant.created':'Grant created','grant.updated':'Grant details changed','grant.stage_changed':'Stage changed','grant.reopened':'Grant reopened',
   'grant.award_amended':'Award amended','document.registered':'Document registered','document.archived':'Document archived','milestone.created':'Milestone added',
-  'milestone.updated':'Milestone changed','milestone.completed':'Milestone completed','milestone.reopened':'Milestone reopened'});
+  'milestone.updated':'Milestone changed','milestone.completed':'Milestone completed','milestone.reopened':'Milestone reopened',
+  'expenditure.recorded':'Spending recorded','expenditure.reversed':'Spending reversed','outcome.created':'Outcome added','outcome.updated':'Outcome update recorded','outcome.retired':'Outcome retired'});
 const LINK_EVENTS=Object.freeze({'gift_link.created':'linked','gift_link.unlinked':'unlinked'});
 export function eventLabel(action,terms=resolveTerms()){
   if(typeof action!=='string'||!action)return 'Change recorded';

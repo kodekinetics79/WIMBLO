@@ -152,7 +152,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     reverseExpenditure:write(input=>repository.reverseExpenditure(input),ADMIN_ROLES),
     createOutcome:write(input=>repository.createOutcome(input)),
     recordOutcomeUpdate:write(input=>repository.recordOutcomeUpdate(input)),
-    retireOutcome:write(input=>repository.retireOutcome(input)),
+    retireOutcome:write(input=>repository.retireOutcome(input),ADMIN_ROLES),
     getReconciliation:read(reconciliation),
     getSummary:read(input=>{
       if(!summary||typeof summary.summary!=='function')persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The grants summary is unavailable.');

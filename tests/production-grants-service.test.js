@@ -57,7 +57,7 @@ const CALLS={
   createGrant:[['staff'],{funderPartyId:funderId}],updateGrant:[['staff'],{grantId,expectedVersion:1}],changeStage:[['staff'],{grantId,expectedVersion:1,toStage:'preparing'}],
   amendAward:[['staff'],{grantId,expectedVersion:1,awardedCents:1,reason:'x'}],addDocument:[['staff'],{grantId,visibility:'staff'}],createMilestone:[['staff'],{grantId}],
   updateMilestone:[['staff'],{milestoneId}],completeMilestone:[['staff'],{milestoneId,confirmed:true}],reopenMilestone:[['staff'],{milestoneId}],linkGift:[['staff'],selected],unlinkGift:[['staff'],{linkId}],
-  recordExpenditure:[['staff'],{grantId}],createOutcome:[['staff'],{grantId}],recordOutcomeUpdate:[['staff'],{outcomeId:milestoneId}],retireOutcome:[['staff'],{outcomeId:milestoneId}],
+  recordExpenditure:[['staff'],{grantId}],createOutcome:[['staff'],{grantId}],recordOutcomeUpdate:[['staff'],{outcomeId:milestoneId}],retireOutcome:[['admin'],{outcomeId:milestoneId}],
   reverseExpenditure:[['admin'],{expenditureId:documentId,reason:'x'}],
   reopenGrant:[['admin'],{grantId,expectedVersion:1,toStage:'submitted',reason:'x'}],archiveDocument:[['admin'],{documentId,expectedVersion:1,reason:'x'}]
 };
@@ -92,7 +92,7 @@ test('a suspended grants pack still reads but refuses every write',async()=>{
 });
 
 test('the role matrix: viewers only read, staff write, only owner and admin reopen grants and archive documents',async()=>{
-  const ADMIN_ONLY=['reopenGrant','archiveDocument','reverseExpenditure'],READS=['listGrants','getGrant','listMilestones','getMilestone','getReconciliation','getSummary'];
+  const ADMIN_ONLY=['reopenGrant','archiveDocument','reverseExpenditure','retireOutcome'],READS=['listGrants','getGrant','listMilestones','getMilestone','getReconciliation','getSummary'];
   for(const [method,[,extra]] of Object.entries(CALLS))for(const role of [...ROLES,'helper',undefined]){
     const {service,calls}=build({summary:summaryStub});
     const allowed=READS.includes(method)?['owner','admin','staff','viewer']:ADMIN_ONLY.includes(method)?['owner','admin']:['owner','admin','staff'];

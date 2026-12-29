@@ -56,6 +56,6 @@ export function specField(spec,{prefix,value,error,onValue,client}){
   if(spec.type==='checkbox')return checkField({prefix,name:spec.name,label:spec.label,checked:Boolean(value),onChange,error,help:spec.help,disabled:spec.disabled});
   if(spec.type==='textarea')return areaField({...base,value,onChange,rows:spec.rows,maxLength:spec.maxLength});
   if(spec.type==='select')return selectField({...base,value,onChange,options:spec.options,placeholder:spec.placeholder,disabled:spec.disabled});
-  return textField({...base,value,onChange,type:spec.type==='date'?'date':'text',inputMode:spec.type==='money'?'decimal':spec.type==='number'?'numeric':undefined,
+  return textField({...base,value,onChange,type:spec.type==='date'?'date':'text',inputMode:spec.inputMode??(spec.type==='money'?'decimal':spec.type==='number'?'numeric':undefined),
     min:spec.type==='date'?spec.min:undefined,max:spec.type==='date'?spec.max:undefined,maxLength:spec.maxLength,disabled:spec.disabled,readOnly:spec.readOnly});
 }

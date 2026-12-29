@@ -4,6 +4,8 @@ import {canUploadEvidence,EvidenceDownload,EvidenceUploadDialog} from './GrantsE
 import GrantsEditDialog from './GrantsEditDialog.jsx';
 import {GiftLinkDialog,GiftUnlinkDialog} from './GrantsGiftDialogs.jsx';
 import {MilestoneCompleteDialog,MilestoneFormDialog,MilestoneReopenDialog} from './GrantsMilestoneDialogs.jsx';
+import {OutcomeCreateDialog,OutcomeRetireDialog,OutcomeUpdateDialog} from './GrantsOutcomeDialog.jsx';
+import {SpendingRecordDialog,SpendingReverseDialog} from './GrantsSpendingDialog.jsx';
 import GrantsStageDialog from './GrantsStageDialog.jsx';
 import {inlineError,statusBadge,useResource} from './FundraisingStates.jsx';
 import {grantsGate} from './GrantsStates.jsx';
@@ -39,11 +41,13 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
   const gate=grantsGate(resource,{loading:'Opening the grant…'});
   if(gate)return <section aria-label="Grant" className="fr-detail">{back}{gate}</section>;
 
-  const {milestones,documents,events}=data,money=cents=>formatMoney(cents,grant.currency,locale),who=id=>members.find(item=>item.identityId===id)?.displayName||'A team member';
+  const {milestones,documents,events,expenditures=[],outcomes=[]}=data,money=cents=>formatMoney(cents,grant.currency,locale),who=id=>members.find(item=>item.identityId===id)?.displayName||'A team member';
   const writable=Boolean(access.writable),admin=Boolean(access.admin),live=!ENDED.includes(grant.stage),rec=reconciliation.data;
   const close=()=>setDialog(null),reload=()=>{setDialog(null);resource.reload();};
   const done=(message,updated)=>{setDialog(null);setNotice(message);resource.reload();onChanged?.(updated);};
   const linkedCents=sumCents(active.map(item=>item.amountCentsAtLink)),common={client,grant,access,members,today,locale,onClose:close,onDone:done,onReload:reload};
+  const spentCents=sumCents(expenditures.map(item=>item.amountCents)),remainingCents=(grant.awardedCents??0)-spentCents,reversals=new Map(expenditures.filter(item=>item.reversesId).map(item=>[item.reversesId,item]));
+  const support=id=>id?documents.find(item=>item.documentId===id)?.title??'Document on file':'—',awarded=grant.stage==='awarded';
   const target=dialog?.target,open=(name,item=null)=>()=>setDialog({name,target:item}),moves=allowedNextStages(grant,access);
   const dialogs={
     stage:()=><GrantsStageDialog {...common} mode="stage" linkedCents={linkedCents}/>,award:()=><GrantsStageDialog {...common} mode="award" linkedCents={linkedCents}/>,
@@ -52,7 +56,9 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     reopenMilestone:()=><MilestoneReopenDialog {...common} milestone={target}/>,
     upload:()=>uploadable?<EvidenceUploadDialog {...common} pending={pendingUpload} onPending={setPendingUpload}/>:null,
     document:()=><DocumentRegisterDialog {...common} documents={documents}/>,archive:()=><DocumentArchiveDialog {...common} document={target}/>,
-    link:()=><GiftLinkDialog {...common} giftLinks={links}/>,unlink:()=><GiftUnlinkDialog {...common} link={target}/>
+    link:()=><GiftLinkDialog {...common} giftLinks={links}/>,unlink:()=><GiftUnlinkDialog {...common} link={target}/>,
+    spend:()=><SpendingRecordDialog {...common} documents={documents} remainingCents={remainingCents}/>,reverse:()=><SpendingReverseDialog {...common} expenditure={target}/>,
+    outcome:()=><OutcomeCreateDialog {...common}/>,outcomeUpdate:()=><OutcomeUpdateDialog {...common} outcome={target} documents={documents}/>,retire:()=><OutcomeRetireDialog {...common} outcome={target}/>
   };
   const driftFor=linkId=>(rec?.drift||[]).filter(item=>item.linkId===linkId).map(item=>driftLabel(item.reason,terms));
   const fact=(label,value)=><div key={label}><dt>{label}</dt><dd>{value??'—'}</dd></div>;
@@ -170,6 +176,53 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
           <td role="cell">{writable&&!item.unlinked?<button type="button" className="prod-secondary" aria-label={`Unlink ${giftWord} of ${money(item.amountCentsAtLink)} dated ${item.giftDateAtLink}`}
             aria-describedby={'gr-gift-'+item.linkId} onClick={open('unlink',item)}>Unlink</button>:null}</td></tr>)}</tbody>
       </table>:null}
+    </section>
+
+    <section aria-labelledby="gr-spending-title">
+      <header className="fr-panel-head"><h3 id="gr-spending-title">Spending</h3>{writable&&awarded?<button type="button" onClick={open('spend')}>Record spending</button>:null}</header>
+      {awarded||expenditures.length?<dl className="fr-facts">
+        {fact('Awarded',Number.isSafeInteger(grant.awardedCents)?money(grant.awardedCents):'Not awarded')}{fact('Spent',money(spentCents))}{Number.isSafeInteger(grant.awardedCents)?fact('Remaining',money(remainingCents)):null}
+      </dl>:null}
+      {expenditures.length?<table role="table" className="fr-table gr-detail-table">
+        <caption>Spending for {grant.name}</caption>
+        <thead className="sr-only" role="rowgroup"><tr role="row">
+          <th scope="col">Description</th><th scope="col">Amount</th><th scope="col">Spent on</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Evidence</th>
+          <th scope="col">Recorded</th><th scope="col">Actions</th></tr></thead>
+        <tbody role="rowgroup">{expenditures.map(item=>{
+          const reversal=reversals.get(item.expenditureId);
+          return <tr key={item.expenditureId} role="row">
+            <th scope="row" role="rowheader">{item.reversesId?'Reversal: ':''}{item.description}</th>
+            <td role="cell">{fieldLabel('Amount')}{money(item.amountCents)}</td>
+            <td role="cell">{fieldLabel('Spent on')}{item.spentOn}</td>
+            <td role="cell">{fieldLabel('Category')}{item.category}</td>
+            <td role="cell">{fieldLabel('Status')}{item.reversesId?`Reverses an earlier entry: ${item.reason}`:reversal?`Reversed ${day(reversal.at)}`:'Counted'}</td>
+            <td role="cell">{fieldLabel('Evidence')}{support(item.documentId)}</td>
+            <td role="cell">{fieldLabel('Recorded')}{day(item.at)} by {who(item.actorIdentityId)}</td>
+            <td role="cell">{admin&&(awarded||grant.stage==='closed')&&!item.reversesId&&!reversal?<button type="button" className="prod-secondary"
+              aria-label={`Reverse spending of ${money(item.amountCents)} dated ${item.spentOn}`} onClick={open('reverse',item)}>Reverse</button>:null}</td></tr>;})}</tbody>
+      </table>:<p>{awarded||grant.stage==='closed'?'No spending recorded.':'Spending can be recorded once the grant is awarded.'}</p>}
+    </section>
+
+    <section aria-labelledby="gr-outcomes-title">
+      <header className="fr-panel-head"><h3 id="gr-outcomes-title">Outcomes</h3>{writable&&live?<button type="button" onClick={open('outcome')}>Add outcome</button>:null}</header>
+      {outcomes.length?<table role="table" className="fr-table gr-detail-table">
+        <caption>Outcomes for {grant.name}</caption>
+        <thead className="sr-only" role="rowgroup"><tr role="row">
+          <th scope="col">Outcome</th><th scope="col">Target</th><th scope="col">Latest total</th><th scope="col">Evidence</th><th scope="col">Updates</th><th scope="col">Actions</th></tr></thead>
+        <tbody role="rowgroup">{outcomes.map(item=>{
+          const [latest]=item.updates;
+          return <tr key={item.outcomeId} role="row">
+            <th scope="row" role="rowheader">{item.name}{item.retiredAt?<> <span className="fr-flag">Retired {day(item.retiredAt)}</span></>:null}</th>
+            <td role="cell">{fieldLabel('Target')}{`${item.targetValue} ${item.unit}`}</td>
+            <td role="cell">{fieldLabel('Latest total')}{latest?<>{`${latest.value} ${item.unit}`}<br/><small>As of {latest.asOf}</small></>:'No updates yet'}</td>
+            <td role="cell">{fieldLabel('Evidence')}{support(latest?.documentId)}</td>
+            <td role="cell">{fieldLabel('Updates')}{latest?<details><summary>{`${item.updates.length} ${item.updates.length===1?'update':'updates'}`}<span className="sr-only"> for {item.name}</span></summary>
+              <ul>{item.updates.map(update=><li key={update.updateId}>{`${update.asOf}: ${update.value} ${item.unit}. `}
+                {update.note?`${update.note} `:''}<small>Recorded {day(update.at)} by {who(update.actorIdentityId)}</small></li>)}</ul></details>:'—'}</td>
+            <td role="cell">{!item.retiredAt&&live?<div className="fr-row-actions">
+              {writable&&awarded?<button type="button" aria-label={`Record update for ${item.name}`} onClick={open('outcomeUpdate',item)}>Record update</button>:null}
+              {admin?<button type="button" className="prod-secondary" aria-label={`Retire outcome ${item.name}`} onClick={open('retire',item)}>Retire</button>:null}</div>:null}</td></tr>;})}</tbody>
+      </table>:<p>No outcomes yet.</p>}
     </section>
 
     <section aria-labelledby="gr-history-title">

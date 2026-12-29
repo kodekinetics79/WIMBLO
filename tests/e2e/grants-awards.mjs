@@ -107,6 +107,54 @@ async function reconcile(page,pending,awardedCents,linkedCents){
  return result;
 }
 
+// Record spending and a result, correct the spending, and check the screen's own totals at each step.
+async function spendAndMeasure(page,path){
+ const spending=page.getByRole('region',{name:'Spending',exact:true}),outcomes=page.getByRole('region',{name:'Outcomes',exact:true});
+ const remaining=value=>spending.locator('dl > div').filter({has:page.getByText('Remaining',{exact:true})}).getByText(value,{exact:true}).waitFor();
+ await remaining('$2,500.75');
+ await button(spending,'Record spending').press('Enter');
+ const form=dialog(page,'Record spending'),amount=form.getByLabel(/^Amount spent/);
+ await amount.fill('2500.76');
+ await form.getByLabel(/^Spent on/).fill('2025-04-20');
+ await form.getByLabel(/^Category/).fill('Supplies');
+ await form.getByLabel(/^Description/).fill('Workshop materials');
+ await button(form,'Record spending').press('Enter');
+ await form.getByText('Only $2,500.75 is remaining on this award.',{exact:true}).waitFor();
+ assert.equal(await amount.getAttribute('aria-invalid'),'true');
+ await checkPanel(page,form);
+ await amount.fill('800.25');
+ const {expenditure}=await post(page,form,'Record spending',path+'/expenditures',201);
+ assert.equal(expenditure.amountCents,80025);
+ await remaining('$1,700.50');
+
+ await button(outcomes,'Add outcome').press('Enter');
+ const adding=dialog(page,'Add outcome');
+ await adding.getByLabel(/^Outcome/).fill('Students taught');
+ await adding.getByLabel(/^Unit/).fill('students');
+ await adding.getByLabel(/^Target/).fill('120');
+ const {outcome}=await post(page,adding,'Add outcome',path+'/outcomes',201);
+ await button(outcomes,'Record update for Students taught').press('Enter');
+ const updating=dialog(page,'Record update for Students taught');
+ await updating.getByLabel(/^Total so far/).fill('45');
+ await updating.getByLabel(/^As of/).fill('2025-05-01');
+ await checkPanel(page,updating);
+ await post(page,updating,'Record update',root+'/outcomes/'+outcome.outcomeId+'/updates',201);
+ await outcomes.getByRole('row').filter({hasText:'Students taught'}).getByText('45 students').first().waitFor();
+ await checkPanel(page,outcomes,{alignStart:true});
+
+ await spending.getByRole('button',{name:/^Reverse spending of/}).press('Enter');
+ const reversing=dialog(page,'Reverse spending');
+ await reversing.getByLabel(/^Reason/).fill('Charged to the wrong grant');
+ const reversePath=root+'/expenditures/'+expenditure.expenditureId+'/reverse';
+ await post(page,reversing,'Reverse spending',reversePath,201);
+ await remaining('$2,500.75');
+ await spending.getByRole('row').filter({hasText:'Reversal: Workshop materials'}).waitFor();
+ assert.equal(await spending.getByRole('button',{name:/^Reverse spending of/}).count(),0);
+ await checkPanel(page,spending,{alignStart:true});
+ await noOverflow(page);
+ return {expenditure,outcome};
+}
+
 async function exercise(page,viewer,account,mobile){
  const initial=await createGrant(page,mobile);
  const path=root+'/'+initial.grantId;
@@ -200,19 +248,25 @@ async function exercise(page,viewer,account,mobile){
  const amended=await reconcile(page,amendedBalance,250075,received);
  await checkPanel(page,totals(page),{alignStart:true});
 
+ const {expenditure}=await spendAndMeasure(page,path);
+
  // A viewer can reconcile the active link but cannot change either side of it.
  await navigate(viewer,mobile,'Grants Read-only');
  const viewedBalance=balance(viewer);
  const visible=await open(viewer);
  assert.equal(visible.giftLinks[0].linkId,giftLink.linkId);
  await reconcile(viewer,viewedBalance,250075,received);
- for(const label of ['Amend award','Change stage','Link gift','Edit grant'])assert.equal(await button(viewer,label).count(),0);
+ assert.equal(visible.expenditures.length,2);
+ assert.equal(visible.outcomes[0].updates[0].value,45);
+ for(const label of ['Amend award','Change stage','Link gift','Edit grant','Record spending','Add outcome'])assert.equal(await button(viewer,label).count(),0);
  const unlinkButton=browser=>totals(browser).getByRole('button',{name:/^Unlink gift of/});
  assert.equal(await unlinkButton(viewer).count(),0);
  const unlinkPath=root+'/gift-links/'+giftLink.linkId+'/unlink';
  const unlinkReason='Correcting the selected award';
  await api(viewer,unlinkPath,'POST',{expectedVersion:giftLink.version,reason:unlinkReason},403);
  await api(viewer,path+'/award','POST',{expectedVersion:grant.version,awardedCents:300000,reason},403);
+ await api(viewer,path+'/expenditures','POST',{requestId:crypto.randomUUID(),amountCents:100,spentOn:'2025-04-20',category:'Supplies',description:'Viewer'},403);
+ await api(viewer,root+'/expenditures/'+expenditure.expenditureId+'/reverse','POST',{reason:'Viewer'},403);
 
  await unlinkButton(page).press('Enter');
  const unlink=dialog(page,'Unlink gift');
@@ -231,7 +285,7 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(await unlinkButton(page).count(),0);
  assert.deepEqual(await api(page,giftPath),before);
  return {
-  grantCreated:true,awarded:true,secondPage:true,reviewedVersion:true,giftLinked:true,rejectedAmendment:true,amended:true,
+  grantCreated:true,awarded:true,secondPage:true,reviewedVersion:true,giftLinked:true,rejectedAmendment:true,amended:true,spent:true,
   reconciled:true,unlinked:true,reloaded:true,giftUnchanged:true,viewerDenied:true,noOverflow:true,
   awardCents:amended.awardedCents,receivedCents:amended.receivedCents,
   balanceCents:amended.balanceCents,finalBalanceCents:refreshed.balanceCents
