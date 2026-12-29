@@ -71,7 +71,7 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
  try{
   const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{deliverInvitation,invitationDelivery,includeStaff,localInbox,includeSales,includeFundraising,includeGrants,includeEvents,includePayments,paymentsTestOnly,includeIntelligence,includeMembership,includeService,includeMarketing,marketingTestOnly,includeVolunteer,includeHelper,configureDocuments});
   schemaVersion=harness.schemaVersion;
-  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of viewports){
    const mobile=viewport==='mobile',account=harness.accounts[viewport],errors=[];
    const recipient=crossTenantViewer?harness.accounts[mobile?'desktop':'mobile']:account;
@@ -91,6 +91,10 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
    try{
     journeys.push({viewport,...await workspace(owner,viewer,account,mobile,recipient,harness.inbox,grantWorker?reminderCycle(harness.tenantPool,account.tenantId):null,helper,staff,harness)});
     assert.deepEqual(errors,[]);
+   }catch(error){
+    // A screen that never appears is often explained by a page error, which the assert above would not reach.
+    if(errors.length)console.error('Page errors before the failure:',errors);
+    throw error;
    }finally{await owner.context().close();await viewer.context().close();await helper?.context().close();await staff?.context().close();}
   }
  }finally{await closeCoreAcceptance(browser,cleanup);}

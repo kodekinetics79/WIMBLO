@@ -92,7 +92,7 @@ export async function runCoreAccess({root,chrome,firstOwner=false}){
  const journeys=[];
  try{
   const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{enrollOwnersInBrowser:!firstOwner});
-  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of ['desktop','mobile']){
    const mobile=viewport==='mobile',errors=[];
    const context=await browser.newContext({viewport:mobile?{width:320,height:844}:{width:1440,height:900},ignoreHTTPSErrors:true,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
