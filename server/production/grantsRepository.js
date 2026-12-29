@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
-import {assertUuid,optionalUuid,expectedVersion,assertIsoDate,requireReason,text,optionalText} from './fundraisingRules.js';
+import {PERSISTENCE_CODES,persistenceFail,recordChecksum} from '../persistence/contract.js';
+import {assertUuid,optionalUuid,expectedVersion,assertIsoDate,requireReason} from './fundraisingRules.js';
 import * as rules from './grantsRules.js';
 import {currentName,inGroup,personColumn} from './partyGroup.js';
 
@@ -72,14 +72,22 @@ const mapLink=row=>({
  linkedByIdentityId:row.linked_by_identity_id,linkedAt:row.linked_at,unlinked:row.unlinked_at?{at:row.unlinked_at,byIdentityId:row.unlinked_by_identity_id,reason:row.unlink_reason}:null,version:Number(row.version)
 });
 const EXPENDITURE_COLUMNS=`expenditure_id,grant_id,currency,amount_cents::text AS amount_cents,spent_on::text AS spent_on,category,description,document_id,reverses_id,reason,actor_identity_id,at`;
-const OUTCOME_COLUMNS=`outcome_id,grant_id,name,unit,target_value::text AS target_value,retired_at,created_by_identity_id,created_at`;
-const UPDATE_COLUMNS=`update_id,grant_id,outcome_id,as_of::text AS as_of,value::text AS value,note,document_id,actor_identity_id,at`;
 const mapExpenditure=row=>({
  expenditureId:row.expenditure_id,grantId:row.grant_id,currency:row.currency,amountCents:safe(row.amount_cents,'Spent amount'),spentOn:row.spent_on,category:row.category,description:row.description,
  documentId:row.document_id??null,reversesId:row.reverses_id??null,reason:row.reason??null,actorIdentityId:row.actor_identity_id,at:row.at
 });
-const mapOutcome=row=>({outcomeId:row.outcome_id,grantId:row.grant_id,name:row.name,unit:row.unit,targetValue:Number(row.target_value),retiredAt:row.retired_at??null,createdByIdentityId:row.created_by_identity_id,createdAt:row.created_at});
-const mapOutcomeUpdate=row=>({updateId:row.update_id,outcomeId:row.outcome_id,asOf:row.as_of,value:Number(row.value),note:row.note??null,documentId:row.document_id??null,actorIdentityId:row.actor_identity_id,at:row.at});
+// The latest version of a result says whether it still counts.
+const LATEST_RESULT=alias=>`NOT EXISTS(SELECT 1 FROM grant_outcome_results later WHERE later.tenant_id=${alias}.tenant_id AND later.result_id=${alias}.result_id AND later.version>${alias}.version)`;
+const RESULT_STATUS=Object.freeze({submit:'submitted',accept:'accepted',reject:'rejected',withdraw:'withdrawn'});
+const mapResult=row=>({
+ resultId:row.result_id,version:Number(row.version),status:RESULT_STATUS[row.action],outcomeVersion:Number(row.outcome_version),target:row.target,periodStart:row.period_start,periodEnd:row.period_end,value:row.value,method:row.method,
+ evidence:row.document_id?{documentId:row.document_id,title:row.document_title}:{restricted:true},reason:row.reason??null,
+ submittedByIdentityId:row.submitted_by_identity_id,submittedAt:row.submitted_at,actorIdentityId:row.actor_identity_id,at:row.at
+});
+const mapOutcome=row=>({
+ outcomeId:row.outcome_id,grantId:row.grant_id,version:Number(row.version),name:row.name,measure:row.measure,unitKind:row.unit_kind,direction:row.direction,baseline:row.baseline??null,target:row.target,targetDate:row.target_date,
+ retired:row.action==='retire',reason:row.reason??null,actorIdentityId:row.actor_identity_id,at:row.at,value:row.value??null,met:row.met??null,resultCount:Number(row.result_count)
+});
 const mapEvent=row=>({eventId:row.event_id,targetType:row.target_type,targetId:row.target_id,action:row.action,actorIdentityId:row.actor_identity_id??null,details:row.details??{},at:row.at});
 const stageFields=grant=>({stage:grant.stage,submittedOn:grant.submittedOn,decisionDate:grant.decisionDate,awardedCents:grant.awardedCents,awardPeriodStart:grant.awardPeriodStart,awardPeriodEnd:grant.awardPeriodEnd});
 
@@ -145,8 +153,8 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   });
  }
 
- async function getGrantDetail(tenantId,grantIdValue,{includeAdmin=false}={}){
-  const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(grantIdValue,'Grant ID'),admin=includeAdmin===true;
+ async function getGrantDetail(tenantId,grantIdValue,{includeAdmin=false,includePending=false}={}){
+  const tenant=assertUuid(tenantId,'Tenant ID'),id=assertUuid(grantIdValue,'Grant ID'),admin=includeAdmin===true,pending=includePending===true;
   return tenantPool.withTenantSession(tenant,async session=>{
    const grant=await readGrantView(session,tenant,id,admin);
    if(!grant)return null;
@@ -165,14 +173,12 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
      WHERE e.tenant_id=$1 AND e.grant_id=$2 AND ($3::boolean OR (
        (e.target_type<>'milestone' OR NOT EXISTS (SELECT 1 FROM grant_milestones m WHERE m.tenant_id=$1 AND m.milestone_id=e.target_id AND m.admin_only))
        AND (e.target_type<>'document' OR NOT EXISTS (SELECT 1 FROM grant_documents d WHERE d.tenant_id=$1 AND d.document_id=e.target_id AND d.visibility='admin'))))
-     ORDER BY e.at DESC,e.event_id DESC LIMIT 101`,[tenant,id,admin]);
+      AND ($4::boolean OR e.target_type<>'result' OR EXISTS(SELECT 1 FROM grant_outcome_results r WHERE r.tenant_id=$1 AND r.result_id=e.target_id AND r.action='accept' AND ${LATEST_RESULT('r')}))
+     ORDER BY e.at DESC,e.event_id DESC LIMIT 101`,[tenant,id,admin,pending]);
    const {rows:expenditures}=await session.query(
     `/*gr-spend:for-grant*/ SELECT ${EXPENDITURE_COLUMNS} FROM grant_expenditures WHERE tenant_id=$1 AND grant_id=$2 ORDER BY spent_on DESC,at DESC,expenditure_id`,[tenant,id]);
-   const {rows:outcomes}=await session.query(
-    `/*gr-outcome:for-grant*/ SELECT ${OUTCOME_COLUMNS} FROM grant_outcomes WHERE tenant_id=$1 AND grant_id=$2 ORDER BY created_at,outcome_id`,[tenant,id]);
-   const {rows:updates}=await session.query(
-    `/*gr-update:for-grant*/ SELECT ${UPDATE_COLUMNS} FROM grant_outcome_updates WHERE tenant_id=$1 AND grant_id=$2 ORDER BY as_of DESC,at DESC,update_id`,[tenant,id]);
-   return {grant,expenditures:expenditures.map(mapExpenditure),outcomes:outcomes.map(row=>({...mapOutcome(row),updates:updates.filter(update=>update.outcome_id===row.outcome_id).map(mapOutcomeUpdate)})),
+   const outcomes=await readOutcomes(session,tenant,id,{admin,pending});
+   return {grant,expenditures:expenditures.map(mapExpenditure),outcomes,
     milestones:milestones.map(mapMilestone),documents:documents.map(mapDocument),giftLinks:links.map(mapLink),events:events.slice(0,100).map(mapEvent),eventsTruncated:events.length>100};
   });
  }
@@ -235,6 +241,8 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
     const {rows}=await session.query(`/*gr-link:active-exists*/ SELECT 1 AS ok FROM grant_gift_links WHERE tenant_id=$1 AND grant_id=$2 AND unlinked_at IS NULL LIMIT 1`,[tenant,grantId]);
     if(rows.length)conflict('Unlink the gifts linked to this award before rescinding it.');
     if(await netSpent(session,tenant,grantId)!==0)conflict('Reverse the spending recorded on this award before rescinding it.');
+    const {rows:accepted}=await session.query(`/*gr-result:accepted-exists*/ SELECT 1 AS ok FROM grant_outcome_results r WHERE r.tenant_id=$1 AND r.grant_id=$2 AND r.action='accept' AND ${LATEST_RESULT('r')} LIMIT 1`,[tenant,grantId]);
+    if(accepted.length)conflict('Withdraw the accepted outcome results on this award before rescinding it.');
    }
    const {patch}=plan,{rows:[row]}=await session.query(
     `/*gr-grant:stage*/ UPDATE grant_applications SET stage=$3,submitted_on=$4::date,decision_date=$5::date,awarded_cents=$6,award_period_start=$7::date,award_period_end=$8::date,version=version+1,updated_at=$9::timestamptz
@@ -531,8 +539,8 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
    const {rows:supporting}=await session.query(
     `/*gr-spend:evidence*/ SELECT 1 AS one WHERE EXISTS(SELECT 1 FROM grant_expenditures e WHERE e.tenant_id=$1 AND e.grant_id=$2 AND e.document_id=$3
        AND NOT EXISTS(SELECT 1 FROM grant_expenditures r WHERE r.tenant_id=$1 AND r.reverses_id=e.expenditure_id))
-      OR EXISTS(SELECT 1 FROM grant_outcome_updates u JOIN grant_outcomes o ON o.tenant_id=$1 AND o.outcome_id=u.outcome_id WHERE u.tenant_id=$1 AND u.grant_id=$2 AND u.document_id=$3 AND o.retired_at IS NULL)`,[tenant,grantId,id]);
-   if(supporting.length)conflict('This document supports recorded spending or an outcome. Reverse that spending or retire that outcome first.');
+      OR EXISTS(SELECT 1 FROM grant_outcome_results u WHERE u.tenant_id=$1 AND u.grant_id=$2 AND u.document_id=$3 AND u.action IN ('submit','accept') AND ${LATEST_RESULT('u')})`,[tenant,grantId,id]);
+   if(supporting.length)conflict('This document supports recorded spending or an outcome result. Reverse that spending or withdraw that result first.');
    const {rows:[row]}=await session.query(
     `/*gr-document:archive*/ UPDATE grant_documents SET archived_at=$3::timestamptz,archived_by_identity_id=$4,archive_reason=$5,version=version+1
      WHERE tenant_id=$1 AND document_id=$2 AND version=$6 AND archived_at IS NULL RETURNING ${DOCUMENT_COLUMNS}`,[tenant,id,now(),actor,reason,expected]);
@@ -608,61 +616,141 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
 
  // ---- outcomes ------------------------------------------------------------------------------------
 
- async function createOutcome(input){
-  const {tenant,actor}=actorOf(input),grantId=assertUuid(input.grantId,'Grant ID');
-  const name=text(input.name,'Outcome name',250),unit=text(input.unit,'Unit',40),target=rules.assertOutcomeValue(input.targetValue,'Target');
-  return tenantPool.withTransaction(tenant,async session=>{
-   await requireActiveMembership(session,tenant,actor);
-   rules.assertOutcomeWorkAllowed((await lockGrant(session,tenant,grantId,'share')).stage);
-   const {rows:[row]}=await session.query(
-    `/*gr-outcome:insert*/ INSERT INTO grant_outcomes(tenant_id,outcome_id,grant_id,name,unit,target_value,created_by_identity_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${OUTCOME_COLUMNS}`,
-    [tenant,randomUUID(),grantId,name,unit,target,actor]);
-   const outcome=mapOutcome(row);
-   await appendEvent(session,{tenant,grantId,targetType:'outcome',targetId:outcome.outcomeId,action:'outcome.created',actor,details:{name,unit,targetValue:target}});
-   return {...outcome,updates:[]};
-  });
+ // Every reader sees outcomes and accepted results. Only writers see results that are pending, rejected or withdrawn, and an
+ // admin-only evidence document is reduced to "restricted" in SQL for everyone else.
+ async function readOutcomes(session,tenant,grantId,{admin,pending}){
+  const {rows:outcomes}=await session.query(
+   `/*gr-outcome:for-grant*/ SELECT o.outcome_id,o.grant_id,o.version,o.action,o.name,o.measure,o.unit_kind,o.direction,trim_scale(o.baseline)::text AS baseline,trim_scale(o.target)::text AS target,o.target_date::text AS target_date,
+     o.reason,o.actor_identity_id,o.at,trim_scale(total.value)::text AS value,CASE WHEN o.direction='at_least' THEN total.value>=o.target ELSE total.value<=o.target END AS met,total.result_count
+    FROM grant_outcomes o JOIN grant_outcomes f ON f.tenant_id=$1 AND f.outcome_id=o.outcome_id AND f.version=1
+    CROSS JOIN LATERAL (SELECT CASE WHEN o.unit_kind IN ('count','hours') THEN sum(r.value) ELSE (array_agg(r.value ORDER BY r.period_end DESC))[1] END AS value,count(*)::int AS result_count
+      FROM grant_outcome_results r WHERE r.tenant_id=$1 AND r.grant_id=$2 AND r.outcome_id=o.outcome_id AND r.action='accept' AND ${LATEST_RESULT('r')}) total
+    WHERE o.tenant_id=$1 AND o.grant_id=$2 AND NOT EXISTS(SELECT 1 FROM grant_outcomes n WHERE n.tenant_id=$1 AND n.outcome_id=o.outcome_id AND n.version>o.version)
+    ORDER BY f.at,o.outcome_id`,[tenant,grantId]);
+  const {rows:results}=await session.query(
+   `/*gr-result:for-grant*/ SELECT r.result_id,r.outcome_id,r.version,r.action,r.outcome_version,trim_scale(m.target)::text AS target,r.period_start::text AS period_start,r.period_end::text AS period_end,
+     trim_scale(r.value)::text AS value,r.method,CASE WHEN $3::boolean OR d.visibility='staff' THEN d.document_id END AS document_id,CASE WHEN $3::boolean OR d.visibility='staff' THEN d.title END AS document_title,
+     r.reason,r.actor_identity_id,r.at,s.actor_identity_id AS submitted_by_identity_id,s.at AS submitted_at
+    FROM grant_outcome_results r JOIN grant_outcome_results s ON s.tenant_id=$1 AND s.result_id=r.result_id AND s.version=1
+     JOIN grant_outcomes m ON m.tenant_id=$1 AND m.outcome_id=r.outcome_id AND m.version=r.outcome_version
+     JOIN grant_documents d ON d.tenant_id=$1 AND d.document_id=r.document_id
+    WHERE r.tenant_id=$1 AND r.grant_id=$2 AND ($4::boolean OR r.action='accept') AND ${LATEST_RESULT('r')}
+    ORDER BY r.period_start DESC,s.at DESC,r.result_id`,[tenant,grantId,admin,pending]);
+  return outcomes.map(row=>({...mapOutcome(row),results:results.filter(result=>result.outcome_id===row.outcome_id).map(mapResult)}));
  }
 
- // Grant first, then the outcome: FOR SHARE to add an update, FOR UPDATE to retire it.
- async function lockOutcome(session,tenant,outcomeId,lock){
-  const {rows:[peek]}=await session.query('/*gr-outcome:peek*/ SELECT grant_id FROM grant_outcomes WHERE tenant_id=$1 AND outcome_id=$2',[tenant,outcomeId]);
-  if(!peek)notFound('Outcome was not found.');
-  const {stage}=await lockGrant(session,tenant,peek.grant_id,'share');
-  rules.assertOutcomeWorkAllowed(stage);
-  const {rows:[row]}=await session.query(`/*gr-outcome:lock*/ SELECT ${OUTCOME_COLUMNS} FROM grant_outcomes WHERE tenant_id=$1 AND outcome_id=$2 ${lock}`,[tenant,outcomeId]);
+ // Every change locks the grant first, answers a repeated request with the current outcome, then appends one version. `apply` returns the outcome ID.
+ async function changeOutcome(input,{table,operation,ids,body={},admin=false},apply){
+  const {tenant,actor,role,includeAdmin}=actorOf(input,{admin}),grantId=assertUuid(input.grantId,'Grant ID'),requestId=assertUuid(input.requestId,'Request ID');
+  const requestSha=recordChecksum({operation,grantId,...ids,...body});
+  return tenantPool.withTransaction(tenant,async session=>{
+   await requireActiveMembership(session,tenant,actor);
+   const grant=await lockGrant(session,tenant,grantId,'update');
+   const {rows:[known]}=await session.query(`/*gr-outcome:replay*/ SELECT outcome_id,request_sha256,actor_identity_id FROM ${table} WHERE tenant_id=$1 AND request_id=$2`,[tenant,requestId]);
+   if(known&&(known.request_sha256!==requestSha||known.actor_identity_id!==actor))conflict('This request was already used for a different change.');
+   const outcomeId=known?known.outcome_id:await apply({session,tenant,actor,role,includeAdmin,grant,grantId,requestId,requestSha});
+   return (await readOutcomes(session,tenant,grantId,{admin:includeAdmin,pending:true})).find(item=>item.outcomeId===outcomeId);
+  });
+ }
+ async function appendOutcome({session,tenant,actor,grantId,requestId,requestSha},outcomeId,version,action,fields,reason){
+  await session.query(
+   `/*gr-outcome:insert*/ INSERT INTO grant_outcomes(tenant_id,outcome_id,version,grant_id,action,name,measure,unit_kind,direction,baseline,target,target_date,reason,actor_identity_id,request_id,request_sha256)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::numeric,$11::numeric,$12::date,$13,$14,$15,$16)`,
+   [tenant,outcomeId,version,grantId,action,fields.name,fields.measure,fields.unitKind,fields.direction,fields.baseline,fields.target,fields.targetDate,reason,actor,requestId,requestSha]);
+  await appendEvent(session,{tenant,grantId,targetType:'outcome',targetId:outcomeId,action:`outcome.${action}`,actor,details:{unitKind:fields.unitKind,direction:fields.direction,toVersion:version}});
+  return outcomeId;
+ }
+ async function currentOutcome({session,tenant,grantId},outcomeId,expected){
+  const {rows:[row]}=await session.query(
+   `/*gr-outcome:current*/ SELECT version,action,name,measure,unit_kind,direction,trim_scale(baseline)::text AS baseline,trim_scale(target)::text AS target,target_date::text AS target_date
+    FROM grant_outcomes WHERE tenant_id=$1 AND grant_id=$2 AND outcome_id=$3 ORDER BY version DESC LIMIT 1`,[tenant,grantId,outcomeId]);
   if(!row)notFound('Outcome was not found.');
-  if(row.retired_at)conflict('This outcome is retired.');
-  return {...mapOutcome(row),stage};
+  if(Number(row.version)!==expected)conflict('Outcome version conflict. Reload before retrying.');
+  if(row.action==='retire')conflict('This outcome is retired.');
+  return {name:row.name,measure:row.measure,unitKind:row.unit_kind,direction:row.direction,baseline:row.baseline??null,target:row.target,targetDate:row.target_date};
  }
 
- async function recordOutcomeUpdate(input){
-  const {tenant,actor}=actorOf(input),outcomeId=assertUuid(input.outcomeId,'Outcome ID'),asOf=assertIsoDate(input.asOf,'As-of date'),value=rules.assertOutcomeValue(input.value,'Value');
-  const note=optionalText(input.note,'Note',2000),documentId=optionalUuid(input.documentId,'Document ID');
-  if(asOf>today())fail('The as-of date cannot be in the future.');
-  return tenantPool.withTransaction(tenant,async session=>{
-   await requireActiveMembership(session,tenant,actor);
-   const {grantId,stage}=await lockOutcome(session,tenant,outcomeId,'FOR SHARE');
-   if(stage!=='awarded')conflict('Outcome updates can only be recorded on an awarded grant.');
-   await requireShareableDocument(session,tenant,grantId,documentId);
-   const {rows:[row]}=await session.query(
-    `/*gr-update:insert*/ INSERT INTO grant_outcome_updates(tenant_id,update_id,grant_id,outcome_id,as_of,value,note,document_id,actor_identity_id) VALUES($1,$2,$3,$4,$5::date,$6,$7,$8,$9) RETURNING ${UPDATE_COLUMNS}`,
-    [tenant,randomUUID(),grantId,outcomeId,asOf,value,note,documentId,actor]);
-   await appendEvent(session,{tenant,grantId,targetType:'outcome',targetId:outcomeId,action:'outcome.updated',actor,details:{updateId:row.update_id,asOf,value}});
-   return mapOutcomeUpdate(row);
+ async function createOutcome(input){
+  const fields=rules.normalizeOutcomeInput(input);
+  return changeOutcome(input,{table:'grant_outcomes',operation:'define',ids:{},body:fields},async change=>{
+   rules.assertOutcomeWorkAllowed(change.grant.stage);
+   return appendOutcome(change,randomUUID(),1,'define',fields,null);
   });
  }
-
+ async function reviseOutcome(input){
+  const outcomeId=assertUuid(input.outcomeId,'Outcome ID'),expected=expectedVersion(input.expectedVersion),reason=requireReason(input.reason),fields=rules.normalizeOutcomeInput(input);
+  return changeOutcome(input,{table:'grant_outcomes',operation:'revise',ids:{outcomeId},body:{expected,reason,...fields}},async change=>{
+   rules.assertOutcomeWorkAllowed(change.grant.stage);
+   const existing=await currentOutcome(change,outcomeId,expected);
+   if(existing.unitKind!==fields.unitKind)fail('The unit cannot change after an outcome is defined. Retire it and define a new one.');
+   return appendOutcome(change,outcomeId,expected+1,'revise',fields,reason);
+  });
+ }
  async function retireOutcome(input){
-  const {tenant,actor}=actorOf(input,{admin:true}),outcomeId=assertUuid(input.outcomeId,'Outcome ID'),reason=requireReason(input.reason);
-  return tenantPool.withTransaction(tenant,async session=>{
-   await requireActiveMembership(session,tenant,actor);
-   const {grantId,name}=await lockOutcome(session,tenant,outcomeId,'FOR UPDATE');
-   const {rows:[row]}=await session.query(`/*gr-outcome:retire*/ UPDATE grant_outcomes SET retired_at=now() WHERE tenant_id=$1 AND outcome_id=$2 AND retired_at IS NULL RETURNING ${OUTCOME_COLUMNS}`,[tenant,outcomeId]);
-   if(!row)conflict('This outcome is retired.');
-   await appendEvent(session,{tenant,grantId,targetType:'outcome',targetId:outcomeId,action:'outcome.retired',actor,details:{name,reason}});
-   return mapOutcome(row);
+  const outcomeId=assertUuid(input.outcomeId,'Outcome ID'),expected=expectedVersion(input.expectedVersion),reason=requireReason(input.reason);
+  return changeOutcome(input,{table:'grant_outcomes',operation:'retire',ids:{outcomeId},body:{expected,reason},admin:true},async change=>{
+   rules.assertOutcomeWorkAllowed(change.grant.stage);
+   return appendOutcome(change,outcomeId,expected+1,'retire',await currentOutcome(change,outcomeId,expected),reason);
   });
  }
+
+ // Only a scanned upload has a grant_evidence_files row, so a registered link or object can never support a result.
+ async function requireStoredEvidence({session,tenant,grantId,includeAdmin},documentId){
+  const {rows:[row]}=await session.query(
+   `/*gr-result:evidence*/ SELECT d.visibility,d.archived_at,EXISTS(SELECT 1 FROM grant_evidence_files f JOIN object_metadata o ON o.tenant_id=$1 AND o.object_id=f.object_id AND o.revision=f.object_revision
+      WHERE f.tenant_id=$1 AND f.grant_id=$2 AND f.document_id=d.document_id AND f.object_id=d.object_id AND f.object_revision=d.object_revision AND f.sha256=d.sha256 AND o.sha256=d.sha256 AND o.state='active') AS stored
+    FROM grant_documents d WHERE d.tenant_id=$1 AND d.grant_id=$2 AND d.document_id=$3 FOR SHARE OF d`,[tenant,grantId,documentId]);
+  if(!row||(row.visibility!=='staff'&&!includeAdmin))notFound('Document was not found.');
+  if(row.archived_at)conflict('An archived document cannot support a result.');
+  if(!row.stored)fail('A result needs evidence that was uploaded to this grant and passed the file scan.');
+ }
+ async function appendResult({session,tenant,actor,grantId,requestId,requestSha},row,action,reason){
+  await session.query(
+   `/*gr-result:insert*/ INSERT INTO grant_outcome_results(tenant_id,result_id,version,grant_id,outcome_id,outcome_version,action,period_start,period_end,value,method,document_id,reason,actor_identity_id,request_id,request_sha256)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10::numeric,$11,$12,$13,$14,$15,$16)`,
+   [tenant,row.resultId,row.version,grantId,row.outcomeId,row.outcomeVersion,action,row.periodStart,row.periodEnd,row.value,row.method,row.documentId,reason,actor,requestId,requestSha]);
+  await appendEvent(session,{tenant,grantId,targetType:'result',targetId:row.resultId,action:`result.${action}`,actor,details:{outcomeVersion:row.outcomeVersion,toVersion:row.version}});
+  return row.outcomeId;
+ }
+ const requireAwarded=grant=>{if(grant.stage!=='awarded')conflict('Outcome results can only change on an awarded grant.');};
+
+ async function submitResult(input){
+  const outcomeId=assertUuid(input.outcomeId,'Outcome ID'),expected=expectedVersion(input.expectedVersion),fields=rules.normalizeResultInput(input,today());
+  return changeOutcome(input,{table:'grant_outcome_results',operation:'submit',ids:{outcomeId},body:{expected,...fields}},async change=>{
+   requireAwarded(change.grant);
+   const outcome=await currentOutcome(change,outcomeId,expected);
+   rules.assertOutcomeValue(fields.value,outcome.unitKind,'Result');
+   const {rows:overlap}=await change.session.query(
+    `/*gr-result:overlap*/ SELECT 1 AS one FROM grant_outcome_results r WHERE r.tenant_id=$1 AND r.outcome_id=$2 AND r.period_start<=$4::date AND r.period_end>=$3::date
+      AND r.action IN ('submit','accept') AND ${LATEST_RESULT('r')} LIMIT 1`,[change.tenant,outcomeId,fields.periodStart,fields.periodEnd]);
+   if(overlap.length)conflict('Another submitted or accepted result already covers part of this period.');
+   await requireStoredEvidence(change,fields.documentId);
+   return appendResult(change,{...fields,resultId:randomUUID(),version:1,outcomeId,outcomeVersion:expected},'submit',null);
+  });
+ }
+ async function reviewResult(input,action){
+  const resultId=assertUuid(input.resultId,'Result ID'),expected=expectedVersion(input.expectedVersion),reason=action==='accept'?null:requireReason(input.reason);
+  return changeOutcome(input,{table:'grant_outcome_results',operation:action,ids:{resultId},body:{expected,reason},admin:action!=='withdraw'},async change=>{
+   const {rows:[row]}=await change.session.query(
+    `/*gr-result:current*/ SELECT r.version,r.action,r.outcome_id,r.outcome_version,r.period_start::text AS period_start,r.period_end::text AS period_end,r.value::text AS value,r.method,r.document_id,s.actor_identity_id AS submitted_by
+     FROM grant_outcome_results r JOIN grant_outcome_results s ON s.tenant_id=$1 AND s.result_id=r.result_id AND s.version=1
+     WHERE r.tenant_id=$1 AND r.grant_id=$2 AND r.result_id=$3 ORDER BY r.version DESC LIMIT 1`,[change.tenant,change.grantId,resultId]);
+   if(!row)notFound('Result was not found.');
+   requireAwarded(change.grant);
+   if(Number(row.version)!==expected)conflict('Result version conflict. Reload before retrying.');
+   if(action==='withdraw'){
+    if(row.action==='submit'?row.submitted_by!==change.actor:row.action==='accept'&&!change.includeAdmin)
+     denied(row.action==='submit'?'Only the person who submitted a pending result can withdraw it.':'Only an owner or admin can withdraw an accepted result.');
+    if(!['submit','accept'].includes(row.action))conflict('This result is already closed.');
+   }else{
+    if(row.action!=='submit')conflict('This result is not waiting for review.');
+    if(row.submitted_by===change.actor)denied('Another owner or admin must review a result you submitted.');
+    if(action==='accept')await requireStoredEvidence(change,row.document_id);
+   }
+   return appendResult(change,{resultId,version:expected+1,outcomeId:row.outcome_id,outcomeVersion:Number(row.outcome_version),periodStart:row.period_start,periodEnd:row.period_end,value:row.value,method:row.method,documentId:row.document_id},action,reason);
+  });
+ }
+ const acceptResult=input=>reviewResult(input,'accept'),rejectResult=input=>reviewResult(input,'reject'),withdrawResult=input=>reviewResult(input,'withdraw');
 
  // ---- gift links ----------------------------------------------------------------------------------
 
@@ -742,5 +830,5 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
 
  return Object.freeze({listGrants,getGrantDetail,createGrant,updateGrant,transitionStage,amendAward,createMilestone,updateMilestone,completeMilestone,reopenMilestone,listMilestones,getMilestone,getMilestoneForJob,
   createDocument,archiveDocument,createGiftLink,unlinkGift,listActiveGiftLinks,getReconciliationState,giftHasActiveGrantLink,
-  recordExpenditure,reverseExpenditure,createOutcome,recordOutcomeUpdate,retireOutcome});
+  recordExpenditure,reverseExpenditure,createOutcome,reviseOutcome,retireOutcome,submitResult,acceptResult,rejectResult,withdrawResult});
 }

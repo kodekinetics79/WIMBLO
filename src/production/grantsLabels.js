@@ -13,6 +13,11 @@ export const DOCUMENT_STATUSES=list([['draft','Draft'],['final','Final'],['submi
 export const VISIBILITIES=list([['staff','Staff and above'],['admin','Owner and admin only']]);
 export const DOCUMENT_SOURCES=list([['external','External reference'],['object','Stored object (advanced)']]);
 export const INTEGRITY_BASES=list([['object_catalog','Checked against the stored object'],['staff_supplied','Supplied by staff, not independently verified']]);
+export const OUTCOME_UNITS=list([['count','Count'],['percent','Percent'],['hours','Hours'],['score','Score']]);
+export const OUTCOME_DIRECTIONS=list([['at_least','Reaching at least the target'],['at_most','Staying at or below the target']]);
+export const RESULT_STATUSES=list([['submitted','Waiting for review'],['accepted','Accepted'],['rejected','Rejected'],['withdrawn','Withdrawn']]);
+// Values arrive as exact decimal text and are shown as they are.
+export const outcomeValue=(value,unitKind)=>value===null||value===undefined?'—':unitKind==='percent'?`${value}%`:unitKind==='hours'?`${value} hours`:String(value);
 // Codes are stored values; only the labels follow the workspace's words.
 const driftPairs=({gift,donor})=>{
   const one=lower(gift.singular);
@@ -51,15 +56,20 @@ export function allowedNextStages(grant,{writable=false,admin=false}={}){
 // Evidence that may complete a milestone: matching category, final or submitted, not archived, and admin-only documents only for owner/admin.
 export const eligibleEvidence=(documents,milestone,{admin=false}={})=>(Array.isArray(documents)?documents:[]).filter(item=>
   item.category===KIND_CATEGORY[milestone?.kind]&&EVIDENCE_STATUSES.includes(item.docStatus)&&!item.archived&&(item.visibility!=='admin'||admin));
-// Spending and outcomes are read by every role, so only current documents that every role can see may support them.
+// Spending is read by every role, so only current documents that every role can see may support it.
 export const supportOptions=documents=>documents.filter(item=>item.visibility==='staff'&&!item.archived).map(item=>({value:item.documentId,label:`${item.title} (${item.evidenceDate})`}));
+// An outcome result needs a file that was uploaded and scanned here. An owner or admin may use one only they can see; others are then told it is restricted.
+export const resultEvidence=(documents,{admin=false}={})=>documents.filter(item=>item.uploaded===true&&!item.archived&&(item.visibility==='staff'||admin))
+  .map(item=>({value:item.documentId,label:`${item.title} (${item.evidenceDate})`}));
 export const eligibleOwners=members=>(Array.isArray(members)?members:[]).filter(item=>STAFF_ROLES.includes(item.role));
 export const isOverdue=(item,today)=>item?.status==='open'&&typeof item.dueDate==='string'&&item.dueDate<today;
 
 const EVENT_LABELS=Object.freeze({'grant.created':'Grant created','grant.updated':'Grant details changed','grant.stage_changed':'Stage changed','grant.reopened':'Grant reopened',
   'grant.award_amended':'Award amended','document.registered':'Document registered','document.archived':'Document archived','milestone.created':'Milestone added',
   'milestone.updated':'Milestone changed','milestone.completed':'Milestone completed','milestone.reopened':'Milestone reopened',
-  'expenditure.recorded':'Spending recorded','expenditure.reversed':'Spending reversed','outcome.created':'Outcome added','outcome.updated':'Outcome update recorded','outcome.retired':'Outcome retired'});
+  'expenditure.recorded':'Spending recorded','expenditure.reversed':'Spending reversed',
+  'outcome.define':'Outcome added','outcome.revise':'Outcome revised','outcome.retire':'Outcome retired',
+  'result.submit':'Result submitted','result.accept':'Result accepted','result.reject':'Result rejected','result.withdraw':'Result withdrawn'});
 const LINK_EVENTS=Object.freeze({'gift_link.created':'linked','gift_link.unlinked':'unlinked'});
 export function eventLabel(action,terms=resolveTerms()){
   if(typeof action!=='string'||!action)return 'Change recorded';

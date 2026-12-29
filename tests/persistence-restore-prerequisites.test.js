@@ -128,7 +128,7 @@ test('grant evidence and event registration require all actor memberships before
   ['event_sessions','created_by_identity_id'],['event_activities','actor_identity_id'],['event_requests','actor_identity_id'],
   ['grant_applications','created_by_identity_id'],['grant_documents','added_by_identity_id'],
   ['grant_documents','archived_by_identity_id'],['grant_evidence_files','actor_identity_id'],['grant_events','actor_identity_id'],
-  ['grant_expenditures','actor_identity_id'],['grant_outcomes','created_by_identity_id'],['grant_outcome_updates','actor_identity_id']
+  ['grant_expenditures','actor_identity_id'],['grant_outcomes','actor_identity_id'],['grant_outcome_results','actor_identity_id']
  ]){
   const {archive,identityId}=await referencedArchive(table,column);
   let checked=false;

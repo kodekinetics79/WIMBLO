@@ -2,7 +2,7 @@ import express from 'express';
 import {z} from 'zod';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {MAX_MONEY_CENTS} from './fundraisingRules.js';
-import {DOCUMENT_CATEGORIES,DOCUMENT_SOURCES,DOCUMENT_STATUSES,DOCUMENT_VISIBILITIES,GRANT_STAGES,MAX_OUTCOME_VALUE,MILESTONE_KINDS} from './grantsRules.js';
+import {DOCUMENT_CATEGORIES,DOCUMENT_SOURCES,DOCUMENT_STATUSES,DOCUMENT_VISIBILITIES,GRANT_STAGES,MILESTONE_KINDS,OUTCOME_DIRECTIONS,OUTCOME_UNITS,OUTCOME_VALUE} from './grantsRules.js';
 import {roleCheck} from './recentSignIn.js';
 
 // Grants pack routes (plan section 4), one router at /api/grants. Guards mirror fundraising: reads need session, module read, any member role;
@@ -50,11 +50,14 @@ const milestoneCompleteSchema=z.object({expectedVersion:version,expectedGrantVer
 const reasonSchema=z.object({expectedVersion:version,reason}).strict();
 const giftLinkSchema=z.object({giftId:uuid,expectedGiftVersion:version,expectedGrantVersion:version}).strict();
 
-const outcomeValue=z.number().min(0).max(MAX_OUTCOME_VALUE);
+const outcomeValue=z.string().regex(OUTCOME_VALUE);
 const expenditureSchema=z.object({requestId:uuid,amountCents:award,spentOn:date,category:text(120),description:text(2000),documentId:uuid.optional()}).strict();
 const spendingReasonSchema=z.object({reason}).strict();
-const outcomeSchema=z.object({name:text(250),unit:text(40),targetValue:outcomeValue}).strict();
-const outcomeUpdateSchema=z.object({asOf:date,value:outcomeValue,note:note(2000),documentId:uuid.optional()}).strict();
+const outcomeSchema=z.object({requestId:uuid,name:text(200),measure:text(1000),unitKind:z.enum(OUTCOME_UNITS),direction:z.enum(OUTCOME_DIRECTIONS),baseline:outcomeValue.nullable().optional(),target:outcomeValue,targetDate:date}).strict();
+const outcomeReviseSchema=outcomeSchema.extend({expectedVersion:version,reason}).strict();
+const outcomeReasonSchema=z.object({requestId:uuid,expectedVersion:version,reason}).strict();
+const resultSchema=z.object({requestId:uuid,expectedVersion:version,periodStart:date,periodEnd:date,value:outcomeValue,method:text(1000),documentId:uuid}).strict();
+const acceptSchema=z.object({requestId:uuid,expectedVersion:version}).strict();
 
 const number=z.string().regex(/^\d{1,9}$/).transform(Number);
 const limit=number.pipe(z.number().int().min(1).max(100)).optional();
@@ -104,8 +107,6 @@ export function installGrantsRoutes(app,{grantsService,requireTenantSession,requ
   router.post('/gift-links/:linkId/unlink',...staff,async(req,res)=>res.json({giftLink:await service.unlinkGift({...parse(reasonSchema,req.body),linkId:id(req.params.linkId,'Gift link ID'),...context(req)})}));
 
   router.post('/expenditures/:expenditureId/reverse',...admin,async(req,res)=>res.status(201).json({expenditure:await service.reverseExpenditure({...parse(spendingReasonSchema,req.body),expenditureId:id(req.params.expenditureId,'Expenditure ID'),...context(req)})}));
-  router.post('/outcomes/:outcomeId/updates',...staff,async(req,res)=>res.status(201).json({update:await service.recordOutcomeUpdate({...parse(outcomeUpdateSchema,req.body),outcomeId:id(req.params.outcomeId,'Outcome ID'),...context(req)})}));
-  router.post('/outcomes/:outcomeId/retire',...admin,async(req,res)=>res.json({outcome:await service.retireOutcome({...parse(spendingReasonSchema,req.body),outcomeId:id(req.params.outcomeId,'Outcome ID'),...context(req)})}));
 
   router.get('/:grantId',...read,async(req,res)=>{parse(noQuery,req.query,'Query');res.json(await service.getGrant({grantId:id(req.params.grantId,'Grant ID'),...context(req)}));});
   router.patch('/:grantId',...staff,async(req,res)=>res.json({grant:await service.updateGrant({...parse(updateGrantSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
@@ -116,7 +117,17 @@ export function installGrantsRoutes(app,{grantsService,requireTenantSession,requ
   router.post('/:grantId/documents',...staff,async(req,res)=>res.status(201).json({document:await service.addDocument({...parse(documentSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.post('/:grantId/milestones',...staff,async(req,res)=>res.status(201).json({milestone:await service.createMilestone({...parse(milestoneCreateSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.post('/:grantId/expenditures',...staff,async(req,res)=>res.status(201).json({expenditure:await service.recordExpenditure({...parse(expenditureSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
-  router.post('/:grantId/outcomes',...staff,async(req,res)=>res.status(201).json({outcome:await service.createOutcome({...parse(outcomeSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
+  // Each answers with the outcome as it now stands, its results included. The repository decides who may withdraw a result.
+  const outcomeId=req=>({outcomeId:id(req.params.outcomeId,'Outcome ID')}),resultId=req=>({resultId:id(req.params.resultId,'Result ID')});
+  const change=(path,roles,name,schema,ids,status=200)=>router.post(`/:grantId/${path}`,...roles,async(req,res)=>
+    res.status(status).json({outcome:await service[name]({...parse(schema,req.body),...ids(req),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
+  change('outcomes',staff,'createOutcome',outcomeSchema,()=>({}),201);
+  change('outcomes/:outcomeId/revise',staff,'reviseOutcome',outcomeReviseSchema,outcomeId);
+  change('outcomes/:outcomeId/retire',admin,'retireOutcome',outcomeReasonSchema,outcomeId);
+  change('outcomes/:outcomeId/results',staff,'submitResult',resultSchema,outcomeId,201);
+  change('results/:resultId/accept',admin,'acceptResult',acceptSchema,resultId);
+  change('results/:resultId/reject',admin,'rejectResult',outcomeReasonSchema,resultId);
+  change('results/:resultId/withdraw',staff,'withdrawResult',outcomeReasonSchema,resultId);
   router.post('/:grantId/gift-links',...staff,async(req,res)=>res.status(201).json({giftLink:await service.linkGift({...parse(giftLinkSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));
   router.get('/:grantId/reconciliation',...read,async(req,res)=>res.json(await service.getReconciliation({...query(asOfQuery,req),grantId:id(req.params.grantId,'Grant ID'),...context(req)})));
 

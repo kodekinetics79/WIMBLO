@@ -82,8 +82,13 @@ export function createGrantsApi(client){
     recordExpenditure:async(grantId,body,options)=>(await send('POST',`/${grantId}/expenditures`,body,options)).expenditure,
     reverseExpenditure:async(id,body,options)=>(await send('POST',`/expenditures/${id}/reverse`,body,options)).expenditure,
     createOutcome:async(grantId,body,options)=>(await send('POST',`/${grantId}/outcomes`,body,options)).outcome,
-    recordOutcomeUpdate:async(id,body,options)=>(await send('POST',`/outcomes/${id}/updates`,body,options)).update,
-    retireOutcome:async(id,body,options)=>(await send('POST',`/outcomes/${id}/retire`,body,options)).outcome,
+    // Each outcome change answers with the outcome as it now stands, its results included.
+    reviseOutcome:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/outcomes/${id}/revise`,body,options)).outcome,
+    retireOutcome:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/outcomes/${id}/retire`,body,options)).outcome,
+    submitResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/outcomes/${id}/results`,body,options)).outcome,
+    acceptResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/results/${id}/accept`,body,options)).outcome,
+    rejectResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/results/${id}/reject`,body,options)).outcome,
+    withdrawResult:async(grantId,id,body,options)=>(await send('POST',`/${grantId}/results/${id}/withdraw`,body,options)).outcome,
     async getReconciliation(grantId,values,options){
       const result=await get(`/${grantId}/reconciliation`,values,options);
       return result.reconciliation??result;

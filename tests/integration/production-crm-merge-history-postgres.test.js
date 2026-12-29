@@ -31,7 +31,7 @@ const SINCE_98=/marketing_sends|marketing_deliveries|wimblo_crm_giving_match|wim
 const SINCE_100=/event_public_pages|event_online|wimblo_crm_event_(page|paid_online)/;
 const SINCE_101=/donor_(portal|sign_ins|sessions|party|email|proof)/;
 const SINCE_102=/crm_automation_/;
-const SINCE_104=/grant_expenditures|grant_outcomes|grant_outcome_updates/;
+const SINCE_104=/grant_expenditures|grant_outcomes|grant_outcome_results/;
 async function fixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`history_o_${stamp}`,runtimeRole=`history_t_${stamp}`;

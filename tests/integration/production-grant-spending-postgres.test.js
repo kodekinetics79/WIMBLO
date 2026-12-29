@@ -29,10 +29,10 @@ async function fixture(){
   const auditService={assertActor:(session,_tenant,actor)=>session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor])};
   const repo=createGrantsRepository({tenantPool:pool,jobRepository:createJobRepository({tenantPool:pool,clock}),clock,auditService});
   const world=async()=>{
-    const w={tenantId:randomUUID(),ownerId:randomUUID(),staffId:randomUUID(),viewerId:randomUUID(),funderId:randomUUID()};
+    const w={tenantId:randomUUID(),ownerId:randomUUID(),adminId:randomUUID(),staffId:randomUUID(),viewerId:randomUUID(),funderId:randomUUID()};
     await owner.withAdminSession(async session=>{
       await session.query("INSERT INTO tenants(tenant_id,name,residency_profile,database_region,storage_region) VALUES($1,'Spending tenant','north-america','us-east-1','us-east-1')",[w.tenantId]);
-      for(const [identity,role] of [[w.ownerId,'owner'],[w.staffId,'staff'],[w.viewerId,'viewer']]){
+      for(const [identity,role] of [[w.ownerId,'owner'],[w.adminId,'admin'],[w.staffId,'staff'],[w.viewerId,'viewer']]){
         await session.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,$3,'x')",[identity,`spend-${identity}@example.invalid`,`Member ${role}`]);
         await session.query("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,$4,'active')",[randomUUID(),w.tenantId,identity,role]);
       }
@@ -44,6 +44,7 @@ async function fixture(){
       await session.query("INSERT INTO fundraising_settings(tenant_id,base_currency) VALUES($1,'USD')",[w.tenantId]);
     });
     w.owner={tenantId:w.tenantId,actorRole:'owner',actorIdentityId:w.ownerId};
+    w.admin={tenantId:w.tenantId,actorRole:'admin',actorIdentityId:w.adminId};
     w.staff={tenantId:w.tenantId,actorRole:'staff',actorIdentityId:w.staffId};
     return w;
   };
@@ -53,12 +54,23 @@ async function fixture(){
       grant=await repo.transitionStage({...w.staff,grantId:grant.grantId,expectedVersion:grant.version,route:'stage',...step});
     return grant;
   };
+  // An upload that passed the scanner, as the evidence service leaves it. That service has its own tests against real storage.
+  const evidence=(w,grantId,visibility='staff')=>owner.withTransaction(w.tenantId,async session=>{
+    const documentId=randomUUID(),objectId=`grantfile_${randomUUID()}`,sha='b'.repeat(64);
+    await session.query(`INSERT INTO object_metadata(tenant_id,object_id,revision,object_key,provider,bucket,namespace,region,residency_profile,custody,content_type,size_bytes,sha256,ciphertext_sha256,encryption_algorithm,encryption_key_id,provider_version,state)
+      VALUES($1,$2,1,$2,'memory','b','n','us-east-1','north-america','application-managed-key','text/plain',10,$3,$3,'AES-256-GCM','k1','v1','active')`,[w.tenantId,objectId,sha]);
+    await session.query(`INSERT INTO grant_documents(tenant_id,document_id,grant_id,title,category,doc_status,evidence_date,visibility,source,object_id,object_revision,file_name,content_type,size_bytes,sha256,integrity_basis,added_by_identity_id)
+      VALUES($1,$2,$3,'Sign-in sheets','report','final','2026-06-01',$4,'object',$5,1,'sheets.txt','text/plain',10,$6,'object_catalog',$7)`,[w.tenantId,documentId,grantId,visibility,objectId,sha,w.ownerId]);
+    await session.query(`INSERT INTO grant_evidence_files(tenant_id,grant_id,document_id,request_id,actor_identity_id,object_id,object_revision,request_sha256,sha256,scan_engine)
+      VALUES($1,$2,$3,$4,$5,$6,1,$7,$7,'test')`,[w.tenantId,grantId,documentId,randomUUID(),w.ownerId,objectId,sha]);
+    return documentId;
+  });
   // Raw SQL as the application's own database role, the way a faulty or bypassing writer would reach the tables.
   const raw=(tenant,actor,sql,values)=>pool.withTransaction(tenant,async session=>{
     await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);
     return session.query(sql,values);
   });
-  return {owner,pool,repo,world,award,raw,async cleanup(){
+  return {owner,pool,repo,world,award,evidence,raw,async cleanup(){
     await pool.end().catch(()=>{});await owner.end().catch(()=>{});
     await admin.withAdminSession(async session=>{
       await session.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()',[database]);
@@ -74,6 +86,13 @@ const refused=async(label,promise,code)=>{
   assert.equal(failure.code,code,`${label}: ${failure.message}`);
 };
 const spend=(over={})=>({requestId:randomUUID(),amountCents:40000,spentOn:'2026-06-01',category:'Supplies',description:'Workshop materials',...over});
+const define=(over={})=>({requestId:randomUUID(),name:'Families served',measure:'Families who took part',unitKind:'count',direction:'at_least',baseline:null,target:'120',targetDate:'2026-12-31',...over});
+const report=(documentId,over={})=>({requestId:randomUUID(),expectedVersion:1,periodStart:'2026-05-01',periodEnd:'2026-05-31',value:'45.5',method:'Sign-in sheets',documentId,...over});
+const review=(result,over={})=>({requestId:randomUUID(),resultId:result.resultId,expectedVersion:result.version,...over});
+const INSERT_OUTCOME=`INSERT INTO grant_outcomes(tenant_id,outcome_id,version,grant_id,action,name,measure,unit_kind,direction,target,target_date,reason,actor_identity_id,request_id,request_sha256)
+  VALUES($1,$2,$3,$4,$5,'Families served','Families who took part',$6,'at_least',$7,'2026-12-31',$8,$9,gen_random_uuid(),repeat('a',64))`;
+const INSERT_RESULT=`INSERT INTO grant_outcome_results(tenant_id,result_id,version,grant_id,outcome_id,outcome_version,action,period_start,period_end,value,method,document_id,reason,actor_identity_id,request_id,request_sha256)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Sign-in sheets',$11,$12,$13,gen_random_uuid(),repeat('a',64))`;
 const INSERT_SPENDING=`INSERT INTO grant_expenditures(tenant_id,expenditure_id,grant_id,currency,amount_cents,spent_on,category,description,reverses_id,reason,actor_identity_id)
   VALUES($1,$2,$3,'USD',$4,'2026-06-01','Supplies','Raw',$5,$6,$7)`;
 
@@ -112,21 +131,27 @@ test('another organization cannot see, extend or correct a grant\'s spending and
   try{
     const [w,x]=[await f.world(),await f.world()],{repo}=f,{grantId}=await f.award(w);
     const entry=await repo.recordExpenditure({...w.staff,grantId,...spend()});
-    const outcome=await repo.createOutcome({...w.staff,grantId,name:'Families served',unit:'families',targetValue:120});
-    await repo.recordOutcomeUpdate({...w.staff,outcomeId:outcome.outcomeId,asOf:'2026-06-10',value:45.5});
+    const outcome=await repo.createOutcome({...w.staff,grantId,...define()}),document=await f.evidence(w,grantId);
+    const {results:[result]}=await repo.submitResult({...w.staff,grantId,outcomeId:outcome.outcomeId,...report(document)});
     await refused('foreign spending',repo.recordExpenditure({...x.staff,grantId,...spend()}),NOT_FOUND);
     await refused('foreign reversal',repo.reverseExpenditure({...x.owner,expenditureId:entry.expenditureId,reason:'x'}),NOT_FOUND);
-    await refused('foreign outcome',repo.createOutcome({...x.staff,grantId,name:'a',unit:'b',targetValue:1}),NOT_FOUND);
-    await refused('foreign update',repo.recordOutcomeUpdate({...x.staff,outcomeId:outcome.outcomeId,asOf:'2026-06-10',value:1}),NOT_FOUND);
-    await refused('foreign retirement',repo.retireOutcome({...x.owner,outcomeId:outcome.outcomeId,reason:'x'}),NOT_FOUND);
-    for(const table of ['grant_expenditures','grant_outcomes','grant_outcome_updates']){
+    await refused('foreign outcome',repo.createOutcome({...x.staff,grantId,...define()}),NOT_FOUND);
+    for(const own of [grantId,(await f.award(x)).grantId]){
+      const ids={grantId:own,outcomeId:outcome.outcomeId};
+      await refused('foreign revision',repo.reviseOutcome({...x.staff,...ids,...define(),expectedVersion:1,reason:'x'}),NOT_FOUND);
+      await refused('foreign result',repo.submitResult({...x.staff,...ids,...report(document)}),NOT_FOUND);
+      await refused('foreign retirement',repo.retireOutcome({...x.owner,...ids,requestId:randomUUID(),expectedVersion:1,reason:'x'}),NOT_FOUND);
+      await refused('foreign acceptance',repo.acceptResult({...x.owner,grantId:own,...review(result)}),NOT_FOUND);
+    }
+    for(const table of ['grant_expenditures','grant_outcomes','grant_outcome_results']){
       assert.equal((await f.raw(x.tenantId,x.ownerId,`SELECT 1 FROM ${table}`)).rowCount,0,`${table} for another tenant`);
       assert.equal((await f.raw(w.tenantId,w.ownerId,`SELECT 1 FROM ${table}`)).rowCount,1,`${table} for its own tenant`);
     }
     await assert.rejects(f.raw(x.tenantId,x.ownerId,INSERT_SPENDING,[w.tenantId,randomUUID(),grantId,100,null,null,x.ownerId]),'a row for another tenant');
     await assert.rejects(f.raw(x.tenantId,x.ownerId,INSERT_SPENDING,[x.tenantId,randomUUID(),grantId,100,null,null,x.ownerId]),'a foreign grant under its own tenant');
-    const view=await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true});
-    assert.deepEqual(view.outcomes.map(item=>[item.name,Number(item.targetValue),item.updates.map(update=>Number(update.value))]),[['Families served',120,[45.5]]]);
+    const view=await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true,includePending:true});
+    assert.equal(view.outcomes.length,1);
+    assert.deepEqual(view.outcomes.map(item=>[item.name,item.target,item.results.map(entry=>[entry.value,entry.status])]),[['Families served','120',[['45.5','submitted']]]]);
   }finally{await f.cleanup();}
 });
 
@@ -135,16 +160,14 @@ test('the database refuses writes that skip the service rules',async()=>{
   try{
     const w=await f.world(),{repo}=f,{grantId}=await f.award(w);
     const entry=await repo.recordExpenditure({...w.staff,grantId,...spend()}),id=entry.expenditureId;
-    const outcome=await repo.createOutcome({...w.staff,grantId,name:'Families served',unit:'families',targetValue:120});
     const insert=(actor,cents,reverses=null,reason=null)=>f.raw(w.tenantId,actor,INSERT_SPENDING,[w.tenantId,randomUUID(),grantId,cents,reverses,reason,actor]);
     await assert.rejects(insert(w.staffId,60001),'overspending');
     await assert.rejects(insert(w.viewerId,100),'a viewer');
     await assert.rejects(insert(w.staffId,-40000,id,'x'),'a staff reversal');
     await assert.rejects(insert(w.ownerId,-100,id,'x'),'a partial reversal');
     await assert.rejects(f.raw(w.tenantId,w.ownerId,INSERT_SPENDING,[w.tenantId,randomUUID(),grantId,100,null,null,w.staffId]),'an entry in another name');
-    for(const sql of ['UPDATE grant_expenditures SET amount_cents=1','DELETE FROM grant_expenditures','DELETE FROM grant_outcomes','UPDATE grant_outcomes SET target_value=1'])
+    for(const sql of ['UPDATE grant_expenditures SET amount_cents=1','DELETE FROM grant_expenditures'])
       await assert.rejects(f.raw(w.tenantId,w.ownerId,sql),sql);
-    await assert.rejects(f.raw(w.tenantId,w.staffId,'UPDATE grant_outcomes SET retired_at=now()'),'a staff retirement');
     // Even the schema owner cannot rewrite recorded spending.
     for(const sql of ['UPDATE grant_expenditures SET amount_cents=1','DELETE FROM grant_expenditures'])
       await assert.rejects(f.owner.withTransaction(w.tenantId,session=>session.query(sql)),sql);
@@ -152,12 +175,10 @@ test('the database refuses writes that skip the service rules',async()=>{
     await insert(w.staffId,60000);
     const view=await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true});
     assert.deepEqual(view.expenditures.map(item=>item.amountCents).sort(),[40000,60000]);
-    assert.equal(view.outcomes[0].outcomeId,outcome.outcomeId);
-    assert.equal(Number(view.outcomes[0].targetValue),120);
   }finally{await f.cleanup();}
 });
 
-test('evidence, award periods and roles hold for spending and outcomes',async()=>{
+test('evidence, award periods and roles hold for spending',async()=>{
   const f=await fixture();
   try{
     const w=await f.world(),{repo}=f,grant=await f.award(w,{awardPeriodStart:'2026-06-01',awardPeriodEnd:'2026-12-31'}),grantId=grant.grantId;
@@ -170,9 +191,148 @@ test('evidence, award periods and roles hold for spending and outcomes',async()=
     await refused('a staff reversal',repo.reverseExpenditure({...w.staff,expenditureId:entry.expenditureId,reason:'x'}),ISOLATION);
     await repo.reverseExpenditure({...w.owner,expenditureId:entry.expenditureId,reason:'Wrong receipt'});
     await archive();
-    const outcome=await repo.createOutcome({...w.staff,grantId,name:'Workshops',unit:'workshops',targetValue:10});
-    await refused('a staff retirement',repo.retireOutcome({...w.staff,outcomeId:outcome.outcomeId,reason:'x'}),ISOLATION);
-    assert.ok((await repo.retireOutcome({...w.owner,outcomeId:outcome.outcomeId,reason:'Replaced'})).retiredAt);
-    await refused('an update to a retired outcome',repo.recordOutcomeUpdate({...w.staff,outcomeId:outcome.outcomeId,asOf:'2026-06-10',value:1}),CONFLICT);
+  }finally{await f.cleanup();}
+});
+
+test('only results another owner or admin accepted count, and each keeps the target it was reported against',async()=>{
+  const f=await fixture();
+  try{
+    const w=await f.world(),{repo}=f,{grantId}=await f.award(w),document=await f.evidence(w,grantId);
+    const request=define(),again=await Promise.all([1,2,3].map(()=>repo.createOutcome({...w.staff,grantId,...request})));
+    assert.equal(new Set(again.map(item=>item.outcomeId)).size,1,'a repeated request defines one outcome');
+    await refused('the same request with another target',repo.createOutcome({...w.staff,grantId,...request,target:'1'}),CONFLICT);
+    await refused('a colleague reusing the request',repo.createOutcome({...w.owner,grantId,...request}),CONFLICT);
+    const ids={grantId,outcomeId:again[0].outcomeId},now=result=>result.results.find(item=>item.status==='submitted');
+    const submit=(who,over)=>repo.submitResult({...who,...ids,...report(document,over)});
+    const first=await submit(w.staff);
+    assert.equal(first.value,null,'a pending result does not count');
+    await refused('a staff acceptance',repo.acceptResult({...w.staff,grantId,...review(now(first))}),ISOLATION);
+    const accept=review(now(first)),accepted=await Promise.all([1,2].map(()=>repo.acceptResult({...w.admin,grantId,...accept})));
+    assert.deepEqual(accepted.map(item=>[item.value,item.met,item.resultCount]),[['45.5',false,1],['45.5',false,1]],'a repeated acceptance answers the same');
+
+    // Two revisions of the same version cannot both be saved, and an earlier result keeps its own target.
+    const revisions=await Promise.allSettled(['90','95'].map(target=>repo.reviseOutcome({...w.staff,...ids,...define({target}),expectedVersion:1,reason:'Funder agreed a lower target'})));
+    assert.deepEqual(revisions.map(item=>item.status).sort(),['fulfilled','rejected']);
+    assert.equal(revisions.find(item=>item.status==='rejected').reason.code,CONFLICT);
+    await refused('another unit',repo.reviseOutcome({...w.staff,...ids,...define({unitKind:'hours'}),expectedVersion:2,reason:'x'}),PERSISTENCE_CODES.INVALID);
+    await refused('a result against an old target',submit(w.staff,{periodStart:'2026-04-01',periodEnd:'2026-04-30'}),CONFLICT);
+
+    // The owner's own result needs the admin.
+    const second=await submit(w.owner,{expectedVersion:2,periodStart:'2026-04-01',periodEnd:'2026-04-30',value:'50.0001'});
+    await refused('accepting one\'s own result',repo.acceptResult({...w.owner,grantId,...review(now(second))}),ISOLATION);
+    await refused('rejecting one\'s own result',repo.rejectResult({...w.owner,grantId,...review(now(second),{reason:'x'})}),ISOLATION);
+    const total=await repo.acceptResult({...w.admin,grantId,...review(now(second))});
+    assert.deepEqual([total.value,total.met,total.resultCount],['95.5001',true,2]);
+    assert.deepEqual(total.results.map(item=>item.outcomeVersion),[1,2]);assert.equal(total.results[0].target,'120');
+
+    // A correction withdraws the accepted result with a reason, then submits again for the same period.
+    const wrong=total.results[0];
+    await refused('staff withdrawing an accepted result',repo.withdrawResult({...w.staff,grantId,...review(wrong,{reason:'x'})}),ISOLATION);
+    const corrected=await repo.withdrawResult({...w.admin,grantId,...review(wrong,{reason:'Counted twice'})});
+    assert.deepEqual([corrected.value,corrected.met],['50.0001',false]);
+    await refused('reviewing a withdrawn result',repo.withdrawResult({...w.admin,grantId,...review({...wrong,version:3},{reason:'x'})}),CONFLICT);
+    // Two overlapping submissions together: one is saved.
+    const race=await Promise.allSettled([submit(w.staff,{expectedVersion:2}),submit(w.owner,{expectedVersion:2,periodStart:'2026-05-31',periodEnd:'2026-06-10'})]);
+    assert.deepEqual(race.map(item=>item.status).sort(),['fulfilled','rejected']);
+    assert.equal(race.find(item=>item.status==='rejected').reason.code,CONFLICT);
+
+    const read=options=>repo.getGrantDetail(w.tenantId,grantId,options);
+    const viewer=await read({includeAdmin:false}),staff=await read({includeAdmin:false,includePending:true});
+    assert.deepEqual(viewer.outcomes[0].results.map(item=>item.status),['accepted'],'a viewer sees accepted results only');
+    assert.deepEqual(viewer.events.filter(item=>item.targetType==='result').map(item=>item.action).sort(),['result.accept','result.submit']);
+    assert.deepEqual(staff.outcomes[0].results.map(item=>item.status).sort(),['accepted','submitted','withdrawn']);
+
+    const pending=now(staff.outcomes[0]),submitter=pending.submittedByIdentityId===w.staffId?w.staff:w.owner;
+    await refused('withdrawing a colleague\'s pending result',repo.withdrawResult({...w.admin,grantId,...review(pending,{reason:'x'})}),ISOLATION);
+    await repo.withdrawResult({...submitter,grantId,...review(pending,{reason:'Wrong sheet'})});
+    await refused('a staff retirement',repo.retireOutcome({...w.staff,...ids,requestId:randomUUID(),expectedVersion:2,reason:'x'}),ISOLATION);
+    assert.equal((await repo.retireOutcome({...w.owner,...ids,requestId:randomUUID(),expectedVersion:2,reason:'Replaced'})).retired,true);
+    await refused('a result for a retired outcome',submit(w.staff,{expectedVersion:3,periodStart:'2026-03-01',periodEnd:'2026-03-31'}),CONFLICT);
+
+    // Percent and score use the latest accepted period instead of a sum.
+    const share=await repo.createOutcome({...w.staff,grantId,...define({unitKind:'percent',direction:'at_most',target:'12.5'})});let latest;
+    for(const [month,value] of [['05','10'],['04','40']]){
+      const entered=await repo.submitResult({...w.staff,grantId,outcomeId:share.outcomeId,...report(document,{periodStart:`2026-${month}-01`,periodEnd:`2026-${month}-28`,value})});
+      latest=await repo.acceptResult({...w.owner,grantId,...review(now(entered))});
+    }
+    assert.deepEqual([latest.value,latest.met],['10',true]);
+  }finally{await f.cleanup();}
+});
+
+test('a result stands on scanned evidence stored on its own grant, and that evidence stays',async()=>{
+  const f=await fixture();
+  try{
+    const w=await f.world(),{repo}=f,grant=await f.award(w),{grantId}=grant,other=(await f.award(w)).grantId;
+    const outcome=await repo.createOutcome({...w.staff,grantId,...define()}),ids={grantId,outcomeId:outcome.outcomeId};
+    const linked=await repo.createDocument({...w.staff,grantId,title:'Link',category:'report',docStatus:'final',evidenceDate:'2026-06-01',source:'external',externalLocation:'https://example.org/a.pdf',sha256:'a'.repeat(64)});
+    const submit=(who,documentId)=>repo.submitResult({...who,...ids,...report(documentId)});
+    const archive=documentId=>repo.archiveDocument({...w.owner,documentId,expectedVersion:1,reason:'Duplicate'});
+    await refused('a link that was never scanned',submit(w.staff,linked.documentId),PERSISTENCE_CODES.INVALID);
+    await refused('evidence on another grant',submit(w.staff,await f.evidence(w,other)),NOT_FOUND);
+    const old=await f.evidence(w,grantId);await archive(old);
+    await refused('archived evidence',submit(w.staff,old),CONFLICT);
+    const hidden=await f.evidence(w,grantId,'admin');
+    await refused('evidence staff cannot see',submit(w.staff,hidden),NOT_FOUND);
+    const entered=await submit(w.owner,hidden),pending=entered.results[0];
+    assert.equal(pending.evidence.documentId,hidden);
+    await refused('archiving pending evidence',archive(hidden),CONFLICT);
+    // The database refuses too, for a writer that skips the service.
+    await refused('a raw archive',f.raw(w.tenantId,w.ownerId,"UPDATE grant_documents SET archived_at=now(),archived_by_identity_id=$2,archive_reason='x',version=version+1 WHERE document_id=$1",[hidden,w.ownerId]),CONFLICT);
+    await repo.acceptResult({...w.admin,grantId,...review(pending)});
+    for(const options of [{includeAdmin:false},{includeAdmin:false,includePending:true}]){
+      const seen=await repo.getGrantDetail(w.tenantId,grantId,options);
+      assert.deepEqual(seen.outcomes[0].results[0].evidence,{restricted:true});assert.ok(!JSON.stringify(seen).includes(hidden),'the restricted document is not named');
+    }
+    await refused('rescinding an award with accepted results',repo.transitionStage({...w.owner,grantId,expectedVersion:grant.version,toStage:'submitted',reason:'x',route:'reopen'}),CONFLICT);
+    await refused('a raw rescission',f.raw(w.tenantId,w.ownerId,
+      "UPDATE grant_applications SET stage='submitted',decision_date=NULL,awarded_cents=NULL,award_period_start=NULL,award_period_end=NULL,version=version+1 WHERE grant_id=$1",[grantId]),CONFLICT);
+    await repo.withdrawResult({...w.owner,grantId,...review({...pending,version:2},{reason:'Wrong file'})});
+    await archive(hidden);
+    // An archive and a submission of the same document cannot both win.
+    const contested=await f.evidence(w,grantId),race=await Promise.allSettled([archive(contested),submit(w.staff,contested)]);
+    assert.deepEqual(race.map(item=>item.status).sort(),['fulfilled','rejected']);
+    const {grant:current}=await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true});
+    await repo.transitionStage({...w.staff,grantId,expectedVersion:current.version,toStage:'closed',reason:'Finished',route:'stage'});
+    await refused('defining on a closed grant',repo.createOutcome({...w.staff,grantId,...define()}),CONFLICT);
+    await refused('a result on a closed grant',submit(w.staff,await f.evidence(w,grantId)),CONFLICT);
+  }finally{await f.cleanup();}
+});
+
+test('the database itself refuses outcome writes that skip the service',async()=>{
+  const f=await fixture();
+  try{
+    const w=await f.world(),{repo}=f,{grantId}=await f.award(w),document=await f.evidence(w,grantId),hidden=await f.evidence(w,grantId,'admin');
+    const linked=await repo.createDocument({...w.staff,grantId,title:'Link',category:'report',docStatus:'final',evidenceDate:'2026-06-01',source:'external',externalLocation:'https://example.org/a.pdf',sha256:'a'.repeat(64)});
+    const {outcomeId}=await repo.createOutcome({...w.staff,grantId,...define()});
+    const outcome=(actor,{id=randomUUID(),version=1,action='define',unit='count',target=10,reason=null,as=actor}={})=>f.raw(w.tenantId,as,INSERT_OUTCOME,[w.tenantId,id,version,grantId,action,unit,target,reason,actor]);
+    const result=(actor,{id=randomUUID(),version=1,outcomeVersion=1,action='submit',start='2026-05-01',end='2026-05-31',value=45,file=document,reason=null,as=actor}={})=>
+      f.raw(w.tenantId,as,INSERT_RESULT,[w.tenantId,id,version,grantId,outcomeId,outcomeVersion,action,start,end,value,file,reason,actor]);
+    const cases=async(run,list)=>{for(const [label,actor,over,code] of list)await refused(label,run(actor,over),code);};
+    await cases(outcome,[['a viewer defining',w.viewerId,{},ISOLATION],['defining in another name',w.staffId,{as:w.ownerId},ISOLATION],
+      ['a skipped version',w.staffId,{id:outcomeId,version:3,action:'revise',reason:'x'},CONFLICT],['a changed unit',w.staffId,{id:outcomeId,version:2,action:'revise',unit:'hours',reason:'x'},CONFLICT],
+      ['a staff retirement',w.staffId,{id:outcomeId,version:2,action:'retire',target:120,reason:'x'},ISOLATION],['a retirement that edits',w.ownerId,{id:outcomeId,version:2,action:'retire',target:1,reason:'x'},CONFLICT]]);
+    await assert.rejects(outcome(w.staffId,{unit:'percent',target:101}),'a percent over 100');
+    await cases(result,[['a viewer submitting',w.viewerId,{},ISOLATION],['submitting in another name',w.staffId,{as:w.ownerId},ISOLATION],['an unscanned link',w.staffId,{file:linked.documentId},CONFLICT],
+      ['evidence staff cannot see',w.staffId,{file:hidden},CONFLICT],['an old outcome version',w.staffId,{outcomeVersion:2},CONFLICT],['a negative count',w.staffId,{value:-1},CONFLICT],
+      ['a future period',w.staffId,{end:'2999-01-01'},CONFLICT]]);
+    const id=randomUUID();
+    await result(w.ownerId,{id});
+    await cases(result,[['an overlapping period',w.staffId,{start:'2026-05-31',end:'2026-06-05'},CONFLICT],
+      ['accepting one\'s own result',w.ownerId,{id,version:2,action:'accept'},ISOLATION],['a staff acceptance',w.staffId,{id,version:2,action:'accept'},ISOLATION],
+      ['accepting a different value',w.adminId,{id,version:2,action:'accept',value:99},CONFLICT],['withdrawing for the submitter',w.adminId,{id,version:2,action:'withdraw',reason:'x'},ISOLATION]]);
+    await assert.rejects(result(w.adminId,{action:'accept'}),'a result that starts accepted');
+    await assert.rejects(result(w.adminId,{id,version:2,action:'reject'}),'a rejection without a reason');
+    // The same statements with permitted values are accepted, so the refusals above are the rules and not broken statements.
+    await result(w.adminId,{id,version:2,action:'accept'});
+    await cases(result,[['rejecting an accepted result',w.adminId,{id,version:3,action:'reject',reason:'x'},CONFLICT],['a staff withdrawal of an accepted result',w.staffId,{id,version:3,action:'withdraw',reason:'x'},ISOLATION]]);
+    await result(w.adminId,{id,version:3,action:'withdraw',reason:'x'});
+    await refused('reviving a withdrawn result',result(w.adminId,{id,version:4,action:'withdraw',reason:'x'}),CONFLICT);
+    await outcome(w.ownerId,{id:outcomeId,version:2,action:'retire',target:120,reason:'x'});
+    await refused('a result for a retired outcome',result(w.staffId,{outcomeVersion:2}),CONFLICT);
+    // Neither the application nor the schema owner can rewrite what is recorded.
+    for(const sql of ['UPDATE grant_outcomes SET target=1','DELETE FROM grant_outcomes','UPDATE grant_outcome_results SET value=1','DELETE FROM grant_outcome_results']){
+      await assert.rejects(f.raw(w.tenantId,w.ownerId,sql),sql);
+      await assert.rejects(f.owner.withTransaction(w.tenantId,session=>session.query(sql)),/append|immutable|kept|cannot|change/i,sql);
+    }
   }finally{await f.cleanup();}
 });

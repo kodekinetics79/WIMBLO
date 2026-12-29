@@ -1065,7 +1065,10 @@ test('pipeline and grant detail name a merged funder as it is now and say which 
 // Spending against the award, and outcomes.
 // ---------------------------------------------------------------------------------------------------------------
 const spent=(extra={})=>({expenditureId:ID(700),grantId:ID(100),currency:'USD',amountCents:500000,spentOn:'2027-02-01',category:'Salaries',description:'February payroll',documentId:null,reversesId:null,reason:null,actorIdentityId:ME,at:'2027-02-02T10:00:00.000Z',...extra});
-const outcome=(extra={})=>({outcomeId:ID(800),grantId:ID(100),name:'Meals served',unit:'meals',targetValue:1000,retiredAt:null,updates:[{updateId:ID(801),outcomeId:ID(800),asOf:'2027-03-01',value:250.5,note:'Spring',documentId:null,actorIdentityId:ME,at:'2027-03-02T10:00:00.000Z'}],...extra});
+const outcomeResult=(extra={})=>({resultId:ID(801),version:1,status:'submitted',outcomeVersion:1,target:'1000',periodStart:'2027-01-01',periodEnd:'2027-01-31',value:'250.5',method:'Sign-in sheets',
+  evidence:{documentId:ID(300),title:'January sheets'},reason:null,submittedByIdentityId:ID(900),submittedAt:'2027-02-01T10:00:00.000Z',actorIdentityId:ID(900),at:'2027-02-01T10:00:00.000Z',...extra});
+const outcome=(extra={})=>({outcomeId:ID(800),grantId:ID(100),version:1,name:'Meals served',measure:'Meals handed out',unitKind:'count',direction:'at_least',baseline:'10',target:'1000',targetDate:'2027-12-31',
+  retired:false,reason:null,actorIdentityId:ME,at:'2027-01-01T10:00:00.000Z',value:null,met:null,resultCount:0,results:[outcomeResult()],...extra});
 const tracked=(extra={})=>({detail:detail({expenditures:[spent()],outcomes:[outcome()],...extra}),reconciliation:reconciliation()});
 const adminAccess={access:{writable:true,admin:true,readOnly:false}},readAccess={access:{writable:false,admin:false,readOnly:true}};
 
@@ -1073,27 +1076,45 @@ test('the grant detail shows spent and remaining totals, captioned spending and 
   const staff=detailMarkup({},tracked());
   for(const caption of ['Spending for Literacy programme 2027','Outcomes for Literacy programme 2027'])assert.match(staff,new RegExp(`<caption>${caption}</caption>`));
   assert.match(staff,/<dt>Spent<\/dt><dd>\$5,000\.00<\/dd>/);assert.match(staff,/<dt>Remaining<\/dt><dd>\$15,000\.00<\/dd>/);
-  for(const text of ['February payroll','Meals served','250\.5 meals','1000 meals','Record spending','Add outcome','Record update for Meals served'])assert.match(staff,new RegExp(text));
-  assert.doesNotMatch(staff,/Reverse spending|Retire outcome/);
+  for(const text of ['February payroll','Meals served','250\\.5','At least 1000','No accepted results yet','Waiting for review','January sheets','Record spending','Add outcome','Submit result for Meals served','Revise outcome Meals served'])assert.match(staff,new RegExp(text));
+  assert.doesNotMatch(staff,/Reverse spending|Retire outcome|Accept result|Reject result|Withdraw result/);
   assert.match(detailMarkup(adminAccess,tracked()),/aria-label="Reverse spending of \$5,000\.00 dated 2027-02-01"/);
   assert.match(detailMarkup(adminAccess,tracked()),/aria-label="Retire outcome Meals served"/);
   const viewer=detailMarkup(readAccess,tracked());
-  assert.match(viewer,/February payroll/);assert.doesNotMatch(viewer,/Record spending|Reverse spending|Add outcome|Record update|Retire outcome/);
+  assert.match(viewer,/February payroll/);assert.doesNotMatch(viewer,/Record spending|Reverse spending|Add outcome|Submit result|Revise outcome|Retire outcome|(Accept|Reject|Withdraw) result/);
+  assert.ok(staff.indexOf('gr-milestones-title')<staff.indexOf('gr-outcomes-title')&&staff.indexOf('gr-outcomes-title')<staff.indexOf('gr-documents-title'),'outcomes follow milestones');
 });
 
 test('a reversed entry cannot be reversed again, a closed grant only takes reversals and a retired outcome takes no update',()=>{
   const reversed=detailMarkup(adminAccess,tracked({expenditures:[spent({expenditureId:ID(701),amountCents:-500000,reversesId:ID(700),reason:'Entered twice'}),spent()]}));
   assert.doesNotMatch(reversed,/aria-label="Reverse spending/);assert.match(reversed,/Entered twice/);assert.match(reversed,/<dt>Spent<\/dt><dd>\$0\.00<\/dd>/);
   const closed=detailMarkup(adminAccess,tracked({grant:grant({stage:'closed'})}));
-  assert.doesNotMatch(closed,/Record spending/);assert.match(closed,/Reverse spending of/);assert.doesNotMatch(closed,/Add outcome|Record update for|Retire outcome/);
+  assert.doesNotMatch(closed,/Record spending/);assert.match(closed,/Reverse spending of/);assert.doesNotMatch(closed,/Add outcome|Submit result for|Revise outcome|Retire outcome|Accept result/);
   const early=detailMarkup(adminAccess,tracked({expenditures:[],grant:grant({stage:'submitted',awardedCents:null})}));
-  assert.match(early,/Add outcome/);assert.doesNotMatch(early,/Record spending|Record update for/);
-  assert.doesNotMatch(detailMarkup(adminAccess,tracked({outcomes:[outcome({retiredAt:'2027-04-01T00:00:00.000Z'})]})),/Record update for|Retire outcome/);
+  assert.match(early,/Add outcome/);assert.doesNotMatch(early,/Record spending|Submit result for/);
+  assert.doesNotMatch(detailMarkup(adminAccess,tracked({outcomes:[outcome({retired:true})]})),/Submit result for|Revise outcome|Retire outcome/);
+});
+
+test('a result is reviewed by someone other than its submitter, and only accepted values are shown as progress',()=>{
+  const as=(access,identityId,result)=>detailMarkup({...access,identityId},tracked({outcomes:[outcome({results:[outcomeResult(result)]})]}));
+  const other=as(adminAccess,ME,{});
+  for(const action of ['Accept','Reject'])assert.match(other,new RegExp(`aria-label="${action} result for Meals served, 2027-01-01 to 2027-01-31"`));
+  assert.doesNotMatch(other,/Withdraw result for/,'only its submitter withdraws a pending result');
+  const own=as(adminAccess,ID(900),{});
+  assert.doesNotMatch(own,/(Accept|Reject) result for/);assert.match(own,/Withdraw result for/);assert.match(own,/Another owner or admin must review this/);
+  const accepted={status:'accepted',actorIdentityId:ME,version:2};
+  assert.match(as(adminAccess,ME,accepted),/Withdraw result for/);
+  assert.doesNotMatch(as({access:{writable:true,admin:false,readOnly:false}},ID(900),accepted),/(Accept|Reject|Withdraw) result for/);
+  const totals=extra=>detailMarkup(readAccess,tracked({outcomes:[outcome({results:[],...extra})]}));
+  assert.match(totals({value:'1200',met:true}),/Target met/);assert.match(totals({value:'900',met:false}),/Target not met/);
+  assert.match(totals({unitKind:'percent',direction:'at_most',target:'12.5',value:'10',met:true}),/At most 12\.5%/);
+  assert.match(as(readAccess,ME,{...accepted,evidence:{restricted:true}}),/Restricted to owners and admins/);
 });
 
 test('the spending and outcome dialogs send the contract routes and bodies',async()=>{
   const client=stubClient({[`POST /grants/${ID(100)}/expenditures`]:{expenditure:spent()},[`POST /grants/expenditures/${ID(700)}/reverse`]:{expenditure:spent()},
-    [`POST /grants/${ID(100)}/outcomes`]:{outcome:outcome()},[`POST /grants/outcomes/${ID(800)}/updates`]:{update:{}},[`POST /grants/outcomes/${ID(800)}/retire`]:{outcome:outcome()}});
+    [`POST /grants/${ID(100)}/outcomes`]:{outcome:outcome()},...Object.fromEntries([`outcomes/${ID(800)}/revise`,`outcomes/${ID(800)}/retire`,`outcomes/${ID(800)}/results`,...['accept','reject','withdraw'].map(name=>`results/${ID(801)}/${name}`)]
+      .map(path=>[`POST /grants/${ID(100)}/${path}`,{outcome:outcome()}]))});
   const done=[],base={client,grant:grant({stage:'awarded'}),documents:[doc({documentId:ID(300),title:'Invoice'}),doc({documentId:ID(301),visibility:'admin'}),doc({documentId:ID(302),archived:{at:'x',byIdentityId:ME,reason:'r'}})],
     today:'2027-03-10',locale:'en-US',onClose(){},onReload(){},onDone:message=>done.push(message)};
   const spending=hookHarness('src/production/GrantsSpendingDialog.jsx');
@@ -1110,15 +1131,35 @@ test('the spending and outcome dialogs send the contract routes and bodies',asyn
   assert.deepEqual(sent,{amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books'});
   await spending.render({...base,expenditure:spent()},'SpendingReverseDialog').props.onSubmit({reason:'Entered twice'});
   assert.deepEqual(client.calls[1].body,{reason:'Entered twice'});
-  const outcomes=hookHarness('src/production/GrantsOutcomeDialog.jsx');
-  const create=outcomes.render(base,'OutcomeCreateDialog'),target=create.props.fields.find(item=>item.name==='targetValue');
-  for(const bad of ['-1','1.00001','ten','1e3','10000000001'])assert.ok(target.validate(bad,{}),bad);
-  assert.ok(!target.validate('12.5',{}));
-  await create.props.onSubmit({name:'Meals served',unit:'meals',targetValue:'1000'});
-  assert.deepEqual(client.calls[2].body,{name:'Meals served',unit:'meals',targetValue:1000});
-  await outcomes.render({...base,outcome:outcome()},'OutcomeUpdateDialog').props.onSubmit({asOf:'2027-03-01',value:'12.5',note:'',documentId:ID(300)});
-  assert.deepEqual(client.calls[3].body,{asOf:'2027-03-01',value:12.5,documentId:ID(300)});
+  client.calls.length=0;
+  const outcomes=hookHarness('src/production/GrantsOutcomeDialog.jsx'),field=(view,name)=>view.props.fields.find(item=>item.name===name),sentBody=index=>{const {requestId:id,...body}=client.calls[index].body;assert.match(id,/^[0-9a-f-]{36}$/);return body;};
+  const create=outcomes.render(base,'OutcomeFormDialog'),target=field(create,'target'),count={unitKind:'count'};
+  for(const bad of ['-1','1.00001','ten','1e3','10000000001'])assert.ok(target.validate(bad,count),bad);
+  assert.ok(!target.validate('12.5',count));assert.ok(target.validate('101',{unitKind:'percent'}));assert.ok(!target.validate('-5',{unitKind:'score'}));
+  const defined={name:'Meals served',measure:'Meals handed out',direction:'at_least',target:'1000.50',targetDate:'2027-12-31'};
+  await create.props.onSubmit({...defined,unitKind:'count',baseline:''});
+  assert.deepEqual(sentBody(0),{...defined,unitKind:'count',baseline:null},'values travel as exact text');
+  const revise=outcomes.render({...base,outcome:outcome({version:3})},'OutcomeFormDialog');
+  assert.equal(field(revise,'unitKind'),undefined,'the unit cannot change');assert.equal(field(revise,'target').value,'1000');
+  await revise.props.onSubmit({...defined,baseline:'10',reason:'Funder asked'});
+  assert.deepEqual(sentBody(1),{...defined,unitKind:'count',baseline:'10',reason:'Funder asked',expectedVersion:3});
   await outcomes.render({...base,outcome:outcome()},'OutcomeRetireDialog').props.onSubmit({reason:'Mistyped'});
-  assert.deepEqual(client.calls[4].body,{reason:'Mistyped'});
-  assert.deepEqual(done,['Spending recorded.','Spending reversed.','Outcome added.','Outcome update recorded.','Outcome retired.']);
+  assert.deepEqual(sentBody(2),{expectedVersion:1,reason:'Mistyped'});
+  const uploaded=[doc({documentId:ID(300),title:'Sheets',uploaded:true}),doc({documentId:ID(301),uploaded:true,visibility:'admin'}),doc({documentId:ID(302)}),doc({documentId:ID(303),uploaded:true,archived:{at:'x',byIdentityId:ME,reason:'r'}})];
+  const submitProps={...base,documents:uploaded,outcome:outcome(),access:{writable:true,admin:false}},result=outcomes.render(submitProps,'ResultSubmitDialog');
+  assert.deepEqual(field(result,'documentId').options.map(option=>option.value),[ID(300)],'only current scanned uploads this person can see');
+  assert.deepEqual(field(outcomes.render({...submitProps,access:{writable:true,admin:true}},'ResultSubmitDialog'),'documentId').options.map(option=>option.value),[ID(300),ID(301)]);
+  assert.match(field(result,'periodEnd').validate('2027-02-10',{periodStart:'2027-01-31'}),/already covers 2027-01-01 to 2027-01-31/);
+  assert.ok(!field(result,'periodEnd').validate('2027-02-28',{periodStart:'2027-02-01'}));assert.equal(field(result,'periodEnd').max,'2027-03-10');
+  const none=outcomes.render({...submitProps,documents:[doc()],onUpload(){}},'ResultSubmitDialog');
+  assert.match(none.props.blocked,/passed the file scan/);assert.ok(none.props.intro,'offers the upload');assert.equal(result.props.blocked,null);
+  const reported={periodStart:'2027-02-01',periodEnd:'2027-02-28',value:'12.5',method:'Sheets',documentId:ID(300)};
+  await result.props.onSubmit(reported);
+  assert.deepEqual(sentBody(3),{...reported,expectedVersion:1});
+  const review=name=>outcomes.render({...base,outcome:outcome(),result:outcomeResult({version:2}),review:name},'ResultReviewDialog').props;
+  await review('accept').onSubmit({});assert.deepEqual(sentBody(4),{expectedVersion:2});
+  await review('reject').onSubmit({reason:'Wrong month'});assert.deepEqual(sentBody(5),{expectedVersion:2,reason:'Wrong month'});
+  await review('withdraw').onSubmit({reason:'Wrong file'});assert.deepEqual(sentBody(6),{expectedVersion:2,reason:'Wrong file'});
+  assert.deepEqual(client.calls.slice(3).map(call=>call.path.split('/').at(-1)),['results','accept','reject','withdraw']);
+  assert.deepEqual(done,['Spending recorded.','Spending reversed.','Outcome added.','Outcome revised.','Outcome retired.','Result submitted for review.','Result accepted.','Result rejected.','Result withdrawn.']);
 });

@@ -465,8 +465,14 @@ Schema 104. Run the migration and the role grants together (the normal migrate c
 
 Owners, admins and staff record spending on an awarded grant, in the grant's currency. An entry must fit the remaining award and the award period, and cannot be dated in the future. The database repeats these checks, so two people cannot overspend an award together.
 
-A saved entry is never edited or deleted. An owner or admin reverses it in full with a reason, and it can then be recorded again. An award cannot be amended below what is spent, or to a period that leaves an entry outside. A document used as evidence cannot be archived until the entry is reversed or the outcome is retired.
+A saved entry is never edited or deleted. An owner or admin reverses it in full with a reason, and it can then be recorded again. An award cannot be amended below what is spent, or to a period that leaves an entry outside. A document used as evidence cannot be archived until the entry is reversed.
 
-Outcomes have a name, a unit and a target. An update records the total reached by a date, and the newest update for the latest date counts. A target cannot be edited: an owner or admin retires the outcome with a reason. Nobody has to approve an update.
+Outcomes measure results, never money: a name, how it is measured, a unit (count, hours, percent or score), a target and a target date. Staff define and revise them while a grant is in preparation, submitted or awarded. An owner or admin can also retire one. The unit cannot change afterwards.
+
+On an awarded grant, staff submit a result for a period, with a file uploaded to that grant that passed the scan. So results need private file storage and the scanner to be set up. An owner or admin other than the submitter accepts or rejects it. An organization with only one owner or admin cannot accept a result that person submitted: invite a second one, or have a staff member submit. Only accepted results count: counts and hours are added up, and percent and score use the latest accepted period. Two submitted or accepted results cannot cover the same day.
+
+To correct an accepted result, an owner or admin withdraws it with a reason and a new one is submitted. A person can withdraw their own result while it waits. The file behind a submitted or accepted result cannot be archived, and an award cannot be rescinded while it has accepted results. Closed grants are read-only until reopened.
+
+Viewers see accepted results only. Staff and viewers see "restricted" in place of a file that only owners and admins can open.
 
 These records do not post to Fundraising, payments or the accounting export.

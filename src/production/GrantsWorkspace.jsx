@@ -41,7 +41,8 @@ export function GrantsSession({client,access,identityId=null,synthetic=false,see
   if(grantId){
     const detailSeed=seed?.detail?.grant?.grantId===grantId?{detail:seed.detail,reconciliation:seed.reconciliation}:null;
     return <section className="fr-workspace gr-workspace" aria-labelledby="gr-title">{header}{banner}{sample}
-      <div className="fr-panel"><GrantsDetail key={grantId} client={client} access={access} grantId={grantId} members={shared.members} locale={locale} today={today} seed={detailSeed} onClose={close}/></div></section>;
+      <div className="fr-panel"><GrantsDetail key={grantId} client={client} access={access} grantId={grantId} identityId={identityId}
+        members={shared.members} locale={locale} today={today} seed={detailSeed} onClose={close}/></div></section>;
   }
   return <section className="fr-workspace gr-workspace" aria-labelledby="gr-title">
     {header}{banner}{sample}

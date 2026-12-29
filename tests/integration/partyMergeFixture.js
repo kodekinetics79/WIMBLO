@@ -36,7 +36,7 @@ const SINCE_98=/marketing_sends|marketing_deliveries|wimblo_crm_giving_match|wim
 const SINCE_100=/event_public_pages|event_online|wimblo_crm_event_(page|paid_online)/;
 const SINCE_101=/donor_(portal|sign_ins|sessions|party|email|proof)/;
 const SINCE_102=/crm_automation_/;
-const SINCE_104=/grant_expenditures|grant_outcomes|grant_outcome_updates/;
+const SINCE_104=/grant_expenditures|grant_outcomes|grant_outcome_results/;
 // upTo leaves the source on an earlier version; migrate() then brings it forward. The second database exists only once a
 // restore check calls restoreTarget(). Push onto closing whatever must stop before the databases are dropped.
 export async function mergeFixture(t,{upTo}={}){

@@ -62,7 +62,7 @@ test('constructor requires a tenant pool and a clock function',()=>{
  assert.throws(()=>createGrantsRepository({}),INVALID);
  assert.throws(()=>createGrantsRepository({tenantPool:{}}),INVALID);
  assert.throws(()=>createGrantsRepository({tenantPool:scripted().pool,clock:'now'}),INVALID);
- assert.deepEqual(Object.keys(createGrantsRepository({tenantPool:scripted().pool})).sort(),['amendAward','archiveDocument','completeMilestone','createDocument','createGiftLink','createGrant','createMilestone','createOutcome','getGrantDetail','getMilestone','getMilestoneForJob','getReconciliationState','giftHasActiveGrantLink','listActiveGiftLinks','listGrants','listMilestones','recordExpenditure','recordOutcomeUpdate','reopenMilestone','retireOutcome','reverseExpenditure','transitionStage','unlinkGift','updateGrant','updateMilestone']);
+ assert.deepEqual(Object.keys(createGrantsRepository({tenantPool:scripted().pool})).sort(),['acceptResult','amendAward','archiveDocument','completeMilestone','createDocument','createGiftLink','createGrant','createMilestone','createOutcome','getGrantDetail','getMilestone','getMilestoneForJob','getReconciliationState','giftHasActiveGrantLink','listActiveGiftLinks','listGrants','listMilestones','recordExpenditure','rejectResult','reopenMilestone','retireOutcome','reverseExpenditure','reviseOutcome','submitResult','transitionStage','unlinkGift','updateGrant','updateMilestone','withdrawResult']);
  assert.ok(Object.isFrozen(createGrantsRepository({tenantPool:scripted().pool})));
 });
 
@@ -113,7 +113,7 @@ test('listGrants validates filters, binds them and resumes from a cursor',async(
 
 test('getGrantDetail assembles grant, milestones, documents, links and the latest 100 events, hiding admin rows from non-admins',async()=>{
  const events=Array.from({length:101},(_,index)=>({event_id:randomUUID(),target_type:'application',target_id:grantId,action:'grant.updated',actor_identity_id:actorIdentityId,details:{n:index},at:NOW}));
- const f=make({'gr-grant:get':[viewRow()],'gr-milestone:for-grant':[milestoneRow()],'gr-document:for-grant':[documentRow()],'gr-spend:for-grant':[],'gr-outcome:for-grant':[],'gr-update:for-grant':[],'gr-link:for-grant':[linkRow()],'gr-event:list':events});
+ const f=make({'gr-grant:get':[viewRow()],'gr-milestone:for-grant':[milestoneRow()],'gr-document:for-grant':[documentRow()],'gr-spend:for-grant':[],'gr-outcome:for-grant':[],'gr-result:for-grant':[],'gr-link:for-grant':[linkRow()],'gr-event:list':events});
  const detail=await f.repo.getGrantDetail(tenantId,grantId,{includeAdmin:false});
  assert.equal(detail.grant.funderName,'Acme Foundation');
  assert.equal(detail.milestones[0].milestoneId,milestoneId);assert.equal(detail.milestones[0].completion,null);assert.equal(detail.milestones[0].adminOnly,false);
@@ -130,7 +130,7 @@ test('getGrantDetail assembles grant, milestones, documents, links and the lates
  const eventSql=f.calls.find(call=>call.sql.includes('/*gr-event:list*/')).sql;
  assert.match(eventSql,/m\.admin_only/);assert.match(eventSql,/d\.visibility='admin'/);assert.match(eventSql,/LIMIT 101/);
  assertScoped(f.calls);
- const few=make({'gr-grant:get':[viewRow()],'gr-milestone:for-grant':[],'gr-document:for-grant':[],'gr-spend:for-grant':[],'gr-outcome:for-grant':[],'gr-update:for-grant':[],'gr-link:for-grant':[],'gr-event:list':events.slice(0,3)});
+ const few=make({'gr-grant:get':[viewRow()],'gr-milestone:for-grant':[],'gr-document:for-grant':[],'gr-spend:for-grant':[],'gr-outcome:for-grant':[],'gr-result:for-grant':[],'gr-link:for-grant':[],'gr-event:list':events.slice(0,3)});
  const small=await few.repo.getGrantDetail(tenantId,grantId,{includeAdmin:true});
  assert.equal(small.eventsTruncated,false);assert.ok(few.calls.find(call=>call.sql.includes('/*gr-event:list*/')).values.includes(true));
  assert.equal(await make({'gr-grant:get':[]}).repo.getGrantDetail(tenantId,grantId),null);
@@ -276,7 +276,7 @@ test('rescinding an award is a 409 while any active gift link exists, and clears
  const blocked=make(stageHandlers(awardedRow(),{'gr-link:active-exists':[{ok:1}]}));
  await assert.rejects(()=>blocked.repo.transitionStage({...adminCtx,grantId,expectedVersion:1,toStage:'submitted',reason:'Withdrawn by funder',route:'reopen'}),CONFLICT);
  assert.match(blocked.calls.find(call=>call.sql.includes('/*gr-link:active-exists*/')).sql,/unlinked_at IS NULL/);
- const clear=make(stageHandlers(awardedRow({award_period_start:'2026-07-01',award_period_end:'2026-12-31'}),{'gr-link:active-exists':[],'gr-spend:total':[{net:'0'}]}));
+ const clear=make(stageHandlers(awardedRow({award_period_start:'2026-07-01',award_period_end:'2026-12-31'}),{'gr-link:active-exists':[],'gr-result:accepted-exists':[],'gr-spend:total':[{net:'0'}]}));
  await clear.repo.transitionStage({...adminCtx,grantId,expectedVersion:1,toStage:'submitted',reason:'Withdrawn by funder',route:'reopen'});
  const update=clear.calls.find(call=>call.sql.includes('/*gr-grant:stage*/'));
  assert.deepEqual(update.values.slice(2,8),['submitted','2026-06-01',null,null,null,null]);

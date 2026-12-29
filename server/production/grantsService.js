@@ -1,6 +1,6 @@
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {expectedVersion} from './fundraisingRules.js';
-import {assertGiftLinkable,canSeeAdmin} from './grantsRules.js';
+import {assertGiftLinkable,canSeeAdmin,canWrite} from './grantsRules.js';
 
 // Grants service (pack v1, plan sections 3-4). Both the grants and core packs must allow the action (defence in depth, and it
 // covers the worker), then the role is checked, then the repository runs. The repository owns locks, versions and the state rules;
@@ -126,7 +126,7 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
 
   return Object.freeze({
     listGrants:read(async input=>({...await repository.listGrants(input.tenantId,{stage:input.stage,funderPartyId:input.funderPartyId,deadlineFrom:input.deadlineFrom,deadlineTo:input.deadlineTo,limit:input.limit,cursor:input.cursor,includeAdmin:includeAdmin(input)}),...await workspaceCurrency(input)})),
-    getGrant:read(async input=>({...found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:includeAdmin(input)}),'Grant was not found.'),...await workspaceCurrency(input)})),
+    getGrant:read(async input=>({...found(await repository.getGrantDetail(input.tenantId,input.grantId,{includeAdmin:includeAdmin(input),includePending:canWrite(input.actorRole)}),'Grant was not found.'),...await workspaceCurrency(input)})),
     createGrant:write(async input=>repository.createGrant(await withCurrency(input))),
     updateGrant:write(async input=>repository.updateGrant(await withCurrency(input))),
     changeStage:write(input=>repository.transitionStage({...input,route:'stage'})),
@@ -151,8 +151,12 @@ export function createGrantsService({repository,moduleService,giftReader=null,su
     recordExpenditure:write(input=>repository.recordExpenditure(input)),
     reverseExpenditure:write(input=>repository.reverseExpenditure(input),ADMIN_ROLES),
     createOutcome:write(input=>repository.createOutcome(input)),
-    recordOutcomeUpdate:write(input=>repository.recordOutcomeUpdate(input)),
+    reviseOutcome:write(input=>repository.reviseOutcome(input)),
     retireOutcome:write(input=>repository.retireOutcome(input),ADMIN_ROLES),
+    submitResult:write(input=>repository.submitResult(input)),
+    acceptResult:write(input=>repository.acceptResult(input),ADMIN_ROLES),
+    rejectResult:write(input=>repository.rejectResult(input),ADMIN_ROLES),
+    withdrawResult:write(input=>repository.withdrawResult(input)),
     getReconciliation:read(reconciliation),
     getSummary:read(input=>{
       if(!summary||typeof summary.summary!=='function')persistenceFail(PERSISTENCE_CODES.NOT_FOUND,'The grants summary is unavailable.');

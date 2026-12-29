@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {openPeople,noOverflow,responseFor} from './core-journey.mjs';
 import {button,checkDialog,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {configureDocumentStorage} from './document-storage-harness.mjs';
 
 const root='/api/grants',name='Education award',received=120025;
 const dialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
@@ -107,8 +108,66 @@ async function reconcile(page,pending,awardedCents,linkedCents){
  return result;
 }
 
+// axe does not know a modal is drawn above the page, and reports the rows behind it as covering its text. Hide the inert page.
+async function inFront(page,form){
+ const behind=visibility=>form.evaluate((node,value)=>{for(const other of node.parentElement.children)if(other!==node)other.style.visibility=value;},visibility);
+ await behind('hidden');
+ await checkDialog(page,form);
+ await behind('');
+}
+
+// Staff report a result on an uploaded, scanned file. It counts only once the owner, who did not submit it, accepts it.
+async function reportResult(page,staff,path,outcome,outcomes,mobile){
+ await navigate(staff,mobile,'Grants');
+ const staffOutcomes=staff.getByRole('region',{name:'Outcomes',exact:true}),refresh=responseFor(staff,path,'GET');
+ await button(staff,'View grant '+name).press('Enter');
+ assert.equal((await refresh).status(),200);
+ await button(staffOutcomes,'Submit result for Students taught').press('Enter');
+ let form=dialog(staff,'Submit result for Students taught');
+ await form.getByText(/passed the file scan/).first().waitFor();
+ assert.equal(await button(form,'Submit for review').isDisabled(),true);
+ await button(form,'Upload evidence').press('Enter');
+ const uploading=dialog(staff,'Upload evidence');
+ await uploading.getByLabel(/^Document title/).fill('Attendance sheets');
+ await uploading.getByLabel(/^Category/).selectOption('report');
+ await uploading.getByLabel(/^Document status/).selectOption('final');
+ await uploading.getByLabel(/^Evidence date/).fill('2025-05-01');
+ await uploading.getByLabel(/^Evidence file/).setInputFiles({name:'attendance.txt',mimeType:'text/plain',buffer:Buffer.from('Forty-five students attended.\n')});
+ await post(staff,uploading,'Upload file',path+'/evidence',201);
+ await staff.getByRole('button',{name:'Download evidence Attendance sheets',exact:true}).waitFor();
+ await button(staffOutcomes,'Submit result for Students taught').press('Enter');
+ form=dialog(staff,'Submit result for Students taught');
+ await form.getByLabel(/^Period start/).fill('2025-04-01');
+ await form.getByLabel(/^Period end/).fill('2025-04-30');
+ await form.getByLabel(/^Result for this period/).fill('45');
+ await form.getByLabel(/^How the number was worked out/).fill('Counted from the attendance sheets');
+ await form.getByLabel(/^Evidence/).selectOption({index:1});
+ await inFront(staff,form);
+ const {outcome:pending}=await post(staff,form,'Submit for review',path+'/outcomes/'+outcome.outcomeId+'/results',201);
+ const [result]=pending.results;
+ assert.equal(pending.value,null);
+ await staffOutcomes.getByText('Waiting for review').waitFor();
+ assert.equal(await staffOutcomes.getByRole('button',{name:/^(Accept|Reject) result/}).count(),0);
+ const accepting={requestId:crypto.randomUUID(),expectedVersion:result.version},acceptPath=path+'/results/'+result.resultId+'/accept';
+ await api(staff,acceptPath,'POST',accepting,403);
+ await checkPanel(staff,staffOutcomes,{alignStart:true});
+ await noOverflow(staff);
+
+ // The owner's page loaded before the result arrived.
+ await button(page,'Back to grants').press('Enter');
+ const reading=responseFor(page,path,'GET');
+ await button(page,'View grant '+name).press('Enter');
+ assert.equal((await reading).status(),200);
+ await outcomes.getByRole('button',{name:/^Accept result for Students taught/}).press('Enter');
+ const review=dialog(page,'Accept result');
+ await inFront(page,review);
+ const {outcome:accepted}=await post(page,review,'Accept result',acceptPath);
+ assert.deepEqual([accepted.value,accepted.met],['45',true]);
+ await outcomes.getByText('Target met').waitFor();
+}
+
 // Record spending and a result, correct the spending, and check the screen's own totals at each step.
-async function spendAndMeasure(page,path){
+async function spendAndMeasure(page,staff,path,mobile){
  const spending=page.getByRole('region',{name:'Spending',exact:true}),outcomes=page.getByRole('region',{name:'Outcomes',exact:true});
  const remaining=value=>spending.locator('dl > div').filter({has:page.getByText('Remaining',{exact:true})}).getByText(value,{exact:true}).waitFor();
  await remaining('$2,500.75');
@@ -130,20 +189,14 @@ async function spendAndMeasure(page,path){
  await button(outcomes,'Add outcome').press('Enter');
  const adding=dialog(page,'Add outcome');
  await adding.getByLabel(/^Outcome/).fill('Students taught');
- await adding.getByLabel(/^Unit/).fill('students');
- await adding.getByLabel(/^Target/).fill('120');
+ await adding.getByLabel(/^How it is measured/).fill('Students who attended a full course');
+ await adding.getByLabel(/^Unit/).selectOption('count');
+ await adding.getByLabel(/^Target(?! (date|is))/).fill('40');
+ await adding.getByLabel(/^Target date/).fill('2025-12-31');
+ await inFront(page,adding);
  const {outcome}=await post(page,adding,'Add outcome',path+'/outcomes',201);
- await button(outcomes,'Record update for Students taught').press('Enter');
- const updating=dialog(page,'Record update for Students taught');
- await updating.getByLabel(/^Total so far/).fill('45');
- await updating.getByLabel(/^As of/).fill('2025-05-01');
- // axe does not know a modal is drawn above the page, and reports the rows behind it as covering its text. Hide the inert page.
- const behind=visibility=>updating.evaluate((node,value)=>{for(const other of node.parentElement.children)if(other!==node)other.style.visibility=value;},visibility);
- await behind('hidden');
- await checkDialog(page,updating);
- await behind('');
- await post(page,updating,'Record update',root+'/outcomes/'+outcome.outcomeId+'/updates',201);
- await outcomes.getByRole('row').filter({hasText:'Students taught'}).getByText('45 students').first().waitFor();
+ await outcomes.getByText('No accepted results yet').waitFor();
+ await reportResult(page,staff,path,outcome,outcomes,mobile);
  await checkPanel(page,outcomes,{alignStart:true});
 
  await spending.getByRole('button',{name:/^Reverse spending of/}).press('Enter');
@@ -159,7 +212,7 @@ async function spendAndMeasure(page,path){
  return {expenditure,outcome};
 }
 
-async function exercise(page,viewer,account,mobile){
+async function exercise(page,viewer,account,mobile,recipient,inbox,reminders,helper,staff){
  const initial=await createGrant(page,mobile);
  const path=root+'/'+initial.grantId;
  const balance=browser=>responseFor(browser,path+'/reconciliation','GET');
@@ -252,7 +305,7 @@ async function exercise(page,viewer,account,mobile){
  const amended=await reconcile(page,amendedBalance,250075,received);
  await checkPanel(page,totals(page),{alignStart:true});
 
- const {expenditure}=await spendAndMeasure(page,path);
+ const {expenditure}=await spendAndMeasure(page,staff,path,mobile);
 
  // A viewer can reconcile the active link but cannot change either side of it.
  await navigate(viewer,mobile,'Grants Read-only');
@@ -261,7 +314,9 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(visible.giftLinks[0].linkId,giftLink.linkId);
  await reconcile(viewer,viewedBalance,250075,received);
  assert.equal(visible.expenditures.length,2);
- assert.equal(visible.outcomes[0].updates[0].value,45);
+ assert.deepEqual([visible.outcomes[0].value,visible.outcomes[0].met,visible.outcomes[0].results[0].status],['45',true,'accepted']);
+ await viewer.getByRole('region',{name:'Outcomes',exact:true}).getByText('Target met').waitFor();
+ assert.equal(await viewer.getByRole('button',{name:/^(Submit|Accept|Reject|Withdraw) result|^(Revise|Retire) outcome/}).count(),0);
  for(const label of ['Amend award','Change stage','Link gift','Edit grant','Record spending','Add outcome'])assert.equal(await button(viewer,label).count(),0);
  const unlinkButton=browser=>totals(browser).getByRole('button',{name:/^Unlink gift of/});
  assert.equal(await unlinkButton(viewer).count(),0);
@@ -289,13 +344,25 @@ async function exercise(page,viewer,account,mobile){
  assert.equal(await unlinkButton(page).count(),0);
  assert.deepEqual(await api(page,giftPath),before);
  return {
-  grantCreated:true,awarded:true,secondPage:true,reviewedVersion:true,giftLinked:true,rejectedAmendment:true,amended:true,spent:true,
+  grantCreated:true,awarded:true,secondPage:true,reviewedVersion:true,giftLinked:true,rejectedAmendment:true,amended:true,spent:true,outcomeAccepted:true,
   reconciled:true,unlinked:true,reloaded:true,giftUnchanged:true,viewerDenied:true,noOverflow:true,
   awardCents:amended.awardedCents,receivedCents:amended.receivedCents,
   balanceCents:amended.balanceCents,finalBalanceCents:refreshed.balanceCents
  };
 }
 
-export function runGrantsAwards(options){
- return runWorkspace(options,exercise,{includeGrants:true,includeFundraising:true});
+export async function runGrantsAwards(options){
+ const journeys=[];
+ let schemaVersion;
+ // Each viewport has its own disposable workspace and private file storage.
+ for(const viewport of ['desktop','mobile']){
+  let store;
+  const result=await runWorkspace(options,exercise,{includeGrants:true,includeFundraising:true,includeStaff:true,includeStaffPage:true,viewports:[viewport],
+   configureDocuments:async config=>{store=await configureDocumentStorage(config);return store;}});
+  assert.equal(result.cleanup,true);
+  assert.equal(store.cleaned,true);
+  journeys.push(...result.journeys);
+  schemaVersion=result.schemaVersion;
+ }
+ return {journeys,cleanup:true,schemaVersion};
 }
