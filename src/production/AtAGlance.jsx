@@ -18,7 +18,9 @@ export function bars(rows){
 
 // Columns by month: a sentence on hover or focus, and the same figures as a table.
 export function monthColumns(points,heading,number){
- const ceiling=niceCeiling(Math.max(...points.map(point=>point.amount)));
+ const most=Math.max(...points.map(point=>point.amount)),nice=niceCeiling(most);
+ // These steps go from 2 to 5, which would leave 22 hours drawn on a scale of 50; half of that still holds it.
+ const ceiling=nice/2>=most?nice/2:nice;
  return <>
   <div className="perf-plot">
    <div className="perf-axis" aria-hidden="true"><span>{number(ceiling)}</span><span>{number(ceiling/2)}</span><span>{number(0)}</span></div>

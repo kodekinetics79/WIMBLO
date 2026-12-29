@@ -428,6 +428,12 @@ test('a long list of events says how many it is showing',async()=>{
  assert.match(page,/Event 4/);assert.doesNotMatch(page,/Event 5/);
 });
 
+test('the hours chart scale stays close to the busiest month',async()=>{
+ const given=areas({client:areaClient({'/home/totals':{...TOTALS,volunteerHours:{months:months({'2026-10':1350}),pendingMinutes:0,hasRecords:true}}})});
+ const page=html(glance((await show(given)).tree));
+ assert.ok(page.includes('<span>25</span><span>12.5</span><span>0</span>'),'22.5 hours is not drawn on a scale of 50');
+});
+
 test('totals that fail to load say so in their own panels and can be tried again',async()=>{
  let fail=true;
  const given=areas({client:areaClient({'/home/totals':()=>{if(fail)throw new Error('Server unavailable');return TOTALS;}})});
