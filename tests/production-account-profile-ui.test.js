@@ -134,7 +134,7 @@ test('the shell passes the workspace name through and renames the signed-in pers
 
 async function security(twoStep){
  let index=0,state=[],effects=[];const calls=[],ran=[];
- const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn,deps){effects.push({i:index++,fn,deps});}};
+ const mock={...React,useState(initial){const i=index++,mine=state;if(!(i in mine))mine[i]=initial;return[mine[i],value=>mine[i]=typeof value==='function'?value(mine[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn,deps){effects.push({i:index++,fn,deps});}};
  const Security=compile('AccountSecurity.jsx',{react:mock,'./AccountProfile.jsx':{__esModule:true,default:()=>null}}).default;
  const client={async request(path,options={}){calls.push([path,options.body]);
   if(path==='/auth/account/mfa')return {...twoStep};
@@ -147,7 +147,15 @@ async function security(twoStep){
  const forms=()=>Object.fromEntries(all(render(),node=>typeof node.type==='function'&&node.props.fields).map(node=>[node.props.id,node.props]));
  const names=form=>form.fields.map(field=>field[0]);
  await load();
- return {calls,render,load,forms,names,html:()=>renderToStaticMarkup(render())};
+ // Draws one password form with its own state, to type into it and submit it the way a person would.
+ const open=id=>{
+  const form=all(render(),node=>typeof node.type==='function'&&node.props.fields&&node.props.id===id)[0],own=[];
+  const draw=()=>{const outer=[index,state];index=0;state=own;const tree=form.type(form.props);[index,state]=outer;return tree;};
+  const type=(name,value)=>all(draw(),node=>node.type==='input'&&node.props.name===name)[0].props.onChange({target:{value}});
+  const submit=()=>all(draw(),node=>node.type==='form')[0].props.onSubmit({preventDefault(){}});
+  return {type,submit,html:()=>renderToStaticMarkup(draw())};
+ };
+ return {calls,render,load,forms,names,open,html:()=>renderToStaticMarkup(render())};
 }
 
 test('a member can turn two-step verification off, with a plain warning about what that gives up',async()=>{
@@ -161,6 +169,17 @@ test('a member can turn two-step verification off, with a plain warning about wh
  await h.load();
  assert.deepEqual(Object.keys(h.forms()).sort(),['account-password','account-two-step-on']);
  assert.deepEqual(h.names(h.forms()['account-password']),['currentPassword','newPassword','confirmPassword']);
+});
+
+test('a password under 15 characters cannot turn two-step verification off, and the page says what to do',async()=>{
+ const h=await security({enabled:true,required:false});
+ assert.match(h.forms()['account-two-step-off'].hint,/15 or more characters/);
+ const off=h.open('account-two-step-off'),sent=()=>h.calls.filter(call=>call[0]==='/auth/account/mfa/disable');
+ off.type('currentPassword','x'.repeat(14));off.type('code','123456');await off.submit();
+ assert.deepEqual(sent(),[]);
+ assert.match(off.html(),/Change your password first/);
+ off.type('currentPassword','x'.repeat(15));await off.submit();
+ assert.equal(sent().length,1);
 });
 
 test('owners and administrators are told why it stays on and get no way to turn it off',async()=>{

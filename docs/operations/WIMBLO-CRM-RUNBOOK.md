@@ -173,7 +173,7 @@ PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... npm run platform:operator 
 unset MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD
 ```
 
-`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 14 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. The "Operator password reset" script below also accepts an operator's address; the authenticator is still required and open console sessions end. There is no authenticator reset: revoke and grant a new address.
+`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 15 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. The "Operator password reset" script below also accepts an operator's address; the authenticator is still required and open console sessions end. There is no authenticator reset: revoke and grant a new address.
 
 Before deploying schema 92, check the live database (nothing here has been run against it):
 

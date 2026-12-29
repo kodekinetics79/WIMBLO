@@ -9,7 +9,7 @@ const normalize=email=>String(email??'').trim().toLowerCase();
 export async function grantOperator({pool,repository,mfa,email,displayName,password,confirmCode}){
  const address=normalize(email);
  if(!/^[^\s@]+@[^\s@]+$/.test(address))throw new Error('Enter a valid operator email address.');
- if(typeof password!=='string'||password.length<14)throw new Error('The operator password must be at least 14 characters.');
+ if(typeof password!=='string'||[...password].length<15)throw new Error('The operator password must be at least 15 characters.');
  const existing=await repository.findIdentityByEmail(address);
  if(existing&&(await repository.listMemberships(existing.identityId)).length)
   throw new Error('That email belongs to a workspace member. Use a separate address for platform operation.');

@@ -149,6 +149,8 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
  app.post(account+'/mfa/disable',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
   const input=command(recoveryReplacement,req);
   if(requiresTwoStep(await identityService.listActiveMemberships(req.productionSession.identityId)))return forbidden('Owners and administrators keep two-step verification on.');
+  // Refused before a code is spent. A password set under the earlier 14-character rule cannot become the only proof.
+  if(!passwordRule.safeParse(input.currentPassword).success)persistenceFail(PERSISTENCE_CODES.INVALID,'Two-step verification can be turned off only with a password of 15 or more characters.');
   await prove(req,res,input);
   await mfaService.disable(req.productionSession.identityId,{sessionToken:req.productionSessionToken});
   res.json({ok:true});

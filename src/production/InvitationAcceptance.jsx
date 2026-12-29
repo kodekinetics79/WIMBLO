@@ -26,7 +26,7 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
     const displayName=signedIn?'':fields.displayName.value.trim();
     if(address.length>320||!/^\S+@[^@\s]+\.[^@\s]+$/.test(address)||address.split('@').length!==2||!token||token.length>4096
       ||(signedIn?address!==normalize(email)||!password||password.length>4096
-        :!displayName||displayName.length>120||!password.trim()||[...password].length<14||password.length>256)){
+        :!displayName||displayName.length>120||!password.trim()||[...password].length<15||password.length>256)){
       setError(firstOwner?'Check the owner email, full name, password and setup code.':'Check the invitation email, password and code before continuing.');return;
     }
     session.locked=true;setStatus('pending');setError('');
@@ -77,7 +77,7 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
     <label>{signedIn?'Current password':'New password'}<input type="password" name="password" required
       autoComplete={signedIn?'current-password':'new-password'} aria-describedby={signedIn?undefined:'invite-password-hint'}
       minLength={signedIn?1:14} maxLength={signedIn?4096:256} disabled={busy}/></label>
-    {!signedIn?<small id="invite-password-hint">Use at least 14 characters.</small>:null}
+    {!signedIn?<small id="invite-password-hint">Use at least 15 characters.</small>:null}
     {code?<p>Your invitation code came with your link.</p>:null}
     {!code||refused?<label>{firstOwner?'Owner setup code':code?'Another invitation code (optional)':'Invitation code'}<input type="password" name="token" required={!code} maxLength={4096}
       autoComplete="off" spellCheck={false} aria-describedby={code?'invite-code-hint':undefined} disabled={busy}/></label>:null}

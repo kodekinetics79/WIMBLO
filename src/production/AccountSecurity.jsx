@@ -9,13 +9,15 @@ const passwordOnlyFields=[currentPassword];
 const newPasswordFields=[currentPassword,['newPassword','New password','password','new-password'],['confirmPassword','Confirm new password','password','new-password']];
 const passwordFields=[...newPasswordFields,code];
 const recoveryFields=[currentPassword,code];
+const turnOffFields=[currentPassword,code];
 
 function validate(fields,values){
  const errors={};
  for(const [name,label] of fields)if(!values[name])errors[name]=name==='confirmPassword'?'Enter the new password again.':`Enter the ${label.toLowerCase()}.`;
  if(values.code&&!/^\d{6}$/.test(values.code))errors.code='Enter the six-digit code from your authenticator.';
- if(values.newPassword&&(!values.newPassword.trim()||[...values.newPassword].length<14||values.newPassword.length>256))errors.newPassword='Use 14 to 256 characters for the new password.';
+ if(values.newPassword&&(!values.newPassword.trim()||[...values.newPassword].length<15||values.newPassword.length>256))errors.newPassword='Use 15 to 256 characters for the new password.';
  else if(values.newPassword&&values.newPassword===values.currentPassword)errors.newPassword='Choose a password that differs from the current one.';
+ if(fields===turnOffFields&&values.currentPassword&&[...values.currentPassword].length<15)errors.currentPassword='Turning this off needs a password of 15 or more characters. Change your password first.';
  if(values.confirmPassword&&values.confirmPassword!==values.newPassword)errors.confirmPassword='The two new passwords do not match.';
  return errors;
 }
@@ -141,12 +143,12 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
   </AccountProfile>
   <ProofForm id="account-password" title="Change password" fields={off?newPasswordFields:passwordFields} submitLabel="Change password" onSubmit={changePassword}
    refused={off?status=>status===400?'Check your current password.':refusal(status):refusal}
-   hint="Use at least 14 characters. Changing your password signs out every other session."/>
+   hint="Use at least 15 characters. Changing your password signs out every other session."/>
   {off?null:<ProofForm id="account-recovery" title="Replace recovery codes" fields={recoveryFields} submitLabel="Replace recovery codes" onSubmit={replaceCodes}
    hint="Creates a new set of one-time codes. Your current codes stop working immediately."/>}
   {twoStep?.enabled&&twoStep.required?<section><h2>Two-step verification</h2><p>On. Owners and administrators must keep it on, because their accounts can change who has access.</p></section>:null}
-  {twoStep?.enabled&&!twoStep.required?<ProofForm id="account-two-step-off" title="Turn off two-step verification" fields={recoveryFields} submitLabel="Turn off two-step verification" onSubmit={turnOff}
-   hint="Your password alone will then open this account and every record it can see. You will also not be able to request a password reset by email. Your recovery codes are deleted."/>:null}
+  {twoStep?.enabled&&!twoStep.required?<ProofForm id="account-two-step-off" title="Turn off two-step verification" fields={turnOffFields} submitLabel="Turn off two-step verification" onSubmit={turnOff}
+   hint="Needs a password of 15 or more characters. Your password alone will then open this account and every record it can see. You will also not be able to request a password reset by email. Your recovery codes are deleted."/>:null}
   {off&&!setup?<ProofForm id="account-two-step-on" title="Turn on two-step verification" fields={passwordOnlyFields} submitLabel="Set up authenticator" onSubmit={turnOn}
    refused={status=>status===400?'Check your current password.':refusal(status)}
    hint="Two-step verification is off. Turn it on to require a code from your authenticator app at sign-in."/>:null}

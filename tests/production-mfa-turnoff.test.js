@@ -15,10 +15,10 @@ const origin='https://app.wimblo.example';
 const password='synthetic-current-password';
 
 // Real identity, session and MFA services over an in-memory repository.
-async function app(t,{role='staff',otherRole=null}={}){
+async function app(t,{role='staff',otherRole=null,current=password}={}){
  let time=1_700_000_010_000,mfa=null;
  const identityId=randomUUID();
- const identity={identityId,normalizedEmail:'person@example.com',displayName:'Person',passwordHash:password,status:'active',securityVersion:1};
+ const identity={identityId,normalizedEmail:'person@example.com',displayName:'Person',passwordHash:current,status:'active',securityVersion:1};
  const membership=r=>({membershipId:randomUUID(),identityId,tenantId:randomUUID(),role:r,status:'active',version:1});
  const memberships=[membership(role),...(otherRole?[membership(otherRole)]:[])];
  const sessions=new Map(),challenges=new Map(),recovery=new Set();
@@ -67,8 +67,8 @@ async function app(t,{role='staff',otherRole=null}={}){
   const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'Content-Type':'application/json',Origin:origin,...(session&&{Cookie:session.cookie,'X-CSRF-Token':session.csrf})},body:body&&JSON.stringify(body)});
   return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
  };
- const turnOff=session=>call('POST','/api/auth/account/mfa/disable',session,{currentPassword:password,code:nextCode()});
- const logIn=()=>call('POST','/api/auth/login',null,{email:identity.normalizedEmail,password});
+ const turnOff=session=>call('POST','/api/auth/account/mfa/disable',session,{currentPassword:current,code:nextCode()});
+ const logIn=()=>call('POST','/api/auth/login',null,{email:identity.normalizedEmail,password:current});
  return {call,signIn,turnOff,logIn,nextCode,identity,memberships,recovery,state:()=>mfa};
 }
 
@@ -156,4 +156,17 @@ test('the store accepts an empty code set only when two-step verification is bei
  for(const mfaState of [null,state('active')])
   await assert.rejects(repository.replaceRecoveryCodes({identityId,codeHashes:[],mfaState}),/between 1 and 20/);
  await assert.rejects(repository.replaceRecoveryCodes({identityId,codeHashes:[],mfaState:state('disabled')}),/reached the database/);
+});
+
+// Without a second step the password is the only proof, so it has to be 15 characters or more.
+test('turning two-step verification off needs a password of at least 15 characters',async t=>{
+ const short=await app(t,{current:'x'.repeat(14)}),session=await short.signIn(),before=short.state().version;
+ const refused=await short.turnOff(session);
+ assert.equal(refused.status,400);
+ assert.match(refused.data.error,/15 or more characters/);
+ assert.equal(short.state().version,before,'nothing is written');
+ assert.equal((await short.logIn()).data.mfaRequired,true,'sign-in still asks for the code');
+ // The same account still signs in with its 14-character password; only turning the second step off is refused.
+ const enough=await app(t,{current:'x'.repeat(15)});
+ assert.equal((await enough.turnOff(await enough.signIn())).status,200);
 });

@@ -82,7 +82,7 @@ test('a signed provisioning invitation creates a new owner with a locked, audite
 
 test('unknown fields, malformed or blank credentials, and short passwords fail before any lookup',async()=>{
  const {accept,state}=fixture();
- for(const patch of [{role:'owner'},{tenantId:randomUUID()},{password:'a'.repeat(13)},{password:'😀'.repeat(10)},
+ for(const patch of [{role:'owner'},{tenantId:randomUUID()},{password:'a'.repeat(13)},{password:'a'.repeat(14)},{password:'😀'.repeat(10)},
   {password:' '.repeat(14)},{password:'a'.repeat(257)},{password:'abc\ud800'.repeat(5)},{email:'not an email'},{displayName:' '},{displayName:'Bad\nname'},{displayName:'x'.repeat(121)}])
   await assert.rejects(()=>accept(patch),{code:C.INVALID});
  assert.equal(state.calls.length,0);

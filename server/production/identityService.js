@@ -9,7 +9,9 @@ export const memberChange=z.object({
  expectedVersion:z.number().int().positive(),role:z.enum(['admin','staff','viewer']).optional(),status:z.enum(['active','suspended']).optional()
 }).strict().refine(input=>(input.role===undefined)!==(input.status===undefined));
 
-export const passwordRule=z.string().max(256).refine(value=>value.isWellFormed()&&value.trim().length>0&&[...value].length>=14);
+// 15 is the least NIST SP 800-63B-4 allows where a password alone signs someone in, which the two-step option permits.
+// It applies to passwords being set. Sign-in does not check length, so older 14-character passwords still work.
+export const passwordRule=z.string().max(256).refine(value=>value.isWellFormed()&&value.trim().length>0&&[...value].length>=15);
 
 // Control, zero-width and direction characters can hide or reorder a name. Checked before trim, which would drop some silently.
 const HIDDEN=/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
