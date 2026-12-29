@@ -74,7 +74,7 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
  async function acceptManagedInvitation({session,sessionToken,body}){
   if(session)requireFreshMfa(session,{signInAgain:true});
   const {email,token,password,displayName}=parse(accept,body);
-  if(!session&&(!displayName||!password.trim()||password.length>256||[...password].length<15))invalid();
+  if(!session&&(!displayName||!password.trim()||password.length>256||password.includes('\u0000')||[...password].length<15))invalid();
   const claims=verifyToken(token,kind);
   if(claims.email!==email||!role.safeParse(claims.role).success)unavailable();
   const {invitationId,tenantId,expiresAt}=claims;

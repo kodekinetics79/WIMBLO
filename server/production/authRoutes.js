@@ -54,10 +54,8 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   res.setHeader('Set-Cookie',issued.cookie);res.json({recoveryCodes:reset.recoveryCodes,recoveryAcknowledgementRequired:true,csrfToken:issued.csrfToken});
  });
  app.post('/api/auth/mfa/recovery/ack',identity,csrf,recent,async(req,res)=>{await mfaService.acknowledgeRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});res.setHeader('Set-Cookie',sessionService.clearCookie());res.json({ok:true,reauthenticationRequired:true,sessionCleanupConfirmed:true});});
- const refuseSwitchWithoutTwoStep=async req=>{
-  const memberships=await identityService.listActiveMemberships(req.productionSession.identityId);
-  const asked=String(req.body?.membershipId).toLowerCase(),target=memberships.filter(membership=>String(membership.membershipId).toLowerCase()===asked);
-  if(requiresTwoStep(target)&&!(await mfaService.status(req.productionSession.identityId)).enabled)forbidden('Sign out and sign in again to set up two-step verification for that workspace.');
+ const refuseSwitchWithoutTwoStep=req=>async membership=>{
+  if(requiresTwoStep([membership])&&!(await mfaService.status(req.productionSession.identityId)).enabled)forbidden('Sign out and sign in again to set up two-step verification for that workspace.');
  };
  const owner=roleCheck((req,res,next)=>{
   if(req.productionSession?.membership?.role!=='owner')return forbidden('Only a workspace owner can manage members.');
@@ -228,7 +226,7 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   res.json({member});
  });
  app.get('/api/auth/tenants',tenant,async(req,res)=>res.json({memberships:await identityService.listActiveMemberships(req.productionSession.identityId)}));
- app.post('/api/auth/tenant',tenant,csrf,async(req,res)=>{await refuseSwitchWithoutTwoStep(req);const issued=await sessionService.switchTenant(req.productionSessionToken,req.body?.membershipId);res.setHeader('Set-Cookie',issued.cookie);res.json({csrfToken:issued.csrfToken,tenantId:issued.session.tenantId});});
+ app.post('/api/auth/tenant',tenant,csrf,async(req,res)=>{const issued=await sessionService.switchTenant(req.productionSessionToken,req.body?.membershipId,{admit:refuseSwitchWithoutTwoStep(req)});res.setHeader('Set-Cookie',issued.cookie);res.json({csrfToken:issued.csrfToken,tenantId:issued.session.tenantId});});
  app.get('/api/auth/me',tenant,(req,res)=>res.json({identity:publicIdentity(req.productionSession.identity),membership:req.productionSession.membership,mfaVerifiedAt:req.productionSession.mfaVerifiedAt,csrfToken:req.productionSession.csrfToken}));
  app.post('/api/auth/logout',identity,csrf,async(req,res)=>{const result=await sessionService.logout(req.productionSessionToken);res.setHeader('Set-Cookie',result.cookie);res.json({ok:true});});
  return {requireIdentitySession:identity,requireTenantSession:tenant,requireCsrf:csrf,requireRecentAuthentication:recent};

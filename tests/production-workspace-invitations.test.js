@@ -104,6 +104,7 @@ test('signed-out acceptance binds token and email, preserves password bytes and 
  const patch={displayName:'New member'};
  assert.equal((await f.accept({...patch,password:'short'})).status,400);
  assert.equal((await f.accept({...patch,password:' '.repeat(18)})).status,400);
+ assert.equal((await f.accept({...patch,password:'x'.repeat(14)+'\u0000'})).status,400,'a NUL byte does not count');
  assert.equal((await f.accept(patch,null,{Origin:''})).status,403);
  assert.equal((await f.accept({...patch,email:'other@example.org'})).status,409);
  assert.equal((await f.accept({...patch,token:'invalid'})).status,409);

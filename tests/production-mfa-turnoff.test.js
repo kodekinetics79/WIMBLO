@@ -4,7 +4,7 @@ import express from 'express';
 import {once} from 'node:events';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {installProductionAuthRoutes} from '../server/production/authRoutes.js';
-import {createIdentityService} from '../server/production/identityService.js';
+import {createIdentityService,passwordRule} from '../server/production/identityService.js';
 import {createSessionService} from '../server/production/sessionService.js';
 import {createGlobalMfaService} from '../server/production/mfaService.js';
 import {createControlRepository} from '../server/production/controlRepository.js';
@@ -69,7 +69,7 @@ async function app(t,{role='staff',otherRole=null,current=password}={}){
  };
  const turnOff=session=>call('POST','/api/auth/account/mfa/disable',session,{currentPassword:current,code:nextCode()});
  const logIn=()=>call('POST','/api/auth/login',null,{email:identity.normalizedEmail,password:current});
- return {call,signIn,turnOff,logIn,nextCode,identity,memberships,recovery,state:()=>mfa};
+ return {call,signIn,turnOff,logIn,nextCode,identity,memberships,recovery,repository,state:()=>mfa};
 }
 
 test('a member turns two-step verification off with password and code; codes are removed and other sessions end',async t=>{
@@ -169,4 +169,20 @@ test('turning two-step verification off needs a password of at least 15 characte
  // The same account still signs in with its 14-character password; only turning the second step off is refused.
  const enough=await app(t,{current:'x'.repeat(15)});
  assert.equal((await enough.turnOff(await enough.signIn())).status,200);
+});
+
+// The role is checked on the same membership row the new session is issued from.
+test('a promotion that lands while switching does not give an admin session without the second step',async t=>{
+ const f=await app(t,{otherRole:'viewer'}),session=await f.signIn();
+ await f.turnOff(session);
+ const signedIn=await f.signIn(),read=f.repository.getMembership;
+ f.repository.getMembership=async id=>{Object.assign(f.memberships[1],{role:'admin',version:2});return read(id);};
+ assert.equal((await f.call('POST','/api/auth/tenant',signedIn,{membershipId:f.memberships[1].membershipId})).status,403);
+ assert.equal((await f.call('GET','/api/auth/me',signedIn)).status,200,'the current session is kept');
+});
+
+// scrypt treats a password with a trailing NUL byte as the same password without it.
+test('a NUL byte cannot pad a password to 15 characters',()=>{
+ assert.equal(passwordRule.safeParse('x'.repeat(14)+'\u0000').success,false);
+ assert.equal(passwordRule.safeParse('x'.repeat(15)).success,true);
 });

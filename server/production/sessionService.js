@@ -43,10 +43,12 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
 
  async function listOwn(token,session){return repository.listSessions({identityId:session.identityId,currentToken:token});}
 
- async function switchTenant(token,membershipId){
+ async function switchTenant(token,membershipId,{admit}={}){
   const current=await authenticate(token);if(!current)persistenceFail(PERSISTENCE_CODES.ISOLATION,'A current verified session is required.');
   const membership=await repository.getMembership(membershipId);if(!membership||membership.identityId!==current.identityId||membership.status!=='active')persistenceFail(PERSISTENCE_CODES.ISOLATION,'An active membership is required for tenant switching.');
   const tenant=await repository.getTenantState(membership.tenantId);if(!tenant||tenant.status!=='active')persistenceFail(PERSISTENCE_CODES.ISOLATION,'The selected tenant is not active.');
+  // Judged on the row the new session is issued from, so a later role change makes that session stale.
+  await admit?.(membership);
   await revoke(token,current);return issue({identity:current.identity,membership,mfaVerifiedAt:new Date(current.mfaVerifiedAt),recentAuthenticatedAt:new Date(current.recentAuthenticatedAt)});
  }
  async function logout(token){const session=await repository.getSession(token);await revoke(token,session);return {ok:true,cookie:clearCookie()};}
