@@ -138,7 +138,7 @@ export function HourCard({signup,shift,record,identityId,access,locale,timeZone,
    <ol className="ev-list">{record.history.map(item=><li className="ev-info" key={item.version}>
     <strong>{item.version} · {hourLabels[item.action]} · {hourDuration(item.minutes)}</strong>
     <Interval row={item} {...{locale,timeZone}}/>
-    <small>Recorded <time dateTime={item.at}>{volunteerTime(item.at,locale)}</time> by <code>{item.actorIdentityId}</code></small>
+    <small>Recorded <time dateTime={item.at}>{volunteerTime(item.at,locale,timeZone)}</time> by <code>{item.actorIdentityId}</code></small>
     {item.reason?<p>{item.reason}</p>:null}
    </li>)}</ol>
   </details>:null}

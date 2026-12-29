@@ -4,6 +4,7 @@ import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import {ENTITY_FIELD_LABELS,ENTITY_MAPPINGS,IMPORT_LIMITS,encodeColumnMapping,expectedMappingSha256,normalizeEntityMapping,readPeopleCsv,suggestColumns} from '../../shared/peopleCsvMapping.js';
 import {useWording} from './wording.jsx';
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 import './ImportHistory.css';
 import './ImportColumns.css';
 import './WorkspaceSystem.css';
@@ -63,7 +64,6 @@ const errorStatus=error=>error?.status??0;
 const uncertainError=error=>errorStatus(error)===0||errorStatus(error)>=500||error?.code==='UNREADABLE_RESPONSE';
 const historyFields=['batchId','entityType','createdAt','committedAt','insertedCount','updatedCount','unchangedCount','reversedAt'];
 const historyDate=value=>validTime(value)&&new Date(value).toISOString().slice(0,19)===value.slice(0,19);
-const historyTime=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'long'});
 function usableHistory(result,trail){
  const {batches,nextBefore}=result??{};
  if(!Array.isArray(batches)||batches.length>10||Object.keys(result).length!==2||
@@ -141,7 +141,8 @@ function headers(item){return {...csvHeaders(item),'Idempotency-Key':item.idempo
 
 // Raw CSV and its idempotency key live only in the mounted, tenant-bound review.
 // No upload, draft, or session storage is created on the client.
-export default function ConstituentImport({client,permitted=false,onClose,onApplied,initialReversalBatchId=''}){
+export default function ConstituentImport({client,permitted=false,onClose,onApplied,initialReversalBatchId='',timeZone,locale}){
+ const historyTime=value=>zonedTime(value,timeZone,locale,'medium');
  const {terms}=useWording(),types=typesFor(terms);
  const [entityType,setEntityType]=useState('people'),[sourceSystem,setSourceSystem]=useState(''),[selectedFile,setSelectedFile]=useState(null),
   [preview,setPreview]=useState(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(''),
@@ -459,7 +460,7 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
  const reused=choices.filter((name,index)=>choices.indexOf(name)!==index);
  const query=historySearch.trim().toLowerCase();
  const matches=historyPage?.batches?.filter(row=>[row.batchId,types[row.entityType].label,
-  row.createdAt,row.committedAt,row.reversedAt,historyTime.format(new Date(row.committedAt))]
+  row.createdAt,row.committedAt,row.reversedAt,historyTime(row.committedAt)]
   .some(text=>text?.toLowerCase().includes(query)))??[];
  const issues=Array.isArray(preview?.errors)?preview.errors.slice(0,100):[];
  if(!allowed)return <section className="prod-state"><h2>Import unavailable</h2><p>Only an authorized workspace owner or administrator may import production records.</p></section>;
@@ -553,10 +554,10 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
        {query?<p role="status">{matches.length?`${matches.length} of ${historyPage.batches.length} imports`:'No matches on this page.'}</p>:null}
        <ol>{matches.map(batch=><li key={batch.batchId}>
         <div>
-         <p id={'history-summary-'+batch.batchId}><strong>{types[batch.entityType].label}</strong> · Committed <time dateTime={batch.committedAt}>{historyTime.format(new Date(batch.committedAt))}</time></p>
-         <p>Previewed <time dateTime={batch.createdAt}>{historyTime.format(new Date(batch.createdAt))}</time></p>
+         <p id={'history-summary-'+batch.batchId}><strong>{types[batch.entityType].label}</strong> · Committed <time dateTime={batch.committedAt}>{historyTime(batch.committedAt)}</time></p>
+         <p>Previewed <time dateTime={batch.createdAt}>{historyTime(batch.createdAt)}</time></p>
          <p>{batch.insertedCount} new, {batch.updatedCount} updated and {batch.unchangedCount} unchanged or linked</p>
-         {batch.reversedAt?<p><strong>Reversed</strong> <time dateTime={batch.reversedAt}>{historyTime.format(new Date(batch.reversedAt))}</time></p>:null}
+         {batch.reversedAt?<p><strong>Reversed</strong> <time dateTime={batch.reversedAt}>{historyTime(batch.reversedAt)}</time></p>:null}
          <p className="constituent-party-id" id={'history-id-'+batch.batchId}>Batch ID: <code>{batch.batchId}</code></p>
         </div>
         <button type="button" className="prod-secondary" disabled={locked}
@@ -576,11 +577,11 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
     <div className="constituent-import-actions"><button type="submit" className="prod-secondary" disabled={locked||!validBatchId(reversalBatchId.trim())}>{busy==='reversal-review'?'Checking batch…':'Review previous import'}</button></div>
    </form>
    {reversalErrorText?<p className="constituent-import-error" role="alert">{reversalErrorText}</p>:null}
-   {reversalReceipt?<div role="status" className="constituent-import-result"><h3>Reversal confirmed</h3><p>{reversalReceipt.reversedCount} records retired ({types[reversalReceipt.entityType].label}). Original import history and source mappings are retained; records were not deleted.</p><p className="constituent-party-id">Batch ID: <code>{reversalReceipt.batchId}</code></p><p>Confirmed at <time dateTime={new Date(reversalReceipt.reversedAt).toISOString()}>{new Date(reversalReceipt.reversedAt).toISOString()}</time></p></div>:null}
+   {reversalReceipt?<div role="status" className="constituent-import-result"><h3>Reversal confirmed</h3><p>{reversalReceipt.reversedCount} records retired ({types[reversalReceipt.entityType].label}). Original import history and source mappings are retained; records were not deleted.</p><p className="constituent-party-id">Batch ID: <code>{reversalReceipt.batchId}</code></p><p>Confirmed at <time dateTime={new Date(reversalReceipt.reversedAt).toISOString()}>{historyTime(reversalReceipt.reversedAt)}</time></p></div>:null}
    {reversalReview?<>
     <p role="status"><strong>{reversalReview.reversedCount} records</strong> eligible for retirement ({types[reversalReview.entityType].label}).</p>
     <p>This action will {reversalReview.entityType==='relationships'?'end the reviewed relationships':reversalReview.entityType==='contacts'?'retire the reviewed contact points':'mark the reviewed records inactive'}. It does not remove records or reverse a later correction.</p>
-    <p>Review expires at <time dateTime={new Date(reversalReview.expiresAt).toISOString()}>{new Date(reversalReview.expiresAt).toISOString()}</time></p>
+    <p>Review expires at <time dateTime={new Date(reversalReview.expiresAt).toISOString()}>{historyTime(reversalReview.expiresAt)}</time></p>
     <label>Reason for reversal<textarea name="reversalReason" value={reversalReason} minLength={10} maxLength={300} rows={3} disabled={locked} onChange={event=>{if(!operation.current&&!pendingReversal.current)setReversalReason(event.target.value);}} aria-describedby="reversal-reason-help"/></label>
     <small id="reversal-reason-help">Enter a reason between 10 and 300 characters for the audit history. Do not include personal or sensitive information.</small>
     <label className="constituent-import-confirm"><input type="checkbox" name="confirmReversal" checked={reversalConfirmed} disabled={locked} onChange={event=>{if(!operation.current&&!pendingReversal.current)setReversalConfirmed(event.target.checked);}}/> I reviewed this batch and want to retire exactly these records</label>

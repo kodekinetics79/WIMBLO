@@ -13,11 +13,12 @@ import {labelOf} from './fundraisingLabels.js';
 import {formatMoney,sumCents} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {dayOf,zonedTime} from './workspaceTime.js';
 
 const fieldLabel=text=><span className="gr-evidence-label" aria-hidden="true">{text}</span>;
 const flag=text=><span className="fr-flag"><span aria-hidden="true">!</span> {text}</span>;
-const day=value=>typeof value==='string'?value.slice(0,10):'';
-const stamp=value=>typeof value==='string'?`${value.slice(0,10)} ${value.slice(11,16)} UTC`:'';
+const day=(value,timeZone)=>typeof value==='string'?dayOf(value,timeZone):'';
+const stamp=(value,timeZone,locale)=>typeof value==='string'?zonedTime(value,timeZone,locale):'';
 const ENDED=['declined','closed'];
 
 // One grant: summary, stage and award actions, milestones, evidence documents, linked gifts with live reconciliation, and history. Every change carries the
@@ -122,7 +123,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
         <tbody role="rowgroup">{documents.map(item=><tr key={item.documentId} role="row">
           <th scope="row" role="rowheader">{item.title}</th>
           <td role="cell">{fieldLabel('Category')}{labelOf(DOCUMENT_CATEGORIES,item.category)}</td>
-          <td role="cell">{fieldLabel('Status')}{item.archived?`Archived ${day(item.archived.at)}: ${item.archived.reason}`:labelOf(DOCUMENT_STATUSES,item.docStatus)}</td>
+          <td role="cell">{fieldLabel('Status')}{item.archived?`Archived ${day(item.archived.at,access.timeZone)}: ${item.archived.reason}`:labelOf(DOCUMENT_STATUSES,item.docStatus)}</td>
           <td role="cell">{fieldLabel('Evidence date')}{item.evidenceDate}</td>
           <td role="cell">{fieldLabel('Source')}{item.uploaded===true?<span className="gr-evidence-name">Private upload · {item.fileName}</span>:
             item.source==='object'?`Stored object ${item.objectId}, revision ${item.objectRevision}`:`External: ${item.externalLocation}`}
@@ -164,8 +165,8 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
           <th scope="row" role="rowheader" id={'gr-gift-'+item.linkId}>{giftTerm} {item.giftId}</th>
           <td role="cell">{fieldLabel('Amount when linked')}{money(item.amountCentsAtLink)}</td>
           <td role="cell">{fieldLabel(`${giftTerm} date`)}{item.giftDateAtLink}</td>
-          <td role="cell">{fieldLabel('Linked on')}{day(item.linkedAt)}</td>
-          <td role="cell">{fieldLabel('Status')}{item.unlinked?`Unlinked ${day(item.unlinked.at)}: ${item.unlinked.reason}`:'Active'}</td>
+          <td role="cell">{fieldLabel('Linked on')}{day(item.linkedAt,access.timeZone)}</td>
+          <td role="cell">{fieldLabel('Status')}{item.unlinked?`Unlinked ${day(item.unlinked.at,access.timeZone)}: ${item.unlinked.reason}`:'Active'}</td>
           <td role="cell">{fieldLabel('Drift')}{item.unlinked?'—':rec&&rec.available!==false?(driftFor(item.linkId).join('; ')||'None'):'Not checked'}</td>
           <td role="cell">{writable&&!item.unlinked?<button type="button" className="prod-secondary" aria-label={`Unlink ${giftWord} of ${money(item.amountCentsAtLink)} dated ${item.giftDateAtLink}`}
             aria-describedby={'gr-gift-'+item.linkId} onClick={open('unlink',item)}>Unlink</button>:null}</td></tr>)}</tbody>
@@ -175,7 +176,7 @@ export default function GrantsDetail({client,access,grantId,members=[],locale,to
     <section aria-labelledby="gr-history-title">
       <h3 id="gr-history-title">History</h3>
       {events.length?<ol className="fr-history">{events.map(item=><li key={item.eventId}>
-        <strong>{eventLabel(item.action,terms)}</strong> <small>{stamp(item.at)} by {who(item.actorIdentityId)}</small>
+        <strong>{eventLabel(item.action,terms)}</strong> <small>{stamp(item.at,access.timeZone,locale)} by {who(item.actorIdentityId)}</small>
         {item.details?.from&&item.details?.to?<p>{labelOf(GRANT_STAGES,item.details.from)} to {labelOf(GRANT_STAGES,item.details.to)}</p>:null}
         {item.details?.reason?<p>Reason: {item.details.reason}</p>:null}</li>)}</ol>:<p>No history yet.</p>}
       {data.eventsTruncated?<p className="fr-help">Showing the latest events only (up to 100).</p>:null}

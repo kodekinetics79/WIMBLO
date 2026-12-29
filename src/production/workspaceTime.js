@@ -116,7 +116,11 @@ export function zonedStamp(instant, timeZone) {
   return `${(zone === 'UTC' ? new Date(instant).toISOString().slice(0, -1) : toLocal(instant, zone)).replace('T', ' ')} ${zone}${repeatOffset(instant, zone)}`;
 }
 
-export function zonedTime(instant, timeZone, locale) {
+// A saved moment as people read it. Audit-style records ask for 'medium', which keeps the seconds.
+export function zonedTime(instant, timeZone, locale, timeStyle = 'short') {
   const zone = zoneOf(timeZone);
-  return `${new Intl.DateTimeFormat(locale, {timeZone: zone, dateStyle: 'medium', timeStyle: 'short'}).format(new Date(instant))} ${zone}${repeatOffset(instant, zone)}`;
+  return `${new Intl.DateTimeFormat(locale, {timeZone: zone, dateStyle: 'medium', timeStyle}).format(new Date(instant))} ${zone}${repeatOffset(instant, zone)}`;
 }
+
+// The calendar day a saved moment falls on in the zone. Calendar dates are never passed through this.
+export const dayOf = (instant, timeZone) => toLocal(instant, timeZone).slice(0, 10);

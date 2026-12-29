@@ -2,8 +2,9 @@ import React,{useEffect,useState} from 'react';
 import './StageHistory.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
-function Timeline({client,opportunity,stages}){
+function Timeline({client,opportunity,stages,timeZone,locale}){
  const {terms}=useWording();
  const [page,setPage]=useState(null),[offset,setOffset]=useState(0),[retry,setRetry]=useState(0);
  const {opportunityId,version}=opportunity;
@@ -25,7 +26,7 @@ function Timeline({client,opportunity,stages}){
  return <>
   {page.events.length?<ol aria-label="Stage changes" start={offset+1}>{page.events.map(event=><li key={event.eventId}>
    {event.fromStageId?name(event.fromStageId)+' → '+name(event.toStageId):'Created in '+name(event.toStageId)}
-   <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>
+   <time dateTime={event.at}>{zonedTime(event.at,timeZone,locale)}</time>
   </li>)}</ol>:<p>No stage changes recorded.</p>}
   {offset>0?<button type="button" onClick={()=>changePage(offset-10)}>Newer changes</button>:null}
   {page.hasMore?<button type="button" onClick={()=>changePage(offset+10)}>Older changes</button>:null}

@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 
 const source = {partyId:'20000000-0000-4000-8000-000000000001',partyType:'person',displayName:'Élodie 王',status:'active',version:2};
 const target = {...source,partyId:'20000000-0000-4000-8000-000000000002',displayName:'Élodie 王',version:5};
@@ -35,7 +36,7 @@ function harness(client,extra={}) {
   const code=transformSync(readFileSync(new URL('../src/production/RelationshipMerge.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
   let index=0,changed=false,effects=[];const slots=[],deps=[],cleanups=[];
   const mock={...React,useId:()=>'reason-hint',useState(initial){const i=index++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],value=>{const next=typeof value==='function'?value(slots[i]):value;if(!Object.is(next,slots[i]))changed=true;slots[i]=next;}];},useRef(initial){return slots[index++]??={current:initial};},useEffect(fn,next){const i=index++;if(!deps[i]||next.some((value,j)=>!Object.is(value,deps[i][j])))effects.push(()=>{cleanups[i]?.();deps[i]=next;cleanups[i]=fn();});}};
-  const module={exports:{}};new Function('require','module','exports',code)(id=>{if(wordingModules[id])return wordingModules[id];assert.equal(id,'react');return mock;},module,module.exports);
+  const module={exports:{}};new Function('require','module','exports',code)(id=>{if(wordingModules[id])return wordingModules[id];if(id==='./workspaceTime.js')return workspaceTime;assert.equal(id,'react');return mock;},module,module.exports);
   const props={client,party:source,writable:true,administrator:true,...extra};
   return {props,unmount(){cleanups.forEach(fn=>fn?.());},render(){for(let pass=0;pass<12;pass++){index=0;changed=false;effects=[];const tree=module.exports.default(props);effects.forEach(fn=>fn());if(!changed)return tree;}throw new Error('Render did not settle');}};
 }
@@ -374,9 +375,10 @@ const earlierPath=`/crm/parties/${source.partyId}/earlier`;
 
 test('a survivor lists its earlier records with their merge date to every reader and opens one by its saved record',async()=>{
   const rows=[earlierRow(1,'Ann Earlier'),earlierRow(2,'Bea Earliest')],record={...source,partyId:rows[1].partyId,status:'merged',version:3};
-  for(const extra of [{},{writable:false,administrator:false}]){
+  // Noon UTC is already the next day in Kiritimati: the merge date is the workspace's, not the computer's.
+  for(const extra of [{},{writable:false,administrator:false,timeZone:'Pacific/Kiritimati'}]){
     const opened=[],client=api(path=>path===earlierPath?earlierList(rows):path===`/crm/parties/${record.partyId}`?{party:record}:undefined);
-    const h=await ready(client,{...extra,onOpenParty:(...args)=>opened.push(args)}),html=markup(h),date=new Date(rows[0].mergedAt).toLocaleDateString();
+    const h=await ready(client,{...extra,onOpenParty:(...args)=>opened.push(args)}),html=markup(h),date=new Date(rows[0].mergedAt).toLocaleDateString(undefined,{timeZone:extra.timeZone||'UTC'});
     assert.match(html,/<h3>Earlier records of this person<\/h3>/);assert.ok(html.includes(EARLIER_SENTENCE));
     assert.ok(html.indexOf('Ann Earlier')<html.indexOf('Bea Earliest'));assert.ok(html.includes(`merged ${date}`),html);
     assert.doesNotMatch(html,/most recent/);

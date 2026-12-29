@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const all=(node,predicate,found=[])=>{if(!node||typeof node!=='object')return found;if(predicate(node))found.push(node);for(const child of React.Children.toArray(node.props?.children))all(child,predicate,found);return found;};
@@ -13,7 +14,7 @@ const account={email:'sam@example.test',displayName:'Sam Ortiz',role:'admin',ses
 
 function compile(path,modules){
  const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id.endsWith('.css')?{}:modules[id]??{__esModule:true,default:()=>null},module,module.exports);
+ new Function('require','module','exports',code)(id=>id.endsWith('.css')?{}:id==='./workspaceTime.js'?workspaceTime:modules[id]??{__esModule:true,default:()=>null},module,module.exports);
  return module.exports;
 }
 function harness({load=async()=>account,save=async body=>({displayName:body.displayName.trim()}),props={}}={}){
@@ -85,6 +86,11 @@ test('each session shows when it signed in and expires, and which one this is',a
  assert.doesNotMatch(rows[1],/This session/);
  for(const row of rows)assert.match(row,/Signed in <time dateTime="2026-12-2[56]T09:00:00\.000Z">[^<]+<\/time>.*Expires <time dateTime="2026-12-26T1[07]:00:00\.000Z">/);
  assert.match(renderToStaticMarkup(tree),/Sign out other sessions/);
+});
+
+test('session times are shown in the workspace time zone and named',async()=>{
+ const h=harness({props:{timeZone:'Asia/Riyadh',locale:'en-US'}});await h.loaded();
+ assert.match(h.html(),/Signed in <time dateTime="2026-12-26T09:00:00\.000Z">Dec 26, 2026, 12:00 PM Asia\/Riyadh<\/time>/);
 });
 
 test('a new refresh key reads the sessions again without discarding a name being typed',async()=>{

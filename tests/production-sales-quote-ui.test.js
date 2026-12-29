@@ -8,6 +8,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as salesMoney from '../shared/salesMoney.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 import {loadFocusModule} from './load-focus-module.js';
 
 const item={productId:randomUUID(),sku:'KIT-24',name:'Campaign kit',kind:'product',unitPriceCents:435,currency:'USD',version:3,status:'active'};
@@ -34,7 +35,7 @@ function harness({readOnly=false,synthetic=false,respond,subject=opportunity,pro
   useRef(value){const i=index++;return state[i]??={current:value};},
   useEffect(run,deps){const i=index++,prior=state[i];if(!prior||deps.some((dep,j)=>dep!==prior.deps[j]))effects.push(()=>{prior?.cleanup?.();state[i]={deps,cleanup:run()};});}
  };
- new Function('require','module','exports',code)(name=>name==='./loadFocus.js'?loadFocusModule(react):name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:wordingModules[name]??{},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='./loadFocus.js'?loadFocusModule(react):name==='react'?react:name.endsWith('salesMoney.js')?salesMoney:name.endsWith('workspaceTime.js')?workspaceTime:wordingModules[name]??{},module,module.exports);
  const client={synthetic,request:async(path,options={})=>{
   const {method='GET',body}=options;calls.push({path,...options,method});
   const result=await respond?.(path,options);
@@ -77,6 +78,7 @@ test('quote history is lazy, internal only and paged by exclusive version, inclu
   assert.equal(h.calls[0].path,path);assert.match(h.html(),/Internal/);
   assert.equal(h.button('Create draft'),null);assert.equal(h.button('Revise latest draft'),null);
   assert.match(h.html(),/Campaign kit/);assert.match(h.html(),/USD 8\.70/);assert.match(h.html(),/version 3/i);
+  assert.match(h.html(),/>Dec 17, 2026, 9:30 AM UTC<\/time>/,'a saved draft time is written plainly, with its zone');
   await h.click('Older drafts');assert.equal(h.calls[1].path,path+'?beforeVersion=2');
   assert.match(h.html(),/Draft 1/);await h.click('Newer drafts');assert.equal(h.calls[2].path,path);
   h.click('Close drafts');assert.equal(h.writes().length,0);assert.doesNotMatch(h.html(),/Campaign kit/);

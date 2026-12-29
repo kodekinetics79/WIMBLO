@@ -11,6 +11,7 @@ import {createFundraisingApi,describeFundraisingError} from './fundraisingApi.js
 import {todayIso} from './fundraisingForms.js';
 import {RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
+import {zonedTime} from './workspaceTime.js';
 
 // Annual employee receipts: check which payroll gifts an employee gave in a calendar year, prepare one frozen receipt for them,
 // then issue (printed and hand-signed), void or replace it. Mirrors the individual receipt screens; nothing is emailed.
@@ -118,7 +119,7 @@ export default function FundraisingAnnualReceipts({client,access,locale,today,ha
 }
 
 const humanize=action=>{const text=String(action||'').split('.').pop().replace(/_/g,' ');return text.charAt(0).toUpperCase()+text.slice(1);};
-const stamp=at=>typeof at==='string'?`${at.slice(0,10)} ${at.slice(11,16)} UTC`:'—';
+const stamp=(at,timeZone,locale)=>typeof at==='string'?zonedTime(at,timeZone,locale):'—';
 
 // One annual receipt: the frozen snapshot as a print view, its history, and the actions its status allows.
 export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,seed,policy:policySeed,onBack,onOpen}){
@@ -147,7 +148,7 @@ export function AnnualReceiptDetail({client,access,locale,today,annualReceiptId,
       <AnnualReceiptPrintView receipt={receipt} locale={locale}/>
       {receipt.events?.length?<div className="fr-table-wrap fr-no-print"><table className="fr-table"><caption>Receipt history</caption>
         <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Reason</th></tr></thead>
-        <tbody>{receipt.events.map(event=><tr key={event.eventId}><td>{stamp(event.at)}</td><td>{humanize(event.action)}</td><td>{event.details?.reason||'—'}</td></tr>)}</tbody></table></div>:null}
+        <tbody>{receipt.events.map(event=><tr key={event.eventId}><td>{stamp(event.at,access.timeZone,locale)}</td><td>{humanize(event.action)}</td><td>{event.details?.reason||'—'}</td></tr>)}</tbody></table></div>:null}
     </>}
     {receipt&&dialog==='issue'?<AnnualReceiptIssueDialog client={client} receipt={receipt} today={today} onClose={close} onReload={reload} onDone={done}/>:null}
     {receipt&&dialog==='void'?<AnnualReceiptVoidDialog client={client} receipt={receipt} onClose={close} onReload={reload} onDone={done}/>:null}

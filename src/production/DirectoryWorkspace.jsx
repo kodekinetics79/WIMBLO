@@ -4,6 +4,7 @@ import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 import './DirectoryWorkspace.css';
 
 const PAGE = 50;
@@ -36,7 +37,7 @@ const validCounts = (result, size) => result?.selectedCount === size
   && result.changedCount + result.unchangedCount === size;
 const forbidden = error => [401, 403, 428].includes(error?.status);
 
-export default function DirectoryWorkspace({client, role, membership, writable = false, openRecord}) {
+export default function DirectoryWorkspace({client, role, membership, writable = false, openRecord, timeZone, locale}) {
   const {terms} = useWording();
   const [state, setState] = useState(initial);
   const session = useRef(null), destination = useRef(null);
@@ -329,7 +330,7 @@ export default function DirectoryWorkspace({client, role, membership, writable =
             <p>{review.body.operation === 'add' ? 'Add' : 'Remove'} {review.body.field === 'tags' ? 'tag' : 'list membership'} “{review.body.value}”</p>
             <p>{review.preview.selectedCount} selected · {review.preview.changedCount} will change · {review.preview.unchangedCount} unchanged</p>
             <ul aria-label="Selected relationships">{selected.map(row => <li key={row.partyId}>{rowLabel(row)}</li>)}</ul>
-            <p>Review expires at <time dateTime={review.preview.expiresAt}>{new Date(review.preview.expiresAt).toLocaleString()}</time>.</p>
+            <p>Review expires at <time dateTime={review.preview.expiresAt}>{zonedTime(review.preview.expiresAt, timeZone, locale)}</time>.</p>
             <div className="directory-actions">
               <button type="button" disabled={Boolean(busy)} onClick={() => update(token, {review: null, focus: 'preview'})}>Cancel review</button>
               <button type="button" disabled={Boolean(busy)} onClick={() => confirmBulk(review)}>Confirm changes</button>

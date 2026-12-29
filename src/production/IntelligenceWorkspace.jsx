@@ -7,14 +7,12 @@ import './Intelligence.css';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {zonedStamp,zonedTime} from './workspaceTime.js';
 
-export function Time({value,precise=false}){
+export function Time({value,precise=false,zone}){
  const {locale}=useWording();
- const utcDay=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
- const utcTime=new Intl.DateTimeFormat(locale,{hour:'numeric',minute:'2-digit',timeZone:'UTC'});
- const date=new Date(value),exact=value.slice(0,-1).replace('T',' ')+' UTC';
- const label=utcDay.format(date)+' at '+utcTime.format(date).replaceAll('\u202f',' ')+' UTC';
- return <time dateTime={value} title={exact}>{precise?exact:label}</time>;
+ const exact=zonedStamp(value,zone);
+ return <time dateTime={value} title={exact}>{precise?exact:zonedTime(value,zone,locale)}</time>;
 }
 function message(status,cause){
  if(status===403||status===401)return signInAgain(cause)||'Access needs to be checked. Sign out and sign in again if priorities are still unavailable.';
@@ -178,7 +176,7 @@ export function IntelligenceSession({client,access}){
     </button>:null}
    </div>
    <p>Each person sees only their own open tasks. Overdue tasks come first, followed by tasks due today in UTC.</p>
-   {policy.changedAt?<small>Workspace setting updated <Time value={policy.changedAt}/></small>:null}
+   {policy.changedAt?<small>Workspace setting updated <Time value={policy.changedAt} zone={access.timeZone}/></small>:null}
    {!policy.enabled?<div className="intel-line">
     <p>{write?'Turn on priorities for the workspace to review your deadlines.':'An owner or administrator can turn on priorities for this workspace.'}</p>
     <button type="button" className="prod-secondary" onClick={()=>refresh()}>Refresh priorities</button>
@@ -189,7 +187,7 @@ export function IntelligenceSession({client,access}){
     <h2 ref={focus} tabIndex={-1}>My priorities</h2>
     <button type="button" className="prod-secondary" onClick={()=>refresh(list.page)}>Refresh priorities</button>
    </div>
-   <small>Updated <Time value={list.asOf}/>{list.hasMore||list.page>1?' · Page '+list.page:null}</small>
+   <small>Updated <Time value={list.asOf} zone={access.timeZone}/>{list.hasMore||list.page>1?' · Page '+list.page:null}</small>
    {list.items.length?<><p>To edit a task, open its record in {terms.person.plural} &amp; {lower(terms.organization.plural)} or Sales.</p>
     <ol className="intel-list" aria-label="Tasks in due order">
      {list.items.map(item=>{
@@ -199,11 +197,11 @@ export function IntelligenceSession({client,access}){
        <div className="intel-task">
         <div className="intel-description">
          <h3 id={'priority-'+item.taskId}>{item.title}</h3>
-         <div className="intel-date"><strong className={overdue?'intel-late':'intel-today'}>{overdue?'Overdue':'Due today'}</strong><Time value={item.dueAt}/></div>
+         <div className="intel-date"><strong className={overdue?'intel-late':'intel-today'}>{overdue?'Overdue':'Due today'}</strong><Time value={item.dueAt} zone={access.timeZone}/></div>
          <details className="intel-source">
           <summary>Source details</summary>
           <p>{overdue?'The deadline had passed when this list was checked.':'This task is due today in UTC.'}</p>
-          <p>Deadline <Time value={item.dueAt} precise/></p>
+          <p>Deadline <Time value={item.dueAt} zone={access.timeZone} precise/></p>
           <small>Task ID <code>{item.taskId}</code> · Version {item.taskVersion}</small>
          </details>
         </div>
@@ -216,7 +214,7 @@ export function IntelligenceSession({client,access}){
         <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
          <path d="M4 10l4 4 8-9"/>
         </svg>
-        <span><strong>Source verified</strong> · <Time value={verified.verifiedAt}/></span>
+        <span><strong>Source verified</strong> · <Time value={verified.verifiedAt} zone={access.timeZone}/></span>
        </p>:null}
       </li>;
      })}

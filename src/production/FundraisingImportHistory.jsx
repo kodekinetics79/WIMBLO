@@ -7,6 +7,7 @@ import {GIFT_TYPES,GIFT_KINDS,PAYMENT_METHODS,labelOf} from './fundraisingLabels
 import './FundraisingImportHistory.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 const pageSize=10;
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(s);
@@ -106,7 +107,7 @@ function verify(data,selected){
  check(!linked.size&&!payments.size);
 }
 
-function Comparison({data}){
+function Comparison({data,access}){
  const {terms}=useWording(),giftWord=terms.gift.singular,gifts=lower(terms.gift.plural);
  const {original,current,currency}=data;
  const money=n=>currency+' '+centsToDecimal(n);
@@ -129,7 +130,7 @@ function Comparison({data}){
   </div>;
  }
  return <>
-  <p>Batch <code>{data.batchId}</code> · {data.createdAt}</p>
+  <p>Batch <code>{data.batchId}</code> · {zonedTime(data.createdAt,access.timeZone,access.locale)}</p>
   <div className="history-pair">
    <div>Original · {data.count} {gifts} · <strong data-history-total="original">{money(data.totalCents)}</strong></div>
    <div>Still posted · {current.postedCount} {gifts} · <strong data-history-total="current">{money(current.postedCents)}</strong></div>
@@ -215,12 +216,12 @@ export default function FundraisingImportHistory({client,access,currency}){
    </div>:selected?<section aria-label="Batch reconciliation">
     <h3 ref={focus} tabIndex={-1}>Batch reconciliation</h3>
     <button type="button" onClick={()=>load(filter,offset,selected)}>Refresh comparison</button>
-    <Comparison data={data}/>
+    <Comparison data={data} access={access}/>
    </section>:<>
     <h3 ref={focus} tabIndex={-1}>{filter?'Batch search results':'Recent batches'}</h3>
     {!data.batches.length?<p role="status">No matching batches.</p>:null}
     {data.batches.map(b=><div className="history-item" key={b.batchId}>
-     <p>{b.createdAt} · {b.count} {lower(terms.gift.plural)} · {b.currency+' '+centsToDecimal(b.totalCents)}</p>
+     <p>{zonedTime(b.createdAt,access.timeZone,access.locale)} · {b.count} {lower(terms.gift.plural)} · {b.currency+' '+centsToDecimal(b.totalCents)}</p>
      <button type="button" className="prod-secondary" onClick={()=>load(filter,offset,b)}>{'Reconcile '+b.batchId}</button>
     </div>)}
     {offset?<button type="button" onClick={()=>load(filter,offset-pageSize)}>Previous batches</button>:null}

@@ -487,3 +487,15 @@ test('interrupted simulated payout survives route remount, blocks new commands a
  await retry.submit();await tick();assert.equal(retry.calls[0].body,draft.calls[0].body);
  assert.equal(recoveryRef.current,null);assert.match(next.html(),/Change accepted/);
 });
+
+test('planned payment and payout times are shown in the workspace zone, named',async()=>{
+ const zoned={...access,timeZone:'Asia/Riyadh',locale:'en-GB'};
+ const shown=/<time dateTime="2026-12-04T11:00:00.000Z">4 Dec 2026, 14:00 Asia\/Riyadh<\/time>/;
+ const h=session(()=>list(prepared),{access:zoned});await h.mount();
+ assert.match(h.html(),shown);assert.doesNotMatch(h.html(),/ UTC/);
+ const settlement={settlementId:randomUUID(),postingId:null,version:1,status:'unmatched',intentId:null,intentVersion:null,createdAt:at,updatedAt:at,
+  currency:'USD',currencyScale:2,grossMinor:100,feeMinor:0,refundMinor:0,lossMinor:0,netMinor:100};
+ const payouts=setup('default',()=>({settlements:[settlement],page:1,hasMore:false}),{access:zoned,provider:'test',onGuard(){}},'PaymentsSettlements');
+ await payouts.mount();
+ assert.match(payouts.html(),shown);assert.doesNotMatch(payouts.html(),/ UTC/);
+});

@@ -9,6 +9,7 @@ import FundraisingEmailReceipt from './FundraisingEmailReceipt.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
+import {dayOf} from './workspaceTime.js';
 
 // Receipt register plus the print view. Prepared receipts are reviewed here, then issued (printed and hand-signed) or voided.
 export default function FundraisingReceipts({client,access,currency,locale,seed=null,today}){
@@ -56,7 +57,7 @@ export default function FundraisingReceipts({client,access,currency,locale,seed=
         <th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>{receipts.map(item=><tr key={item.receiptId}><td>{item.receiptNumber||'Not issued'}</td><td>{item.snapshot?.recipient?.displayName||'Donor'}</td><td>{item.snapshot?.gift?.giftDate||'—'}</td>
           <td className="fr-num">{money(item.monetaryCents)}</td><td>{statusBadge(item.status,RECEIPT_STATUSES)}{isSuperseded(client,item,policy)?<small className="fr-help"> Superseded</small>:null}</td><td>{item.issueDate||'—'}</td>
-          <td><button type="button" className="prod-secondary" aria-label={`View receipt ${item.receiptNumber||'prepared '+item.createdAt?.slice(0,10)}`}
+          <td><button type="button" className="prod-secondary" aria-label={`View receipt ${item.receiptNumber||'prepared '+dayOf(item.createdAt,access.timeZone)}`}
              onClick={()=>setSelectedId(item.receiptId)}>View receipt</button></td></tr>)}</tbody>
       </table></div>)}
     <FundraisingAnnualReceipts client={client} access={access} locale={locale} today={today} seed={seed} hasProfile={profile.status==='ready'&&Boolean(profile.data)} onOpen={setAnnualId}/>
