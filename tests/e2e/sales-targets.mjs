@@ -170,7 +170,8 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
   await noOverflow(page);
   await assertNotCovered(page,banner);
   if(mobile){
-   await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+   // The keyboard walk above can stop on the skip link, which drops over the menu button while it has focus.
+   await page.evaluate(()=>{document.activeElement.blur();window.scrollTo({top:0,behavior:'instant'});});
    await button(page,'Menu, open navigation').click();
    const drawer=page.getByRole('complementary',{name:'Workspace navigation'});
    await assertTopmost(button(drawer,'Done'),'Done at '+width);
