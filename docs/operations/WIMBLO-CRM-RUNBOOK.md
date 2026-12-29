@@ -93,6 +93,20 @@ Provision a third, non-runtime migration owner. It may be `NOSUPERUSER`, but it 
 
 Migrations are run by the operator, not on deploy: `render.yaml` has no `preDeployCommand` and does not declare `MIGRATION_DATABASE_URL`, so no Render environment holds the schema-owner (`BYPASSRLS`) credential. Before promoting a release, run `npm run migrate:saas:production` from an operator environment with `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` set, confirm it reports the expected schema version, then deploy. Deploying code that needs a newer schema than the database has will fail readiness, so migrate first. `tests/ci-render-blueprint.test.js` pins this arrangement. With the blueprint non-activating (`autoDeploy: false`), nothing has run on Render.
 
+### Running the migration from GitHub
+
+The **Migrate production database** workflow (`.github/workflows/migrate-production.yml`) runs the same command from GitHub, so the URLs are saved once instead of pasted each time. It starts only by hand and applies the migrations on `main`; then deploy that same commit. The web service still never holds the owner credential.
+
+One-time setup, in the GitHub repository:
+
+1. **Settings → Branches** (or **Rules**): protect `main` — require a pull request, block force pushes and deletion. Whatever is on `main` runs with the owner credential.
+2. **Settings → Environments**: create an environment named `production-database`.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags**, then **Add deployment branch or tag rule** with ref type **Branch** and name `main`. Do this before adding secrets: without it, a workflow on any branch could read them.
+4. In the same environment, turn on **Required reviewers** (yourself is enough; leave self-review allowed) and turn off **Allow administrators to bypass configured protection rules**. Each run then waits for a click.
+5. Add three environment secrets (not repository secrets): `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`. All three must name the same host, port and database, with three different roles. Each needs the direct (not `-pooler`) host and `sslmode=verify-full`; Neon's copied string says `sslmode=require`, so change it.
+
+To run it: **Actions → Migrate production database → Run workflow**, with `main` selected. Success prints `"schemaVersion"`. This repository is public, so its run logs are public: in GitHub Actions the command prints only the schema and migration versions, and on failure the migration number and error codes. For the full message, run the command from your own terminal.
+
 ## Health and readiness
 
 - `/health` is process liveness and deliberately works on Render's internal HTTP health probe without forwarded TLS headers: it is registered ahead of the HTTPS gate in `server/production/app.js`, returns a static body, and touches no database, so the probe does not wake a scale-to-zero database. `render.yaml` sets `healthCheckPath: /health`.
@@ -141,11 +155,37 @@ Procedure:
 
 Slug uniqueness is enforced by the application, not by a database constraint: the `tenants` table has no slug column. The command takes advisory locks on the slug and key, then looks the slug and key up in earlier `tenant.provisioned` rows of `wimblo_platform.control_audit`. A tenant created any other way (direct SQL, `bootstrap:saas:production`) is invisible to that check, so provision additional tenants only through this command. The unit tests for the command (`tests/production-tenant-provisioning.test.js`, `tests/production-tenant-provisioning-cli.test.js`) are the only evidence this repository has for it; it has not been run against a real PostgreSQL, and the end-to-end invitation acceptance (sign-up, MFA enrolment, first sign-in) for a provisioned owner is UNVERIFIED.
 
+## Platform operators and the platform console
+
+The console at `/platform` lists every workspace (name, status, member count, modules, creation date), changes a workspace between active, suspended and legal hold with a recorded reason, and shows the platform activity log. It cannot read any workspace's business data. Suspension and legal hold end member sign-in, existing sessions, CRM connections and background jobs for that workspace. Creating a workspace stays in `provision:tenant`; closing, exporting and deleting one are not built.
+
+Operators are a separate identity from any workspace member. Grant and revoke them only from an operator environment holding the migration credential:
+
+Read the secrets with a silent prompt (see "Operator commands and secrets"), run the command, then unset them. `revoke` needs only `MIGRATION_DATABASE_URL`.
+
+```
+for name in MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD; do printf '%s: ' "$name"; read -rs "$name"; echo; export "$name"; done
+
+PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... OPERATOR_NAME=... npm run platform:operator -- grant
+
+PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... npm run platform:operator -- revoke
+
+unset MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD
+```
+
+`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 14 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. The "Operator password reset" script below also accepts an operator's address; the authenticator is still required and open console sessions end. There is no authenticator reset: revoke and grant a new address.
+
+Before deploying schema 92, check the live database (nothing here has been run against it):
+
+1. Neither web role (tenant or control) may be a member of any other role, or be able to reach a table, view or definer function that is not on its list, in any schema. Neither may own anything, hold TRUNCATE-class rights, or have CREATEDB, CREATEROLE or REPLICATION. Otherwise the new start-up check stops the web from starting and names what it found. `migrate:saas:production` refuses memberships, attributes, ownership and grants in other schemas before it changes the schema. Roles created in the Neon console are members of `neon_superuser`. `SELECT m.member::regrole, m.roleid::regrole FROM pg_auth_members m WHERE m.member IN ('<tenant role>'::regrole,'<control role>'::regrole);` must return no rows.
+2. `DATABASE_URL` should not be a transaction-pooling endpoint (for Neon, a `-pooler` host): the tenant scope is a session setting.
+3. Migrate with `npm run migrate:saas:production`, which also grants the control role its access to the new tables and functions.
+
 ## Owner invitation links
 
-With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`).
+With `INVITATION_DELIVERY=link` the owner who creates an invitation is shown the link once (see `RENDER-SETUP.md`). With `email` the link goes straight to the invited address and the limit below does not apply.
 
-Accepted limit, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
+Accepted limit of `link`, **pending the owner's decision**: whoever creates an invitation holds its token. It is not true that an owner cannot discover accounts.
 
 - Using the link while signed out tells the issuer whether the invited email already has a Wimblo account (refused with 409).
 - If it has none, the same step creates that account, with a password and authenticator the issuer chose.
@@ -155,9 +195,107 @@ Closing it needs delivery straight to the invited address, or another proof that
 
 The page removes the code from the address bar before its first request, but the original visit may remain in browser-wide history. If the invitation is unused, that entry works for up to 72 hours. Revoke the invitation if a link may have been seen.
 
+## Online giving (Stripe test mode only)
+
+Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 95 must be in place first.
+
+In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed` (event registrations), and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added, and one made before schema 100 needs `charge.dispute.closed`. An endpoint for your own account only never reports a gift.
+
+An owner or administrator starts the charity's Stripe account with `POST /api/giving/account/onboarding` and opens the returned link. The link works once and briefly; ask again for a new one, the account stays the same. A stored account cannot be replaced.
+
+### Monthly gifts
+
+Off unless the web process also has `GIVING_MONTHLY=on`. **Turn it on only after the webhook endpoint listens to `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`.** Without them Stripe charges supporters every month and Wimblo records at most the first payment. Any value other than `on`, `off` or empty stops the web from starting. Turning it off only stops new monthly gifts: those that run go on, are still recorded, and can still be stopped.
+
+- Stripe charges each month on the charity's own account. Every paid invoice becomes one donation in "Waiting to be recorded", and staff record each one by hand; the gift is of kind `recurring`. The first month is reported by both the checkout and its invoice, and is counted once.
+- Staff see each monthly gift under Payments, Online giving: active, payment failing or stopped, and since when. The list shows 100 at a time; "Load more monthly gifts" brings the rest. Whether and how often Stripe retries a failed payment is set in the charity's Stripe account.
+- An owner or administrator stops one with "Stop monthly gift". It ends at once and refunds nothing. "Stripe did not confirm this" means the state is unknown: try again or look in Stripe. The request is in the audit log as `giving.monthly.stop`. This also works while Payments is suspended or retiring, when nothing else in online giving can be changed. It does not work once Payments is disabled or CRM Core is suspended: stop the gifts first, or stop them in Stripe.
+- The supporter stops their own at `<APP_ORIGIN>/give/<page>/manage`, which leads to Stripe's customer portal. They enter the email address they gave with, and Stripe emails them the link that opens it. Wimblo makes the portal settings on the charity's account at the first monthly gift, marked `wimblo_portal: monthly`. Do not switch them off in Stripe: links already sent to supporters would stop working. The page keeps working after a giving page is closed or the workspace is suspended.
+- A `server_error` log line with route `/give/:slug/manage` means supporters cannot reach the portal. Stop gifts for them until it is fixed.
+- A `giving_invoice_rejected` log line means an invoice of a known monthly gift was not recorded. It names the workspace, the invoice and the reason: `currency` (not the currency of the gift), `nothing_taken`, `paid_by_hand`, or `subscription` (a second subscription in Stripe carries the label of this gift). Look the invoice up in the charity's Stripe account; if money was received, record the gift by hand under Fundraising.
+- The portal covers the charity's whole Stripe account. A supporter who signs in can also see and stop other subscriptions that the same Stripe customer has there, not only those from Wimblo. Tell a charity that sells other subscriptions on that account.
+- Closing a giving page, or suspending Payments or the workspace, does not stop monthly gifts. Nobody can stop them from Wimblo while the workspace itself is suspended, so stop each one first.
+
+#### Test-mode checklist
+
+Not yet done against a real Stripe test account. Do it before `GIVING_MONTHLY=on` in any shared environment.
+
+1. Give monthly with a test card. One donation appears, not two, and the gift shows as active.
+2. Resend `invoice.paid` and `checkout.session.completed` from the Stripe dashboard. Still one donation.
+3. Move a test clock on by a month, or pay a second invoice. A second donation appears.
+4. Make a payment fail. The gift shows "Payment failing since".
+5. Open `/give/<page>/manage`, sign in with the emailed link and stop the gift. It shows as stopped.
+6. **Start two monthly gifts with one email address, then open the portal. Note which of them it can reach.** Each checkout makes its own Stripe customer, so it may be only one. If so, supporters need the charity to stop the other; decide on this before going further.
+7. On the charity's account, add a subscription that is not from Wimblo to the same Stripe customer. Confirm what the portal shows of it.
+8. Suspend Payments, then stop a gift as an administrator.
+
+## Campaign email
+
+Off unless the web process has `CAMPAIGN_EMAIL_DELIVERY=email`. It then also needs all three of these, or the web does not start:
+
+- `POSTMARK_SERVER_TOKEN`, the same token as for invitations.
+- `CAMPAIGN_EMAIL_FROM`, a sender address or domain that Postmark has verified. Every workspace sends from it; each campaign adds its own sender name and reply address.
+- `CAMPAIGN_EMAIL_STREAM`, the ID of a Postmark **broadcast** stream. `outbound`, the transactional stream, is refused.
+
+`render.yaml` does not set any of them. Schema 98 must be in place first. While it is off, staff can still see who would receive a campaign, but nothing can be started or continued.
+
+Create the broadcast stream with Postmark's custom unsubscribe handling, so that Postmark does not add its own link. Otherwise people can opt out at Postmark and Wimblo does not learn of it.
+
+### Sending
+
+- An owner or administrator opens an approved campaign, checks the list of who will and will not receive it, and presses "Send campaign". A campaign is sent once; to write again, make a new campaign.
+- The open browser page asks for one batch after another. Closing it pauses the work. "Continue sending" carries on from where it stopped.
+- Each person is checked again just before their message leaves. Those who may not be emailed are skipped, with the reason shown.
+
+| Shown as | Meaning | Sent again? |
+| --- | --- | --- |
+| Sent | Postmark accepted it. This does not prove that it arrived. | No |
+| Skipped | The person may not be emailed. | No |
+| Refused by the email provider | Postmark holds the address as bounced, complained or suppressed. | No |
+| Not sent | Postmark clearly refused the message, so it did not leave. Sending stops. | Yes, with "Continue sending" |
+| Unconfirmed | No clear answer, or the server stopped in between. It may have arrived. Sending stops. | Never |
+
+Many "Not sent" usually mean a wrong token, sender or stream. Fix that before continuing. For "Unconfirmed", look the message up in Postmark's activity.
+
+- `campaign_email_failed` in the log means that Postmark did not accept a message. `campaign_outcome_not_saved` means that the answer could not be stored; it names the workspace, the send, the position in the list and the real outcome. Neither holds an address.
+- An opt-out recorded after a message's check but before Postmark accepts it does not stop that one message. This window is at most 10 seconds, and every later message sees the opt-out.
+- A restore to an earlier point forgets the sends and opt-outs made after it: a campaign could go out twice, and people who unsubscribed could be emailed again. Before the restored web starts, unset `CAMPAIGN_EMAIL_DELIVERY`. Set it again only after comparing sends and unsubscribes since the restore point with Postmark's activity and recording the missing opt-outs.
+- To stop a send, close the page or press "Pause sending". To stop all of them, unset `CAMPAIGN_EMAIL_DELIVERY` and restart the web. What was already handed to Postmark cannot be taken back.
+
+### Unsubscribing
+
+Every message has its own link to `<APP_ORIGIN>/unsubscribe/...`, in the text and in the `List-Unsubscribe` headers. Opening the page changes nothing; the button, or the unsubscribe button of a mail program, records the opt-out. It keeps working when campaign email is off, so do not remove the web address that sent the messages.
+
+### Before the first real send
+
+Not yet done against real Postmark. Use a test workspace whose only recipients are your own addresses.
+
+1. Send a campaign to two mailboxes. Each gets one message, in the broadcast stream, with only Wimblo's link.
+2. Unsubscribe one with the link and the other with the mail program's button. Both show as unsubscribed, and a new campaign skips them.
+3. Try a wrong stream ID. The message shows as "Not sent" and leaves after the ID is fixed.
+4. Have the owner confirm the postal address and wording that the law requires where the recipients live.
+
+## Donor portal
+
+Schema 101. Run the migration and the role grants together (the normal migrate command does both). No new setting: donors sign in with a link sent by the system email already configured (Postmark token, sender and `APP_ORIGIN`). Without system email the portal cannot be opened.
+
+An owner or administrator opens it under Fundraising, Settings, Donor portal, and shares the address shown (`<APP_ORIGIN>/donor/<slug>`). While it is closed no donor page or session answers. It also needs the fundraising pack enabled. Stopping a monthly gift from the portal needs the online giving configuration.
+
+A link works once, for 15 minutes; an address gets at most three in any 15 minutes and twenty in 24 hours, and the page looks the same when the limit is reached, so someone who receives nothing should check spam, wait 15 minutes and ask again. A donor's Stop withdraws every email address on their record; their Yes covers only the address they signed in with, and only when it is the primary one. A session lasts one hour. The donor sees gifts, receipts and email choices only when the address belongs to exactly one living person record; an address shared by several records, or held by an organization, shows only that address's own monthly gifts. Staff who enter an address on a person record are giving its owner access to that person's giving, so correct wrong addresses promptly. Online donations that have not yet been recorded as gifts are not listed. Request limits are held in one web process.
+
 ## Operator password reset
 
-Wimblo sends no reset email and has no "forgot password" form that takes an address. Only an operator with command-line access to the server can start a reset. The link works once, for 30 minutes. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+A reset link works once, for 30 minutes. With `INVITATION_DELIVERY=email` a person with two-step verification can ask for one by email from the sign-in page ("Forgotten password?"). In every other case, and whenever email is off, only an operator with command-line access to the server can start a reset. Completing it sets the new password, ends every session of that person in every workspace, and keeps two-step verification. It never grants access, changes a role or reactivates a suspended person.
+
+### Reset by email
+
+- Only an active account with two-step verification is sent a link. The reply on screen is the same whether or not the account exists, so tell a person who receives nothing to contact an operator.
+- At most 3 emails per account in 24 hours, also limited to 10 requests per network address in 5 minutes.
+- The audit row is `identity.password_reset.issued` with operator `self-service`. A new request cancels the earlier link.
+- A failed send is logged twice, as `password_reset_email_failed` and `password_reset_request_failed`; any other failure only as the second. Neither holds the address or the link. A failed send still counts toward the three a day.
+- A request never cancels a link an operator issued that still works; nothing is emailed until it expires or is used.
+- Requests are handled one at a time. Past 100 waiting, further ones are dropped and `password_reset_requests_dropped` is logged once, which means someone is flooding the route or the database is slow.
+- Anyone who has both the mailbox and the authenticator can take over the account. The identity check below applies to operator resets only.
 
 ### Identity check (proposal)
 
@@ -302,3 +440,21 @@ Keep these states separate: implemented, locally verified, CI/PR, merged, deploy
 ## Grants pack
 
 The grants pack (`/api/grants`) is described in `docs/operations/GRANTS-PACK-V1.md`. It has never been run against a real PostgreSQL; do not enable it for a tenant holding real grant data until `npm run verify:postgres-boundaries` and the foundation verifier have passed on a disposable PostgreSQL 17 database.
+
+## Automation
+
+Schema 102. Run the migration and the role grants together (the normal migrate command does both). No new setting, service or `render.yaml` change.
+
+An owner or administrator switches the three fixed rules on under Settings: a thank-you task after a gift, a task when a recurring payment fails, and a task before a membership lapses. Every rule is off until then. Rules only create follow-up tasks; they send nothing and move no money.
+
+Automation runs inside the web service, not the worker: after a signed-in request or a payment provider event it checks that workspace, at most every ten minutes after read requests. A workspace nobody uses gets its membership-lapse tasks at the next sign-in. A payment that fails and recovers between two checks gets no task. Gifts recorded before a rule was switched on get none, and only gifts recorded in the last 30 days are looked at.
+
+## Donations reported by another system
+
+Schema 103. Run the migration and the role grants together (the normal migrate command does both). No new setting, service or `render.yaml` change.
+
+`POST /api/v1/donations` takes a signed donation from any gateway, form tool or website, with the credential an owner issues under Workspace connection. How to sign and send one is in `docs/operations/custom-connection.md`. No credential can send donations until an owner allows it there, and a rotated one must be allowed again. Allowing and stopping are in the audit log.
+
+A report waits under Payments, Online giving, marked as not checked by Wimblo. It posts nothing and sends nothing until a person records it. It works without a Stripe key. The first report also fixes the workspace's Fundraising currency, as a giving page does.
+
+A misused credential can fill the queue, at most 120 requests per address in 5 minutes. Stop its donations or revoke it. Reports already taken cannot be deleted; an owner or administrator dismisses them one at a time, which is also audited.

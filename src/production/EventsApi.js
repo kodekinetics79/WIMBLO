@@ -2,6 +2,7 @@ import {formatSalesAmount,parseSalesAmount,salesScale} from '../../shared/salesM
 import {PAYMENT_STATUS_CODES} from '../../shared/paymentStatus.js';
 import {isBuiltIn,lower,resolveTerms,withArticle} from '../../shared/organizationWording.js';
 export const registrationLabels={confirmed:'Confirmed',waitlisted:'Waitlisted',checked_in:'Checked in',cancelled:'Cancelled'};
+export const onlineLabels={held:'Payment not finished',confirmed:'Confirmed, not yet added',full:'No place was left',review:'Refunded in full',released:'Released'};
 export const activityLabels={created:'Event created',registered:'Registration confirmed',waitlisted:'Added to waitlist',promoted:'Promoted from waitlist',
  cancelled:'Registration cancelled',checked_in:'Checked in',closed:'Event closed'};
 
@@ -16,9 +17,9 @@ const priced=ticket=>ticket.priceMinor===0?ticket.currency===null&&ticket.curren
  positive(ticket.priceMinor)&&salesScale(ticket.currency)!==null&&salesScale(ticket.currency)===ticket.currencyScale;
 // Owed is price less credits while the seat is confirmed, and nothing when waitlisted or cancelled.
 function owes(row,price){
- const {creditMinor,creditVersion,dueMinor,status}=row;
+ const {creditMinor,creditVersion,dueMinor,status,onlineMinor=0}=row;
  return count(creditMinor)&&count(creditVersion)&&creditMinor<=price&&(creditVersion>0||creditMinor===0)&&(price>0||creditVersion===0)&&
-  dueMinor===(['confirmed','checked_in'].includes(status)?price-creditMinor:0);
+  count(onlineMinor)&&dueMinor===(['confirmed','checked_in'].includes(status)?Math.max(price-creditMinor-onlineMinor,0):0);
 }
 function check(ok,message='Could not verify event data.'){if(!ok)throw new Error(message);}
 
@@ -53,6 +54,7 @@ function verifyDetail(detail,eventId){
   check(id(row.registrationId)&&!ids.has(row.registrationId)&&id(row.partyId)&&text(row.displayName)&&positive(row.version)&&instant(row.createdAt));
   check(typeof row.status==='string'&&Object.hasOwn(registrationLabels,row.status)&&tickets.has(row.ticketTypeId));
   check(row.recordedName===undefined||text(row.recordedName)&&id(row.personPartyId));
+  check(row.online===undefined||typeof row.online==='boolean');
   check(owes(row,tickets.get(row.ticketTypeId).price));
   ids.add(row.registrationId);
   check(row.status==='checked_in'?instant(row.checkedInAt):row.checkedInAt===null);
@@ -75,6 +77,10 @@ function verifyDetail(detail,eventId){
   check(['created','closed'].includes(item.action)?item.registrationId===null:ids.has(item.registrationId));
   activityIds.add(item.activityId);
  }
+ const {publicPage=null,online=[]}=detail;
+ check(publicPage===null||['open','closed'].includes(publicPage.status)&&/^[a-z0-9-]{8,80}$/.test(publicPage.slug)&&count(publicPage.dailyLimit));
+ check(Array.isArray(online)&&online.every(row=>id(row.onlineId)&&tickets.has(row.ticketTypeId)&&text(row.name)&&typeof row.email==='string'&&
+  Object.hasOwn(onlineLabels,row.status)&&count(row.amountMinor)&&typeof row.paid==='boolean'&&count(row.refundedMinor)&&typeof row.disputed==='boolean'&&typeof row.added==='boolean'&&(row.overdue===undefined||typeof row.overdue==='boolean')&&(row.amountMinor===0||salesScale(row.currency)!==null)));
  return detail;
 }
 
@@ -122,7 +128,26 @@ export function eventCommand(action,detail,registration,fields,terms=resolveTerm
  const event=detail?.event,eventId=event?.eventId,registrationId=registration?.registrationId;
  const command=(suffix,body)=>({action,eventId,registrationId,path:'/events'+(eventId?'/'+eventId:'')+suffix,body:{requestId:crypto.randomUUID(),...body}});
  if(action==='create')return command('',creation(fields));
- check(id(eventId)&&event.status==='open','This event is closed.');
+ // People who registered on the public page are still added, released or cancelled after closing.
+ check(id(eventId)&&(event.status==='open'||action==='add-online'||action==='release-online'||
+  action==='cancel'&&detail.registrations.some(r=>r.registrationId===registrationId&&r.online)),'This event is closed.');
+ if(action==='public-page'){
+  const {status}=registration,limit=fields.dailyLimit;
+  if(status!=='open'||limit===undefined||limit==='')return command('/public-page',{status});
+  const dailyLimit=Number(limit);
+  check(Number.isInteger(dailyLimit)&&dailyLimit>=1&&dailyLimit<=10000,'Enter a daily limit from 1 to 10,000.');
+  return command('/public-page',{status,dailyLimit});
+ }
+ if(action==='add-online'||action==='release-online'){
+  const row=detail.online.find(r=>r.onlineId===registration.onlineId);
+  check(row,'Refresh this registration and try again.');
+  const online=(suffix,body)=>({...command('/online/'+row.onlineId+suffix,body),registrationId:undefined});
+  if(action==='release-online')return row.added&&row.status==='confirmed'?{...online('/release',{}),dismiss:true}:online('/release',fields.checked?{checked:true}:{});
+  check(row.status==='confirmed','Only a confirmed registration can be added.');
+  const partyId=fields.person?.partyId;
+  check(id(partyId),isBuiltIn(terms.person.singular)?`Select ${withArticle(lower(terms.person.singular))} from the results.`:`Select one of the ${lower(terms.person.plural)} from the results.`);
+  return online('/add',{partyId});
+ }
  if(action==='close')return command('/close',{expectedVersion:event.version});
  if(action==='register'){
   const partyId=fields.person?.partyId,ticketTypeId=fields.ticketTypeId;
@@ -173,8 +198,8 @@ export function createEventsApi(client){
    const result=await client.request(path,{method:'POST',body,signal});
    check(result.requestId===body.requestId&&id(result.eventId)&&(!eventId||eventId===result.eventId));
    check(typeof result.replayed==='boolean'&&typeof result.alreadyCheckedIn==='boolean'&&(action==='check-in'||!result.alreadyCheckedIn));
-   check(['create','close'].includes(action)?result.registrationId===null:id(result.registrationId)&&(!registrationId||result.registrationId===registrationId));
-   check(result.promotedRegistrationId===null||['cancel','register'].includes(action)&&id(result.promotedRegistrationId)&&result.promotedRegistrationId!==result.registrationId);
+   check(['create','close','public-page','release-online'].includes(action)?result.registrationId===null:id(result.registrationId)&&(!registrationId||result.registrationId===registrationId));
+   check(result.promotedRegistrationId===null||['cancel','register','release-online'].includes(action)&&id(result.promotedRegistrationId)&&result.promotedRegistrationId!==result.registrationId);
    return result;
   }
  };
@@ -197,8 +222,15 @@ export function saveMessage(command,result,detail){
  check(event.eventId===result.eventId);
  if(command.action==='create')return result.replayed?'Event already created.':'Event created.';
  if(command.action==='close'){check(event.status==='closed');return 'Event closed.';}
+ if(command.action==='public-page'){
+  // A replayed request may be older than the page's present state.
+  check(detail.publicPage);
+  return 'Public registration page turned '+(detail.publicPage.status==='open'?'on.':'off.');
+ }
+ if(command.action==='release-online')return command.dismiss?'Removed from the list.':'Place released.'+promotionMessage(result,detail);
  const row=registrations.find(r=>r.registrationId===result.registrationId);
  check(row);
+ if(command.action==='add-online'){check(row.partyId===command.body.partyId);return identity(row)+' added to the event.';}
  if(command.action==='register'){
   check(row.partyId===command.body.partyId&&row.ticketTypeId===command.body.ticketTypeId);
   return identity(row)+' · '+registrationLabels[row.status]+'.'+promotionMessage(result,detail);

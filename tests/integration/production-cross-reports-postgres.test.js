@@ -119,7 +119,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
   };
   const assess=async(enrollment_id,currency,currency_scale,amount_minor,statuses=['assessed'])=>{
    for(const [index,status] of statuses.entries())await put(db,'membership_dues',{...own,enrollment_id,term_version:1,version:index+1,enrollment_version:1,status,
-    amount_minor,currency,currency_scale,reason:'Seeded',actor_identity_id:actor,request_id:randomUUID(),at:`${day(50)}T10:00:00Z`});
+    amount_minor,currency,currency_scale,reason:'Seeded',actor_identity_id:actor,request_id:randomUUID(),at:`${day(50)}T10:00:00Z`,due_on:day(200)});
   };
   // One settlement and its links to a dues record. The last link is the settlement's current one.
   const settle=async(enrollment_id,currency,currency_scale,net,{posted=true,links=[true]}={})=>{
@@ -197,7 +197,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
  // The payment link is made through the real screens' API, so that it names the dues version a reader reviewed.
  await t.test('a link to dues that were since reassessed, or to a cancelled membership, is not shown',async()=>{
   const key=()=>({requestId:randomUUID()}),reason='Local reporting check';
-  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Linked',description:'Local',active:true});
+  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Linked',description:'Local',active:true,graceDays:0});
   const linkedDues=async name=>{
    const partyId=(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
    const {enrollmentId}=await owner('/api/membership/enrollments',{...key(),partyId,partyVersion:1,planId:plan,planVersion:1,startsOn:day(5),endsOn:day(-30),reason});
@@ -230,7 +230,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
  // A posted settlement never changes, so what was refunded or lost afterwards has to come off the report's total.
  await t.test('settled dues take off refunds and losses made after posting, once, and leave open disputes out',async()=>{
   const key=()=>({requestId:randomUUID()}),reason='Local reporting check';
-  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Refunded',description:'Local',active:true});
+  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'Refunded',description:'Local',active:true,graceDays:0});
   const linked=async(name,{due=5000,refundedBefore=0}={})=>{
    const partyId=(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
    const {enrollmentId}=await owner('/api/membership/enrollments',{...key(),partyId,partyVersion:1,planId:plan,planVersion:1,startsOn:day(5),endsOn:day(-30),reason});
@@ -275,7 +275,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
  // Hand payments are recorded through the real screens' API.
  await t.test('settled dues also list money recorded by hand: what is still held, once a term, and never as a test',async()=>{
   const key=()=>({requestId:randomUUID()}),reason='Local reporting check',offline='/api/payments/offline';
-  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'By hand',description:'Local',active:true});
+  const {planId:plan}=await owner('/api/membership/plans',{...key(),expectedVersion:0,name:'By hand',description:'Local',active:true,graceDays:0});
   const member=async name=>{
    const partyId=(await owner('/api/crm/people',{firstName:name,lastName:'Local',displayName:name+' Local',status:'active'},201)).party.partyId;
    const {enrollmentId}=await owner('/api/membership/enrollments',{...key(),partyId,partyVersion:1,planId:plan,planVersion:1,startsOn:day(5),endsOn:day(-30),reason});
@@ -351,7 +351,7 @@ test('Cross-module reports add each record once and follow each source',{timeout
     }
     assert.ok(waiting,'the report is running and waiting for the gifts table');
     // A membership plan reads no gifts and, like every save, needs the workspace's write gate.
-    await owner('/api/membership/plans',{requestId:randomUUID(),expectedVersion:0,name:'Saved meanwhile',description:'Local',active:true});
+    await owner('/api/membership/plans',{requestId:randomUUID(),expectedVersion:0,name:'Saved meanwhile',description:'Local',active:true,graceDays:0});
     assert.equal(done,false,'the save finished while the report was still running');
    }finally{await db.query('ROLLBACK');}
   });}finally{await blocker.end();}
@@ -477,8 +477,8 @@ test('Cross-module reports add each record once and follow each source',{timeout
    for(const [version,action] of [[1,'enroll'],[2,'renew']])
     await insert('membership_terms','enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id',
      `${id('m','n')},${version},'${action}',${id('plan','(n-1)%100+1')},1,${id('p','n')},1,${on},${on}+${version*365},'Seeded',${id('actor',1)},${id('termq'+version,'n')}`);
-   await insert('membership_dues','enrollment_id,term_version,version,enrollment_version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at',
-    `${id('m','n')},1,1,2,'assessed',1000+n,'SAR',2,'Seeded',${id('actor',1)},${id('dueq','n')},${at}`);
+   await insert('membership_dues','enrollment_id,term_version,version,enrollment_version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at,due_on',
+    `${id('m','n')},1,1,2,'assessed',1000+n,'SAR',2,'Seeded',${id('actor',1)},${id('dueq','n')},${at},${on}`);
    await insert('payment_settlements','settlement_id,version,action,status,intent_id,intent_version,posting_id,currency,currency_scale,gross_minor,fee_minor,refund_minor,loss_minor,net_minor,actor_identity_id,request_id',
     `${id('st','n')},1,'post','posted',${id('i','n')},1,${id('post','n')},'SAR',2,1001+n,1,0,0,1000+n,${id('actor',1)},${id('stq','n')}`);
    await insert('payment_source_events','settlement_id,version,kind,enrollment_id,term_version,source_version,linked,actor_identity_id,request_id',

@@ -107,7 +107,7 @@ jobs:
         part: ['1/2', '2/2']
     env:
       DB_PART: ${{ matrix.part }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     services:
       postgres:
         image: postgres:17-alpine

@@ -4,7 +4,7 @@ import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
 import {refuseForRole,refuseStaleSignIn,roleCheck} from './recentSignIn.js';
 
-const cookieValue=(header,name)=>String(header||'').split(';').map(value=>value.trim()).map(value=>value.split('=')).find(([key])=>key===name)?.slice(1).join('=')||null;
+export const cookieValue=(header,name)=>String(header||'').split(';').map(value=>value.trim()).map(value=>value.split('=')).find(([key])=>key===name)?.slice(1).join('=')||null;
 const forbidden=message=>persistenceFail(PERSISTENCE_CODES.ISOLATION,message);
 const unauthenticated=()=>{const error=new Error('Authentication is required.');error.status=401;error.code='AUTHENTICATION_REQUIRED';throw error;};
 const publicIdentity=identity=>({identityId:identity.identityId,normalizedEmail:identity.normalizedEmail,displayName:identity.displayName,status:identity.status});
@@ -54,7 +54,14 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
   if(Object.keys(req.query).length||!req.is('application/json'))persistenceFail(PERSISTENCE_CODES.INVALID,'Use a JSON request without query parameters.');
   next();
  };
- // Finishes a reset an operator started from the command line. Nothing here starts one, and it signs nobody in.
+ // Starting a reset here is by email only; without email delivery an operator starts one from the command line.
+ if(passwordReset)app.get('/api/auth/password-reset',(req,res)=>res.json({email:passwordReset.emailEnabled===true}));
+ if(passwordReset?.emailEnabled)app.post('/api/auth/password-reset/request',bodyOnly,(req,res)=>{
+  if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
+  void passwordReset.request(req.body);
+  res.status(202).json({ok:true});
+ });
+ // Finishes a reset. It signs nobody in.
  if(passwordReset)app.post('/api/auth/password-reset/complete',bodyOnly,async(req,res)=>{
   if(req.get('Origin')!==appOrigin)return forbidden('The request origin was refused.');
   res.json(await passwordReset.complete(req.body));
@@ -70,6 +77,7 @@ export function installProductionAuthRoutes(app,{identityService,mfaService,sess
    res.status(201).json(result);
   }catch(error){
    if(error?.code!==PERSISTENCE_CODES.UNAVAILABLE)throw error;
+   if(error.detail?.delivery==='limit')return res.status(429).json({code:'INVITATION_LIMIT',error:'Invitation limit reached. Try again tomorrow.'});
    if(error.detail?.delivery==='disabled')return res.status(503).json({code:'INVITATION_DELIVERY_DISABLED',error:'Invitation delivery is unavailable.'});
    if(error.detail?.delivery==='unconfirmed')return res.status(503).json({code:'INVITATION_DELIVERY_UNCONFIRMED',error:'Delivery could not be confirmed. Check pending invitations.'});
    throw error;

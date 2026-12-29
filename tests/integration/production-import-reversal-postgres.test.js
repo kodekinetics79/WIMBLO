@@ -284,3 +284,27 @@ test('fresh PostgreSQL recovery preserves typed mappings, retirement history and
  const restored=await createTargetRepository();
  assert.equal((await verifyRestore({manifest,source:repository,restored})).verified,true);
 });
+
+test('real PG imports and reverses 10,000 people within the application pool limits',async t=>{
+ const f=await fixture(t),{a,service}=f;
+ const many=prefix=>PEOPLE+Array.from({length:10000},(_,i)=>`${prefix}-${i},Synthetic ${prefix} ${i},Synthetic,${prefix}${i}\n`).join('');
+ const timed=async(label,work)=>{const started=process.hrtime.bigint(),result=await work();t.diagnostic(`${label}: ${Math.round(Number(process.hrtime.bigint()-started)/1e6)} ms`);return result;};
+ // Existing records first, so duplicate detection runs against a populated tenant.
+ await f.importBatch(a,'people',many('seed'),'seed-source');
+ const input={...a,entityType:'people',csv:many('bulk'),sourceSystem:SOURCE,idempotencyKey:randomUUID()};
+ const preview=await timed('preview',()=>service.previewEntity(input));
+ assert.equal(preview.insertedCount,10000);
+ const batch=await timed('commit (write transaction)',()=>service.commitEntity({...input,batchId:preview.batchId,expectedVersion:preview.version,expectedSourceSha256:preview.sourceSha256}));
+ assert.equal(batch.status,'committed');assert.equal(batch.insertedCount,10000);
+ const review=await timed('reversal review',()=>f.review(a,batch));assert.equal(review.reversedCount,10000);
+ const receipt=await timed('reversal apply',()=>service.reverseImport(f.reverseRequest(a,review)));
+ assert.equal(receipt.reversedCount,10000);
+ const counts=await f.query(a.tenantId,"SELECT count(*) FILTER (WHERE status='inactive')::integer AS retired,count(*)::integer AS n FROM parties WHERE tenant_id=$1",[a.tenantId]);
+ assert.deepEqual(counts.rows[0],{retired:10000,n:20000});
+ // A later file that changes every existing record updates them in the same bounded batches.
+ const update={...a,entityType:'people',csv:many('seed').replaceAll('Synthetic seed','Renamed seed'),sourceSystem:'seed-source',idempotencyKey:randomUUID()};
+ const second=await timed('update preview',()=>service.previewEntity(update));
+ assert.equal(second.updatedCount,10000);
+ const applied=await timed('update commit (write transaction)',()=>service.commitEntity({...update,batchId:second.batchId,expectedVersion:second.version,expectedSourceSha256:second.sourceSha256}));
+ assert.equal(applied.updatedCount,10000);
+});

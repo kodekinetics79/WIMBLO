@@ -1,4 +1,6 @@
 import {mayManage} from './MarketingApi.js';
+import {SKIP_REASONS,verifyReasons} from './MarketingSendApi.js';
+import {parseMoneyToCents} from './fundraisingMoney.js';
 
 const keyFor={audiences:'audienceId',templates:'templateId'};
 const id=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
@@ -18,12 +20,29 @@ function clean(value,label,limit=120,optional=false){
   'Enter '+label+' on one line, up to '+limit+' characters, without '+(optional?'commas, markup':'angle brackets')+' or control characters.');
  return value.trim()||null;
 }
+const day=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s));
+function cleanGiving(giving){
+ if(!giving)return null;
+ const {rule,since,minimumCents}=giving;
+ check(['gave','lapsed'].includes(rule)&&positive(minimumCents)&&(since===null?rule==='gave':day(since)));
+ return {rule,since,minimumCents};
+}
+// The dialog keeps text; this turns it into the rule that is saved.
+export function givingFrom({givingRule='',givingSince='',givingAmount=''}){
+ if(!givingRule)return null;
+ const amount=parseMoneyToCents(givingAmount);
+ check(amount.ok,'Least amount: '+amount.message);
+ check(amount.cents<=100_000_000_000,'Least amount: Amount is too large.');
+ check(givingSince?day(givingSince):givingRule==='gave','Choose the date they last gave before.');
+ return {rule:givingRule,since:givingSince||null,minimumCents:amount.cents};
+}
 function fields(kind,values){
  const name=clean(values.name,'a name');
  if(kind==='audiences'){
   const {partyType}=values;
   check(['all','person','organization'].includes(partyType),'Choose a party type.');
-  return {name,partyType,tag:clean(values.tag,'a tag',80,true),list:clean(values.list,'a list',80,true)};
+  const giving=cleanGiving(values.giving);
+  return {name,partyType,tag:clean(values.tag,'a tag',80,true),list:clean(values.list,'a list',80,true),...(giving?{giving}:{})};
  }
  const subject=clean(values.subject,'a subject');
  const body=values.body.replaceAll('\r\n','\n');
@@ -31,7 +50,8 @@ function fields(kind,values){
   'Enter 1 to 10,000 characters of plain text without HTML, tabs or hidden controls.');
  return {name,subject,body:body.trim()};
 }
-const same=(row,expected)=>Object.entries(expected).every(([key,value])=>row[key]===value);
+const same=(row,{giving,...expected})=>Object.entries(expected).every(([key,value])=>row[key]===value)&&
+ JSON.stringify(cleanGiving(row.giving))===JSON.stringify(giving??null);
 function verify(kind,row){
  check(id(row[keyFor[kind]])&&positive(row.version)&&same(row,fields(kind,row)));
  if(kind==='templates')check(['approved','draft'].includes(row.status));
@@ -74,6 +94,16 @@ export function createDefinitionsApi(client){
    }
    for(const key of ['partyId','contactId'])check(new Set(recipients.map(r=>r[key])).size===recipients.length);
    return {audience,page,hasMore,matchedCount,eligibleCount,excludedCount,sourceDigest,recipients};
+  },
+  // Names and reasons only. The server keeps the addresses.
+  async excluded(row,page,signal){
+   pageNumber(page);verify('audiences',row);
+   const data=await client.request(base('audiences')+'/'+row.audienceId+'/excluded?version='+row.version+'&page='+page,{signal});
+   check(data.audienceId===row.audienceId&&data.version===row.version&&data.page===page&&typeof data.hasMore==='boolean'&&count(data.excludedCount));
+   verifyReasons(data.reasons,data.excludedCount);
+   check(Array.isArray(data.people)&&data.people.length===Math.min(25,Math.max(0,data.excludedCount-25*(page-1))));
+   check(data.people.every(p=>id(p.partyId)&&text(p.partyName)&&Object.hasOwn(SKIP_REASONS,p.reason)));
+   return data;
   },
   async save({kind,path,body,row,approve},signal){
    const result=await client.request(path,{method:'POST',body,signal});

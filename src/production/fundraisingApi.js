@@ -1,4 +1,5 @@
 import {signInAgain} from '../../shared/signInAgain.js';
+import {PAYMENT_STATUS_CODES} from '../../shared/paymentStatus.js';
 // Client for /api/fundraising. Every real route wraps its body ({settings}, {gifts,nextCursor,asOf}, {gift}, {summary}...),
 // so this module unwraps in one place and the screens never touch the envelope. It never makes a request itself: it only
 // calls the injected `client.request`, which is the production client or the offline synthetic client.
@@ -90,6 +91,12 @@ export function createFundraisingApi(client){
     createGift:async(body,idempotencyKey,options={})=>(await send('POST','/gifts',body,{...options,headers:{'Idempotency-Key':idempotencyKey}})).gift,
     correctGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/corrections`,body,options)).gift,
     voidGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/void`,body,options)).gift,
+    async paymentStatus(giftId,options){
+      const rows=await client.request(`/payment-status?kind=gift&ids=${giftId}`,options);
+      const row=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+      if(row?.id!==giftId||!PAYMENT_STATUS_CODES.includes(row.status))throw new Error('Could not verify the payment status.');
+      return row.status;
+    },
     refundGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/refund`,body,options)).gift,
     acknowledgeGift:async(id,body,options)=>(await send('POST',`/gifts/${id}/acknowledgement`,body,options)).gift,
     assignGiftFiscalYear:async(id,body,options)=>(await send('POST',`/gifts/${id}/fiscal-assignment`,body,options)),
@@ -103,6 +110,12 @@ export function createFundraisingApi(client){
     donorSummary:async(partyId,values,options)=>(await get(`/parties/${partyId}/summary`,values,options)).summary,
     givingSummary:async(values,options)=>(await get('/summary',values,options)).summary,
 
+    donorRetention:async(values,options)=>(await get('/retention',values,options)).retention,
+
+    accountingExport:async(values,options)=>(await get('/accounting-export',values,options)).accountingExport,
+    createAccountingExport:(body,options)=>send('POST','/accounting-export',body,options),
+    downloadAccountingExport:(batchId,options)=>send('POST',`/accounting-export/${encodeURIComponent(batchId)}/download`,undefined,options),
+
     getReceiptProfile:async options=>(await get('/receipt-profile',null,options)).profile??null,
     approveReceiptProfile:async(body,options)=>(await send('POST','/receipt-profile',body,options)).profile,
     getReceiptPolicy:async options=>{const body=await get('/receipt-policy',null,options);return {policy:body.policy??null,history:body.history||[]};},
@@ -110,6 +123,8 @@ export function createFundraisingApi(client){
 
     // Giving statements. Preview writes nothing; get also says whether the listed gifts have changed since.
     downloadPdf:(collection,id,options)=>send('POST',`/${collection}/${id}/pdf`,undefined,{...options,response:'blob'}),
+    emailRecipient:(collection,id,options)=>get(`/${collection}/${id}/email`,null,options),
+    emailDocument:(collection,id,body,options)=>send('POST',`/${collection}/${id}/email`,body,options),
     exportReconciliation:(body,options)=>send('POST','/reconciliation-export',body,options),
     previewStatement:(body,options)=>send('POST','/statements/preview',body,options),
     async listStatements(values,options){

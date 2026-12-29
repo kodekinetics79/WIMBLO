@@ -2,7 +2,6 @@ import React,{useEffect,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {canSimulate,createRunApi,runCommand} from './MarketingRunsApi.js';
-import {NO_EMAIL_PROVIDER} from '../../shared/providerNotices.js';
 import {zonedTime} from './workspaceTime.js';
 
 const denied=err=>[401,403,404].includes(err?.status);
@@ -79,13 +78,14 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
  }
  const {status}=view,run=status?.run,off=status?.mode==='disabled';
  const allowed=canSimulate(access,current,status);
+ // Simulations exist only where a test provider does. Whether real email is on is said in the Send panel.
+ if(off&&!run)return null;
  return <section className="mk-recipient-review mk-stack" aria-label="Test run">
   <div className="mk-line">
    <h3 tabIndex={-1} ref={view.error||pending?null:focus}>Test run</h3>
    {status&&!off?<div className="mk-labels"><span>Test only</span></div>:null}
   </div>
   {view.loading?<p role="status">Checking test run…</p>:null}
-  {off?<p className="fr-note" role="status">{NO_EMAIL_PROVIDER}</p>:null}
   {view.error?<div role="alert" ref={focus} tabIndex={-1} className="prod-inline-error">{view.error}</div>:null}
   {pending&&!dialog?<div role="alert" ref={focus} tabIndex={-1} className="fr-note mk-stack">
    Save unconfirmed. Resume the original simulation request before leaving Marketing.

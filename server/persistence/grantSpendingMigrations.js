@@ -1,4 +1,4 @@
-// Grant spending and outcomes (91). Spending and outcome updates are only added to: a mistake is a full reversal plus a new entry.
+// Grant spending and outcomes (104). Spending and outcome updates are only added to: a mistake is a full reversal plus a new entry.
 // The guard repeats the service rules so that no other writer can overspend an award.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
@@ -81,6 +81,11 @@ const guard=`CREATE FUNCTION public.wimblo_grants_spending_guard() RETURNS trigg
   END IF;
 
   IF TG_TABLE_NAME='grant_outcomes' THEN
+   PERFORM 1 FROM public.grant_applications WHERE tenant_id=NEW.tenant_id AND grant_id=NEW.grant_id AND stage NOT IN ('declined','closed') FOR SHARE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Outcomes cannot change on a declined or closed grant' USING ERRCODE='23514',CONSTRAINT='grant_outcome_rule'; END IF;
+   IF TG_OP='UPDATE' AND coalesce(public.wimblo_crm_customization_role(actor),'') NOT IN ('owner','admin') THEN
+    RAISE EXCEPTION 'Only an owner or admin retires an outcome' USING ERRCODE='42501';
+   END IF;
    IF TG_OP='INSERT' THEN
     IF NEW.created_by_identity_id IS DISTINCT FROM actor OR NEW.retired_at IS NOT NULL THEN RAISE EXCEPTION 'Invalid new outcome' USING ERRCODE='23514',CONSTRAINT='grant_outcome_rule'; END IF;
    ELSIF OLD.retired_at IS NOT NULL OR NEW.retired_at IS NULL OR (to_jsonb(NEW)-'retired_at') IS DISTINCT FROM (to_jsonb(OLD)-'retired_at') THEN
@@ -97,6 +102,8 @@ const guard=`CREATE FUNCTION public.wimblo_grants_spending_guard() RETURNS trigg
   END IF;
 
   IF TG_TABLE_NAME='grant_outcome_updates' THEN
+   PERFORM 1 FROM public.grant_applications WHERE tenant_id=NEW.tenant_id AND grant_id=NEW.grant_id AND stage='awarded' FOR SHARE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Outcome updates need an awarded grant' USING ERRCODE='23514',CONSTRAINT='grant_outcome_rule'; END IF;
    PERFORM 1 FROM public.grant_outcomes WHERE tenant_id=NEW.tenant_id AND outcome_id=NEW.outcome_id AND retired_at IS NULL FOR SHARE;
    IF NOT FOUND THEN RAISE EXCEPTION 'This outcome is retired' USING ERRCODE='23514',CONSTRAINT='grant_outcome_rule'; END IF;
    RETURN NEW;
@@ -126,12 +133,18 @@ const guard=`CREATE FUNCTION public.wimblo_grants_spending_guard() RETURNS trigg
   RETURN NEW;
  END $fn$`;
 
-// Amending or rescinding an award may not leave more spent than awarded.
+// Amending or rescinding an award may not leave more spent than awarded, or a standing entry outside the award period.
 const floor=`CREATE FUNCTION public.wimblo_grants_spending_floor() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
  BEGIN
   IF NEW.awarded_cents IS DISTINCT FROM OLD.awarded_cents AND coalesce(NEW.awarded_cents,0)<
     (SELECT coalesce(sum(amount_cents),0) FROM public.grant_expenditures WHERE tenant_id=NEW.tenant_id AND grant_id=NEW.grant_id) THEN
    RAISE EXCEPTION 'The award cannot be less than the amount spent' USING ERRCODE='23514',CONSTRAINT='grant_spending_limit';
+  END IF;
+  IF (NEW.award_period_start,NEW.award_period_end) IS DISTINCT FROM (OLD.award_period_start,OLD.award_period_end) AND EXISTS(
+    SELECT 1 FROM public.grant_expenditures e WHERE e.tenant_id=NEW.tenant_id AND e.grant_id=NEW.grant_id AND e.reverses_id IS NULL
+     AND (e.spent_on<NEW.award_period_start OR e.spent_on>NEW.award_period_end)
+     AND NOT EXISTS(SELECT 1 FROM public.grant_expenditures r WHERE r.tenant_id=e.tenant_id AND r.reverses_id=e.expenditure_id)) THEN
+   RAISE EXCEPTION 'Recorded spending is outside the new award period' USING ERRCODE='23514',CONSTRAINT='grant_spending_period';
   END IF;
   RETURN NEW;
  END $fn$`;
@@ -140,7 +153,7 @@ const NAMES=['grant_expenditures','grant_outcomes','grant_outcome_updates'];
 const APPEND_ONLY=['grant_expenditures','grant_outcome_updates'];
 
 export const grantSpendingMigrations=migration=>[
- migration(91,'grant-spending-outcomes',[
+ migration(104,'grant-spending-outcomes',[
   driftCheck('grant spending'),
   ...tables,
   `CREATE INDEX grant_expenditures_grant ON grant_expenditures(tenant_id,grant_id,spent_on)`,
@@ -156,6 +169,7 @@ export const grantSpendingMigrations=migration=>[
    `CREATE TRIGGER crm_merge_reference_guard BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION public.wimblo_crm_merge_reference_guard()`
   ]),
   ...APPEND_ONLY.map(table=>`CREATE TRIGGER ${table}_append_only BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION wimblo_grants_append_only()`),
+  ...NAMES.map(table=>`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_grants_append_only()`),
   `CREATE TRIGGER grant_expenditures_guard BEFORE INSERT ON grant_expenditures FOR EACH ROW EXECUTE FUNCTION public.wimblo_grants_spending_guard()`,
   `CREATE TRIGGER grant_outcomes_guard BEFORE INSERT OR UPDATE OR DELETE ON grant_outcomes FOR EACH ROW EXECUTE FUNCTION public.wimblo_grants_spending_guard()`,
   `CREATE TRIGGER grant_outcome_updates_guard BEFORE INSERT ON grant_outcome_updates FOR EACH ROW EXECUTE FUNCTION public.wimblo_grants_spending_guard()`,
@@ -165,6 +179,6 @@ export const grantSpendingMigrations=migration=>[
   patchFunction('public.wimblo_crm_merge_reference_guard()',"'grant_documents','grant_milestones','grant_gift_links','grant_events'",
    "'grant_documents','grant_milestones','grant_gift_links','grant_events','grant_expenditures','grant_outcomes','grant_outcome_updates'"),
   'REVOKE ALL ON FUNCTION public.wimblo_grants_spending_guard(),public.wimblo_grants_spending_floor() FROM PUBLIC',
-  repin(91)
+  repin(104)
  ])
 ];

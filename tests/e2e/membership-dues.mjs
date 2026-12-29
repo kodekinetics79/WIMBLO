@@ -38,7 +38,7 @@ async function post(page,path,body,status){
 async function enroll(page,mobile){
  await navigate(page,mobile,'People & organizations');
  const person=await createParty(page,'person',partyName);
- const {planId}=await post(page,plans,{expectedVersion:0,name:planName,description:'Local workshop plan',active:true},200);
+ const {planId}=await post(page,plans,{expectedVersion:0,name:planName,description:'Local workshop plan',active:true,graceDays:0},200);
  const opening=responseFor(page,enrollments,'GET');
  await navigate(page,mobile,'Membership');
  const {asOf}=await read(opening);
@@ -117,6 +117,9 @@ async function record(page,fixture,values,action='assess',loseReply=false){
   await amount.fill(text);
  }
  await form.getByLabel(/^Reason/).fill(reason);
+ // The due date is prefilled from the term; a void sends none.
+ const due=assess?{dueOn:await form.getByLabel('Due date').inputValue()}:{};
+ if(assess)assert.match(due.dueOn,/^\d{4}-\d{2}-\d{2}$/);
  let original;
  if(loseReply){
   await checkPanel(page,form);
@@ -139,7 +142,7 @@ async function record(page,fixture,values,action='assess',loseReply=false){
  const response=await posting,result=await read(response);
  const body=response.request().postDataJSON();
  const version=expectedVersion+1,status=assess?'assessed':'void';
- assert.deepEqual(body,{requestId:result.requestId,expectedTermVersion,expectedVersion,action,amountMinor,currency,currencyScale,reason});
+ assert.deepEqual(body,{requestId:result.requestId,expectedTermVersion,expectedVersion,action,amountMinor,currency,currencyScale,reason,...due});
  assert.deepEqual(result,{requestId:body.requestId,enrollmentId,termVersion,version,status,replayed:loseReply});
  if(original){
   assert.deepEqual(body,original.body);
@@ -149,7 +152,8 @@ async function record(page,fixture,values,action='assess',loseReply=false){
  const latest=await read(loading);
  const at=latest.terms[0].assessment.at;
  assert.ok(Number.isFinite(Date.parse(at)));
- const assessment={version,status,amountMinor,currency,currencyScale,reason,actorIdentityId:actor,at};
+ const assessment={version,status,amountMinor,currency,currencyScale,reason,actorIdentityId:actor,at,
+  dueOn:due.dueOn??term.assessment.dueOn};
  const updated=[{...term,assessment},...earlier];
  const totals=updated.map(item=>item.assessment).filter(item=>item.status==='assessed')
   .map(({currency,currencyScale,amountMinor})=>({currency,currencyScale,assessedMinor:String(amountMinor)}));
@@ -183,7 +187,9 @@ async function persisted(page,fixture,events){
  const opening=responseFor(page,path,'GET'),loading=responseFor(page,endpoint,'GET');
  await enter(page,'Open enrollment');
  const current=await read(opening);
- assert.deepEqual(current.enrollment,detail.enrollment);
+ // The enrollment carries the due date of its current term once that term is assessed.
+ const owed=terms.terms.find(item=>item.termVersion===detail.enrollment.version)?.assessment;
+ assert.deepEqual(current.enrollment,{...detail.enrollment,dueOn:owed?.status==='assessed'?owed.dueOn:null});
  assert.deepEqual(current.events,detail.events);
  await show(region(page,'Enrollment details'),'Access granted');
  await verifyTerms(page,await read(loading),terms);

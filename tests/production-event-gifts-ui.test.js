@@ -169,6 +169,16 @@ test('a saved sponsorship change reloads the section without remounting it',asyn
  assert.ok(find(h.tree(),n=>n.type?.name==='GiftDialog'),'an open save stays mounted');
 });
 
+test('the event screen gives each section its own key, so a re-render never leaves a second copy',()=>{
+ // Repeated sibling keys made React keep stale Sponsorships panels, one with its dialog still open.
+ const react={...React,useState:value=>[value,()=>{}]};
+ const {EventDetail}=load('EventsWorkspace',react);
+ const tree=EventDetail({detail:{...detail,event:{...event,checkedInCount:1},history:[],registrations:[]},access:owner,fundraisingEnabled:true,payments:{codes:{}}});
+ const keys=[tree.props.children].flat().filter(node=>node?.key!=null).map(node=>node.key);
+ assert.equal(keys.length,4);
+ assert.deepEqual(keys,[...new Set(keys)]);
+});
+
 test('people and gifts that look alike are told apart by ID, and a full search says there may be more',async()=>{
  const parties=Array.from({length:8},()=>({partyId:randomUUID(),displayName:'Ada Giver'}));
  const {h}=giftDialog({action:'link'},(path,options)=>path.startsWith('/crm/parties')?{parties}:

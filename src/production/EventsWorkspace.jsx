@@ -6,10 +6,12 @@ import EventGifts from './EventGifts.jsx';
 import {EventHelperAccess} from './EventHelpers.jsx';
 import EventsDialog from './EventsDialog.jsx';
 import {RegistrationCharges} from './RegistrationCharges.jsx';
+import {EventOnlineRegistrations} from './EventOnlineRegistrations.jsx';
 import {paymentStatusWords} from '../../shared/paymentStatus.js';
 import {activityLabels,createEventsApi,eventAccess,money,registrationLabels,saveMessage} from './EventsApi.js';
 import {zonedTime} from './workspaceTime.js';
 import './Events.css';
+import './WorkspaceSystem.css';
 
 // Scheduled times pass the workspace zone; recorded activity stamps pass none and stay UTC.
 function Time({value,locale,timeZone}){
@@ -64,7 +66,7 @@ export function Attendees({detail,write,act,locale,access={},payments={},retry,c
    </div>:null}
    <p role="status">Showing {rows.length} of {detail.registrations.length} registrations</p>
    <ul className="ev-list">{rows.map(row=>{
-    const cancel=write&&['confirmed','waitlisted'].includes(row.status),scan=write&&['confirmed','checked_in'].includes(row.status);
+    const cancel=(write||access.write&&row.online)&&['confirmed','waitlisted'].includes(row.status),scan=write&&['confirmed','checked_in'].includes(row.status);
     const rowId='ev-'+row.registrationId,ticket=tickets.get(row.ticketTypeId),costs=ticket.priceMinor>0,charged=costs&&access.charges;
     const code=costs&&row.status!=='waitlisted'&&codes?codes[row.registrationId]||'unavailable':null;
     return <li key={row.registrationId} className="ev-line">
@@ -114,11 +116,12 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
    {event.status==='closed'?<p className="fr-note">Registration and check-in have ended.</p>:null}
   </div>
   <Attendees {...{detail,write,act,locale,access,payments,retry,charge}}/>
-  {access.write&&event.checkedInCount>0?<EventFollowUps key={event.eventId} {...{client,event,access,locale,timeZone}}
+  <EventOnlineRegistrations {...{detail,act}} write={access.write} admin={access.admin}/>
+  {access.write&&event.checkedInCount>0?<EventFollowUps key={'follow-ups-'+event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
-  {access.write&&fundraisingEnabled?<EventSponsorships key={event.eventId} {...{client,event,access}} onChanged={()=>setSponsorChanges(n=>n+1)}/>:null}
+  {access.write&&fundraisingEnabled?<EventSponsorships key={'sponsorships-'+event.eventId} {...{client,event,access}} onChanged={()=>setSponsorChanges(n=>n+1)}/>:null}
   {access.write&&fundraisingEnabled?<EventGifts key={'gifts-'+event.eventId} {...{client,detail,access}} changes={sponsorChanges}/>:null}
-  {access.admin?<EventHelperAccess key={event.eventId} client={client} event={event} access={access}/>:null}
+  {access.admin?<EventHelperAccess key={'helpers-'+event.eventId} client={client} event={event} access={access}/>:null}
   <section className="ev-panel" aria-label="Event history">
    <h3>Event history</h3>
    <ol className="ev-list">{history.map(item=>{
@@ -197,7 +200,7 @@ export function EventsSession({access,client,locale,timeZone,fundraisingEnabled}
   setDialog(null);
  }
  return <section className="fr-workspace ev-workspace" aria-label="Events">
-  <header className="ev-line">
+  <header className="ev-line prod-page-head">
    <div><span className="prod-eyebrow">Registration & attendance</span><h1 ref={title} tabIndex={-1}>Events</h1></div>
    {!access.write?<span className="prod-readonly">Read-only</span>:view.events&&!recovery?<button type="button" onClick={()=>act('create')}>New event</button>:null}
   </header>

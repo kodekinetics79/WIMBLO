@@ -53,7 +53,7 @@ function harness(handle,role='owner'){
 const ready=async(...args)=>{const h=harness(...args);h.html();await tick();return h;};
 
 const base='/crm/connection';
-const active={credentialId:id(1),version:1,enabled:true,noticesEnabled:false,updatedAt:'2026-01-01T00:00:00.000Z',expiresAt:'2099-01-01T00:00:00.000Z'};
+const active={credentialId:id(1),version:1,enabled:true,noticesEnabled:false,donationsEnabled:false,updatedAt:'2026-01-01T00:00:00.000Z',expiresAt:'2099-01-01T00:00:00.000Z'};
 const enabled={...active,version:2,noticesEnabled:true};
 const failed={eventId:id(3),partyId:id(4),status:'failed',attempts:3,version:4,occurredAt:'2026-02-01T00:00:00.000Z',nextAt:null};
 const secret='opaque-test-credential-only-visible-once';
@@ -239,4 +239,33 @@ const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403
 test('a stale sign-in on the connection shows the shared sentence, not an access warning',async()=>{
   const h=await ready(()=>{throw staleSignIn();});
   assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Check your access/);
+});
+
+test('the owner is told how another system sends a signed donation, and that Wimblo does not check it',async()=>{
+  const h=await ready(api(active)),html=h.html();
+  for(const part of ['Wimblo-Key','Wimblo-Timestamp','Wimblo-Signature','/api/v1/donations','HMAC-SHA256','amountMinor','donatedAt','does not check the payment'])assert.ok(html.includes(part),part);
+  const fresh=await ready(api(null));fresh.click('Issue credential');
+  assert.match(fresh.html(),/cannot send donations until you allow it/);
+});
+
+test('sending donations is off until the owner reviews and allows it, and can be stopped',async()=>{
+  const allowed={...active,version:2,donationsEnabled:true};
+  const h=await ready(api(active,{receiver:false,write:(path,body)=>({connection:body.action==='enableDonations'?allowed:{...active,version:3}})}));
+  assert.match(h.html(),/This credential cannot send donations/);assert.equal(h.field('Stop donations'),null);
+  h.click('Allow donations');assert.match(h.html(),/can then send donations/);assert.equal(h.calls.filter(call=>call.method).length,0);
+  await h.click('Confirm change');
+  assert.deepEqual(h.calls.find(call=>call.method).body,{action:'enableDonations',expectedVersion:1});
+  assert.match(h.html(),/role="status"[^>]*>Donations allowed/);assert.match(h.html(),/This credential can send donations/);
+  await confirm(h,'Stop donations');
+  assert.match(h.html(),/Donations stopped/);assert.ok(h.field('Allow donations'));
+});
+
+test('a reply that changes more than the donation permission is not believed, and an expired or missing credential is not offered it',async()=>{
+  for(const reply of [{...active,version:2},{...enabled,donationsEnabled:true},{...active,version:2,donationsEnabled:true,enabled:false}]){
+    const h=await ready(api(active,{write:()=>({connection:reply})}));
+    await confirm(h,'Allow donations');assert.match(h.html(),/could not confirm the change/);
+  }
+  const missing=await ready(api({...active,donationsEnabled:undefined}));assert.match(missing.html(),/role="alert"/);
+  const old=await ready(api({...active,expiresAt:'2020-01-01T00:00:00.000Z'}));assert.equal(old.field('Allow donations').props.disabled,true);
+  for(const connection of [null,{...active,enabled:false}])assert.equal((await ready(api(connection))).field('Allow donations'),null);
 });

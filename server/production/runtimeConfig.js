@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {isAbsolute,resolve} from 'node:path';
 import {isIP} from 'node:net';
 import {BACKBLAZE_STORAGE_REGIONS,backblazeEndpoint} from '../objectStorage.js';
@@ -94,8 +95,30 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  const appOrigin=exactOrigin(env.APP_ORIGIN);
  if(!appOrigin)fail('SaaS production requires APP_ORIGIN to be an exact HTTPS origin.');
  // Owner invitation links are off unless set. The link is built from APP_ORIGIN, never from a request header.
- if(env.INVITATION_DELIVERY&&env.INVITATION_DELIVERY!=='link')fail('SaaS production INVITATION_DELIVERY must be unset or link.');
+ if(env.INVITATION_DELIVERY&&!['link','email'].includes(env.INVITATION_DELIVERY))fail('SaaS production INVITATION_DELIVERY must be unset, link or email.');
  const invitationDelivery=env.INVITATION_DELIVERY||null;
+ let mail=null;
+ if(invitationDelivery==='email'){
+  if(!/^[\x21-\x7e]+$/.test(env.POSTMARK_SERVER_TOKEN??'')||env.POSTMARK_SERVER_TOKEN==='POSTMARK_API_TEST'||!z.string().email().safeParse(env.MAIL_FROM).success)fail('SaaS production INVITATION_DELIVERY=email requires POSTMARK_SERVER_TOKEN and MAIL_FROM.');
+  mail=Object.freeze({apiToken:env.POSTMARK_SERVER_TOKEN,from:env.MAIL_FROM});
+ }
+ // Campaign email is off unless set, and never uses the transactional stream. Only the web process sends.
+ let campaignMail=null;
+ if(env.CAMPAIGN_EMAIL_DELIVERY&&env.CAMPAIGN_EMAIL_DELIVERY!=='email')fail('SaaS production CAMPAIGN_EMAIL_DELIVERY must be unset or email.');
+ if(env.PROCESS_ROLE==='web'&&env.CAMPAIGN_EMAIL_DELIVERY==='email'){
+  if(!/^[\x21-\x7e]+$/.test(env.POSTMARK_SERVER_TOKEN??'')||env.POSTMARK_SERVER_TOKEN==='POSTMARK_API_TEST'||!z.string().email().safeParse(env.CAMPAIGN_EMAIL_FROM).success||
+     !/^[a-z0-9][a-z0-9_-]{0,29}$/.test(env.CAMPAIGN_EMAIL_STREAM??'')||env.CAMPAIGN_EMAIL_STREAM==='outbound')
+   fail('SaaS production CAMPAIGN_EMAIL_DELIVERY=email requires POSTMARK_SERVER_TOKEN, CAMPAIGN_EMAIL_FROM and CAMPAIGN_EMAIL_STREAM (a broadcast stream, not outbound).');
+  campaignMail=Object.freeze({apiToken:env.POSTMARK_SERVER_TOKEN,from:env.CAMPAIGN_EMAIL_FROM,stream:env.CAMPAIGN_EMAIL_STREAM});
+ }
+ // Online giving is off unless both keys are set, and takes Stripe test keys only. The worker never talks to Stripe.
+ let giving=null;
+ if(env.PROCESS_ROLE==='web'&&(env.STRIPE_TEST_SECRET_KEY||env.STRIPE_TEST_WEBHOOK_SECRET)){
+  if(!/^sk_test_\w+$/.test(env.STRIPE_TEST_SECRET_KEY??'')||!/^whsec_\w+$/.test(env.STRIPE_TEST_WEBHOOK_SECRET??''))fail('SaaS production online giving requires STRIPE_TEST_SECRET_KEY (a Stripe test key) and STRIPE_TEST_WEBHOOK_SECRET together, or neither.');
+  // Off by default: without its webhook events a monthly gift would be charged and never reach Wimblo.
+  if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
+  giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET,monthly:env.GIVING_MONTHLY==='on'});
+ }
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');
  const tenantUrl=databaseUrl(env.DATABASE_URL),controlUrl=databaseUrl(env.CONTROL_DATABASE_URL);
  if(!tenantUrl||!controlUrl)fail('SaaS production database URLs must authenticate certificates and hostnames with sslmode=verify-full and cannot override authority host or port.');
@@ -164,7 +187,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  }
  const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze(documentsOff?{provider:'none'}:{provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
-  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,cookieName,
+  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',tenantBackup,
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,

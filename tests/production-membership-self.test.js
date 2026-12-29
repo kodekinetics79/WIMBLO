@@ -16,11 +16,11 @@ const ask=(requested=true,expectedRequestVersion=0,expectedTermVersion=1,assignm
  body:{requestId:randomUUID(),requested,expectedRequestVersion,expectedTermVersion,assignmentVersion}});
 function setup(){
  const term={enrollment_id:enrollmentId,party_id:partyId,party_type:'person',party_active:true,party_name:'Hidden',
-  version:1,plan_name:'Garden club',initial_start:today,ends_on:'2028-03-31',cancelled_on:null};
+  version:1,plan_name:'Garden club',grace_days:0,initial_start:today,ends_on:'2028-03-31',cancelled_on:null};
  const state={term,active:true,membershipVersion:2,grants:new Map(),requests:new Map(),receipts:new Map(),audits:[]};
  const one=row=>({rows:row?[row]:[]});
  // Stands in for the status column that MEMBERSHIP_STATUS_SQL selects.
- const statusOf=r=>r.cancelled_on?'cancelled':r.initial_start>today?'scheduled':r.ends_on<today?'expired':'active';
+ const statusOf=r=>r.cancelled_on?'cancelled':r.initial_start>today?'scheduled':r.ends_on>=today?'active':'lapsed';
  const db={async query(sql,args=[]){
   if(sql.includes('wimblo_crm_write_gate')||sql.includes('pg_advisory_xact_lock'))return one();
   assert.equal(args[0],tenantId);
@@ -59,10 +59,10 @@ function setup(){
    }
    case 'mine':{
     assert.match(sql,/membership_access_events/);assert.match(sql,/membership_renewal_requests/);
-    assert.match(sql,/is_deceased/);assert.match(sql,/term_version/);assert.match(sql,/assignment_version/);
+    assert.match(sql,/is_deceased/);assert.match(sql,/term_version/);assert.match(sql,/-t\.ends_on<=plan\.grace_days/);assert.match(sql,/assignment_version/);
     assert.equal(args[1],helper.identityId);
     if(!current?.assigned||current.membership_version!==state.membershipVersion||!state.term.party_active||
-       state.term.cancelled_on||state.term.ends_on<today||state.term.initial_start>today||args[3]&&args[3]!==enrollmentId)return one();
+       state.term.cancelled_on||(Date.parse(today)-Date.parse(state.term.ends_on))/86400000>state.term.grace_days||state.term.initial_start>today||args[3]&&args[3]!==enrollmentId)return one();
     return one({...state.term,assignment_version:current.version,requested:pending?.requested??false,
      request_version:pending?.version??0,renewable:state.active});
    }
@@ -116,7 +116,7 @@ test('private request toggles without changing term or access; request evidence 
  const {state,assign,list,request,pending,ordinary}=setup();
  assert.deepEqual(await list(member),{asOf:today,enrollments:[]});
  await assign(grant());
- const expected={enrollmentId,version:1,assignmentVersion:1,planName:'Garden club',startsOn:today,endsOn:'2028-03-31',
+ const expected={enrollmentId,version:1,assignmentVersion:1,planName:'Garden club',startsOn:today,endsOn:'2028-03-31',graceDays:0,
   renewable:true,requested:false,requestVersion:0};
  assert.deepEqual(await list(member),{asOf:today,enrollments:[expected]});
  const input=ask(),result=await request(input);
@@ -191,4 +191,14 @@ test('wrong roles, scope and modules cannot recover old receipts, failed audit c
  for(const code of ['membership','core']){
   state.disabled=code;await assert.rejects(request(input),{status:403});await assert.rejects(list(member),{status:403});
  }
+});
+
+test('a member keeps access and can ask to renew during the grace period, then loses it',async()=>{
+ const {state,assign,request,list}=setup();await assign(grant());
+ Object.assign(state.term,{grace_days:3,ends_on:'2028-02-27'});
+ const [row]=(await list(member)).enrollments;
+ assert.equal(row.graceDays,3);assert.equal(row.endsOn,'2028-02-27');
+ assert.equal((await request(ask())).requested,true);
+ state.term.ends_on='2028-02-26';
+ assert.deepEqual((await list(member)).enrollments,[]);
 });

@@ -7,6 +7,7 @@ import {lower} from '../../shared/organizationWording.js';
 import {formatMoney} from './fundraisingMoney.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {IMPORT_LIMITS,DEFAULT_PEOPLE_MAPPING,PEOPLE_IMPORT_FIELDS,readPeopleCsv,normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
+import './WorkspaceSystem.css';
 
 const today=()=>new Date().toISOString().slice(0,10);
 const yearStart=()=>`${new Date().getUTCFullYear()}-01-01`;
@@ -92,7 +93,7 @@ export const REPORT_DATASETS=Object.freeze({
     fields:fields([['enrollmentId','Enrollment ID','id'],['status','Status','text'],['amountText','Amount with currency (text)','text'],['amountMinor','Amount (smallest currency unit)','integer'],['currency','Currency','text'],
       ['currencyScale','Currency decimal places','integer'],['assessedAt','Assessed','date']])}),
   service_cases:Object.freeze({label:'Service cases',pack:'service',pulse:'Case pulse',noun:'service cases',utc:true,savable:false,roles:['owner','admin','staff'],dateBasis:'Opened date (UTC)',defaultColumns:['queueName','status','openedAt','closedAt'],
-    fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer']])})
+    fields:fields([['queueName','Queue','text'],['status','Status','text'],['openedAt','Opened','date'],['lastChangedAt','Last changed','date'],['closedAt','Closed','date'],['reopenedCount','Times reopened','integer'],['dueAt','Deadline','date'],['escalated','Escalated','text']])})
 });
 // The same datasets with the workspace's words in their labels. Keys, types and packs never change.
 export function reportDatasets({person,organization,donor,gift,opportunity,volunteer,case:cases}){
@@ -122,7 +123,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const importCountKeys=['rowCount','validCount','invalidCount','insertedCount','updatedCount','unchangedCount'];
 const confirmedPeopleBatch=(batch,expected)=>Boolean(batch&&batch.status==='committed'&&UUID.test(batch.batchId)&&
   /^[a-f0-9]{64}$/.test(batch.sourceSha256)&&Number.isSafeInteger(batch.version)&&batch.version>=2&&
-  importCountKeys.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount>0&&batch.rowCount<=1000&&
+  importCountKeys.every(key=>Number.isSafeInteger(batch[key])&&batch[key]>=0)&&batch.rowCount>0&&batch.rowCount<=IMPORT_LIMITS.maxRows&&
   batch.validCount===batch.rowCount&&batch.invalidCount===0&&batch.insertedCount+batch.updatedCount+batch.unchangedCount===batch.validCount&&
   (batch.entityType===undefined||batch.entityType==='people')&&(batch.sourceSystem===undefined||batch.sourceSystem==='wimblo-ui')&&
   (!expected||(batch.batchId===expected.batchId&&batch.sourceSha256===expected.sourceSha256&&batch.version===expected.version+1&&
@@ -403,7 +404,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
     const file=event.target.files?.[0];if(!file)return;
     const run=++fileRun.current;review.current=null;setImportMapping(null);setFileName('');clearImportApproval();
     try{
-      if(file.size>IMPORT_LIMITS.maxBytes)throw new Error('CSV byte limit was exceeded. Choose a file no larger than 1 MiB.');
+      if(file.size>IMPORT_LIMITS.maxBytes)throw new Error('CSV byte limit was exceeded. Choose a file no larger than 4 MiB.');
       const source=typeof file.arrayBuffer==='function'?new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer()):await file.text();
       if(run!==fileRun.current)return;
       const {headers}=readPeopleCsv(source),mapping=Object.fromEntries(Object.entries(DEFAULT_PEOPLE_MAPPING).map(([field,header])=>[field,headers.includes(header)?header:'']));
@@ -507,7 +508,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   const shown=preview&&preview.key===key?preview:null,stale=preview?.status==='stale';
   let validImportMapping=false;try{if(review.current){normalizePeopleMapping(review.current.mapping,review.current.headers);validImportMapping=true;}}catch{}
   return <section className="reports-workspace" aria-labelledby="reports-title">
-    <header><div><span className="prod-eyebrow">Governed insight</span><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
+    <header className="prod-page-head"><div><span className="prod-eyebrow">Governed insight</span><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
     {error?<p className="prod-inline-error" role="alert">{error}</p>:null}{saved?<p role="status">{saved}</p>:null}
     <div className="report-layout">
       <article><h2>{spec.pulse}</h2><p className="report-hint">Year to date</p>

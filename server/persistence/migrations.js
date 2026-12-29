@@ -15,7 +15,8 @@
 //      security bound to the wimblo.tenant_id session setting.
 
 import {membershipMigrations} from './membershipMigrations.js';
-import {serviceMigrations} from './serviceMigrations.js';
+import {serviceMigrations,serviceTargetMigrations} from './serviceMigrations.js';
+import {membershipGraceMigrations} from './membershipGraceMigrations.js';
 import {paymentMigrations} from './paymentMigrations.js';
 import {intelligenceMigrations} from './intelligenceMigrations.js';
 import {fundraisingImportMigrations} from './fundraisingImportMigrations.js';
@@ -26,7 +27,17 @@ import {paymentAfterPostingMigrations} from './paymentAfterPostingMigrations.js'
 import {paymentOfflineMigrations} from './paymentOfflineMigrations.js';
 import {eventTicketMigrations} from './eventTicketMigrations.js';
 import {eventGiftMigrations} from './eventGiftMigrations.js';
+import {onlineGivingMigrations} from './onlineGivingMigrations.js';
+import {accountingExportMigrations} from './accountingExportMigrations.js';
+import {householdMigrations} from './householdMigrations.js';
+import {campaignSendMigrations} from './campaignSendMigrations.js';
+import {importLimitMigrations} from './importLimitMigrations.js';
+import {eventRegistrationMigrations} from './eventRegistrationMigrations.js';
+import {donorPortalMigrations} from './donorPortalMigrations.js';
+import {automationMigrations} from './automationMigrations.js';
+import {customConnectionMigrations} from './customConnectionMigrations.js';
 import {grantSpendingMigrations} from './grantSpendingMigrations.js';
+import {platformMigrations} from './platformMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
 const migration=(version,name,statements)=>Object.freeze({version,name,statements:Object.freeze(statements.map(s=>s.trim())),checksum:sha256(canonicalJson([version,name,statements.map(s=>s.trim().replace(/\s+/g,' '))]))});
@@ -6369,6 +6380,14 @@ export const MIGRATIONS=Object.freeze([
  ...fundraisingImportMigrations(migration),
  ...fundraisingReceiptMigrations(migration),...partyMergeMigrations(migration),...contactPermissionMigrations(migration),...paymentAfterPostingMigrations(migration),...paymentOfflineMigrations(migration),...eventTicketMigrations(migration),
   ...eventGiftMigrations(migration),
+  ...serviceTargetMigrations(migration),
+  ...platformMigrations(migration), ...membershipGraceMigrations(migration), ...onlineGivingMigrations(migration), ...accountingExportMigrations(migration),
+  ...householdMigrations(migration), ...campaignSendMigrations(migration),
+  ...importLimitMigrations(migration),
+  ...eventRegistrationMigrations(migration),
+  ...donorPortalMigrations(migration),
+  ...automationMigrations(migration),
+  ...customConnectionMigrations(migration),
   ...grantSpendingMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
@@ -6443,7 +6462,7 @@ export async function applyMigrations(session,{list=MIGRATIONS,dryRun=false}={})
    await session.query('COMMIT');
   }catch(e){
    await session.query('ROLLBACK').catch(()=>{});
-   persistenceFail(PERSISTENCE_CODES.MIGRATION,`Migration ${entry.version} (${entry.name}) failed and was rolled back: ${e.message}`);
+   persistenceFail(PERSISTENCE_CODES.MIGRATION,`Migration ${entry.version} (${entry.name}) failed and was rolled back: ${e.message}`,{pgCode:e.detail?.pgCode??e.code,constraint:e.detail?.constraint??e.constraint});
   }
   applied.push({version:entry.version,name:entry.name,checksum:entry.checksum});
  }

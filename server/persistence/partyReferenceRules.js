@@ -22,6 +22,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
  map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
  map('party_contact_holds',['party_id']),
+ map('crm_household_members',['party_id']),
 
  ...['crm_activities','crm_attachment_links','crm_document_scans','crm_documents','crm_notes','crm_ownership_events','crm_tasks']
   .map(table=>child('crm_subjects',table,['subject_id'])),
@@ -68,24 +69,26 @@ export const WITHOUT_PARTY_IDS=Object.freeze([
 const holdsNone=(reason,names)=>names.trim().split(/\s+/).map(column=>{const parts=column.split('.'),name=parts.pop(),table=parts.pop();return without(reason,table,name,parts[0]);});
 export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('the ID of this row, or of another row of the same module',`
-  crm_activities.activity_id crm_attachment_links.link_id crm_directory_views.view_id crm_document_scans.scan_id crm_field_definitions.field_id
+  accounting_export_batches.batch_id crm_activities.activity_id crm_attachment_links.link_id crm_directory_views.view_id crm_document_scans.scan_id crm_field_definitions.field_id
+  crm_household_members.membership_id crm_households.household_id
   crm_import_batches.batch_id crm_notes.note_id crm_notices.event_id crm_ownership_events.event_id crm_party_merges.merge_id
   crm_report_schedules.schedule_id crm_report_schedules.series_id crm_saved_reports.report_id crm_task_events.event_id crm_tasks.task_id
   event_activities.activity_id event_registrations.registration_id event_sessions.event_id event_sponsorships.sponsorship_id
-  event_ticket_types.ticket_type_id fundraising_annual_receipts.annual_receipt_id fundraising_campaigns.campaign_id
+  donor_portal_events.event_id donor_portal_events.record_id donor_sessions.session_id donor_sign_ins.link_id
+  event_online_registrations.online_id event_ticket_types.ticket_type_id fundraising_annual_receipts.annual_receipt_id fundraising_campaigns.campaign_id
   fundraising_designations.designation_id fundraising_document_files.document_id fundraising_events.event_id
   fundraising_fiscal_assignments.assignment_id fundraising_gift_adjustments.adjustment_id fundraising_gift_imports.batch_id fundraising_gifts.gift_id
   fundraising_giving_statements.statement_id fundraising_pledges.pledge_id fundraising_receipts.receipt_id fundraising_recognition_events.recognition_id
   grant_applications.grant_id grant_documents.document_id grant_events.event_id grant_expenditures.expenditure_id grant_outcomes.outcome_id grant_outcome_updates.update_id grant_gift_links.gift_id grant_gift_links.link_id
   grant_milestones.milestone_id leads.lead_id marketing_audiences.audience_id marketing_campaigns.campaign_id marketing_templates.template_id
-  marketing_test_events.event_id marketing_test_runs.run_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
-  opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
+  giving_pages.page_id marketing_test_events.event_id marketing_test_runs.run_id marketing_sends.send_id membership_plans.plan_id membership_terms.enrollment_id opportunities.opportunity_id
+  online_donations.donation_id online_monthly_gifts.monthly_id opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
   payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
   sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
   volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
  ...holdsNone('a client request, import or transaction key',`
-  crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
-  event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
+  crm_automation_tasks.source_key crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
+  event_online_registrations.request_key event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key
   fundraising_recognition_events.request_id grant_evidence_files.request_id intelligence_requests.request_id marketing_requests.request_id party_contact_holds.request_id
   membership_requests.request_id payment_requests.request_id sales_quote_drafts.request_id sales_team_targets.request_id service_requests.request_id
   volunteer_requests.request_id wimblo_platform.durable_jobs.idempotency_key wimblo_platform.sensitive_audit.transaction_key`),
@@ -96,6 +99,12 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   crm_connections.credential_id crm_notices.credential_id users.user_id wimblo_platform.control_audit.target_id wimblo_platform.core_roles.role_id
   wimblo_platform.core_teams.team_id wimblo_platform.durable_job_attempts.worker_id wimblo_platform.invitations.invitation_id
   wimblo_platform.memberships.membership_id wimblo_platform.module_events.module_key wimblo_platform.tenant_modules.module_key`),
+ ...holdsNone('an ID the payment provider gave to its account, session, subscription, charge or event',`
+  giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id online_donations.reported_id
+  online_donation_events.object_id online_donation_events.provider_account_id online_donation_events.provider_event_id
+  online_monthly_gifts.provider_account_id online_monthly_gifts.subscription_id
+  event_online_registrations.provider_account_id event_online_registrations.session_id
+  event_online_events.object_id event_online_events.provider_account_id event_online_events.provider_event_id`),
  ...holdsNone('the old record store, whose IDs are not party IDs',`
   audit_entries.record_id gift_allocations.designation_id gift_allocations.gift_id gift_ledger.campaign_id gift_ledger.constituent_id
   gift_ledger.gift_id records.record_id`)

@@ -33,7 +33,9 @@ function noQuery(req,res,next){
 export function paymentGuards({requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule}){
  const read=[requireTenantSession,requireRecentAuthentication,admin,requireModule('payments','read')];
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,admin,requireModule('payments','write'),noQuery];
- return {read,write};
+ // Ends something the provider still charges for, so it also works while Payments is suspended or retiring.
+ const stop=[requireTenantSession,requireCsrf,requireRecentAuthentication,admin,requireModule('payments','read'),noQuery];
+ return {read,write,stop};
 }
 
 export function installPaymentRoutes(app,{service,...guards}){

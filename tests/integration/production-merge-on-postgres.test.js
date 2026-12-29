@@ -69,7 +69,7 @@ async function workspace(f,web){
  };
  const signUp=(s,partyId)=>volunteer('signup',{partyId},s);
  const volunteerAccess=(s,partyId)=>run(auth=>volunteerSelf.assign({auth,opportunityId:s.opportunityId,body:body({identityId:w.helperId,expectedVersion:0,assigned:true,partyId,reason})}));
- const newPlan=async()=>(await run(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true})}))).planId;
+ const newPlan=async()=>(await run(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true,graceDays:0})}))).planId;
  const enroll=async(planId,partyId)=>(await run(async auth=>membership.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId,partyVersion:await version(partyId),startsOn:today,endsOn:later,reason})}))).enrollmentId;
  const memberAccess=async enrollmentId=>run(async auth=>memberSelf.assign({auth,enrollmentId,body:body({identityId:w.helperId,assigned:true,expectedVersion:0,expectedTermVersion:(await membership.get({auth,enrollmentId})).enrollment.version,reason})}));
  let queueId;

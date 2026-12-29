@@ -91,3 +91,15 @@ test('invalid routing fields, guessed versions and unreviewed status changes nev
  assert.equal(calls.length,0);
  assert.equal(await request(item+'/assign',{...assign,ownerIdentityId:null}),200);
 });
+
+test('queue targets are whole hours from 1 to 8760, or null, and may be omitted',async t=>{
+ const {auth,calls,request}=await setup(t);
+ auth.membership.role='admin';
+ for(const targetHours of [0,8761,1.5,-1,'24',true])assert.equal(await request(queues,{...add,targetHours}),400,String(targetHours));
+ assert.equal(calls.length,0);
+ for(const targetHours of [1,8760,null]){
+  assert.equal(await request(queues,{...add,targetHours}),200);
+  assert.equal(calls.at(-1).input.body.targetHours,targetHours);
+ }
+ assert.equal(await request(queues,add),200);assert.ok(!('targetHours' in calls.at(-1).input.body));
+});

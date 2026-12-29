@@ -44,7 +44,7 @@ function setup(name,reply,props={},source){
 
 
 
-const queue={queueId:randomUUID(),version:1,name:'Garden',description:'Garden questions',active:true};
+const queue={queueId:randomUUID(),version:1,name:'Garden',description:'Garden questions',active:true,targetHours:null};
 const other={...queue,queueId:randomUUID(),name:'Tools',version:2};
 const party={partyId:randomUUID(),partyType:'person',displayName:'王',version:2,status:'active'};
 const owner={identityId:randomUUID(),displayName:'Desk colleague',role:'staff',status:'active'};
@@ -93,7 +93,7 @@ test('the queue name field warns that queue names appear in reports, on create a
 });
 test('queue changes carry exact revisions without mutating retained names or accepting unchanged edits',()=>{
  const create=serviceCommand(access,'newQueue',null,fields);
- assert.equal(create.path,queueBase);assert.deepEqual(create.body,{requestId:create.body.requestId,expectedVersion:0,name:queue.name,description:queue.description,active:true});
+ assert.equal(create.path,queueBase);assert.deepEqual(create.body,{requestId:create.body.requestId,expectedVersion:0,name:queue.name,description:queue.description,active:true,targetHours:null});
  const retire=serviceCommand(access,'retireQueue',queue,{});
  assert.equal(retire.path,queueBase+'/'+queue.queueId);assert.equal(retire.body.active,false);assert.equal(retire.body.expectedVersion,1);
  assert.throws(()=>serviceCommand(access,'editQueue',queue,fields));
@@ -313,4 +313,42 @@ test('case update and history times read in the workspace zone and language',asy
   await h.click('Open case');const html=h.html();
   assert.equal(html.split(zonedTime(at,timeZone,locale)).length-1,2,timeZone);assert.doesNotMatch(html,/ UTC/);
  }
+});
+
+test('the response target is validated, counts as a change on its own and survives retirement',()=>{
+ const edit=targetHours=>serviceCommand(access,'editQueue',queue,{...fields,targetHours});
+ assert.equal(edit(' 24 ').body.targetHours,24);assert.equal(edit('8760').body.targetHours,8760);
+ for(const bad of ['0','8761','1.5','-1','1e3','abc'])assert.throws(()=>edit(bad),/1 to 8760/,bad);
+ assert.throws(()=>edit(''),/Change the queue/);
+ const targeted={...queue,targetHours:48};
+ assert.equal(serviceCommand(access,'editQueue',targeted,{...fields,targetHours:''}).body.targetHours,null);
+ assert.equal(serviceCommand(access,'retireQueue',targeted,{}).body.targetHours,48);
+});
+test('queue responses must carry a valid target',async()=>{
+ const read=row=>createServiceApi({request:async()=>queues(row)}).queues(1);
+ await read({...queue,targetHours:1});
+ const {targetHours,...missing}=queue;
+ for(const row of [missing,{...queue,targetHours:0},{...queue,targetHours:8761},{...queue,targetHours:'24'}])await assert.rejects(read(row));
+});
+test('the queue dialog has a labelled target field and the queue list shows it',async()=>{
+ const row={...queue,targetHours:24};
+ const f=setup('ServiceDialog',()=>({}),{action:'editQueue',row,onClose(){},onSaved(){},onRefused(){}},'ServiceDialog');
+ const field=find(f.tree(),n=>n.type==='input'&&n.props.name==='targetHours');
+ assert.equal(field.props.value,'24');assert.equal(field.props.required,false);assert.equal(field.props.inputMode,'numeric');
+ assert.match(renderToStaticMarkup(f.tree().props.children),/<label>Response target in hours \(optional\)<input/);
+ const h=session(path=>path.startsWith(queueBase)?queues(row,other):data(path));await h.mount();await h.click('Queues');
+ assert.equal(h.html().match(/Response target · 24 hours/g)?.length,1);
+});
+test('the case view says a deadline came from the queue target only when history shows it',async()=>{
+ const dueAt='2026-12-02T11:00:00.000Z',created={...record,dueAt},moved={...created,version:2,queueId:other.queueId,queueName:other.name,queueVersion:2};
+ const view=async(row,items)=>{
+  const h=session(path=>path.startsWith(casesBase+'/')?detail(row,items):data(path,row));
+  await h.mount();await h.click('Open case');return h.html();
+ };
+ let html=await view(moved,[event(moved,'move'),event(created,'create')]);
+ assert.match(html,/Set from the queue response target/);
+ assert.match(html,/deadline from queue target/);
+ const manual={...created,version:2,dueAt:'2027-01-01T00:00:00.000Z'};
+ html=await view(manual,[event(manual,'deadline'),event(created,'create')]);
+ assert.doesNotMatch(html,/Set from the queue response target/);
 });

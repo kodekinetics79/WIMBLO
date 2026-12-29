@@ -33,7 +33,7 @@ async function login(t,origin,{email,password,secret}){
 const DATASETS={
  memberships:['planName','status','partyId','startsOn','endsOn','cancelledOn'],
  membership_dues:['enrollmentId','status','amountText','amountMinor','currency','currencyScale','assessedAt'],
- service_cases:['queueName','status','openedAt','lastChangedAt','closedAt','reopenedCount']
+ service_cases:['queueName','status','openedAt','lastChangedAt','closedAt','reopenedCount','dueAt','escalated']
 };
 const DATE_FIELD={memberships:'startsOn',membership_dues:'assessedAt',service_cases:'openedAt'};
 const MARKER='Zq7MARKER';
@@ -57,7 +57,7 @@ test('Membership, dues and service case reports match the module screens',{timeo
 
  // Memberships: each status on its boundary day, two cancellations and one renewal under a renamed plan.
  const plans='/api/membership/plans',enrollments='/api/membership/enrollments';
- const planFields={name:'Garden program',description:MARKER+' plan description',active:true};
+ const planFields={name:'Garden program',description:MARKER+' plan description',active:true,graceDays:0};
  const {planId}=await owner(plans,{...key(),expectedVersion:0,...planFields});
  const enrollmentIds={};
  const enroll=async(who,from,to)=>enrollmentIds[who]=(await staff(enrollments,{...key(),partyId:people[who],partyVersion:1,planId,planVersion:1,
@@ -126,7 +126,8 @@ test('Membership, dues and service case reports match the module screens',{timeo
  for(const row of screenCases){
   const {events}=await staff(`${cases}/${row.caseId}`);
   moduleCases.push({queueName:row.queueName,status:row.status,openedAt:events.at(-1).at,lastChangedAt:row.updatedAt,
-   closedAt:row.status==='closed'?row.updatedAt:null,reopenedCount:events.filter(event=>event.action==='reopen').length});
+   closedAt:row.status==='closed'?row.updatedAt:null,reopenedCount:events.filter(event=>event.action==='reopen').length,
+   dueAt:row.dueAt,escalated:row.escalated?'yes':'no'});
  }
  const moduleRows={memberships:moduleMemberships,membership_dues:moduleDues,service_cases:moduleCases};
 
@@ -148,7 +149,7 @@ test('Membership, dues and service case reports match the module screens',{timeo
   for(const dataset of Object.keys(DATASETS))same((await execute(owner,dataset)).rows,moduleRows[dataset],dataset);
   const status=who=>moduleMemberships.find(row=>row.partyId===people[who]).status;
   assert.deepEqual(['starts','tomorrow','ends','lapsed','cancelled','never','renewed'].map(status),
-   ['active','scheduled','active','expired','cancelled','cancelled','active']);
+   ['active','scheduled','active','lapsed','cancelled','cancelled','active']);
   const renewed=(await rowsFor('memberships',{filters:[{field:'partyId',operator:'eq',value:people.renewed}]}));
   assert.deepEqual(renewed,[{planName:'Orchard program',status:'active',partyId:people.renewed,startsOn:day(-20),endsOn:day(20),cancelledOn:null}]);
   assert.deepEqual(moduleDues.map(row=>`${row.amountText} ${row.status}`).sort(),['JPY 5000 assessed','KWD 0.008 assessed',
@@ -290,8 +291,8 @@ test('Membership, dues and service case reports match the module screens',{timeo
     await insert('membership_terms','enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id,at',
      `${id('m','n')},${version},'${action}',${id('plan','(n-1)%100+1')},1,${id('p','n')},1,${on},${on}+${version*365},'Seeded',${id('actor',1)},${id('termq'+version,'n')},${at}`);
    for(const [version,status] of [[1,'assessed'],[2,'void'],[3,'assessed']])
-    await insert('membership_dues','enrollment_id,term_version,version,enrollment_version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at',
-     `${id('m','n')},1,${version},2,'${status}',1000+n,'SAR',2,'Seeded',${id('actor',1)},${id('dueq'+version,'n')},${at}`);
+    await insert('membership_dues','enrollment_id,term_version,version,enrollment_version,status,amount_minor,currency,currency_scale,reason,actor_identity_id,request_id,at,due_on',
+     `${id('m','n')},1,${version},2,'${status}',1000+n,'SAR',2,'Seeded',${id('actor',1)},${id('dueq'+version,'n')},${at},${on}`);
    await insert('service_queues','queue_id,version,name,description,active,actor_identity_id,request_id',
     `${id('sq','n')},1,'Queue '||n,'Seeded',true,${id('actor',1)},${id('sqq','n')}`,100);
    for(const [version,action,status] of [[1,'create','open'],[2,'close','closed'],[3,'reopen','open']])

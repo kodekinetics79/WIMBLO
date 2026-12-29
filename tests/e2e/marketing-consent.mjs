@@ -50,7 +50,7 @@ async function review(page,fixture,open){
  assert.equal(other.consent,'unknown');
  assert.equal(other.eligible,false);
  assert.equal(other.version,0);
- await region(page,'Marketing').getByText('Sending is disabled.',{exact:true}).waitFor();
+ await region(page,'Marketing').getByText('Manage email permissions and plan audiences and messages.',{exact:true}).waitFor();
  await rows(page).filter({hasText:otherEmail}).getByText('Secondary',{exact:true}).waitFor();
  const search=page.getByRole('searchbox',{name:'Find a contact'});
  await search.fill('GARDEN+REVIEW');

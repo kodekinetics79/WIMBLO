@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES as C,persistenceFail,recordChecksum} from '../persistence/contract.js';
 import {currentName,inGroup,personColumn,recordedColumns,recordedFields,requireUnmerged} from './partyGroup.js';
 
@@ -10,6 +10,8 @@ const iso=value=>value==null?null:new Date(value).toISOString();
 const counts=row=>({confirmedCount:Number(row.confirmed_count),waitlistedCount:Number(row.waitlisted_count)});
 const totals=`count(*) FILTER (WHERE r.status IN ('confirmed','checked_in')) AS confirmed_count,
  count(*) FILTER (WHERE r.status='waitlisted') AS waitlisted_count`;
+// A public registration not yet added to the event holds a place of its own.
+const onlineHolds=`registration_id IS NULL AND (status='confirmed' OR status='held' AND (session_id IS NOT NULL OR held_until>transaction_timestamp()))`;
 const eligiblePerson=`p.party_type='person' AND p.status='active' AND p.import_retired_at IS NULL AND person.is_deceased=false`;
 
 async function summaries(db,tenantId,eventId){
@@ -23,7 +25,7 @@ async function summaries(db,tenantId,eventId){
   capacity:r.capacity,status:r.status,version:r.version,...counts(r),checkedInCount:Number(r.checked_in_count)}));
 }
 
-async function detail(db,tenantId,eventId){
+async function detail(db,tenantId,eventId,role){
  const [event]=await summaries(db,tenantId,eventId);
  if(!event)missing();
  const scope=[tenantId,eventId];
@@ -38,19 +40,37 @@ async function detail(db,tenantId,eventId){
   sum(CASE action WHEN 'credit' THEN amount_minor ELSE -amount_minor END) AS credited
   FROM event_registration_credits WHERE tenant_id=$1 AND event_id=$2 GROUP BY registration_id`,scope);
  const credited=new Map(credits.map(c=>[c.registration_id,c]));
+ const {rows:[publicPage]}=await db.query(`/*events:public-page*/ SELECT status,public_slug,daily_limit FROM event_public_pages WHERE tenant_id=$1 AND event_id=$2`,scope);
+ // What the public asked for and staff still have to do something about: not added yet, added to a record since
+ // cancelled, or refunded in full. A hold that ran out before it had a payment page is left out.
+ const {rows:online}=await db.query(`/*events:online*/ SELECT online_id,ticket_type_id,name,email,amount_minor,currency,currency_scale,status,
+  provider_reference IS NOT NULL AS paid,refunded_minor,disputed,registration_id IS NOT NULL AS added,created_at,
+  status='held' AND held_until<=transaction_timestamp() AS overdue FROM event_online_registrations o
+  WHERE tenant_id=$1 AND event_id=$2 AND (status='review' OR NOT dismissed AND (registration_id IS NULL OR status='confirmed' AND EXISTS(SELECT 1 FROM event_registrations x
+     WHERE x.tenant_id=o.tenant_id AND x.event_id=o.event_id AND x.registration_id=o.registration_id AND x.status='cancelled'))
+    AND (status<>'released' OR provider_reference IS NOT NULL AND refunded_minor<amount_minor)
+    AND NOT (status='held' AND session_id IS NULL AND held_until<=transaction_timestamp())) ORDER BY created_at,online_id`,scope);
+ const {rows:paidOnline}=await db.query(`/*events:paid-online*/ SELECT registration_id,
+  coalesce(sum(amount_minor-refunded_minor) FILTER (WHERE status IN ('confirmed','review') AND provider_reference IS NOT NULL),0) AS paid
+  FROM event_online_registrations WHERE tenant_id=$1 AND event_id=$2 AND registration_id IS NOT NULL GROUP BY registration_id`,scope);
+ const onlinePaid=new Map(paidOnline.map(row=>[row.registration_id,Number(row.paid)]));
  const price=new Map(tickets.map(t=>[t.ticket_type_id,Number(t.price_minor)]));
  const owed=r=>{
   const creditMinor=Number(credited.get(r.registration_id)?.credited??0),cost=price.get(r.ticket_type_id);
-  return {creditMinor,creditVersion:Number(credited.get(r.registration_id)?.version??0),
-   dueMinor:['confirmed','checked_in'].includes(r.status)?cost-creditMinor:0};
+  const onlineMinor=onlinePaid.get(r.registration_id)??0;
+  return {creditMinor,creditVersion:Number(credited.get(r.registration_id)?.version??0),onlineMinor,
+   dueMinor:['confirmed','checked_in'].includes(r.status)?Math.max(cost-creditMinor-onlineMinor,0):0};
  };
  const {rows:activities}=await db.query(`/*events:history*/ SELECT activity_id,action,registration_id,actor_identity_id,at
   FROM event_activities WHERE tenant_id=$1 AND event_id=$2 ORDER BY at DESC,(action='promoted') DESC,activity_id`,scope);
  return {event,
+  publicPage:publicPage?{status:publicPage.status,slug:publicPage.public_slug,dailyLimit:Number(publicPage.daily_limit)}:null,
+  online:online.map(r=>({onlineId:r.online_id,ticketTypeId:r.ticket_type_id,name:r.name,email:role==='viewer'?'':r.email,amountMinor:Number(r.amount_minor),
+   currency:r.currency,currencyScale:r.currency_scale==null?null:Number(r.currency_scale),status:r.status,paid:r.paid,refundedMinor:Number(r.refunded_minor),disputed:r.disputed,added:r.added,overdue:r.overdue===true,createdAt:iso(r.created_at)})),
   ticketTypes:tickets.map(t=>({ticketTypeId:t.ticket_type_id,name:t.name,capacity:t.capacity,priceMinor:Number(t.price_minor),
    currency:t.currency,currencyScale:t.currency_scale==null?null:Number(t.currency_scale),...counts(t)})),
   registrations:registrations.map(r=>({registrationId:r.registration_id,ticketTypeId:r.ticket_type_id,partyId:r.party_id,
-   displayName:r.display_name,status:r.status,version:r.version,createdAt:iso(r.created_at),checkedInAt:iso(r.checked_in_at),cancelledAt:iso(r.cancelled_at),...owed(r),...recordedFields(r)})),
+   displayName:r.display_name,status:r.status,version:r.version,createdAt:iso(r.created_at),checkedInAt:iso(r.checked_in_at),cancelledAt:iso(r.cancelled_at),...owed(r),...(onlinePaid.has(r.registration_id)?{online:true}:{}),...recordedFields(r)})),
   history:activities.map(a=>({activityId:a.activity_id,action:a.action,registrationId:a.registration_id,actorIdentityId:a.actor_identity_id,at:iso(a.at)}))
  };
 }
@@ -111,8 +131,8 @@ async function register(ctx,event,{partyId,ticketTypeId}){
  // The event row is locked. Preserve queue positions across cancellations and
  // re-registration. Keep the bigint sequence exact all the way back to SQL.
  const {rows:[seats]}=await db.query(`/*events:occupancy*/ SELECT
-  count(*) FILTER (WHERE status IN ('confirmed','checked_in')) AS taken,
-  count(*) FILTER (WHERE status IN ('confirmed','checked_in') AND ticket_type_id=$3) AS ticket_taken,
+  count(*) FILTER (WHERE status IN ('confirmed','checked_in'))+(SELECT total FROM public.wimblo_crm_event_online_seats($2,$3,NULL)) AS taken,
+  count(*) FILTER (WHERE status IN ('confirmed','checked_in') AND ticket_type_id=$3)+(SELECT ticket FROM public.wimblo_crm_event_online_seats($2,$3,NULL)) AS ticket_taken,
   bool_or(${inGroup('party_id',4)} AND status<>'cancelled') AS duplicate,coalesce(max(queue_number),0)+1 AS next_queue
   FROM event_registrations WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId,ticketTypeId,partyId]);
  if(seats.duplicate)conflict('This person already has an active registration.');
@@ -137,8 +157,10 @@ async function promote(ctx,event,limit=1){
  // Rank eligible waiters within each ticket pool, then take the globally
  // oldest of those who fit. The event lock spans selection and every update.
  const {rows:waiting}=await db.query(`/*events:waiting*/ WITH occupied AS (
-   SELECT ticket_type_id,count(*) AS taken FROM event_registrations
-   WHERE tenant_id=$1 AND event_id=$2 AND status IN ('confirmed','checked_in') GROUP BY ticket_type_id
+   SELECT ticket_type_id,count(*) AS taken FROM (
+    SELECT ticket_type_id FROM event_registrations WHERE tenant_id=$1 AND event_id=$2 AND status IN ('confirmed','checked_in')
+    UNION ALL SELECT ticket_type_id FROM event_online_registrations WHERE tenant_id=$1 AND event_id=$2 AND ${onlineHolds}
+   ) filled GROUP BY ticket_type_id
   ), ranked AS (
    SELECT r.registration_id,t.capacity-coalesce(o.taken,0) AS seats,
     row_number() OVER (PARTITION BY r.ticket_type_id ORDER BY r.queue_number) AS ticket_position
@@ -164,7 +186,86 @@ async function promote(ctx,event,limit=1){
  return waiting;
 }
 
-async function change(ctx,{action,registrationId,body},result){
+async function setPublicPage(ctx,{status,dailyLimit=null}){
+ const {db,tenantId,eventId,actor,at,audit}=ctx;
+ const {rows:[page]}=await db.query(`/*events:page*/ SELECT version FROM event_public_pages WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId]);
+ if(page){
+  await write(db,`/*events:page-set*/ UPDATE event_public_pages SET status=$3,version=version+1,actor_identity_id=$4,updated_at=$5::timestamptz,
+   daily_limit=coalesce($6,daily_limit) WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId,status,actor,at,dailyLimit]);
+ }else{
+  const {rows:[{name,capacity}]}=await db.query(`/*events:page-name*/ SELECT name,capacity FROM event_sessions WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId]);
+  // Readable, and not guessable from the name alone. It never changes once printed on a poster.
+  const words=name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,60).replace(/^-+|-+$/g,'');
+  // Room for every seat to be asked for twice in a day, so that a large launch is not stopped by it.
+  await write(db,`/*events:page-create*/ INSERT INTO event_public_pages(tenant_id,event_id,public_slug,status,actor_identity_id,created_at,updated_at,daily_limit)
+   VALUES ($1,$2,$3,$4,$5,$6::timestamptz,$6::timestamptz,$7)`,[tenantId,eventId,(words||'event')+'-'+randomBytes(6).toString('hex'),status,actor,at,
+    dailyLimit??Math.min(Math.max(200,2*capacity),10000)]);
+ }
+ await audit('public_page_'+status,'event',eventId);
+}
+
+async function onlineRow(db,tenantId,eventId,onlineId){
+ const {rows:[row]}=await db.query(`/*events:online-one*/ SELECT ticket_type_id,status,registration_id,session_id,dismissed FROM event_online_registrations
+  WHERE tenant_id=$1 AND event_id=$2 AND online_id=$3 FOR UPDATE`,[tenantId,eventId,onlineId]);
+ if(!row)missing();
+ return row;
+}
+
+const linkedCancelled=async(db,tenantId,eventId,registrationId)=>(await db.query(`/*events:online-linked*/ SELECT status FROM event_registrations
+  WHERE tenant_id=$1 AND event_id=$2 AND registration_id=$3`,[tenantId,eventId,registrationId])).rows[0]?.status==='cancelled';
+
+// Staff say who the registrant is. The place they already hold becomes an ordinary registration.
+async function addOnline(ctx,event,onlineId,{partyId}){
+ const {db,tenantId,eventId,at,activity}=ctx;
+ const row=await onlineRow(db,tenantId,eventId,onlineId);
+ // Added before, to a record since cancelled: it may be linked to the right person.
+ const relink=row.registration_id!==null&&await linkedCancelled(db,tenantId,eventId,row.registration_id);
+ if(row.registration_id&&!relink||row.dismissed||row.status!=='confirmed')conflict('Only a confirmed public registration that is not yet added can be added.');
+ await requireUnmerged(db,tenantId,partyId);
+ await requireActivePerson(db,tenantId,partyId);
+ const {rows:[seats]}=await db.query(`/*events:online-occupancy*/ SELECT bool_or(${inGroup('party_id',3)} AND status<>'cancelled') AS duplicate,
+  coalesce(max(queue_number),0)+1 AS next_queue FROM event_registrations WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId,partyId]);
+ if(seats.duplicate)conflict('This person already has an active registration.');
+ // The cancelled record gave its place up, so there may be none left to take again.
+ if(relink){
+  const {rows:[free]}=await db.query(`/*events:online-room*/ SELECT
+    count(*) FILTER (WHERE status IN ('confirmed','checked_in'))+(SELECT total FROM public.wimblo_crm_event_online_seats($2,$3,NULL))<$4
+    AND count(*) FILTER (WHERE status IN ('confirmed','checked_in') AND ticket_type_id=$3)+(SELECT ticket FROM public.wimblo_crm_event_online_seats($2,$3,NULL))
+     <(SELECT capacity FROM event_ticket_types WHERE tenant_id=$1 AND event_id=$2 AND ticket_type_id=$3) AS room
+    FROM event_registrations WHERE tenant_id=$1 AND event_id=$2`,[tenantId,eventId,row.ticket_type_id,event.capacity]);
+  if(!free.room)conflict('No place is left for this registration.');
+ }
+ const registrationId=randomUUID();
+ // Linked first, so that the same place is not counted twice. The link is checked when the transaction ends.
+ await write(db,`/*events:online-link*/ UPDATE event_online_registrations SET registration_id=$4
+  WHERE tenant_id=$1 AND event_id=$2 AND online_id=$3 AND registration_id IS NOT DISTINCT FROM $5`,[tenantId,eventId,onlineId,registrationId,row.registration_id]);
+ await write(db,`/*events:online-register*/ INSERT INTO event_registrations
+  (tenant_id,event_id,registration_id,ticket_type_id,party_id,status,version,queue_number,created_at)
+  VALUES ($1,$2,$3,$4,$5,'confirmed',1,$6::bigint,$7::timestamptz)`,[tenantId,eventId,registrationId,row.ticket_type_id,partyId,seats.next_queue,at]);
+ await activity('registered',registrationId);
+ return {registrationId};
+}
+
+async function releaseOnline(ctx,event,onlineId){
+ const {db,tenantId,eventId,audit}=ctx;
+ const row=await onlineRow(db,tenantId,eventId,onlineId);
+ // Added, and that attendee since cancelled: it only leaves the list. The link and the money stay on record.
+ if(row.status==='confirmed'&&row.registration_id&&!row.dismissed&&await linkedCancelled(db,tenantId,eventId,row.registration_id)){
+  await write(db,`/*events:online-dismiss*/ UPDATE event_online_registrations SET dismissed=true
+   WHERE tenant_id=$1 AND event_id=$2 AND online_id=$3`,[tenantId,eventId,onlineId]);
+  await audit('online_dismissed','event_online_registration',onlineId);
+  return {promotedRegistrationId:null};
+ }
+ // A registration refunded in full is released to close the matter, also when it was added.
+ if(row.status!=='review'&&(row.registration_id||!['held','confirmed','full'].includes(row.status)))conflict('This public registration cannot be released.');
+ await write(db,`/*events:online-release*/ UPDATE event_online_registrations SET status='released'
+  WHERE tenant_id=$1 AND event_id=$2 AND online_id=$3`,[tenantId,eventId,onlineId]);
+ await audit('online_released','event_online_registration',onlineId);
+ const [promoted]=event.status==='open'?await promote(ctx,event):[];
+ return {promotedRegistrationId:promoted?.registration_id??null};
+}
+
+async function change(ctx,{action,registrationId,onlineId,body},result){
  const {db,tenantId,eventId,at,activity}=ctx;
  const {rows:[event]}=await db.query(`/*events:event*/ SELECT status,capacity,version FROM event_sessions
   WHERE tenant_id=$1 AND event_id=$2 FOR UPDATE`,[tenantId,eventId]);
@@ -176,11 +277,18 @@ async function change(ctx,{action,registrationId,body},result){
   registration=rows[0];
   if(!registration)missing();
  }
- if(event.status!=='open')conflict('The event is closed.');
+ // People who registered on the public page are still added or released after closing, and cancelled: the way to
+ // undo adding one under the wrong person.
+ const online=async()=>action==='add-online'||action==='release-online'||action==='cancel'&&(await db.query(`/*events:cancel-online*/ SELECT online_id
+   FROM event_online_registrations WHERE tenant_id=$1 AND event_id=$2 AND registration_id=$3`,[tenantId,eventId,registrationId])).rows.length>0;
+ if(event.status!=='open'&&!await online())conflict('The event is closed.');
  if(action==='register'){
   Object.assign(result,await register(ctx,event,body));
   return;
  }
+ if(action==='public-page')return setPublicPage(ctx,body);
+ if(action==='add-online'){Object.assign(result,await addOnline(ctx,event,onlineId,body));return;}
+ if(action==='release-online'){Object.assign(result,await releaseOnline(ctx,event,onlineId));return;}
  if(action==='close'){
   if(event.version!==body.expectedVersion)stale();
   await write(db,`/*events:close*/ UPDATE event_sessions SET status='closed',version=version+1
@@ -204,7 +312,7 @@ async function change(ctx,{action,registrationId,body},result){
  await write(db,`/*events:cancel*/ UPDATE event_registrations SET status='cancelled',cancelled_at=$5::timestamptz,cancel_reason=$6,version=version+1
   WHERE tenant_id=$1 AND event_id=$2 AND registration_id=$3 AND version=$4 AND status IN ('confirmed','waitlisted')`,[...values,body.reason]);
  await activity('cancelled',registrationId);
- const [promoted]=await promote(ctx,event);
+ const [promoted]=event.status==='open'?await promote(ctx,event):[];
  result.promotedRegistrationId=promoted?.registration_id??null;
 }
 
@@ -212,7 +320,7 @@ export function createEventsRepository({tenantPool,moduleService,auditService,cl
  async function run(auth,operation,work){
   const role=auth?.membership?.role,action=operation==='read'?'read':'write';
   if(!auth?.tenantId||!auth.identityId||auth.tenant?.status!=='active'||auth.membership?.status!=='active'||
-     !['owner','admin','staff','viewer'].includes(role)||(role==='viewer'&&action==='write')||(operation==='close'&&role==='staff'))denied();
+     !['owner','admin','staff','viewer'].includes(role)||(role==='viewer'&&action==='write')||(['close','public-page'].includes(operation)&&role==='staff'))denied();
   const {tenantId,identityId}=auth;
   return tenantPool.withTransaction(tenantId,async db=>{
    // Coordinate with Core, membership changes and module transitions before
@@ -234,10 +342,10 @@ export function createEventsRepository({tenantPool,moduleService,auditService,cl
  }
 
  async function mutate(input){
-  const {auth,action,body,eventId=null,registrationId=null}=input;
-  if(!['create','register','cancel','check-in','close'].includes(action))persistenceFail(C.INVALID,'Unknown event action.');
+  const {auth,action,body,eventId=null,registrationId=null,onlineId=null}=input;
+  if(!['create','register','cancel','check-in','close','public-page','add-online','release-online'].includes(action))persistenceFail(C.INVALID,'Unknown event action.');
   return run(auth,action,async(db,tenantId)=>{
-   const actor=auth.identityId,requestId=body.requestId,hash=recordChecksum({action,eventId,registrationId,body});
+   const actor=auth.identityId,requestId=body.requestId,hash=recordChecksum({action,eventId,registrationId,body,...(onlineId?{onlineId}:{})});
    // The tenant writer gate serializes the request lookup with publication.
    // Exact retries must also work if the event has since closed.
    const {rows:[prior]}=await db.query(`/*events:request*/ SELECT actor_identity_id,request_sha256,result
@@ -256,7 +364,10 @@ export function createEventsRepository({tenantPool,moduleService,auditService,cl
     await auditService.recordInTransaction(db,{tenantId,actorIdentityId:actor,auditSession:auth,transactionKey:requestId,
      action:'events.'+verb,targetType:target?'event_registration':'event',targetId:target??id,details:{eventId:id,activityId}});
    }
-   const ctx={db,tenantId,eventId:id,actor,at,activity};
+   // For what changes no attendee, so it has no place in the event's activity list.
+   const audit=(verb,targetType,targetId)=>auditService.recordInTransaction(db,{tenantId,actorIdentityId:actor,auditSession:auth,transactionKey:requestId,
+    action:'events.'+verb,targetType,targetId,details:{eventId:id}});
+   const ctx={db,tenantId,eventId:id,actor,at,activity,audit};
    if(action==='create')await create(ctx,body);
    else await change(ctx,input,result);
    await write(db,`/*events:remember*/ INSERT INTO event_requests
@@ -265,9 +376,19 @@ export function createEventsRepository({tenantPool,moduleService,auditService,cl
    return result;
   });
  }
+ // What the payment provider has to be asked before a change is made. Read on their own, so that no call to the
+ // provider happens inside a transaction.
+ const paymentAccount=({auth,eventId})=>run(auth,'read',async(db,tenantId)=>(await db.query(`/*events:payment-account*/ SELECT a.provider_account_id FROM giving_accounts a
+   WHERE a.tenant_id=$1 AND a.provider='stripe' AND EXISTS(SELECT 1 FROM event_ticket_types t WHERE t.tenant_id=$1 AND t.event_id=$2 AND t.price_minor>0)`,[tenantId,eventId])).rows[0]?.provider_account_id??null);
+ const openPayment=({auth,eventId,onlineId})=>run(auth,'read',async(db,tenantId)=>{
+  const {rows:[row]}=await db.query(`/*events:open-payment*/ SELECT session_id,provider_account_id,held_until<=transaction_timestamp() AS overdue FROM event_online_registrations
+    WHERE tenant_id=$1 AND event_id=$2 AND online_id=$3 AND status='held' AND session_id IS NOT NULL`,[tenantId,eventId,onlineId]);
+  return row?{onlineId,sessionId:row.session_id,account:row.provider_account_id,overdue:row.overdue===true}:null;
+ });
  return Object.freeze({
+  paymentAccount,openPayment,
   list:({auth})=>run(auth,'read',async(db,tenantId)=>({events:await summaries(db,tenantId,null)})),
-  get:({auth,eventId})=>run(auth,'read',(db,tenantId)=>detail(db,tenantId,eventId)),
+  get:({auth,eventId})=>run(auth,'read',(db,tenantId)=>detail(db,tenantId,eventId,auth.membership.role)),
   paymentStatus:({auth,eventId})=>run(auth,'read',(db,tenantId)=>paymentStatus(db,tenantId,eventId)),
   mutate
  });

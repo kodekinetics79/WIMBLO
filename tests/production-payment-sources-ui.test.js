@@ -190,3 +190,27 @@ test('after a partial refund only the amount still held can be compared, and the
  const merged=panel(()=>({...empty,eligible:false}));await merged.mount();
  assert.match(merged.html(),/not been merged or removed/);assert.doesNotMatch(merged.html(),/payer is active|after posting/);
 });
+
+test('a posted settlement says what was refunded or lost afterwards is not reconciled to a bank batch',async()=>{
+ const intentId=randomUUID(),partyId=randomUUID(),at='2026-12-13T00:00:00.000Z';
+ const posted={settlementId,postingId,status:'posted',version:3,intentId,intentVersion:2,currency:'USD',currencyScale:2,
+  grossMinor:4567,feeMinor:67,refundMinor:0,lossMinor:0,netMinor:4500,createdAt:at,updatedAt:at};
+ const event=(type,amountMinor)=>({eventId:randomUUID(),type,at,amountMinor,currency:'USD',currencyScale:2});
+ const reply=after=>path=>{
+  if(path.startsWith('/payments/intents/'))return {provider:'test',page:1,hasMore:false,settlement:{settlementId,status:'posted',version:3},
+   intent:{intentId,partyId,partyName:'Ari',partyActive:true,partyVersionCurrent:true,version:after.refundedMinor?3:2,amountMinor:4567,currency:'USD',currencyScale:2,status:'simulated',createdAt:at,updatedAt:at},
+   balances:{capturedMinor:4567,refundedMinor:after.refundedMinor,disputedMinor:0,lostMinor:0,availableMinor:4567-after.refundedMinor},
+   events:[...(after.refundedMinor?[event('refund',after.refundedMinor)]:[]),event('capture',4567)]};
+  return {settlement:posted,page:1,hasMore:false,afterPosting:after,
+   events:['post','match','create'].map((action,i)=>({action,version:3-i,actorIdentityId:randomUUID(),at,intentId:i<2?intentId:null,intentVersion:i<2?2:null}))};
+ };
+ const open=async after=>{
+  const h=setup('default',reply(after),{provider:'test',sources:{},initialId:settlementId,onGuard(){},recoveryRef:{current:null}},'PaymentsSettlements');
+  await h.mount();await tick();return h.html();
+ };
+ const refunded=await open({refundedMinor:1000,lostMinor:0,disputedMinor:0});
+ assert.match(refunded,/Refunds, disputes, releases and losses can still be recorded/);
+ assert.match(refunded,/Refunded after posting, not reconciled to a bank batch: USD 10\.00/);
+ assert.doesNotMatch(refunded,/Lost after posting, not reconciled/);
+ assert.doesNotMatch(await open({refundedMinor:0,lostMinor:0,disputedMinor:0}),/not reconciled/);
+});

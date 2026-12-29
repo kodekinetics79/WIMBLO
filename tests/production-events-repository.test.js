@@ -65,7 +65,7 @@ function fixture(){
    case 'summary':return row(values[1]&&values[1]!==eventId?null:event);
    case 'tickets':return row(state.ticket);
    case 'registrations':return row(registration);
-   case 'credits':return {rows:[]};
+   case 'credits':case 'public-page':case 'online':case 'paid-online':return {rows:[]};
    case 'history':return row({activity_id:randomUUID(),action:'created',actor_identity_id:identityId,registration_id:null,at:stamp});
    default:assert.fail(sql);
   }
@@ -99,7 +99,9 @@ test('reads include all scoped data and counts without contact or cancellation d
  assert.deepEqual(result.event,events[0]);
  assert.equal(result.ticketTypes[0].ticketTypeId,ticketTypeId);
  assert.deepEqual(result.registrations,[{registrationId,partyId,ticketTypeId,displayName:'A. Member',status:'confirmed',version:1,
-  createdAt:stamp,checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,dueMinor:0}]);
+  createdAt:stamp,checkedInAt:null,cancelledAt:null,creditMinor:0,creditVersion:0,onlineMinor:0,dueMinor:0}]);
+ assert.equal(result.publicPage,null);
+ assert.deepEqual(result.online,[]);
  assert.equal(result.history[0].registrationId,null);
  await assert.rejects(repo.get({auth:viewer,eventId:randomUUID()}),{status:404});
 });

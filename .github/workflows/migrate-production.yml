@@ -1,0 +1,29 @@
+name: Migrate production database
+# Started by hand only. Run it before deploying a release that changes the database.
+# Setup (environment, branch restriction, secrets): docs/operations/WIMBLO-CRM-RUNBOOK.md
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: migrate-production
+  cancel-in-progress: false
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-database
+    steps:
+      - if: github.ref != 'refs/heads/main'
+        run: echo "Run this from main only." && exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --omit=dev --ignore-scripts
+      - run: npm run migrate:saas:production
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CONTROL_DATABASE_URL: ${{ secrets.CONTROL_DATABASE_URL }}

@@ -1,0 +1,23 @@
+/* Colours are the DESIGN.md tokens; the application's own style sheet has a changing name and is not loaded here. */
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5f1;color:#19272a;font:16px/1.5 system-ui,sans-serif}
+main{max-width:480px;margin:0 auto;padding:32px 16px}
+h1{margin:0 0 16px;font-size:24px;line-height:1.25;overflow-wrap:anywhere}
+p{margin:0 0 16px}
+.field{margin-bottom:24px}
+label,legend{display:block;font-weight:600}
+fieldset{min-width:0;margin:0;padding:0;border:0}
+legend{padding:0}
+.choice{display:flex;align-items:center;gap:8px;min-height:44px;font-weight:400}
+a{color:#0e6170}
+.hint{margin-bottom:8px;color:#566467;font-size:14px}
+input{display:block;width:100%;min-height:44px;margin-top:4px;padding:8px 12px;border:1px solid #7a8588;border-radius:6px;background:#fff;color:inherit;font:inherit}
+input[type=radio]{width:20px;min-height:0;height:20px;margin:0;padding:0;accent-color:#0e6170}
+input[aria-invalid]{border-color:#b03343}
+.error{margin:4px 0 0;color:#b03343;font-weight:600}
+.error:empty{margin:0}
+#problem:not(:empty){margin-bottom:16px}
+button{width:100%;min-height:44px;padding:8px 16px;border:0;border-radius:6px;background:#0e6170;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#084a57}
+button:disabled{background:#566467;cursor:default}
+:focus-visible{outline:3px solid #0e6170;outline-offset:2px}

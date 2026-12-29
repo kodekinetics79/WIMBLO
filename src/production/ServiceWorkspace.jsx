@@ -8,10 +8,13 @@ import {ServiceTask} from './ServiceTask.jsx';
 import './Service.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import './WorkspaceSystem.css';
 
 const events={create:'Created',assign:'Assignment changed',move:'Moved',wait:'Marked waiting',resume:'Resumed',close:'Closed',reopen:'Reopened',deadline:'Deadline changed',
  escalate:'Escalated','resolve-escalation':'Escalation resolved'};
 const empty={q:'',queueId:'',status:'',owner:'',attention:''};
+// Only the queue response target gives a new or reopened case a deadline.
+const fromTarget=item=>Boolean(item?.dueAt)&&(item.action==='create'||item.action==='reopen');
 function Owner({row,members}){
  if(!row.ownerIdentityId)return <span>Unassigned</span>;
  const person=members?.find(m=>m.identityId===row.ownerIdentityId);
@@ -20,7 +23,7 @@ function Owner({row,members}){
   <small>Owner ID <code>{row.ownerIdentityId}</code></small>
  </div>;
 }
-function Summary({row,members,timeZone,locale}){
+function Summary({row,members,timeZone,locale,targeted}){
  const {terms}=useWording(),item=lower(terms.case.singular);
  return <div className="svc-stack svc-summary">
   <div className="svc-line">
@@ -43,6 +46,7 @@ function Summary({row,members,timeZone,locale}){
   </div>
   <div className="svc-identity">
    {row.dueAt?<span>{row.status==='closed'?'Deadline at closure':'Deadline'} · <time dateTime={row.dueAt}>{zonedStamp(row.dueAt,timeZone)}</time></span>:<span>No deadline</span>}
+   {targeted?<small>Set from the queue response target.</small>:null}
    {row.status==='waiting'?<small>Waiting does not pause deadlines.</small>:null}
   </div>
   <Owner row={row} members={members}/>
@@ -112,6 +116,8 @@ export function ServiceSession({client,access}){
   if(free)focus.current?.focus();
  },[view,pending]);
  const {target={},list,queues,detail,members}=view;
+ // The newest event that could set the deadline. Older history pages cannot show it.
+ const targeted=detail?.page===1&&fromTarget(detail.events.find(e=>['create','reopen','deadline'].includes(e.action)));
  const row=detail?.case,isQueues=Boolean(target.queues),isOverview=Boolean(target.overview);
  function open(action,item=null){setDialog({action,row:item});}
  function close(command){setPending(command||null);setDialog(null);}
@@ -130,7 +136,7 @@ export function ServiceSession({client,access}){
  function search(e){e.preventDefault();if(!filtersReady)return;return load({filters:{...filters,q:filters.q.trim()},page:1,search:true});}
  function history(page){return load({caseId:row.caseId,version:row.version,page});}
  return <section className="fr-workspace svc-workspace" aria-label="Service">
-  <header className="fr-header">
+  <header className="fr-header prod-page-head">
    <div><h1>Service</h1><p>Track internal {many}, route work and review team decisions.</p></div>
    <div className="svc-labels"><span>Internal only</span>{!rights.write?<span>Read-only</span>:null}</div>
   </header>
@@ -168,6 +174,7 @@ export function ServiceSession({client,access}){
       <div className="svc-labels"><span className={item.active?'svc-eligible':''}>{item.active?'Active':'Retired'}</span><span>Version {item.version}</span></div>
      </div>
      {item.description?<p>{item.description}</p>:null}
+     {item.targetHours?<span>Response target · {item.targetHours} {item.targetHours===1?'hour':'hours'}</span>:null}
      <small>Queue ID <code>{item.queueId}</code></small>
      {rights.queues?<div className="fr-actions">
       {['editQueue',item.active?'retireQueue':'reopenQueue'].map(action=><button type="button" key={action} className="prod-secondary"
@@ -230,7 +237,7 @@ export function ServiceSession({client,access}){
    <div className="svc-panel svc-stack">
     <h2 tabIndex={-1} ref={view.notice?null:focus}>{terms.case.singular} details</h2>
     <small>Deadline status reflects when this {one} was last loaded. Refresh {one} to check whether it is now overdue.</small>
-    <Summary row={row} members={members} timeZone={access.timeZone} locale={access.locale}/>
+    <Summary row={row} members={members} timeZone={access.timeZone} locale={access.locale} targeted={targeted}/>
     {rights.write?<div className="fr-actions">
      {caseActions(row,access).map((action,i)=><button type="button" className={i?'prod-secondary':''} key={action} disabled={taskLocked}
       onClick={()=>open(action,row)}>{actionTitle(action,row,terms)}</button>)}
@@ -243,7 +250,7 @@ export function ServiceSession({client,access}){
      <div className="svc-line"><strong>{events[item.action]}</strong><time dateTime={item.at}>{zonedTime(item.at,access.timeZone,access.locale)}</time></div>
      <span>{states[item.status]} · {item.queueName} · Queue version {item.queueVersion}</span>
      <small>Queue ID <code>{item.queueId}</code></small>
-     <span>{item.dueAt?<><time dateTime={item.dueAt}>{zonedStamp(item.dueAt,access.timeZone)}</time> deadline</>:'No deadline'} · {item.escalated?'Escalated':'No escalation'}</span>
+     <span>{item.dueAt?<><time dateTime={item.dueAt}>{zonedStamp(item.dueAt,access.timeZone)}</time> deadline{fromTarget(item)?' from queue target':''}</>:'No deadline'} · {item.escalated?'Escalated':'No escalation'}</span>
      <Owner row={item} members={members}/>
      <p>{item.reason}</p>
      <small>Revision {item.version} · Recorded by <code>{item.actorIdentityId}</code></small>

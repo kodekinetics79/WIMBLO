@@ -14,7 +14,7 @@ export const formatDues=formatSalesAmount;
 export const currencies=Intl.supportedValuesOf('currency').filter(code=>salesScale(code)!==null);
 function decision(row){
  currencyValid(row);
- check(positive(row.version)&&positive(row.amountMinor)&&row.status===(row.version%2?'assessed':'void'));
+ check(positive(row.version)&&positive(row.amountMinor)&&row.status===(row.version%2?'assessed':'void')&&date(row.dueOn));
  check(line(row.reason,3,500)&&id(row.actorIdentityId)&&typeof row.at==='string'&&row.at.endsWith('Z')&&Number.isFinite(Date.parse(row.at)));
 }
 const sourceCount=row=>row.version-(row.status==='cancelled'?1:0);
@@ -79,9 +79,12 @@ export function duesCommand(access,row,term,action,fields){
  const amountMinor=voiding?current.amountMinor:parseSalesAmount(fields.amount,currency);
  check(positive(amountMinor),'Enter a positive '+currency+' amount '+(currencyScale?'with up to '+currencyScale+' decimal places.':'in whole units.'));
  check(line(fields.reason,3,500),'Enter a reason of 3 to 500 characters on one line.');
+ // Left out, the server takes the term start. A void keeps the assessed date.
+ const dueOn=voiding?'':fields.dueOn||'';
+ check(!dueOn||date(dueOn),'Choose a real due date.');
  return {path:path(row)+'/'+term.termVersion,enrollmentId:row.enrollmentId,termVersion:term.termVersion,
   body:{requestId:crypto.randomUUID(),expectedTermVersion:row.version,expectedVersion:current?.version||0,action,
-   amountMinor,currency,currencyScale,reason:fields.reason.trim()}};
+   amountMinor,currency,currencyScale,reason:fields.reason.trim(),...(dueOn?{dueOn}:{})}};
 }
 export function createDuesApi(client){
  return {
@@ -105,6 +108,7 @@ export function verifyDuesSaved(data,{command,result}){
  const current=data.terms.find(term=>term.termVersion===result.termVersion)?.assessment;
  check(current&&current.version>=result.version);
  if(current.version>result.version)return 'Decision saved. A newer dues decision is shown.';
- check(current.status===result.status&&sameAmount(current,command.body)&&current.reason===command.body.reason);
+ check(current.status===result.status&&sameAmount(current,command.body)&&current.reason===command.body.reason&&
+  (!command.body.dueOn||current.dueOn===command.body.dueOn));
  return current.status==='assessed'?'Assessment recorded.':'Assessment voided.';
 }

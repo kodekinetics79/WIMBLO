@@ -1,0 +1,30 @@
+/* Audit log: a plain ledger of events, newest first. Doubled selectors hold over the older shared rules. */
+.audit-workspace.audit-workspace{max-width:72rem}
+.audit-workspace.audit-workspace>header{margin-block-end:1.25rem}
+.audit-workspace.audit-workspace .audit-head p{margin:.25rem 0 0;color:var(--secondary-ink)}
+.audit-workspace.audit-workspace h1{font-size:1.5rem;letter-spacing:0}
+.audit-workspace.audit-workspace button{border:1px solid var(--river);border-radius:6px;background:var(--paper);color:var(--river);font-weight:500}
+.audit-workspace.audit-workspace button:enabled:hover{background:var(--selected-context);color:var(--selected-ink)}
+.audit-workspace.audit-workspace button:disabled{border-color:var(--line);background:var(--surface-subtle);color:var(--muted);cursor:wait}
+.audit-workspace.audit-workspace .audit-summary{margin:0 0 .25rem;gap:1rem}
+.audit-workspace.audit-workspace .audit-summary h2{font-size:1rem;font-weight:600}
+.audit-workspace.audit-workspace .audit-summary span{color:var(--muted);font-size:.8125rem;font-variant-numeric:tabular-nums}
+.audit-workspace.audit-workspace ol{margin:.5rem 0 1.25rem;background:transparent;border:0;border-top:1px solid var(--line);border-radius:0}
+.audit-workspace.audit-workspace li{grid-template-columns:minmax(11rem,13rem) minmax(0,1.4fr) minmax(0,1fr);gap:.5rem 1.5rem;align-items:baseline;padding:.75rem .25rem;border-bottom:1px solid var(--line)}
+.audit-workspace.audit-workspace li+li{border-top:0}
+.audit-workspace.audit-workspace li time{color:var(--muted);font-size:.8125rem;font-variant-numeric:tabular-nums}
+.audit-workspace.audit-workspace li strong{font-weight:500;color:var(--ink)}
+.audit-workspace.audit-workspace li>span{color:var(--secondary-ink);font-size:.8125rem}
+.audit-workspace.audit-workspace .audit-empty{background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;padding:1.25rem 0;margin:.5rem 0}
+.audit-workspace.audit-workspace .audit-empty p{margin:0}
+.audit-workspace.audit-workspace .audit-empty-hint{color:var(--secondary-ink);margin-top:.25rem;max-width:60ch;line-height:1.5}
+.audit-workspace.audit-workspace .audit-pages{margin-top:0}
+.audit-skeleton{display:grid;border-top:1px solid var(--line);margin-top:.5rem}
+.audit-skeleton>div{display:grid;grid-template-columns:minmax(11rem,13rem) minmax(0,1.4fr) minmax(0,1fr);gap:1.5rem;padding:1rem .25rem;border-bottom:1px solid var(--line)}
+.audit-skeleton span{display:block;height:12px;border-radius:4px;background:var(--surface-subtle)}
+@media (max-width:700px){
+ .audit-workspace.audit-workspace li{grid-template-columns:minmax(0,1fr);gap:.125rem;padding:.75rem .25rem}
+ .audit-skeleton>div{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .audit-skeleton>div span:last-child{display:none}
+}
+@media (forced-colors:active){.audit-workspace.audit-workspace button{border-color:ButtonText}}

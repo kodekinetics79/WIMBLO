@@ -7,6 +7,7 @@ import './Membership.css';
 import './MemberSelf.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import './WorkspaceSystem.css';
 
 function failure(status){
  if(status===401||status===403)return 'Sign out and sign in again, then check your access to Membership.';
@@ -235,7 +236,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  const locked=Boolean(busy||pending||view.holding);
  const withdraw=pending?!pending.command.body.requested:chosen?.requested;
  return <main className="fr-workspace mb-workspace ms-workspace">
-  <header className="mb-line">
+  <header className="mb-line prod-page-head">
    <div><span className="prod-eyebrow">Wimblo · {memberships.find(m=>m.membershipId===current)?.tenantName||'Membership'}</span>
     <h1>My memberships</h1></div>
    <div className="fr-actions">
@@ -264,6 +265,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
     <li key={row.enrollmentId} className="mb-line">
      <div className="mb-identity" id={'ms-'+row.enrollmentId}>
       <h3>{row.planName}</h3><span>{row.startsOn} through {row.endsOn}</span>
+      {view.data.asOf>row.endsOn?<strong>In grace period. Ask to renew to keep access.</strong>:null}
       <small>Enrollment ID <code>{row.enrollmentId}</code></small>
       {row.requested?<><strong>Renewal requested</strong><span>Awaiting staff review. Your term has not changed.</span></>:null}
       {!row.renewable?<p>New renewal requests are unavailable for this term.</p>:null}

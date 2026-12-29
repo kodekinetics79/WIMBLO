@@ -13,7 +13,7 @@ test('production migration runner applies the reviewed ledger and least-privileg
  assert.ok(module?.runProductionMigration,'production migration runner is missing');
  const calls=[];
  const pool={
-  async withAdminSession(fn){calls.push('session');return fn({query:async sql=>{calls.push(sql);return {rows:[]};}});},
+  async withAdminSession(fn){calls.push('session');return fn({query:async sql=>{calls.push(sql.includes('/*migrate:preflight*/')?'preflight':sql);return {rows:[]};}});},
   async end(){calls.push('close');}
  };
  const result=await module.runProductionMigration({
@@ -26,7 +26,7 @@ test('production migration runner applies the reviewed ledger and least-privileg
   verifyOwners:async()=>{calls.push('verify-owners');return {functions:4,ownersBypassRls:true};},
   verifyPrivileges:async(_session,roles)=>{calls.push('verify-privileges');assert.equal(roles.tenant,'wimblo_tenant_runtime');return {roles:2,leastPrivilege:true};}
  });
- assert.deepEqual(calls,['session','migrate','REVOKE broad','ALTER defaults','GRANT tenant','GRANT control','verify-owners','verify-privileges','close']);
+ assert.deepEqual(calls,['session','preflight','migrate','REVOKE broad','ALTER defaults','GRANT tenant','GRANT control','verify-owners','verify-privileges','close']);
  assert.deepEqual(result,{schemaVersion:22,appliedVersions:[22],tenantRole:'wimblo_tenant_runtime',controlRole:'wimblo_control_runtime',securityDefinerFunctions:4,runtimeRolesVerified:2});
  assert.doesNotMatch(JSON.stringify(result),/secret|postgresql:/);
 });
@@ -72,7 +72,9 @@ test('runtime hardening requires only the exact tenant and control function capa
    {role_name:roles.control,signature:'wimblo_platform.lock_first_owner_workspace(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.tenant_state(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.runnable_tenant_ids()'},
-   {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'}
+   {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'},
+   {role_name:roles.control,signature:'wimblo_platform.platform_workspaces(uuid)'},
+   {role_name:roles.control,signature:'wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)'}
   ]
  ];
  let index=0;
@@ -93,4 +95,33 @@ test('runtime hardening requires only the exact tenant and control function capa
   const excessiveSession={query:async()=>({rows:index===4?[...baseRows[index++],extra]:baseRows[index++]})};
   await assert.rejects(()=>assertRuntimeRoleHardening(excessiveSession,roles),error=>error.message.includes(`${extra.role_name} ${extra.signature} unexpected EXECUTE`));
  }
+});
+
+// The GitHub workflow's log is public: no host, role name or row value may reach it.
+test('on GitHub Actions the runner prints versions and identifiers, never names or messages',async()=>{
+ const {runProductionMigration,successReport,failureLine}=await import('../server/production/migrate.js');
+ const {applyMigrations,MIGRATIONS,classifyError}=await import('../server/persistence/index.js');
+ const env={GITHUB_ACTIONS:'true'};
+ const result={schemaVersion:95,appliedVersions:[95],tenantRole:'wimblo_tenant_runtime',controlRole:'wimblo_control_runtime',securityDefinerFunctions:4,runtimeRolesVerified:2};
+ assert.deepEqual(successReport(result,env),{schemaVersion:95,appliedVersions:[95]});
+ assert.equal(successReport(result,{}),result);
+
+ const rejected=Object.assign(new Error('invalid input syntax for type uuid: "donor@private.example"'),{code:'22P02',constraint:'donors_pkey'});
+ const [first]=MIGRATIONS;
+ const failed=await applyMigrations({query:async sql=>{if(sql===first.statements[0])throw classifyError(rejected);return {rows:sql.includes('rolsuper')?[{rolsuper:true}]:[]};}},{list:[first]}).catch(error=>error);
+ const line=failureLine(failed,env);
+ assert.match(line,new RegExp(`Migration 1 \\(${first.name}\\)`));
+ assert.match(line,/22P02/);
+ assert.match(line,/donors_pkey/);
+ assert.doesNotMatch(line,/donor@private/);
+ assert.match(failureLine(failed,{}),/donor@private/);
+
+ const unreachable=Object.assign(new Error('getaddrinfo ENOTFOUND db.private.example'),{code:'ENOTFOUND'});
+ assert.match(failureLine(unreachable,env),/ENOTFOUND/);
+ assert.doesNotMatch(failureLine(unreachable,env),/private/);
+ assert.doesNotMatch(failureLine(new Error('Production migration refused before changing the schema: wimblo_tenant_runtime owns schema x.'),env),/wimblo_tenant_runtime/);
+ assert.match(failureLine(new Error('Production migration refused before changing the schema: wimblo_tenant_runtime owns schema x.'),env),/refused before changing the schema/);
+
+ const sslmode=await runProductionMigration({env:{...validEnv(),DATABASE_URL:'postgresql://u:p@db.example.test/neondb?sslmode=require'}}).catch(error=>error);
+ assert.match(failureLine(sslmode,env),/DATABASE_URL must authenticate.*sslmode=verify-full/);
 });

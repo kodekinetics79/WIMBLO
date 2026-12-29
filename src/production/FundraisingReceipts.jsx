@@ -5,6 +5,7 @@ import {selectField} from './FundraisingFields.jsx';
 import ReceiptPrintView,{isSuperseded} from './ReceiptPrintView.jsx';
 import {emptyState,resourceGate,statusBadge,useFocusOnArrival,useResource} from './FundraisingStates.jsx';
 import FundraisingPdfDownload from './FundraisingPdfDownload.jsx';
+import FundraisingEmailReceipt from './FundraisingEmailReceipt.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {RECEIPT_STATUSES} from './fundraisingLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
@@ -28,6 +29,7 @@ export default function FundraisingReceipts({client,access,currency,locale,seed=
       {writable&&selected.status==='issued'?<button type="button" className="prod-danger" onClick={()=>setDialog('void')}>Void receipt</button>:null}
       {writable&&selected.status==='voided'?<button type="button" onClick={()=>setDialog('replace')}>Prepare replacement receipt</button>:null}</div>
     {selected.status==='issued'?<FundraisingPdfDownload key={selected.receiptId} client={client} access={access} collection="receipts" documentId={selected.receiptId} fileName={`receipt-${selected.receiptNumber}.pdf`}/>:null}
+    {selected.status==='issued'?<FundraisingEmailReceipt key={`email-${selected.receiptId}`} client={client} access={access} collection="receipts" documentId={selected.receiptId}/>:null}
     {isSuperseded(client,selected,policy)?<p className="fr-note fr-no-print" role="status">Superseded. This draft was not prepared under the receipt policy now in force, so it cannot be issued.{' '}
       {selected.priorReceiptId?'Prepare a new replacement from the voided receipt.':'Prepare a new receipt from the gift.'}</p>:null}
     <ReceiptPrintView receipt={selected} locale={locale}/>

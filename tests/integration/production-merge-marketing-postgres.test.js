@@ -59,7 +59,7 @@ async function modules(f){
  const frozen=campaignId=>call(auth=>campaigns.get({auth,campaignId,version:2})).then(r=>r.recipients.map(row=>row.partyId).sort());
  const figures=(campaignId,days=30)=>call(auth=>results.results({auth,campaignId,version:2,days}));
  const enroll=async partyId=>{
-  const {planId}=await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true})}));
+  const {planId}=await call(auth=>membership.savePlan({auth,body:body({expectedVersion:0,name:`Plan ${randomUUID()}`,description:'Members',active:true,graceDays:0})}));
   const today=new Date().toISOString().slice(0,10);
   await call(async auth=>membership.mutate({auth,action:'enroll',body:body({planId,planVersion:1,partyId,partyVersion:await w.partyVersion(partyId),startsOn:today,endsOn:today,reason})}));
  };
