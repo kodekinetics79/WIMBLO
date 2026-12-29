@@ -48,7 +48,11 @@
 .directory-workspace.directory-workspace .directory-rows li+li{border-top:0}
 .directory-workspace.directory-workspace .directory-row-name{display:flex;flex-wrap:nowrap;align-items:center;gap:.75rem;min-width:0;justify-content:flex-start}
 .directory-workspace.directory-workspace .directory-row-id{display:grid;min-width:0}
-.directory-workspace.directory-workspace .directory-row-id label{display:flex;align-items:center;gap:.5rem;min-height:24px;cursor:pointer;font-size:1rem}
+.directory-workspace.directory-workspace .directory-row-title{display:flex;align-items:center;gap:.5rem;min-width:0}
+.directory-workspace.directory-workspace .directory-row-id label{display:flex;align-items:center;justify-content:center;min-width:24px;min-height:32px;cursor:pointer}
+.directory-workspace.directory-workspace button.directory-name{border:0;background:transparent;padding:0;min-width:0;min-height:32px;font-size:1rem;text-align:start;text-decoration:underline;text-underline-offset:.2em}
+.directory-workspace.directory-workspace button.directory-name:enabled:hover{background:transparent;color:var(--accent-hover)}
+.directory-workspace.directory-workspace button.directory-name:disabled{background:transparent;color:var(--ink);text-decoration:none}
 .directory-workspace.directory-workspace .directory-row-id strong{font-weight:500;overflow-wrap:anywhere}
 .directory-workspace.directory-workspace .directory-row-id>span{color:var(--muted);font-size:.8125rem}
 .directory-workspace.directory-workspace .directory-rows dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.25rem 1rem;margin:0;font-size:.8125rem}
