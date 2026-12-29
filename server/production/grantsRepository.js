@@ -594,12 +594,19 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
  }
 
  async function reverseExpenditure(input){
-  const {tenant,actor}=actorOf(input,{admin:true}),id=assertUuid(input.expenditureId,'Expenditure ID'),reason=requireReason(input.reason);
+  const {tenant,actor}=actorOf(input,{admin:true}),requestId=assertUuid(input.requestId,'Request ID'),id=assertUuid(input.expenditureId,'Expenditure ID'),reason=requireReason(input.reason);
   return tenantPool.withTransaction(tenant,async session=>{
    await requireActiveMembership(session,tenant,actor);
    const {rows:[peek]}=await session.query('/*gr-spend:peek*/ SELECT grant_id FROM grant_expenditures WHERE tenant_id=$1 AND expenditure_id=$2',[tenant,id]);
    if(!peek)notFound('Spending entry was not found.');
    const grantId=peek.grant_id,grant=await lockGrant(session,tenant,grantId,'update');
+   // As for recording: the request ID is the reversal's ID, so a retry answers with what it already did, whatever happened to the grant since.
+   const {rows:[known]}=await session.query(`/*gr-spend:replay*/ SELECT ${EXPENDITURE_COLUMNS} FROM grant_expenditures WHERE tenant_id=$1 AND expenditure_id=$2`,[tenant,requestId]);
+   if(known){
+    const entry=mapExpenditure(known);
+    if(entry.reversesId!==id||entry.reason!==reason||entry.actorIdentityId!==actor)conflict('This request was already used for a different spending entry.');
+    return entry;
+   }
    if(grant.stage!=='awarded'&&grant.stage!=='closed')conflict('Spending can only be reversed on an awarded or closed grant.');
    const {rows:[original]}=await session.query(`/*gr-spend:get*/ SELECT ${EXPENDITURE_COLUMNS} FROM grant_expenditures WHERE tenant_id=$1 AND expenditure_id=$2`,[tenant,id]);
    if(!original)notFound('Spending entry was not found.');
@@ -607,9 +614,9 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
    const {rows:done}=await session.query('/*gr-spend:reversed*/ SELECT 1 AS one FROM grant_expenditures WHERE tenant_id=$1 AND reverses_id=$2',[tenant,id]);
    if(done.length)conflict('This spending entry is already reversed.');
    const entry=mapExpenditure(original);
-   const saved=await insertExpenditure(session,tenant,{expenditureId:randomUUID(),grantId,currency:entry.currency,amountCents:-entry.amountCents,spentOn:entry.spentOn,category:entry.category,description:entry.description,documentId:null,reversesId:id,reason,actor});
+   const saved=await insertExpenditure(session,tenant,{expenditureId:requestId,grantId,currency:entry.currency,amountCents:-entry.amountCents,spentOn:entry.spentOn,category:entry.category,description:entry.description,documentId:null,reversesId:id,reason,actor});
    await appendEvent(session,{tenant,grantId,targetType:'expenditure',targetId:saved.expenditureId,action:'expenditure.reversed',actor,
-    details:{reversesId:id,amountCents:saved.amountCents,currency:saved.currency,reason}});
+    details:{reversesId:id,amountCents:saved.amountCents,currency:saved.currency}});
    return saved;
   });
  }
@@ -712,7 +719,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
   await appendEvent(session,{tenant,grantId,targetType:'result',targetId:row.resultId,action:`result.${action}`,actor,details:{outcomeVersion:row.outcomeVersion,toVersion:row.version}});
   return row.outcomeId;
  }
- const requireAwarded=grant=>{if(grant.stage!=='awarded')conflict('Outcome results can only change on an awarded grant.');};
+ const requireAwarded=grant=>{if(grant.stage!=='awarded')conflict('Outcome results can only be submitted or accepted on an awarded grant.');};
 
  async function submitResult(input){
   const outcomeId=assertUuid(input.outcomeId,'Outcome ID'),expected=expectedVersion(input.expectedVersion),fields=rules.normalizeResultInput(input,today());
@@ -736,7 +743,7 @@ export function createGrantsRepository({tenantPool,jobRepository=null,auditServi
      FROM grant_outcome_results r JOIN grant_outcome_results s ON s.tenant_id=$1 AND s.result_id=r.result_id AND s.version=1
      WHERE r.tenant_id=$1 AND r.grant_id=$2 AND r.result_id=$3 ORDER BY r.version DESC LIMIT 1`,[change.tenant,change.grantId,resultId]);
    if(!row)notFound('Result was not found.');
-   requireAwarded(change.grant);
+   if(action==='accept')requireAwarded(change.grant);
    if(Number(row.version)!==expected)conflict('Result version conflict. Reload before retrying.');
    if(action==='withdraw'){
     if(row.action==='submit'?row.submitted_by!==change.actor:row.action==='accept'&&!change.includeAdmin)

@@ -28,9 +28,10 @@ export function SpendingRecordDialog({client,grant,documents,remainingCents,toda
 }
 
 export function SpendingReverseDialog({client,grant,expenditure,locale,onClose,onDone,onReload}){
-  const api=useMemo(()=>createGrantsApi(client),[client]);
+  const api=useMemo(()=>createGrantsApi(client),[client]),request=useRef(null);
+  request.current??=globalThis.crypto.randomUUID();
   return <GrantsFormDialog title="Reverse spending" idPrefix="gr-spend-reverse" client={client} onClose={onClose} onReload={onReload} submitLabel="Reverse spending"
-    fields={[{name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Shown beside the reversal and in the grant history.'}]}
+    fields={[{name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Shown beside the reversal.'}]}
     description={`This cancels the whole ${formatMoney(expenditure.amountCents,grant.currency,locale)} entry dated ${expenditure.spentOn}. Both entries stay on record, and a reversal cannot be undone.`}
-    onSubmit={async({reason})=>{await api.reverseExpenditure(expenditure.expenditureId,{reason});onDone('Spending reversed.');}}/>;
+    onSubmit={async({reason})=>{await api.reverseExpenditure(expenditure.expenditureId,{requestId:request.current,reason});onDone('Spending reversed.');}}/>;
 }

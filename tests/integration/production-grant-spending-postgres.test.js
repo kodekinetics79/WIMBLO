@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {applyMigrations,applicationRoleGrants,createPostgresPool,PERSISTENCE_CODES} from '../../server/persistence/index.js';
+import {MIGRATIONS} from '../../server/persistence/migrations.js';
 import {createJobRepository} from '../../server/production/jobRepository.js';
 import {createGrantsRepository} from '../../server/production/grantsRepository.js';
 
@@ -13,7 +14,8 @@ const databaseUrl=(database,user,password)=>{const url=new URL(BASE_URL);url.pat
 const clock=()=>new Date('2026-06-15T12:00:00.000Z');
 const {CONFLICT,ISOLATION,NOT_FOUND}=PERSISTENCE_CODES;
 
-async function fixture(){
+// `through` stops the schema, and the matching role grants, at an earlier version.
+async function fixture({through=MIGRATIONS.length}={}){
   if(!['127.0.0.1','localhost','::1'].includes(new URL(BASE_URL).hostname))throw new Error('Grant spending tests require a loopback PostgreSQL server.');
   const stamp=`${process.pid}_${Date.now().toString(36)}_${randomUUID().slice(0,8)}`,database=`wimblo_gs_${stamp}`,ownerRole=`wimblo_gs_o_${stamp}`,tenantRole=`wimblo_gs_t_${stamp}`,password='wimblo-local-grants';
   const admin=createPostgresPool({connectionString:BASE_URL,acquireAttempts:1,connectionTimeoutMs:3_000,applicationName:'wimblo-grant-spending-admin'});
@@ -23,7 +25,10 @@ async function fixture(){
     await session.query(`CREATE DATABASE ${identifier(database)} OWNER ${identifier(ownerRole)}`);
   });
   const owner=createPostgresPool({connectionString:databaseUrl(database,ownerRole,password),max:2,applicationName:'wimblo-grant-spending-owner'});
-  await owner.withAdminSession(async session=>{await applyMigrations(session);for(const sql of applicationRoleGrants(tenantRole))await session.query(sql);});
+  await owner.withAdminSession(async session=>{
+    await applyMigrations(session,{list:MIGRATIONS.slice(0,through)});
+    for(const sql of applicationRoleGrants(tenantRole))if(through>=104||!/grant_(expenditures|outcomes|outcome_results) /.test(sql))await session.query(sql);
+  });
   const pool=createPostgresPool({connectionString:databaseUrl(database,tenantRole,password),max:8,applicationName:'wimblo-grant-spending-tenant'});
   // The application's audit service names the acting member to the database; this stands in for its trusted signed-in session.
   const auditService={assertActor:(session,_tenant,actor)=>session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor])};
@@ -70,7 +75,7 @@ async function fixture(){
     await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);
     return session.query(sql,values);
   });
-  return {owner,pool,repo,world,award,evidence,raw,async cleanup(){
+  return {owner,pool,repo,tenantRole,world,award,evidence,raw,async cleanup(){
     await pool.end().catch(()=>{});await owner.end().catch(()=>{});
     await admin.withAdminSession(async session=>{
       await session.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()',[database]);
@@ -95,6 +100,7 @@ const INSERT_RESULT=`INSERT INTO grant_outcome_results(tenant_id,result_id,versi
   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Sign-in sheets',$11,$12,$13,gen_random_uuid(),repeat('a',64))`;
 const INSERT_SPENDING=`INSERT INTO grant_expenditures(tenant_id,expenditure_id,grant_id,currency,amount_cents,spent_on,category,description,reverses_id,reason,actor_identity_id)
   VALUES($1,$2,$3,'USD',$4,'2026-06-01','Supplies','Raw',$5,$6,$7)`;
+const ARCHIVE="UPDATE grant_documents SET archived_at=now(),archived_by_identity_id=$2,archive_reason='x',version=version+1 WHERE document_id=$1";
 
 test('spending stays inside the award when entries, retries and reversals arrive together',async()=>{
   const f=await fixture();
@@ -112,11 +118,18 @@ test('spending stays inside the award when entries, retries and reversals arrive
     assert.equal(view.expenditures.length,3);
     assert.equal(view.expenditures.reduce((sum,item)=>sum+item.amountCents,0),100000);
     // Two owners reverse the same entry at once: one reversal, the original untouched, and the money can be spent again.
-    const reversals=await Promise.allSettled([1,2].map(()=>repo.reverseExpenditure({...w.owner,expenditureId:request.requestId,reason:'Wrong grant'})));
+    const reversals=await Promise.allSettled([1,2].map(()=>repo.reverseExpenditure({...w.owner,requestId:randomUUID(),expenditureId:request.requestId,reason:'Wrong grant'})));
     assert.deepEqual(reversals.map(item=>item.status).sort(),['fulfilled','rejected']);
+    assert.equal(reversals.find(item=>item.status==='rejected').reason.code,CONFLICT);
     view=await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true});
     assert.equal(view.expenditures.find(item=>item.expenditureId===request.requestId).amountCents,20000);
     assert.equal(view.expenditures.find(item=>item.reversesId===request.requestId).amountCents,-20000);
+    // The same request again answers with the reversal it already made and adds nothing.
+    const reversal=reversals.find(item=>item.status==='fulfilled').value,again={...w.owner,requestId:reversal.expenditureId,expenditureId:request.requestId,reason:'Wrong grant'};
+    assert.deepEqual(await Promise.all([1,2].map(()=>repo.reverseExpenditure(again))),[reversal,reversal]);
+    await refused('the same reversal request with another reason',repo.reverseExpenditure({...again,reason:'Other'}),CONFLICT);
+    await refused('a colleague reusing the reversal request',repo.reverseExpenditure({...again,...w.admin}),CONFLICT);
+    assert.equal((await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true})).expenditures.length,4);
     await refused('an award below what is spent',repo.amendAward({...w.owner,grantId,expectedVersion:view.grant.version,awardedCents:79999,reason:'Cut'}),CONFLICT);
     const [amended,late]=await Promise.allSettled([
       repo.amendAward({...w.owner,grantId,expectedVersion:view.grant.version,awardedCents:80000,reason:'Cut'}),
@@ -134,7 +147,7 @@ test('another organization cannot see, extend or correct a grant\'s spending and
     const outcome=await repo.createOutcome({...w.staff,grantId,...define()}),document=await f.evidence(w,grantId);
     const {results:[result]}=await repo.submitResult({...w.staff,grantId,outcomeId:outcome.outcomeId,...report(document)});
     await refused('foreign spending',repo.recordExpenditure({...x.staff,grantId,...spend()}),NOT_FOUND);
-    await refused('foreign reversal',repo.reverseExpenditure({...x.owner,expenditureId:entry.expenditureId,reason:'x'}),NOT_FOUND);
+    await refused('foreign reversal',repo.reverseExpenditure({...x.owner,requestId:randomUUID(),expenditureId:entry.expenditureId,reason:'x'}),NOT_FOUND);
     await refused('foreign outcome',repo.createOutcome({...x.staff,grantId,...define()}),NOT_FOUND);
     for(const own of [grantId,(await f.award(x)).grantId]){
       const ids={grantId:own,outcomeId:outcome.outcomeId};
@@ -162,6 +175,10 @@ test('the database refuses writes that skip the service rules',async()=>{
     const entry=await repo.recordExpenditure({...w.staff,grantId,...spend()}),id=entry.expenditureId;
     const insert=(actor,cents,reverses=null,reason=null)=>f.raw(w.tenantId,actor,INSERT_SPENDING,[w.tenantId,randomUUID(),grantId,cents,reverses,reason,actor]);
     await assert.rejects(insert(w.staffId,60001),'overspending');
+    // The service and the database both count days in UTC.
+    const dated=day=>f.raw(w.tenantId,w.staffId,INSERT_SPENDING.replace("'2026-06-01'",`((now() AT TIME ZONE 'UTC')::date+${day})`),[w.tenantId,randomUUID(),grantId,60001,null,null,w.staffId]);
+    await assert.rejects(dated(1),/future/);
+    await assert.rejects(dated(0),/exceed the award/,'today is a possible date');
     await assert.rejects(insert(w.viewerId,100),'a viewer');
     await assert.rejects(insert(w.staffId,-40000,id,'x'),'a staff reversal');
     await assert.rejects(insert(w.ownerId,-100,id,'x'),'a partial reversal');
@@ -188,8 +205,10 @@ test('evidence, award periods and roles hold for spending',async()=>{
     await refused('a period that leaves spending outside',repo.amendAward({...w.owner,grantId,expectedVersion:grant.version,awardedCents:100000,reason:'Later start',awardPeriodStart:'2026-06-02',awardPeriodEnd:'2026-12-31'}),CONFLICT);
     const archive=()=>repo.archiveDocument({...w.owner,documentId:document.documentId,expectedVersion:document.version,reason:'Duplicate'});
     await refused('archiving evidence in use',archive(),CONFLICT);
-    await refused('a staff reversal',repo.reverseExpenditure({...w.staff,expenditureId:entry.expenditureId,reason:'x'}),ISOLATION);
-    await repo.reverseExpenditure({...w.owner,expenditureId:entry.expenditureId,reason:'Wrong receipt'});
+    // The database refuses too, for a writer that skips the service.
+    await refused('a raw archive',f.raw(w.tenantId,w.ownerId,ARCHIVE,[document.documentId,w.ownerId]),CONFLICT);
+    await refused('a staff reversal',repo.reverseExpenditure({...w.staff,requestId:randomUUID(),expenditureId:entry.expenditureId,reason:'x'}),ISOLATION);
+    await repo.reverseExpenditure({...w.owner,requestId:randomUUID(),expenditureId:entry.expenditureId,reason:'Wrong receipt'});
     await archive();
   }finally{await f.cleanup();}
 });
@@ -277,7 +296,7 @@ test('a result stands on scanned evidence stored on its own grant, and that evid
     assert.equal(pending.evidence.documentId,hidden);
     await refused('archiving pending evidence',archive(hidden),CONFLICT);
     // The database refuses too, for a writer that skips the service.
-    await refused('a raw archive',f.raw(w.tenantId,w.ownerId,"UPDATE grant_documents SET archived_at=now(),archived_by_identity_id=$2,archive_reason='x',version=version+1 WHERE document_id=$1",[hidden,w.ownerId]),CONFLICT);
+    await refused('a raw archive',f.raw(w.tenantId,w.ownerId,ARCHIVE,[hidden,w.ownerId]),CONFLICT);
     await repo.acceptResult({...w.admin,grantId,...review(pending)});
     for(const options of [{includeAdmin:false},{includeAdmin:false,includePending:true}]){
       const seen=await repo.getGrantDetail(w.tenantId,grantId,options);
@@ -334,5 +353,46 @@ test('the database itself refuses outcome writes that skip the service',async()=
       await assert.rejects(f.raw(w.tenantId,w.ownerId,sql),sql);
       await assert.rejects(f.owner.withTransaction(w.tenantId,session=>session.query(sql)),/append|immutable|kept|cannot|change/i,sql);
     }
+  }finally{await f.cleanup();}
+});
+
+test('a pending result can be withdrawn or rejected, and nothing else, once its grant is closed or rescinded',async()=>{
+  const f=await fixture();
+  try{
+    const w=await f.world(),{repo}=f;
+    for(const end of [{toStage:'closed',route:'stage'},{toStage:'submitted',route:'reopen'}]){
+      const {grantId}=await f.award(w),{outcomeId}=await repo.createOutcome({...w.staff,grantId,...define()});
+      const enter=async month=>{
+        const file=await f.evidence(w,grantId),saved=await repo.submitResult({...w.staff,grantId,outcomeId,...report(file,{periodStart:`2026-${month}-01`,periodEnd:`2026-${month}-28`})});
+        return {...saved.results.find(item=>item.periodStart===`2026-${month}-01`),file};
+      };
+      const [first,second]=[await enter('04'),await enter('05')],{grant}=await repo.getGrantDetail(w.tenantId,grantId,{includeAdmin:true});
+      await repo.transitionStage({...w.owner,grantId,expectedVersion:grant.version,reason:'Finished',...end});
+      await refused(`accepting when ${end.toStage}`,repo.acceptResult({...w.owner,grantId,...review(first)}),CONFLICT);
+      const raw=(actor,id,version,action,file,reason)=>f.raw(w.tenantId,actor,INSERT_RESULT,[w.tenantId,id,version,grantId,outcomeId,1,action,'2026-04-01','2026-04-28',45.5,file,reason,actor]);
+      await refused(`a raw acceptance when ${end.toStage}`,raw(w.ownerId,first.resultId,2,'accept',first.file,null),CONFLICT);
+      await refused(`a raw submission when ${end.toStage}`,raw(w.staffId,randomUUID(),1,'submit',first.file,null),CONFLICT);
+      await repo.withdrawResult({...w.staff,grantId,...review(first,{reason:'Not needed'})});
+      const {results}=await repo.rejectResult({...w.owner,grantId,...review(second,{reason:'Too late'})});
+      assert.deepEqual(results.map(item=>item.status),['rejected','withdrawn']);
+      await repo.archiveDocument({...w.owner,documentId:first.file,expectedVersion:1,reason:'Duplicate'});
+    }
+  }finally{await f.cleanup();}
+});
+
+test('the previous build keeps working between migration 104 and the role grants',async()=>{
+  const f=await fixture({through:103});
+  try{
+    const w=await f.world(),{repo}=f,{grantId}=await f.award(w);
+    const document=await repo.createDocument({...w.staff,grantId,title:'Receipt',category:'report',docStatus:'final',evidenceDate:'2026-06-01',source:'external',externalLocation:'https://example.org/receipt.pdf',sha256:'a'.repeat(64)});
+    await f.owner.withAdminSession(session=>applyMigrations(session,{list:MIGRATIONS.slice(0,104)}));
+    const amended=await f.raw(w.tenantId,w.ownerId,'UPDATE grant_applications SET awarded_cents=90000,version=version+1 WHERE grant_id=$1',[grantId]);
+    const archived=await f.raw(w.tenantId,w.ownerId,ARCHIVE,[document.documentId,w.ownerId]);
+    assert.deepEqual([amended.rowCount,archived.rowCount],[1,1]);
+    // Reading only, only what those guards read, and only for a role that already reads grants. PUBLIC gets nothing.
+    const {rows}=await f.owner.withAdminSession(session=>session.query(`SELECT c.relname AS name,coalesce(r.rolname,'PUBLIC') AS role,a.privilege_type AS right FROM pg_class c
+      CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid=a.grantee
+      WHERE c.relname IN ('grant_expenditures','grant_outcomes','grant_outcome_results') AND a.grantee<>c.relowner ORDER BY 1`));
+    assert.deepEqual(rows,['grant_expenditures','grant_outcome_results'].map(name=>({name,role:f.tenantRole,right:'SELECT'})));
   }finally{await f.cleanup();}
 });

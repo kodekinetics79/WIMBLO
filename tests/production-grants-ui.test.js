@@ -1105,6 +1105,11 @@ test('a result is reviewed by someone other than its submitter, and only accepte
   const accepted={status:'accepted',actorIdentityId:ME,version:2};
   assert.match(as(adminAccess,ME,accepted),/Withdraw result for/);
   assert.doesNotMatch(as({access:{writable:true,admin:false,readOnly:false}},ID(900),accepted),/(Accept|Reject|Withdraw) result for/);
+  // Once the grant is closed or rescinded a pending result can only be turned down.
+  for(const ended of [{stage:'closed'},{stage:'submitted',awardedCents:null}]){
+    const at=identityId=>detailMarkup({...adminAccess,identityId},tracked({expenditures:[],grant:grant(ended)}));
+    assert.doesNotMatch(at(ME),/Accept result for/);assert.match(at(ME),/Reject result for/);assert.match(at(ID(900)),/Withdraw result for/);
+  }
   const totals=extra=>detailMarkup(readAccess,tracked({outcomes:[outcome({results:[],...extra})]}));
   assert.match(totals({value:'1200',met:true}),/Target met/);assert.match(totals({value:'900',met:false}),/Target not met/);
   assert.match(totals({unitKind:'percent',direction:'at_most',target:'12.5',value:'10',met:true}),/At most 12\.5%/);
@@ -1129,8 +1134,12 @@ test('the spending and outcome dialogs send the contract routes and bodies',asyn
   await record.props.onSubmit({amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books',documentId:''});
   assert.equal(client.calls[1].body.requestId,requestId);client.calls.splice(1,1);done.pop();
   assert.deepEqual(sent,{amountCents:100000,spentOn:'2027-03-01',category:'Supplies',description:'Books'});
-  await spending.render({...base,expenditure:spent()},'SpendingReverseDialog').props.onSubmit({reason:'Entered twice'});
-  assert.deepEqual(client.calls[1].body,{reason:'Entered twice'});
+  const reversing=spending.render({...base,expenditure:spent()},'SpendingReverseDialog');
+  assert.doesNotMatch(reversing.props.fields[0].help,/history/i,'the history does not show reasons');
+  await reversing.props.onSubmit({reason:'Entered twice'});
+  const {requestId:reversalId,...reversal}=client.calls[1].body;assert.match(reversalId,/^[0-9a-f-]{36}$/);assert.deepEqual(reversal,{reason:'Entered twice'});
+  await reversing.props.onSubmit({reason:'Entered twice'});
+  assert.equal(client.calls[2].body.requestId,reversalId,'a second try repeats the request');done.pop();
   client.calls.length=0;
   const outcomes=hookHarness('src/production/GrantsOutcomeDialog.jsx'),field=(view,name)=>view.props.fields.find(item=>item.name===name),sentBody=index=>{const {requestId:id,...body}=client.calls[index].body;assert.match(id,/^[0-9a-f-]{36}$/);return body;};
   const create=outcomes.render(base,'OutcomeFormDialog'),target=field(create,'target'),count={unitKind:'count'};

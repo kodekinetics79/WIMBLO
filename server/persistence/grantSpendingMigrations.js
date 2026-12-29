@@ -128,6 +128,7 @@ const guard=`CREATE FUNCTION public.wimblo_grants_spending_guard() RETURNS trigg
   IF NEW.spent_on<grant_row.award_period_start OR NEW.spent_on>grant_row.award_period_end THEN
    RAISE EXCEPTION 'Spend date is outside the award period' USING ERRCODE='23514',CONSTRAINT='grant_spending_period';
   END IF;
+  IF NEW.spent_on>(now() AT TIME ZONE 'UTC')::date THEN RAISE EXCEPTION 'Spend date is in the future' USING ERRCODE='23514',CONSTRAINT='grant_spending_period'; END IF;
   SELECT coalesce(sum(amount_cents),0) INTO net FROM public.grant_expenditures WHERE tenant_id=NEW.tenant_id AND grant_id=NEW.grant_id;
   IF net+NEW.amount_cents>grant_row.awarded_cents THEN RAISE EXCEPTION 'Spending would exceed the award' USING ERRCODE='23514',CONSTRAINT='grant_spending_limit'; END IF;
   RETURN NEW;
@@ -172,7 +173,8 @@ const outcomeGuard=`CREATE FUNCTION public.wimblo_grants_outcome_guard() RETURNS
    RETURN NEW;
   END IF;
 
-  IF grant_stage IS DISTINCT FROM 'awarded' THEN RAISE EXCEPTION 'Outcome results need an awarded grant' USING ERRCODE='23514',CONSTRAINT='grant_outcome_conflict'; END IF;
+  -- Rejecting or withdrawing stays possible once the award has ended, so a pending result is never stuck.
+  IF NEW.action IN ('submit','accept') AND grant_stage IS DISTINCT FROM 'awarded' THEN RAISE EXCEPTION 'Outcome results need an awarded grant' USING ERRCODE='23514',CONSTRAINT='grant_outcome_conflict'; END IF;
   SELECT * INTO prior FROM public.grant_outcome_results WHERE tenant_id=NEW.tenant_id AND result_id=NEW.result_id ORDER BY version DESC LIMIT 1;
   IF NEW.version<>coalesce(prior.version,0)+1 THEN RAISE EXCEPTION 'The result changed' USING ERRCODE='23514',CONSTRAINT='grant_outcome_conflict'; END IF;
   IF NEW.action='submit' THEN
@@ -214,8 +216,12 @@ const outcomeGuard=`CREATE FUNCTION public.wimblo_grants_outcome_guard() RETURNS
   RETURN NEW;
  END $fn$`;
 
-const evidenceGuard=`CREATE FUNCTION public.wimblo_grants_result_evidence_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+const evidenceGuard=`CREATE FUNCTION public.wimblo_grants_evidence_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
  BEGIN
+  IF EXISTS(SELECT 1 FROM public.grant_expenditures e WHERE e.tenant_id=NEW.tenant_id AND e.grant_id=NEW.grant_id AND e.document_id=NEW.document_id
+    AND NOT EXISTS(SELECT 1 FROM public.grant_expenditures r WHERE r.tenant_id=e.tenant_id AND r.reverses_id=e.expenditure_id)) THEN
+   RAISE EXCEPTION 'This document supports recorded spending' USING ERRCODE='23514',CONSTRAINT='grant_spending_document';
+  END IF;
   IF EXISTS(SELECT 1 FROM public.grant_outcome_results r WHERE r.tenant_id=NEW.tenant_id AND r.grant_id=NEW.grant_id AND r.document_id=NEW.document_id
     AND ${live('r',"'submit','accept'")}) THEN
    RAISE EXCEPTION 'This document is the evidence of an outcome result' USING ERRCODE='23514',CONSTRAINT='grant_outcome_conflict';
@@ -243,6 +249,17 @@ const floor=`CREATE FUNCTION public.wimblo_grants_spending_floor() RETURNS trigg
   RETURN NEW;
  END $fn$`;
 
+// The award and document triggers run with the caller's rights, and the role grants are applied after this migration commits.
+// Until then the running build still amends awards and archives documents, so its role may already read what those triggers read.
+const triggerReads=`DO $ddl$
+ DECLARE recipient name;
+ BEGIN
+  FOR recipient IN SELECT r.rolname FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl JOIN pg_roles r ON r.oid=acl.grantee
+    WHERE c.oid='grant_applications'::regclass AND acl.privilege_type='SELECT' AND acl.grantee<>c.relowner LOOP
+   EXECUTE format('GRANT SELECT ON grant_expenditures, grant_outcome_results TO %I',recipient);
+  END LOOP;
+ END $ddl$`;
+
 const NAMES=['grant_expenditures','grant_outcomes','grant_outcome_results'];
 
 export const grantSpendingMigrations=migration=>[
@@ -268,14 +285,15 @@ export const grantSpendingMigrations=migration=>[
   ...NAMES.map(table=>`CREATE TRIGGER ${table}_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION wimblo_grants_append_only()`),
   `CREATE TRIGGER grant_expenditures_guard BEFORE INSERT ON grant_expenditures FOR EACH ROW EXECUTE FUNCTION public.wimblo_grants_spending_guard()`,
   ...['grant_outcomes','grant_outcome_results'].map(table=>`CREATE TRIGGER ${table}_guard BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION public.wimblo_grants_outcome_guard()`),
-  `CREATE TRIGGER grant_documents_result_evidence BEFORE UPDATE ON grant_documents FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
-    EXECUTE FUNCTION public.wimblo_grants_result_evidence_guard()`,
+  `CREATE TRIGGER grant_documents_evidence BEFORE UPDATE ON grant_documents FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+    EXECUTE FUNCTION public.wimblo_grants_evidence_guard()`,
   `CREATE TRIGGER grant_applications_spending_floor BEFORE UPDATE ON grant_applications FOR EACH ROW EXECUTE FUNCTION public.wimblo_grants_spending_floor()`,
   `ALTER TABLE grant_events DROP CONSTRAINT grant_events_target_type_check, ADD CONSTRAINT grant_events_target_type_check
     CHECK (target_type IN ('application','milestone','document','gift_link','expenditure','outcome','result'))`,
   patchFunction('public.wimblo_crm_merge_reference_guard()',"'grant_documents','grant_milestones','grant_gift_links','grant_events'",
    "'grant_documents','grant_milestones','grant_gift_links','grant_events','grant_expenditures','grant_outcomes','grant_outcome_results'"),
-  'REVOKE ALL ON FUNCTION public.wimblo_grants_spending_guard(),public.wimblo_grants_spending_floor(),public.wimblo_grants_outcome_guard(),public.wimblo_grants_result_evidence_guard() FROM PUBLIC',
+  'REVOKE ALL ON FUNCTION public.wimblo_grants_spending_guard(),public.wimblo_grants_spending_floor(),public.wimblo_grants_outcome_guard(),public.wimblo_grants_evidence_guard() FROM PUBLIC',
+  triggerReads,
   repin(104)
  ])
 ];

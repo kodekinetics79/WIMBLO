@@ -146,8 +146,8 @@ export default function GrantsDetail({client,access,grantId,identityId=null,memb
               {result.reason?<><br/><small>{result.reason}</small></>:null}{pending&&mine&&admin?<><br/><small>Another owner or admin must review this.</small></>:null}</td>
             <td role="cell">{fieldLabel('Evidence')}{result.evidence.restricted?'Restricted to owners and admins':result.evidence.title}</td>
             <td role="cell">{fieldLabel('Submitted')}{day(result.submittedAt)} by {who(result.submittedByIdentityId)}</td>
-            <td role="cell">{writable&&awarded?<div className="fr-row-actions">
-              {pending&&admin&&!mine?<>{act('accept','Accept',false)}{act('reject','Reject')}</>:null}
+            <td role="cell">{writable?<div className="fr-row-actions">
+              {pending&&admin&&!mine?<>{awarded?act('accept','Accept',false):null}{act('reject','Reject')}</>:null}
               {(pending&&mine)||(result.status==='accepted'&&admin)?act('withdraw','Withdraw'):null}</div>:null}</td></tr>;})}</tbody>
       </table>:null}
     </section>

@@ -98,8 +98,8 @@ test('an admin-only, archived or foreign document cannot be attached to spending
   assert.deepEqual(f.find('gr-document:attach').values,[tenantId,grantId,documentId]);
 });
 
-const reverse=(over={})=>({...adminCtx,expenditureId,reason:'Entered twice',...over});
-const reversalRows=(stage='awarded',extra={})=>({'gr-spend:peek':[{grant_id:grantId}],'gr-grant:lock':[grantRow({stage})],'gr-spend:get':[spendRow()],'gr-spend:reversed':[],
+const reverse=(over={})=>({...adminCtx,requestId,expenditureId,reason:'Entered twice',...over});
+const reversalRows=(stage='awarded',extra={})=>({'gr-spend:peek':[{grant_id:grantId}],'gr-grant:lock':[grantRow({stage})],'gr-spend:replay':[],'gr-spend:get':[spendRow()],'gr-spend:reversed':[],
   'gr-spend:insert':[spendRow({expenditure_id:randomUUID(),amount_cents:'-100000',reverses_id:expenditureId,reason:'Entered twice'})],...extra});
 
 test('a reversal is a full negative copy with a reason, by owner or admin, on an awarded or closed grant',async()=>{
@@ -108,15 +108,31 @@ test('a reversal is a full negative copy with a reason, by owner or admin, on an
     const saved=await f.repo.reverseExpenditure(reverse());
     assert.equal(saved.amountCents,-100000);
     const values=f.find('gr-spend:insert').values;
-    for(const expected of [-100000,'USD','2026-05-01','Salaries',expenditureId,'Entered twice'])assert.ok(values.includes(expected),String(expected));
+    for(const expected of [-100000,'USD','2026-05-01','Salaries',expenditureId,requestId,'Entered twice'])assert.ok(values.includes(expected),String(expected));
     assert.ok(f.find('gr-event:insert').values.includes('expenditure.reversed'));
+    // The reason stays on the reversal itself.
+    assert.doesNotMatch(JSON.stringify(f.find('gr-event:insert').values),/Entered twice/);
   }
   await assert.rejects(()=>make({}).repo.reverseExpenditure(reverse({actorRole:'staff'})),ISOLATION);
   await assert.rejects(()=>make({}).repo.reverseExpenditure(reverse({reason:' '})),INVALID);
+  await assert.rejects(()=>make({}).repo.reverseExpenditure(reverse({requestId:undefined})),INVALID);
   await assert.rejects(()=>make(reversalRows('submitted')).repo.reverseExpenditure(reverse()),CONFLICT);
   await assert.rejects(()=>make(reversalRows('awarded',{'gr-spend:reversed':[{one:1}]})).repo.reverseExpenditure(reverse()),CONFLICT);
   await assert.rejects(()=>make(reversalRows('awarded',{'gr-spend:get':[spendRow({reverses_id:randomUUID(),amount_cents:'-1',reason:'x'})]})).repo.reverseExpenditure(reverse()),CONFLICT);
   await assert.rejects(()=>make({'gr-spend:peek':[]}).repo.reverseExpenditure(reverse()),NOT_FOUND);
+});
+
+test('a repeated reversal answers with the reversal it already made, and the same request id with other facts is refused',async()=>{
+  const stored=spendRow({expenditure_id:requestId,amount_cents:'-100000',reverses_id:expenditureId,reason:'Entered twice'});
+  // The award was rescinded since: a retry still gets its answer and adds nothing.
+  const f=make(reversalRows('submitted',{'gr-spend:replay':[stored],'gr-spend:reversed':[{one:1}]}));
+  assert.equal((await f.repo.reverseExpenditure(reverse({reason:' Entered twice '}))).expenditureId,requestId);
+  assert.ok(!f.names().includes('gr-spend:insert')&&!f.names().includes('gr-event:insert'));
+  for(const over of [{reason:'Other'},{reverses_id:randomUUID()},{reverses_id:null,reason:null},{actor_identity_id:randomUUID()}]){
+    const g=make(reversalRows('awarded',{'gr-spend:replay':[{...stored,...over}]}));
+    await assert.rejects(()=>g.repo.reverseExpenditure(reverse()),CONFLICT,JSON.stringify(over));
+    assert.ok(!g.names().includes('gr-spend:insert'));
+  }
 });
 
 test('the award cannot be amended below net spending or rescinded while any is left',async()=>{
@@ -244,6 +260,13 @@ test('another owner or admin reviews a result, and only its submitter withdraws 
   await refused(resultRows({'gr-result:current':[resultRow({version:2,action:'reject'})]}),'withdrawResult',review({expectedVersion:2,reason:'x'}),CONFLICT,'a rejected result');
   await refused(resultRows(),'acceptResult',review({expectedVersion:2}),CONFLICT,'an old version');
   await refused(resultRows({'gr-grant:lock':[grantRow({stage:'closed'})]}),'acceptResult',review(),CONFLICT,'a closed grant');
+  // A pending result is never stuck: it can still be turned down once the grant is closed, rescinded or declined.
+  for(const stage of ['closed','submitted','preparing','declined']){
+    const ended={'gr-grant:lock':[grantRow({stage})]};
+    await refused(resultRows(ended),'acceptResult',review(),CONFLICT,stage);
+    await make(resultRows(ended)).repo.rejectResult(review({reason:'Too late'}));
+    await make(resultRows(ended)).repo.withdrawResult(review({...ctx,reason:'Not needed'}));
+  }
   await refused(resultRows({'gr-result:evidence':[{...stored,stored:false}]}),'acceptResult',review(),INVALID,'evidence no longer stored');
   await refused({},'rejectResult',review(),INVALID,'no reason');
 });
@@ -288,7 +311,7 @@ test('104 follows 103 and every new table has forced row security, the merge gat
     `CREATE TRIGGER crm_merge_write_gate BEFORE INSERT OR UPDATE OR DELETE ON ${table}`,`CREATE TRIGGER crm_merge_reference_guard BEFORE INSERT OR UPDATE ON ${table}`])
     assert.ok(sql.includes(fragment),fragment);
   for(const fragment of ['UNIQUE (tenant_id,reverses_id)','REFERENCES grant_applications(tenant_id,grant_id,currency)','FOR UPDATE','net+NEW.amount_cents>grant_row.awarded_cents',
-    "visibility='staff' AND archived_at IS NULL",'grant_applications_spending_floor','wimblo_grants_outcome_guard()','grant_documents_result_evidence','max(version) FROM public.wimblo_schema_migrations)='])
+    "visibility='staff' AND archived_at IS NULL",'grant_applications_spending_floor','wimblo_grants_outcome_guard()','grant_documents_evidence','max(version) FROM public.wimblo_schema_migrations)='])
     assert.ok(sql.includes(fragment),fragment);
 });
 

@@ -10,7 +10,7 @@ const checkValue=(text,unitKind)=>{
   if((score?/^-?\d{1,11}(\.\d{1,4})?$/:/^\d{1,11}(\.\d{1,4})?$/).test(text)&&size<=most&&size>=-most)return null;
   return `Enter a number from ${score?'-10,000,000,000':'0'} to ${most===100?'100':'10,000,000,000'} with at most four decimals and no commas.`;
 };
-const REASON={name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Recorded with the change and in the grant history.'};
+const REASON={name:'reason',label:'Reason',type:'textarea',required:true,maxLength:2000,help:'Recorded with the change.'};
 // One id for the life of a dialog: sending again after a lost answer repeats the request instead of recording it twice.
 function useRequest(client){
   const api=useMemo(()=>createGrantsApi(client),[client]),request=useRef(null);

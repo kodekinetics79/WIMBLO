@@ -59,7 +59,7 @@ const CALLS={
   updateMilestone:[['staff'],{milestoneId}],completeMilestone:[['staff'],{milestoneId,confirmed:true}],reopenMilestone:[['staff'],{milestoneId}],linkGift:[['staff'],selected],unlinkGift:[['staff'],{linkId}],
   recordExpenditure:[['staff'],{grantId}],createOutcome:[['staff'],{grantId}],reviseOutcome:[['staff'],{grantId,outcomeId:milestoneId}],retireOutcome:[['admin'],{grantId,outcomeId:milestoneId}],
   submitResult:[['staff'],{grantId,outcomeId:milestoneId}],withdrawResult:[['staff'],{grantId,resultId:milestoneId}],acceptResult:[['admin'],{grantId,resultId:milestoneId}],rejectResult:[['admin'],{grantId,resultId:milestoneId}],
-  reverseExpenditure:[['admin'],{expenditureId:documentId,reason:'x'}],
+  reverseExpenditure:[['admin'],{requestId:documentId,expenditureId:documentId,reason:'x'}],
   reopenGrant:[['admin'],{grantId,expectedVersion:1,toStage:'submitted',reason:'x'}],archiveDocument:[['admin'],{documentId,expectedVersion:1,reason:'x'}]
 };
 const ROLES=['owner','admin','staff','viewer'];

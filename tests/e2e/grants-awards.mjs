@@ -325,7 +325,7 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,reminders,hel
  await api(viewer,unlinkPath,'POST',{expectedVersion:giftLink.version,reason:unlinkReason},403);
  await api(viewer,path+'/award','POST',{expectedVersion:grant.version,awardedCents:300000,reason},403);
  await api(viewer,path+'/expenditures','POST',{requestId:crypto.randomUUID(),amountCents:100,spentOn:'2025-04-20',category:'Supplies',description:'Viewer'},403);
- await api(viewer,root+'/expenditures/'+expenditure.expenditureId+'/reverse','POST',{reason:'Viewer'},403);
+ await api(viewer,root+'/expenditures/'+expenditure.expenditureId+'/reverse','POST',{requestId:crypto.randomUUID(),reason:'Viewer'},403);
 
  await unlinkButton(page).press('Enter');
  const unlink=dialog(page,'Unlink gift');

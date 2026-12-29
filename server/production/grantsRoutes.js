@@ -52,7 +52,7 @@ const giftLinkSchema=z.object({giftId:uuid,expectedGiftVersion:version,expectedG
 
 const outcomeValue=z.string().regex(OUTCOME_VALUE);
 const expenditureSchema=z.object({requestId:uuid,amountCents:award,spentOn:date,category:text(120),description:text(2000),documentId:uuid.optional()}).strict();
-const spendingReasonSchema=z.object({reason}).strict();
+const spendingReverseSchema=z.object({requestId:uuid,reason}).strict();
 const outcomeSchema=z.object({requestId:uuid,name:text(200),measure:text(1000),unitKind:z.enum(OUTCOME_UNITS),direction:z.enum(OUTCOME_DIRECTIONS),baseline:outcomeValue.nullable().optional(),target:outcomeValue,targetDate:date}).strict();
 const outcomeReviseSchema=outcomeSchema.extend({expectedVersion:version,reason}).strict();
 const outcomeReasonSchema=z.object({requestId:uuid,expectedVersion:version,reason}).strict();
@@ -106,7 +106,7 @@ export function installGrantsRoutes(app,{grantsService,requireTenantSession,requ
   router.post('/documents/:documentId/archive',...admin,async(req,res)=>res.json({document:await service.archiveDocument({...parse(archiveSchema,req.body),documentId:id(req.params.documentId,'Document ID'),...context(req)})}));
   router.post('/gift-links/:linkId/unlink',...staff,async(req,res)=>res.json({giftLink:await service.unlinkGift({...parse(reasonSchema,req.body),linkId:id(req.params.linkId,'Gift link ID'),...context(req)})}));
 
-  router.post('/expenditures/:expenditureId/reverse',...admin,async(req,res)=>res.status(201).json({expenditure:await service.reverseExpenditure({...parse(spendingReasonSchema,req.body),expenditureId:id(req.params.expenditureId,'Expenditure ID'),...context(req)})}));
+  router.post('/expenditures/:expenditureId/reverse',...admin,async(req,res)=>res.status(201).json({expenditure:await service.reverseExpenditure({...parse(spendingReverseSchema,req.body),expenditureId:id(req.params.expenditureId,'Expenditure ID'),...context(req)})}));
 
   router.get('/:grantId',...read,async(req,res)=>{parse(noQuery,req.query,'Query');res.json(await service.getGrant({grantId:id(req.params.grantId,'Grant ID'),...context(req)}));});
   router.patch('/:grantId',...staff,async(req,res)=>res.json({grant:await service.updateGrant({...parse(updateGrantSchema,req.body),grantId:id(req.params.grantId,'Grant ID'),...context(req)})}));

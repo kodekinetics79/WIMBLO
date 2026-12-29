@@ -72,7 +72,7 @@ const ROUTES=[
   ['POST',`/${grantId}/gift-links`,{giftId,expectedGiftVersion:2,expectedGrantVersion:3},'staff','linkGift',201],
   ['GET',`/${grantId}/reconciliation?asOf=2026-06-15`,undefined,'viewer','getReconciliation',200],
   ['POST',`/${grantId}/expenditures`,{requestId:linkId,amountCents:1000,spentOn:'2026-05-01',category:'Salaries',description:'May payroll'},'staff','recordExpenditure',201],
-  ['POST',`/expenditures/${linkId}/reverse`,{reason:'entered twice'},'admin','reverseExpenditure',201],
+  ['POST',`/expenditures/${linkId}/reverse`,{requestId:linkId,reason:'entered twice'},'admin','reverseExpenditure',201],
   ['POST',`/${grantId}/outcomes`,{requestId:linkId,...definition},'staff','createOutcome',201],
   ['POST',`/${grantId}/outcomes/${linkId}/revise`,{requestId:linkId,expectedVersion:1,reason:'funder changed it',...definition},'staff','reviseOutcome',200],
   ['POST',`/${grantId}/outcomes/${linkId}/retire`,{requestId:linkId,expectedVersion:1,reason:'mistyped'},'admin','retireOutcome',200],
