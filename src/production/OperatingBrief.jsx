@@ -1,7 +1,7 @@
 import React from 'react';
 import {useResource} from './FundraisingStates.jsx';
 import {formatMoney} from './fundraisingMoney.js';
-import {toLocal,zoneOf} from './workspaceTime.js';
+import {dayOf,zoneOf} from './workspaceTime.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {createFundraisingApi} from './fundraisingApi.js';
@@ -15,7 +15,7 @@ const SHOWN=5,OPEN_STAGES=['prospect','preparing','submitted'];
 // The jobs offered first, most usual first. Only the ones this person's menu allows are shown.
 const JOBS=['record-gift','add-person','new-case','new-grant','register','record-pledge','add-note','find-person'],JOBS_SHOWN=4;
 export const plusDays=(day,days)=>new Date(Date.parse(`${day}T00:00:00Z`)+days*86_400_000).toISOString().slice(0,10);
-export const dayOf=(instant,zone)=>toLocal(instant,zone).slice(0,10);
+export {dayOf};
 const sum=(items,value)=>items.reduce((total,item)=>total+value(item),0);
 // A calendar date is formatted as written; only instants are moved into the workspace's zone first.
 export function dateText(day,locale){
@@ -78,7 +78,7 @@ const figures=entries=><dl className="brief-figures">{entries.map(([label,value,
  <dt>{label}</dt><dd>{value}{detail?<small>{detail}</small>:null}</dd>
 </div>)}</dl>;
 
-export default function OperatingBrief({client,navigation,role,timeZone,locale,parties,partyStatus,onRetryParties,canImport,navigate,openRecord,onAddRelationship,onImport,now=new Date()}){
+export default function OperatingBrief({client,navigation,role,timeZone,locale,parties,partyStatus,onRetryParties,canImport,navigate,openRecord,onAddRelationship,onImport,now=new Date(),browserZone=Intl.DateTimeFormat().resolvedOptions().timeZone}){
  const wording=useWording(),{terms}=wording,zone=zoneOf(timeZone),region=locale||wording.locale;
  const today=dayOf(now.toISOString(),zone);
  const has=key=>navigation.some(item=>item.key===key),writes=key=>navigation.some(item=>item.key===key&&item.writable);
@@ -186,7 +186,9 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
   writes('fundraising')&&summary?.currency&&!summary.totals.giftCount&&step(`Record or import a ${lower(terms.gift.singular)}`,()=>navigate('fundraising')),
   writes('grants')&&grantSummary.data&&!grantSummary.data.pipeline.length&&step('Add a grant application',()=>navigate('grants')),
   writes('service')&&['owner','admin'].includes(role)&&overview.data&&!overview.data.queues.length&&step('Create a service queue',()=>navigate('service')),
-  members.data?.length===1&&step('Invite a colleague',()=>navigate('settings'))
+  members.data?.length===1&&step('Invite a colleague',()=>navigate('settings')),
+  // A saved UTC may only be the default written along with another setting, so it is asked about where the browser says otherwise.
+  writes('settings')&&['owner','admin'].includes(role)&&zone==='UTC'&&!['UTC','Etc/UTC'].includes(browserZone)&&step('Choose your time zone (times show in UTC until you do)',()=>navigate('settings'))
  ].filter(Boolean);
  const failed=[[partyStatus==='error'&&writes('people'),'directory',onRetryParties],[designations.status==='error','designations',designations.reload],[members.status==='error','members',members.reload]].filter(([is])=>is);
 
