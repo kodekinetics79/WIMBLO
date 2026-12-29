@@ -1,29 +1,95 @@
-name: Migrate production database
-# Started by hand only. Run it before deploying a release that changes the database.
+name: Release to production
+# Upgrades the database, then has Render deploy the newest commit on main that passed "Build and tests".
+# Automatic runs happen only while the repository variable AUTO_RELEASE is "on"; set it to anything else to pause.
 # Setup (environment, branch restriction, secrets): docs/operations/WIMBLO-CRM-RUNBOOK.md
 on:
+  workflow_run:
+    workflows: ['Build and tests']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: migrate-production
-  cancel-in-progress: false
+  actions: read
 jobs:
-  migrate:
+  release:
+    # The branch filter alone is not enough: a pull request from a fork's own "main" passes it.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.AUTO_RELEASE == 'on' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    concurrency:
+      group: migrate-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment: production-database
+    env:
+      PRODUCTION_URL: https://crm-xenz.onrender.com
     steps:
       - if: github.ref != 'refs/heads/main'
         run: echo "Run this from main only." && exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      # Release the newest commit of main whose checks passed, whichever run this is: checks can finish out of order,
+      # GitHub keeps only one waiting run, and a tag named "main" also reports that branch name.
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status success --limit 100 --json headSha --jq '.[].headSha' > "$RUNNER_TEMP/green"
+          echo "$TRIGGER_SHA" >> "$RUNNER_TEMP/green"
+          sha=$(git rev-list --first-parent origin/main | grep -m1 -Fx -f "$RUNNER_TEMP/green") || true
+          test -n "$sha" || { echo "No commit on main has passed the checks. Nothing was changed."; exit 1; }
+          git checkout -q --detach "$sha"
+          echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "Releasing $sha. If the database has to be restored, restore it to just before $(date -u +%Y-%m-%dT%H:%M:%SZ)."
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: npm
       - run: npm ci --omit=dev --ignore-scripts
-      - run: npm run migrate:saas:production
+      # An upgraded database with no deploy leaves the old build unable to restart.
+      - env:
+          HAS_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
+        run: test "$HAS_HOOK" = true || { echo "No Render deploy hook is saved. Nothing was changed."; exit 1; }
+      # The running app can hold a lock past the migration's short lock timeout; each attempt is safe to repeat.
+      - id: migrate
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           CONTROL_DATABASE_URL: ${{ secrets.CONTROL_DATABASE_URL }}
+        run: |
+          for _ in 1 2 3; do
+            if npm run migrate:saas:production; then exit 0; fi
+            sleep 30
+          done
+          exit 1
+      - env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_WORKER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK_URL }}
+        run: |
+          deploy() { curl -fsS --retry 5 --retry-all-errors --max-time 60 -o /dev/null -X POST "$1&ref=$RELEASE_SHA"; }
+          deploy "$RENDER_DEPLOY_HOOK_URL"
+          if [ -n "$RENDER_WORKER_DEPLOY_HOOK_URL" ]; then
+            deploy "$RENDER_WORKER_DEPLOY_HOOK_URL"
+          else
+            echo "No worker hook is saved. If a worker service exists, it was not deployed."
+          fi
+      - run: |
+          for _ in $(seq 1 90); do
+            live=$(curl -fsS --max-time 10 -D - -o /dev/null "$PRODUCTION_URL/health" | tr -d '\r' | awk 'tolower($1)=="x-wimblo-commit:"{print $2}') || true
+            if [ "$live" = "$RELEASE_SHA" ]; then echo "Live: $RELEASE_SHA"; exit 0; fi
+            sleep 10
+          done
+          echo "Render did not put $RELEASE_SHA live within 15 minutes. Open the deploy in Render."
+          exit 1
+      - if: failure()
+        run: echo "Do not leave this run failed. The database may already be upgraded, and then the old build cannot restart. Fix the cause and run this workflow again."
