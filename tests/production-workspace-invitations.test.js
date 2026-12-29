@@ -16,7 +16,7 @@ function session(role,address){
   membership:{tenantId,identityId,status:'active',role,version:1}};
 }
 async function fixture(t,{disabled=false,ambiguous=false,link=false}={}){
- const f={owner:session('owner','owner@example.com'),viewer:session('viewer',email),inbox:[],logs:[],now:Date.parse(start),calls:[]};
+ const f={owner:session('owner','owner@example.com'),viewer:session('viewer',email),inbox:[],logs:[],codes:[],now:Date.parse(start),calls:[]};
  const pool={healthy:async()=>true,withTransaction:async(id,fn)=>{
   assert.equal(id,f.owner.tenantId);return fn({query:async()=>({rows:[{state:'enabled'}]})});
  }};
@@ -55,7 +55,14 @@ async function fixture(t,{disabled=false,ambiguous=false,link=false}={}){
   verifyCsrf:(_,value)=>value==='yes',isRecent:current=>f.now-Date.parse(current.recentAuthenticatedAt)<=900000,
   issue:async input=>{f.issued=input;return {cookie:'session=enrollment; HttpOnly',csrfToken:'enroll-csrf'};}};
  f.identityService=identityService;
- const services={identityService,moduleService,sessionService,mfaService:{}};
+ const services={identityService,moduleService,sessionService,mfaService:f.mfa={
+  status:async()=>({enabled:f.twoStep===true}),createChallenge:async id=>({challengeToken:'challenge:'+id}),
+  verifyChallenge:async(token,code)=>{
+   f.codes.push(code);assert.equal(token,'challenge:'+f.viewer.identityId);
+   if(f.mfaError)throw f.mfaError;
+   if(code!=='123456')throw Object.assign(new Error('Wrong code'),{status:401});
+   return {verified:true,identity:{identityId:f.viewer.identityId}};
+  }}};
  const app=createProductionApp({services,controlPool:pool,tenantPool:pool,clock,deliverInvitation,log:event=>f.logs.push(event),
   config:{processRole:'web',appOrigin:origin,network:{trustedProxyCidrs:['127.0.0.1/32']}}});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
@@ -127,6 +134,50 @@ test('existing account requires its verified session, matching identity, CSRF an
  assert.deepEqual(await joined.json(),{accepted:true,mfaEnrollmentRequired:false});
  assert.equal(f.calls[0].identityId,f.viewer.identityId);assert.equal(f.calls[0].expectedSecurityVersion,4);
  assert.equal(f.calls[0].sessionToken,f.viewer.token);assert.equal(f.issued,undefined);
+});
+
+const refusedBody={error:'Request was refused.',code:'REQUEST_REFUSED'};
+test('a signed-out existing account is proven by password and second step, and gets no session',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);f.twoStep=true;
+ const claim=(patch={},actor=null,headers={})=>f.accept({existingAccount:true,...patch},actor,headers);
+ const same=async response=>{assert.equal(response.status,409);assert.deepEqual(await response.json(),refusedBody);};
+ await same(await claim({password:'wrong',code:'123456'}));assert.deepEqual(f.codes,[],'a wrong password never reaches the code check');
+ await same(await claim());
+ await same(await claim({code:'000000'}));
+ f.mfaError=Object.assign(new Error('Locked'),{status:429,lockout:'sign_in',lockedUntil:f.now+1000,account:email});
+ await same(await claim({code:'123456'}));
+ assert.deepEqual(f.logs.map(entry=>entry.event),['login_failed','mfa_failed','mfa_failed','identity_locked']);
+ f.mfaError=Object.assign(new Error('Unreadable'),{status:503});
+ assert.equal((await claim({code:'123456'})).status,503,'an outage is not reported as a refusal');
+ f.mfaError=null;
+ assert.equal((await claim({code:'123456'},null,{Origin:''})).status,403);
+ assert.equal(f.calls.length,0);
+ // A cookie, even another person's, plays no part in this path.
+ const joined=await claim({code:' 123456 '},'owner',{'X-CSRF-Token':'no'});assert.equal(joined.status,200);
+ assert.deepEqual(await joined.json(),{accepted:true,mfaEnrollmentRequired:false,signInRequired:true});
+ assert.equal(joined.headers.get('set-cookie'),null);assert.equal(f.issued,undefined);
+ const [call]=f.calls;
+ assert.equal(call.identityId,f.viewer.identityId);assert.equal(call.accountProven,true);assert.equal(call.expectedSecurityVersion,4);
+ assert.equal(call.newIdentity,undefined);assert.equal(call.sessionToken,undefined);
+});
+
+test('the claim to an account is explicit, and its fields are refused anywhere else',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);
+ for(const patch of [{existingAccount:false},{existingAccount:'true'},{existingAccount:true,displayName:'Name'},{displayName:'New member',code:'123456'},
+  {displayName:'New member',accountProven:true}])assert.equal((await f.accept(patch)).status,400,JSON.stringify(patch));
+ assert.equal((await f.accept({code:'123456'},'viewer')).status,400);
+ assert.equal((await f.accept({existingAccount:true,email:'other@example.org'})).status,409);
+ assert.equal(f.calls.length,0);assert.deepEqual(f.codes,[]);
+});
+
+test('password guesses on an invitation and at sign-in share one account limit',async t=>{
+ const f=await fixture(t);assert.equal((await f.invite()).status,201);
+ const signIn=ip=>f.request('/../login',{email,password:'wrong'},null,{'X-Forwarded-For':ip});
+ for(let i=0;i<5;i++)assert.equal((await signIn('192.0.2.'+i)).status,400);
+ const claims=[];
+ for(let i=5;i<11;i++)claims.push((await f.accept({existingAccount:true,password:'wrong'},null,{'X-Forwarded-For':'192.0.2.'+i})).status);
+ assert.deepEqual(claims,[409,409,409,409,409,429]);
+ assert.equal((await signIn('192.0.2.99')).status,429);
 });
 
 test('expiry, rate limits and opaque generic acceptance errors apply before workspace access',async t=>{
