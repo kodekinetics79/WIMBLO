@@ -80,7 +80,7 @@ export async function runCoreDocuments({root,chrome}){
  process.once('SIGINT',interrupted);process.once('SIGTERM',interrupted);
  try{
   harness=await createProductionHarness(root,cleanup=>{cleanupHarness=cleanup;},{configureDocuments:async input=>{storage=await configureDocumentStorage(input);return storage;}});
-  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of [{name:'desktop',width:1440,height:900},{name:'mobile',width:390,height:844}]){
    console.log(`Core documents: ${viewport.name} (real MinIO, synthetic scan contract)`);
    const mobile=viewport.name==='mobile',account=harness.accounts[viewport.name];

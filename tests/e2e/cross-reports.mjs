@@ -101,7 +101,7 @@ export async function runCrossReports({root,chrome}){
  try{
   const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{includeEvents:true,includeFundraising:true,includeMembership:true,includeVolunteer:true,includePayments:true});
   schemaVersion=harness.schemaVersion;
-  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of ['desktop','mobile']){
    const mobile=viewport==='mobile',account=harness.accounts[viewport],errors=[];
    await seed(harness,account);
