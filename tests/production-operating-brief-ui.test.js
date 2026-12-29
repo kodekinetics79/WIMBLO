@@ -34,7 +34,7 @@ const ALL=nav('home','people','work','reports','fundraising','grants','service',
 const summary={groupBy:'fiscal_year',currency:'EUR',rows:[
  {key:'2023–2024',label:'2023–2024',giftCount:1,donorCount:1,totalCents:100},
  {key:'2025–2026',label:'2025–2026',giftCount:4,donorCount:3,totalCents:250000},
- {key:'2026–2027',label:'2026–2027',giftCount:2,donorCount:2,totalCents:123456}],totals:{giftCount:7,donorCount:5,totalCents:373556}};
+ {key:'2026–2027',label:'2026–2027',giftCount:2,donorCount:2,cashCents:123456,totalCents:123456}],totals:{giftCount:7,donorCount:5,totalCents:373556}};
 const grants={asOf:'2026-12-26',pipeline:[{currency:'EUR',stages:{prospect:{count:1,requestedCents:1000},preparing:{count:1,requestedCents:2000},submitted:{count:1,requestedCents:3000},awarded:{count:4,requestedCents:9000},declined:{count:0,requestedCents:0},closed:{count:0,requestedCents:0}}}],
  decisionsLast365:[{currency:'EUR',awardedCount:2,awardedCents:500000,declinedCount:1}],milestones:{open:3,overdue:1,dueNext30:2,completedLast30:0},
  upcoming:[{milestoneId:'m1',grantId:'g1',name:'Interim report',grantName:'Youth fund',dueDate:'2026-12-01',overdue:true},
@@ -249,4 +249,46 @@ test('a full list of due milestones says there may be more',async()=>{
  const upcoming=Array.from({length:10},(_,index)=>({...grants.upcoming[1],milestoneId:'u'+index}));
  const page=html((await show(props({client:client({'/grants/summary':{...grants,upcoming,milestones:{...grants.milestones,overdue:0}}})}))).tree);
  assert.match(page,/At least 5 more not shown\./);
+});
+
+const noMoneyByMonth={summary:{currency:'EUR',rows:[],totals:{cashCents:0}}};
+const giving=(rows,totals)=>client({'/fundraising/summary':path=>path.includes('groupBy=month')?noMoneyByMonth:{summary:{...summary,rows,totals}}});
+const raisedCell=tree=>html(nodes(tree).find(node=>String(node.props?.className).includes('home-raised')));
+
+test('gifts that are not this year or last year\u2019s money are not reported as no gifts',async()=>{
+ const inKind={key:'2026–2027',label:'2026–2027',giftCount:1,donorCount:1,cashCents:0,noncashCents:5000,totalCents:5000};
+ const now=raisedCell((await show(props({client:giving([inKind],{giftCount:1,donorCount:1,totalCents:5000})}))).tree);
+ assert.doesNotMatch(now,/No gifts recorded/);assert.match(now,/€0\.00/);assert.match(now,/plus €50\.00 in kind/);
+ const older=raisedCell((await show(props({client:giving([],{giftCount:3,donorCount:2,totalCents:900})}))).tree);
+ assert.doesNotMatch(older,/No gifts recorded/);assert.match(older,/€0\.00/);
+});
+
+test('the headline is the fiscal year figure Fundraising shows, without a comparison worked out another way',async()=>{
+ const moved={key:'2026–2027',label:'2026–2027',giftCount:3,donorCount:3,cashCents:200000,noncashCents:0,totalCents:200000};
+ const cell=raisedCell((await show(props({client:client({'/fundraising/summary':path=>path.includes('groupBy=month')?DATA['/fundraising/summary'](path):{summary:{...summary,rows:[moved]}}})}))).tree);
+ assert.match(cell,/€2,000\.00/);assert.doesNotMatch(cell,/€1,234\.56/);
+ assert.doesNotMatch(cell,/than by the same date|home-trend/);
+});
+
+test('a full list of earlier milestones does not say nothing is coming',async()=>{
+ const full=Array.from({length:10},(_,index)=>({...grants.upcoming[0],milestoneId:'o'+index}));
+ const seen=[],{tree}=await show(props({navigate:route=>seen.push(route),client:client({'/grants/summary':{...grants,upcoming:full}})}));
+ const soon=nodes(tree).find(node=>node.props?.['aria-labelledby']==='brief-soon-heading');
+ assert.doesNotMatch(html(soon),/No milestones coming up/);assert.match(html(soon),/Open grants to see later milestones\./);
+ button(soon,'Open grants').props.onClick();
+ assert.deepEqual(seen,['grants']);
+});
+
+test('a full list with some later milestones says there may be more',async()=>{
+ const mixed=Array.from({length:10},(_,index)=>({...grants.upcoming[index<8?0:2],milestoneId:'x'+index}));
+ const {tree}=await show(props({client:client({'/grants/summary':{...grants,upcoming:mixed}})}));
+ assert.match(html(nodes(tree).find(node=>node.props?.['aria-labelledby']==='brief-soon-heading')),/Far milestone.*More not shown\./);
+});
+
+test('a gift that is not money says what it is in the recent list',async()=>{
+ const gift=DATA['/fundraising/gifts'].gifts[0];
+ const gifts=[{...gift,giftId:'k',giftType:'in_kind'},{...gift,giftId:'f',giftType:'fee_payment'},{...gift,giftId:'c',giftType:'cash'}];
+ const page=html((await show(props({client:client({'/fundraising/gifts':{gifts}})}))).tree);
+ assert.equal(page.match(/In-kind/g)?.length,1);assert.equal(page.match(/Fee payment/g)?.length,1);
+ assert.doesNotMatch(page,/· Cash/);
 });

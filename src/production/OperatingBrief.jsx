@@ -5,6 +5,7 @@ import {toLocal,zoneOf} from './workspaceTime.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {createFundraisingApi} from './fundraisingApi.js';
+import {GIFT_TYPES,labelOf} from './fundraisingLabels.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
 import {loadCampaigns,loadGiving} from './performanceData.js';
 import {GivingTrend} from './PerformanceDashboard.jsx';
@@ -34,6 +35,13 @@ function block(title,resource,content){
     </div>
    :content(resource.data)}
  </div>;
+}
+
+// Two loads shown as one panel: it waits for both, and Try again repeats only the one that failed.
+function both(first,second){
+ const failed=[first,second].filter(resource=>resource.status==='error');
+ return {status:failed.length?'error':first.status==='loading'||second.status==='loading'?'loading':'ready',
+  error:failed[0]?.error,data:[first.data,second.data],reload:()=>failed.forEach(resource=>resource.reload())};
 }
 
 // Running totals for this year and last, drawn small; the chart below carries the figures.
@@ -115,14 +123,17 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const count=(number,one,many)=>`${number} ${lower(number===1?one:many)}`;
  const open=(label,route)=><button type="button" className="prod-quiet brief-link" onClick={()=>navigate(route)}>{label}</button>;
  const banner=[
-  fundraising?<div className="home-cell home-raised" key="raised">{block('Giving',monthly,data=>{
-   if(!data.configured||!data.hasGifts)return <p className="brief-note">No {lower(terms.gift.plural)} recorded.</p>;
-   const raised=data.series.reduce((total,row)=>total+(row.current??0),0),year=giving.data?.rows.find(row=>row.key===data.window.label);
+  fundraising?<div className="home-cell home-raised" key="raised">{block('Giving',both(monthly,giving),([data,total])=>{
+   if(!data.configured||!total.totals.giftCount)return <p className="brief-note">No {lower(terms.gift.plural)} recorded.</p>;
+   // The headline is the figure Fundraising reports, which follows reviewed fiscal year changes. The comparison is worked
+   // out from gift dates, so it is shown only when both ways give the same amount.
+   const year=total.rows.find(row=>row.key===data.window.label),raised=year?.cashCents??0;
+   const comparable=sum(data.series,row=>row.current??0)===raised;
    return <>
     <p className="home-label">Raised this fiscal year</p>
     <p className="home-big">{formatMoney(raised,data.currency,region)}</p>
-    {data.change!==null?<p className="home-pace">{pace(data.change)}</p>:null}
-    {trend(data.series)}
+    {comparable&&data.change!==null?<p className="home-pace">{pace(data.change)}</p>:null}
+    {comparable?trend(data.series):null}
     {year?<p className="brief-note">{count(year.giftCount,terms.gift.singular,terms.gift.plural)} from {count(year.donorCount,terms.donor.singular,terms.donor.plural)}{year.noncashCents?`, plus ${formatMoney(year.noncashCents,data.currency,region)} in kind`:''}</p>:null}
    </>;
   })}</div>:null,
@@ -150,8 +161,13 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
   </div>:null
  ].filter(Boolean);
 
- const soon=grants&&grantSummary.status!=='error'?block('Grant milestones ahead',grantSummary,data=>rows(data.upcoming.filter(item=>item.dueDate>today).map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,
-  when:dateText(item.dueDate,region),open:()=>navigate('grants')})),'No milestones coming up.',false)):null;
+ const soon=grants&&grantSummary.status!=='error'?block('Grant milestones ahead',grantSummary,data=>{
+  // The server sends ten milestones, earliest first, so a full list may stop short of the later ones.
+  const later=data.upcoming.filter(item=>item.dueDate>today),full=data.upcoming.length===10;
+  if(full&&!later.length)return <><p className="brief-note">Open grants to see later milestones.</p>{open('Open grants','grants')}</>;
+  return rows(later.map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,
+   when:dateText(item.dueDate,region),open:()=>navigate('grants')})),'No milestones coming up.',full);
+ }):null;
 
  const jobs=guideTasks(navigation,terms,{canImport}).filter(task=>JOBS.includes(task.id)).sort((a,b)=>JOBS.indexOf(a.id)-JOBS.indexOf(b.id)).slice(0,JOBS_SHOWN);
  const walk=id=>window.dispatchEvent(new CustomEvent(GUIDE_EVENT,{detail:id}));
@@ -190,7 +206,9 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
     {block(`${terms.gift.plural} by month`,monthly,data=><GivingTrend giving={data} locale={region}/>)}
    </section>
    <section className="home-card" aria-label={`Recent ${lower(terms.gift.plural)}`}>
-    {block(`Recent ${lower(terms.gift.plural)}`,latest,data=>rows(data.map(gift=>({key:gift.giftId,name:gift.donor,detail:dateText(gift.giftDate,region),
+    {block(`Recent ${lower(terms.gift.plural)}`,latest,data=>rows(data.map(gift=>({key:gift.giftId,name:gift.donor,
+     // In-kind gifts and fee payments are not money raised, so the row says so.
+     detail:[dateText(gift.giftDate,region),['in_kind','fee_payment'].includes(gift.giftType)&&labelOf(GIFT_TYPES,gift.giftType)].filter(Boolean).join(' · '),
      when:formatMoney(gift.amountCents,gift.currency,region),open:()=>openRecord(gift.donorId)})),`No ${lower(terms.gift.plural)} yet.`,false,open(`All ${lower(terms.gift.plural)}`,'fundraising')))}
    </section>
   </div>:null}
