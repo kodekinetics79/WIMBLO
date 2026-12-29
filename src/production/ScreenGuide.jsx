@@ -10,9 +10,12 @@ export function findTarget(buttons,label){
 }
 
 // Walks one job a step at a time and outlines the button to press. It only points; the person presses.
-function Coach({task,step,onStep,onClose,away,takeMeThere}){
+export function Coach({task,step,onStep,onClose,away,takeMeThere}){
  const current=task.steps[step],last=step===task.steps.length-1;
  const [missing,setMissing]=useState(false);
+ const card=useRef(null);
+ // Starting a job usually removes the button that was pressed, so put the keyboard and screen reader on the steps.
+ useEffect(()=>{card.current?.focus({preventScroll:true});},[]);
  useEffect(()=>{
   setMissing(false);
   const main=document.getElementById('production-main');
@@ -28,7 +31,7 @@ function Coach({task,step,onStep,onClose,away,takeMeThere}){
    target?.removeAttribute('data-guide-target');
    target=next;
    target?.setAttribute('data-guide-target','');
-   target?.scrollIntoView?.({block:'nearest'});
+   target?.scrollIntoView?.({block:'center'});
   };
   mark();
   const observer=new MutationObserver(mark);
@@ -39,7 +42,7 @@ function Coach({task,step,onStep,onClose,away,takeMeThere}){
   return()=>{clearTimeout(timer);observer.disconnect();document.removeEventListener('click',pressed,true);target?.removeAttribute('data-guide-target');};
  },[task.id,step]);
 
- return <aside className="prod-guide prod-guide-coach" aria-label={`Help: ${task.label}`}>
+ return <aside ref={card} tabIndex={-1} className="prod-guide prod-guide-coach" aria-label={`Help: ${task.label}`}>
   <header><strong>{task.label}</strong><button type="button" className="prod-quiet" onClick={onClose}>Close help</button></header>
   <div aria-live="polite">
    <p className="prod-guide-count">Step {step+1} of {task.steps.length}</p>
@@ -55,11 +58,11 @@ function Coach({task,step,onStep,onClose,away,takeMeThere}){
  </aside>;
 }
 
-export default function ScreenGuide({route,navigation,canImport,navigate}){
+export default function ScreenGuide({route,navigation,role,canImport,navigate}){
  const {terms}=useWording();
  const [open,setOpen]=useState(false),[active,setActive]=useState(null);
  const toggle=useRef(null);
- const tasks=guideTasks(navigation,terms,{canImport});
+ const tasks=guideTasks(navigation,terms,{canImport,role});
  const here=screenGuide(terms)[route];
  const task=active?tasks.find(item=>item.id===active.id):null;
  const start=next=>{

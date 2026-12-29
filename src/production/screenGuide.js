@@ -37,7 +37,7 @@ export function screenGuide(terms){
   ]},
   fundraising:{short:`${terms.gift.plural}, pledges and receipts`,about:`Money given to you: ${many('gift')}, promises, campaigns and receipts.`,tasks:[
    task('record-gift',`Record ${a('gift')}`,[
-    fr('Gifts'),
+    press(terms.gift.plural,'FundraisingWorkspace.jsx',{code:'gifts:terms.gift.plural'}),
     press(`Record ${word('gift')}`,'FundraisingGifts.jsx',{code:'`Record ${giftWord}`'})]),
    task('record-pledge','Record a promise to give (pledge)',[fr('Pledges'),press('Record pledge','FundraisingPledges.jsx')]),
    task('add-campaign','Start a fundraising campaign',[fr('Campaigns'),press('Add campaign','FundraisingCampaigns.jsx')]),
@@ -52,7 +52,9 @@ export function screenGuide(terms){
   payments:{short:'Online money received',about:'Card and bank payments taken online, and whether they have arrived.',tasks:[]},
   intelligence:{short:'Suggestions from your data',about:'Suggestions worked out from your records. Check each one before you act on it.',tasks:[]},
   membership:{short:'Members, plans and dues',about:`Who is ${withArticle('member')}, on which plan, and what they owe.`,tasks:[
-   task('new-plan','Set up a membership plan',[press('New plan','MembershipWorkspace.jsx')]),
+   task('new-plan','Set up a membership plan',[
+    press('Plans','MembershipWorkspace.jsx'),
+    press('New plan','MembershipWorkspace.jsx')],{roles:['owner','admin']}),
    task('enroll',`Sign up ${a('member')}`,[press(`Enroll ${word('member')}`,'MembershipWorkspace.jsx',{code:'`Enroll ${member}`'})])
   ]},
   marketing:{short:'Email to your supporters',about:'Who has agreed to get email, and the messages you send them.',tasks:[
@@ -75,17 +77,20 @@ export function screenGuide(terms){
   reports:{short:'Lists, totals and downloads',about:'Totals and lists from your records, which you can save or download.',tasks:[]},
   audit:{short:'Who changed what',about:'A history of changes made in this workspace.',tasks:[]},
   settings:{short:'How your workspace works',about:'Your organization’s details, which features are on, and who has access.',tasks:[
-   task('invite','Invite a colleague',[press('Send invitation','WorkspaceInvitations.jsx',{then:'after typing their email address'})])
+   task('invite','Invite a colleague',[
+    press('Review invitation','WorkspaceInvitations.jsx',{then:'after typing their email address'}),
+    say('Check the details, then confirm with “Send invitation” (or “Create link”).')],{roles:['owner']})
   ]},
   security:{short:'Your password and sign-in',about:'Your own name, password and sign-in protection.',tasks:[]},
   'accept-invitation':{short:'Join another workspace',about:'Use an invitation to join another organization’s workspace.',tasks:[]}
  };
 }
 
-// The jobs this person can actually start: only screens in their menu, and no changes where they may only read.
-export function guideTasks(navigation,terms,{canImport=false}={}){
+// The jobs this person can actually start: only screens in their menu, no changes where they may only read,
+// and nothing whose button their role is not given.
+export function guideTasks(navigation,terms,{canImport=false,role}={}){
  const guide=screenGuide(terms);
  return navigation.flatMap(item=>(guide[item.key]?.tasks??[])
-  .filter(task=>(!task.writes||item.writable)&&(!task.imports||canImport))
+  .filter(task=>(!task.writes||item.writable)&&(!task.imports||canImport)&&(!task.roles||task.roles.includes(role)))
   .map(task=>({...task,screen:item.key})));
 }
