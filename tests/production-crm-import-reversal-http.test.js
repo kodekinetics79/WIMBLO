@@ -12,7 +12,7 @@ const idempotencyKey='reversal-request-123';
 const receipt={batchId,entityType:'people',reversedCount:1,reversedAt:NOW};
 const review={batchId,entityType:'people',reversedCount:1,reviewedToken,expiresAt:'2026-11-11T12:15:00.000Z'};
 const route=(action,id=batchId)=>`/api/crm/imports/${id}/reversal/${action}`;
-const refusal={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const refusal={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 const config={processRole:'web',appOrigin:ORIGIN,cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),network:{trustedProxyCidrs:['127.0.0.1/32']},limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000}};
 const pool={healthy:async()=>true,withTransaction:async()=>{throw new Error('Unexpected transaction');}};
 const context={tenantId,actorIdentityId:identityId,actorRole:'admin'};

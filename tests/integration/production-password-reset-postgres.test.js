@@ -82,7 +82,7 @@ async function fixture(t){
  };
  return {harness,origin,accounts,rows,whileCompletionIsHeld,call,start,verify,login,me,command,complete,audit,state,memberships,sessionSecret,controlPool};
 }
-const refused={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const refused={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 
 test('an operator reset for a person in two workspaces ends every session, keeps two-step verification and is audited',async t=>{
  const f=await fixture(t),person=f.accounts.desktop.viewer,other=f.accounts.mobile.viewer;

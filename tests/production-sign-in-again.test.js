@@ -9,7 +9,7 @@ import {SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import {productionRequest,setProductionCsrf,subscribeProductionSession} from '../src/production/productionApi.js';
 
 const ORIGIN='https://crm.example.test',NOW=Date.parse('2027-01-01T12:00:00Z');
-const STALE={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'},GENERIC={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const STALE={error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'},GENERIC={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 const never=async()=>assert.fail('A refused request reached a service.');
 
 // The real session service and reporting service decide; only storage is faked.
