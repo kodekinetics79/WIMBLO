@@ -5,6 +5,7 @@ import CrossReports from './CrossReports.jsx';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {formatMoney} from './fundraisingMoney.js';
+import {zonedTime} from './workspaceTime.js';
 import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {IMPORT_LIMITS,DEFAULT_PEOPLE_MAPPING,PEOPLE_IMPORT_FIELDS,readPeopleCsv,normalizePeopleMapping} from '../../shared/peopleCsvMapping.js';
 import './WorkspaceSystem.css';
@@ -45,7 +46,7 @@ export const REPORT_DATASETS=Object.freeze({
   grant_milestones:Object.freeze({label:'Grant milestones',pack:'grants',pulse:'Milestone pulse',dateBasis:'Due date',defaultColumns:['name','kind','status','dueDate','completedOn'],
     fields:fields([['name','Name','text'],['kind','Kind','text'],['status','Status','text'],['dueDate','Due date','date'],['completedOn','Completed on','date'],
       ['grantId','Grant ID','id'],['ownerIdentityId','Owner ID','id'],['createdAt','Created','date']])}),
-  // Events and volunteering: timestamps are shown in UTC, and nothing can be saved until the database accepts these names.
+  // Events and volunteering: date ranges count UTC days, and nothing can be saved until the database accepts these names.
   events:Object.freeze({label:'Events',pack:'events',pulse:'Events pulse',noun:'events',utc:true,savable:false,dateBasis:'Event start date (UTC)',defaultColumns:['name','startsAt','status','confirmed','checkedIn'],
     fields:fields([['name','Name','text'],['startsAt','Starts','date'],['endsAt','Ends','date'],['status','Status','text'],['capacity','Capacity','integer'],['confirmed','Confirmed','integer'],
       ['waitlisted','Waitlisted','integer'],['checkedIn','Checked in','integer'],['cancelled','Cancelled','integer']])}),
@@ -179,13 +180,13 @@ function reportDisplay(locale,displayTimezone,defaultCurrency){
   return {locale:language,zone,currency:/^[a-zA-Z]{3}$/.test(currency)?currency.toUpperCase():'USD',clock};
 }
 // Money shows in the row's own currency only when the currency column was selected; otherwise the integer is shown as it is.
-export function formatReportCell(spec,name,row,{columns=[],locale,clock}={}){
+export function formatReportCell(spec,name,row,{columns=[],locale,clock,zone}={}){
   const value=row?.[name];
   if(value===null||value===undefined)return '—';
   if(spec.pack==='sales'&&isMoney(spec,name)&&columns.includes('currency')&&!isSalesCurrency(row.currency))return '—';
   if(isMoney(spec,name)&&columns.includes('currency')&&typeof row.currency==='string'&&row.currency&&Number.isSafeInteger(value))return formatMoney(value,row.currency,locale);
   if(spec.fields[name]?.type==='date'&&clock&&typeof value==='string'&&/T.*(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)))
-    return spec.utc?`${new Intl.DateTimeFormat(locale,{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'}).format(new Date(value))} UTC`:clock.format(new Date(value));
+    return spec.utc?zonedTime(value,zone,locale):clock.format(new Date(value));
   return String(value);
 }
 
@@ -260,7 +261,7 @@ function previewTable({spec,shown,display,prepared=false,fullExport=false}){
     <div className="report-table-wrap"><table className="report-table"><caption>{prepared?'Prepared report':`Preview of ${spec.caption??spec.label.toLowerCase()}`}</caption>
       <thead><tr>{shown.columns.map(name=><th key={name} scope="col">{reportColumnLabel(spec,name,shown.columns)}</th>)}</tr></thead>
       <tbody>{shown.rows.map((row,index)=><tr key={index}>{shown.columns.map(name=><td key={name} className={isMoney(spec,name)?'report-num':undefined}>
-        {formatReportCell(spec,name,row,{columns:shown.columns,locale:display.locale,clock:display.clock})}</td>)}</tr>)}</tbody></table></div>
+        {formatReportCell(spec,name,row,{columns:shown.columns,locale:display.locale,clock:display.clock,zone:display.zone})}</td>)}</tr>)}</tbody></table></div>
     {shown.truncated?<p role="status">Only the first rows are shown. More rows exist.{fullExport?' Export the complete file to see them all.':null}</p>:null}
   </>;
 }
@@ -527,7 +528,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
             <input type="checkbox" name={`column-${name}`} checked={columns.includes(name)||Boolean(spec.fixedColumns?.includes(name))} disabled={spec.fixedColumns?.includes(name)} onChange={()=>toggleColumn(name)}/> {isMoney(spec,name)?filterFieldLabel(spec,name):field.label}{spec.fixedColumns?.includes(name)?' (always included)':null}</label>)}
           {buildErrors?.columns?<small id="report-columns-error" className="fr-error" role="alert">{buildErrors.columns}</small>:null}</fieldset>
         <fieldset><legend>Date range (optional)</legend>
-          <p id="report-date-hint" className="report-hint">{spec.dateBasis}. Both dates are included. Choose dates up to 366 days apart.</p>
+          <p id="report-date-hint" className="report-hint">{spec.dateBasis}. {spec.utc&&display.zone!=='UTC'?`Days are counted in UTC; times are shown in ${display.zone}. `:''}Both dates are included. Choose dates up to 366 days apart.</p>
           <div className="report-filter-row">
             <div className="report-field"><label htmlFor="report-from">From date</label>
               <input ref={fromInput} type="date" id="report-from" name="fromDate" value={dateRange?.from??''} onChange={event=>changeDate('from',event.target.value)}
@@ -590,7 +591,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
       {showSchedules?<ReportSchedules key={JSON.stringify([role,scheduleWrite,scheduleOptions.map(({dataset,canSave,canExport})=>[dataset,canSave,canExport])])} client={client} savedReports={savedReports}
         options={scheduleOptions} display={display} canWrite={scheduleWrite} datasets={datasets} refreshReports={loadSavedReports}
         renderResult={result=>previewTable({spec:datasets[result.dataset],shown:{...result,status:'ready'},display,prepared:true})}/>:null}
-      {offline?null:<CrossReports key={JSON.stringify([role,membership?.membershipId,modules.map(item=>[item.code,item.state])])} client={client} modules={modules}/>}
+      {offline?null:<CrossReports key={JSON.stringify([role,membership?.membershipId,modules.map(item=>[item.code,item.state])])} client={client} modules={modules} timeZone={display.zone} locale={display.locale}/>}
       <article className="import-card"><h2>Preview {people} import</h2><p>Choose four source columns for {people}. To import {organizations}, contact details or links, open {terms.person.plural} &amp; {organizations} and select Import CSV.</p>
         <label>CSV file<input ref={fileInput} type="file" accept="text/csv,.csv" disabled={!canImport||importBusy} onChange={selectFile}/></label>{fileName?<p>{fileName}</p>:null}
         {importMapping&&review.current?<fieldset className="report-filters" disabled={!canImport||importBusy}><legend>Map CSV columns</legend>
@@ -605,7 +606,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
         {canImport&&importSaved?<section className="constituent-import-result" aria-label="Confirmed import">
           <div role="status"><h3>{importSaved.reversal?'Historical import':'Import complete'}</h3>
             {importSaved.reversal?<><p>{importSaved.reversal.reversedCount} records retired. The original records were not deleted.</p>
-              <p>Confirmed at <time dateTime={importSaved.reversal.reversedAt}>{importSaved.reversal.reversedAt}</time></p></>:
+              <p>Confirmed at <time dateTime={importSaved.reversal.reversedAt}>{zonedTime(importSaved.reversal.reversedAt,display.zone,display.locale,'medium')}</time></p></>:
               <p>Import committed: {importSaved.insertedCount} new, {importSaved.updatedCount} updated, {importSaved.unchangedCount} unchanged.</p>}
           </div>
           <p className="constituent-party-id">Batch ID <code>{importSaved.batchId}</code></p>

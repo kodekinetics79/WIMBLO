@@ -10,9 +10,10 @@ import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {zonedTime} from './workspaceTime.js';
 
-function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
-function Summary({row,children,showPrepared=false}){
+function Time({value,access}){return <time dateTime={value}>{zonedTime(value,access.timeZone,access.locale)}</time>;}
+function Summary({row,access,children,showPrepared=false}){
  return <div className="pay-summary pay-stack">
   <div className="pay-headline">
    <div className="pay-contact">
@@ -27,8 +28,8 @@ function Summary({row,children,showPrepared=false}){
   <div className="pay-meta">
    <small>Planned payment ID <code>{row.intentId}</code></small>
    <small>Contact record ID <code>{row.partyId}</code></small>
-   <small>Updated <Time value={row.updatedAt}/></small>
-   {showPrepared?<small>Planned <Time value={row.createdAt}/></small>:null}
+   <small>Updated <Time value={row.updatedAt} access={access}/></small>
+   {showPrepared?<small>Planned <Time value={row.createdAt} access={access}/></small>:null}
   </div>
   {row.status==='prepared'&&!row.partyActive?<p>This contact is unavailable for a practice payment.</p>:
    !row.partyVersionCurrent&&row.status==='prepared'?<p>This contact changed. Cancel this planned payment and create a new one.</p>:null}
@@ -48,13 +49,13 @@ function TestBalances({row,balances,provider}){
    !balances.availableMinor?<p>No practice amount is left.</p>:null}
  </section>;
 }
-function EventHistory({events,page,hasMore,onPage,focus}){
+function EventHistory({events,page,hasMore,onPage,focus,access}){
  return <section className="pay-panel pay-stack" aria-label="Practice history">
   <h3 ref={focus} tabIndex={-1}>Practice history</h3>
   {events.length?<><p>This history is for practice. It does not show that anyone paid or that money reached your bank.</p>
    <small>Newest first · Page {page}</small><ol className="pay-list pay-events">{events.map(item=><li key={item.eventId}>
     <div className="pay-headline"><strong>{eventNames[item.type]}</strong><strong>{formatMoney(item)}</strong></div>
-    <div className="pay-meta"><small>History entry ID <code>{item.eventId}</code></small><small><Time value={item.at}/></small></div>
+    <div className="pay-meta"><small>History entry ID <code>{item.eventId}</code></small><small><Time value={item.at} access={access}/></small></div>
    </li>)}</ol>
    {page>1||hasMore?<div className="fr-actions">
     {page>1?<button type="button" className="prod-secondary" onClick={()=>onPage(page-1)}>Newer entries</button>:null}
@@ -208,7 +209,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     </div>
     {list.intents.length?<ul className="pay-list pay-directory" aria-label="Planned payments">
      {list.intents.map(item=><li key={item.intentId}>
-      <div id={'pay-'+item.intentId}><Summary row={item}/></div>
+      <div id={'pay-'+item.intentId}><Summary row={item} access={access}/></div>
       <div><button type="button" className="prod-secondary" aria-describedby={'pay-'+item.intentId}
        onClick={()=>load({intentId:item.intentId})}>Open planned payment</button></div>
      </li>)}
@@ -227,7 +228,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    {view.notice?<p role="status" className="pay-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
    <div className="pay-panel pay-stack">
     <h2 ref={view.notice||target.history?null:focus} tabIndex={-1}>Planned payment details</h2>
-    <Summary row={row} showPrepared>
+    <Summary row={row} access={access} showPrepared>
      {row.status==='simulated'?<TestBalances row={row} balances={detail.balances} provider={provider}/>:null}
     </Summary>
     {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'You can record one practice payment. No bank or card service is used.':
@@ -240,7 +241,7 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
     {detail.settlement?.status==='matched'?null:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
      <button type="button" key={action} className={action==='cancel'||index>0?'prod-secondary':''} onClick={()=>setDialog(action)}>{titles[action]}</button>)}</div>}
    </div>
-   <EventHistory {...detail} onPage={showPage} focus={target.history?focus:null}/>
+   <EventHistory {...detail} access={access} onPage={showPage} focus={target.history?focus:null}/>
   </section>:null}
   {dialog?<PaymentsDialog {...{client,access,provider,recoveryRef}} row={pending?.row||row} action={dialog} balances={pending?.balances||detail?.balances} recovery={pending}
    onClose={close} onSaved={saved} onRefused={refuse}/>:null}

@@ -1,5 +1,6 @@
 import {wordingModules} from './wording-test-support.js';
 import test from 'node:test';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -89,7 +90,7 @@ test('verification binds server time, policy, task and revision and exposes no r
  const h=session((p,o,n)=>n===1?enabled:n===2?{...list,items:[item]}:verified,{access:staff});
  await h.mount();assert.match(h.html(),/Overdue/);assert.match(h.html(),/Verify source/);
  assert.ok(h.html().includes(item.dueAt));assert.ok(h.html().includes(taskId));
- assert.match(h.html(),/Dec 22, 2026 at 10:02 AM UTC/);
+ assert.match(h.html(),/Dec 22, 2026, 10:02 AM UTC/);
  assert.match(h.html(),/<details[^>]*><summary>Source details<\/summary>/);
  assert.match(h.html(),/10:02:03\.123 UTC/);
  assert.doesNotMatch(h.html(),/Turn off priorities/);await h.click('Verify source');
@@ -163,11 +164,12 @@ test('a list timeout during polling removes previously visible tasks and keeps a
 
 test('deadline dates and times follow the workspace locale',()=>{
  const code=transformSync(readFileSync(new URL('../src/production/IntelligenceWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- const label=locale=>{
+ const label=(locale,zone)=>{
   const module={exports:{}};
-  new Function('require','module','exports',code)(name=>name==='react'?React:name==='./wording.jsx'?{useWording:()=>({...wordingModules['./wording.jsx'].useWording(),locale})}:wordingModules[name]??{},module,module.exports);
-  return renderToStaticMarkup(React.createElement(module.exports.Time,{value:'2027-03-09T15:05:00.000Z'}));
+  new Function('require','module','exports',code)(name=>name==='react'?React:name==='./workspaceTime.js'?workspaceTime:name==='./wording.jsx'?{useWording:()=>({...wordingModules['./wording.jsx'].useWording(),locale})}:wordingModules[name]??{},module,module.exports);
+  return renderToStaticMarkup(React.createElement(module.exports.Time,{value:'2027-03-09T15:05:00.000Z',zone}));
  };
- assert.match(label('en-US'),/>Mar 9, 2027 at 3:05 PM UTC</);
- assert.match(label('de-DE'),/>9\. März 2027 at 15:05 UTC</);
+ assert.match(label('en-US'),/>Mar 9, 2027, 3:05 PM UTC</);
+ assert.match(label('de-DE'),/>09\.03\.2027, 15:05 UTC</);
+ assert.match(label('en-US','Asia/Riyadh'),/title="2027-03-09 18:05 Asia\/Riyadh">Mar 9, 2027, 6:05 PM Asia\/Riyadh</);
 });

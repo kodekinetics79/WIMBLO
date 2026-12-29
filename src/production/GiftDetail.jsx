@@ -19,6 +19,7 @@ const refundCap=adjustments=>{const left=(adjustments||[]).filter(item=>item.kin
   return left.length?Math.min(...left):null;};
 import {useWording} from './wording.jsx';
 import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 
 const eventLabels=gift=>({'gift.imported':`Historical ${lower(gift)} imported`,'gift.created':`${gift} recorded`,'gift.corrected':`${gift} corrected`,'gift.voided':`${gift} voided`,
@@ -172,7 +173,7 @@ export default function GiftDetail({client,access,giftId,reference,donors,locale
           :`${money(item.afterFacts?.amountCents)} · ${item.afterFacts?.status||'corrected'}`}</td><td>{item.reason}</td></tr>)}</tbody></table></div>
       :<p>No financial adjustments. The posted {giftWord} remains the current effective fact.</p>}
     <h3>History</h3>
-    {events.length?<ol className="fr-history">{events.map(event=><li key={event.eventId}><strong>{EVENT_LABELS[event.action]||event.action}</strong> <time dateTime={event.at}>{String(event.at).slice(0,16).replace('T',' ')}</time>
+    {events.length?<ol className="fr-history">{events.map(event=><li key={event.eventId}><strong>{EVENT_LABELS[event.action]||event.action}</strong> <time dateTime={event.at}>{zonedTime(event.at,timeZone,locale)}</time>
       {event.action==='gift.imported'&&access.canAdmin&&event.details?.batchId?
         <p>Find this batch under Import {lower(terms.gift.plural)} → Review earlier batches. Batch ID <code style={{overflowWrap:'anywhere'}}>{event.details.batchId}</code></p>:null}
       {event.details?.refundedCents?<p>Refunded {money(event.details.refundedCents)}. {money(event.details.remainingCents)} remained.</p>:null}

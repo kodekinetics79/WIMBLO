@@ -1,16 +1,17 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {dayOf,zonedTime} from './workspaceTime.js';
 
 // Five fixed questions across two modules. The server says which are open, checks every run and export again, and
 // works out every total; this screen only asks and shows. It is mounted anew when the role, membership or a module
 // state changes, so rows never outlive the access that read them.
 
-const stamp=value=>value?`${String(value).slice(0,16).replace('T',' ')} UTC`:'';
 const PERSON=['personName','Name'];
 const spaced=value=>String(value??'').replaceAll('_',' ');
 // The five questions in the workspace's words. Keys and column names never change.
-function questionsFor({person,member,gift,volunteer}){
+function questionsFor({person,member,gift,volunteer},timeZone,locale){
+  const stamp=value=>value?zonedTime(value,timeZone,locale):'';
   const gifts=lower(gift.plural);
   const columns=[['giftCount',gift.plural,true],['cashTotalText','Cash total',true],['inKindText','In-kind value',true]];
   const note=`${gift.plural} count posted ${gifts} and leave out fee payments, voided ${gifts} and refunds. Cash total leaves out ${gifts} in kind, which have their own column. Each currency has its own row.`;
@@ -37,8 +38,8 @@ const CLOSED="You can't open one of the records this report uses.";
 const RANGE='Choose dates no more than 366 days apart.';
 const BUSY='Too many requests. Try again shortly; it may take up to five minutes.';
 
-export default function CrossReports({client,modules=[]}){
-  const QUESTIONS=questionsFor(useWording().terms);
+export default function CrossReports({client,modules=[],timeZone,locale}){
+  const QUESTIONS=questionsFor(useWording().terms,timeZone,locale);
   const [list,setList]=useState({status:'loading',reports:[],events:[]});
   const [picked,setPicked]=useState(''),[values,setValues]=useState(()=>{const today=new Date().toISOString().slice(0,10);return {from:`${today.slice(0,4)}-01-01`,to:today,eventId:'',days:'30'};});
   const [problem,setProblem]=useState(null),[result,setResult]=useState(null),[busy,setBusy]=useState('');
@@ -144,7 +145,7 @@ export default function CrossReports({client,modules=[]}){
         {withEvent?<div className="report-field"><label htmlFor="cross-event">Event</label>
           <select id="cross-event" name="cross-event" value={values.eventId} onChange={change('eventId')} {...invalid('eventId')}>
             <option value="">Choose an event</option>
-            {list.events.map(item=><option key={item.eventId} value={item.eventId}>{`${item.name} (${String(item.startsAt).slice(0,10)})`}</option>)}
+            {list.events.map(item=><option key={item.eventId} value={item.eventId}>{`${item.name} (${dayOf(item.startsAt,timeZone)})`}</option>)}
           </select></div>:null}
         {withEvent?<div className="report-field"><label htmlFor="cross-days">Days after the event (1 to 366)</label>
           <input id="cross-days" name="cross-days" type="number" min="1" max="366" value={values.days} onChange={change('days')} {...invalid('days')}/></div>:null}
