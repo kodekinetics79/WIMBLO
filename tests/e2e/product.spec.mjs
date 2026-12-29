@@ -297,14 +297,14 @@ test('reviewed merge: persisted identities, explicit direction, stale review and
  console.log(JSON.stringify(result));assert.doesNotMatch(stderr,/Product E2E failed/);
 });
 
-test('Workspace guide keeps tasks role-aware and supports keyboard filters and reduced motion',async()=>{
+test('Operating brief stays role-aware and supports keyboard use and reduced motion',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--workspace-guide'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='WORKSPACE_GUIDE_RESULT ';
  const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
  assert.equal(proof.cleanup,true);
  assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
  for(const row of proof.journeys){
-  for(const key of ['guidedNavigation','selectionRetained','roleBound','guide','filters','create','importEntry','reducedMotion','keyboard'])assert.equal(row[key],true,key);
+  for(const key of ['managementNavigation','selectionRetained','roleBound','gettingStarted','lateResponse','create','importEntry','reducedMotion','keyboard'])assert.equal(row[key],true,key);
  }
 });
 

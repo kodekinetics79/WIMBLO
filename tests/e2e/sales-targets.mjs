@@ -160,6 +160,9 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
  await banner.getByRole('alert').filter({hasText:refused.error}).waitFor();
  await checkPanel(page,banner);
  await page.getByLabel('Search people and organizations',{exact:true}).fill('');
+ // The home page has only a handful of controls, so coverage under the stuck banner is checked on a long screen.
+ await navigate(page,mobile,'Sales');
+ await page.locator('.pipeline-cards button').first().waitFor();
  const widths=mobile?[375,320]:[1440];
  for(const width of widths){
   if(mobile)await page.setViewportSize({width,height:844});

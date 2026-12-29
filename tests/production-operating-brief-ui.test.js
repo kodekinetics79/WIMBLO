@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {transformSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import * as fundraisingApi from '../src/production/fundraisingApi.js';
+import * as fundraisingLabels from '../src/production/fundraisingLabels.js';
+import * as fundraisingMoney from '../src/production/fundraisingMoney.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
+import {wordingModules} from './wording-test-support.js';
+
+// The brief keeps every hook in one component, so this small harness can run its loads and render the result.
+function harness(){
+ let index=0,effects=[];const state=[];
+ const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
+  useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};
+ const load=path=>{const module={exports:{}},code=transformSync(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
+  const require=id=>id==='react'?mock:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:wordingModules[id];
+  new Function('require','module','exports',code)(require,module,module.exports);return module.exports;};
+ const Brief=load('src/production/OperatingBrief.jsx').default;
+ return {render(props){index=0;effects=[];return Brief(props);},run:async()=>{effects.forEach(fn=>fn());await new Promise(resolve=>setTimeout(resolve,0));}};
+}
+const nodes=(node,found=[])=>{if(Array.isArray(node))node.forEach(child=>nodes(child,found));else if(node&&typeof node==='object'){found.push(node);nodes(node.props?.children,found);}return found;};
+const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.props?.children):typeof node==='string'||typeof node==='number'?String(node):'';
+const button=(tree,label)=>nodes(tree).find(node=>node.type==='button'&&(node.props['aria-label']===label||textOf(node).includes(label)));
+const html=tree=>renderToStaticMarkup(tree);
+
+const nav=(...keys)=>keys.map(key=>({key,writable:true,label:key}));
+const ALL=nav('home','people','work','reports','fundraising','grants','service','settings');
+const summary={groupBy:'fiscal_year',currency:'EUR',rows:[
+ {key:'2023–2024',label:'2023–2024',giftCount:1,donorCount:1,totalCents:100},
+ {key:'2025–2026',label:'2025–2026',giftCount:4,donorCount:3,totalCents:250000},
+ {key:'2026–2027',label:'2026–2027',giftCount:2,donorCount:2,totalCents:123456}],totals:{giftCount:7,donorCount:5,totalCents:373556}};
+const grants={asOf:'2026-12-26',pipeline:[{currency:'EUR',stages:{prospect:{count:1,requestedCents:1000},preparing:{count:1,requestedCents:2000},submitted:{count:1,requestedCents:3000},awarded:{count:4,requestedCents:9000},declined:{count:0,requestedCents:0},closed:{count:0,requestedCents:0}}}],
+ decisionsLast365:[{currency:'EUR',awardedCount:2,awardedCents:500000,declinedCount:1}],milestones:{open:3,overdue:1,dueNext30:2,completedLast30:0},
+ upcoming:[{milestoneId:'m1',grantId:'g1',name:'Interim report',grantName:'Youth fund',dueDate:'2026-12-01',overdue:true},
+  {milestoneId:'m2',grantId:'g1',name:'Budget due',grantName:'Youth fund',dueDate:'2026-12-26',overdue:false},
+  {milestoneId:'m3',grantId:'g1',name:'Far milestone',grantName:'Youth fund',dueDate:'2027-03-01',overdue:false}]};
+const DONOR='a1111111-1111-4111-8111-111111111111';
+const DATA={
+ '/crm/due-tasks':{rows:[{title:'Call the venue',status:'open',dueAt:'2026-12-20T10:00:00Z'},{title:'Send minutes',status:'open',dueAt:'2026-12-26T23:00:00Z'},{title:'Next week task',status:'open',dueAt:'2026-12-27T09:00:00Z'}],truncated:false},
+ '/service/cases':{cases:[{caseId:'c1',subject:'Housing referral',partyName:'Sam Lee',dueAt:'2026-12-22T09:00:00Z',overdue:true,escalated:false}]},
+ '/service/overview':{totals:{open:6,waiting:2,closed:9,unassigned:1,overdue:1,escalated:0,mine:3},queues:[{queueId:'q1'}]},
+ '/grants/summary':grants,
+ '/fundraising/pledges':{pledges:[{pledgeId:'p1',partyId:DONOR,name:'Annual pledge',currency:'EUR',overdueCents:5000},{pledgeId:'p2',partyId:'b',name:'Paid up pledge',currency:'EUR',overdueCents:0}]},
+ '/fundraising/summary':{summary},
+ '/fundraising/designations':{designations:[{designationId:'d1'}]},
+ '/crm/members':{members:[{identityId:'1'},{identityId:'2'}]}
+};
+function client(over={}){
+ const calls=[];
+ return {calls,request:async(path,options={})=>{calls.push([path,options]);const key=path.split('?')[0];const value=Object.hasOwn(over,key)?over[key]:DATA[key];if(value instanceof Error)throw value;return typeof value==='function'?value():value;}};
+}
+const props=(over={})=>({client:client(),navigation:ALL,role:'owner',timeZone:'UTC',locale:'en-GB',now:new Date('2026-12-26T12:00:00Z'),parties:[{partyId:'x'}],partyStatus:'ready',canImport:true,
+ navigate(){},openRecord(){},onAddRelationship(){},onImport(){},onRetryParties(){},...over});
+async function show(given){const h=harness();h.render(given);await h.run();return {h,tree:h.render(given)};}
+
+test('needs attention lists overdue and due-today work from each admitted source and leaves later work out',async()=>{
+ const given=props(),{tree}=await show(given),page=html(tree);
+ assert.match(page,/Needs attention/);
+ for(const text of ['Call the venue','Send minutes','Housing referral','Sam Lee','Interim report','Budget due','Annual pledge','€50.00'])assert.ok(page.includes(text),text);
+ assert.doesNotMatch(page,/Next week task|Far milestone|Paid up pledge/);
+ assert.match(page,/Due today/);assert.match(page,/Overdue/);
+ const paths=given.client.calls.map(([path])=>path);
+ assert.ok(paths.includes('/service/cases?status=unresolved&attention=overdue'));
+ assert.ok(paths.includes('/fundraising/pledges?status=active&limit=100&asOf=2026-12-26'));
+ assert.ok(paths.includes('/grants/summary?asOf=2026-12-26'));
+ assert.ok(paths.includes('/crm/due-tasks?through=2026-12-27'));
+ assert.ok(given.client.calls.every(([,options])=>options.method===undefined&&options.body===undefined),'the home page only reads, so it never spends the bulk allowance');
+});
+
+test('the day a task is due follows the workspace time zone',async()=>{
+ const {tree}=await show(props({timeZone:'Pacific/Auckland',now:new Date('2026-12-25T20:00:00Z')}));
+ assert.match(html(tree),/Call the venue/);
+ assert.doesNotMatch(html(tree),/Send minutes|Next week task/);
+});
+
+test('every attention row opens its record or screen',async()=>{
+ const seen=[],{tree}=await show(props({navigate:route=>seen.push(route),openRecord:id=>seen.push(id)}));
+ for(const label of ['Annual pledge','Open work timeline','Housing referral','Interim report'])button(tree,label).props.onClick();
+ assert.deepEqual(seen,[DONOR,'work','service','grants']);
+ assert.equal(button(tree,'Call the venue'),undefined,'a task has no record link, so it is not a button');
+});
+
+test('the snapshot shows the two latest fiscal years, grant applications and case counts from the server figures',async()=>{
+ const page=html((await show(props())).tree);
+ assert.match(page,/2026–2027/);assert.match(page,/2025–2026/);assert.doesNotMatch(page,/2023–2024/);
+ assert.match(page,/€1,234\.56/);assert.match(page,/€2,500\.00/);
+ assert.match(page,/Open applications/);assert.match(page,/€60\.00/);
+ assert.match(page,/Awarded, last 365 days/);assert.match(page,/€5,000\.00/);
+ assert.match(page,/Unassigned/);assert.match(page,/Assigned to you/);
+});
+
+test('only admitted modules are asked for and shown',async()=>{
+ const given=props({navigation:nav('home','people','work','reports'),role:'viewer',canImport:false}),page=html((await show(given)).tree);
+ assert.deepEqual(given.client.calls.map(([path])=>path),['/crm/due-tasks?through=2026-12-27']);
+ assert.match(page,/Call the venue/);
+ assert.doesNotMatch(page,/Giving|Grant|Service|Pledge|Getting started/);
+});
+
+test('each panel has its own loading state',()=>{
+ const page=html(harness().render(props()));
+ for(const name of ['tasks','service cases','grant milestones','pledges','giving','grant applications','case counts'])assert.match(page,new RegExp('role="status"[^>]*>Loading '+name));
+});
+
+test('one failing endpoint leaves the other panels and offers a retry of that one',async()=>{
+ let fail=true;
+ const given=props({client:client({'/grants/summary':()=>{if(fail)throw Object.assign(new Error('Server unavailable'),{status:500});return grants;},'/service/overview':Object.assign(new Error('old'),{status:403,code:'SIGN_IN_AGAIN'})})});
+ const {h,tree}=await show(given),page=html(tree);
+ assert.match(page,/Couldn’t load grant milestones/);assert.match(page,/Server unavailable/);
+ assert.match(page,/Call the venue/);assert.match(page,/€1,234\.56/);
+ assert.match(page,/sign-in is more than 15 minutes old/);
+ fail=false;button(tree,'Try again: grant milestones').props.onClick();
+ await new Promise(resolve=>setTimeout(resolve,0));
+ assert.match(html(h.render(given)),/Interim report/);
+});
+
+test('panels with nothing to report say so without inventing figures',async()=>{
+ const empty=client({'/crm/due-tasks':{rows:[],truncated:false},'/service/cases':{cases:[]},'/service/overview':{totals:{open:0,waiting:0,closed:0,unassigned:0,overdue:0,escalated:0,mine:0},queues:[{queueId:'q'}]},
+  '/grants/summary':{pipeline:[],decisionsLast365:[],milestones:{open:0,overdue:0,dueNext30:0,completedLast30:0},upcoming:[]},'/fundraising/pledges':{pledges:[]},
+  '/fundraising/summary':{summary:{currency:null,rows:[],totals:{giftCount:0,donorCount:0,totalCents:0}}}});
+ const page=html((await show(props({client:empty}))).tree);
+ assert.match(page,/No tasks due/);assert.match(page,/No overdue service cases/);assert.match(page,/No milestones due/);assert.match(page,/No overdue pledges/);
+ assert.match(page,/No gifts recorded/);assert.match(page,/No grant applications/);
+ assert.doesNotMatch(page,/[$€£]/);
+});
+
+test('getting started lists the setup an empty workspace still needs and drops each step once it is done',async()=>{
+ const bare={'/fundraising/summary':{summary:{currency:null,rows:[],totals:{giftCount:0,donorCount:0,totalCents:0}}},'/grants/summary':{...grants,pipeline:[],upcoming:[]},'/service/overview':{totals:DATA['/service/overview'].totals,queues:[]},'/crm/members':{members:[{identityId:'1'}]}};
+ const seen=[],first=await show(props({client:client(bare),parties:[],onAddRelationship:()=>seen.push('add'),navigate:route=>seen.push(route)}));
+ const page=html(first.tree);
+ for(const step of ['Add your first person or organization','Set the fundraising currency and fiscal year','Add a grant application','Create a service queue','Invite a colleague'])assert.ok(page.includes(step),step);
+ assert.doesNotMatch(page,/Add a designation|Record or import a gift/);
+ button(first.tree,'Add your first person or organization').props.onClick();
+ button(first.tree,'Invite a colleague').props.onClick();
+ assert.deepEqual(seen,['add','settings']);
+
+ const configured=client({...bare,'/fundraising/summary':{summary:{currency:'EUR',rows:[],totals:{giftCount:0,donorCount:0,totalCents:0}}},'/fundraising/designations':{designations:[]}});
+ const next=html((await show(props({client:configured,parties:[]}))).tree);
+ assert.match(next,/Add a designation/);assert.match(next,/Record or import a gift/);
+ assert.doesNotMatch(next,/Set the fundraising currency/);
+
+ assert.doesNotMatch(html((await show(props())).tree),/Getting started/);
+});
+
+test('getting started never offers setup to someone who cannot do it',async()=>{
+ const given=props({role:'viewer',canImport:false,parties:[],navigation:ALL.map(item=>({...item,writable:false}))});
+ const page=html((await show(given)).tree);
+ assert.doesNotMatch(page,/Getting started/);
+ assert.ok(!given.client.calls.some(([path])=>path==='/crm/members'||path==='/fundraising/designations'));
+});
+
+test('a failed directory load is reported with a retry instead of an empty-workspace step',async()=>{
+ let retried=false;
+ const {tree}=await show(props({parties:[],partyStatus:'error',onRetryParties:()=>{retried=true;}}));
+ assert.doesNotMatch(html(tree),/Add your first/);
+ button(tree,'Try again: directory').props.onClick();
+ assert.equal(retried,true);
+});
+
+test('the home page shows the brief in place of the quick guide, the directory counts and the second menu',()=>{
+ let given;
+ const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/CrmWorkspace.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
+ const require=id=>id==='react'?React:id.endsWith('.css')?{}:id==='./OperatingBrief.jsx'?{__esModule:true,default:received=>{given=received;return React.createElement('div',null,'brief panels');}}:id==='./workspaceTime.js'?workspaceTime:id==='./loadFocus.js'?{useLoadFocus:()=>({current:null}),keepFocus:()=>{},useKeptFocus:()=>({current:null})}:wordingModules[id]||{__esModule:true,default:()=>null};
+ new Function('require','module','exports',code)(require,module,module.exports);
+ const membership={membershipId:'m',tenantId:'t',role:'owner'},core={code:'core',state:'enabled',capabilities:{read:true,write:true},config:{displayTimezone:'Europe/Paris',locale:'fr-FR'}};
+ const page=renderToStaticMarkup(React.createElement(module.exports.default,{client:{},session:{identity:{identityId:'i',displayName:'Avery'},membership},memberships:[membership],modules:[core],initialRoute:'home',initialParties:[]}));
+ assert.match(page,/brief panels/);
+ assert.doesNotMatch(page,/Quick guide|Choose a task|Relationships in view|Directory preview|The areas your role can open/);
+ assert.equal(given.timeZone,'Europe/Paris');assert.equal(given.locale,'fr-FR');assert.equal(given.role,'owner');
+ assert.equal(given.partyStatus,'ready');assert.equal(given.canImport,true);
+ assert.ok(given.navigation.some(item=>item.key==='settings'));
+});
+
+test('a capped page from the server is never presented as the whole list',async()=>{
+ const capped=client({'/service/cases':{...DATA['/service/cases'],hasMore:true},
+  '/grants/summary':{...grants,milestones:{...grants.milestones,overdue:14}},
+  '/fundraising/pledges':{pledges:Array.from({length:100},(_,index)=>({pledgeId:'p'+index,partyId:DONOR,name:'Pledge '+index,currency:'EUR',overdueCents:0}))}});
+ const page=html((await show(props({client:capped}))).tree);
+ assert.equal(page.match(/More not shown\./g)?.length,2);
+ assert.match(page,/No overdue pledges among the 100 most recent active pledges\./);
+});
+
+test('giving shows money received and names in-kind value separately',async()=>{
+ const rows=[{key:'y',label:'2026–2027',giftCount:2,donorCount:2,cashCents:100000,noncashCents:5000000,totalCents:5100000}];
+ const page=html((await show(props({client:client({'/fundraising/summary':{summary:{...summary,rows}}})}))).tree);
+ assert.match(page,/€1,000\.00/);assert.match(page,/plus €50,000\.00 in kind/);assert.doesNotMatch(page,/51,000/);
+});
+
+test('grant figures name their currency when there are two and count applications, not requests',async()=>{
+ const two={...grants,pipeline:[grants.pipeline[0],{...grants.pipeline[0],currency:'USD'}],decisionsLast365:[grants.decisionsLast365[0],{...grants.decisionsLast365[0],currency:'USD'}]};
+ const page=html((await show(props({client:client({'/grants/summary':two})}))).tree);
+ for(const label of ['Open applications (EUR)','Open applications (USD)','Awarded, last 365 days (EUR)','Awarded, last 365 days (USD)','3 applications'])assert.ok(page.includes(label),label);
+ assert.doesNotMatch(page,/3 requested|\(1\)/);
+});
+
+test('a case already past its time today reads as overdue',async()=>{
+ const one=client({'/crm/due-tasks':{rows:[],truncated:false},'/grants/summary':{...grants,upcoming:[],milestones:{...grants.milestones,overdue:0}},'/service/cases':{cases:[{...DATA['/service/cases'].cases[0],dueAt:'2026-12-26T08:00:00Z'}]}});
+ const page=html((await show(props({client:one}))).tree);
+ assert.match(page,/Overdue/);assert.doesNotMatch(page,/Due today/);
+});
+
+test('a full list of due milestones says there may be more',async()=>{
+ const upcoming=Array.from({length:10},(_,index)=>({...grants.upcoming[1],milestoneId:'u'+index}));
+ const page=html((await show(props({client:client({'/grants/summary':{...grants,upcoming,milestones:{...grants.milestones,overdue:0}}})}))).tree);
+ assert.match(page,/At least 5 more not shown\./);
+});

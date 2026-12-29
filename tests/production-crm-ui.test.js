@@ -60,6 +60,13 @@ test('a central 401 signal clears CSRF and tells the app to discard cached custo
  finally{unsubscribe();global.fetch=original;clearProductionSession();}
 });
 
+test('a 401 before anyone has signed in is not reported as an expired session',async()=>{
+ const original=global.fetch,events=[],unsubscribe=subscribeProductionSession(event=>events.push(event));
+ global.fetch=async()=>new Response('{}',{status:401,headers:{'Content-Type':'application/json'}});
+ try{clearProductionSession();await assert.rejects(()=>productionRequest('/auth/me'),{status:401});assert.deepEqual(events,[]);}
+ finally{unsubscribe();global.fetch=original;}
+});
+
 test('a refusal of a request sent under an earlier session does not end the current one',async()=>{
  const original=global.fetch,events=[],unsubscribe=subscribeProductionSession(event=>events.push(event));let answer;
  global.fetch=()=>new Promise(resolve=>{answer=resolve;});
@@ -284,123 +291,36 @@ test('the workspace identifies organizations without using a raw ID as the prima
  assert.match(home([membership]),/>Current workspace<\/option>/);
 });
 
-test('the in-workspace guide describes the first tip without claiming a business action',()=>{
- const html=renderToStaticMarkup(React.createElement(workspaceModule.GuidedTips,{route:'intelligence',dismiss:()=>{}}));
- assert.match(html,/Tip 1 of 3/);
- assert.match(html,/Check that priorities are enabled/);
- assert.match(html,/Next tip/);
- assert.match(html,/Dismiss guide/);
- assert.doesNotMatch(html,/completed|saved|verified/i);
-});
-
-test('the guide only suggests permitted work and the preview describes the loaded directory',()=>{
- const party={partyId:'p1',partyType:'person',displayName:'Jules Sample'};
+test('the home page offers record actions only to those who can use them',()=>{
  const render=role=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
-  client:{},session:{identity,membership:{...membership,role}},memberships:[membership],
-  initialRoute:'home',initialParties:[party],modules:[modules[0],{...modules[0],code:'payments'}]
+  client:{},session:{identity,membership:{...membership,role}},memberships:[membership],initialRoute:'home',initialParties:[],modules:[modules[0]]
  }));
  const owner=render('owner'),viewer=render('viewer');
- const staff=renderToStaticMarkup(React.createElement(CrmWorkspace,{
-  client:{},session:{identity,membership},memberships:[membership],initialRoute:'home',initialParties:[],
-  modules:[modules[0],{...modules[0],code:'marketing'}]
- }));
- assert.match(staff,/Check email permissions/);
- assert.doesNotMatch(staff,/Review a campaign/);
- assert.match(owner,/Choose a task/);
- assert.match(owner,/Review a payment intent/);
- assert.match(owner,/Directory preview/);
- assert.match(owner,/Jules Sample/);
- assert.doesNotMatch(owner,/Recent relationships|Open pipeline/);
  assert.match(owner,/Add relationship/);
  assert.match(owner,/Import CSV/);
- assert.match(viewer,/Find a contact/);
- assert.doesNotMatch(viewer,/Review a payment intent|Add relationship|Import CSV/);
+ assert.doesNotMatch(viewer,/Add relationship|Import CSV/);
+ assert.match(viewer,/Read-only access/);
 });
 
-test('directory dashboard counts all loaded records, not just preview rows or total tenant records',()=>{
- const loaded=Array.from({length:100},(_,index)=>({partyId:'local-'+index,displayName:'Record '+index,partyType:index<64?'person':'organization',status:'active'}));
- const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership},memberships:[membership],modules:[modules[0]],initialRoute:'home',initialParties:loaded}));
- assert.match(html,/Relationships in view/);
- assert.match(html,/Counts reflect loaded records, not directory totals\. Select a group to filter\./);
- for(const [key,count] of Object.entries({all:100,person:64,organization:36})){
-  assert.match(html,new RegExp('id="directory-preview-'+key+'-count"[^>]*>'+count+'<'));
-  assert.match(html,new RegExp('aria-describedby="directory-preview-'+key+'-count directory-preview-scope"'));
-  assert.match(html,new RegExp('brief-mix-label[^>]*>[^<]*(?:<[^>]+>)*'+(key==='all'?'All':key==='person'?'People':'Organizations')));
- }
- assert.match(html,/class="brief-mix-bar" aria-hidden="true"/);
- assert.match(html,/Preview limited to loaded records/);
- assert.doesNotMatch(html,/Record 99</);
-});
-
-test('directory dashboard hides counts and chart until the directory is ready',()=>{
- const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership},memberships:[membership],modules:[modules[0]],initialRoute:'home'}));
- assert.match(html,/Loading relationships/);
- assert.doesNotMatch(html,/id="directory-preview-(?:all|person|organization)-count"|class="brief-mix-bar"/);
-});
-
-test('directory dashboard never presents stale counts after a failure and handles an empty loaded view',()=>{
- const DirectoryPreview=workspaceModule.DirectoryPreview;
- const party={partyId:'previous',displayName:'Previous record',partyType:'person',status:'active'};
- const failed=renderToStaticMarkup(React.createElement(DirectoryPreview,{parties:[party],status:'error',more:true}));
- assert.match(failed,/Couldn’t load the directory/);
- assert.doesNotMatch(failed,/Previous record|id="directory-preview-(?:all|person|organization)-count"|class="brief-mix-bar"/);
- const empty=renderToStaticMarkup(React.createElement(DirectoryPreview,{parties:[],status:'ready',more:false}));
- assert.match(empty,/No relationships yet/);
- assert.match(empty,/id="directory-preview-all-count"[^>]*>0</);
- assert.doesNotMatch(empty,/class="brief-mix-bar"/);
-});
-
-test('workspace launchpad exposes only admitted destinations with differentiated accessible names',()=>{
- const render=role=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
-  client:{},session:{identity,membership:{...membership,role}},memberships:[membership],
-  initialRoute:'home',initialParties:[],modules:[modules[0],modules[1],{...modules[0],code:'payments'},{...modules[0],code:'marketing'},{...modules[0],code:'service',state:'disabled'}]
- }));
- const owner=render('owner'),viewer=render('viewer'),staff=render('staff');
- for(const html of [owner,staff,viewer]){
-  assert.match(html,/aria-labelledby="brief-workspaces-heading"/);
-  assert.match(html,/id="brief-workspaces-heading">Workspaces<\/h2>/);
-  assert.match(html,/The areas your role can open/);
- }
- assert.match(owner,/>Open Payments workspace<\/strong>/);
- assert.match(staff,/>Open Marketing workspace<\/strong>/);
- assert.doesNotMatch(staff,/>Open Payments workspace<\/strong>/);
- assert.doesNotMatch(viewer,/>Open Payments workspace<\/strong>|>Open Marketing workspace<\/strong>/);
- for(const html of [owner,staff,viewer])assert.doesNotMatch(html,/>Open Service workspace<\/strong>/);
- assert.match(owner,/Open pipeline/);
- assert.match(owner,/Sales is read-only/);
- assert.match(owner,/aria-describedby="brief-sales-mode"/);
- assert.match(owner,/id="brief-sales-mode" aria-hidden="true">Read-only/);assert.match(owner,/aria-describedby="brief-sales-mode"/);
-});
-
-test('the operating brief only offers the pipeline when Sales can be read',()=>{
+test('the menu only offers the pipeline when Sales can be read',()=>{
  const home=sales=>renderToStaticMarkup(React.createElement(CrmWorkspace,{
   client:{},session:{identity,membership},memberships:[membership],initialRoute:'home',initialParties:[],
   modules:sales?[modules[0],{code:'sales',...sales}]:[modules[0]]
  }));
- for(const sales of [{state:'disabled',capabilities:[]},null,{state:'disabled',capabilities:['read']},{state:'enabled',capabilities:[]}]){
-  const html=home(sales);
-  assert.match(html,/Find a contact/);
-  assert.doesNotMatch(html,/Sales|Pipeline pulse|Opportunity movement|Open pipeline/);
- }
- for(const state of ['suspended','retiring']){
-  const html=home({state,capabilities:['read','export']});
-  assert.match(html,/Sales is read-only/);
-  assert.match(html,/Open pipeline/);
- }
- const active=home({state:'enabled',capabilities:['read','write']});
- assert.match(active,/Sales pipeline/);
- assert.match(active,/Open pipeline/);
+ for(const sales of [{state:'disabled',capabilities:[]},null,{state:'disabled',capabilities:['read']},{state:'enabled',capabilities:[]}])assert.doesNotMatch(home(sales),/>Sales</);
+ assert.match(home({state:'enabled',capabilities:['read','write']}),/>Sales</);
 });
 
 test('production workspace renders an operating brief, escaped content and explicit read-only state',()=>{
  const hostileMarkup='<'+ 'img onerror=alert(1)>';
- const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:'home',initialParties:[{partyId:'p1',displayName:hostileMarkup,partyType:'person'}]}));
+ const render=route=>renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:route,initialParties:[{partyId:'p1',displayName:hostileMarkup,partyType:'person'}]}));
+ const html=render('home'),people=render('people');
  assert.match(html,/Today’s operating brief/);
  assert.match(html,/Search people and organizations/);
- assert.match(html,/Sales is read-only/);
- assert.match(html,/&lt;img onerror=alert\(1\)&gt;/);
- assert.doesNotMatch(html,/<img onerror=/);
  assert.match(html,/Skip to workspace/);
+ assert.match(people,/&lt;img onerror=alert\(1\)&gt;/);
+ assert.doesNotMatch(html+people,/<img onerror=/);
+ assert.match(render('sales'),/Sales is read-only/);
 });
 
 test('retained-source navigation opens only the matching actual survivor returned by lineage',()=>{

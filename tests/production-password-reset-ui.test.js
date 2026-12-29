@@ -46,7 +46,7 @@ test('the reset screen has labelled new-password fields and never shows the link
 });
 
 test('a short or mismatched password sends nothing and says which field',async()=>{
-  for(const [password,confirm,invalid] of [['short','short','password'],['🙂'.repeat(13),'🙂'.repeat(13),'password'],[' '.repeat(14),' '.repeat(14),'password'],[passphrase,passphrase+'x','confirm']]){
+  for(const [password,confirm,invalid] of [['short','short','password'],['🙂'.repeat(13),'🙂'.repeat(13),'password'],['🙂'.repeat(14),'🙂'.repeat(14),'password'],[' '.repeat(14),' '.repeat(14),'password'],[passphrase,passphrase+'x','confirm']]){
     const h=screen();h.fields.password.value=password;h.fields.confirm.value=confirm;await h.submit();
     assert.equal(h.requests.length,0);
     const alert=alertOf(h);assert.ok(alert);assert.equal(alert.props.tabIndex,-1);

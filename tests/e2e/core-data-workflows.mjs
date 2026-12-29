@@ -63,7 +63,11 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  assert.equal(starting.parties.length,1,'Parent provides one saved relationship per tenant');
  assert.equal(starting.parties[0].party_id,party.partyId);assert.equal(starting.parties[0].display_name,displayName);
  await navigate(page,mobile,'Operating brief','Today’s operating brief');
- await page.getByRole('region',{name:'Directory preview'}).getByRole('button').filter({hasText:displayName}).waitFor();
+ // The saved record is findable from the home page.
+ const search=page.getByPlaceholder('Search people and organizations');
+ await search.fill(displayName);
+ await page.locator('.prod-search-results button').filter({hasText:displayName}).waitFor();
+ await search.press('Escape');
  const dashboardPending=responseFor(page,'/api/crm/dashboard','GET');
  await openReports(page,mobile);
  const dashboard=(await json(await dashboardPending,200)).dashboard;

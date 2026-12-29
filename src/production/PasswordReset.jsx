@@ -29,7 +29,7 @@ export default function PasswordReset({client,code,onClose}){
     event.preventDefault();
     if(locked.current)return;
     const fields=event.currentTarget.elements,password=fields.password.value;
-    if(!password.trim()||[...password].length<14||password.length>256){setError({field:'password',text:'Use 14 to 256 characters for the new password.'});return;}
+    if(!password.trim()||[...password].length<15||password.length>256){setError({field:'password',text:'Use 15 to 256 characters for the new password.'});return;}
     if(fields.confirm.value!==password){setError({field:'confirm',text:'The two new passwords do not match.'});return;}
     locked.current=true;setBusy(true);setError(null);
     fields.password.value='';fields.confirm.value='';
@@ -39,7 +39,7 @@ export default function PasswordReset({client,code,onClose}){
     }catch(failure){locked.current=false;setError({text:failureText(failure?.status)});}
     finally{setBusy(false);}
   }
-  const field=(name,label,hint)=><label>{label}<input type="password" name={name} required minLength={14} maxLength={256}
+  const field=(name,label,hint)=><label>{label}<input type="password" name={name} required minLength={15} maxLength={256}
     autoComplete="new-password" disabled={busy} aria-invalid={error?.field===name?'true':undefined} aria-describedby={hint}/></label>;
   return <main className="prod-auth">
     <section className="prod-auth-story"><span className="prod-wordmark"><i>W</i>Wimblo</span>
@@ -54,7 +54,7 @@ export default function PasswordReset({client,code,onClose}){
       <p>This link works once. You will still need your authenticator for two-step verification when you sign in.</p>
       {error?<p role="alert" tabIndex={-1} ref={message} className="prod-inline-error">{error.text}</p>:null}
       {field('password','New password','reset-password-hint')}
-      <small id="reset-password-hint">Use at least 14 characters.</small>
+      <small id="reset-password-hint">Use at least 15 characters.</small>
       {field('confirm','Confirm new password')}
       <button type="submit" disabled={busy}>Set new password</button>
       {busy?<p role="status">Saving your new password…</p>:null}

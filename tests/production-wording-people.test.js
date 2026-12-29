@@ -7,7 +7,8 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {resolveTerms} from '../shared/organizationWording.js';
 
-const files={CrmWorkspace:'default as Crm,navigationForModules,DirectoryPreview,GuidedTips',
+const files={CrmWorkspace:'default as Crm,navigationForModules',
+ OperatingBrief:'default as Brief',
  ConstituentImport:'default as ConstituentImport',DirectoryWorkspace:'default as Directory',
  RelationshipCreate:'default as RelationshipCreate',RelationshipMerge:'default as RelationshipMerge',
  RelationshipProfile:'default as RelationshipProfile',MarketingDefinitions:'DefinitionDialog',
@@ -77,8 +78,7 @@ const cases=[
  ['CrmWorkspace menu','nav',{},['Patrons & Ngos','Stewards?'],['People & organizations','Volunteer']],
  ['CrmWorkspace people page','Crm',{client,modules,session:{identity:{identityId:id,displayName:'Ada'},membership:{membershipId:id,tenantId:id,role:'owner'}},initialRoute:'people',initialParties:[]},
   ['Patrons &amp; Ngos','Search Patrons and Ngos','first Patron or Ngo'],['People &amp; organizations','Search people and organizations','first person or organization']],
- ['CrmWorkspace preview','DirectoryPreview',{parties:[],status:'ready',open:noop,onBrowse:noop},['Patrons and Ngos will appear','>Patrons<','>Ngos<'],['People and organizations will appear','>People<','>Organizations<']],
- ['CrmWorkspace guide','GuidedTips',{route:'fundraising',dismiss:noop},['Review Boons|Find the Backer'],['Find the donor']],
+ ['OperatingBrief','Brief',{client,navigation:[{key:'people',writable:true}],role:'staff',parties:[],partyStatus:'ready',onAddRelationship:noop},['first Patron or Ngo'],['first person or organization']],
  ['ConstituentImport','ConstituentImport',{client,permitted:true},['Import Ally records','>Patrons<','>Ngos<','stable Patron identifiers'],['Import constituent records','>People<','stable person identifiers']],
  ['DirectoryWorkspace','Directory',{client,role:'owner',membership:{},writable:true},['>Patron</option>','>Ngo</option>'],['>Person</option>','>Organization</option>']],
  ['RelationshipCreate','RelationshipCreate',{client,writable:true},['>Patron</option>','>Ngo</option>'],['>Person</option>','>Organization</option>']],

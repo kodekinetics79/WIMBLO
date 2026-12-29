@@ -93,7 +93,7 @@ export function createPasswordResets({repository,secret,linkOrigin=null,password
 
  async function complete(input){
   const parsed=completion.safeParse(input);
-  if(!parsed.success)refuse('Use 14 to 256 characters for the new password.');
+  if(!parsed.success)refuse('Use 15 to 256 characters for the new password.');
   const {token,password}=parsed.data,claims=claimsOf(token);
   // Signature and expiry come first, so a made-up link costs no password hashing.
   if(!claims||new Date(claims.expiresAt).getTime()<=now())unavailable();

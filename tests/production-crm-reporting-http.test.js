@@ -4,6 +4,7 @@ import express from 'express';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {DEFAULT_PEOPLE_MAPPING} from '../shared/peopleCsvMapping.js';
+import {dueTasksDefinition} from '../shared/dueTasksReport.js';
 import {installCrmRoutes} from '../server/production/crmRoutes.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../server/persistence/contract.js';
 
@@ -35,6 +36,14 @@ test('reporting and import routes propagate tenant actor and bounded acquisition
  assert.equal(calls.find(([name])=>name==='previewPeople')[1].csv,csv);
  assert.equal(calls.find(([name])=>name==='updateReport')[1].reportId,reportId);
  assert.equal(calls.find(([name])=>name==='commitPeople')[1].batchId,batchId);
+});
+
+test('the home page reads due tasks through a fixed definition that a caller can only date',async()=>{
+ const calls=[],app=appFor({role:'viewer',calls});
+ assert.equal((await request(app,'/api/crm/due-tasks?through=2026-12-27&dataset=gifts')).status,200);
+ assert.deepEqual(calls.map(([name,input])=>[name,input.tenantId,input.actorRole,input.definition]),[['executeReport',tenantId,'viewer',dueTasksDefinition('2026-12-27')]]);
+ for(const query of ['','?through=tomorrow','?through=2026-12-27&through=2026-12-28'])assert.equal((await request(app,'/api/crm/due-tasks'+query)).status,400,query);
+ assert.equal(calls.length,1);
 });
 
 test('viewer can read dashboards but cannot save, export or import and middleware blocks writes',async()=>{

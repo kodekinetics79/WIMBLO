@@ -62,7 +62,7 @@ test('an existing identity requires the current email and password, omits the di
 });
 
 test('invalid fields and short Unicode passwords never send',async()=>{
-  for(const [field,value] of [['password','🙂'.repeat(13)],['password',' '.repeat(14)],['password','x'.repeat(257)],['displayName','   '],['email','broken'],['token','  ']]){
+  for(const [field,value] of [['password','🙂'.repeat(13)],['password','🙂'.repeat(14)],['password',' '.repeat(14)],['password','x'.repeat(257)],['displayName','   '],['email','broken'],['token','  ']]){
     const h=recipient();h.fields[field].value=value;await h.submit();assert.equal(h.requests.length,0,field);
     assert.match(h.html(),/role="alert"/);
   }

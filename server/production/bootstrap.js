@@ -13,7 +13,7 @@ const region=value=>{const out=text(value,'an approved region',32);if(!['us-east
 function bootstrapConfig(env){
  if(env.NODE_ENV!=='production'||env.BOOTSTRAP_CONFIRM!=='CREATE_INITIAL_TENANT')throw new Error('Production bootstrap requires NODE_ENV=production and the exact one-time confirmation.');
  const url=parsePostgresConnectionUrl(env.MIGRATION_DATABASE_URL,{label:'MIGRATION_DATABASE_URL',production:true,requireCredentials:true});
- const password=secret(env.BOOTSTRAP_OWNER_PASSWORD,'BOOTSTRAP_OWNER_PASSWORD',200);if(Buffer.byteLength(password,'utf8')<14)throw new Error('Production bootstrap owner password must contain at least 14 bytes.');
+ const password=secret(env.BOOTSTRAP_OWNER_PASSWORD,'BOOTSTRAP_OWNER_PASSWORD',200);if([...password].length<15)throw new Error('Production bootstrap owner password must contain at least 15 characters.');
  return {url:url.toString(),tenantName:text(env.BOOTSTRAP_TENANT_NAME,'BOOTSTRAP_TENANT_NAME',200),ownerEmail:email(env.BOOTSTRAP_OWNER_EMAIL),ownerName:text(env.BOOTSTRAP_OWNER_NAME,'BOOTSTRAP_OWNER_NAME',200),password,databaseRegion:region(env.BOOTSTRAP_DATABASE_REGION),storageRegion:region(env.BOOTSTRAP_STORAGE_REGION)};
 }
 

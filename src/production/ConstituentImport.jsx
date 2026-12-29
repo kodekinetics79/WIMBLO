@@ -471,7 +471,8 @@ export default function ConstituentImport({client,permitted=false,onClose,onAppl
     <label htmlFor="constituent-type">Record type<select id="constituent-type" name="entityType" value={entityType} onChange={changeEntity} disabled={locked}>{Object.entries(types).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
     <div><label>Source system<input name="sourceSystem" autoComplete="off" maxLength={120} required placeholder="e.g. legacy-crm" value={sourceSystem} onChange={changeSource} disabled={locked} aria-describedby="import-source-help"/></label><small id="import-source-help">Reuse this identifier for related files and later imports.</small></div>
    </div>
-   <div className="constituent-import-template"><h3>CSV template</h3><code>{template.columns}</code><p>{template.help}</p><p>UTF-8 CSV, up to {MAX_SIZE} and {rowLimitText(entityType)} data rows. Do not include other personal data in the file.</p></div>
+   <div className="constituent-import-template"><h3>CSV template</h3><code>{template.columns}</code><p>{template.help}</p><p>UTF-8 CSV, up to {MAX_SIZE} and {rowLimitText(entityType)} data rows. Do not include other personal data in the file.</p>
+    <a href={'data:text/csv;charset=utf-8,'+encodeURIComponent(template.columns+'\r\n')} download={`${entityType}-import.csv`}>Download CSV template</a></div>
    <label>CSV file<input ref={fileInput} name="csvFile" type="file" accept=".csv,text/csv" onChange={selectFile} disabled={locked||!validSource(sourceSystem)} aria-describedby="import-file-help"/></label><small id="import-file-help">The selected file stays in this review only. Wimblo sends the exact CSV for preview and apply.</small>
    {selectedFile?<>
     <p className="constituent-file-name">Selected file: <strong>{selectedFile.name}</strong></p>

@@ -29,8 +29,6 @@ test('production and documented ledger palette share intentional color roles and
  const shell=css.match(/\.production-shell\s*\{([^}]+)\}/)[1];
  assert.doesNotMatch(shell,/--(?:ink|rail|river|mineral|paper|muted|line|highlight|alert):/);
  assert.match(css,/\.prod-rail nav button\.active\{[^}]*background:var\(--selected-context\)/);assert.match(css,/\.prod-nav-indicator\{[^}]*background:var\(--river\)/);
- assert.match(css,/\.brief-mix-person\{background:var\(--river\)\}/);
- assert.match(css,/\.brief-mix-organization\{background:var\(--data-organization\)\}/);
  assert.match(css,/\.brief-actions \.brief-primary\{background:var\(--river\)[^}]*color:var\(--paper\)/);
  assert.match(css,/\.prod-topbar\{[^}]*background:var\(--chrome\)[^}]*border-bottom:1px solid var\(--chrome-line\)/);
  assert.doesNotMatch(css,/background:(?:linear|radial)-gradient/i);
