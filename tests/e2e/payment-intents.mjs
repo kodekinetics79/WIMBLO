@@ -30,7 +30,7 @@ async function banner(page,provider){
 async function details(page,expected){
  const {intent,provider,events}=expected;
  const panel=region(page,'Planned payment details');
- await show(panel,intent.status[0].toUpperCase()+intent.status.slice(1));
+ await show(panel,{prepared:'Planned',cancelled:'Cancelled',simulated:'Practice payment recorded'}[intent.status]);
  const amount=intent.currency==='KWD'?'KWD 12.346':'JPY 901';
  await panel.getByText(amount,{exact:true}).first().waitFor();
  await banner(page,provider);
@@ -247,7 +247,7 @@ async function staleContact(page,staff,mobile,previous){
  const stale=await read(refreshing);
  assert.deepEqual(stale,{...next,intent:{...next.intent,partyName:revisedName,partyVersionCurrent:false}});
  const panel=region(page,'Planned payment details');
- await panel.getByText(/cancel.+prepare/i).waitFor();
+ await panel.getByText(/cancel.+create a new one/i).waitFor();
  await details(page,stale);
  await access(page,stale.intent.intentId,'owner',[200,200,409]);
  const cancelled=await mutate(page,stale,false);

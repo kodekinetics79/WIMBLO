@@ -27,7 +27,7 @@ async function verify(page,detail,expected){
  assert.equal(await history.count(),expected.version);
  const panel=region(page,'Payout details');
  await show(panel,expected.settlementId);
- const labels={unmatched:'Unmatched',matched:'Matched',posted:'This payout is final'};
+ const labels={unmatched:'Unmatched',matched:'Matched',posted:'Final'};
  await show(panel,labels[expected.status]);
  for(const [name,value] of [['Gross','12.346'],['Fee','0.123'],['Refunds','2.001'],['Losses','0.000'],['Net','10.222']]){
   const row=panel.locator('dl > div').filter({has:page.getByText(name,{exact:true})});
