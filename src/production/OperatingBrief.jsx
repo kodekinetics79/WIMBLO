@@ -60,9 +60,7 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const get=(wanted,path,pick)=>async signal=>wanted?pick(await client.request(path,{signal})):null;
 
  // Due dates compare by UTC day on the server, so ask one day further and keep what is due in the workspace's zone.
- const tasks=useResource(async signal=>work?client.request('/crm/reports/execute',{method:'POST',signal,body:{definition:{dataset:'tasks',columns:['title','status','dueAt'],
-  filters:[{field:'dueAt',operator:'lte',value:plusDays(today,1)},{field:'status',operator:'neq',value:'completed'},{field:'status',operator:'neq',value:'cancelled'}],
-  sort:{field:'dueAt',direction:'asc'}}}}):null,[client,work,today]);
+ const tasks=useResource(get(work,`/crm/due-tasks?through=${plusDays(today,1)}`,result=>result),[client,work,today]);
  const cases=useResource(get(service,'/service/cases?status=unresolved&attention=overdue',result=>result),[client,service]);
  const overview=useResource(get(service,'/service/overview',result=>result),[client,service]);
  const grantSummary=useResource(get(grants,`/grants/summary?asOf=${today}`,result=>result.summary??result),[client,grants,today]);

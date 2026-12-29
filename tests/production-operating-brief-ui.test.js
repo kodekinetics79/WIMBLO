@@ -39,7 +39,7 @@ const grants={asOf:'2026-12-26',pipeline:[{currency:'EUR',stages:{prospect:{coun
   {milestoneId:'m3',grantId:'g1',name:'Far milestone',grantName:'Youth fund',dueDate:'2027-03-01',overdue:false}]};
 const DONOR='a1111111-1111-4111-8111-111111111111';
 const DATA={
- '/crm/reports/execute':{rows:[{title:'Call the venue',status:'open',dueAt:'2026-12-20T10:00:00Z'},{title:'Send minutes',status:'open',dueAt:'2026-12-26T23:00:00Z'},{title:'Next week task',status:'open',dueAt:'2026-12-27T09:00:00Z'}],truncated:false},
+ '/crm/due-tasks':{rows:[{title:'Call the venue',status:'open',dueAt:'2026-12-20T10:00:00Z'},{title:'Send minutes',status:'open',dueAt:'2026-12-26T23:00:00Z'},{title:'Next week task',status:'open',dueAt:'2026-12-27T09:00:00Z'}],truncated:false},
  '/service/cases':{cases:[{caseId:'c1',subject:'Housing referral',partyName:'Sam Lee',dueAt:'2026-12-22T09:00:00Z',overdue:true,escalated:false}]},
  '/service/overview':{totals:{open:6,waiting:2,closed:9,unassigned:1,overdue:1,escalated:0,mine:3},queues:[{queueId:'q1'}]},
  '/grants/summary':grants,
@@ -66,9 +66,8 @@ test('needs attention lists overdue and due-today work from each admitted source
  assert.ok(paths.includes('/service/cases?status=unresolved&attention=overdue'));
  assert.ok(paths.includes('/fundraising/pledges?status=active&limit=100&asOf=2026-12-26'));
  assert.ok(paths.includes('/grants/summary?asOf=2026-12-26'));
- const [,options]=given.client.calls.find(([path])=>path==='/crm/reports/execute');
- assert.equal(options.method,'POST');
- assert.deepEqual(options.body.definition,{dataset:'tasks',columns:['title','status','dueAt'],filters:[{field:'dueAt',operator:'lte',value:'2026-12-27'},{field:'status',operator:'neq',value:'completed'},{field:'status',operator:'neq',value:'cancelled'}],sort:{field:'dueAt',direction:'asc'}});
+ assert.ok(paths.includes('/crm/due-tasks?through=2026-12-27'));
+ assert.ok(given.client.calls.every(([,options])=>options.method===undefined&&options.body===undefined),'the home page only reads, so it never spends the bulk allowance');
 });
 
 test('the day a task is due follows the workspace time zone',async()=>{
@@ -95,7 +94,7 @@ test('the snapshot shows the two latest fiscal years, grant applications and cas
 
 test('only admitted modules are asked for and shown',async()=>{
  const given=props({navigation:nav('home','people','work','reports'),role:'viewer',canImport:false}),page=html((await show(given)).tree);
- assert.deepEqual(given.client.calls.map(([path])=>path),['/crm/reports/execute']);
+ assert.deepEqual(given.client.calls.map(([path])=>path),['/crm/due-tasks?through=2026-12-27']);
  assert.match(page,/Call the venue/);
  assert.doesNotMatch(page,/Giving|Grant|Service|Pledge|Getting started/);
 });
@@ -118,7 +117,7 @@ test('one failing endpoint leaves the other panels and offers a retry of that on
 });
 
 test('panels with nothing to report say so without inventing figures',async()=>{
- const empty=client({'/crm/reports/execute':{rows:[],truncated:false},'/service/cases':{cases:[]},'/service/overview':{totals:{open:0,waiting:0,closed:0,unassigned:0,overdue:0,escalated:0,mine:0},queues:[{queueId:'q'}]},
+ const empty=client({'/crm/due-tasks':{rows:[],truncated:false},'/service/cases':{cases:[]},'/service/overview':{totals:{open:0,waiting:0,closed:0,unassigned:0,overdue:0,escalated:0,mine:0},queues:[{queueId:'q'}]},
   '/grants/summary':{pipeline:[],decisionsLast365:[],milestones:{open:0,overdue:0,dueNext30:0,completedLast30:0},upcoming:[]},'/fundraising/pledges':{pledges:[]},
   '/fundraising/summary':{summary:{currency:null,rows:[],totals:{giftCount:0,donorCount:0,totalCents:0}}}});
  const page=html((await show(props({client:empty}))).tree);
@@ -197,7 +196,7 @@ test('grant figures name their currency when there are two and count application
 });
 
 test('a case already past its time today reads as overdue',async()=>{
- const one=client({'/crm/reports/execute':{rows:[],truncated:false},'/grants/summary':{...grants,upcoming:[],milestones:{...grants.milestones,overdue:0}},'/service/cases':{cases:[{...DATA['/service/cases'].cases[0],dueAt:'2026-12-26T08:00:00Z'}]}});
+ const one=client({'/crm/due-tasks':{rows:[],truncated:false},'/grants/summary':{...grants,upcoming:[],milestones:{...grants.milestones,overdue:0}},'/service/cases':{cases:[{...DATA['/service/cases'].cases[0],dueAt:'2026-12-26T08:00:00Z'}]}});
  const page=html((await show(props({client:one}))).tree);
  assert.match(page,/Overdue/);assert.doesNotMatch(page,/Due today/);
 });

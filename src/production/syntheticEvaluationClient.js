@@ -1,3 +1,4 @@
+import {dueTasksDefinition} from '../../shared/dueTasksReport.js';
 import {SYNTHETIC_FUNDRAISING,syntheticDashboardResponse,syntheticFundraisingResponse,syntheticReportResponse} from './syntheticFundraising.js';
 import {GRANTS_DATASETS,SYNTHETIC_GRANTS,SYNTHETIC_RIVERBEND_ID,syntheticGrantsDashboard,syntheticGrantsReport,syntheticGrantsResponse} from './syntheticGrants.js';
 
@@ -82,6 +83,7 @@ export function createSyntheticEvaluationClient(){
   const owner=path.match(/^\/crm\/subjects\/([^/]+)\/owner$/);
   if(owner&&verb==='PATCH'){const current=state.subjectVersions[owner[1]]||1;if(current!==body.expectedVersion)throw Object.assign(new Error('Owner changed.'),{status:409});state.subjectVersions[owner[1]]=current+1;state.subjectOwners[owner[1]]=body.newOwnerIdentityId;return ok({subject:{subjectId:owner[1],subjectType:'party',ownerIdentityId:body.newOwnerIdentityId,version:current+1}});}
   if(path.startsWith('/crm/dashboard')){const query=new URLSearchParams(path.split('?')[1]),dataset=query.get('dataset')||'opportunities';return ok({dashboard:GRANTS_DATASETS.includes(dataset)?syntheticGrantsDashboard(state.grants,dataset,query.get('from'),query.get('to')):syntheticDashboardResponse(state,dataset,query.get('from'),query.get('to'))});}
+  if(path.startsWith('/crm/due-tasks?'))return ok(syntheticReportResponse(state,dueTasksDefinition(new URLSearchParams(path.split('?')[1]).get('through'))));
   if(path==='/crm/reports/execute')return ok(GRANTS_DATASETS.includes(body?.definition?.dataset)?syntheticGrantsReport(state.grants,body.definition):syntheticReportResponse(state,body?.definition));
   if(path==='/crm/reports'&&verb==='POST')return ok({report:{reportId:uuid(sequence++),name:body.name,dataset:body.definition.dataset,version:1}});
   if(path==='/crm/exports')return 'displayName\r\nAtlas Workshop (Synthetic)\r\n';
