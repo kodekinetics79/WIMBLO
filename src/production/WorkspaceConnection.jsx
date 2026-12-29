@@ -9,29 +9,33 @@ const emptyPage = {notices:[],cursors:[],nextCursor:null};
 const initial = {...emptyPage,ready:false, connection:null, receiver:false, notices:null, review:null, busy:'', notice:'', error:'', focus:''};
 const labels = {
   issue:'Issue credential', rotate:'Rotate credential', revoke:'Revoke credential',
-  enableNotices:'Enable notices', disableNotices:'Disable notices', dispatch:'Dispatch notices', retry:'Retry notice',
+  enableNotices:'Enable notices', disableNotices:'Disable notices', enableDonations:'Allow donations', disableDonations:'Stop donations', dispatch:'Dispatch notices', retry:'Retry notice',
 };
 const effects = {
-  issue:'Anyone with this credential can read active relationship summaries for 90 days. It appears only once.',
-  rotate:'The current credential stops working immediately. Rotation turns off notices and cancels pending and failed notices.',
+  issue:'Anyone with this credential can read active relationship summaries for 90 days. It cannot send donations until you allow it. It appears only once.',
+  rotate:'The current credential stops working immediately. Rotation turns off notices and cancels pending and failed notices. The new credential cannot send donations until you allow it.',
   revoke:'The credential stops working immediately. Pending and failed notices are cancelled.',
   enableNotices:'Queue ID-only notices for the configured local receiver. This does not send any notices now.',
   disableNotices:'Stop queuing notices and cancel pending and failed notices. This leaves the credential’s expiry date unchanged.',
+  enableDonations:'The system that holds this credential can then send donations for staff to review. Rotating the credential turns this off again.',
+  disableDonations:'Donations from this credential are refused from now on. The ones already sent stay, and the credential can still read relationship summaries.',
   dispatch:'Attempt up to 10 due notices for the configured local receiver. A processed notice can still fail.',
   retry:'Return this failed notice to the pending queue with the same event ID. Dispatch separately to attempt delivery.',
 };
 // Used while no receiver exists, so these reviews do not mention notices.
 const plainEffects = {
-  rotate:'The current credential stops working immediately.',
+  rotate:'The current credential stops working immediately. The new one cannot send donations until you allow it.',
   revoke:'The credential stops working immediately.',
 };
+const done = {revoke:'Credential revoked.', enableNotices:'Notices enabled.', disableNotices:'Notices disabled.',
+  enableDonations:'Donations allowed.', disableDonations:'Donations stopped.'};
 const statuses = {pending:'Pending', failed:'Failed', sent:'Sent', cancelled:'Cancelled'};
 const id = value => typeof value==='string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 const version = value => Number.isSafeInteger(value) && value>0;
 const instant = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) && Number.isFinite(Date.parse(value));
 const utc = value => new Date(value).toISOString().slice(0,19).replace('T',' ')+' UTC';
 const validConnection = item => id(item?.credentialId) && version(item.version) && typeof item.enabled==='boolean'
-  && typeof item.noticesEnabled==='boolean' && (item.enabled || !item.noticesEnabled) && instant(item.updatedAt) && instant(item.expiresAt);
+  && typeof item.noticesEnabled==='boolean' && typeof item.donationsEnabled==='boolean' && (item.enabled || !item.noticesEnabled && !item.donationsEnabled) && instant(item.updatedAt) && instant(item.expiresAt);
 const validNotice = row => id(row?.eventId) && id(row.partyId) && version(row.version) && Object.hasOwn(statuses,row.status)
   && Number.isSafeInteger(row.attempts) && row.attempts>=0 && instant(row.occurredAt)
   && (row.status==='pending' ? instant(row.nextAt) : row.nextAt===null);
@@ -41,18 +45,22 @@ function permitted({connection,receiver,notices},action,row) {
   if(!connection?.enabled)return false;
   if(action==='revoke'||action==='rotate')return true;
   if(action==='disableNotices')return connection.noticesEnabled;
+  if(action==='disableDonations')return connection.donationsEnabled;
+  if(action==='enableDonations')return !connection.donationsEnabled&&!expired(connection);
   if(!receiver||expired(connection))return false;
   if(action==='enableNotices')return !connection.noticesEnabled;
   return connection.noticesEnabled && notices!==null && (action==='dispatch'||action==='retry'&&row?.status==='failed'&&notices.includes(row));
 }
+const expected = (was,action,on,off) => action===on || was && action!==off && action!=='revoke';
 function verifyChange(before,action,result) {
   const row=result?.connection;
   if(!validConnection(row)||row.version!==(before?.version??0)+1)throw new Error();
   if(action==='issue'||action==='rotate'){
-    if(!row.enabled||row.noticesEnabled||expired(row)||row.credentialId===before?.credentialId
+    if(!row.enabled||row.noticesEnabled||row.donationsEnabled||expired(row)||row.credentialId===before?.credentialId
       ||typeof result.credential!=='string'||!result.credential||/\s/.test(result.credential))throw new Error();
   }else if(row.credentialId!==before.credentialId||row.enabled!==(action!=='revoke')
-    ||row.noticesEnabled!==(action==='enableNotices')||result.credential!==undefined)throw new Error();
+    ||row.noticesEnabled!==expected(before.noticesEnabled,action,'enableNotices','disableNotices')
+    ||row.donationsEnabled!==expected(before.donationsEnabled,action,'enableDonations','disableDonations')||result.credential!==undefined)throw new Error();
 }
 function failure(cause,writing) {
   if(signInAgain(cause))return signInAgain(cause);
@@ -157,8 +165,7 @@ export default function WorkspaceConnection({client,role}) {
           update(token,{connection:result.connection,...emptyPage,focus:'secret'});
         }else{
           const page=await history(token);
-          const message=action==='revoke'?'Credential revoked.':action==='enableNotices'?'Notices enabled.':'Notices disabled.';
-          update(token,{connection:result.connection,...page,notice:message,focus:'message'});
+          update(token,{connection:result.connection,...page,notice:done[action],focus:'message'});
         }
       }
     }catch(cause){update(token,{...initial,error:failure(cause,true),focus:'message'});}
@@ -174,7 +181,7 @@ export default function WorkspaceConnection({client,role}) {
       <h2 id="connection-title" {...focus('heading')}>Workspace connection</h2>
       <button type="button" disabled={locked} onClick={()=>load(token,true)}>Refresh connection</button>
     </div>
-    <p>Owners need a recent sign-in to manage this connection. The bearer credential grants read-only access to active relationship summaries through <code>GET /api/v1/relationships</code>.</p>
+    <p>Owners need a recent sign-in to manage this connection. The credential lets another system read active relationship summaries through <code>GET /api/v1/relationships</code>. If you allow it below, it can also send donations through <code>POST /api/v1/donations</code>. It can change nothing else.</p>
     <p>Each summary contains the record ID, type, display name and status.</p>
     {busy?<p role="status">{busy}</p>:null}
     {error?<p className="prod-inline-error" role="alert" {...focus('message')}>{error}</p>:null}
@@ -203,6 +210,19 @@ export default function WorkspaceConnection({client,role}) {
         <dt>Last updated</dt><dd><time dateTime={connection.updatedAt}>{utc(connection.updatedAt)}</time></dd>
       </dl>:<p>No credential issued.</p>}
       <div className="connection-actions">{connection?.enabled?<>{control('rotate')}{control('revoke')}</>:control('issue')}</div>
+    </div>
+    <div className="connection-panel">
+      <h3>Receive donations from another system</h3>
+      <p>Another payment gateway, a form tool or your website can send each donation here. It waits under Payments, Online giving, marked as reported by that system. Wimblo does not check the payment, and nothing becomes a gift until a person records it. Payments and Fundraising must be on.</p>
+      <p>{!connection?.enabled?'Issue a credential first, then allow it to send donations here.':connection.donationsEnabled?'This credential can send donations.':'This credential cannot send donations.'}</p>
+      {connection?.enabled?<div className="connection-actions">{control(connection.donationsEnabled?'disableDonations':'enableDonations')}</div>:null}
+      <p>Whoever looks after the other system needs the credential and these steps:</p>
+      <ol>
+        <li>Write the donation as JSON with exactly these fields: <code>id</code>, <code>source</code>, <code>donorName</code>, <code>donorEmail</code>, <code>amountMinor</code> (2500 is 25.00), <code>currency</code>, <code>paymentMethod</code> (<code>credit_card</code>, <code>ach</code>, <code>check</code> or <code>cash</code>) and <code>donatedAt</code> (such as <code>2026-12-28T15:04:05Z</code>).</li>
+        <li>Join the current Unix time in seconds, a full stop and that exact text. Sign the result with HMAC-SHA256, using the whole credential as the key.</li>
+        <li>Post the text to <code>{(globalThis.location?.origin??'')+'/api/v1/donations'}</code> with the headers <code>Wimblo-Key</code> (the credential without its last full stop and what follows it), <code>Wimblo-Timestamp</code> (the same time) and <code>Wimblo-Signature</code> (the signature in lowercase hexadecimal).</li>
+        <li>If no answer comes, or it is 429 or 503, sign and send the same donation again later. The same <code>id</code> and <code>source</code> are kept only once.</li>
+      </ol>
     </div>
     {receiver?<div className="connection-panel">
       <h3>Local notices</h3>

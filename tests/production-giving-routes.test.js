@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import Stripe from 'stripe';
 import {createProductionApp} from '../server/production/app.js';
-import {createGivingService} from '../server/production/giving/givingService.js';
+import {createDonationQueue,createGivingService} from '../server/production/giving/givingService.js';
 import {createStripeConnector} from '../server/production/giving/stripeConnector.js';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../server/persistence/contract.js';
 import {giftRequestHash,normalizeGiftInput} from '../server/production/fundraisingRules.js';
@@ -33,6 +33,12 @@ function records(){
    await step('donationToRecord',id);const row=donations.get(id);
    if(!row)persistenceFail(C.NOT_FOUND,'missing');
    return {sessionId:row.sessionId,status:row.status,amountCents:row.amountMinor,currency:row.currency,reference:row.reference,paidOn:'2026-12-26',monthly:Boolean(row.monthlyId)};
+  },
+  async dismissDonation(auth,id){
+   await step('dismissDonation',id);const row=donations.get(id);
+   if(!row)persistenceFail(C.NOT_FOUND,'missing');
+   if(row.status!=='reported')persistenceFail(C.CONFLICT,'no');
+   row.status='dismissed';return {donationId:id,status:row.status};
   },
   async connectAccount(auth,{account}){await step('connectAccount',account);if(state.account)persistenceFail(C.CONFLICT,'taken');state.account=account;return {provider:'stripe',account};},
   async createPage(auth,body){await step('createPage',body);return {pageId:'p',slug:body.slug,version:1,status:body.status};},
@@ -130,7 +136,8 @@ async function setup(t,{on=true,role='owner',offerMonthly=true}={}){
   identityService:{listActiveMemberships:async()=>[]},mfaService:{},
   sessionService:{cookieName:'wimblo_session',authenticate:async cookie=>cookie?session:null,verifyCsrf:()=>gates.csrf,isRecent:()=>gates.recent},
   moduleService:{authorize:async({action})=>({allowed:gates.module===true||gates.module==='suspended'&&action==='read',state:gates.module===true?'enabled':gates.module||'disabled'})},
-  ...(on?{givingService:createGivingService({offerMonthly,repository:store.repository,createGift,appOrigin:origin,connector:createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:pay.client})})}:{})};
+  donationQueue:createDonationQueue({repository:store.repository,createGift}),
+  ...(on?{givingService:createGivingService({offerMonthly,repository:store.repository,appOrigin:origin,connector:createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:pay.client})})}:{})};
  const app=createProductionApp({config,controlPool:pool(),tenantPool:pool(),services,log:line=>log.push(line)});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
  const send=async(path,{method='GET',body,headers={},signedIn=false}={})=>{
@@ -331,12 +338,13 @@ test('a refund or dispute flags the donation, also when it overtakes the payment
 });
 
 const readRoutes=['/api/giving/account','/api/giving/pages','/api/giving/donations'];
-test('the queue routes are absent without keys and need a recently signed-in owner or administrator',async t=>{
+test('the setup routes are absent without keys, the queue is not, and all need a recently signed-in owner or administrator',async t=>{
  const off=await setup(t,{on:false});
- for(const path of readRoutes)assert.equal((await off.send(path,{signedIn:true})).status,404,path);
- assert.equal((await off.send(`/api/giving/donations/${randomUUID()}/record`,{method:'POST',body:{},signedIn:true})).status,404);
+ for(const path of readRoutes.slice(0,2))assert.equal((await off.send(path,{signedIn:true})).status,404,path);
+ // Another system can report donations to a workspace without a payment provider.
+ assert.equal((await off.send('/api/giving/donations',{signedIn:true})).status,200);
  const f=await setup(t),body={partyId:randomUUID(),designationId:randomUUID()};
- for(const [path,method] of [...readRoutes.map(path=>[path,'GET']),[`/api/giving/donations/${randomUUID()}/record`,'POST']]){
+ for(const [path,method] of [...readRoutes.map(path=>[path,'GET']),[`/api/giving/donations/${randomUUID()}/record`,'POST'],[`/api/giving/donations/${randomUUID()}/dismiss`,'POST']]){
   const send=()=>f.send(path,{method,body:method==='POST'?body:undefined,signedIn:true});
   assert.equal((await f.send(path,{method,body:method==='POST'?body:undefined,headers:{Origin:origin}})).status,401,path);
   for(const gate of ['recent','module',...(method==='POST'?['csrf']:[])]){f.gates[gate]=false;assert.equal((await send()).status,403,path+gate);f.gates[gate]=true;}
@@ -389,6 +397,16 @@ test('a refunded or disputed donation cannot be recorded from the queue',async t
  assert.equal((await f.hook(f.event('charge.refunded',{id:charge,object:'charge'}))).status,200);
  const response=await f.send(`/api/giving/donations/${row.donationId}/record`,{method:'POST',body:{partyId:randomUUID(),designationId:randomUUID()},signedIn:true});
  assert.equal(response.status,409);assert.equal(f.gifts.size,0);
+});
+
+test('staff dismiss a reported donation with an empty request, and it can no longer be recorded',async t=>{
+ const f=await setup(t),donationId=randomUUID();
+ f.store.donations.set(donationId,{donationId,sessionId:'custom_1',status:'reported',amountMinor:2500,currency:'USD',reference:null});
+ const dismiss=(body={},id=donationId)=>f.send(`/api/giving/donations/${id}/dismiss`,{method:'POST',body,signedIn:true});
+ assert.equal((await dismiss({reason:'x'})).status,400);
+ const done=await dismiss();assert.deepEqual([done.status,done.json],[200,{donationId,status:'dismissed'}]);
+ assert.equal((await f.send(`/api/giving/donations/${donationId}/record`,{method:'POST',body:{partyId:randomUUID(),designationId:randomUUID()},signedIn:true})).status,409);
+ assert.equal(f.gifts.size,0);assert.equal((await dismiss({},randomUUID())).status,404);
 });
 
 test('a supporter chooses once or monthly, and a monthly gift cannot start without a way to stop it',async t=>{
@@ -606,7 +624,7 @@ test('a monthly gift can be stopped while Payments is suspended, and nothing els
  const f=await setup(t),m=await f.monthly();
  assert.equal((await f.hook(m.paid(m.first.invoice))).status,200);f.gates.module='suspended';
  const send=(path,body={},method='POST')=>f.send(path,{method,body,signedIn:true}),path=stop(m.row.monthlyId);
- for(const [other,method,body] of [[onboard,'POST',{}],['/api/giving/pages','POST',{slug:'spring',...settings}],[`/api/giving/donations/${randomUUID()}/record`,'POST',{partyId:randomUUID(),designationId:randomUUID()}]])
+ for(const [other,method,body] of [[onboard,'POST',{}],['/api/giving/pages','POST',{slug:'spring',...settings}],[`/api/giving/donations/${randomUUID()}/record`,'POST',{partyId:randomUUID(),designationId:randomUUID()}],[`/api/giving/donations/${randomUUID()}/dismiss`,'POST',{}]])
   assert.equal((await send(other,body,method)).status,403,other);
  for(const gate of ['csrf','recent']){f.gates[gate]=false;assert.equal((await send(path)).status,403,gate);f.gates[gate]=true;}
  f.session.membership.role='staff';assert.equal((await send(path)).status,403);f.session.membership.role='admin';

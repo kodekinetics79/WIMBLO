@@ -10,8 +10,9 @@ import {refuse} from '../fundraisingRules.js';
 
 const PROVIDER='stripe';
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
-const line=(min,max)=>z.string().refine(value=>value.isWellFormed()).regex(/^[^\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]*$/u)
+export const line=(min,max)=>z.string().refine(value=>value.isWellFormed()).regex(/^[^\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]*$/u)
  .trim().refine(value=>[...value].length>=min&&[...value].length<=max);
+export const donorEmail=line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value));
 const slug=z.string().min(3).max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 const minor=z.number().int().min(100).max(99999999);
 const account=z.string().regex(/^acct_[A-Za-z0-9]{1,64}$/);
@@ -22,7 +23,7 @@ const schemas={
  account:z.object({account}).strict(),
  create:z.object({slug,...pageFields}).strict().refine(ordered),
  update:z.object({expectedVersion:z.number().int().min(1).max(2147483646),...pageFields}).strict().refine(ordered),
- reserve:z.object({tenantId:uuid,slug,donorName:line(1,200),donorEmail:line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value)),amountMinor:minor}).strict(),
+ reserve:z.object({tenantId:uuid,slug,donorName:line(1,200),donorEmail,amountMinor:minor}).strict(),
  session:z.object({tenantId:uuid,donationId:uuid,sessionId:providerId}).strict(),
  find:z.union([z.object({tenantId:uuid,account,objectId:providerId}).strict(),z.object({tenantId:uuid,account,donationId:uuid}).strict()]),
  findMonthly:z.union([z.object({tenantId:uuid,account,monthlyId:uuid}).strict(),z.object({tenantId:uuid,account,subscriptionId:providerId}).strict()]),
@@ -44,9 +45,9 @@ const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currenc
 // The gift of an online donation is the one keyed by its checkout session, so no column links the two and the unique key
 // of fundraising_gifts stops a second one. The pay date is when the provider took the money, in the workspace's zone.
 const QUEUE=`SELECT d.donation_id,d.session_id,d.status,d.donor_name,d.donor_email,d.amount_minor,d.currency,d.provider_reference,d.reserved_at,d.monthly_id,
-  p.title,p.designation_id,g.gift_id,g.status AS gift_status,
-  (SELECT min(e.provider_paid_at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome='paid') AS paid_at
- FROM online_donations d JOIN giving_pages p ON p.tenant_id=d.tenant_id AND p.page_id=d.page_id
+  d.reported_by,d.reported_id,d.reported_method,p.title,p.designation_id,g.gift_id,g.status AS gift_status,
+  (SELECT min(e.provider_paid_at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome IN ('paid','reported')) AS paid_at
+ FROM online_donations d LEFT JOIN giving_pages p ON p.tenant_id=d.tenant_id AND p.page_id=d.page_id
  LEFT JOIN fundraising_gifts g ON g.tenant_id=d.tenant_id AND g.idempotency_key='online:'||d.session_id
  WHERE d.tenant_id=$1`;
 const QUEUE_LIMIT=100;
@@ -56,7 +57,8 @@ const dayIn=(zone,at)=>{
 };
 const queued=(row,zone)=>({donationId:row.donation_id,sessionId:row.session_id,status:row.status,donorName:row.donor_name,donorEmail:row.donor_email,
  amountCents:Number(row.amount_minor),currency:row.currency,reference:row.provider_reference,pageTitle:row.title,designationId:row.designation_id??null,
- paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null,monthly:row.monthly_id!==null});
+ paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null,monthly:row.monthly_id!==null,
+ reportedBy:row.reported_by,reportedId:row.reported_id,paymentMethod:row.reported_method});
 const donation=row=>row?{donationId:row.donation_id,sessionId:row.session_id,account:row.provider_account_id,amountMinor:Number(row.amount_minor),
  currency:row.currency,status:row.status,reference:row.provider_reference}:null;
 const monthlyGift=row=>row?{monthlyId:row.monthly_id,account:row.provider_account_id,subscriptionId:row.subscription_id,state:row.state,version:row.version,currency:row.currency}:null;
@@ -127,7 +129,8 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
     title:row.title,designationId:row.designation_id??null,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor),
     dailyLimit:row.daily_limit,status:row.status,version:row.version})));
  }
- // Waiting: paid, no gift yet. Review: refunded or disputed, recorded or not. Recorded: paid and in Fundraising.
+ // Waiting: paid, no gift yet. Reported: another system says it was given, and there is no gift yet. Review: refunded or
+ // disputed, recorded or not. Recorded: paid or reported, and in Fundraising. Dismissed: reported, and staff said no.
  async function listDonations(auth){
   return access(auth,'read',async ctx=>{
    const zone=await zoneOf(ctx),list=async(where,order)=>{
@@ -135,8 +138,9 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
     // The session ID stays on the server: it is the key the gift is recorded under.
     return {items:rows.slice(0,QUEUE_LIMIT).map(row=>{const {sessionId,...item}=queued(row,zone);return item;}),more:rows.length>QUEUE_LIMIT};
    };
-   return {waiting:await list("d.status='paid' AND g.gift_id IS NULL",'d.reserved_at'),review:await list("d.status='review'",'d.reserved_at DESC'),
-    recorded:await list("d.status='paid' AND g.gift_id IS NOT NULL",'d.reserved_at DESC')};
+   return {waiting:await list("d.status='paid' AND g.gift_id IS NULL",'d.reserved_at'),reported:await list("d.status='reported' AND g.gift_id IS NULL",'d.reserved_at'),
+    dismissed:await list("d.status='dismissed'",'d.reserved_at DESC'),review:await list("d.status='review'",'d.reserved_at DESC'),
+    recorded:await list("d.status IN ('paid','reported') AND g.gift_id IS NOT NULL",'d.reserved_at DESC')};
   });
  }
  async function donationToRecord(auth,id){
@@ -145,6 +149,21 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    const {rows:[row]}=await ctx.db.query(`/*giving:record*/ ${QUEUE} AND d.donation_id=$2`,[ctx.tenantId,donationId]);
    if(!row)missing('donation');
    return queued(row,await zoneOf(ctx));
+  });
+ }
+ // Staff will not record this report. The row stays, so the same report sent again finds it dismissed. For good: a gift that
+ // turns out to be real is entered under Fundraising.
+ async function dismissDonation(auth,id){
+  const donationId=parse(uuid,id);
+  return access(auth,'write',async ctx=>{
+   const {rows:[row]}=await ctx.db.query(`/*giving:dismissable*/ ${QUEUE} AND d.donation_id=$2`,[ctx.tenantId,donationId]);
+   if(!row)missing('donation');
+   if(row.status!=='dismissed'){
+    if(row.status!=='reported'||row.gift_id)conflict('Only a reported donation that is not recorded can be dismissed.');
+    await ctx.db.query("/*giving:dismiss*/ UPDATE online_donations SET status='dismissed' WHERE tenant_id=$1 AND donation_id=$2",[ctx.tenantId,donationId]);
+    await ctx.audit(randomUUID(),'giving.donation.dismiss','online_donation',donationId,{fromStatus:row.status,toStatus:'dismissed'});
+   }
+   return {donationId,status:'dismissed'};
   });
  }
  // Failing first. One that was never paid is not a monthly gift yet. The next page starts after the place of the last row
@@ -264,6 +283,6 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
    return {donationId:found.donationId,status,replayed:false};
   });
  }
- return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
+ return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,dismissDonation,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
   reserveMonthly,findMonthly,saveMonthlyState,reserveCharge,listMonthly,monthlyToStop,manageAccount});
 }

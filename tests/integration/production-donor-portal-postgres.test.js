@@ -23,7 +23,7 @@ async function setup(t){
  const f=await mergeFixture(t,{});
  const sent=[],stopped=new Set();
  const connector={stopMonthly:async({subscriptionId})=>{stopped.add(subscriptionId);},monthlyState:async({subscriptionId})=>stopped.has(subscriptionId)?'stopped':'active'};
- const giving=createGivingService({repository:createGivingRepository(f.deps),connector,appOrigin:'https://app.example',createGift:null});
+ const giving=createGivingService({repository:createGivingRepository(f.deps),connector,appOrigin:'https://app.example'});
  const portals=createDonorPortalService({...f.deps,appOrigin:'https://app.example',deliver:async message=>{sent.push(message);},stopMonthly:giving.stopMonthlyFor});
  const receipts=createFundraisingReceiptService({tenantPool:f.tenantPool,moduleService:{authorize:async()=>({allowed:true})}});
 

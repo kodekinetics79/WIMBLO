@@ -383,7 +383,7 @@ export async function assertRowLevelSecurityEffective(session){
   ...['tenant_id','link_id','email','token_sha256','created_at','expires_at'].map(column_name=>({target:'donor_sign_ins',column_name,privilege:'UPDATE'})),
   ...['tenant_id','session_id','link_id','email','token_sha256','created_at','expires_at'].map(column_name=>({target:'donor_sessions',column_name,privilege:'UPDATE'})),
   ...['tenant_id','page_id','public_slug','currency','created_at'].map(column_name=>({target:'giving_pages',column_name,privilege:'UPDATE'})),
-  ...['tenant_id','donation_id','page_id','provider','provider_account_id','donor_name','donor_email','amount_minor','currency','reserved_at','monthly_id'].map(column_name=>({target:'online_donations',column_name,privilege:'UPDATE'})),
+  ...['tenant_id','donation_id','page_id','provider','provider_account_id','donor_name','donor_email','amount_minor','currency','reserved_at','monthly_id','reported_by','reported_id','reported_method'].map(column_name=>({target:'online_donations',column_name,privilege:'UPDATE'})),
   ...['tenant_id','monthly_id','page_id','provider','provider_account_id','donor_name','donor_email','amount_minor','currency','started_at'].map(column_name=>({target:'online_monthly_gifts',column_name,privilege:'UPDATE'})),
   ...['volunteer_shifts','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'].map(target=>({target,privilege:'UPDATE'})),
   ...['tenant_id','opportunity_id','name','description','location','created_by_identity_id','created_at'].map(column_name=>({target:'volunteer_opportunities',column_name,privilege:'UPDATE'})),

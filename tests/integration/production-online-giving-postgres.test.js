@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {createGivingRepository} from '../../server/production/giving/givingRepository.js';
-import {createGivingService} from '../../server/production/giving/givingService.js';
+import {createDonationQueue,createGivingService} from '../../server/production/giving/givingService.js';
 import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
 import {createFundraisingService} from '../../server/production/fundraisingService.js';
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
@@ -215,14 +215,14 @@ test('the queue records a paid donation as one gift and reads the link back with
  await a.connect();await b.connect();
  const fundraising=createFundraisingService({moduleService:f.deps.moduleService,
   repository:createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService})});
- const service=createGivingService({repository:giving,connector:{},appOrigin:'https://crm.example.test',createGift:fundraising.createGift});
+ const service=createDonationQueue({repository:giving,createGift:fundraising.createGift});
  const designationId=randomUUID();
  await a.q("INSERT INTO fundraising_designations(tenant_id,designation_id,name,status) VALUES($1,$2,'General','active')",[a.tenantId,designationId]);
  const {slug}=await a.page({designationId}),{donationId,sessionId}=await a.started(slug),flagged=await a.started(slug);
  const queue=w=>w.run(auth=>service.listDonations(auth)),partyId=await a.person(),other=await a.person('Other Person');
  const record=(w,id,donor=partyId)=>w.run(auth=>service.record(auth,id,{partyId:donor,designationId}));
  const ids=list=>list.items.map(row=>row.donationId);
- assert.deepEqual(await queue(a),{waiting:{items:[],more:false},review:{items:[],more:false},recorded:{items:[],more:false}},'started is not paid');
+ assert.deepEqual(await queue(a),{waiting:{items:[],more:false},reported:{items:[],more:false},dismissed:{items:[],more:false},review:{items:[],more:false},recorded:{items:[],more:false}},'started is not paid');
  await a.record(a.event(sessionId));await a.record(a.event(flagged.sessionId));
  await a.record(a.event('ch_'+flagged.sessionId,{type:'charge.refunded'}),{outcome:'review',reference:null,paidAt:null});
  let seen=await queue(a);
@@ -319,7 +319,7 @@ test('staff see monthly gifts and stop them, months are recurring gifts, and a b
  await a.connect();await b.connect();
  const fundraising=createFundraisingService({moduleService:f.deps.moduleService,repository:createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.deps.auditService})});
  const states=new Map(),connector={stopMonthly:async({subscriptionId})=>{states.set(subscriptionId,'stopped');},monthlyState:async({subscriptionId})=>states.get(subscriptionId)};
- const service=createGivingService({repository:giving,connector,appOrigin:'https://crm.example.test',createGift:fundraising.createGift});
+ const service=createGivingService({repository:giving,connector,appOrigin:'https://crm.example.test'}),queue=createDonationQueue({repository:giving,createGift:fundraising.createGift});
  const designationId=randomUUID();
  await a.q("INSERT INTO fundraising_designations(tenant_id,designation_id,name,status) VALUES($1,$2,'General','active')",[a.tenantId,designationId]);
  const {slug}=await a.page({designationId}),active=await monthly(giving,a,slug),failing=await monthly(giving,a,slug),started=await monthly(giving,a,slug);
@@ -335,9 +335,9 @@ test('staff see monthly gifts and stop them, months are recurring gifts, and a b
  assert.deepEqual(await a.q("SELECT count(*)::int n FROM wimblo_platform.sensitive_audit WHERE action='giving.monthly.stop'"),[{n:1}]);
 
  const {donationId,sessionId}=await active.charge();await a.record(a.event(sessionId,{type:'invoice.paid'}));
- assert.equal((await a.run(auth=>service.listDonations(auth))).waiting.items[0].monthly,true);
+ assert.equal((await a.run(auth=>queue.listDonations(auth))).waiting.items[0].monthly,true);
  const partyId=await a.person();
- assert.equal((await a.run(auth=>service.record(auth,donationId,{partyId,designationId}))).created,true);
+ assert.equal((await a.run(auth=>queue.record(auth,donationId,{partyId,designationId}))).created,true);
  assert.deepEqual(await admin('SELECT gift_kind,idempotency_key FROM fundraising_gifts WHERE tenant_id=$1',[a.tenantId]),[{gift_kind:'recurring',idempotency_key:'online:'+sessionId}]);
 
  const visible=actor=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return (await s.query('SELECT 1 FROM online_monthly_gifts')).rows.length;});
