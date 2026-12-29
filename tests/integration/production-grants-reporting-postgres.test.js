@@ -40,11 +40,11 @@ async function seedGrant(session,tenant,{id,funder,name,currency='USD',requested
      VALUES($1,$2,$3,$4,$5,$6,$7,$8::date,$9::date,$10::date,$11,$12::date,$13::date,$14,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`,
     [tenant,id,funder,name,currency,requested,stage,deadline,submittedOn,decisionDate,awarded,periodStart,periodEnd,identity]);
 }
-async function seedMilestone(session,tenant,grantId,{name,due,adminOnly=false,completedOn=null,documentId=null}){
+async function seedMilestone(session,tenant,grantId,{name,due,adminOnly=false,completedOn=null,documentId=null,reminderDays=null}){
   const milestoneId=randomUUID();
   await session.query(
-    `INSERT INTO grant_milestones(tenant_id,milestone_id,grant_id,name,kind,due_date,owner_identity_id,admin_only,created_by_identity_id,created_at,updated_at)
-     VALUES($1,$2,$3,$4,'report',$5::date,$6,$7,$6,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`,[tenant,milestoneId,grantId,name,due,identity,adminOnly]);
+    `INSERT INTO grant_milestones(tenant_id,milestone_id,grant_id,name,kind,due_date,owner_identity_id,admin_only,reminder_days_before,created_by_identity_id,created_at,updated_at)
+     VALUES($1,$2,$3,$4,'report',$5::date,$6,$7,$8,$6,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`,[tenant,milestoneId,grantId,name,due,identity,adminOnly,reminderDays]);
   if(completedOn)await session.query(
     `UPDATE grant_milestones SET status='completed',completed_on=$3::date,completion_document_id=$4,completion_reference='filed',completion_sha256=$5,completed_by_identity_id=$6,completed_at=$7::timestamptz,version=version+1
      WHERE tenant_id=$1 AND milestone_id=$2`,[tenant,milestoneId,completedOn,documentId,sha,identity,`${completedOn}T12:00:00Z`]);
@@ -266,4 +266,17 @@ test('milestone figures and the upcoming list hide admin-only rows from non-admi
   const other=await summary().summary({tenantId:tenantB,actorRole:'viewer',asOf:AS_OF});
   assert.deepEqual(other.milestones,{open:1,overdue:0,dueNext30:1,completedLast30:0});
   assert.deepEqual(other.upcoming.map(item=>item.name),['B-ONLY milestone']);
+});
+
+test('the upcoming list keeps a milestone whose reminder window is open ahead of earlier ones that need nothing yet',async()=>{
+  // Ten milestones that need nothing yet fill the list on due date alone.
+  await fixture.owner.withTransaction(tenantB,async session=>{
+    for(let day=1;day<=10;day++)await seedMilestone(session,tenantB,grant.other,{name:`B-ONLY quiet ${String(day).padStart(2,'0')}`,due:`2026-07-${String(day).padStart(2,'0')}`});
+    await seedMilestone(session,tenantB,grant.other,{name:'B-ONLY reminded',due:'2026-09-13',reminderDays:90});
+    await seedMilestone(session,tenantB,grant.other,{name:'B-ONLY not yet reminded',due:'2026-09-14',reminderDays:90});
+  });
+  const {upcoming}=await summary().summary({tenantId:tenantB,actorRole:'viewer',asOf:AS_OF});
+  assert.deepEqual(upcoming.slice(0,3).map(item=>[item.name,item.reminderDaysBefore]),
+    [['B-ONLY milestone',null],['B-ONLY reminded',90],['B-ONLY quiet 01',null]]);
+  assert.equal(upcoming.length,10);
 });

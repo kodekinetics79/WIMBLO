@@ -2,7 +2,8 @@
 import {escape,shell} from '../giving/givingPage.js';
 
 const money=(minor,currency)=>new Intl.NumberFormat('en',{style:'currency',currency,currencyDisplay:'code'}).format(minor/100);
-const portalPage=(title,body,script='')=>shell(title,body,script);
+// Giving may be off, so the shared styles are served under the portal's own path.
+const portalPage=(title,body,script='')=>shell(title,body,script,'/donor/assets/give.css');
 
 export const missingPortalPage=()=>portalPage('This donor page is not available','<p>Check the address, or ask the organization that gave it to you.</p>');
 

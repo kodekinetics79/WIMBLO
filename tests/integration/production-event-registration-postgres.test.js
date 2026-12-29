@@ -34,8 +34,8 @@ function provider(){
  }};
 }
 
-async function setup(t,{connector=null}={}){
- const f=await mergeFixture(t),repository=createRegistrationRepository(f.deps),giving=createGivingRepository(f.deps);
+async function setup(t,{connector=null,upTo}={}){
+ const f=await mergeFixture(t,{upTo}),repository=createRegistrationRepository(f.deps),giving=createGivingRepository(f.deps);
  // The service's clock can be moved on, past the rest it takes after the provider failed.
  let ahead=0;
  const service=createRegistrationService({repository,connector,appOrigin:'https://crm.example.test',now:()=>Date.now()+ahead});
@@ -145,6 +145,53 @@ test('seats are never oversold, by public requests, staff or both together',asyn
  const one=await a.published([{...a.tools.free,capacity:1}],{capacity:9});
  const together=await Promise.allSettled(Array.from({length:8},()=>one.reserve()));
  assert.equal(together.filter(r=>r.status==='fulfilled').length,1,'the ticket type has its own capacity');
+});
+
+// Two VIP places taken and four people waiting for one, in an event with room for ten.
+async function fullVip(a){
+ const page=await a.published([{...a.tools.free,capacity:2},{...a.tools.free,capacity:9}],{capacity:10}),[vip,general]=page.tickets,made=[];
+ for(let i=0;i<6;i++)made.push(await a.change('register',{partyId:await a.person('VIP '+i),ticketTypeId:vip.ticketTypeId},{eventId:page.eventId}));
+ return {page,made,ask:()=>page.reserve({ticketTypeId:general.ticketTypeId})};
+}
+const available=async(repository,slug)=>(await repository.publicPage(slug)).tickets.map(x=>x.available);
+const taken=async(admin,eventId)=>Number((await admin(`SELECT (SELECT count(*) FROM event_online_registrations WHERE event_id=$1 AND registration_id IS NULL AND status IN ('held','confirmed'))
+  +(SELECT count(*) FROM event_registrations WHERE event_id=$1 AND status IN ('confirmed','checked_in')) AS seats`,[eventId]))[0].seats);
+
+test('people waiting for a full ticket type do not use up the event for the others, and nothing is oversold',async t=>{
+ const {charity,repository,admin}=await setup(t),a=await charity(),{page,made,ask}=await fullVip(a);
+ assert.deepEqual(await available(repository,page.slug),[0,8]);
+ const results=await Promise.allSettled(Array.from({length:12},ask));
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,8);
+ for(const result of results)if(result.status==='rejected')assert.ok(full(result.reason),result.reason.message);
+ assert.equal(await taken(admin,page.eventId),10);
+ assert.deepEqual(await available(repository,page.slug),[0,0]);
+ // A freed VIP place goes to the first person waiting, not to the public.
+ await a.change('cancel',{reason:'Cannot come',expectedVersion:1},{eventId:page.eventId,registrationId:made[0].registrationId});
+ assert.equal((await a.detail(page.eventId)).registrations.find(x=>x.registrationId===made[2].registrationId).status,'confirmed');
+ assert.equal(await taken(admin,page.eventId),10);
+ assert.deepEqual(await available(repository,page.slug),[0,0]);
+ await assert.rejects(ask(),full);
+});
+
+test('a person waiting whose ticket type has room keeps the next place from the public',async t=>{
+ const {charity,repository}=await setup(t),a=await charity();
+ const page=await a.published([a.tools.usd(5000)],{capacity:1}),hold=await page.reserve();
+ await a.change('register',{partyId:await a.person('Waiting'),ticketTypeId:page.tickets[0].ticketTypeId},{eventId:page.eventId});
+ await a.expire(hold.onlineId);
+ assert.deepEqual(await available(repository,page.slug),[0]);
+ await assert.rejects(page.reserve(),full);
+});
+
+test('an upgrade from 103 frees the places and keeps who may run the public functions',async t=>{
+ const {f,charity,repository,admin}=await setup(t,{upTo:103}),a=await charity(),{page,ask}=await fullVip(a);
+ const guards=()=>admin(`SELECT proname,prosecdef,proconfig,proacl::text,pg_get_userbyid(proowner) AS owner FROM pg_proc
+  WHERE proname IN ('wimblo_crm_event_page','wimblo_crm_event_online_guard') ORDER BY proname`);
+ const before=await guards();
+ assert.deepEqual(await available(repository,page.slug),[0,4]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[104]);
+ assert.deepEqual(await guards(),before);
+ assert.deepEqual(await available(repository,page.slug),[0,8]);
+ assert.equal((await ask()).status,'confirmed');
 });
 
 test('an unpaid attempt holds a place only until it expires, and a late payment never oversells',async t=>{

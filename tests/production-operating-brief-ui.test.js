@@ -252,6 +252,35 @@ test('a full list of due milestones says there may be more',async()=>{
  assert.match(page,/At least 5 more not shown\./);
 });
 
+const section=(tree,id)=>html(nodes(tree).find(node=>node.props?.['aria-labelledby']===id));
+const reminded=(over={})=>client({'/grants/summary':{...grants,milestones:{...grants.milestones,overdue:0},upcoming:[{...grants.upcoming[2],milestoneId:'r1',name:'Site visit',dueDate:'2027-01-02',reminderDaysBefore:7,...over}]}});
+
+test('a milestone needs attention from the day its reminder window opens, labelled with its due date',async()=>{
+ const {tree}=await show(props({client:reminded()})),attention=section(tree,'brief-attention-heading');
+ assert.match(attention,/Site visit.*Due 2 Jan 2027/);assert.doesNotMatch(attention,/Overdue · 2 Jan|No milestones due/);
+ const soon=section(tree,'brief-soon-heading');
+ assert.doesNotMatch(soon,/Site visit/);assert.match(soon,/No other milestones coming up\./);
+ for(const reminderDaysBefore of [6,null]){
+  const outside=(await show(props({client:reminded({reminderDaysBefore})}))).tree;
+  assert.doesNotMatch(section(outside,'brief-attention-heading'),/Site visit/,String(reminderDaysBefore));
+  assert.match(section(outside,'brief-soon-heading'),/Site visit/,String(reminderDaysBefore));
+ }
+});
+
+test('a reminder window opens by today in the workspace time zone',async()=>{
+ const at={now:new Date('2026-12-25T20:00:00Z'),client:reminded()};
+ const auckland=(await show(props({...at,timeZone:'Pacific/Auckland'}))).tree;
+ assert.match(section(auckland,'brief-attention-heading'),/Site visit/);
+ const utc=(await show(props({...at,client:reminded()}))).tree;
+ assert.doesNotMatch(section(utc,'brief-attention-heading'),/Site visit/);
+});
+
+test('a full list of milestones inside their reminder windows says there may be more',async()=>{
+ const upcoming=Array.from({length:10},(_,index)=>({...grants.upcoming[2],milestoneId:'w'+index,dueDate:'2027-01-02',reminderDaysBefore:30}));
+ const {tree}=await show(props({client:client({'/grants/summary':{...grants,upcoming,milestones:{...grants.milestones,overdue:0}}})}));
+ assert.match(section(tree,'brief-attention-heading'),/At least 5 more not shown\./);
+});
+
 const noMoneyByMonth={summary:{currency:'EUR',rows:[],totals:{cashCents:0}}};
 const giving=(rows,totals)=>client({'/fundraising/summary':path=>path.includes('groupBy=month')?noMoneyByMonth:{summary:{...summary,rows,totals}}});
 const raisedCell=tree=>html(nodes(tree).find(node=>String(node.props?.className).includes('home-raised')));
