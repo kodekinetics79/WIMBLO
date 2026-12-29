@@ -11,24 +11,25 @@ const token=key=>tokens[key]?.startsWith('var(--')?token(tokens[key].slice(6,-1)
 const luminance=hex=>hex.slice(1).match(/../g).map(value=>parseInt(value,16)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((result,value,index)=>result+value*[.2126,.7152,.0722][index],0);
 const contrast=(a,b)=>(Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
 
-test('production and documented ledger palette share intentional color roles and scope',()=>{
+test('production and documented indigo palette share intentional color roles and scope',()=>{
  const approved={
-  ink:['ink','#19272a'],rail:['rail','#15383c'],river:['accent','#0e6170'],'accent-hover':['accent-hover','#084a57'],
-  mineral:['canvas','#f6f5f1'],paper:['white','#ffffff'],muted:['muted','#566467'],line:['line','#e0ddd3'],
-  'highlight':['highlight','#e2ae61'],'selected-context':['selected-context','#e3efed'],'selected-ink':['selected-ink','#174b52'],
-  'field-border':['field-border','#7a8588'],'rail-text':['rail-text','#f4f9f8'],'rail-muted':['rail-muted','#adcac8'],'rail-active':['rail-active','#245258'],
-  alert:['danger','#b03343'],'danger-surface':['danger-surface','#fff1f1'],success:['success','#206c47'],'success-surface':['success-surface','#f2f9f3'],
-  warning:['warning','#855006'],'warning-surface':['warning-surface','#fff5df'],info:['info','#295e9b'],'info-surface':['info-surface','#ecf4ff'],
-  'surface-subtle':['table-header','#efede6'],'secondary-ink':['secondary-ink','#3a4a4d'],
-  chrome:['chrome','#ffffff'],'chrome-line':['chrome-line','#e0ddd3'],
-  'data-organization':['chart-secondary','#5575b5']
+  ink:['ink','#1d1b39'],rail:['rail','#1c1842'],river:['accent','#4b3fc7'],'accent-hover':['accent-hover','#3a30a3'],
+  mineral:['canvas','#f5f4fb'],paper:['white','#ffffff'],muted:['muted','#5d5b7c'],line:['line','#e7e5f3'],
+  'highlight':['highlight','#f2a35e'],'selected-context':['selected-context','#eeecfd'],'selected-ink':['selected-ink','#2f2795'],
+  'field-border':['field-border','#7f7ca1'],'rail-text':['rail-text','#e4e2fa'],'rail-muted':['rail-muted','#aca8d6'],'rail-active':['rail-active','#37307a'],
+  alert:['danger','#b03343'],'danger-surface':['danger-surface','#fff1f1'],success:['success','#14663c'],'success-surface':['success-surface','#e2f4ea'],
+  warning:['warning','#8f4e00'],'warning-surface':['warning-surface','#fff0d9'],info:['info','#20579b'],'info-surface':['info-surface','#e6f0fc'],
+  'surface-subtle':['table-header','#f1eff9'],'secondary-ink':['secondary-ink','#3b3960'],
+  chrome:['chrome','#ffffff'],'chrome-line':['chrome-line','#e7e5f3'],
+  'data-organization':['chart-secondary','#a85d17']
  };
  for(const [role,[brand,hex]] of Object.entries(approved)){
   assert.equal(palette[brand],hex,`documented ${brand}`); assert.equal(token(role),hex,`runtime ${role}`);
  }
  const shell=css.match(/\.production-shell\s*\{([^}]+)\}/)[1];
  assert.doesNotMatch(shell,/--(?:ink|rail|river|mineral|paper|muted|line|highlight|alert):/);
- assert.match(css,/\.prod-rail nav button\.active\{[^}]*background:var\(--selected-context\)/);assert.match(css,/\.prod-nav-indicator\{[^}]*background:var\(--river\)/);
+ assert.match(css,/\.prod-rail\{[^}]*background:var\(--rail\);color:var\(--rail-text\)/);
+ assert.match(css,/\.prod-rail nav button\.active\{[^}]*background:var\(--rail-active\)/);assert.match(css,/\.prod-nav-indicator\{[^}]*background:var\(--highlight\)/);
  assert.match(css,/\.brief-actions \.brief-primary\{background:var\(--river\)[^}]*color:var\(--paper\)/);
  assert.match(css,/\.prod-topbar\{[^}]*background:var\(--chrome\)[^}]*border-bottom:1px solid var\(--chrome-line\)/);
  assert.doesNotMatch(css,/background:(?:linear|radial)-gradient/i);
@@ -38,7 +39,7 @@ test('production and documented ledger palette share intentional color roles and
  assert.match(css,/\.prod-inline-error,\.prod-error\{background:var\(--danger-surface\);color:var\(--alert\)/);
 });
 
-test('Ledger common text, selected states, controls, semantic pairs and charts meet contrast targets',()=>{
+test('common text, selected states, controls, semantic pairs and charts meet contrast targets',()=>{
  const pairs=[
   ['ink','paper',4.5],['ink','mineral',4.5],['muted','paper',4.5],['muted','surface-subtle',4.5],['muted','mineral',4.5],['secondary-ink','surface-subtle',4.5],
   ['ink','chrome',4.5],['muted','chrome',4.5],['river','chrome',4.5],['selected-ink','mineral',4.5],
