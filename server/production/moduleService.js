@@ -18,11 +18,11 @@ const entry=(code,name,dependencies=[],evidence=implementation.unavailable('Oper
 };
 export const CAPABILITY_CATALOG=Object.freeze([
  entry('core','CRM Core',[],implementation.available({
-  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86'],
+  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86','97'],
   routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships'],
   tables:['parties','people','organizations','contact_points','relationships','crm_*','marketing_contact_events','party_contact_holds',
    'wimblo_platform.core_teams','wimblo_platform.core_team_members','wimblo_platform.core_roles'],
-  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx',
+  ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx','src/production/Household.jsx',
    'src/production/RelationshipProfile.jsx','src/production/DirectoryWorkspace.jsx','src/production/ReportsWorkspace.jsx','src/production/ReportSchedules.jsx',
    'src/production/AuditWorkspace.jsx','src/production/WorkspaceSettings.jsx','src/production/WorkspaceModules.jsx','src/production/WorkspaceAccess.jsx',
    'src/production/ConstituentImport.jsx','src/production/InvitationAcceptance.jsx','src/production/WorkspaceConnection.jsx',
@@ -34,13 +34,14 @@ export const CAPABILITY_CATALOG=Object.freeze([
    'src/production/SalesForecast.jsx','src/production/StageHistory.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('marketing','Marketing',['core'],implementation.available({
-  migrations:['59','60','61','62'],routes:[
+  migrations:['59','60','61','62','98'],routes:[
+   '/api/marketing/campaigns/:campaignId/send','/api/marketing/campaigns/:campaignId/send/continue','/api/marketing/audiences/:audienceId/excluded',
    '/api/marketing/campaigns/:campaignId/test-run','/api/marketing/campaigns/:campaignId/results',
    '/api/marketing/campaigns','/api/marketing/campaigns/:campaignId','/api/marketing/campaigns/:campaignId/approve',
    '/api/marketing/audiences','/api/marketing/audiences/:audienceId','/api/marketing/audiences/:audienceId/preview',
    '/api/marketing/templates','/api/marketing/templates/:templateId','/api/marketing/templates/:templateId/approve',
    '/api/marketing/contacts','/api/marketing/contacts/:contactId','/api/marketing/contacts/:contactId/decisions'],
-  tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events','marketing_sends','marketing_deliveries'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingSend.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('service','Service',['core'],implementation.available({
   migrations:['66','67','68','91'],routes:[
    '/api/service/cases/:caseId/task',
@@ -58,8 +59,9 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/event-checkin/events/:eventId/registrations/:registrationId/check-in','/api/events','/api/events/:eventId','/api/events/:eventId/registrations','/api/events/:eventId/registrations/:registrationId/cancel',
    '/api/events/:eventId/registrations/:registrationId/check-in','/api/events/:eventId/close',
    '/api/events/:eventId/payment-status','/api/events/:eventId/registrations/:registrationId/credits','/api/events/:eventId/registrations/:registrationId/credits/:version/reverse',
-   '/api/events/:eventId/gifts','/api/events/:eventId/gifts/eligible','/api/events/:eventId/gifts/:giftId/unlink'],
-  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'],
+   '/api/events/:eventId/gifts','/api/events/:eventId/gifts/eligible','/api/events/:eventId/gifts/:giftId/unlink',
+   '/api/events/:eventId/public-page','/api/events/:eventId/online/:onlineId/add','/api/events/:eventId/online/:onlineId/release','/register/:slug','/api/register/:slug/checkout'],
+  tables:['event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links','event_public_pages','event_online_registrations','event_online_events'],
   ui:['src/production/EventsWorkspace.jsx','src/production/EventHelpers.jsx','src/production/EventFollowUps.jsx','src/production/EventSponsorships.jsx','src/production/EventGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('membership','Membership',['core'],implementation.available({
@@ -72,8 +74,8 @@ export const CAPABILITY_CATALOG=Object.freeze([
   tables:['membership_plans','membership_terms','membership_requests','membership_access_events','membership_renewal_requests','membership_dues'],ui:['src/production/MembershipWorkspace.jsx','src/production/MemberSelf.jsx','src/production/MembershipDues.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('fundraising','Fundraising',['core'],implementation.available({
-  migrations:['17','22','24','25','26','27','28','47','48','50','74','75'],routes:['/api/fundraising/*','/api/fundraising/pledge-imports','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit','/api/fundraising/gift-imports','/api/fundraising/gift-imports/:batchId','/api/fundraising/gift-imports/receipt-check','/api/fundraising/recognition','/api/fundraising/gifts/:giftId/recognition'],tables:['fundraising_settings','fundraising_campaigns','fundraising_designations','fundraising_gifts','fundraising_pledges','fundraising_receipts','fundraising_events','fundraising_gift_imports','fundraising_recognition_events'],
-  ui:['src/production/FundraisingWorkspace.jsx','src/production/FundraisingImport.jsx','src/production/FundraisingImportHistory.jsx','src/production/FundraisingReceiptCheck.jsx','src/production/FundraisingRecognition.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  migrations:['17','22','24','25','26','27','28','47','48','50','74','75','96'],routes:['/api/fundraising/*','/api/fundraising/pledge-imports','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit','/api/fundraising/gift-imports','/api/fundraising/gift-imports/:batchId','/api/fundraising/gift-imports/receipt-check','/api/fundraising/recognition','/api/fundraising/gifts/:giftId/recognition'],tables:['fundraising_settings','fundraising_campaigns','fundraising_designations','fundraising_gifts','fundraising_pledges','fundraising_receipts','fundraising_events','fundraising_gift_imports','fundraising_recognition_events','accounting_export_batches','accounting_export_entries'],
+  ui:['src/production/FundraisingWorkspace.jsx','src/production/FundraisingAccountingExport.jsx','src/production/FundraisingImport.jsx','src/production/FundraisingImportHistory.jsx','src/production/FundraisingReceiptCheck.jsx','src/production/FundraisingRecognition.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('grants','Grants',['core'],implementation.available({
   migrations:['23','28','49','50'],routes:['/api/grants/*','/api/grants/:grantId/evidence','/api/grants/:grantId/evidence/:documentId'],tables:['grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','grant_evidence_files'],

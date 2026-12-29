@@ -20,7 +20,7 @@ function harness(name,props,imports={}){
     useRef(value){return slots[i++]??={current:value};},
     useEffect(fn,next){const k=i++;if(!deps[k]||next.some((v,j)=>!Object.is(v,deps[k][j])))effects.push(()=>{cleanup[k]?.();deps[k]=next;cleanup[k]=fn();});}};
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
-  new Function('require','module','exports',code)(key=>key==='react'?mock:key.endsWith('.css')?{}:wordingModules[key]||imports[key]?.module||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
+  new Function('require','module','exports',code)(key=>key==='react'?mock:key==='./giftBatchStore.js'?{__esModule:true,holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:key.endsWith('.css')?{}:wordingModules[key]||imports[key]?.module||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
   const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {render,html:()=>renderToStaticMarkup(render())};

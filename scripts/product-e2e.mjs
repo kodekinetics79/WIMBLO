@@ -200,6 +200,9 @@ try{
  }else if(process.argv.includes('--contact-permissions')){
   const {runContactPermissions}=await import('../tests/e2e/contact-permissions.mjs');
   console.log(`CONTACT_PERMISSIONS_RESULT ${JSON.stringify(await runContactPermissions({root,chrome}))}`);
+ }else if(process.argv.includes('--household')){
+  const {runHousehold}=await import('../tests/e2e/household.mjs');
+  console.log(`HOUSEHOLD_RESULT ${JSON.stringify(await runHousehold({root,chrome}))}`);
  }else if(process.argv.includes('--core-links')){
   const {runCoreLinks}=await import('../tests/e2e/core-links-workflows.mjs');
   console.log(`CORE_LINKS_RESULT ${JSON.stringify(await runCoreLinks({root,chrome}))}`);

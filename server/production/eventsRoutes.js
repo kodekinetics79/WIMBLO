@@ -14,8 +14,8 @@ export function installEventsRoutes(app,{service,creditService=null,requireTenan
  router.get('/',...read,async(req,res)=>res.json(await service.list({auth:req.productionSession})));
  router.get('/:eventId',...read,async(req,res)=>res.json(await service.get({auth:req.productionSession,eventId:req.params.eventId})));
  const change=action=>async(req,res)=>{
-  const {eventId,registrationId}=req.params;
-  const result=await service.mutate({auth:req.productionSession,action,eventId,registrationId,body:req.body});
+  const {eventId,registrationId,onlineId}=req.params;
+  const result=await service.mutate({auth:req.productionSession,action,eventId,registrationId,onlineId,body:req.body});
   const created=!result.replayed&&(action==='create'||action==='register');
   res.status(created?201:200).json(result);
  };
@@ -25,6 +25,9 @@ export function installEventsRoutes(app,{service,creditService=null,requireTenan
  router.post(registrations+'/:registrationId/cancel',...write,change('cancel'));
  router.post(registrations+'/:registrationId/check-in',...write,change('check-in'));
  router.post('/:eventId/close',...write,change('close'));
+ router.post('/:eventId/public-page',...write,change('public-page'));
+ router.post('/:eventId/online/:onlineId/add',...write,change('add-online'));
+ router.post('/:eventId/online/:onlineId/release',...write,change('release-online'));
  router.get('/:eventId/payment-status',...read,async(req,res)=>res.json(await service.paymentStatus({auth:req.productionSession,eventId:req.params.eventId})));
  if(creditService){
   const item=registrations+'/:registrationId/credits';

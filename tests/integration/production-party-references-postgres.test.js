@@ -150,6 +150,8 @@ async function world(f){
 function fixtures(w){
  const {T,A,helper,plan,queue,event,ticket,opportunity,shift,pipeline,stage,designation,q,tx,raw}=w,H='a'.repeat(64),uid=randomUUID;
  const gift=(party,cents=100,type='cash',method='check')=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_gifts(tenant_id,gift_id,party_id,gift_date,amount_cents,currency,gift_type,payment_method,recorded_by_identity_id) VALUES($1,$2,$3,'2025-03-01',$4,'USD',$5,$6,$7)",[T,id,party,cents,type,method,A]);await s.query("INSERT INTO fundraising_gift_allocations VALUES($1,$2,$3,$4,'USD')",[T,id,designation,cents]);return id;});
+ const household=async()=>{const id=uid();await q("INSERT INTO crm_households(tenant_id,household_id,name,salutation,created_by_identity_id,updated_by_identity_id) VALUES($1,$2,'Home','Dear all',$3,$3)",[T,id,A]);return id;};
+ const member=(id,home,p)=>q('INSERT INTO crm_household_members(tenant_id,membership_id,household_id,party_id,joined_by_identity_id) VALUES($1,$2,$3,$4,$5)',[T,id,home,p,A]);
  const receipt=async party=>{const id=uid(),g=await gift(party);await q("INSERT INTO fundraising_receipts(tenant_id,receipt_id,gift_id,party_id,profile_version,snapshot,snapshot_sha256,monetary_cents,currency,prepared_by_identity_id) VALUES($1,$2,$3,$4,1,'{\"policy\":{\"version\":1}}',$5,100,'USD',$6)",[T,id,g,party,H,A]);return id;};
  const annual=(party,g)=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_annual_receipts(tenant_id,annual_receipt_id,party_id,calendar_year,currency,profile_version,snapshot,snapshot_sha256,monetary_cents,gift_count,prepared_by_identity_id) VALUES($1,$2,$3,2025,'USD',1,'{\"policy\":{\"version\":1}}',$4,100,1,$5)",[T,id,party,H,A]);await s.query("INSERT INTO fundraising_annual_receipt_gifts VALUES($1,$2,$3,100,'USD')",[T,id,g]);return id;});
  const statement=(party,g)=>tx(async s=>{const id=uid();await s.query("INSERT INTO fundraising_giving_statements(tenant_id,statement_id,party_id,basis,year,fiscal_start_month,currency,policy_version,profile_version,snapshot,snapshot_sha256,gifts_sha256,cash_cents,gift_count,request_id,request_sha256,issued_by_identity_id,issued_at) VALUES($1,$2,$3,'calendar',2025,1,'USD',1,1,'{\"policy\":{\"version\":1}}',$4,$4,100,1,$5,$4,$6,now())",[T,id,party,H,uid(),A]);await s.query("INSERT INTO fundraising_giving_statement_gifts VALUES($1,$2,$3,100,'USD')",[T,id,g]);return id;});
@@ -178,6 +180,9 @@ function fixtures(w){
   // A new hold belongs on the current record; the retained one keeps its history.
   'party_contact_holds.party_id':{key:'request_id',refusal:refused('23514','party_contact_hold_conflict'),
    add:async p=>{const id=uid();await q(...hold(id,p));return id;},prepare:async p=>()=>q(...hold(uid(),p))},
+  // The retained row stays as it was written; the merged person cannot get a second place.
+  'crm_household_members.party_id':{key:'membership_id',refusal:refused('23514','crm_household_conflict'),
+   add:async p=>{const id=uid();await member(id,await household(),p);return id;},prepare:async p=>{const home=await household();return ()=>member(uid(),home,p);}},
   'contact_points.party_id':simple('contact_id',async p=>{const id=uid();await q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[T,id,p,`${id}@example.invalid`]);return id;}),
   'relationships.from_party_id':simple('relationship_id',async p=>relationship(p,await w.party())),
   'relationships.to_party_id':simple('relationship_id',async p=>relationship(await w.party(),p)),

@@ -8,7 +8,7 @@ const missing=()=>persistenceFail(C.NOT_FOUND,'The giving page was not found.');
 // The provider sends an event again after an answer like this.
 const later=message=>persistenceFail(C.UNAVAILABLE,message);
 
-export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false}){
+export function createGivingService({repository,connector,appOrigin,createGift,offerMonthly=false,registrations=null,onEvent=()=>{}}){
  // The account is stored before anyone is sent to the provider, so an abandoned onboarding only needs a new link. A click
  // that finds another click's account uses that one.
  async function startOnboarding(auth){
@@ -106,14 +106,17 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
  // What the log gets, without anything about the supporter.
  const refused=({tenantId,invoiceId},reason)=>({rejected:{tenantId,invoiceId,reason}});
  const reserveMonth=({tenantId,account,invoiceId},{monthlyId,amountMinor})=>repository.reserveCharge({tenantId,account,monthlyId,invoiceId,amountMinor});
- // Stopped only when the provider says so, also when its answer to the request was lost.
- async function stopMonthly(auth,id){
-  const {monthlyId,account,subscriptionId,state}=await repository.monthlyToStop(auth,id);
-  if(state==='stopped')return {state};
+ // Stopped only when the provider says so, also when its answer to the request was lost. The caller has already decided
+ // that whoever asks may stop this gift.
+ async function stopMonthlyFor({tenantId,monthlyId,account,subscriptionId}){
   try{await connector.stopMonthly({account,subscriptionId});}
   catch{/* It may have stopped all the same. */}
-  if(await follow({tenantId:auth.tenantId,account,monthlyId,subscriptionId})!=='stopped')later('The provider did not stop the monthly gift.');
+  if(await follow({tenantId,account,monthlyId,subscriptionId})!=='stopped')later('The provider did not stop the monthly gift.');
   return {state:'stopped'};
+ }
+ async function stopMonthly(auth,id){
+  const gift=await repository.monthlyToStop(auth,id);
+  return gift.state==='stopped'?{state:gift.state}:stopMonthlyFor({...gift,tenantId:auth.tenantId});
  }
  // The address where a supporter stops a monthly gift, or null for an unknown page.
  async function manageLink(slug){
@@ -122,14 +125,19 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
  }
 
  // Returning normally tells the provider that it is done with this event. What is returned is for the log.
- async function receive(rawBody,signature){
+ async function handle(rawBody,signature,organization){
   let event;
   try{event=connector.verifyEvent(rawBody,signature);}
   catch{persistenceFail(C.INVALID,'The provider event was refused.');}
-  const {pending,monthlyId,invoiceId:first,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
-  if(pending||!paid&&!changed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
+  const {pending,monthlyId,invoiceId:first,registrationId,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
+  // A closed dispute matters only to a ticket: a donation under review stays with staff.
+  const closed=event.type==='charge.dispute.closed';
+  if(pending||!paid&&!changed&&!closed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
   const tenantId=await repository.accountTenant(account);
   if(!tenantId)return;
+  organization(tenantId);
+  // Ticket money is not a gift.
+  if(await registrations?.receive({tenantId,event,rawBody})||registrationId||closed)return;
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
   const save=(outcome,payment={reference:null,paidAt:null})=>{
    const {pending_webhooks,...content}=JSON.parse(rawBody);
@@ -182,7 +190,13 @@ export function createGivingService({repository,connector,appOrigin,createGift,o
   }
   await save('review');
  }
+ // The organization is told once its event is handled, so what follows from it can start at once.
+ async function receive(rawBody,signature){
+  let tenantId=null;
+  try{return await handle(rawBody,signature,id=>{tenantId=id;});}
+  finally{if(tenantId)onEvent(tenantId);}
+ }
  const {createPage,updatePage}=repository;
  return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,listDonations:repository.listDonations,record,publicPage,checkout,receive,
-  listMonthly:repository.listMonthly,stopMonthly,manageLink});
+  listMonthly:repository.listMonthly,stopMonthly,stopMonthlyFor,manageLink});
 }

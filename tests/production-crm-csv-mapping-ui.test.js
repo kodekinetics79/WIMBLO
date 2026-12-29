@@ -109,3 +109,12 @@ test('stale commit clears approval and renews preview identity while retaining e
  assert.equal(previews[1].body,csv);assert.deepEqual(JSON.parse(parsedPath(previews[1].path).searchParams.get('mapping')),selected);
  assert.equal(button(h,'Commit import').props.disabled,false);
 });
+
+test('a committed people file above 1,000 rows is confirmed, and the size message states the real limit',async()=>{
+ const counts={rowCount:10000,validCount:10000,insertedCount:10000};
+ const h=harness({request:async path=>({batch:path.includes('/commit')?{...preview,...counts,status:'committed',version:2}:{...preview,...counts}})});
+ await upload(h);choose(h);await button(h,'Preview file').props.onClick();await button(h,'Commit import').props.onClick();
+ assert.match(renderToStaticMarkup(h.render()),/Import committed: 10000 new/);
+ await find(h.render(),node=>node.type==='input'&&node.props.type==='file').props.onChange({target:{files:[{name:'big.csv',size:4*1024*1024+1,text:async()=>csv}]}});
+ assert.match(renderToStaticMarkup(h.render()),/no larger than 4 MiB/);
+});

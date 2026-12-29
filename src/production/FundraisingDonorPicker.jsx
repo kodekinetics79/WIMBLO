@@ -8,6 +8,15 @@ export default function FundraisingDonorPicker({client,value,onChange,error,erro
   const [query,setQuery]=useState(''),[results,setResults]=useState([]),[status,setStatus]=useState('idle'),generation=useRef(0);
   const {terms}=useWording(),donor=lower(terms.donor.singular),shownLabel=label??terms.donor.singular;
   const partyWord=type=>type==='person'||type==='organization'?lower(terms[type].singular):type;
+  // Choosing or changing removes the control that was used, so focus goes to its replacement unless the caller moved it.
+  const search=useRef(null),change=useRef(null),used=useRef(false);
+  useEffect(()=>{
+    if(!used.current)return;
+    used.current=false;
+    const active=globalThis.document?.activeElement;
+    if(!active||active===document.body)(value?.partyId?change:search).current?.focus();
+  },[value?.partyId]);
+  const choose=next=>{used.current=true;onChange(next);};
   useEffect(()=>{
     const needle=query.trim();
     generation.current++;
@@ -25,11 +34,11 @@ export default function FundraisingDonorPicker({client,value,onChange,error,erro
   },[client,query]);
   if(value?.partyId){
     return <div className="fr-donor-chosen"><p><span className="fr-label-text">{shownLabel}</span> <strong>{value.displayName||`Selected ${donor}`}</strong></p>
-      {disabled?null:<button type="button" className="prod-secondary" onClick={()=>onChange(null)}>{`Change ${donor}`}</button>}</div>;
+      {disabled?null:<button type="button" ref={change} className="prod-secondary" onClick={()=>choose(null)}>{`Change ${donor}`}</button>}</div>;
   }
   return <div className="fr-donor-picker">
     <label htmlFor={inputId}>{shownLabel}{required?<span className="fr-required"> (required)</span>:null}</label>
-    <input id={inputId} name="donorSearch" type="search" autoComplete="off" value={query} onChange={event=>setQuery(event.target.value)} aria-required={required?'true':undefined}
+    <input ref={search} id={inputId} name="donorSearch" type="search" autoComplete="off" value={query} onChange={event=>setQuery(event.target.value)} aria-required={required?'true':undefined}
       aria-invalid={error?'true':undefined} aria-describedby={[errorId,`${inputId}-status`,describedBy].filter(Boolean).join(' ')} placeholder="Search by name"/>
     <small id={`${inputId}-status`} className="fr-help" role="status">
       {status==='loading'?'Searching…':status==='error'?'Search failed. Try again.'
@@ -37,7 +46,7 @@ export default function FundraisingDonorPicker({client,value,onChange,error,erro
     </small>
     {results.length?<ul className="fr-picker-results" aria-label={`Matching ${lower(terms.donor.plural)}`}>{results.map(party=>
       <li key={party.partyId}>
-      <button type="button" onClick={()=>{onChange({partyId:party.partyId,displayName:party.displayName,partyType:party.partyType});setQuery('');}}>
+      <button type="button" onClick={()=>{choose({partyId:party.partyId,displayName:party.displayName,partyType:party.partyType});setQuery('');}}>
       <strong>{party.displayName}</strong> <small>{partyWord(party.partyType)}</small></button></li>)}</ul>:null}
     {error?<small id={errorId} className="fr-error">{error}</small>:null}
   </div>;

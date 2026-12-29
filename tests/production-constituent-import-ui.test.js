@@ -147,8 +147,8 @@ test('stale commit must be previewed again before apply and recent-auth error gi
 test('oversized files are rejected before reading and role denial never requests or reveals the form',async()=>{
  const h=await make();
  let read=false;
- await byName(h.render(),'csvFile').props.onChange({target:{value:'too-big.csv',files:[{name:'too-big.csv',size:1024*1024+1,arrayBuffer:async()=>{read=true;return new ArrayBuffer(0);}}]}});
- assert.equal(read,false);assert.match(markup(h.render()),/1 MiB/);
+ await byName(h.render(),'csvFile').props.onChange({target:{value:'too-big.csv',files:[{name:'too-big.csv',size:4*1024*1024+1,arrayBuffer:async()=>{read=true;return new ArrayBuffer(0);}}]}});
+ assert.equal(read,false);assert.match(markup(h.render()),/4 MiB/);
  assert.equal(button(h.render(),'Preview file').props.disabled,true);
  const denied=await make({permitted:false});
  assert.match(markup(denied.render()),/Import unavailable/);
@@ -530,5 +530,43 @@ test('each import type offers a CSV template whose header the server parser acce
   const text=header+row.join(',')+'\r\n';
   const parsed=type==='people'?parsePeopleCsv(text):parseExtendedCsv(text,type,parseCsv);
   assert.deepEqual(parsed.errors,[],type);assert.equal(parsed.validCount,1,type);assert.equal(parsed.ignoredColumnCount,0,type);
+ }
+});
+
+const pick=async(h,type,content)=>{
+ byName(h.render(),'entityType').props.onChange({target:{value:type}});
+ byName(h.render(),'sourceSystem').props.onChange({target:{value:'source-a'}});
+ await byName(h.render(),'csvFile').props.onChange({target:{files:[file(content)],value:'sample.csv'}});
+};
+const peopleRows=count=>'external_key,display_name,first_name,last_name\n'+Array.from({length:count},(_,i)=>`K${i},Person ${i},Person,N${i}\n`).join('');
+
+test('a 10,000 row people file is reviewed; other record types stop at 1,000 rows before upload',async()=>{
+ const counts={rowCount:10000,validCount:10000,insertedCount:10000};
+ const h=await make({respond:async()=>({batch:{...batch,...counts}})});
+ await pick(h,'people',peopleRows(10000));
+ assert.match(markup(h.render()),/10,000 data rows/);
+ await h.preview();
+ assert.equal(h.calls.length,1);
+ h.confirm();
+ assert.equal(button(h.render(),'Apply reviewed import').props.disabled,false);
+ await pick(h,'organizations','external_key,display_name,legal_name\n'+'A,B,C\n'.repeat(1001));
+ assert.equal(button(h.render(),'Preview file').props.disabled,true);
+ assert.match(markup(h.render()),/1,000 data rows/);
+});
+
+test('a file using another system’s column names opens with matching columns that can be changed',async()=>{
+ const h=await make();
+ await pick(h,'people','Constituent ID,Constituent Name,First Name,Last Name,Nickname\n1,Ada Lovelace,Ada,Lovelace,Ada\n');
+ assert.equal(byName(h.render(),'mapCsvColumns').props.checked,true);
+ assert.equal(byName(h.render(),'importColumn-externalKey').props.value,'Constituent ID');
+ assert.equal(byName(h.render(),'importColumn-displayName').props.value,'Constituent Name');
+ choose(h,'displayName','Nickname');
+ await h.preview();
+ assert.deepEqual(JSON.parse(Buffer.from(columnHeader(h.calls[0][1]),'base64url').toString()),
+  {externalKey:'Constituent ID',displayName:'Nickname',firstName:'First Name',lastName:'Last Name'});
+ // Template files and files carrying record links keep the standard template.
+ for(const content of [peopleRows(1),'Donor ID,display_name,first_name,last_name,existing_party_id\n1,A,A,B,\n']){
+  await pick(h,'people',content);
+  assert.equal(byName(h.render(),'mapCsvColumns').props.checked,false);
  }
 });

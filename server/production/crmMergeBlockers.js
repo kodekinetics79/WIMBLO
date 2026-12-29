@@ -14,6 +14,7 @@ const SENTENCES=Object.freeze({
  VOLUNTEER_SHIFT_CONFLICT:n=>`Both ${n} are signed up for volunteer shifts at overlapping times. Cancel one of the two signups in Volunteers, then review again.`,
  VOLUNTEER_ACCESS_ACTIVE:()=>`The source, the record you merge away, has self-service access to an open volunteer opportunity. Remove that access in Volunteers, or keep that record instead, then review again.`,
  MEMBERSHIP_OVERLAP:n=>`Both ${n} hold the same membership plan for dates that overlap. Cancel one of the two memberships in Membership, then review again.`,
+ HOUSEHOLD_CONFLICT:n=>`Both ${n} are in different households. Remove one of them from their household, then review again.`,
  MEMBER_ACCESS_ACTIVE:()=>`The source, the record you merge away, has self-service membership access. Remove that access in Membership, or keep that record instead, then review again.`,
  MERGE_CHECK_INCOMPLETE:()=>'The database could not confirm that a merge would cover every kind of record. Do not merge yet; ask Wimblo support to check the database.'
 });

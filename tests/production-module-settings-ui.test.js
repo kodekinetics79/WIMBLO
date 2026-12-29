@@ -257,7 +257,7 @@ function shell(){
  const Workspace=()=>null,stub={__esModule:true,default:()=>null,WordingProvider:()=>null};
  const code=transformSync(readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
  const module={exports:{}};
- new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:id==='./productionApi.js'?{}:id==='./CrmWorkspace.jsx'?{__esModule:true,default:Workspace}:stub,module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:id==='./productionApi.js'?{}:id==='./giftBatchStore.js'?{holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:id==='./CrmWorkspace.jsx'?{__esModule:true,default:Workspace}:stub,module,module.exports);
  const render=()=>{index=0;effects.length=0;return module.exports.default({client});};
  const find=(node,match)=>{
   if(!node||typeof node!=='object')return null;

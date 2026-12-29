@@ -20,7 +20,7 @@ function createMailer({apiToken,from,event,failure,compose,fetch=globalThis.fetc
   // Numbers only, so an operator can tell a bad token or sender from a suppressed address.
   log({level:'error',event,status,errorCode});
   // Only a clear no counts as refused. Without one the message may still arrive.
-  throw Object.assign(new Error(failure),{refused:(errorCode!==null&&errorCode!==0)||(status>=400&&status<500)});
+  throw Object.assign(new Error(failure),{refused:(errorCode!==null&&errorCode!==0)||(status>=400&&status<500),errorCode});
  };
 }
 
@@ -38,6 +38,14 @@ export const createPasswordResetMailer=options=>createLinkMailer({...options,sub
  event:'password_reset_email_failed',failure:'Password reset email was not accepted.',
  textFor:({linkOrigin,token,until})=>`Someone asked to reset the password of the Wimblo account for this address.\n\nChoose a new password:\n${linkOrigin}/#reset=${token}\n\nThe link works once and ends on ${until}. Two-step verification still applies when you sign in. If you did not ask for this, ignore this message: your password has not changed.\n`});
 
+// A donor's sign-in link for one organization's portal.
+export const createDonorLinkMailer=({linkOrigin,...options})=>createMailer({...options,event:'donor_link_email_failed',failure:'Donor sign-in email was not accepted.',
+ compose:({token,organizationName,slug})=>{
+  const name=String(organizationName).replace(/\s+/g,' ').trim();
+  return {Subject:`Your sign-in link for ${name}`,
+   TextBody:`Sign in to see your gifts and receipts from ${name}:\n${linkOrigin}/donor/${slug}#signin=${token}\n\nThe link works once and ends after 15 minutes. If you did not ask for this, ignore this message.\n`};
+ }});
+
 // A donation receipt, sent on behalf of the organization that issued it. The PDF has no handwritten signature.
 export const createReceiptMailer=options=>createMailer({...options,event:'receipt_email_failed',failure:'Receipt email was not accepted.',
  compose:({organizationName,receiptNumber,content,filename})=>{
@@ -47,7 +55,18 @@ export const createReceiptMailer=options=>createMailer({...options,event:'receip
    Attachments:[{Name:filename,Content:content.toString('base64'),ContentType:'application/pdf'}]};
  }});
 
+// One campaign message, on the broadcast stream. The link in the text and in the header is the recipient's own.
+export const createCampaignMailer=({linkOrigin,stream,...options})=>createMailer({...options,event:'campaign_email_failed',failure:'Campaign email was not accepted.',
+ compose:({subject,body,senderName,postalAddress,replyTo,token})=>{
+  const link=`${linkOrigin}/unsubscribe/${token}`;
+  return {From:`"${senderName}" <${options.from}>`,ReplyTo:replyTo,MessageStream:stream,Subject:subject,
+   TextBody:`${body}\n\n--\n${senderName}\n${postalAddress}\n\nYou get this because you agreed to email from ${senderName}. To stop, open this link:\n${link}\n`,
+   Headers:[{Name:'List-Unsubscribe',Value:`<${link}>`},{Name:'List-Unsubscribe-Post',Value:'List-Unsubscribe=One-Click'}]};
+ }});
+export const campaignDeliveryFor=(config,options)=>config.campaignMail?createCampaignMailer({...config.campaignMail,linkOrigin:config.appOrigin,...options}):null;
+
 const deliveryFor=create=>(config,options)=>config.mail?create({...config.mail,linkOrigin:config.appOrigin,...options}):null;
 export const invitationDeliveryFor=deliveryFor(createInvitationMailer);
 export const passwordResetDeliveryFor=deliveryFor(createPasswordResetMailer);
 export const receiptDeliveryFor=deliveryFor(createReceiptMailer);
+export const donorLinkDeliveryFor=deliveryFor(createDonorLinkMailer);

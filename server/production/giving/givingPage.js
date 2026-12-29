@@ -1,15 +1,15 @@
 // The public giving page. Plain HTML from the server: its script and styles are files, so the content security policy holds.
 const ENTITIES={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
-const escape=value=>String(value).replace(/[&<>"']/g,char=>ENTITIES[char]);
+export const escape=value=>String(value).replace(/[&<>"']/g,char=>ENTITIES[char]);
 const money=(minor,currency)=>new Intl.NumberFormat('en',{style:'currency',currency,currencyDisplay:'code'}).format(minor/100);
 
-const shell=(title,body,script='')=>`<!doctype html>
+export const shell=(title,body,script='',css='/give/assets/give.css')=>`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)}</title>
-<link rel="stylesheet" href="/give/assets/give.css">
+<link rel="stylesheet" href="${css}">
 ${script}</head>
 <body>
 <main>
@@ -62,3 +62,10 @@ ${offerMonthly?often:''}<div class="field">
 </form>
 <p>${manage(slug)}</p>`,'<script src="/give/assets/give.js" defer></script>\n');
 }
+
+// The unsubscribe page shares the look. Giving may be off, so its styles are served under its own path.
+const unsubscribeShell=(title,body)=>shell(title,body,'','/unsubscribe/assets/give.css');
+export const unsubscribePage=({senderName})=>unsubscribeShell('Stop these emails?',`<p>You will get no more campaign emails from ${escape(senderName)} at this address. Receipts and answers to your own questions can still reach you.</p>
+<form method="post"><button type="submit">Stop emailing me</button></form>`);
+export const unsubscribedPage=({senderName})=>unsubscribeShell('You are unsubscribed',`<p>${escape(senderName)} will not send campaign emails to this address any more. A message that was already on its way may still arrive.</p>`);
+export const unsubscribeMissingPage=()=>unsubscribeShell('This link does not work','<p>Check that you opened the whole link, or reply to the email and ask to be taken off the list.</p>');

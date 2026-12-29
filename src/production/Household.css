@@ -1,0 +1,36 @@
+.household {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 1rem;
+}
+.household :is(h3,p,ul,dl,dd) { margin: 0 }
+.household ul { list-style: none; padding: 0; display: grid; gap: 1rem }
+.household ul > li { display: grid; gap: .5rem; padding-top: 1rem; border-top: 1px solid var(--line); min-width: 0 }
+.household dl { display: grid; gap: .5rem }
+.household dt { font-weight: 600 }
+.household :is(form,label,.household-total,[role="group"]) { display: grid; gap: .5rem; min-width: 0 }
+.household label { font-weight: 600 }
+.household small { font-weight: 400 }
+.household .household-actions { display: flex; flex-wrap: wrap; gap: .5rem }
+.household .household-actions:empty { display: none }
+.household .household-check { border: 1px solid var(--alert); border-radius: 6px; padding: .6rem; font-weight: 600 }
+.household .household-total { padding-top: 1rem; border-top: 1px solid var(--line) }
+.household :is(input,button) { min-height: 44px; min-width: 0; max-width: 100%; font: inherit; scroll-margin-block: 10rem 2rem; border: 1px solid var(--river); border-radius: 6px; padding: .6rem; background: var(--paper); color: var(--ink) }
+.household input { font-weight: 400 }
+.household button { background: var(--river); color: var(--paper); padding-inline: 1rem; justify-self: start }
+.household button.quiet { background: var(--paper); color: var(--ink) }
+.household button:enabled:hover { background: var(--ink); color: var(--paper) }
+.household button:disabled { opacity: .6; cursor: not-allowed }
+.household [aria-invalid] { border-color: var(--alert) }
+.household [tabindex] { scroll-margin-block: 10rem 2rem }
+@media (max-width: 480px) {
+  .household .household-actions { display: grid; grid-template-columns: minmax(0,1fr) }
+  .household .household-actions:empty { display: none }
+  .household button { justify-self: stretch }
+}

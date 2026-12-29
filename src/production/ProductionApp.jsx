@@ -1,4 +1,5 @@
 import React,{lazy,Suspense,useEffect,useRef,useState} from 'react';
+import {holdGiftBatches} from './giftBatchStore.js';
 import {productionApi} from './productionApi.js';
 import {MemberSelfWorkspace} from './MemberSelf.jsx';
 import {VolunteerSelfWorkspace} from './VolunteerSelf.jsx';
@@ -104,10 +105,20 @@ export default function ProductionApp({client=productionApi,mode='production'}={
  if(mode==='production'&&client.synthetic)throw new Error('Production mode refuses synthetic evaluation data.');
  const [invitation,setInvitation]=useState(takeInvitation),[resetCode,setResetCode]=useState(takeReset);
  const [helperView,setHelperView]=useState('events'),[fromReset,setFromReset]=useState(false);
- const [state,setState]=useState('checking'),[stale,setStale]=useState(0),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null),leaveGuard=useRef(null),leaving=useRef(false);
- async function bootstrap(){leaving.current=false;setStale(0);setHelperView('events');const current=++generation.current;pending.current?.abort();const controller=new AbortController();pending.current=controller;setError('');try{const restored=await client.restore({signal:controller.signal});if(current!==generation.current)return;const [tenants,capabilities]=await Promise.all([client.request('/auth/tenants',{signal:controller.signal}),restored.membership?.role==='helper'?{modules:[]}:client.request('/modules',{signal:controller.signal})]);if(current!==generation.current)return;setSession(restored);setMemberships(tenants.memberships||[]);setModules(capabilities.modules||[]);setState('workspace');}catch(e){if(e.name==='AbortError')return;if(e.status===401){client.clear?.();setState('signed-out');return;}setError(e.message);setState('error');}}
+ const [state,setState]=useState('checking'),[stale,setStale]=useState(0),[session,setSession]=useState(null),[memberships,setMemberships]=useState([]),[modules,setModules]=useState([]),[error,setError]=useState(''),[expired,setExpired]=useState(''),[workspaceKey,setWorkspaceKey]=useState(0),generation=useRef(0),pending=useRef(null),leaveGuard=useRef(null),leaving=useRef(false),reSignIn=useRef(false);
+ // Signing out drops typed gift batches, except when the server asked for it: then it is only the way to sign in again.
+ // Asked here, where every sign-out passes. A sign-out the server asked for keeps the batch, so it asks nothing.
+ function holdOwnBatches(){
+  const held=holdGiftBatches(session?.identity?.identityId),keep=reSignIn.current;
+  if(!keep&&held.risk){
+   const {posted,unconfirmed}=held.risk,count=(n,one,many)=>`${n} ${n===1?`row ${one}`:`rows ${many}`}`;
+   if(!window.confirm(`Your gift batch is not finished: ${count(posted,'was','were')} posted and ${count(unconfirmed,'is','are')} unconfirmed. Signing out discards the batch. Check the gift list before retyping any row, or the same gift can be recorded twice. Sign out?`)){held.release();return null;}
+  }
+  return {signedOut(){if(!keep)held.clear();held.release();reSignIn.current=false;},failed:held.release};
+ }
+ async function bootstrap(){leaving.current=false;reSignIn.current=false;setStale(0);setHelperView('events');const current=++generation.current;pending.current?.abort();const controller=new AbortController();pending.current=controller;setError('');try{const restored=await client.restore({signal:controller.signal});if(current!==generation.current)return;const [tenants,capabilities]=await Promise.all([client.request('/auth/tenants',{signal:controller.signal}),restored.membership?.role==='helper'?{modules:[]}:client.request('/modules',{signal:controller.signal})]);if(current!==generation.current)return;setSession(restored);setMemberships(tenants.memberships||[]);setModules(capabilities.modules||[]);setState('workspace');}catch(e){if(e.name==='AbortError')return;if(e.status===401){client.clear?.();setState('signed-out');return;}setError(e.message);setState('error');}}
  useEffect(()=>{bootstrap();return()=>{generation.current++;pending.current?.abort();};},[client]);
- useEffect(()=>client.subscribeSession?.(event=>{if(event.type==='sign-in-again')setStale(count=>count+1);if(event.type!=='expired'||leaving.current)return;generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setError('');setExpired('Your session expired. Sign in again to continue.');setState('signed-out');}),[client]);
+ useEffect(()=>client.subscribeSession?.(event=>{if(event.type==='sign-in-again'){reSignIn.current=true;setStale(count=>count+1);}if(event.type!=='expired'||leaving.current)return;generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setError('');setExpired('Your session expired. Sign in again to continue.');setState('signed-out');}),[client]);
  // A link pasted into an open tab changes only the fragment, so the page does not reload.
  useEffect(()=>{
   if(typeof window==='undefined'||!window.addEventListener)return;
@@ -124,7 +135,7 @@ export default function ProductionApp({client=productionApi,mode='production'}={
   window.addEventListener('hashchange',pasted);
   return()=>window.removeEventListener('hashchange',pasted);
  },[]);
- function dismissSignIn(){setStale(0);if(typeof document!=='undefined')document.querySelector('main')?.focus({preventScroll:true});}
+ function dismissSignIn(){reSignIn.current=false;setStale(0);if(typeof document!=='undefined')document.querySelector('main')?.focus({preventScroll:true});}
  function invitationUsed(){setInvitation('');if(typeof window!=='undefined')window.history.replaceState({},'',window.location.pathname);}
  async function refreshMemberships(signal){
   const current=generation.current;
@@ -138,7 +149,7 @@ export default function ProductionApp({client=productionApi,mode='production'}={
   setMemberships(next);
  }
  async function switchTenant(membershipId){leaving.current=true;const current=++generation.current;pending.current?.abort();setSession(null);setModules([]);setState('checking');try{const result=await client.request('/auth/tenant',{method:'POST',body:{membershipId}});client.setCsrf?.(result.csrfToken);if(typeof window!=='undefined')window.history.replaceState({},'',window.location.pathname);if(current===generation.current)await bootstrap();}catch(e){leaving.current=false;if(current===generation.current){if(e.status===401){client.clear?.();setMemberships([]);setExpired('Your session expired. Sign in again to continue.');setState('signed-out');}else{setError(e.message);setState('error');}}}}
- async function signOut(){leaving.current=true;try{await client.request('/auth/logout',{method:'POST',body:{}});generation.current++;client.clear?.();setInvitation('');setSession(null);setModules([]);setState('signed-out');}catch(e){if(e.status===401){generation.current++;client.clear?.();setInvitation('');setSession(null);setModules([]);setState('signed-out');return;}leaving.current=false;setError('Sign-out was not confirmed. Your secure session may still be active. Try again before leaving this browser.');setState('logout-error');}}
+ async function signOut(){const batches=holdOwnBatches();if(!batches)return;leaving.current=true;try{await client.request('/auth/logout',{method:'POST',body:{}});generation.current++;batches.signedOut();client.clear?.();setInvitation('');setSession(null);setModules([]);setState('signed-out');}catch(e){if(e.status===401){generation.current++;batches.signedOut();client.clear?.();setInvitation('');setSession(null);setModules([]);setState('signed-out');return;}batches.failed();leaving.current=false;setError('Sign-out was not confirmed. Your secure session may still be active. Try again before leaving this browser.');setState('logout-error');}}
  function profileSaved(displayName){setSession(current=>current&&{...current,identity:{...current.identity,displayName}});}
  function recoverySaved(){generation.current++;pending.current?.abort();client.clear?.();setSession(null);setMemberships([]);setModules([]);setExpired('Recovery codes saved. Sign in again to continue.');setState('signed-out');}
  async function reset(){generation.current++;pending.current?.abort();setSession(null);setMemberships([]);setModules([]);setState('checking');if(typeof window!=='undefined')window.history.replaceState({},'',window.location.pathname);await client.reset?.();setWorkspaceKey(value=>value+1);await bootstrap();}

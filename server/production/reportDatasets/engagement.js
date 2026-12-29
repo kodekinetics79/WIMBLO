@@ -25,7 +25,8 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
    confirmed:['confirmed','integer'],waitlisted:['waitlisted','integer'],checkedIn:['checked_in','integer'],cancelled:['cancelled','integer']}),
  // One row per registration, cancelled ones included, as the event screen lists them. Registering again is a new row.
  event_registrations:dataset('events','event_registrations','registration_id','created_at',
-  // Money as the event screen works it out: a confirmed or checked-in registration owes the price less its credits.
+  // Money as the event screen works it out: a confirmed or checked-in registration owes the price less its credits and
+  // what was paid on the public page.
   // Credits are added up once for all registrations, and FULL JOIN behind OFFSET 0 can only be hashed or merged, so
   // old statistics cannot turn this into a loop over every row for every row.
   `SELECT x.tenant_id,x.registration_id,x.event_id,x.event_name,x.event_starts_at,x.ticket_name,x.status,x.party_id,x.created_at,x.checked_in_at,
@@ -33,7 +34,7 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
     ${exact('x.due_minor')} AS due_text,x.due_minor,x.currency,x.currency_scale::bigint AS currency_scale
    FROM (SELECT r.*,e.name AS event_name,e.starts_at AS event_starts_at,t.name AS ticket_name,t.price_minor,t.currency,t.currency_scale,
       COALESCE(c.credited,0)::bigint AS credit_minor,
-      (CASE WHEN r.status IN ('confirmed','checked_in') THEN t.price_minor-COALESCE(c.credited,0) ELSE 0 END)::bigint AS due_minor
+      (CASE WHEN r.status IN ('confirmed','checked_in') THEN greatest(t.price_minor-COALESCE(c.credited,0)-COALESCE(o.paid,0),0) ELSE 0 END)::bigint AS due_minor
      FROM (SELECT tenant_id,registration_id,event_id,ticket_type_id,status,party_id,created_at,checked_in_at
        FROM event_registrations WHERE tenant_id=$1) r
      FULL JOIN (SELECT event_id,name,starts_at FROM event_sessions WHERE tenant_id=$1) e ON e.event_id=r.event_id
@@ -41,6 +42,9 @@ export const ENGAGEMENT_DATASETS=Object.freeze({
       ON t.event_id=r.event_id AND t.ticket_type_id=r.ticket_type_id
      FULL JOIN (SELECT event_id,registration_id,sum(CASE action WHEN 'credit' THEN amount_minor ELSE -amount_minor END) AS credited
        FROM event_registration_credits WHERE tenant_id=$1 GROUP BY 1,2) c ON c.event_id=r.event_id AND c.registration_id=r.registration_id
+     FULL JOIN (SELECT event_id,registration_id,sum(amount_minor-refunded_minor) AS paid FROM event_online_registrations
+       WHERE tenant_id=$1 AND registration_id IS NOT NULL AND status IN ('confirmed','review') AND provider_reference IS NOT NULL GROUP BY 1,2) o
+      ON o.event_id=r.event_id AND o.registration_id=r.registration_id
      OFFSET 0) x
    WHERE x.registration_id IS NOT NULL`,
   {eventId:['event_id','id'],eventName:['event_name','text'],eventStartsAt:['event_starts_at','date'],ticketName:['ticket_name','text'],

@@ -10,16 +10,22 @@ import FundraisingPledges from './FundraisingPledges.jsx';
 import FundraisingReconciliation from './FundraisingReconciliation.jsx';
 import FundraisingReceipts from './FundraisingReceipts.jsx';
 import FundraisingRetention from './FundraisingRetention.jsx';
+import FundraisingAccountingExport from './FundraisingAccountingExport.jsx';
 import FundraisingSettings from './FundraisingSettings.jsx';
+import DonorPortalSettings from './DonorPortalSettings.jsx';
 import FundraisingStatements from './FundraisingStatements.jsx';
 import {errorState,inlineError,loadingState,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi,fundraisingAccess} from './fundraisingApi.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
+import {createGiftBatch} from './giftBatch.js';
+import {giftBatchFor} from './giftBatchStore.js';
+import {todayIn} from './fundraisingForms.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
 
 const TABS=[['overview','Overview'],['retention','Retention'],['gifts','Gifts'],['pledges','Pledges'],['campaigns','Campaigns'],['designations','Designations'],['receipts','Receipts'],['statements','Statements'],
+ ['accounting','Accounting export'],
  ['recognition','Recognition'],['import','Import gifts'],['settings','Settings']];
 const NO_REFERENCE={campaigns:[],designations:[]};
 
@@ -31,8 +37,10 @@ export default function FundraisingWorkspace(props){
 
 // Everything behind the capability check. Settings load first: until they exist every gift, campaign and pledge route
 // answers CONFLICT, so an unconfigured organization sees setup (owner/admin) or a plain explanation (everyone else).
-function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone}){
+function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=null,locale,today,timeZone,batchOwner=null}){
   const api=useMemo(()=>createFundraisingApi(client),[client]),donors=useMemo(()=>createDonorDirectory(client,seed?.donors),[client]);
+  // Kept outside the screen for this person and organization (see giftBatchStore.js).
+  const batch=useMemo(()=>giftBatchFor(batchOwner,()=>createGiftBatch({api,today:()=>today||todayIn(timeZone)})),[api,batchOwner]);
   const settings=useResource(signal=>api.getSettings({signal}),[client],seed?.settings);
   const configured=settings.data?.configured===true;
   const reference=useResource(async signal=>configured?{campaigns:await api.listAllCampaigns(null,{signal}),designations:await api.listAllDesignations(null,{signal})}:NO_REFERENCE,[client,configured],seed?.reference);
@@ -41,7 +49,8 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
   const tabWords={gifts:terms.gift.plural,import:`Import ${lower(terms.gift.plural)}`};
   const canImport=access.canAdmin&&!synthetic&&!client.synthetic;
   const canRecognize=access.canWrite&&!synthetic&&!client.synthetic;
-  const tabs=TABS.filter(([key])=>key==='retention'?!synthetic&&!client.synthetic:key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
+  const canAccount=access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic;
+  const tabs=TABS.filter(([key])=>key==='accounting'?canAccount:key==='retention'?!synthetic&&!client.synthetic:key==='recognition'?canRecognize:key==='import'?canImport:key!=='settings'||access.isAdminRole);
   const active=tabs.some(([key])=>key===tab)?tab:'overview';
   const header=<header className="fr-header prod-page-head"><div><span className="prod-eyebrow">Giving</span><h1 id="fr-title">Fundraising</h1></div>{access.readOnly?<span className="prod-readonly">Read-only</span>:null}</header>;
   const sample=synthetic?<p className="prod-notice" role="status">Sample fundraising data is read-only in this evaluation.</p>:null;
@@ -71,7 +80,8 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
     <div role="tabpanel" id={`fr-panel-${active}`} aria-labelledby={`fr-tab-${active}`} tabIndex={0} className="fr-panel">
       {active==='overview'?<><FundraisingOverview {...shared}/>{access.isAdminRole&&access.canExport&&!synthetic&&!client.synthetic?<FundraisingReconciliation client={client} locale={locale} today={today}/>:null}</>
         :active==='retention'?<FundraisingRetention {...shared}/>
-        :active==='gifts'?<FundraisingGifts {...shared} settings={settings.data} onReloadAll={()=>{settings.reload();reference.reload();}}/>
+        :active==='accounting'?<FundraisingAccountingExport {...shared}/>
+        :active==='gifts'?<FundraisingGifts {...shared} batch={batch} settings={settings.data} onReloadAll={()=>{settings.reload();reference.reload();}}/>
         :active==='pledges'?<FundraisingPledges {...shared} onReload={reference.reload}/>
         :active==='campaigns'?<FundraisingCampaigns {...shared} onChanged={reference.reload}/>
         :active==='designations'?<FundraisingDesignations {...shared} onChanged={reference.reload}/>
@@ -80,8 +90,9 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
         :active==='import'?<FundraisingImport {...shared} key={shared.currency} referenceStatus={reference.status} reloadReference={reference.reload}/>
         :active==='receipts'?<FundraisingReceipts {...shared}/>
         :active==='statements'?<FundraisingStatements {...shared} synthetic={synthetic} seed={seed?.statements?{statements:seed.statements}:null}/>
-        :<FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} canApprovePolicy={access.canWrite&&access.role==='owner'}
-          seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>}
+        :<><FundraisingSettings client={client} settings={settings.data} canWrite={access.canAdmin} canApprovePolicy={access.canWrite&&access.role==='owner'}
+          seed={seed} onSaved={next=>next&&settings.setData(next)} onReload={settings.reload}/>
+          {!synthetic&&!client.synthetic?<DonorPortalSettings client={client} canWrite={access.canAdmin}/>:null}</>}
     </div>
   </section>;
 }

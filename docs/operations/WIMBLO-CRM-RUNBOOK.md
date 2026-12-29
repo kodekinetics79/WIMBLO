@@ -93,6 +93,20 @@ Provision a third, non-runtime migration owner. It may be `NOSUPERUSER`, but it 
 
 Migrations are run by the operator, not on deploy: `render.yaml` has no `preDeployCommand` and does not declare `MIGRATION_DATABASE_URL`, so no Render environment holds the schema-owner (`BYPASSRLS`) credential. Before promoting a release, run `npm run migrate:saas:production` from an operator environment with `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` set, confirm it reports the expected schema version, then deploy. Deploying code that needs a newer schema than the database has will fail readiness, so migrate first. `tests/ci-render-blueprint.test.js` pins this arrangement. With the blueprint non-activating (`autoDeploy: false`), nothing has run on Render.
 
+### Running the migration from GitHub
+
+The **Migrate production database** workflow (`.github/workflows/migrate-production.yml`) runs the same command from GitHub, so the URLs are saved once instead of pasted each time. It starts only by hand and applies the migrations on `main`; then deploy that same commit. The web service still never holds the owner credential.
+
+One-time setup, in the GitHub repository:
+
+1. **Settings → Branches** (or **Rules**): protect `main` — require a pull request, block force pushes and deletion. Whatever is on `main` runs with the owner credential.
+2. **Settings → Environments**: create an environment named `production-database`.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags**, then **Add deployment branch or tag rule** with ref type **Branch** and name `main`. Do this before adding secrets: without it, a workflow on any branch could read them.
+4. In the same environment, turn on **Required reviewers** (yourself is enough; leave self-review allowed) and turn off **Allow administrators to bypass configured protection rules**. Each run then waits for a click.
+5. Add three environment secrets (not repository secrets): `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`. All three must name the same host, port and database, with three different roles. Each needs the direct (not `-pooler`) host and `sslmode=verify-full`; Neon's copied string says `sslmode=require`, so change it.
+
+To run it: **Actions → Migrate production database → Run workflow**, with `main` selected. Success prints `"schemaVersion"`. This repository is public, so its run logs are public: in GitHub Actions the command prints only the schema and migration versions, and on failure the migration number and error codes. For the full message, run the command from your own terminal.
+
 ## Health and readiness
 
 - `/health` is process liveness and deliberately works on Render's internal HTTP health probe without forwarded TLS headers: it is registered ahead of the HTTPS gate in `server/production/app.js`, returns a static body, and touches no database, so the probe does not wake a scale-to-zero database. `render.yaml` sets `healthCheckPath: /health`.
@@ -185,7 +199,7 @@ The page removes the code from the address bar before its first request, but the
 
 Off unless the web process has both `STRIPE_TEST_SECRET_KEY` (`sk_test_...`) and `STRIPE_TEST_WEBHOOK_SECRET` (`whsec_...`). One without the other, or any other kind of key, stops the web from starting. Schema 95 must be in place first.
 
-In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added. An endpoint for your own account only never reports a gift.
+In Stripe test mode, turn on Connect and add one webhook endpoint at `<APP_ORIGIN>/api/give/webhook` that listens to events on **connected accounts**: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed` (event registrations), and for monthly gifts `invoice.paid`, `customer.subscription.updated` and `customer.subscription.deleted`. An endpoint made before schema 95 needs the last three added, and one made before schema 100 needs `charge.dispute.closed`. An endpoint for your own account only never reports a gift.
 
 An owner or administrator starts the charity's Stripe account with `POST /api/giving/account/onboarding` and opens the returned link. The link works once and briefly; ask again for a new one, the account stays the same. A stored account cannot be replaced.
 
@@ -214,6 +228,60 @@ Not yet done against a real Stripe test account. Do it before `GIVING_MONTHLY=on
 6. **Start two monthly gifts with one email address, then open the portal. Note which of them it can reach.** Each checkout makes its own Stripe customer, so it may be only one. If so, supporters need the charity to stop the other; decide on this before going further.
 7. On the charity's account, add a subscription that is not from Wimblo to the same Stripe customer. Confirm what the portal shows of it.
 8. Suspend Payments, then stop a gift as an administrator.
+
+## Campaign email
+
+Off unless the web process has `CAMPAIGN_EMAIL_DELIVERY=email`. It then also needs all three of these, or the web does not start:
+
+- `POSTMARK_SERVER_TOKEN`, the same token as for invitations.
+- `CAMPAIGN_EMAIL_FROM`, a sender address or domain that Postmark has verified. Every workspace sends from it; each campaign adds its own sender name and reply address.
+- `CAMPAIGN_EMAIL_STREAM`, the ID of a Postmark **broadcast** stream. `outbound`, the transactional stream, is refused.
+
+`render.yaml` does not set any of them. Schema 98 must be in place first. While it is off, staff can still see who would receive a campaign, but nothing can be started or continued.
+
+Create the broadcast stream with Postmark's custom unsubscribe handling, so that Postmark does not add its own link. Otherwise people can opt out at Postmark and Wimblo does not learn of it.
+
+### Sending
+
+- An owner or administrator opens an approved campaign, checks the list of who will and will not receive it, and presses "Send campaign". A campaign is sent once; to write again, make a new campaign.
+- The open browser page asks for one batch after another. Closing it pauses the work. "Continue sending" carries on from where it stopped.
+- Each person is checked again just before their message leaves. Those who may not be emailed are skipped, with the reason shown.
+
+| Shown as | Meaning | Sent again? |
+| --- | --- | --- |
+| Sent | Postmark accepted it. This does not prove that it arrived. | No |
+| Skipped | The person may not be emailed. | No |
+| Refused by the email provider | Postmark holds the address as bounced, complained or suppressed. | No |
+| Not sent | Postmark clearly refused the message, so it did not leave. Sending stops. | Yes, with "Continue sending" |
+| Unconfirmed | No clear answer, or the server stopped in between. It may have arrived. Sending stops. | Never |
+
+Many "Not sent" usually mean a wrong token, sender or stream. Fix that before continuing. For "Unconfirmed", look the message up in Postmark's activity.
+
+- `campaign_email_failed` in the log means that Postmark did not accept a message. `campaign_outcome_not_saved` means that the answer could not be stored; it names the workspace, the send, the position in the list and the real outcome. Neither holds an address.
+- An opt-out recorded after a message's check but before Postmark accepts it does not stop that one message. This window is at most 10 seconds, and every later message sees the opt-out.
+- A restore to an earlier point forgets the sends and opt-outs made after it: a campaign could go out twice, and people who unsubscribed could be emailed again. Before the restored web starts, unset `CAMPAIGN_EMAIL_DELIVERY`. Set it again only after comparing sends and unsubscribes since the restore point with Postmark's activity and recording the missing opt-outs.
+- To stop a send, close the page or press "Pause sending". To stop all of them, unset `CAMPAIGN_EMAIL_DELIVERY` and restart the web. What was already handed to Postmark cannot be taken back.
+
+### Unsubscribing
+
+Every message has its own link to `<APP_ORIGIN>/unsubscribe/...`, in the text and in the `List-Unsubscribe` headers. Opening the page changes nothing; the button, or the unsubscribe button of a mail program, records the opt-out. It keeps working when campaign email is off, so do not remove the web address that sent the messages.
+
+### Before the first real send
+
+Not yet done against real Postmark. Use a test workspace whose only recipients are your own addresses.
+
+1. Send a campaign to two mailboxes. Each gets one message, in the broadcast stream, with only Wimblo's link.
+2. Unsubscribe one with the link and the other with the mail program's button. Both show as unsubscribed, and a new campaign skips them.
+3. Try a wrong stream ID. The message shows as "Not sent" and leaves after the ID is fixed.
+4. Have the owner confirm the postal address and wording that the law requires where the recipients live.
+
+## Donor portal
+
+Schema 101. Run the migration and the role grants together (the normal migrate command does both). No new setting: donors sign in with a link sent by the system email already configured (Postmark token, sender and `APP_ORIGIN`). Without system email the portal cannot be opened.
+
+An owner or administrator opens it under Fundraising, Settings, Donor portal, and shares the address shown (`<APP_ORIGIN>/donor/<slug>`). While it is closed no donor page or session answers. It also needs the fundraising pack enabled. Stopping a monthly gift from the portal needs the online giving configuration.
+
+A link works once, for 15 minutes; an address gets at most three in any 15 minutes and twenty in 24 hours, and the page looks the same when the limit is reached, so someone who receives nothing should check spam, wait 15 minutes and ask again. A donor's Stop withdraws every email address on their record; their Yes covers only the address they signed in with, and only when it is the primary one. A session lasts one hour. The donor sees gifts, receipts and email choices only when the address belongs to exactly one living person record; an address shared by several records, or held by an organization, shows only that address's own monthly gifts. Staff who enter an address on a person record are giving its owner access to that person's giving, so correct wrong addresses promptly. Online donations that have not yet been recorded as gifts are not listed. Request limits are held in one web process.
 
 ## Operator password reset
 
@@ -372,3 +440,11 @@ Keep these states separate: implemented, locally verified, CI/PR, merged, deploy
 ## Grants pack
 
 The grants pack (`/api/grants`) is described in `docs/operations/GRANTS-PACK-V1.md`. It has never been run against a real PostgreSQL; do not enable it for a tenant holding real grant data until `npm run verify:postgres-boundaries` and the foundation verifier have passed on a disposable PostgreSQL 17 database.
+
+## Automation
+
+Schema 102. Run the migration and the role grants together (the normal migrate command does both). No new setting, service or `render.yaml` change.
+
+An owner or administrator switches the three fixed rules on under Settings: a thank-you task after a gift, a task when a recurring payment fails, and a task before a membership lapses. Every rule is off until then. Rules only create follow-up tasks; they send nothing and move no money.
+
+Automation runs inside the web service, not the worker: after a signed-in request or a payment provider event it checks that workspace, at most every ten minutes after read requests. A workspace nobody uses gets its membership-lapse tasks at the next sign-in. A payment that fails and recovers between two checks gets no task. Gifts recorded before a rule was switched on get none, and only gifts recorded in the last 30 days are looked at.

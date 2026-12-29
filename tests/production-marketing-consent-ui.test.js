@@ -129,7 +129,7 @@ test('staff see escaped evidence, current status and identifiers with no write c
  const entry={...history[2],reason:'<img src=x onerror=alert(1)>'};
  const h=setup('MarketingSession',path=>path.includes('?q=')?listing(granted):detail(granted,[entry]),{access:{...access,role:'staff'}});
  await h.mount();await h.click('Review permission');const html=h.html();
- assert.match(html,/Sending is disabled\./);assert.match(html,/Eligible for planning/);assert.match(html,/&lt;img/);
+ assert.doesNotMatch(html,/Sending is disabled/);assert.match(html,/Eligible for planning/);assert.match(html,/&lt;img/);
  assert.ok(html.includes(contactId)&&html.includes(actorIdentityId));assert.doesNotMatch(html,/<img|Suppress email|Withdraw consent|Record consent/);
 });
 test('new searches discard older data and unmount aborts in-flight reads',async()=>{
@@ -241,5 +241,12 @@ test('decision times read in the workspace time zone and language',async()=>{
   const h=setup('MarketingSession',path=>path.includes('?q=')?listing(granted):detail(granted,[history[2]]),{access:{...access,timeZone,locale}});
   await h.mount();await h.click('Review permission');const html=h.html();
   assert.ok(html.includes(zonedTime(stamp,timeZone,locale)),timeZone);assert.doesNotMatch(html,/ UTC/);
+ }
+});
+test('decision history shows a donor’s or recipient’s own choice, not the member the row was filed under',async()=>{
+ for(const [chosenBy,shown] of [['donor',/Recorded by the donor/],['recipient',/Recorded by the recipient/]]){
+  const h=setup('MarketingSession',path=>path.includes('?q=')?listing(granted):detail(granted,[{...history[2],chosenBy}]));
+  await h.mount();await h.click('Review permission');
+  const html=h.html();assert.match(html,shown);assert.ok(!html.includes(actorIdentityId));
  }
 });

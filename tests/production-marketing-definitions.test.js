@@ -59,7 +59,7 @@ function setup(){
     assert.match(sql,/c.status='active'/);assert.match(sql,/c.is_primary/);
     assert.match(sql,/LEFT JOIN contact_points c ON c.tenant_id=p.tenant_id AND c.party_id=p.party_id/);
     assert.equal(sql.match(/FROM parties p/g).length,1);
-    assert.deepEqual(args,[tenantId,'person','Active','Spring']);state.index=0;return one();
+    assert.deepEqual(args,[tenantId,'person','Active','Spring',null,null,null]);assert.match(sql,/wimblo_crm_giving_match\(p.party_id/);state.index=0;return one();
    default:assert.fail(sql);
   }
   return {rowCount:1};
@@ -139,7 +139,7 @@ test('snapshot callback receives the same authorized set and digest at an exact 
 });
 
 test('counts missing and ineligible sources without exposing excluded recipients, and distinguishes empty audiences',async()=>{
- const {state,saveAudience,preview}=setup(),{audienceId}=await saveAudience(audience());
+ const {state,saveAudience,preview,excluded}=setup(),{audienceId}=await saveAudience(audience());
  const input={auth:owner,audienceId,version:1};
  const empty=await preview(input);
  assert.equal(empty.matchedCount,0);assert.equal(empty.hasMore,false);
@@ -153,6 +153,13 @@ test('counts missing and ineligible sources without exposing excluded recipients
  assert.equal(result.matchedCount,8);assert.equal(result.excludedCount,8);assert.equal(result.eligibleCount,0);
  assert.equal(result.sourceDigest,empty.sourceDigest);
  assert.deepEqual(result.recipients,[]);assert.ok(!JSON.stringify(result).includes('@example.invalid'));
+ // The excluded list names each person with one reason, and never an address.
+ const why=await excluded(input);
+ assert.equal(why.excludedCount,8);assert.equal(why.people.length,8);
+ assert.equal(why.reasons.reduce((sum,row)=>sum+row.count,0),8);
+ assert.deepEqual(why.people.slice(1).map(row=>row.reason),['inactive','changed','changed','changed','withdrawn','suppressed','unknown']);
+ assert.equal(why.people[0].reason,'no_email');
+ assert.ok(!JSON.stringify(why).includes('@example.invalid'));
 });
 
 test('approval copies the exact draft, changes replace it with a new draft and private content stays out of receipts and audits',async()=>{

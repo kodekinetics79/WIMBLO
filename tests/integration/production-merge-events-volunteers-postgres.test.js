@@ -44,6 +44,12 @@ const SINCE_89=/event_registration_credits/;
 const SINCE_90=/event_gift_links/;
 const SINCE_94=/giving_(accounts|pages?\b|account_tenant)|online_donation/;
 const SINCE_95=/giving_page_account|online_monthly_gifts/;
+const SINCE_96=/accounting_export_/;
+const SINCE_97=/crm_household/;
+const SINCE_98=/marketing_sends|marketing_deliveries|wimblo_crm_giving_match|wimblo_crm_unsubscribe_proof/;
+const SINCE_100=/event_public_pages|event_online|wimblo_crm_event_(page|paid_online)/;
+const SINCE_101=/donor_(portal|sign_ins|sessions|party|email|proof)/;
+const SINCE_102=/crm_automation_/;
 async function fixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`mergeev_o_${stamp}`,runtimeRole=`mergeev_t_${stamp}`;
@@ -65,7 +71,7 @@ async function fixture(t,{upTo}={}){
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant))await s.query(grant);});
+ for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant))await s.query(grant);});
  const tenantPool=poolFor(databases[0],runtimeRole);
  const clock=()=>new Date(),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
@@ -518,7 +524,10 @@ test('a version 83 database with events, volunteering, receipts, documents and t
  const e={eventId:randomUUID(),ticketTypeId:randomUUID()};
  await w.q("INSERT INTO event_sessions(tenant_id,event_id,name,location,starts_at,ends_at,capacity,created_by_identity_id) VALUES($1,$2,'Gala','Hall',$3,$4,10,$5)",[w.tenantId,e.eventId,day(FUTURE,9),day(FUTURE,17),w.identityId]);
  await w.q("INSERT INTO event_ticket_types(tenant_id,event_id,ticket_type_id,name,capacity) VALUES($1,$2,$3,'General',10)",[w.tenantId,e.eventId,e.ticketTypeId]);
- const registered=await w.register(e,person);await w.event('check-in',{expectedVersion:1},{eventId:e.eventId,registrationId:registered});
+ // Registration is written directly too: registering through the repository now counts online places (migration 100).
+ const registered=randomUUID();
+ await w.q("INSERT INTO event_registrations(tenant_id,event_id,registration_id,ticket_type_id,party_id,status,version,queue_number,created_at) VALUES($1,$2,$3,$4,$5,'confirmed',1,1,now())",[w.tenantId,e.eventId,registered,e.ticketTypeId,person]);
+ await w.event('check-in',{expectedVersion:1},{eventId:e.eventId,registrationId:registered});
  await w.run(auth=>f.followUps.assign({auth,eventId:e.eventId,registrationId:registered,body:{requestId:randomUUID(),expectedVersion:2,ownerIdentityId:w.identityId,title:'Task',dueAt:DUE}}));
  const {sponsorshipId}=await w.run(auth=>f.sponsorships.mutate({auth,eventId:e.eventId,action:'create',body:{requestId:randomUUID(),partyId:club,title:'Gold',amountCents:1000,currency:'USD',benefits:['Logo']}}));
  const sponsored=await money.gift(club,100,'sponsorship');
@@ -545,7 +554,7 @@ test('a version 83 database with events, volunteering, receipts, documents and t
  for(const table of ['event_sessions','event_registrations','event_sponsorships','event_sponsorship_actions','event_follow_ups','volunteer_signups','volunteer_hour_events','volunteer_self_access','fundraising_receipts','crm_document_scans','crm_documents','crm_tasks'])assert.ok(before[table]?.length,`${table} has data before the upgrade`);
  await f.owner.withAdminSession(async s=>{
   const upgrade=await applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)});assert.deepEqual(upgrade.applied.map(m=>m.version),[84]);
-  for(const grant of applicationRoleGrants(f.runtimeRole))if(!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant))await s.query(grant);
+  for(const grant of applicationRoleGrants(f.runtimeRole))if(!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant))await s.query(grant);
  });
  assert.deepEqual(await snapshot(),before);
  const again=await f.owner.withAdminSession(s=>applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)}));

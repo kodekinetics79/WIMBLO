@@ -131,6 +131,16 @@ test('authentication attempts are rate limited without affecting health checks',
  assert.equal(last.status,429);assert.ok(Number(last.headers.get('retry-after'))>=1);assert.equal((await f.request('/health')).status,200);
 });
 
+test('one-click unsubscribes from a mail provider are not held to the page limit',async t=>{
+ const resolved=services(),found=async()=>({senderName:'Hope Fund'});
+ resolved.campaignUnsubscribeService={lookup:found,confirm:found};
+ const f=await fixture(t,{resolvedServices:resolved});let last;
+ for(let index=0;index<61;index++)last=await f.request('/unsubscribe/tenant.secret');
+ assert.equal(last.status,429);
+ // A provider posts for many recipients from a few addresses; a refused post is a lost opt-out.
+ for(let index=0;index<100;index++)assert.equal((await f.request(`/unsubscribe/tenant.${index}`,{method:'POST'})).status,200);
+});
+
 test('MFA enrollment confirmation has its own route-level rate limit',async t=>{
  const resolved=services(),identityId='10000000-0000-4000-8000-000000000001',session={identityId,identity:{identityId,normalizedEmail:'owner@example.test',displayName:'Owner',status:'active'},membership:{membershipId:'20000000-0000-4000-8000-000000000001',identityId,tenantId:'30000000-0000-4000-8000-000000000001',role:'owner',status:'active',version:1}};
  resolved.sessionService={...resolved.sessionService,authenticate:async token=>token==='valid-session'?session:null,verifyCsrf:()=>true,isRecent:()=>true};resolved.mfaService={...resolved.mfaService,confirmEnrollment:async()=>{throw Object.assign(new Error('invalid code'),{status:401});}};
