@@ -144,7 +144,7 @@ test('only admitted modules are asked for and shown',async()=>{
 
 test('each panel has its own loading state',()=>{
  const page=html(harness().render(props()));
- for(const name of ['tasks','service cases','grant milestones','pledges','giving','grant applications','case counts','gifts by month','recent gifts'])assert.match(page,new RegExp('role="status"[^>]*>Loading '+name));
+ for(const name of ['tasks','service cases','grant milestones','pledges','giving','grant applications','cases still to finish','gifts by month','recent gifts'])assert.match(page,new RegExp('role="status"[^>]*>Loading '+name));
 });
 
 test('one failing endpoint leaves the other panels and offers a retry of that one',async()=>{

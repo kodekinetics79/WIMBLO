@@ -157,17 +157,13 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
     {open('Open fundraising','fundraising')}
    </>;
   })}</div>:null,
-  grants||service?<div className="home-cell home-open" key="open">
-   {grants?block('Grant applications',grantSummary,data=>data.pipeline.length||data.decisionsLast365.length?<>
+  grants?<div className="home-cell home-open" key="open">
+   {block('Grant applications',grantSummary,data=>data.pipeline.length||data.decisionsLast365.length?<>
     {figures([...data.pipeline.map(({currency,stages})=>['Open applications',formatMoney(sum(OPEN_STAGES,stage=>stages[stage].requestedCents),currency,region),count(sum(OPEN_STAGES,stage=>stages[stage].count),'application','applications'),currency]),
      ...data.decisionsLast365.map(item=>['Awarded, last 365 days',formatMoney(item.awardedCents,item.currency,region),`${item.awardedCount} awarded`,item.currency])]
      .map(([label,value,detail,currency])=>[data.pipeline.length>1||data.decisionsLast365.length>1?`${label} (${currency})`:label,value,detail]))}
     {open('Open grants','grants')}
-   </>:<p className="brief-note">No grant applications.</p>):null}
-   {service?block(`${terms.case.singular} counts`,overview,data=><>
-    {figures([['Open',data.totals.open,data.totals.overdue?`${data.totals.overdue} overdue`:null],['Assigned to you',data.totals.mine],['Unassigned',data.totals.unassigned]])}
-    {open('Open service','service')}
-   </>):null}
+   </>:<p className="brief-note">No grant applications.</p>)}
   </div>:null
  ].filter(Boolean);
 
@@ -188,12 +184,14 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  // The server leaves out an area it will not count for this person, and then there is no panel.
  const counted=(wanted,part)=>wanted&&!(totals.status==='ready'&&!totals.data[part]);
  const glance=[
-  service?chart('cases',`${terms.case.plural} still to finish`,overview,({totals:{open:stillOpen,waiting,closed,overdue}})=>{
-   if(!stillOpen&&!waiting)return closed?<p className="brief-note">{`Nothing left to finish. ${closed} closed so far.`}</p>
+  service?chart('cases',`${terms.case.plural} still to finish`,overview,({totals:{open:stillOpen,waiting,closed,overdue,mine,unassigned}})=>{
+   if(!stillOpen&&!waiting)return closed?<><p className="brief-note">{`Nothing left to finish. ${closed} closed so far.`}</p>{open('Open service','service')}</>
     :nothing(`No ${lower(terms.case.plural)} yet.`,`Add your first ${lower(terms.case.singular)}`,'service');
    return <>
     {bars([{key:'open',name:'Open',value:stillOpen,amount:stillOpen},{key:'waiting',name:'Waiting',value:waiting,amount:waiting}])}
     <p className="brief-note">{`${overdue?`${overdue} overdue. `:''}${closed} closed so far.`}</p>
+    <p className="brief-note">{`Assigned to you: ${mine}. Unassigned: ${unassigned}.`}</p>
+    {open('Open service','service')}
    </>;
   }):null,
   counted(membership,'memberships')?chart('memberships','Memberships by status',totals,({memberships})=>{
