@@ -37,7 +37,7 @@ export default function MarketingResults({client,campaign,onRefused}){
    hold.settle();setView({data});
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404].includes(err?.status)){onRefused(err.status);return;}
+   if([401,403,404].includes(err?.status)){onRefused(err.status,err);return;}
    hold.settle();setView({error:'Could not load the results. Refresh to try again.',manual});
   }
  }

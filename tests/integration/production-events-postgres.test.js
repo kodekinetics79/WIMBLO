@@ -28,7 +28,7 @@ async function login(t,origin,{email,password,secret},grant){
   const status=response.status(),body=await response.json();
   if(expected?.status)return assert.deepEqual({status,body},expected);
   if(expected!==null)assert.equal(status,expected,method+' '+url+' '+JSON.stringify(body));
-  if(status>=400&&status<500)assert.deepEqual(body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+  if(status>=400&&status<500)assert.deepEqual(body,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
   return expected===null?{status,body}:body;
  };
 }

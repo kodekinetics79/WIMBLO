@@ -78,7 +78,7 @@ test('module settings over HTTP: lifecycle, roles, stale version, dependency, re
 
  assert.equal((await change(others.admin,'events','suspend',1)).status,200);
  const stale=await change(owners.a,'events','enable',1);
- assert.deepEqual(stale,{status:409,body:{error:'Request was refused.',code:'REQUEST_REFUSED'}});
+ assert.deepEqual(stale,{status:409,body:{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'}});
  const paused=await events(owners.a);
  assert.equal(paused.state,'suspended');assert.equal(paused.version,2);assert.deepEqual(paused.actions,['enable','retire']);
 

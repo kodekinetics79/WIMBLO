@@ -5,7 +5,7 @@ const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const version=n=>Number.isSafeInteger(n)&&n>=1&&n<=2147483647;
 const known=kind=>kind==='dues'||kind==='gift';
 const equal=(a,b)=>['kind','sourceId','termVersion','sourceVersion'].every(k=>a?.[k]===b?.[k]);
-function check(ok){if(!ok)throw new Error('Unable to verify the simulated comparison.');}
+function check(ok){if(!ok)throw new Error('Unable to check this practice comparison.');}
 function available(row){
  return row.status==='posted'&&id(row.postingId)&&id(row.settlementId)&&
   [0,2,3].includes(row.currencyScale)&&salesScale(row.currency)===row.currencyScale&&Number.isSafeInteger(row.grossMinor)&&row.grossMinor>0;

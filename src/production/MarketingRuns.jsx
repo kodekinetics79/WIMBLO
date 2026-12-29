@@ -38,7 +38,7 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
    setView({status,saved,manual});
   }catch(err){
    if(signal.aborted)return;
-   if(denied(err)){onRefused(err.status);return;}
+   if(denied(err)){onRefused(err.status,err);return;}
    hold.settle();setView({saved,manual,error:(saved?'Simulation request accepted. ':'')+failure(err)});
   }finally{if(!signal.aborted)flight.current=null;}
  }
@@ -65,7 +65,7 @@ export default function MarketingRuns({client,access,campaign,current,onRecovery
    if(signal.aborted)return;
    if(denied(err)||[400,409].includes(err?.status)){
     setPending(null);setDialog(false);onRecovery(false);
-    if(denied(err))onRefused(err.status);
+    if(denied(err))onRefused(err.status,err);
     else setView({error:failure(err),manual:true});
     return;
    }

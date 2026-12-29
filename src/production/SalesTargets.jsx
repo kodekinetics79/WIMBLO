@@ -123,10 +123,10 @@ export default function SalesTargets({client,readOnly=false}){
  }
 
  return <section className="sales-targets" aria-label="Team targets">
-  <button type="button" aria-expanded={open} onClick={()=>{
+  <h2><button type="button" aria-expanded={open} onClick={()=>{
    setOpen(!open);
    if(!open&&!report&&!busy)return load();
-  }}>Team targets</button>
+  }}>Team targets</button></h2>
   {open?<div className="target-panel">
    <p>All sales pipelines · Monthly targets by currency</p>
    <form aria-label="Target report" onSubmit={e=>{e.preventDefault();return load();}}>

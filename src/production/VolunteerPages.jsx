@@ -1,5 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {createPager} from './VolunteerPageApi.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 // The pager is driven by the screen: call reload() from an effect or an action.
 export function usePages(fetchPage,keyOf){
@@ -14,7 +15,7 @@ export function usePages(fetchPage,keyOf){
  return {...state,more,reload,stop};
 }
 
-const explainLoad=noun=>status=>status===401||status===403?
+const explainLoad=noun=>(status,cause)=>status===401||status===403?signInAgain(cause)||
  'Sign out and sign in again, then check your access to Volunteer.':'Could not load '+noun+'.';
 
 // The button stays in the page after the last page, so keyboard focus is never
@@ -30,7 +31,7 @@ export function LoadMore({pages,noun,one,explain=explainLoad(noun),summary=''}){
   error?'':added!==null?added+' more '+(added===1?one:noun)+' added.':summary;
  return <div className="ev-info">
   <p role="status">{status}</p>
-  {error?<p role="alert" className="prod-inline-error">{explain(error.status)}</p>:null}
+  {error?<p role="alert" className="prod-inline-error">{explain(error.status,error)}</p>:null}
   {shown?<div className="ev-actions">
    <button type="button" className="prod-secondary" aria-disabled={!idle} onClick={()=>{if(idle)more();}}>
     {error?'Retry loading '+noun:loading?'Loading…':nextCursor?'Load more '+noun:'All '+noun+' shown'}

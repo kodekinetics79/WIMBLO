@@ -89,7 +89,7 @@ async function successfulCommit(f,actor,kind,key,csv,batch,options){
 async function importOne(f,actor,kind,key,csv){const batch=await successfulPreview(f,actor,kind,key,csv);return {batch,result:await successfulCommit(f,actor,kind,key,csv,batch)};}
 async function expectSafeRefusal(result,statuses=[400,409]){
  assert.ok(statuses.includes(result.status),`unexpected status ${result.status}`);
- assert.deepEqual(result.body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+ assert.deepEqual(result.body,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
 }
 
 async function expectSignInAgain(result){assert.equal(result.status,403);assert.deepEqual(result.body,signInAgain);}

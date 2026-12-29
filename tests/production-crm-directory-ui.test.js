@@ -39,8 +39,8 @@ const counts={selectedCount:2,changedCount:1,unchangedCount:1};
 const preview={...counts,token:'reviewed-token',expiresAt:new Date(Date.now()+600000).toISOString()};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(handle=()=>undefined,role='owner',writable=true){
-  const calls=[];
-  const props={role,writable,client:{async request(path,options={}){
+  const calls=[],opened=[];
+  const props={role,writable,openRecord:id=>opened.push(id),client:{async request(path,options={}){
     calls.push({path,...options});const result=handle(path,options);
     if(result!==undefined)return result;
     if(path==='/crm/directory/views'&&!options.method)return {views:[]};
@@ -73,7 +73,7 @@ function harness(handle=()=>undefined,role='owner',writable=true){
     return null;
   }
   const field=name=>find(render(),name);
-  return {calls,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
+  return {calls,opened,props,field,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.()),
     change(name,value){field(name).props.onChange({target:{name,value,checked:value}});},
     submit(name){return field(name).props.onSubmit({preventDefault(){}});},
     click(name){return field(name).props.onClick({preventDefault(){}});}
@@ -151,6 +151,19 @@ test('a failed read is distinct from empty results and a late response cannot cr
   otherClient.html();pending.resolve({parties:[row],hasMore:false});await tick();
   assert.match(otherClient.html(),/No relationships/);assert.doesNotMatch(otherClient.html(),/Renée/);
   otherClient.unmount();assert.ok(otherClient.calls.every(call=>call.signal.aborted));
+});
+
+test('each name opens that record, and ticking a row stays separate from opening it',async()=>{
+  for(const role of ['owner','viewer']){
+    const h=await ready(undefined,role);
+    for(const item of [row,other]){
+      const name=h.field('Open '+item.displayName);
+      assert.equal(name.type,'button');name.props.onClick();
+    }
+    assert.deepEqual(h.opened,[row.partyId,other.partyId]);
+    if(role==='owner'){select(h);assert.equal(h.field('Select Renée').props.checked,true);assert.match(h.html(),/2 selected/);}
+  }
+  assert.match(source('CrmWorkspace.jsx'),/<DirectoryWorkspace [^>]*openRecord=\{openRecord\}/);
 });
 
 test('identical names stay distinguishable when choosing and confirming active records',async()=>{

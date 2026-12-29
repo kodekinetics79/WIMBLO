@@ -91,7 +91,7 @@ async function viewer(page,mobile){
   const response=await fetch('/api/crm/cross-reports/members_giving/run',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},body:JSON.stringify(body)});
   return {status:response.status,body:await response.json()};
  },{from:day(30),to:day(0)});
- assert.deepEqual(refused,{status:403,body:{error:'Request was refused.',code:'REQUEST_REFUSED'}});
+ assert.deepEqual(refused,{status:403,body:{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'}});
  await accessible(page,section);
 }
 

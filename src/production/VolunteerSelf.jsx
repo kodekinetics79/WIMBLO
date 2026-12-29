@@ -11,10 +11,10 @@ import './WorkspaceSystem.css';
 
 export {SelfDialog,VolunteerSelfAccess} from './VolunteerSelfDialog.jsx';
 
-function explanation(status){
+function explanation(status,cause){
  if(status===404)return 'Access to this opportunity ended. Refresh your assigned opportunities.';
  if(status===409)return 'Your assignment or shift changed, or this time overlaps another signup. Refresh your opportunities and check your schedule.';
- return signIn(status)||'Could not verify access to your shifts. Refresh your opportunities.';
+ return signIn(status,cause)||'Could not verify access to your shifts. Refresh your opportunities.';
 }
 
 export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSecurity,onSwitchTenant}){
@@ -34,13 +34,13 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
   if(!keepWrite)write.current=null;
   setView({...next,holding:Boolean(keepWrite&&write.current)});setDialog(null);setPending(null);
  }
- function deny(status,accepted=false){
+ function deny(status,cause,accepted=false){
   hold.settle();
   if(write.current&&(!status||status>=500)){
    clear({error:'Could not verify volunteer access. Recheck access to recover the original request.',recover:true},true);return;
   }
   active.current=null;
-  clear({error:(accepted?'Change accepted. ':'')+explanation(status)});
+  clear({error:(accepted?'Change accepted. ':'')+explanation(status,cause)});
  }
  function recheck(delay=30000){
   timer.current=win?.setTimeout(()=>load(active.current,null,true),delay);
@@ -53,7 +53,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
   else clear({loading:true},Boolean(target&&!saved));
   const controller=new AbortController(),{signal}=controller;
   read.current=controller;
-  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null,Boolean(saved));},8000);
+  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null,null,Boolean(saved));},8000);
   signal.addEventListener('abort',()=>win?.clearTimeout(deadline),{once:true});
   try{
    const api=createSelfApi(client);
@@ -101,7 +101,7 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
    },30000);
    recheck(Math.max(1,next));
   }catch(err){
-   if(!signal.aborted)deny(err?.status,Boolean(saved));
+   if(!signal.aborted)deny(err?.status,err,Boolean(saved));
   }finally{
    win?.clearTimeout(deadline);if(read.current===controller)read.current=null;
   }

@@ -20,7 +20,7 @@ export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}
     if(!signal.aborted)setView(data);
    }catch(err){
     if(signal.aborted)return;
-    if([401,403].includes(err?.status))onRefused(err.status);
+    if([401,403].includes(err?.status))onRefused(err.status,err);
     else setView({error:true});
    }
   },220);
@@ -29,13 +29,13 @@ export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}
  function reset(next=''){setQuery(next);setOffset(0);setView(null);}
  function page(value){setView(null);setOffset(value);input.current?.focus();}
  if(party)return <div className="pay-identity">
-  <strong>{party.displayName}</strong><small>CRM record ID <code>{party.partyId}</code></small>
+  <strong>{party.displayName}</strong><small>Contact record ID <code>{party.partyId}</code></small>
   <div><button type="button" className="prod-secondary" disabled={disabled} onClick={()=>{reset();onChange(null);}}>Change contact</button></div>
  </div>;
  return <div className="pay-identity">
   <label>Find a contact<input ref={input} type="search" maxLength={100} autoComplete="off" disabled={disabled} value={query}
    placeholder={`${terms.person.singular} or ${lower(terms.organization.singular)}`} onChange={e=>{if(e.target.value.trim()!==search)reset(e.target.value);else setQuery(e.target.value);}}/></label>
-  <small role="status">{!search?'Enter at least one character of a CRM name.':!view?'Searching…':view.error?'Search unavailable. Edit your search to try again.':
+  <small role="status">{!search?'Enter at least one letter of a contact name.':!view?'Searching…':view.error?'Search unavailable. Edit your search to try again.':
    view.rows.length?'Choose the matching record by name and ID.':'No active records on this page.'}</small>
   {view?.rows?.length?<ul className="pay-list pay-options" aria-label="Matching contacts">
    {view.rows.map(match=><li key={match.partyId}>
@@ -51,18 +51,18 @@ export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}
  </div>;
 }
 
-const confirms={prepare:'Confirm preparation',cancel:'Confirm cancellation',simulate:'Confirm simulation',
- refund:'Confirm refund',dispute:'Confirm dispute',release:'Confirm release',loss:'Confirm loss'};
-const reviews={prepare:'Review intent',simulate:'Review test checkout',cancel:'Review cancellation',
- refund:'Review refund',dispute:'Review dispute',release:'Review release',loss:'Review loss'};
+const confirms={prepare:'Confirm planned payment',cancel:'Confirm cancellation',simulate:'Confirm practice payment',
+ refund:'Confirm refund',dispute:'Confirm dispute',release:'Confirm dispute won',loss:'Confirm dispute lost'};
+const reviews={prepare:'Review planned payment',simulate:'Review practice payment',cancel:'Review cancellation',
+ refund:'Review refund',dispute:'Review dispute',release:'Review dispute won',loss:'Review dispute lost'};
 const descriptions={
- prepare:'Save an internal tracking record for this amount. No checkout starts and no funds move.',
- simulate:'Record one simulated capture using the local test provider. No money will be collected.',
- cancel:'Cancel this prepared intent. Its history stays available. No refund or other payment action occurs.',
- refund:'Reduce the available test balance by this amount. No money will be returned.',
- dispute:'Hold this amount in the simulation until you record a release or a loss.',
- release:'Close the simulated dispute and return the full amount to the available test balance.',
- loss:'Close the simulated dispute and record the full amount as lost. This cannot be released later.'
+ prepare:'Save a note of this amount in Wimblo. Nobody is asked to pay and no money moves.',
+ simulate:'Record one practice payment. No money will be collected.',
+ cancel:'Cancel this planned payment. Its history stays available. No refund or other payment action happens.',
+ refund:'Reduce the available practice amount by this much. No money will be returned.',
+ dispute:'Hold this practice amount until you record the dispute as won or lost.',
+ release:'End the practice dispute as won. The full amount becomes available again.',
+ loss:'End the practice dispute as lost. The full amount is recorded as lost. This cannot be undone.'
 };
 
 export function PaymentsDialog({client,access,provider,action,row,balances,recovery,recoveryRef,onClose,onRefused,onSaved}){
@@ -100,7 +100,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     setPending(null);setReview(null);setError(err.message);
    }else if([400,401,403,404,409].includes(err?.status)){
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
-    onRefused(err.status,action);return;
+    onRefused(err.status,err,action);return;
    }else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted){
@@ -115,7 +115,7 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
   <form className="pay-form" aria-label={titles[action]} onSubmit={submit}>
    {editing?<>
     {prepare?<>
-    <p>Use an existing CRM contact. Enter only the amount and currency. Never enter card or bank details.</p>
+    <p>Choose an existing contact. Enter only the amount and currency. Never enter card or bank details.</p>
     <PaymentsContactPicker client={client} party={fields.party} onChange={party=>update('party',party)}
      onRefused={onRefused} disabled={busy}/>
     <label>Currency<select ref={editor} required aria-label="Currency" name="currency" value={fields.currency}
@@ -126,9 +126,9 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     </>:<div className="pay-identity">
      <strong>{row.partyName}</strong>
      {row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
-     <small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>
-     <p>Available to simulate <strong>{formatMoney({...row,amountMinor:totals.availableMinor})}</strong></p>
-     <small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>
+     <small>Planned payment ID <code>{row.intentId}</code> · Version {row.version}</small>
+     <p>Available to practice with <strong>{formatMoney({...row,amountMinor:totals.availableMinor})}</strong></p>
+     <small>Practice only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>
     </div>}
     <label>Amount<input ref={partial?editor:null} name="amount" type="text" autoComplete="off" inputMode="decimal" required maxLength={40}
      aria-describedby="pay-precision" value={fields.amount} onChange={e=>update('amount',e.target.value)}/></label>
@@ -138,12 +138,12 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
     <div className="pay-identity">
      <strong>{prepare?review.partyName:row.partyName}</strong>
      {!prepare&&row.recordedName?<div>Recorded under {row.recordedName}</div>:null}
-     <small>CRM record ID <code>{item.partyId}</code></small>
-     {row?<small>Intent ID <code>{row.intentId}</code> · Version {row.version}</small>:null}
+     <small>Contact record ID <code>{item.partyId}</code></small>
+     {row?<small>Planned payment ID <code>{row.intentId}</code> · Version {row.version}</small>:null}
     </div>
     <strong className="pay-amount">{formatMoney({...item,amountMinor})}</strong>
     <p>{descriptions[action]}</p>
-    {adjusting?<small>Test only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>:null}
+    {adjusting?<small>Practice only. No money moves and no {giftWord==='payment'?'receipt changes':`${giftWord} or receipt changes`}.</small>:null}
    </div>}
    {busy?<p role="status">Saving…</p>:null}
    {error?<div role="alert" ref={feedback} tabIndex={-1} className="prod-inline-error">{error}</div>:null}

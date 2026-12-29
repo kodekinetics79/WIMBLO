@@ -65,7 +65,7 @@ test('a replay must identify the exact internal posting and version, even across
  assert.deepEqual(await api(saved).save(command),saved);
  for(const patch of [{settlementId:randomUUID()},{status:'paid'},{postingId:null},{version:4},{requestId:randomUUID()},{replayed:'yes'}])
   await assert.rejects(api({...saved,...patch}).save(command));
- assert.match(verifyReceipt(detail(posted),{command,result:saved}),/posted/i);
+ assert.match(verifyReceipt(detail(posted),{command,result:saved}),/marked final/);
  assert.throws(()=>verifyReceipt(detail({...posted,postingId:randomUUID()}),{command,result:saved}));
 });
 

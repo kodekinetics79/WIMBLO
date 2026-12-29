@@ -8,6 +8,7 @@ import {centsToDecimal,formatMoney} from './fundraisingMoney.js';
 import './MarketingDefinitions.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const partyNames=({person,organization})=>({all:`${person.plural} and ${lower(organization.plural)}`,person:person.plural,organization:organization.plural});
 const criteria='Only active CRM records matching every filter are included. Enter exact tag and list names without commas. A name that does not exist matches no one. Leave all filters open to include every eligible record.';
@@ -62,7 +63,7 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
    result=await createDefinitionsApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   if([401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    if(err?.status===400){
     setPending(null);setError('Check the fields before submitting again.');
    }else{
@@ -110,8 +111,8 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
  </FundraisingDialog>;
 }
 
-function failure(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Marketing.';
+function failure(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
  if(status===404)return 'This record is unavailable. Reload the list to review current records.';
  if(status===409)return 'This record changed or conflicts with another revision. Reload the latest list before continuing.';
  return 'Could not verify Marketing data. Reload to try again.';
@@ -135,7 +136,7 @@ export default function MarketingDefinitions({kind,client,access,onRecovery}){
    setView({list:data,notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({page,saved,error:(saved?'Save accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({page,saved,error:(saved?'Save accepted. ':'')+failure(err?.status,err)});
   }
  }
  useEffect(()=>{list();return ()=>flight.current?.abort();},[client,kind]);
@@ -156,7 +157,7 @@ export default function MarketingDefinitions({kind,client,access,onRecovery}){
    if(signal.aborted)return;
    hold.settle();
    const reset=[401,403,404,409].includes(err?.status);
-   setView({page:back,back,row:reset?null:row,error:failure(err?.status)});
+   setView({page:back,back,row:reset?null:row,error:failure(err?.status,err)});
   }
  }
  async function excluded(page=1){
@@ -169,14 +170,14 @@ export default function MarketingDefinitions({kind,client,access,onRecovery}){
    hold.settle();setView({...shown,excluded:people});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({back:shown.back,row:shown.preview.audience,error:failure(err?.status)});
+   hold.settle();setView({back:shown.back,row:shown.preview.audience,error:failure(err?.status,err)});
   }
  }
  function close(command){
   setDialog(null);setPending(command||null);onRecovery(Boolean(command));
  }
- function refuse(status){
-  close(null);setView({page:1,error:failure(status)});
+ function refuse(status,cause){
+  close(null);setView({page:1,error:failure(status,cause)});
  }
  const {list:data,preview:review,back,excluded:left}=view;
  return <section className="mk-panel mk-stack" aria-label={review?'Audience preview':title}>

@@ -21,7 +21,7 @@ async function login(t,origin,{email,password,secret}){
   const response=await client.fetch(url,{method,data,headers:{'X-CSRF-Token':csrfToken,...extraHeaders}});
   const status=response.status(),body=await response.json();
   if(expected!==null)assert.equal(status,expected,method+' '+url+' '+JSON.stringify(body));
-  if(status>=400&&status<500)assert.deepEqual(body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+  if(status>=400&&status<500)assert.deepEqual(body,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
   return expected===null?{status,body}:body;
  };
 }

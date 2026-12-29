@@ -31,7 +31,7 @@ async function login(t,origin,{email,password,secret},grant){
   const body=headers['content-disposition']?{bytes:await response.body(),headers}:await response.json();
   if(expected!==null)assert.equal(status,expected,method+' '+url+' '+JSON.stringify(body));
   if(status===413)assert.equal(body.code,'BODY_TOO_LARGE');
-  else if(status>=400&&status<500)assert.deepEqual(body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+  else if(status>=400&&status<500)assert.deepEqual(body,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
   return expected===null?{status,body}:body;
  };
 }
