@@ -161,3 +161,18 @@ test('the section appears only with Sales and Fundraising both on and a role tha
  assert.equal(gifts('owner',on('sales'),{...on('fundraising'),state:'suspended'}),undefined);
  assert.equal(gifts('owner',on('sales')),undefined);
 });
+
+test('a switched-off or read-only function says so, not that the member lacks access',async()=>{
+ const off=screen({},()=>fail(403,'FUNCTION_OFF','This has been turned off for your workspace.'));
+ await off.mount();
+ assert.match(off.html(),/turned off for your workspace/);
+ assert.doesNotMatch(off.html(),/Check your sign-in/);
+ const row=gift(),data={currency:'USD',currencyScale:2,linkable:true,askedCents:50000,receivedCents:10000,pledgedCents:0,gifts:[row],pledges:[]};
+ const locked=screen({},(path,options)=>options.method==='POST'||path.includes('/eligible')
+  ?fail(403,'FUNCTION_READ_ONLY','This is read-only for your workspace, so nothing can be changed.'):data);
+ await locked.mount();
+ await locked.click('Unlink');
+ await locked.type('reason','Wrong one');
+ await locked.submit();
+ assert.match(locked.html(),/read-only for your workspace/);
+});

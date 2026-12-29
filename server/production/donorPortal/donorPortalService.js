@@ -23,7 +23,7 @@ const DOCUMENTS={
  annual:{table:'fundraising_annual_receipts',id:'annual_receipt_id'}
 };
 
-export function createDonorPortalService({tenantPool,moduleService,auditService,appOrigin,deliver=null,stopMonthly=null,log=stderrLog}){
+export function createDonorPortalService({tenantPool,moduleService,auditService,appOrigin,deliver=null,stopMonthly=null,log=stderrLog,open=async()=>true}){
  const emailEnabled=Boolean(deliver);
  const addressOf=slug=>`${appOrigin}/donor/${slug}`;
 
@@ -68,7 +68,7 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
  const portal=async slug=>{
   if(typeof slug!=='string'||!/^[a-z0-9-]{8,80}$/.test(slug))return null;
   const row=await tenantPool.withAdminSession(async db=>(await db.query('/*donor:portal*/ SELECT * FROM public.wimblo_crm_donor_portal($1)',[slug])).rows[0]);
-  return row?{tenantId:row.tenant_id,name:row.name,slug}:null;
+  return row&&await open(row.tenant_id)?{tenantId:row.tenant_id,name:row.name,slug}:null;
  };
 
  // One at a time, so a flood of requests cannot take the connection that signing in needs.

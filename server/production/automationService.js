@@ -92,7 +92,7 @@ const taskFor=(tenantId,rule,row)=>{
 const RULE_ROWS=`SELECT rule,enabled,assignee_identity_id,minimum_cents::text AS minimum_cents,days_before,version,actor_identity_id
   FROM crm_automation_rules WHERE tenant_id=$1`;
 
-export function createAutomationService({tenantPool,moduleService,auditService,crmRepository,controlRepository,clock=()=>new Date(),log=error=>console.error('automation_failed',error?.code??error?.name)}){
+export function createAutomationService({tenantPool,moduleService,auditService,crmRepository,controlRepository,clock=()=>new Date(),open=async()=>true,log=error=>console.error('automation_failed',error?.code??error?.name)}){
  // Why a rule that is on cannot run, or null.
  async function problem(db,tenantId,row){
   const role=async id=>(await db.query('SELECT public.wimblo_crm_customization_role($1::uuid) AS role',[id])).rows[0]?.role;
@@ -209,7 +209,7 @@ export function createAutomationService({tenantPool,moduleService,auditService,c
 
  async function sweep(tenantId){
   const result={created:0,cancelled:0};
-  if(!UUID.test(tenantId??''))return result;
+  if(!UUID.test(tenantId??'')||!await open(tenantId))return result;
   for(const {row,due,reversed} of await findWork(tenantId)){
    let state;
    try{state=await tenantPool.withTransaction(tenantId,db=>problem(db,tenantId,row));}

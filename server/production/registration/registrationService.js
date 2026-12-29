@@ -19,7 +19,7 @@ const NOT_STARTED='Payment could not be started. You have not been charged. Plea
 // How long one event is left alone after the provider fails to answer about it.
 const REST=60_000;
 
-export function createRegistrationService({repository,connector=null,appOrigin,settleMs=4000,now=Date.now}){
+export function createRegistrationService({repository,connector=null,appOrigin,settleMs=4000,now=Date.now,open=async()=>true}){
  // One round per event at a time, and none for a while after a failed one.
  const rounds=new Map(),resting=new Map();
  // What the provider says of the charge now, so that the order news arrives in does not matter.
@@ -63,7 +63,7 @@ export function createRegistrationService({repository,connector=null,appOrigin,s
  }
  async function publicPage(slug){
   let page=await repository.publicPage(slug);
-  if(!page)return null;
+  if(!page||!await open(page.tenantId))return null;
   if(await settle(page))page=await repository.publicPage(slug);
   if(!page)return null;
   const tickets=connector?page.tickets:page.tickets.filter(t=>t.priceMinor===0);

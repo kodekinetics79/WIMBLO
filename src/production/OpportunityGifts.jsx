@@ -8,6 +8,9 @@ import {SIGN_IN_AGAIN,unconfirmedSignIn} from '../../shared/signInAgain.js';
 
 const gone=status=>status===401||status===403||status===404;
 const ACCESS='Check your sign-in and access to Sales and Fundraising.';
+// An operator's switch: the server's own sentence says what happened.
+const SWITCHED=['FUNCTION_OFF','FUNCTION_READ_ONLY'];
+const refused=err=>SWITCHED.includes(err?.code)?err.message:ACCESS;
 
 function whyNot(row){
  if(row.status!=='posted')return 'Not counted: '+row.status;
@@ -29,7 +32,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
   const controller=new AbortController();
   setView({loading:true});
   api.list(opportunityId,controller.signal).then(data=>{if(!controller.signal.aborted)setView({data});},
-   err=>{if(!controller.signal.aborted)setView({error:gone(err?.status)?ACCESS:`Could not load the ${many} and pledges.`});});
+   err=>{if(!controller.signal.aborted)setView({error:gone(err?.status)?refused(err):`Could not load the ${many} and pledges.`});});
   return ()=>controller.abort();
  },[client,opportunityId,version,attempt]);
  useEffect(()=>{if(error||notice)feedback.current?.focus();},[error,notice]);
@@ -45,7 +48,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
    if(!signal.aborted)setForm({link:true,offset,offered});
   }catch(err){
    if(signal.aborted)return;
-   setForm(null);setError(gone(err?.status)?ACCESS:`Could not load the ${many} and pledges to link. Try again.`);
+   setForm(null);setError(gone(err?.status)?refused(err):`Could not load the ${many} and pledges to link. Try again.`);
   }
  }
  async function send(command){
@@ -61,7 +64,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
    // An old sign-in on a retry says nothing about the first save.
    if([400,401,403,404,409].includes(err?.status)&&!(pending&&err.code===SIGN_IN_AGAIN)){
     setPending(null);setForm(null);reload();
-    setError(['CONFLICT_REFUSED',SIGN_IN_AGAIN,'PARTY_MERGED'].includes(err.code)?err.message:gone(err.status)?ACCESS:`Check the ${one} or pledge and try again.`);
+    setError(['CONFLICT_REFUSED',SIGN_IN_AGAIN,'PARTY_MERGED',...SWITCHED].includes(err.code)?err.message:gone(err.status)?ACCESS:`Check the ${one} or pledge and try again.`);
    }else{setPending(command);setError(unconfirmedSignIn(err)||'Save unconfirmed. Retry this exact request to check the change.');}
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
  }

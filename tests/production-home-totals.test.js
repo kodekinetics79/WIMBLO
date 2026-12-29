@@ -100,10 +100,10 @@ test('viewers and event helpers are refused before anything is read',async()=>{
  }
 });
 
-async function web(t,{service,recent=true}){
+async function web(t,{service,recent=true,functionControls}){
  const app=express(),gate=name=>(req,res,next)=>{if(req.headers['x-deny']===name)return res.status(401).json({gate:name});next();};
  const session=(req,res,next)=>{req.productionSession=auth(req.headers['x-role']??'owner');next();};
- installHomeTotalsRoutes(app,{service,
+ installHomeTotalsRoutes(app,{service,functionControls,
   requireTenantSession:[gate('session'),session],
   requireRecentAuthentication:(req,res,next)=>recent?next():res.status(403).json({gate:'recent'})});
  app.use((error,req,res,next)=>res.status(error.code===PERSISTENCE_CODES.INVALID?400:403).json({code:error.code}));
@@ -122,6 +122,20 @@ test('the route answers a signed-in owner, admin or staff member and nobody else
  assert.equal((await get('/api/home/totals',{'x-deny':'session'})).status,401);
  assert.equal((await get('/api/home/totals?tenantId='+randomUUID())).status,400,'nothing about the answer can be asked for');
  assert.deepEqual(calls,['owner','admin','staff']);
+});
+
+test('a chart whose function is switched off is left out, and a read-only one stays',async t=>{
+ const full={memberships:{active:2},volunteerHours:{months:[]}};
+ let saved={};
+ const get=await web(t,{service:{read:async()=>({...full})},functionControls:{modes:async given=>{assert.equal(given,tenantId);return saved;}}});
+ const totals=async()=>(await get('/api/home/totals')).json();
+ assert.deepEqual(await totals(),full);
+ saved={'membership.memberships':'read_only','volunteer.hours':'read_only'};
+ assert.deepEqual(await totals(),full);
+ saved={'membership.memberships':'off'};
+ assert.deepEqual(await totals(),{...full,memberships:null});
+ saved={'volunteer.hours':'off'};
+ assert.deepEqual(await totals(),{...full,volunteerHours:null});
 });
 
 test('an old sign-in is asked to sign in again',async t=>{

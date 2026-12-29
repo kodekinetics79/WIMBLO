@@ -1,6 +1,6 @@
 // Major gifts, asked against given. A posted gift or a pledge from the same donor is linked to one opportunity. A link
 // never changes the gift, the pledge or the opportunity. Owners and admins link and unlink; staff read; Sales and
-// Fundraising must both be on. Migration 106's guard is the backstop; this service checks first so that the person gets a
+// Fundraising must both be on. Migration 107's guard is the backstop; this service checks first so that the person gets a
 // sentence.
 //
 // The money, all in hundredths and in the opportunity's own currency:

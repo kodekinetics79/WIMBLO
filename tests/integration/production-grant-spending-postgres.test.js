@@ -27,7 +27,7 @@ async function fixture({through=MIGRATIONS.length}={}){
   const owner=createPostgresPool({connectionString:databaseUrl(database,ownerRole,password),max:2,applicationName:'wimblo-grant-spending-owner'});
   await owner.withAdminSession(async session=>{
     await applyMigrations(session,{list:MIGRATIONS.slice(0,through)});
-    for(const sql of applicationRoleGrants(tenantRole))if((through>=105||!/grant_(expenditures|outcomes|outcome_results) /.test(sql))&&(through>=106||!/opportunity_gift_links/.test(sql)))await session.query(sql);
+    for(const sql of applicationRoleGrants(tenantRole))if((through>=105||!/grant_(expenditures|outcomes|outcome_results) /.test(sql))&&(through>=107||!/opportunity_gift_links/.test(sql)))await session.query(sql);
   });
   const pool=createPostgresPool({connectionString:databaseUrl(database,tenantRole,password),max:8,applicationName:'wimblo-grant-spending-tenant'});
   // The application's audit service names the acting member to the database; this stands in for its trusted signed-in session.

@@ -21,9 +21,9 @@ export function requireCsrf(sessionService,appOrigin){
 }
 export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession)){refuseForRole(req);refuseStaleSignIn();}next();}catch(error){next(error);}};}
 
-export function installProductionAuthRoutes(app,{identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),profileRateLimit=(req,res,next)=>next(),passwordReset=null}){
+export function installProductionAuthRoutes(app,{functionGate=guard=>guard,identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),profileRateLimit=(req,res,next)=>next(),passwordReset=null}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
- const identity=requireIdentitySession(sessionService),tenant=requireTenantSession(sessionService),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
+ const identity=requireIdentitySession(sessionService),tenant=functionGate(requireTenantSession(sessionService)),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
  app.post('/api/auth/login',async(req,res)=>{
   const account=await identityService.authenticatePassword(req.body||{}),memberships=await identityService.listActiveMemberships(account.identityId);
   const membership=await sessionService.signInMembership(memberships);

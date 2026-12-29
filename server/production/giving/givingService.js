@@ -25,7 +25,7 @@ export function createDonationQueue({repository,createGift}){
  return Object.freeze({listDonations:repository.listDonations,dismiss:repository.dismissDonation,record});
 }
 
-export function createGivingService({repository,connector,appOrigin,offerMonthly=false,registrations=null,onEvent=()=>{}}){
+export function createGivingService({repository,connector,appOrigin,offerMonthly=false,registrations=null,onEvent=()=>{},open=async()=>true}){
  // The account is stored before anyone is sent to the provider, so an abandoned onboarding only needs a new link. A click
  // that finds another click's account uses that one.
  async function startOnboarding(auth){
@@ -55,7 +55,7 @@ export function createGivingService({repository,connector,appOrigin,offerMonthly
 
  async function publicPage(slug){
   const page=await repository.publicPage(slug);
-  return page&&{...page,offerMonthly};
+  return page&&await open(page.tenantId)?{...page,offerMonthly}:null;
  }
  async function checkout(slug,body){
   const {frequency='once',...input}=body??{},monthly=frequency==='monthly';
@@ -63,7 +63,7 @@ export function createGivingService({repository,connector,appOrigin,offerMonthly
   // Also for a page that was open in a browser when it was turned off.
   if(monthly&&!offerMonthly)persistenceFail(C.INVALID,'Monthly gifts are not offered here now. You have not been charged. Reload the page to give once.',{field:'frequency'});
   const page=await repository.publicPage(slug);
-  if(!page)missing();
+  if(!page||!await open(page.tenantId))missing();
   let started;
   // The page may close, or a module go off, after the lookup.
   try{started=await repository[monthly?'reserveMonthly':'reserve']({...input,tenantId:page.tenantId,slug});}

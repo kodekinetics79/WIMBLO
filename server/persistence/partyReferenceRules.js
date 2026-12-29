@@ -98,7 +98,8 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('a staff account, role, team, worker or module',`
   crm_connections.credential_id crm_notices.credential_id users.user_id wimblo_platform.control_audit.target_id wimblo_platform.core_roles.role_id
   wimblo_platform.core_teams.team_id wimblo_platform.durable_job_attempts.worker_id wimblo_platform.invitations.invitation_id
-  wimblo_platform.memberships.membership_id wimblo_platform.module_events.module_key wimblo_platform.tenant_modules.module_key`),
+  wimblo_platform.memberships.membership_id wimblo_platform.module_events.module_key wimblo_platform.tenant_modules.module_key
+  wimblo_platform.tenant_function_controls.function_key`),
  ...holdsNone('an ID the payment provider gave to its account, session, subscription, charge or event',`
   giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id online_donations.reported_id
   online_donation_events.object_id online_donation_events.provider_account_id online_donation_events.provider_event_id

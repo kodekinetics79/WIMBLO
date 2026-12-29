@@ -34,6 +34,15 @@
 .platform-change{display:grid;gap:10px;max-width:640px}
 .platform-change p{margin:0}
 .platform-change-row td{background:var(--surface-subtle)}
+.platform-change.platform-functions{max-width:none}
+.platform-functions fieldset{border:0;border-top:1px solid var(--field-border);margin:8px 0 0;padding:8px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:4px 24px}
+.platform-functions legend{font-weight:600;font-size:.875rem;padding:0 8px 0 0}
+.platform-functions fieldset label{display:grid;grid-template-columns:minmax(0,1fr) 128px;align-items:center;gap:10px;font-weight:400}
+.platform-functions select{font:inherit;min-height:44px;padding:8px;border:1px solid var(--field-border);border-radius:6px;background:var(--paper);color:var(--ink)}
+.platform-functions .is-off select{background:var(--danger-surface);color:var(--alert)}
+.platform-functions .is-read_only select{background:var(--warning-surface);color:var(--warning)}
+.platform-functions em{color:var(--muted)}
+.platform-functions .is-changed span{font-weight:600}
 /* Narrow screens: each row becomes a labelled block, so nothing scrolls sideways. */
 @media(max-width:800px){
  .platform-table,.platform-table tbody,.platform-table tr,.platform-table th,.platform-table td{display:block}

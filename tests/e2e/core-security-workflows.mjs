@@ -58,7 +58,7 @@ export async function runCoreSecurityWorkflows({page,harness,account,mobile,part
  // Trigger the central 401 handler in the already-open customer screen before any reload.
  // The reports screen starts concurrent requests. The first 401 clears the
  // workspace and can abort the remaining requests before their responses arrive.
- const reportReads=new Set(['/api/crm/reports','/api/crm/report-schedules','/api/crm/dashboard']);
+ const reportReads=new Set(['/api/crm/reports','/api/crm/report-schedules','/api/crm/dashboard','/api/function-controls']);
  const [refused]=await Promise.all([page.waitForResponse(response=>{
   const url=new URL(response.url());
   return url.origin===harness.origin&&reportReads.has(url.pathname)&&response.request().method()==='GET';

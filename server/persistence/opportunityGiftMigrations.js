@@ -1,10 +1,10 @@
-// Major gifts, asked against given (106). A posted gift or a pledge from the same donor is linked to one opportunity, by a
+// Major gifts, asked against given (107). A posted gift or a pledge from the same donor is linked to one opportunity, by a
 // history that is only added to. A link is a label: it never changes the gift, the pledge or the opportunity. Money that
 // is later refunded or voided stays linked and the reader counts what is left.
 // To renumber: change VERSION here and the version-pinned tests.
 import {driftCheck,repin} from './partyMergeMigrations.js';
 
-const VERSION=106;
+const VERSION=107;
 
 // record_id is the gift or the pledge, so one primary key gives each of them one history and one opportunity at a time.
 // The row is also the receipt of the request that wrote it.
