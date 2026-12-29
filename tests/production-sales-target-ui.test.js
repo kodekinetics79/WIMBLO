@@ -209,3 +209,15 @@ test('an unconfirmed target met by an old sign-in says to check before trying ag
  assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
  assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
 });
+
+test('the two section toggles on Sales are headings with an open or closed mark, not primary buttons',()=>{
+ const read=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
+ assert.match(harness({respond:async()=>({})}).html(),/<h2><button type="button" aria-expanded="false">Team targets<\/button><\/h2>/);
+ assert.match(read('SalesCatalog.jsx'),/<h2><button id="catalog-toggle"/);
+ const css=read('WorkspaceSystem.css'),sections=':is(.sales-targets,.sales-catalog)';
+ assert.ok(css.includes(`.production-main ${sections} button:not([aria-expanded]):not(.catalog-secondary)`),'the filled button rule leaves the toggles alone');
+ assert.ok(css.includes(`.production-main ${sections} h2 button{`));
+ assert.ok(css.includes(`.production-main ${sections} h2 button::after{`));
+ assert.ok(css.includes(`.production-main ${sections} h2 button[aria-expanded=true]::after{`));
+ assert.doesNotMatch(read('SalesTargets.css')+read('SalesCatalog.css'),/h2 button::after/);
+});
