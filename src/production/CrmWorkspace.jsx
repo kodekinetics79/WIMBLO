@@ -173,6 +173,16 @@ function NavigationRail({brandingName,organizationName,synthetic,groups,route,na
 
 function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,searchState,searchResults,clearSearch,selectParty,navigate,labels,memberships,membershipId,onSwitchTenant,synthetic,onReset,routeLabel,groupLabel}){
  const {terms}=useWording(),both=`${lower(terms.person.plural)} and ${lower(terms.organization.plural)}`;
+ const searchRef=useRef(null);
+ useEffect(()=>{
+  const focusSearch=event=>{
+   if(!(event.metaKey||event.ctrlKey)||event.altKey||event.shiftKey||event.key?.toLowerCase()!=='k')return;
+   event.preventDefault();
+   searchRef.current?.focus();
+  };
+  window.addEventListener('keydown',focusSearch);
+  return()=>window.removeEventListener('keydown',focusSearch);
+ },[]);
  return <header className="prod-topbar">
   <button ref={menuRef} className="prod-menu" aria-label={drawer?'Menu, close navigation':'Menu, open navigation'} aria-expanded={drawer} onClick={()=>drawer?closeDrawer():setDrawer(true)}><WorkspaceIcon name="menu" size={20}/><span className="sr-only">Menu</span></button>
   <div className="prod-topbar-context" aria-label={`Current workspace: ${routeLabel}`}>
@@ -182,8 +192,8 @@ function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,se
    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
    onKeyDown={event=>{if(event.key!=='Escape')return;event.preventDefault();clearSearch();event.currentTarget.querySelector('input')?.focus();}}>
    <WorkspaceIcon name="search" size={18}/>
-   <input aria-label={`Search ${both}`} value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder={`Search ${both}`}/>
-   {searchState==='loading'?<small role="status">Searching…</small>:null}
+   <input ref={searchRef} aria-label={`Search ${both}`} aria-keyshortcuts="Control+K Meta+K" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder={`Search ${both}`}/>
+   {searchState==='loading'?<small role="status">Searching…</small>:query?null:<kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(globalThis.navigator?.platform||'')?'⌘K':'Ctrl K'}</kbd>}
    {query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">
     {!searchResults.length?<p>No matching {lower(terms.person.plural)} or {lower(terms.organization.plural)}.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result,terms)}</small></button>)}
    </div>:null}

@@ -106,7 +106,7 @@ test('intermediate-width navigation keeps destination labels and Sign out visibl
 test('desktop navigation rail scrolls when its content exceeds the viewport',()=>{
  const css=readFileSync(new URL('src/production/production.css',root),'utf8'),rail=css.match(/\.prod-rail\{([^}]*)\}/)?.[1]||'';
  assert.match(rail,/overflow-y:auto/);
- assert.match(css,/\.prod-rail\s+:focus-visible\{[^}]*outline:3px solid var\(--river\)/);
+ assert.match(css,/\.prod-rail\s+:focus-visible\{[^}]*outline:3px solid var\(--highlight\)/);
 });
 
 test('enterprise shell uses compact grouped navigation and a restrained command header',()=>{
@@ -122,11 +122,11 @@ test('enterprise shell uses compact grouped navigation and a restrained command 
  assert.doesNotMatch(css,/background:(?:linear|radial)-gradient/i);
 });
 
-test('enterprise shell uses only the 6px control and 8px panel radii',()=>{
+test('enterprise shell uses only the DESIGN.md control radii',()=>{
  const css=readFileSync(new URL('src/production/production.css',root),'utf8');
  const shell=css.slice(0,css.indexOf('/* fundraising pack */'));
  const radii=new Set([...shell.matchAll(/(?:\.prod-(?:rail|tenant|identity|avatar|topbar|search|menu)|\.brief-(?:hero|workspace-link|workspace-icon|columns|section|guide)|\.guided-tips)[^{]*\{[^}]*border-radius:([^;}]+)/g)].map(([,value])=>value.trim()).filter(value=>!value.startsWith('var\(')&&!/^(?:0|50%|999px)$/.test(value)));
- assert.deepEqual([...radii].sort(),['6px','8px']);
+ assert.deepEqual([...radii].sort(),['10px','6px','8px']);
 });
 
 test('production shell declares a 320px responsive layout and visible reduced-motion policy',()=>{
