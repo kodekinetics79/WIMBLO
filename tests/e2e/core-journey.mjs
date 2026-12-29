@@ -40,7 +40,8 @@ async function historyNavigation(page,origin,mobile){
   await page.getByRole('heading',{name:routes[key].heading,exact:true}).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('view'),key==='home'?null:key);
   assert.equal(await currentSection(page),routes[key].label);
-  await page.waitForFunction(()=>document.activeElement.id==='production-main');
+  // The page takes focus; returning to a person's record then moves it to their name once that loads.
+  await page.waitForFunction(()=>document.activeElement.matches('#production-main,#production-main h2[tabindex="-1"]'));
   if(mobile)assert.equal(await page.getByRole('button',{name:'Menu, open navigation',exact:true}).getAttribute('aria-expanded'),'false');
  }
  async function navigate(key){
