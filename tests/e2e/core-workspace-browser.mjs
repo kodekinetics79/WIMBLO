@@ -31,6 +31,9 @@ async function checkPanel(page,panel,{alignStart=false,allowStatusGlyphs=false,a
   }
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  });
+ // With the page behind scrolled, axe places its sticky header over a modal dialog that the browser draws on top of
+ // everything, and then cannot measure contrast. Measure from the top of the page so nothing has to be excused.
+ else if(await panel.evaluate(node=>node.matches(':modal')))await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
  else await panel.scrollIntoViewIfNeeded();
  await page.evaluate(axeSource);
  const failures=await panel.evaluate(async element=>{
