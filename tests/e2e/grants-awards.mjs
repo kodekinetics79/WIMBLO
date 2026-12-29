@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {openPeople,noOverflow,responseFor} from './core-journey.mjs';
-import {button,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
+import {button,checkDialog,checkPanel,createParty,navigate,runWorkspace} from './core-workspace-browser.mjs';
 
 const root='/api/grants',name='Education award',received=120025;
 const dialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
@@ -121,7 +121,7 @@ async function spendAndMeasure(page,path){
  await button(form,'Record spending').press('Enter');
  await form.getByText('Only $2,500.75 is remaining on this award.',{exact:true}).waitFor();
  assert.equal(await amount.getAttribute('aria-invalid'),'true');
- await checkPanel(page,form);
+ await checkDialog(page,form);
  await amount.fill('800.25');
  const {expenditure}=await post(page,form,'Record spending',path+'/expenditures',201);
  assert.equal(expenditure.amountCents,80025);
@@ -137,7 +137,11 @@ async function spendAndMeasure(page,path){
  const updating=dialog(page,'Record update for Students taught');
  await updating.getByLabel(/^Total so far/).fill('45');
  await updating.getByLabel(/^As of/).fill('2025-05-01');
- await checkPanel(page,updating);
+ // axe does not know a modal is drawn above the page, and reports the rows behind it as covering its text. Hide the inert page.
+ const behind=visibility=>updating.evaluate((node,value)=>{for(const other of node.parentElement.children)if(other!==node)other.style.visibility=value;},visibility);
+ await behind('hidden');
+ await checkDialog(page,updating);
+ await behind('');
  await post(page,updating,'Record update',root+'/outcomes/'+outcome.outcomeId+'/updates',201);
  await outcomes.getByRole('row').filter({hasText:'Students taught'}).getByText('45 students').first().waitFor();
  await checkPanel(page,outcomes,{alignStart:true});
