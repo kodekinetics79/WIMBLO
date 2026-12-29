@@ -15,6 +15,8 @@
 .prod-guide-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 .production-shell [data-guide-target]{outline:3px solid var(--data-organization);outline-offset:3px;animation:prod-guide-point 1.2s ease-in-out 3}
 @keyframes prod-guide-point{50%{outline-offset:7px}}
+/* Tab strips scroll, so an outline drawn outside a tab gets cut off: draw it inside. */
+.production-shell [role=tablist] [data-guide-target]{outline-offset:-3px;animation:none}
 .prod-rail nav button>span:first-child{display:block;flex:1;min-width:0}
 .prod-rail nav button{padding-block:4px}
 .prod-rail nav button small{position:absolute;top:5px;right:11px}
