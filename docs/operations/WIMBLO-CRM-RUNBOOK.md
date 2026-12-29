@@ -464,3 +464,7 @@ Schema 103. Run the migration and the role grants together (the normal migrate c
 A report waits under Payments, Online giving, marked as not checked by Wimblo. It posts nothing and sends nothing until a person records it. It works without a Stripe key. The first report also fixes the workspace's Fundraising currency, as a giving page does.
 
 A misused credential can fill the queue, at most 120 requests per address in 5 minutes. Stop its donations or revoke it. Reports already taken cannot be deleted; an owner or administrator dismisses them one at a time, which is also audited.
+
+## Event places and ticket waiting lists
+
+Schema 104. Run the migration and the role grants together (the normal migrate command does both). No new setting, table or grant. It changes what the public event page offers: people waiting for a full ticket type no longer count against the event's capacity, so an event that read as sold out with places empty offers them again. People waiting for a ticket type that still has room keep those places.
