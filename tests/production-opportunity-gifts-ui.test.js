@@ -46,6 +46,8 @@ function screen(props,reply){
  return {calls,
   async mount(){effectsRun();await settle();},
   html:()=>renderToStaticMarkup(tree()),
+  // A stand-in for the form on screen, counting how often it takes focus.
+  watchFocus(){const form=element(n=>n.type==='form','a form'),ref=form.props.ref??form.ref,seen={count:0};ref.current={focus(){seen.count++;}};return seen;},
   async click(label){const node=element(n=>n.type==='button'&&text(n)===label,'button "'+label+'"');assert.ok(!node.props.disabled,label);
    node.props.onClick({preventDefault(){}});await settle();},
   async type(field,value){element(n=>n.props.name===field,'field '+field).props.onChange({target:{name:field,value}});await settle();},
@@ -57,7 +59,7 @@ const fail=(status,code='REQUEST_REFUSED',message='private diagnostic')=>{throw 
 const opportunity={opportunityId:randomUUID(),version:1,name:'Lead gift'};
 const gift=(changes={})=>({recordId:randomUUID(),linkVersion:1,giftType:'cash',giftDate:'2025-07-01',amountCents:10000,currency:'USD',status:'posted',counted:true,...changes});
 const pledge=(changes={})=>({recordId:randomUUID(),linkVersion:1,name:'Five year pledge',amountCents:50000,currency:'USD',status:'active',counted:true,
- receivedCents:20000,toComeCents:30000,...changes});
+ receivedCents:20000,toComeCents:30000,elsewhereCents:0,...changes});
 const cash=gift(),refunded=gift({status:'refunded',counted:false}),promised=pledge();
 const listed={currency:'USD',currencyScale:2,linkable:true,askedCents:100000,receivedCents:30000,pledgedCents:30000,gifts:[cash,refunded],pledges:[promised]};
 const offer={giftId:randomUUID(),version:3,giftType:'cash',giftDate:'2025-08-01',amountCents:4200,currency:'USD'};
@@ -79,7 +81,7 @@ test('the card says asked, received and pledged and why something is not counted
 test('an unusable currency is explained and a failed read is announced',async()=>{
  const yen=screen({},()=>({currency:'JPY',currencyScale:0,linkable:false,askedCents:5000,receivedCents:0,pledgedCents:0,gifts:[],pledges:[]}));
  await yen.mount();
- assert.match(yen.html(),/can’t be compared/);assert.doesNotMatch(yen.html(),/>Link a gift or pledge</);
+ assert.match(yen.html(),/Gifts and pledges can’t be linked to an opportunity in JPY yet\./);assert.doesNotMatch(yen.html(),/>Link a gift or pledge</);
  const broken=screen({},()=>fail(500));
  await broken.mount();
  assert.match(broken.html(),/role="alert"/);assert.match(broken.html(),/>Try again</);assert.doesNotMatch(broken.html(),/private/);
@@ -128,6 +130,22 @@ test('only the confirm button is filled, and an open unlink form replaces the Un
  assert.doesNotMatch(h.html(),/>Unlink</);
  assert.match(h.html(),/<button type="submit" class="prod-primary"[^>]*>Confirm unlink</);
  assert.match(h.html(),/<button type="button" class="prod-secondary"[^>]*>Cancel</);
+});
+
+test('turning the page of choices keeps keyboard focus in the form',async()=>{
+ const h=screen({},path=>path.includes('/eligible')?{...offered,nextOffset:path.endsWith('=0')?50:null}:listed);
+ await h.mount();await h.click('Link a gift or pledge');
+ const focus=h.watchFocus();
+ await h.click('Next page');
+ assert.equal(focus.count,1);
+ await h.click('Previous page');
+ assert.equal(focus.count,2);
+});
+
+test('a pledge payment counted on another opportunity is named',async()=>{
+ const h=screen({},()=>({...listed,pledges:[pledge({amountCents:8000,receivedCents:0,toComeCents:5000,elsewhereCents:3000})]}));
+ await h.mount();
+ assert.match(h.html(),/\$0\.00 paid, \$50\.00 still to come, \$30\.00 counted on another opportunity</);
 });
 
 test('the section appears only with Sales and Fundraising both on and a role that may read',()=>{

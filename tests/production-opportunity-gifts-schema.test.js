@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MIGRATIONS,TENANT_TABLES,applicationRoleGrants,controlPlaneRoleGrants,planMigrations} from '../server/persistence/index.js';
+import {salesScale} from '../shared/salesMoney.js';
 
 const added=MIGRATIONS.find(item=>item.name==='crm-opportunity-gifts');
 
@@ -31,4 +32,10 @@ test('links are installed tenant isolated, insert only and tied to records in th
   'REVOKE ALL PRIVILEGES ON opportunity_gift_links FROM wimblo_app','GRANT SELECT, INSERT ON opportunity_gift_links TO wimblo_app'
  ]);
  assert.ok(!controlPlaneRoleGrants('wimblo_control').some(row=>row.startsWith('GRANT')&&row.includes('opportunity_gift_links')));
+});
+
+test('the database refuses exactly the currencies Sales does not count in hundredths',()=>{
+ const sql=added.statements.join('\n');
+ const listed=[...sql.match(/asked\.currency IN \(([^)]*)\)/)[1].matchAll(/'([A-Z]{3})'/g)].map(match=>match[1]).sort();
+ assert.deepEqual(listed,Intl.supportedValuesOf('currency').filter(code=>salesScale(code)!==2).sort());
 });

@@ -27,7 +27,7 @@ export function createOpportunityGiftsApi(client){
    check(code(data.currency)&&typeof data.linkable==='boolean'&&[data.askedCents,data.receivedCents,data.pledgedCents].every(whole));
    const linked=row=>id(row.recordId)&&positive(row.linkVersion)&&money(row)&&typeof row.counted==='boolean';
    check(Array.isArray(data.gifts)&&data.gifts.every(row=>linked(row)&&day(row.giftDate)));
-   check(Array.isArray(data.pledges)&&data.pledges.every(row=>linked(row)&&typeof row.name==='string'&&whole(row.receivedCents)&&whole(row.toComeCents)));
+   check(Array.isArray(data.pledges)&&data.pledges.every(row=>linked(row)&&typeof row.name==='string'&&whole(row.receivedCents)&&whole(row.toComeCents)&&whole(row.elsewhereCents)));
    return data;
   },
   async eligible(opportunityId,offset,signal){

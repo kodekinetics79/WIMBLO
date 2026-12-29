@@ -97,14 +97,18 @@ export function createOpportunityGiftService({tenantPool,moduleService,auditServ
      (SELECT coalesce(sum(g.amount_cents),0) FROM fundraising_gifts g
        WHERE g.tenant_id=$1 AND g.pledge_id=p.pledge_id AND ${money('g')}) AS paid,
      (SELECT coalesce(sum(g.amount_cents),0) FROM fundraising_gifts g
-       WHERE g.tenant_id=$1 AND g.pledge_id=p.pledge_id AND ${money('g')} AND ${same('g')} AND NOT ${isLinked('g.gift_id')}) AS received
+       WHERE g.tenant_id=$1 AND g.pledge_id=p.pledge_id AND ${money('g')} AND ${same('g')} AND NOT ${isLinked('g.gift_id')}) AS received,
+     (SELECT coalesce(sum(g.amount_cents),0) FROM fundraising_gifts g
+       WHERE g.tenant_id=$1 AND g.pledge_id=p.pledge_id AND ${money('g')} AND ${same('g')} AND ${isLinked('g.gift_id')}
+        AND (SELECT k.opportunity_id FROM opportunity_gift_links k WHERE k.tenant_id=$1 AND k.record_id=g.gift_id
+         ORDER BY k.version DESC LIMIT 1)<>$2) AS elsewhere
     FROM ${linkedHere} JOIN fundraising_pledges p ON p.tenant_id=$1 AND p.pledge_id=x.pledge_id ORDER BY p.start_date DESC,p.pledge_id`,params);
    const shownGifts=gifts.map(row=>({recordId:row.gift_id,linkVersion:row.link_version,giftType:row.gift_type,giftDate:row.gift_date,
     amountCents:cents(row.amount_cents),currency:row.currency,status:row.status,counted:row.counted===true}));
    const shownPledges=pledges.map(row=>{
     const counted=row.counted===true,amount=cents(row.amount_cents);
     return {recordId:row.pledge_id,linkVersion:row.link_version,name:row.name,amountCents:amount,currency:row.currency,status:row.status,counted,
-     receivedCents:counted?cents(row.received):0,
+     receivedCents:counted?cents(row.received):0,elsewhereCents:counted?cents(row.elsewhere):0,
      toComeCents:counted&&row.status!=='cancelled'?Math.max(0,amount-cents(row.paid)):0};
    });
    return {currency:asked.currency,currencyScale:unit(asked),linkable:unit(asked)===2,askedCents:cents(asked.amount_cents),
@@ -154,7 +158,8 @@ export function createOpportunityGiftService({tenantPool,moduleService,auditServ
    if(['fee_payment','in_kind'].includes(found.gift_type))refuse('Fee payments and in-kind gifts are not money toward an ask.');
   }
   if(found.same_donor!==true)refuse('This belongs to a different donor.');
-  if(unit(asked)!==2||found.currency!==asked.currency)refuse('The currency does not match this opportunity.');
+  if(unit(asked)!==2)refuse(`Gifts and pledges cannot be linked to an opportunity in ${asked.currency} yet.`);
+  if(found.currency!==asked.currency)refuse('The currency does not match this opportunity.');
   if(found.covered===true)refuse('This gift pays a linked pledge, so it is already counted there.');
  }
 

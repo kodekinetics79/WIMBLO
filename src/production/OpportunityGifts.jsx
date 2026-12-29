@@ -33,8 +33,8 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
   return ()=>controller.abort();
  },[client,opportunityId,version,attempt]);
  useEffect(()=>{if(error||notice)feedback.current?.focus();},[error,notice]);
- // The button that opened the form leaves the screen, so the form takes focus.
- useEffect(()=>{if(form?.link)panel.current?.focus();},[Boolean(form?.link)]);
+ // The button that opened the form or turned its page leaves the screen, so the form takes focus.
+ useEffect(()=>{if(form?.link)panel.current?.focus();},[Boolean(form?.link),form?.offset]);
  const reload=()=>setAttempt(attempt+1);
 
  async function offer(offset){
@@ -93,7 +93,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
   {notice?<p role="status" tabIndex={-1} ref={feedback}>{notice}</p>:null}
   {error?<p role="alert" tabIndex={-1} ref={feedback}>{error}</p>:null}
   {pending?<button type="button" className="prod-primary" disabled={busy} onClick={()=>send(pending)}>Retry save</button>:null}
-  {data&&!data.linkable?<p>This amount can’t be compared with {many} and pledges. Linking works for currencies with two decimal places.</p>:null}
+  {data&&!data.linkable?<p>{terms.gift.plural} and pledges can’t be linked to an opportunity in {data.currency} yet.</p>:null}
   {data?.linkable?<>
    <p className="opportunity-gifts-totals"><strong><span>{`Asked ${show(data.askedCents,data.currency)} ·`}</span> <span>{`Received ${show(data.receivedCents,data.currency)} ·`}</span> <span>{`Pledged ${show(data.pledgedCents,data.currency)}`}</span></strong></p>
    <p className="opportunity-gifts-hint">Received is money already given. Pledged is money still to come.</p>
@@ -105,7 +105,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
     {data.pledges.map(pledge=>row(pledge,<>
      <span>Pledge · {pledge.name} · {show(pledge.amountCents,pledge.currency)}</span>
      <small>{!pledge.counted?'Not counted: now recorded for a different donor or currency'
-      :`${show(pledge.receivedCents,pledge.currency)} paid, ${show(pledge.toComeCents,pledge.currency)} still to come${pledge.status==='cancelled'?' (cancelled)':''}`}</small>
+      :`${show(pledge.receivedCents,pledge.currency)} paid, ${show(pledge.toComeCents,pledge.currency)} still to come${pledge.elsewhereCents?`, ${show(pledge.elsewhereCents,pledge.currency)} counted on another opportunity`:''}${pledge.status==='cancelled'?' (cancelled)':''}`}</small>
     </>))}
    </ul>:<p>Nothing linked yet.</p>}
    {manage&&!form&&!pending?<button type="button" className="prod-primary" disabled={busy} onClick={()=>offer(0)}>{`Link a ${one} or pledge`}</button>:null}

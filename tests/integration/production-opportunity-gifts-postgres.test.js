@@ -34,6 +34,7 @@ const COVERED=refusal('This gift pays a linked pledge, so it is already counted 
 const UNPOSTED=refusal('Only a posted gift can be linked.');
 const TYPE=refusal('Fee payments and in-kind gifts are not money toward an ask.');
 const CURRENCY=refusal('The currency does not match this opportunity.');
+const UNIT=refusal('Gifts and pledges cannot be linked to an opportunity in JPY yet.');
 
 test('Major gifts, asked against given, across HTTPS and PostgreSQL',async t=>{
  const {origin,accounts,tenantPool}=await createProductionHarness(root,cleanup=>t.after(cleanup),
@@ -122,7 +123,7 @@ test('Major gifts, asked against given, across HTTPS and PostgreSQL',async t=>{
   await owner(path(second),linkGift(payment));
   await owner(path(main),linkPledge(promised));
   const row=(await view(main)).pledges.find(p=>p.recordId===promised.pledgeId);
-  assert.deepEqual([row.receivedCents,row.toComeCents],[0,5000]);
+  assert.deepEqual([row.receivedCents,row.toComeCents,row.elsewhereCents],[0,5000,3000]);
   assert.deepEqual(await money(second),[50000,3000,0]);
   await owner(unlinkPath(main,promised.pledgeId),unlink(1));
   await owner(unlinkPath(second,payment.giftId),unlink(1));
@@ -165,7 +166,7 @@ test('Major gifts, asked against given, across HTTPS and PostgreSQL',async t=>{
   assert.deepEqual(await owner(path(o),linkGift(gone),409),UNPOSTED);
   assert.deepEqual(await owner(path(o),{...linkGift(good),recordVersion:2},409),STALE);
   assert.deepEqual(await owner(path(euro),linkGift(good),409),CURRENCY);
-  assert.deepEqual(await owner(path(yen),linkGift(good),409),CURRENCY);
+  assert.deepEqual(await owner(path(yen),linkGift(good),409),UNIT);
   assert.deepEqual([(await view(yen)).linkable,(await view(yen)).currencyScale],[false,0]);
   assert.deepEqual((await owner(path(yen)+'/eligible')).gifts,[]);
   await owner(path(o),linkGift({giftId:randomUUID(),version:1}),404);
@@ -205,13 +206,15 @@ test('Major gifts, asked against given, across HTTPS and PostgreSQL',async t=>{
    await db.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);
    await db.query(`INSERT INTO opportunity_gift_links(tenant_id,record_id,version,linked,opportunity_id,gift_id,pledge_id,reason,actor_identity_id,request_id,request_sha256,at)
     VALUES($1,$2,$3,true,$4,$2,NULL,NULL,$5,$6,$7,date_trunc('milliseconds',transaction_timestamp()))`,
-    [tenantId,record,row.version??1,o.opportunityId,actor,randomUUID(),'c'.repeat(64)]);
+    [tenantId,record,row.version??1,(row.opportunity??o).opportunityId,actor,randomUUID(),'c'.repeat(64)]);
   });
   const before=await history(),refused=error=>error.detail?.pgCode==='23514';
   await assert.rejects(()=>write({actor:a.staff.identityId}),/require administrator and module access/);
   await assert.rejects(()=>write({recordId:theirs.giftId}),refused);
   await assert.rejects(()=>write({recordId:paying.giftId}),refused);
   await assert.rejects(()=>write({version:3}),refused);
+  const yen=await ask(ada,900,'JPY');
+  await assert.rejects(()=>write({opportunity:yen}),/cannot be linked for this currency/);
   // History is only ever added to: the application's database role has no right to rewrite a row.
   const {rows:[rights]}=await tenantPool.withTenantSession(tenantId,db=>db.query(
    "SELECT has_table_privilege(current_user,'opportunity_gift_links','UPDATE') AS edit"));
@@ -220,6 +223,16 @@ test('Major gifts, asked against given, across HTTPS and PostgreSQL',async t=>{
   assert.deepEqual(await history(),before);
   await write();
   assert.equal((await history()).length,before.length+1);
+ });
+
+ await t.test('two people linking the same gift at once: one link, one plain refusal',async()=>{
+  const contested=await gift(1700),before=(await history()).length;
+  const results=await Promise.allSettled([main,second].map(o=>owner(path(o),linkGift(contested))));
+  assert.deepEqual(results.map(r=>r.status).sort(),['fulfilled','rejected']);
+  const refused=results.find(r=>r.status==='rejected').reason;
+  assert.equal(refused.actual,409);
+  assert.match(refused.message,/already linked/);
+  assert.equal((await history()).length,before+1);
  });
 
  await t.test('staff can read and not link; viewers and other workspaces see nothing; both modules must be on',async()=>{

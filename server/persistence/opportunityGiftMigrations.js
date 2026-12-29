@@ -79,9 +79,14 @@ const guard=`CREATE FUNCTION public.wimblo_crm_opportunity_gift_link_guard() RET
     SELECT p.currency=asked.currency AND public.wimblo_crm_same_person(p.party_id,asked.party_id)
      INTO fits FROM public.fundraising_pledges p WHERE p.tenant_id=NEW.tenant_id AND p.pledge_id=NEW.pledge_id FOR SHARE;
    END IF;
-   -- Only hundredths: no stored scale, in a currency that does not use another one (see shared/salesMoney.js).
-   IF asked.currency_scale IS NOT NULL OR asked.currency IN ('JPY','KRW','VND','CLP','KWD','BHD','OMR','JOD','TND','LYD')
-     OR fits IS DISTINCT FROM true THEN
+   -- Only hundredths: no stored scale, in a currency Sales counts in hundredths. The list is every one that
+   -- shared/salesMoney.js does not; a test keeps the two the same.
+   IF asked.currency_scale IS NOT NULL OR asked.currency IN ('AFN','ALL','BHD','BIF','CLP','COP','DJF','GNF','HUF','IDR','IQD','IRR','ISK',
+     'JOD','JPY','KMF','KPW','KRW','KWD','LAK','LBP','LYD','MGA','MMK','OMR','PKR',
+     'PYG','RWF','SLL','SOS','SYP','TND','UGX','VND','VUV','XAF','XOF','XPF','YER') THEN
+    RAISE EXCEPTION 'Gifts and pledges cannot be linked for this currency yet' USING ERRCODE='23514';
+   END IF;
+   IF fits IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'Only money from the same donor in the same currency can be linked' USING ERRCODE='23514';
    END IF;
   END IF;
