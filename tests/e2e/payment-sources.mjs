@@ -69,16 +69,16 @@ async function buildPosting(page,mobile){
 }
 async function open(page,ctx,initial){
  const listing=responseFor(page,settlements,'GET');
- await enter(page,'Settlements');await read(listing);
+ await enter(page,'Payouts');await read(listing);
  const checking=responseFor(page,ctx.path+'/source','GET');
- await enter(page,'Open settlement');
+ await enter(page,'Open payout');
  assert.deepEqual(await read(checking),initial);
- const panel=region(page,'Source comparison');
+ const panel=region(page,'Compare with your records');
  await panel.getByText(/does not confirm payment/).waitFor();
  await noOverflow(page);return panel;
 }
 async function choose(page,ctx,kind,id){
- const panel=region(page,'Source comparison');
+ const panel=region(page,'Compare with your records');
  const candidates=responseFor(page,ctx.path+'/candidates','GET');
  await enter(panel,kind==='dues'?'Find dues':'Find gifts');
  const response=await candidates;
@@ -108,12 +108,12 @@ async function change(page,ctx,reference,expectedVersion,linked,lose=false){
    await route.abort('failed');
   },{times:1});
   await enter(form,confirm);
-  await region(page,'Source comparison').getByRole('alert').filter({hasText:'Save unconfirmed.'}).waitFor();
+  await region(page,'Compare with your records').getByRole('alert').filter({hasText:'Save unconfirmed.'}).waitFor();
   assert.equal(first.status,200);assert.equal(first.receipt.replayed,false);
-  assert.ok(await button(page,'Refresh settlement').isDisabled());assert.ok(await button(page,'Intents').isDisabled());
+  assert.ok(await button(page,'Refresh payout').isDisabled());assert.ok(await button(page,'Planned payments').isDisabled());
  }
  const post=responseFor(page,path,'POST'),loading=responseFor(page,path,'GET');
- await enter(lose?region(page,'Source comparison'):form,lose?'Retry save':confirm);
+ await enter(lose?region(page,'Compare with your records'):form,lose?'Retry save':confirm);
  const response=await post,body=response.request().postDataJSON(),receipt=await read(response);
  const version=expectedVersion+1;
  assert.deepEqual(body,{requestId:receipt.requestId,expectedVersion,...reference,linked});
@@ -121,7 +121,7 @@ async function change(page,ctx,reference,expectedVersion,linked,lose=false){
  if(first){assert.deepEqual(first.body,body);assert.deepEqual(receipt,{...first.receipt,replayed:true});}
  const expected={settlementId:ctx.settlementId,eligible:true,version,link:linked?{...reference,version,current:true}:null};
  assert.deepEqual(await read(loading),expected);
- await show(region(page,'Source comparison'),linked?'Source matches':'No comparison');
+ await show(region(page,'Compare with your records'),linked?'Record matches':'No comparison');
  await noOverflow(page);return expected;
 }
 // The linked gift says so. Money taken back from the capture asks for a gift refund, confirmed by keyboard.
@@ -164,10 +164,10 @@ async function exercise(page,viewer,account,mobile){
  const state=await change(page,ctx,dues,0,true);
  assert.deepEqual(await fixture(page,ctx.dues+'?page=1'),assessment);
  const load=responseFor(page,payments+'/intents','GET');await page.reload();await read(load);
- const panel=await open(page,ctx,state);await show(panel,'Source matches');
+ const panel=await open(page,ctx,state);await show(panel,'Record matches');
  await fixture(page,ctx.dues+'/1',{action:'void',expectedTermVersion:1,expectedVersion:1,...money,reason:'Assessment correction'});
  const checking=responseFor(page,ctx.path+'/source','GET');await enter(panel,'Refresh comparison');
- const result=await read(checking);assert.deepEqual(result.link,{...state.link,current:false});await show(panel,'Source changed');
+ const result=await read(checking);assert.deepEqual(result.link,{...state.link,current:false});await show(panel,'Record changed');
  await enter(panel,'Remove comparison');await show(dialog(page,'Remove comparison'),ctx.enrollmentId);
  await change(page,ctx,dues,1,false,true);
  const giftPath=fundraising+'/gifts/'+ctx.gift.giftId;

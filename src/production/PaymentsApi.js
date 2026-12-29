@@ -10,9 +10,9 @@ const bool=v=>typeof v==='boolean';
 const line=(v,min,max)=>typeof v==='string'&&v.isWellFormed()&&!/[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u.test(v)&&
  [...v.trim()].length>=min&&v.trim().length<=max;
 
-export const titles={prepare:'New intent',cancel:'Cancel intent',simulate:'Simulate checkout',
- refund:'Simulate refund',dispute:'Simulate dispute',release:'Simulate release',loss:'Simulate loss'};
-export const labels={prepared:'Prepared',cancelled:'Cancelled',simulated:'Simulated'};
+export const titles={prepare:'New planned payment',cancel:'Cancel planned payment',simulate:'Record practice payment',
+ refund:'Record practice refund',dispute:'Record practice dispute',release:'Record dispute won',loss:'Record dispute lost'};
+export const labels={prepared:'Planned',cancelled:'Cancelled',simulated:'Practice payment recorded'};
 export const currencies=Intl.supportedValuesOf('currency').filter(code=>salesScale(code)!==null);
 export const formatMoney=row=>row.currency+' '+formatSalesAmount(row.amountMinor,row.currency);
 const outcomes={prepare:'prepared',cancel:'cancelled',simulate:'simulated',
@@ -20,7 +20,7 @@ const outcomes={prepare:'prepared',cancel:'cancelled',simulate:'simulated',
 const known=value=>['test','disabled'].includes(value);
 const stamp=value=>text(value)&&value.endsWith('Z')&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 const sameMoney=(a,b)=>a.amountMinor===b.amountMinor&&a.currency===b.currency&&a.currencyScale===b.currencyScale;
-function check(ok,message='Could not verify payment intent data.'){if(!ok)throw new Error(message);}
+function check(ok,message='Could not check the planned payment details.'){if(!ok)throw new Error(message);}
 export function accessFor(access){
  const read=Boolean(access?.admin&&['owner','admin'].includes(access.role));
  return {read,write:Boolean(read&&access.writable)};
@@ -41,8 +41,8 @@ function verifyBalances(row,{capturedMinor,refundedMinor,disputedMinor,lostMinor
   capturedMinor-refundedMinor-disputedMinor-lostMinor===availableMinor);
  return totals;
 }
-export const eventNames={capture:'Simulated capture',refund:'Simulated refund',dispute:'Simulated dispute',
- release:'Simulated release',loss:'Simulated loss'};
+export const eventNames={capture:'Practice payment',refund:'Practice refund',dispute:'Practice dispute',
+ release:'Practice dispute won',loss:'Practice dispute lost'};
 
 // Walk verified pages backwards from server totals. A resolved dispute must
 // reopen for exactly the amount originally placed on hold.
@@ -109,7 +109,7 @@ export function paymentCommand(access,provider,action,row,fields={},balances,ter
    amountMinor,currency,currencyScale}};
  }
  const current=record(row);
- check(actionsFor(access,provider,current,balances).includes(action),'Refresh this intent and review its current status.');
+ check(actionsFor(access,provider,current,balances).includes(action),'Refresh this planned payment and check its current status.');
  const body={requestId,expectedVersion:current.version};
  if(action==='refund'||action==='dispute'){
   body.amountMinor=positiveAmount(fields.amount,current.currency);
@@ -170,15 +170,15 @@ export function verifySaved({intent,events},{command,result}){
  const offset=intent.version-result.version;
  if(command.balances){
   check(intent.status==='simulated');
-  if(offset>=25)return 'The earlier simulation is outside this page. Review older events to verify it.';
+  if(offset>=25)return 'The earlier practice step is outside this page. Check older history to confirm it.';
   const event=events[offset],amount=command.body.amountMinor??command.balances.disputedMinor;
   check(event.type===command.action&&event.amountMinor===amount);
  }
- if(offset)return 'Intent saved. A newer decision is shown.';
+ if(offset)return 'Planned payment saved. A newer change is shown.';
  check(intent.status===result.status);
  if(command.balances){
-  return {refund:'Refund simulation recorded.',dispute:'Dispute simulation recorded.',
-   release:'Release simulation recorded.',loss:'Loss simulation recorded.'}[command.action];
+  return {refund:'Practice refund recorded.',dispute:'Practice dispute recorded.',
+   release:'Practice dispute win recorded.',loss:'Practice dispute loss recorded.'}[command.action];
  }
- return {prepared:'Intent prepared.',cancelled:'Intent cancelled.',simulated:'Checkout simulation recorded.'}[result.status];
+ return {prepared:'Planned payment saved.',cancelled:'Planned payment cancelled.',simulated:'Practice payment recorded.'}[result.status];
 }

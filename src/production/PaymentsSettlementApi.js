@@ -8,7 +8,7 @@ const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const results={create:'unmatched',match:'matched',unmatch:'unmatched',post:'posted'};
 export const amountLabels={gross:'Gross',fee:'Fee',refund:'Refunds',loss:'Losses',net:'Net'};
-function check(ok,message='Unable to verify this simulated settlement.'){if(!ok)throw new Error(message);}
+function check(ok,message='Unable to check this practice payout.'){if(!ok)throw new Error(message);}
 function amounts({currency,currencyScale,grossMinor,feeMinor,refundMinor,lossMinor,netMinor}){
  check([0,2,3].includes(currencyScale)&&salesScale(currency)===currencyScale,'Choose a supported currency.');
  check([grossMinor,feeMinor,refundMinor,lossMinor,netMinor].every(integer)&&grossMinor>0,
@@ -61,18 +61,18 @@ export function checkMatch(row,detail,after){
  const {intent,balances,settlement}=detail,posted=row.status==='posted';
  // Once posted, the capture also carries what was refunded, lost or disputed since.
  const {refundedMinor,lostMinor,disputedMinor}=posted&&after||untouched;
- check(intent.status==='simulated'&&balances.disputedMinor===disputedMinor,'Choose a simulated capture with no open dispute.');
+ check(intent.status==='simulated'&&balances.disputedMinor===disputedMinor,'Choose a practice payment with no open dispute.');
  check(intent.currency===row.currency&&intent.currencyScale===row.currencyScale&&intent.amountMinor===row.grossMinor&&
   balances.capturedMinor===row.grossMinor&&balances.refundedMinor===row.refundMinor+refundedMinor&&
   balances.lostMinor===row.lossMinor+lostMinor,
-  'The capture must match the currency, gross, refunds and losses exactly.');
- if(row.status==='unmatched')check(settlement===null,'This capture is already linked to a settlement.');
+  'The practice payment must match the currency, gross, refunds and losses exactly.');
+ if(row.status==='unmatched')check(settlement===null,'This practice payment is already matched to a payout.');
  else check(row.intentId===intent.intentId&&(posted?intent.version>=row.intentVersion:row.intentVersion===intent.version)&&
   settlement?.settlementId===row.settlementId&&
-  settlement.status===row.status&&settlement.version===row.version,'The link changed. Reload the simulated settlement.');
+  settlement.status===row.status&&settlement.version===row.version,'The match changed. Reload the practice payout.');
 }
 export function settlementCommand(access,provider,action,row,detail,fields){
- check(accessFor(access).write&&provider==='test'&&Object.hasOwn(results,action),'Check access to the test provider.');
+ check(accessFor(access).write&&provider==='test'&&Object.hasOwn(results,action),'Check your access to practice payments.');
  const requestId=crypto.randomUUID();
  if(action==='create'){
   check(!row);
@@ -118,12 +118,12 @@ export function verifyReceipt({settlement,events},{command,result}){
  check(settlement.settlementId===result.settlementId&&Object.entries(original).every(([key,n])=>settlement[key]===n));
  const offset=settlement.version-result.version;
  check(offset>=0);
- if(offset>=events.length)return 'The earlier change is outside this page. Check older settlement events.';
+ if(offset>=events.length)return 'The earlier change is outside this page. Check older payout history.';
  const event=events[offset];
  check(event.action===command.action&&event.version===result.version);
  if(command.action==='match')check(event.intentId===command.body.intentId&&event.intentVersion===command.body.intentVersion);
  if(command.action==='post')check(event.intentId===command.row.intentId&&event.intentVersion===command.body.intentVersion);
- if(offset)return 'Simulation saved. A newer version is shown.';
+ if(offset)return 'Practice change saved. A newer version is shown.';
  check(settlement.status===result.status&&settlement.postingId===result.postingId);
- return {create:'Simulated payout recorded.',match:'Simulated payout matched.',unmatch:'Match removed.',post:'Simulation posted internally.'}[command.action];
+ return {create:'Practice payout recorded.',match:'Practice payout matched.',unmatch:'Match removed.',post:'Practice payout marked final.'}[command.action];
 }

@@ -21,7 +21,7 @@ async function read(pending){
 async function banner(page,provider){
  const panel=region(page,'Payments');
  await show(panel,'No money collected.');
- await show(panel,provider==='test'?'Test only':'Not available yet: no payment provider is connected.');
+ await show(panel,provider==='test'?'Practice only':'Not available yet: no payment provider is connected.');
  assert.equal(await panel.getByRole('button',{name:/^(?:pay|charge|collect|capture)\b/i}).count(),0);
  assert.equal(await panel.locator('iframe, input[autocomplete^="cc-"]').count(),0);
  await noOverflow(page);
@@ -29,21 +29,21 @@ async function banner(page,provider){
 
 async function details(page,expected){
  const {intent,provider,events}=expected;
- const panel=region(page,'Intent details');
+ const panel=region(page,'Planned payment details');
  await show(panel,intent.status[0].toUpperCase()+intent.status.slice(1));
  const amount=intent.currency==='KWD'?'KWD 12.346':'JPY 901';
  await panel.getByText(amount,{exact:true}).first().waitFor();
  await banner(page,provider);
- if(intent.status==='prepared'&&intent.partyVersionCurrent&&provider==='test')await button(panel,'Simulate checkout').waitFor();
- else assert.equal(await button(panel,'Simulate checkout').count(),0);
- if(intent.status!=='prepared')assert.equal(await button(panel,'Cancel intent').count(),0);
+ if(intent.status==='prepared'&&intent.partyVersionCurrent&&provider==='test')await button(panel,'Record practice payment').waitFor();
+ else assert.equal(await button(panel,'Record practice payment').count(),0);
+ if(intent.status!=='prepared')assert.equal(await button(panel,'Cancel planned payment').count(),0);
  if(events.length){
-  const rows=region(page,'Test events').getByRole('listitem');
+  const rows=region(page,'Practice history').getByRole('listitem');
   await rows.locator('code').filter({hasText:events[0].eventId}).waitFor();
   assert.equal(await rows.count(),1);
-  await show(rows,'Simulated capture');
+  await show(rows,'Practice payment');
   await show(rows,amount);
- }else assert.equal(await region(page,'Test events').getByRole('listitem').count(),0);
+ }else assert.equal(await region(page,'Practice history').getByRole('listitem').count(),0);
  await noOverflow(page);
 }
 
@@ -64,8 +64,8 @@ async function prepareContact(page,provider,party){
  const simulated=provider==='test';
  const money=simulated?kwd:jpy;
  await banner(page,provider);
- await enter(page,'New intent');
- const form=dialog(page,'New intent');
+ await enter(page,'New planned payment');
+ const form=dialog(page,'New planned payment');
  const search=form.getByRole('searchbox',{name:/^Find a contact/});
  await search.fill(name);
  const match=form.getByRole('button',{name:new RegExp(party.partyId)}).filter({hasText:name});
@@ -80,14 +80,14 @@ async function prepareContact(page,provider,party){
  await amount.and(page.locator(':focus')).waitFor();
  await amount.fill(simulated?'12.346':'901');
  await checkPanel(page,form);
- await enter(form,'Review intent');
- await button(form,'Confirm preparation').waitFor();
+ await enter(form,'Review planned payment');
+ await button(form,'Confirm planned payment').waitFor();
  const review=await form.innerText();
  assert.ok(review.includes(name));
  assert.ok(review.includes(simulated?'KWD 12.346':'JPY 901'));
  const posting=responseFor(page,intents,'POST');
  const opening=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname.startsWith(intents+'/'));
- await enter(form,'Confirm preparation');
+ await enter(form,'Confirm planned payment');
  const response=await posting,result=await read(response);
  const {requestId,intentId}=result;
  assert.deepEqual(response.request().postDataJSON(),{requestId,partyId:party.partyId,partyVersion:party.version,...money});
@@ -107,9 +107,9 @@ async function prepareContact(page,provider,party){
 async function mutate(page,initial,simulate=initial.provider==='test'){
  const {intent,provider}=initial;
  const {intentId}=intent;
- const label=simulate?'Simulate checkout':'Cancel intent';
+ const label=simulate?'Record practice payment':'Cancel planned payment';
  const path=endpoint(intentId),url=path+(simulate?'/simulate':'/cancel');
- await enter(region(page,'Intent details'),label);
+ await enter(region(page,'Planned payment details'),label);
  const form=dialog(page,label);
  let first;
  if(simulate){
@@ -120,7 +120,7 @@ async function mutate(page,initial,simulate=initial.provider==='test'){
    first={body:route.request().postDataJSON(),status:response.status(),result:await response.json()};
    await route.abort('failed');
   },{times:1});
-  await enter(form,'Confirm simulation');
+  await enter(form,'Confirm practice payment');
   await form.getByRole('alert').filter({hasText:'Save unconfirmed.'}).waitFor();
   assert.equal(first.status,200);
   assert.equal(first.result.replayed,false);
@@ -191,9 +191,9 @@ async function persisted(page,expected){
  const response=await searching;
  assert.equal(new URL(response.url()).searchParams.get('q'),query);
  assert.deepEqual(await read(response),expectedList);
- const row=page.getByRole('list',{name:'Payment intents'}).getByRole('listitem').filter({hasText:intent.partyName});
+ const row=page.getByRole('list',{name:'Planned payments'}).getByRole('listitem').filter({hasText:intent.partyName});
  const opening=responseFor(page,endpoint(intent.intentId),'GET');
- await enter(row,'Open intent');
+ await enter(row,'Open planned payment');
  assert.deepEqual(await read(opening),expected);
  await details(page,expected);
 }
@@ -206,8 +206,8 @@ async function disabled(page,viewer,account,mobile){
  assert.deepEqual(await read(listing),{provider:'disabled',intents:[],page:1,hasMore:false});
  await banner(page,'disabled');
  const panel=region(page,'Payments');
- assert.equal(await button(panel,'New intent').count(),0);
- for(const label of ['Intents','Settlements'])assert.equal(await button(panel,label).count(),0);
+ assert.equal(await button(panel,'New planned payment').count(),0);
+ for(const label of ['Planned payments','Payouts'])assert.equal(await button(panel,label).count(),0);
  const attempt=await page.evaluate(async({path,body})=>{
   const me=await (await fetch('/api/auth/me')).json();
   const headers={'Content-Type':'application/json','X-CSRF-Token':me.csrfToken};
@@ -224,7 +224,7 @@ async function staleContact(page,staff,mobile,previous){
  const {intent}=previous;
  const crm='/api/crm/parties/'+intent.partyId;
  const {party}=await page.evaluate(async path=>(await fetch(path)).json(),crm);
- await enter(page,'Back to intents');
+ await enter(page,'Back to planned payments');
  const next=await prepareContact(page,'test',party);
  assert.notEqual(next.intent.intentId,intent.intentId);
 
@@ -243,16 +243,16 @@ async function staleContact(page,staff,mobile,previous){
  assert.equal(revised.status,'active');
 
  const refreshing=responseFor(page,endpoint(next.intent.intentId),'GET');
- await enter(page,'Refresh intent');
+ await enter(page,'Refresh planned payment');
  const stale=await read(refreshing);
  assert.deepEqual(stale,{...next,intent:{...next.intent,partyName:revisedName,partyVersionCurrent:false}});
- const panel=region(page,'Intent details');
+ const panel=region(page,'Planned payment details');
  await panel.getByText(/cancel.+prepare/i).waitFor();
  await details(page,stale);
  await access(page,stale.intent.intentId,'owner',[200,200,409]);
  const cancelled=await mutate(page,stale,false);
  assert.equal(cancelled.intent.status,'cancelled');
- await enter(page,'Back to intents');
+ await enter(page,'Back to planned payments');
  const replacement=await prepareContact(page,'test',revised);
  assert.notEqual(replacement.intent.intentId,stale.intent.intentId);
  return replacement;
@@ -263,7 +263,7 @@ async function cancelWithoutProvider(page,prepared,restartWeb){
  await restartWeb({disablePayments:true});
  const {intentId}=prepared.intent;
  const refreshing=responseFor(page,endpoint(intentId),'GET');
- await enter(page,'Refresh intent');
+ await enter(page,'Refresh planned payment');
  const orphan=await read(refreshing);
  assert.deepEqual(orphan,{...prepared,provider:'disabled'});
  await details(page,orphan);
