@@ -14,20 +14,20 @@ import {GUIDE_EVENT,guideTasks} from './screenGuide.js';
 const SHOWN=5,OPEN_STAGES=['prospect','preparing','submitted'];
 // The jobs offered first, most usual first. Only the ones this person's menu allows are shown.
 const JOBS=['record-gift','add-person','new-case','new-grant','register','record-pledge','add-note','find-person'],JOBS_SHOWN=4;
-const plusDays=(day,days)=>new Date(Date.parse(`${day}T00:00:00Z`)+days*86_400_000).toISOString().slice(0,10);
-const dayOf=(instant,zone)=>toLocal(instant,zone).slice(0,10);
+export const plusDays=(day,days)=>new Date(Date.parse(`${day}T00:00:00Z`)+days*86_400_000).toISOString().slice(0,10);
+export const dayOf=(instant,zone)=>toLocal(instant,zone).slice(0,10);
 const sum=(items,value)=>items.reduce((total,item)=>total+value(item),0);
 // A calendar date is formatted as written; only instants are moved into the workspace's zone first.
-function dateText(day,locale){
+export function dateText(day,locale){
  const format={day:'numeric',month:'short',year:'numeric',timeZone:'UTC'},date=new Date(`${day}T00:00:00Z`);
  try{return new Intl.DateTimeFormat(locale||undefined,format).format(date);}catch{return new Intl.DateTimeFormat(undefined,format).format(date);}
 }
 
 // Every panel is a plain function of one loaded resource, so a failure or retry stays inside its panel.
-function block(title,resource,content){
+export function block(title,resource,content,Heading='h3'){
  const name=title[0].toLowerCase()+title.slice(1);
  return <div className="brief-block" key={title}>
-  <h3>{title}</h3>
+  <Heading>{title}</Heading>
   {resource.status==='loading'?<p role="status" className="brief-note">Loading {name}…</p>
    :resource.status==='error'?<div role="alert" className="brief-failed">
      <p>Couldn’t load {name}. {resource.error?.kind==='forbidden'?'You do not have access.':resource.error?.kind==='unavailable'?'Not available for this organization.':resource.error?.message}</p>
@@ -56,11 +56,11 @@ function trend(series){
 const pace=change=>change===0?'Level with the same date last year':`${Math.abs(change)}% ${change>0?'more':'less'} than by the same date last year`;
 
 // A row is a button only when it can open that record. A list without record links gets one footer button instead.
-function rows(items,empty,more,footer){
+export function rows(items,empty,more,footer,shown=SHOWN){
  if(!items.length)return <p className="brief-note">{empty}</p>;
- const hidden=items.length-SHOWN;
+ const hidden=Math.max(0,items.length-shown);
  return <>
-  <ul className="brief-list">{items.slice(0,SHOWN).map(item=>{
+  <ul className="brief-list">{items.slice(0,shown).map(item=>{
    const Row=item.open?'button':'div';
    return <li key={item.key}>
     <Row {...(item.open?{type:'button',onClick:item.open}:{})} className="brief-row">
@@ -108,8 +108,9 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const due=day=>day<today?`Overdue · ${dateText(day,region)}`:'Due today';
  const attention=[
   work?block('Tasks',tasks,data=>rows(data.rows.map((task,index)=>({...task,index,day:dayOf(task.dueAt,zone)})).filter(task=>task.day<=today)
-   .map(task=>({key:task.index,name:task.title,when:due(task.day)})),'No tasks due.',data.truncated,
-   <button type="button" className="prod-quiet brief-link" onClick={()=>navigate('work')}>Open work timeline</button>)):null,
+   .map(task=>({key:task.index,name:task.title,detail:task.record?.name,when:due(task.day),
+    open:task.record?()=>openRecord(task.record.id):undefined})),'No tasks due.',data.truncated,
+   <button type="button" className="prod-quiet brief-link" onClick={()=>navigate('work')}>See all tasks</button>)):null,
   service?block(`Service ${lower(terms.case.plural)}`,cases,data=>rows(data.cases.map(item=>({key:item.caseId,name:item.subject,detail:item.partyName,
    when:item.dueAt?`Overdue · ${dateText(dayOf(item.dueAt,zone),region)}`:'Overdue',open:()=>navigate('service')})),`No overdue service ${lower(terms.case.plural)}.`,data.hasMore)):null,
   grants?block('Grant milestones',grantSummary,data=>rows(data.upcoming.filter(item=>item.dueDate<=today).map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,

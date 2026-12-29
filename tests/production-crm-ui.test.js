@@ -337,8 +337,8 @@ test('retained-source navigation opens only the matching actual survivor returne
 test('pipeline, timeline and reports expose accessible non-drag workflows and explicit states',()=>{
  const pipeline=renderToStaticMarkup(React.createElement(PipelineBoard,{client:{request:async()=>({})},readOnly:false,initialData:{pipelines:[{pipelineId:'p',name:'Default',stages:[{stageId:'s1',name:'Discovery',position:1},{stageId:'s2',name:'Won',position:2}]}],opportunities:[{opportunityId:'o1',name:'Acme renewal',stageId:'s1',version:1,amountCents:12500,currency:'USD'}]}}));
  assert.match(pipeline,/Move opportunity/);assert.match(pipeline,/Stage/);assert.doesNotMatch(pipeline,/draggable/);
- const timeline=renderToStaticMarkup(React.createElement(RecordTimeline,{client:{request:async()=>({})},subjectId:'p1',initialData:{items:[{kind:'activity',sourceId:'a1',summary:'Met & reviewed',occurredAt:'2026-11-11T10:00:00Z'}],nextCursor:'next'}}));
- assert.match(timeline,/Relationship timeline/);assert.match(timeline,/Load more/);assert.match(timeline,/Met &amp; reviewed/);
+ const timeline=renderToStaticMarkup(React.createElement(RecordTimeline,{client:{request:async()=>({})},subjectId:'p1',name:'Avery',initialData:{items:[{kind:'activity',sourceId:'a1',summary:'Met & reviewed',occurredAt:'2026-11-11T10:00:00Z'}],nextCursor:'next'}}));
+ assert.match(timeline,/<h2[^>]*>History for Avery<\/h2>/);assert.doesNotMatch(timeline,/<h1/);assert.match(timeline,/Load more/);assert.match(timeline,/Met &amp; reviewed/);
  const reports=renderToStaticMarkup(React.createElement(ReportsWorkspace,{client:{request:async()=>({})},writable:true,initialDashboard:{total:0}}));
  assert.match(reports,/Preview people import/);assert.match(reports,/Commit import/);assert.match(reports,/Complete export or refuse/);
 });
