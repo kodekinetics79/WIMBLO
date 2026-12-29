@@ -7,12 +7,13 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {loadFocusModule} from './load-focus-module.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:id==='./workspaceTime.js'?workspaceTime:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const Workspace=component('CrmWorkspace.jsx');
@@ -40,8 +41,8 @@ const event={auditId:'9007199254740997',occurredAt:'2026-01-10T19:23:14.000Z',ac
 const olderCursor='9007199254740997.'+'a'.repeat(43);
 const page=(events=[],nextCursor=null)=>({events,hasMore:!!nextCursor,nextCursor});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function harness(listAuditEvents){
-  const props={client:{listAuditEvents}},values=[],deps=[],cleanup=[];
+function harness(listAuditEvents,view={}){
+  const props={client:{listAuditEvents},...view},values=[],deps=[],cleanup=[];
   let index=0,effects=[];
   const Viewer=component('AuditWorkspace.jsx',{...React,
     useState(initial){
@@ -95,6 +96,12 @@ test('page controls requery each cursor, give keyboard focus a destination and n
   await h.click('Newer events');assert.match(h.html(),/Page 1/);
   await h.click('Older events');await h.click('Refresh');
   assert.deepEqual(queries,[null,olderCursor,null,olderCursor,null]);h.unmount();
+});
+test('audit times are shown in the workspace zone, to the second and named',async()=>{
+  const h=harness(async()=>page([event]),{timeZone:'Asia/Riyadh',locale:'en-GB'});
+  h.html();await tick();
+  assert.match(h.html(),/<time dateTime="2026-01-10T19:23:14.000Z">10 Jan 2026, 22:23:14 Asia\/Riyadh<\/time>/);
+  h.unmount();
 });
 test('expired and denied requests clear previously visible data and never display backend messages',async()=>{
   for(const status of [401,403]){

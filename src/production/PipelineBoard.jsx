@@ -78,7 +78,7 @@ function stageTotal(cards){
  return currencyScale===0||currencyScale===3?currency+' '+formatSalesAmount(sum,currency):formatMoney(sum,currency);
 }
 
-export default function PipelineBoard({client,readOnly=false,canConfigure=false,initialData=null}){
+export default function PipelineBoard({client,readOnly=false,canConfigure=false,initialData=null,timeZone,locale}){
  const {terms}=useWording();
  const one=lower(terms.opportunity.singular),many=lower(terms.opportunity.plural);
  const [data,setData]=useState(initialData),[status,setStatus]=useState(initialData?'ready':'loading');
@@ -301,8 +301,8 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
        {stages.map(option=><option value={option.stageId} key={option.stageId}>{option.name}</option>)}
       </select></label>
       {!writable||!isSalesCurrency(item.currency,item.currencyScale)?null:<button onClick={()=>move(item)} disabled={locked||!moving||moving.id!==item.opportunityId||moving.stageId===item.stageId}>{`Move ${one}`}</button>}
-      {live&&isSalesCurrency(item.currency,item.currencyScale)?<QuoteDrafts setPendingQuoteCount={setPendingQuoteCount} client={client} opportunity={item} readOnly={!writable||locked||item.status!=='open'}/>:null}
-      {live?<StageHistory client={client} opportunity={item} stages={stages}/>:null}
+      {live&&isSalesCurrency(item.currency,item.currencyScale)?<QuoteDrafts setPendingQuoteCount={setPendingQuoteCount} client={client} opportunity={item} readOnly={!writable||locked||item.status!=='open'} timeZone={timeZone} locale={locale}/>:null}
+      {live?<StageHistory client={client} opportunity={item} stages={stages} timeZone={timeZone} locale={locale}/>:null}
      </article>)}{!cards.length?<p className="stage-empty">No {many} in this stage.</p>:null}</div>
     </section>;
    })}</div>

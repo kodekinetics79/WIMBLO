@@ -106,7 +106,7 @@ export function ShiftList({client,opportunity,pinned,revision,write,act,locale,t
  </>;
 }
 
-export function HistoryEntries({items,locale}){
+export function HistoryEntries({items,locale,timeZone}){
  return <ol className="ev-list">{items.map(item=><li className="ev-line" key={item.activityId}>
   <div className="ev-info">
    <strong>{actionLabels[item.action]}{item.displayName?' · '+item.displayName:''}</strong>
@@ -115,16 +115,16 @@ export function HistoryEntries({items,locale}){
    {item.signupId?<small>Signup ID <code>{item.signupId}</code></small>:null}
    <small>Recorded by <code>{item.actorIdentityId}</code></small>
   </div>
-  <Time value={item.at} locale={locale}/>
+  <Time value={item.at} {...{locale,timeZone}}/>
  </li>)}</ol>;
 }
 
-export function HistoryList({client,opportunityId,locale}){
+export function HistoryList({client,opportunityId,locale,timeZone}){
  const pages=usePages((cursor,signal)=>createVolunteerApi(client).history(opportunityId,{cursor},signal),row=>row.activityId);
  useEffect(()=>{pages.reload();return pages.stop;},[client,opportunityId]);
  return <section className="ev-panel" aria-label="Opportunity history">
   <h3>Opportunity history</h3>
-  <HistoryEntries items={pages.items} locale={locale}/>
+  <HistoryEntries items={pages.items} {...{locale,timeZone}}/>
   <LoadMore pages={pages} noun="history entries" one="history entry"/>
  </section>;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {buildSync, transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -70,13 +70,14 @@ test('a skipped time is refused beside the event field and a repeated one is exp
   assert.match(h.html(), /role="alert"[^>]*>2027-03-14 02:30 does not exist/);
 });
 
-test('event times are shown in the workspace zone and recorded history stays UTC', () => {
+test('event times and recorded history are shown in the workspace zone, named', () => {
   const event = {eventId: randomUUID(), name: 'Open day', location: 'Hall', startsAt, endsAt, capacity: 1, status: 'closed',
     version: 1, confirmedCount: 0, waitlistedCount: 0, checkedInCount: 0};
   const detail = {event, ticketTypes: [], registrations: [], history: [{activityId: randomUUID(), action: 'registered', at: startsAt}]};
   const html = markup('EventsWorkspace', 'EventDetail', {detail, access: {write: false}, timeZone: zone, locale: 'en-GB'});
   assert.match(html, /2 Jan 2027, 09:00 Asia\/Riyadh/); assert.match(html, /2 Jan 2027, 11:00 Asia\/Riyadh/);
-  assert.match(html, /2 Jan 2027, 06:00 UTC/);
+  assert.doesNotMatch(html, /UTC/);
+  assert.match(markup('EventsWorkspace', 'EventDetail', {detail, access: {write: false}, locale: 'en-GB'}), /2 Jan 2027, 06:00 UTC/);
 });
 
 test('a follow-up due time is typed and recovered in the workspace zone', async () => {
@@ -261,7 +262,7 @@ test('the workspace hands its configured time zone to every screen with dates an
   new Function('require', 'module', 'exports', code)(id => id === 'react' ? react : id.endsWith('.css') ? {} : wordingModules[id]
     || {__esModule: true, default: stub(id.match(/(\w+)\.\w+$/)?.[1] ?? id)}, module, module.exports);
   const capabilities = {read: true, write: true, export: true};
-  const modules = ['core', 'volunteer', 'events', 'service'].map(code => ({code, name: code, state: 'enabled', capabilities,
+  const modules = ['core', 'volunteer', 'events', 'service', 'grants', 'sales'].map(code => ({code, name: code, state: 'enabled', capabilities,
     config: code === 'core' ? {displayTimezone: zone} : {}}));
   const membership = {membershipId: randomUUID(), tenantId: randomUUID(), role: 'owner', status: 'active', version: 1};
   const party = {partyId: randomUUID(), partyType: 'person', displayName: 'Avery', status: 'active', version: 1};
@@ -278,6 +279,43 @@ test('the workspace hands its configured time zone to every screen with dates an
   assert.equal(screen('people', 'RelationshipWorkspace').timeZone, zone);
   assert.equal(screen('work', 'RecordTimeline').timeZone, zone);
   assert.equal(screen('work', 'WorkTasks').timeZone, zone);
+  assert.equal(screen('audit', 'AuditWorkspace').timeZone, zone);
+  assert.equal(screen('settings', 'WorkspaceConnection').timeZone, zone);
+  assert.equal(screen('settings', 'WorkspaceInvitations').timeZone, zone);
+  assert.equal(screen('security', 'AccountSecurity').timeZone, zone);
+  assert.equal(screen('directory', 'DirectoryWorkspace').timeZone, zone);
+  assert.equal(screen('sales', 'PipelineBoard').timeZone, zone);
+  assert.equal(screen('grants', 'GrantsWorkspace').timeZone, zone);
   // After a reload nothing is selected: the task list is still there and still opens records.
   assert.equal(typeof screen('work', 'WorkTasks', []).openRecord, 'function');
+});
+
+test('a saved moment is formatted the same way everywhere and can keep its seconds', () => {
+  assert.equal(zonedTime('2027-01-02T06:00:05.000Z', zone, 'en-GB', 'medium'), '2 Jan 2027, 09:00:05 Asia/Riyadh');
+});
+
+test('lists under a person date activity by the workspace day', () => {
+  const late = '2027-01-02T22:30:00.000Z';
+  const {LISTS} = load('PersonSection', React);
+  const [activity] = LISTS.timeline;
+  assert.match(activity.row({summary: 'Called', occurredAt: late}, 'en-US', zone), /2027-01-03/);
+  assert.match(activity.row({summary: 'Called', occurredAt: late}, 'en-US'), /2027-01-02/);
+});
+
+test('a volunteer’s recorded history is shown in the workspace zone', () => {
+  const items = [{activityId: randomUUID(), action: 'created', at: startsAt, actorIdentityId: randomUUID()}];
+  const html = markup('VolunteerSchedule', 'HistoryEntries', {items, timeZone: zone, locale: 'en-GB'});
+  assert.match(html, /2 Jan 2027, 09:00 Asia\/Riyadh/);
+});
+
+// PlatformConsole spans organizations.
+// A giving statement's issue day matches the stored PDF, which the server dates in UTC.
+test('no screen prints a saved moment in browser time or as a raw stamp', () => {
+  const folder = new URL('../src/production/', import.meta.url);
+  const forbidden = [/new Date\([^()]*\)\.toLocale(?:Date|Time)?String\((?![^;\n]*timeZone)/, /(?:At|\bat)\)?\??\.slice\(0, ?1[016]\)/,
+    /[>·]\s*\{[\w.]*(?:At|\.at)\}/, /toISOString\(\)\}<\/time>/, /\.replace\('T', ?' '\)[^\n]*UTC/];
+  const found = readdirSync(folder).filter(name => name.endsWith('.jsx') && !['PlatformConsole.jsx', 'FundraisingStatements.jsx'].includes(name))
+    .flatMap(name => readFileSync(new URL(name, folder), 'utf8').split('\n').flatMap((line, index) =>
+      forbidden.some(pattern => pattern.test(line)) ? [`${name}:${index + 1}`] : []));
+  assert.deepEqual(found, []);
 });

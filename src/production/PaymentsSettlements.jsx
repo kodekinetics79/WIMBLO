@@ -6,13 +6,14 @@ import {accessFor,createPaymentsApi,currencies,formatMoney} from './PaymentsApi.
 import {amountLabels,checkMatch,createSettlementsApi,settlementCommand,verifyReceipt} from './PaymentsSettlementApi.js';
 import {salesScale} from '../../shared/salesMoney.js';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {zonedTime} from './workspaceTime.js';
 
 const titles={create:'New practice payout',match:'Match a payment',unmatch:'Remove match',post:'Mark payout final'};
 const confirm={create:'Confirm payout',match:'Confirm match',unmatch:'Confirm removal',post:'Confirm as final'};
 const labels={unmatched:'Unmatched',matched:'Matched',posted:'Final'};
 const changes={create:'Recorded',match:'Matched',unmatch:'Match removed',post:'Marked final'};
 const money=(row,key)=>formatMoney({...row,amountMinor:row[key+'Minor']});
-const date=stamp=><time dateTime={stamp}>{stamp.slice(0,-1).replace('T',' ')} UTC</time>;
+const date=(stamp,access)=><time dateTime={stamp}>{zonedTime(stamp,access.timeZone,access.locale)}</time>;
 function failure(status,cause){
  if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
  if(status===409||status===404)return 'The payout, payment setup or practice payment changed. Reload and review the latest records.';
@@ -55,7 +56,7 @@ function PayoutFields({fields,update}){
  </>;
 }
 
-function CapturePicker({client,row,onSelect,onDenied}){
+function CapturePicker({client,access,row,onSelect,onDenied}){
  const [q,setQ]=useState(''),[view,setView]=useState(null);
  const flight=useRef(null),feedback=useRef(null);
  const hold=useLoadFocus();
@@ -98,7 +99,7 @@ function CapturePicker({client,row,onSelect,onDenied}){
     <div className="pay-headline"><strong>{item.partyName}</strong><strong>{formatMoney(item)}</strong></div>
     {item.recordedName?<div>Recorded under {item.recordedName}</div>:null}
     <small id={'candidate-'+item.intentId}>Planned payment ID <code>{item.intentId}</code> · Version {item.version}</small>
-    <small>Updated {date(item.updatedAt)}</small>
+    <small>Updated {date(item.updatedAt,access)}</small>
     <button type="button" className="prod-secondary" aria-describedby={'candidate-'+item.intentId} onClick={()=>read(list.page,item)}>Review payment</button>
    </li>)}</ul>
    <Pager {...list} open={p=>read(p)}/>
@@ -156,7 +157,7 @@ export function SettlementDialog({action,client,access,provider,row,source,recov
  }
  const back=<button type="button" className="prod-secondary" onClick={close}>{busy||pending?'Keep for retry':'Go back'}</button>;
  return <FundraisingDialog title={titles[action]} idPrefix="pay-settlement" onClose={close}>
-  {picking?<><CapturePicker {...{client,row,onDenied}} onSelect={setCandidate}/><div className="fr-actions">{back}</div></>:
+  {picking?<><CapturePicker {...{client,access,row,onDenied}} onSelect={setCandidate}/><div className="fr-actions">{back}</div></>:
    <form className="pay-form" aria-label={titles[action]} onSubmit={submit}>
     {entering?<PayoutFields fields={fields} update={(key,value)=>{setError('');setFields({...fields,[key]:value});}}/>:<>
      <h3 tabIndex={-1} ref={heading}>Review practice payout</h3>
@@ -181,7 +182,7 @@ export function SettlementDialog({action,client,access,provider,row,source,recov
  </FundraisingDialog>;
 }
 
-function Statement({row}){
+function Statement({row,access}){
  return <div className="pay-summary pay-stack">
   <div className="pay-headline">
    <div className="pay-contact"><strong>{labels[row.status]}</strong><span>Practice payout</span><small>Version {row.version}</small></div>
@@ -190,7 +191,7 @@ function Statement({row}){
   <div className="pay-meta">
    <small>Payout ID <code>{row.settlementId}</code></small>
    {row.postingId?<small>Final record ID <code>{row.postingId}</code></small>:null}
-   <small>Recorded {date(row.createdAt)}</small><small>Updated {date(row.updatedAt)}</small>
+   <small>Recorded {date(row.createdAt,access)}</small><small>Updated {date(row.updatedAt,access)}</small>
   </div>
  </div>;
 }
@@ -265,7 +266,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
    </div>
    {list.settlements.length?<ul className="pay-list pay-directory" aria-label="Payout list">
     {list.settlements.map(item=><li key={item.settlementId}>
-     <div id={'settlement-'+item.settlementId}><Statement row={item}/></div>
+     <div id={'settlement-'+item.settlementId}><Statement row={item} access={access}/></div>
      <div><button type="button" aria-describedby={'settlement-'+item.settlementId} className="prod-secondary"
       onClick={()=>load({id:item.settlementId,listPage})}>Open payout</button></div>
     </li>)}
@@ -280,7 +281,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
    {view.notice?<p tabIndex={-1} ref={focus} role="status" className="pay-saved">{view.notice}</p>:null}
    <div className="pay-panel pay-stack">
     <h2 ref={view.notice||target.version?null:focus} tabIndex={-1}>Payout details</h2>
-    <Statement row={row}/><Breakdown row={row}/>
+    <Statement row={row} access={access}/><Breakdown row={row}/>
     <p>{row.status==='unmatched'?'Unmatched practice amount. No payment is matched and nothing is final.':
      row.status==='matched'?'Check the practice payment before marking the payout final. The payment cannot be changed until you remove the match or mark the payout final.':
      'This practice payout is final. The match cannot be removed. Refunds and disputes can still be recorded on the practice payment.'}</p>
@@ -302,7 +303,7 @@ export default function PaymentsSettlements({client,access,provider,sources,init
     <small>Newest first · Page {detail.page}</small>
     <ol className="pay-list pay-events">{detail.events.map(ev=><li key={ev.version}>
      <div className="pay-line"><strong>{changes[ev.action]}</strong><small>Version {ev.version}</small></div>
-     <div className="pay-meta"><small>Recorded by <code>{ev.actorIdentityId}</code></small><small>{date(ev.at)}</small>
+     <div className="pay-meta"><small>Recorded by <code>{ev.actorIdentityId}</code></small><small>{date(ev.at,access)}</small>
       {ev.intentId?<small>Planned payment ID <code>{ev.intentId}</code> · Version {ev.intentVersion}</small>:null}
      </div>
     </li>)}</ol>

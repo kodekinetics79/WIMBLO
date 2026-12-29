@@ -780,6 +780,14 @@ test('a viewer is offered no write control and a suspended pack reads as read-on
   assert.doesNotMatch(detailMarkup({access:{writable:false,admin:false,readOnly:true}},{detail:detail({milestones:[milestone({status:'completed',completion:done1})]}),reconciliation:reconciliation()}),/Reopen milestone/);
 });
 
+test('grant history and record days are shown in the workspace zone, while calendar dates stay as typed',()=>{
+  const late='2026-12-05T22:00:00.000Z',archived={at:late,byIdentityId:ME,reason:'Superseded'};
+  const markup=detailMarkup({access:{writable:true,admin:false,readOnly:false,timeZone:'Asia/Riyadh'}},{detail:detail({documents:[doc({archived})],giftLinks:[link({linkedAt:late})]}),reconciliation:reconciliation()});
+  assert.match(markup,/Archived 2026-12-06: Superseded/);assert.match(markup,/2026-12-06<\/td>/);
+  assert.match(markup,/Nov 5, 2026, 1:00 PM Asia\/Riyadh/);assert.doesNotMatch(markup,/ UTC/);
+  for(const calendar of ['2026-12-01','2026-09-30','2026-12-20'])assert.ok(markup.includes(calendar),calendar);
+});
+
 test('archiving is offered to owners and admins only, and only for documents not yet archived',()=>{
   assert.doesNotMatch(detailMarkup(),/Archive document/);
   assert.match(detailMarkup({access:{writable:true,admin:true,readOnly:false}}),/Archive document Interim report draft/);

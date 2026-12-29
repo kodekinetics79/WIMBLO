@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as signInAgainModule from '../shared/signInAgain.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 
 const partyId='30000000-0000-4000-8000-000000000001',otherId='30000000-0000-4000-8000-000000000009';
 const at='2026-12-20T12:00:00.000Z';
@@ -39,6 +40,7 @@ function harness(handler,props={}){
    if(dependency.endsWith('.css'))return {};
    if(dependency.endsWith('signInAgain.js'))return signInAgainModule;
    if(dependency.endsWith('loadFocus.js'))return load('loadFocus.js');
+   if(dependency==='./workspaceTime.js')return workspaceTime;
    assert.equal(dependency,'react');return mock;
   },module.exports,module);
   return module.exports;

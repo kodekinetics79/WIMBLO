@@ -506,6 +506,11 @@ const detailProps=(extra={})=>({client:stubClient({}),access:fundraisingAccess(p
   {eventId:ID(61),action:'gift.corrected',actorIdentityId:ID(2),details:{reason:'Fixed the date',changedFields:['giftDate']},at:'2026-11-03T10:00:00.000Z'}],receipts:[]}},...extra});
 const renderDetail=extra=>html(bundle('src/production/GiftDetail.jsx').default,detailProps(extra));
 
+test('gift history times are shown in the workspace zone, named',()=>{
+ assert.match(renderDetail(),/Nov 2, 2026, 10:00 AM UTC/);
+ assert.match(renderDetail({timeZone:'Asia/Riyadh'}),/Nov 2, 2026, 1:00 PM Asia\/Riyadh/);
+});
+
 test('gift detail explains the historical source and shows admins the batch reference for reconciliation',()=>{
  const batchId=ID(99),seed={detail:{gift,receipts:[],events:[{eventId:ID(60),action:'gift.imported',details:{batchId},at:'2026-11-02T10:00:00.000Z'}]}};
  const admin=renderDetail({seed,access:fundraisingAccess(packs.enabled,'admin')});

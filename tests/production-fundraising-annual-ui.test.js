@@ -315,6 +315,8 @@ test('the detail offers issue and void for prepared, void for issued, replace fo
     assert.doesNotMatch(markup,/>Issue annual receipt<|>Void annual receipt<|>Prepare replacement annual receipt</);assert.match(markup,/Print receipt/);
   }
   assert.match(html(Detail,detailProps(annual,{seed:undefined})),/Opening annual receipt/);
+  assert.match(prepared,/<td>Dec 1, 2026, 10:00 AM UTC<\/td>/);
+  assert.match(html(Detail,detailProps(annual,{access:{...access('staff'),timeZone:'Asia/Riyadh'}})),/<td>Dec 1, 2026, 1:00 PM Asia\/Riyadh<\/td>/);
 });
 
 test('a detail action opens its dialog; finishing a replace opens the new receipt and finishing an issue reloads',async()=>{

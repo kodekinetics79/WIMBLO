@@ -87,7 +87,7 @@ test('the screen says what is waiting, keeps the last choices and offers earlier
   assert.match(markup,/<h2[^>]*>Accounting export<\/h2>/);assert.match(markup,/2 gifts in 3 entries, \$123\.45/);
   assert.match(markup,/value="1000"/);assert.match(markup,/value="2026-01-01"/);
   assert.match(markup,/<button type="submit" aria-disabled="false">Create export file<\/button>/);
-  assert.match(markup,/Ada &lt;Lovelace&gt;/);assert.match(markup,/\$235\.45/);assert.match(markup,/Download again<span class="sr-only"> batch 1<\/span>/);
+  assert.match(markup,/Ada &lt;Lovelace&gt;/);assert.match(markup,/<td>Dec 1, 2026, 10:00 AM UTC<\/td>/);assert.match(markup,/\$235\.45/);assert.match(markup,/Download again<span class="sr-only"> batch 1<\/span>/);
 });
 
 test('missing account codes and an empty queue stop the export in words',()=>{

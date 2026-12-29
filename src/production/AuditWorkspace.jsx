@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {zonedTime} from './workspaceTime.js';
 import './AuditWorkspace.css';
 
 const names = new Map([
@@ -59,7 +60,7 @@ function problem(status) {
   return 'We couldn’t load this page of the audit log. Try again or refresh to see the latest events.';
 }
 
-export default function AuditWorkspace({client}) {
+export default function AuditWorkspace({client, timeZone, locale}) {
   const [request, setRequest] = useState({client, cursors: []});
   const [result, setResult] = useState(null);
   const destination = useRef(null);
@@ -123,7 +124,7 @@ export default function AuditWorkspace({client}) {
           <ol aria-label="Audit events" role="list">
             {page.rows.map(({auditId, occurredAt, action, targetType}) =>
               <li key={auditId}>
-                <time dateTime={occurredAt}>{occurredAt.slice(0, 10)} · {occurredAt.slice(11, 19)} UTC</time>
+                <time dateTime={occurredAt}>{zonedTime(occurredAt, timeZone, locale, 'medium')}</time>
                 <strong>{label(action)}</strong>
                 <span><span className="sr-only">Record type </span>{label(targetType)}</span>
               </li>)}

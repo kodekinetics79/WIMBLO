@@ -61,7 +61,7 @@ function client(over={}){
  const calls=[];
  return {calls,request:async(path,options={})=>{calls.push([path,options]);const key=path.split('?')[0];const value=Object.hasOwn(over,key)?over[key]:DATA[key];if(value instanceof Error)throw value;return typeof value==='function'?value(path):value;}};
 }
-const props=(over={})=>({client:client(),navigation:ALL,role:'owner',timeZone:'UTC',locale:'en-GB',now:new Date('2026-12-26T12:00:00Z'),parties:[{partyId:'x'}],partyStatus:'ready',canImport:true,
+const props=(over={})=>({client:client(),navigation:ALL,role:'owner',timeZone:'UTC',browserZone:'UTC',locale:'en-GB',now:new Date('2026-12-26T12:00:00Z'),parties:[{partyId:'x'}],partyStatus:'ready',canImport:true,
  navigate(){},openRecord(){},onAddRelationship(){},onImport(){},onRetryParties(){},...over});
 async function show(given){const h=harness();h.render(given);await h.run();return {h,tree:h.render(given)};}
 
@@ -186,6 +186,18 @@ test('getting started lists the setup an empty workspace still needs and drops e
  assert.doesNotMatch(next,/Set the fundraising currency/);
 
  assert.doesNotMatch(html((await show(props())).tree),/Getting started/);
+});
+
+test('an owner or admin whose times still show in UTC is asked once to choose a time zone',async()=>{
+ const label='Choose your time zone';
+ const page=async over=>html((await show(props({browserZone:'America/Chicago',timeZone:undefined,...over}))).tree);
+ const seen=[],first=await show(props({browserZone:'America/Chicago',timeZone:undefined,navigate:route=>seen.push(route)}));
+ button(first.tree,label).props.onClick();assert.deepEqual(seen,['settings']);
+ assert.equal(html(first.tree).split(label).length,2);
+ // The server writes UTC with any other saved setting, so a stored UTC does not show that anyone chose it.
+ assert.ok((await page({timeZone:'UTC',role:'admin'})).includes(label));
+ for(const over of [{timeZone:'America/Chicago'},{browserZone:'UTC'},{browserZone:'Etc/UTC'},{role:'staff'},{navigation:ALL.map(item=>({...item,writable:item.key!=='settings'}))}])
+  assert.ok(!(await page(over)).includes(label),JSON.stringify(over));
 });
 
 test('getting started never offers setup to someone who cannot do it',async()=>{

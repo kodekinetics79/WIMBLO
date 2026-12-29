@@ -2,6 +2,7 @@ import {signInAgain,unconfirmedSignIn} from '../../shared/signInAgain.js';
 import React, {useEffect, useRef, useState} from 'react';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime,zoneOf} from './workspaceTime.js';
 
 const PAGE_SIZE = 20;
 const SEARCH_LIMIT = 100;
@@ -64,7 +65,7 @@ function validReceipt(result, attempt) {
     && result.source.version === source.version + 1 && result.target.version === target.version + 1;
 }
 
-export default function RelationshipMerge({client, party, writable = false, administrator = false, onMerged, onOpenParty}) {
+export default function RelationshipMerge({client, party, writable = false, administrator = false, onMerged, onOpenParty, timeZone, locale}) {
   const {terms} = useWording();
   const reasonHintId = React.useId();
   const [state, setState] = useState(() => empty(party));
@@ -270,7 +271,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
     <h3>{earlierTitle}</h3>
     <p>Links to other people and organizations, contact details, timeline entries, tasks, notes and documents from before the merge are kept there.</p>
     <ul>{earlier.rows.map(row => {
-      const label = `${row.displayName} · merged ${new Date(row.mergedAt).toLocaleDateString()}`;
+      const label = `${row.displayName} · merged ${new Date(row.mergedAt).toLocaleDateString(locale, {timeZone: zoneOf(timeZone)})}`;
       return <li key={row.partyId}>{onOpenParty ? <button type="button" data-party={row.partyId} onClick={() => openEarlier(row.partyId)}>{label}</button> : label}</li>;
     })}</ul>
     {earlier.more ? <p>Only the most recent are listed.</p> : null}
@@ -309,7 +310,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
         <p>{differing.length ? `These facts differ between the two records: ${differing.map(([name]) => name).join(', ')}.` : 'No differences in the facts shown.'}</p>
         <PartyFacts party={displayed.source} label="Source retained" differs={differs}/>
         <PartyFacts party={displayed.target} label="Survivor" differs={differs}/>
-        {displayed.eligible ? <><p><strong>A merge cannot be undone.</strong> Check which record is the survivor before you confirm.</p><p>Review expires at {new Date(displayed.expiresAt).toLocaleString()}.</p></>
+        {displayed.eligible ? <><p><strong>A merge cannot be undone.</strong> Check which record is the survivor before you confirm.</p><p>Review expires at {zonedTime(displayed.expiresAt, timeZone, locale)}.</p></>
           : <><p role="status">{unavailable} Fix what is listed below, then preview again.</p>
             <ul ref={blockerList} tabIndex={-1} aria-label="Reasons this pair cannot be merged">{displayed.blockers.map(blocker => <li key={blocker.code}>{blocker.message}</li>)}</ul></>}
       </div> : null}

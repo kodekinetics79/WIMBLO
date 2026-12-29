@@ -13,7 +13,7 @@ import {zonedTime} from './workspaceTime.js';
 import './Events.css';
 import './WorkspaceSystem.css';
 
-// Scheduled times pass the workspace zone; recorded activity stamps pass none and stay UTC.
+// Scheduled times and recorded activity stamps are both shown in the workspace zone, and name it.
 function Time({value,locale,timeZone}){
  return <time dateTime={value}>{zonedTime(value,timeZone,locale)}</time>;
 }
@@ -36,7 +36,7 @@ function EventList({events,locale,timeZone,open,write}){
 const PAYMENT_FILTERS=[['unpaid','Not paid',['unpaid','part_paid']],['paid','Paid',['paid']],['refund_due','Holding more than is owed',['refund_due']]];
 const chargesId=registrationId=>'ev-charges-'+registrationId;
 
-export function Attendees({detail,write,act,locale,access={},payments={},retry,charge}){
+export function Attendees({detail,write,act,locale,timeZone,access={},payments={},retry,charge}){
  const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[paid,setPaid]=useState('');
  const paymentNote=useRef(null);
  const tickets=new Map(detail.ticketTypes.map(t=>[t.ticketTypeId,t]));
@@ -76,7 +76,7 @@ export function Attendees({detail,write,act,locale,access={},payments={},retry,c
       {costs?<div className="ev-title">{row.dueMinor?<span>Ticket {money(ticket.currency,row.dueMinor)}</span>:null}
        {code?<span className="ev-badge">{paymentStatusWords('registration',code)}</span>:null}
       </div>:null}
-      <span>{ticket.name} · <Time value={row.checkedInAt||row.cancelledAt||row.createdAt} locale={locale}/></span>
+      <span>{ticket.name} · <Time value={row.checkedInAt||row.cancelledAt||row.createdAt} {...{locale,timeZone}}/></span>
       <small>Record ID <code>{row.partyId}</code></small>
       <small>Registration ID <code>{row.registrationId}</code></small>
      </div>
@@ -115,7 +115,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
    </li>)}</ul>
    {event.status==='closed'?<p className="fr-note">Registration and check-in have ended.</p>:null}
   </div>
-  <Attendees {...{detail,write,act,locale,access,payments,retry,charge}}/>
+  <Attendees {...{detail,write,act,locale,timeZone,access,payments,retry,charge}}/>
   <EventOnlineRegistrations {...{detail,act}} write={access.write} admin={access.admin}/>
   {access.write&&event.checkedInCount>0?<EventFollowUps key={'follow-ups-'+event.eventId} {...{client,event,access,locale,timeZone}}
    rows={registrations.filter(row=>row.status==='checked_in')}/>:null}
@@ -130,7 +130,7 @@ export function EventDetail({client,fundraisingEnabled,detail,access,act,refresh
      <strong>{activityLabels[item.action]}{row?' · '+row.displayName:''}</strong>
      {row?<small>Registration ID <code>{row.registrationId}</code></small>:null}
      {row?.recordedName?<div>Recorded under {row.recordedName}</div>:null}
-    </div><Time value={item.at} locale={locale}/></li>;
+    </div><Time value={item.at} {...{locale,timeZone}}/></li>;
    })}</ol>
   </section>
   {write&&access.admin?<div className="ev-line"><span>Finished registering and checking in attendees?</span>

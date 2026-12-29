@@ -6,6 +6,7 @@ import {formatSalesAmount,isSalesCurrency,salesScaleFields} from '../../shared/s
 import './QuoteDrafts.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 // Keep the modal outside the scrolling board and its clipping and stacking contexts.
 const renderDialog=node=>typeof document==='undefined'?node:createPortal(node,document.body);
@@ -50,7 +51,7 @@ function calculate(rows){
  return {lines,total:sum(lines)};
 }
 
-export default function QuoteDrafts({client,opportunity,readOnly=false,setPendingQuoteCount}){
+export default function QuoteDrafts({client,opportunity,readOnly=false,setPendingQuoteCount,timeZone,locale}){
  const {terms}=useWording(),one=lower(terms.opportunity.singular);
  const {opportunityId,version,ownerVersion=1,currency,status}=opportunity;
  const enabled=Boolean(client&&!client.synthetic&&uuid(opportunityId));
@@ -243,7 +244,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
     </>:history?.drafts.length===0?<p>No quote drafts yet.</p>:null}
     {history?.drafts.map((draft,index)=><details key={draft.version} open={!rows&&index===0}>
      <summary>Draft {draft.version} · {money(draft.totalCents)}</summary>
-     <p><time dateTime={draft.createdAt}>{new Date(draft.createdAt).toLocaleString()}</time> · {terms.opportunity.singular} version {draft.opportunityVersion} · Owner version {draft.ownerVersion}</p>
+     <p><time dateTime={draft.createdAt}>{zonedTime(draft.createdAt,timeZone,locale)}</time> · {terms.opportunity.singular} version {draft.opportunityVersion} · Owner version {draft.ownerVersion}</p>
      <ul className="quote-lines">{draft.lines.map(row=><li key={row.productId}><div>
       <strong>{row.name}</strong><p>{row.sku} · {row.kind} · version {row.productVersion}</p>
       <p>{row.quantity} × {money(row.unitPriceCents)}</p></div><strong>{money(row.lineTotalCents)}</strong>

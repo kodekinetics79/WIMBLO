@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {formatMoney} from './fundraisingMoney.js';
+import {dayOf} from './workspaceTime.js';
 import './PersonSection.css';
 
 // The rest of a person's page: which sections exist comes from the server, and each one then loads on its own,
@@ -12,11 +13,11 @@ const cursor=data=>Boolean(data.nextCursor);
 
 // A row kept on an earlier, merged record says which name it was recorded under.
 const under=name=>name?`, recorded under ${name}`:'';
-const LISTS={
+export const LISTS={
  timeline:[{id:'timeline',title:'Timeline',noun:'timeline entries',info:'Timeline',
   load:(client,partyId,limit,signal)=>client.request(`/crm/subjects/${partyId}/timeline?limit=${limit}`,{signal}),
   rows:data=>data.items||[],more:cursor,key:item=>`${item.kind}-${item.id}-${item.version}`,
-  row:item=>`${item.summary||words(item.kind)}${item.occurredAt?`, ${String(item.occurredAt).slice(0,10)}`:''}`}],
+  row:(item,locale,timeZone)=>`${item.summary||words(item.kind)}${item.occurredAt?`, ${dayOf(item.occurredAt,timeZone)}`:''}`}],
  giving:[
   {id:'gifts',title:'Gifts',noun:'gifts',info:'Giving',load:list('/fundraising/gifts','partyId'),rows:data=>data.gifts||[],more:cursor,key:item=>item.giftId,
    row:(item,locale)=>`Gift, ${formatMoney(item.amountCents,item.currency,locale)}, ${item.giftDate}, ${words(item.status)}${under(item.recordedName)}`},
@@ -41,7 +42,7 @@ function blocksFor(sections){
  });
 }
 
-export function PersonSection({block,state:sectionState,client,partyId,locale,revision,announce,onLostAccess}){
+export function PersonSection({block,state:sectionState,client,partyId,locale,timeZone,revision,announce,onLostAccess}){
  const [request,setRequest]=useState({limit:FIRST,attempt:0}),[result,setResult]=useState({partyId,status:'loading',data:null});
  const sectionRef=useRef(null),listRef=useRef(null),shown=useRef(null),headingId=`person-${block.id}`;
  useEffect(()=>{
@@ -79,7 +80,7 @@ export function PersonSection({block,state:sectionState,client,partyId,locale,re
  if(unavailable)body=<p>{block.info} information is unavailable while the module is paused.</p>;
  else{
   body=<>
-   {rows.length?<ul ref={listRef}>{rows.map(item=><li key={block.key(item)} tabIndex={-1}>{block.row(item,locale)}</li>)}</ul>:null}
+   {rows.length?<ul ref={listRef}>{rows.map(item=><li key={block.key(item)} tabIndex={-1}>{block.row(item,locale,timeZone)}</li>)}</ul>:null}
    {loading?<p>Loading {block.noun}…</p>:null}
    {result.status==='error'?<div className="prod-inline-error" role="alert">Could not load {block.noun}. <button type="button" onClick={()=>setRequest(current=>({...current,attempt:current.attempt+1}))}>Try again</button></div>:null}
    {result.status==='ready'&&!rows.length?<p>No {block.noun} recorded.</p>:null}
@@ -89,7 +90,7 @@ export function PersonSection({block,state:sectionState,client,partyId,locale,re
  return <section ref={sectionRef} className="person-section" aria-labelledby={headingId} aria-busy={loading}><h3 id={headingId} tabIndex={-1}>{block.title}</h3>{body}</section>;
 }
 
-export default function PersonSections({client,partyId,locale,revision,onSections}){
+export default function PersonSections({client,partyId,locale,timeZone,revision,onSections}){
  const [attempt,setAttempt]=useState(0),[result,setResult]=useState({partyId,status:'loading',sections:[]}),[announcement,setAnnouncement]=useState('');
  useEffect(()=>{
   const controller=new AbortController();
@@ -120,7 +121,7 @@ export default function PersonSections({client,partyId,locale,revision,onSection
  const jump=id=>{const heading=document.getElementById(`person-${id}`);heading?.focus();heading?.scrollIntoView?.({block:'start'});};
  return <div className="person-sections">
   {blocks.length?<nav className="person-jump" aria-label="Jump to"><span aria-hidden="true">Jump to:</span>{blocks.map(({block})=><button key={block.id} type="button" onClick={()=>jump(block.id)}>{block.title}</button>)}</nav>:null}
-  {blocks.map(({block,state})=><PersonSection key={`${partyId}-${block.id}`} block={block} state={state} client={client} partyId={partyId} locale={locale} revision={revision} announce={setAnnouncement} onLostAccess={()=>setAttempt(value=>value+1)}/>)}
+  {blocks.map(({block,state})=><PersonSection key={`${partyId}-${block.id}`} block={block} state={state} client={client} partyId={partyId} locale={locale} timeZone={timeZone} revision={revision} announce={setAnnouncement} onLostAccess={()=>setAttempt(value=>value+1)}/>)}
   <p className="sr-only" role="status">{announcement}</p>
  </div>;
 }

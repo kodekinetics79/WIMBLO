@@ -15,7 +15,7 @@ const focusLater=id=>{if(typeof document!=='undefined')setTimeout(()=>document.g
 export default function GrantsWorkspace(props){
   const access=useMemo(()=>grantsAccess(props.modules,props.role),[props.modules,props.role]);
   if(!access.visible)return <section className="fr-workspace gr-workspace">{errorState({kind:'unavailable',message:'Grants is not available for this organization.'},{title:'Grants unavailable'})}</section>;
-  return <GrantsSession {...props} access={access}/>;
+  return <GrantsSession {...props} access={{...access,timeZone:props.timeZone}}/>;
 }
 
 export function GrantsSession({client,access,identityId=null,synthetic=false,seed=null,initialTab=null,initialGrantId=null,locale,today=todayIso()}){
