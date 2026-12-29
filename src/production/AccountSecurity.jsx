@@ -63,7 +63,7 @@ function ProofForm({id,title,hint,fields,submitLabel,onSubmit,refused=refusal}){
 }
 
 // While unsaved codes are on screen, leaveGuard holds a function the shell calls with the move it was about to make.
-export default function AccountSecurity({client,workspaceName,onProfileSaved,onRecoverySaved,leaveGuard}){
+export default function AccountSecurity({client,workspaceName,onProfileSaved,onRecoverySaved,leaveGuard,timeZone,locale}){
  const [leaving,setLeaving]=useState(null),[sessionsRevision,setSessionsRevision]=useState(0);
  const [codes,setCodes]=useState(null),[message,setMessage]=useState(''),[confirming,setConfirming]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState('');
  const status=useRef(null),codesHeading=useRef(null),error=useRef(null);
@@ -137,7 +137,7 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
   <header className="prod-page-head"><div><h1 id="account-security-title">Account security</h1></div></header>
   {message?<p className="prod-notice" role="status" tabIndex={-1} ref={status}>{message}</p>:null}
   {failure?<p className="prod-inline-error" role="alert" tabIndex={-1} ref={error}>{failure}</p>:null}
-  <AccountProfile client={client} workspaceName={workspaceName} onProfileSaved={onProfileSaved} refreshKey={sessionsRevision}>
+  <AccountProfile client={client} timeZone={timeZone} locale={locale} workspaceName={workspaceName} onProfileSaved={onProfileSaved} refreshKey={sessionsRevision}>
    <p>Sign out everywhere else. This session stays signed in.</p>
    <button type="button" onClick={()=>setConfirming(true)}>Sign out other sessions</button>
   </AccountProfile>

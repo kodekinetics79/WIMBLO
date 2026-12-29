@@ -1,16 +1,17 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {useLoadFocus} from './loadFocus.js';
+import {zoneOf} from './workspaceTime.js';
 import './ContactPermissions.css';
 
-const day=value=>new Date(value).toLocaleDateString(undefined,{dateStyle:'medium'});
+const day=(value,timeZone)=>new Date(value).toLocaleDateString(undefined,{dateStyle:'medium',timeZone:zoneOf(timeZone)});
 const answers={
   held:()=>'Do not contact',
   inactive:()=>'Do not contact. This record is inactive.',
   suppressed:()=>'Blocked in Marketing',
-  allowed:at=>'Yes, they agreed on '+day(at),
-  withdrawn:at=>'No, they asked us to stop on '+day(at),
-  withdrawn_earlier:at=>'No, they asked us to stop on an earlier record on '+day(at),
+  allowed:(at,timeZone)=>'Yes, they agreed on '+day(at,timeZone),
+  withdrawn:(at,timeZone)=>'No, they asked us to stop on '+day(at,timeZone),
+  withdrawn_earlier:(at,timeZone)=>'No, they asked us to stop on an earlier record on '+day(at,timeZone),
   unknown:()=>'No answer yet. Do not contact.',
   changed:()=>'The address changed after they agreed. Ask again.'
 };
@@ -19,7 +20,7 @@ const events={grant:'They said yes',withdraw:'They said no',suppress:'Blocked in
 const saved={grant:'Recorded that they said yes.',withdraw:'Recorded that they said no.',hold:'Recorded: do not contact at all.',unhold:'Contact is allowed again. Each answer below still applies.'};
 const initial={data:null,loading:true,failed:false,denied:false,form:null,reason:'',busy:false,error:'',invalid:false,conflict:false,notice:''};
 
-export default function ContactPermissions({client,party,contacts=[],allowed=true,writable=false,administrator=false,onOpenParty}){
+export default function ContactPermissions({client,party,contacts=[],allowed=true,writable=false,administrator=false,onOpenParty,timeZone}){
   const {partyId,status,version}=party;
   const listed=contacts.map(row=>row.contactId+':'+row.version+':'+row.displayValue+':'+row.primary).join();
   const path='/crm/parties/'+encodeURIComponent(partyId);
@@ -156,10 +157,10 @@ export default function ContactPermissions({client,party,contacts=[],allowed=tru
     {data?<>
       {merged?<><p>This record was merged, so it is read only.</p>
         {data.survivorPartyId?<button type="button" disabled={busy} onClick={()=>visit(data.survivorPartyId)}>Open the current record</button>:null}</>:null}
-      {held?<p className="contact-held">Do not contact. Set by {data.hold.setBy} on {day(data.hold.at)}: {data.hold.reason}</p>:null}
+      {held?<p className="contact-held">Do not contact. Set by {data.hold.setBy} on {day(data.hold.at,timeZone)}: {data.hold.reason}</p>:null}
       {data.contacts.length?<ul>{data.contacts.map(row=><li key={row.contactId}>
         <p><strong>{kinds[row.type]??row.type}:</strong> {row.value}</p>
-        <p className="contact-state">{answers[row.state]?.(row.at)??'Do not contact'}</p>
+        <p className="contact-state">{answers[row.state]?.(row.at,timeZone)??'Do not contact'}</p>
         {editable&&administrator&&!held&&row.type==='email'&&!row.primary?<p>A yes can be recorded only for the primary email address.</p>:null}
         {editable&&administrator&&row.noThenYes?<p>To record a new yes, first choose They said no and save, then choose They said yes.</p>:null}
         {editable?<div className="contact-actions">
@@ -173,7 +174,7 @@ export default function ContactPermissions({client,party,contacts=[],allowed=tru
       </div>:null}
       {editable&&form&&!form.contactId?editor():null}
       {data.history?.length?<details><summary>History of answers</summary><ol>{data.history.map((row,index)=><li key={index}>
-        {day(row.at)}: {events[row.action]??row.action}{row.value?' ('+row.value+')':''}, recorded by {row.by}. {row.reason}
+        {day(row.at,timeZone)}: {events[row.action]??row.action}{row.value?' ('+row.value+')':''}, recorded by {row.by}. {row.reason}
       </li>)}</ol></details>:null}
     </>:null}
   </section>;

@@ -6,6 +6,7 @@ import {formatMoney} from './fundraisingMoney.js';
 import {saveBlob} from './FundraisingPdfDownload.jsx';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {zonedTime} from './workspaceTime.js';
 
 // Accounting export (/fundraising/accounting-export): the server decides what is waiting and writes the file; this screen
 // keeps the two choices, starts an export and hands over files.
@@ -62,7 +63,7 @@ export default function FundraisingAccountingExport({client,locale,timeZone,seed
           <caption>Newest first</caption>
           <thead><tr><th scope="col">Batch</th><th scope="col">Created</th><th scope="col">By</th><th scope="col" className="fr-num">Entries</th><th scope="col" className="fr-num">Total</th><th scope="col">File</th></tr></thead>
           <tbody>{batches.map(batch=><tr key={batch.batchId}><th scope="row">{batch.batchNumber}</th>
-            <td>{new Date(batch.createdAt).toLocaleString(locale,{timeZone,dateStyle:'medium',timeStyle:'short'})}</td><td>{batch.createdByName}</td>
+            <td>{zonedTime(batch.createdAt,timeZone,locale)}</td><td>{batch.createdByName}</td>
             <td className="fr-num">{batch.entryCount}</td><td className="fr-num">{money(batch.totalCents,batch.currency)}</td>
             <td><button type="button" className="prod-secondary" aria-disabled={action.busy}
               onClick={()=>run(()=>api.downloadAccountingExport(batch.batchId),()=>`Batch ${batch.batchNumber} downloaded.`)}>Download again<span className="sr-only"> batch {batch.batchNumber}</span></button></td></tr>)}</tbody>

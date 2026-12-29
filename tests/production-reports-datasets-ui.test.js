@@ -124,13 +124,14 @@ test('a paused Core is named on screen too, and a paused owning module is named 
   assert.match(notice([pausedCore,events('suspended',readOnly)]),/^Events is paused\./);
 });
 
-test('event and volunteer timestamps are shown in UTC and labelled so, whatever the workspace time zone',()=>{
+test('event and volunteer timestamps are shown in the workspace time zone and named, while their date filters stay UTC',()=>{
   const clock=new Intl.DateTimeFormat('en-US',{timeZone:'Pacific/Auckland',dateStyle:'medium',timeStyle:'short'});
   for(const dataset of engaged){
     assert.match(REPORT_DATASETS[dataset].dateBasis,/\(UTC\)$/);
-    const text=formatReportCell(REPORT_DATASETS[dataset],dataset==='events'||dataset==='volunteer_hours'?'startsAt':dataset==='volunteer_signups'?'shiftStartsAt':'createdAt',
-      {startsAt:'2026-07-01T23:15:00.000Z',shiftStartsAt:'2026-07-01T23:15:00.000Z',createdAt:'2026-07-01T23:15:00.000Z'},{locale:'en-US',clock});
-    assert.match(text,/^Jul 1, 2026, 11:15\sPM UTC$/,dataset);
+    const cell=zone=>formatReportCell(REPORT_DATASETS[dataset],dataset==='events'||dataset==='volunteer_hours'?'startsAt':dataset==='volunteer_signups'?'shiftStartsAt':'createdAt',
+      {startsAt:'2026-07-01T23:15:00.000Z',shiftStartsAt:'2026-07-01T23:15:00.000Z',createdAt:'2026-07-01T23:15:00.000Z'},{locale:'en-US',clock,zone});
+    assert.match(cell('Pacific/Auckland'),/^Jul 2, 2026, 11:15\sAM Pacific\/Auckland$/,dataset);
+    assert.match(cell(undefined),/^Jul 1, 2026, 11:15\sPM UTC$/,dataset);
   }
 });
 

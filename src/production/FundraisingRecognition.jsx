@@ -6,6 +6,7 @@ import {createFundraisingApi} from './fundraisingApi.js';
 import './FundraisingRecognition.css';
 import {useWording} from './wording.jsx';
 import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
+import {dayOf} from './workspaceTime.js';
 
 
 const kinds={soft_credit:'Soft credit',in_honor:'In honor of',in_memory:'In memory of'};
@@ -70,14 +71,14 @@ function verifyLedger(data,gift,saved){
  }
 }
 
-function Entry({entry,showGift=false}){
+function Entry({entry,showGift=false,timeZone}){
  const {terms}=useWording(),giftWord=terms.gift.singular,person=lower(terms.person.singular);
  return <>
   <div><strong>{entry.displayName}</strong> · {kinds[entry.kind]} · <strong>{statuses[entry.status]}</strong></div>
   <div id={'fr-rec-id-'+entry.recognitionId}>Record ID <code>{entry.partyId}</code></div>
   {showGift?<><div>{giftWord} on {entry.giftDate} · {entry.externalRef||'No external reference'}</div><div>{giftWord} ID <code>{entry.giftId}</code></div></>:null}
-  <div>Added <time dateTime={entry.createdAt}>{entry.createdAt.slice(0,10)}</time>
-   {entry.withdrawnAt?<> · Withdrawn <time dateTime={entry.withdrawnAt}>{entry.withdrawnAt.slice(0,10)}</time> · {entry.reason}</>:null}
+  <div>Added <time dateTime={entry.createdAt}>{dayOf(entry.createdAt,timeZone)}</time>
+   {entry.withdrawnAt?<> · Withdrawn <time dateTime={entry.withdrawnAt}>{dayOf(entry.withdrawnAt,timeZone)}</time> · {entry.reason}</>:null}
   </div>
   {entry.recordedName?<div>Recorded under {entry.recordedName}, an earlier record of this {person}.</div>:null}
   {entry.countedElsewhere?<p>This is a second copy of a credit this {person} already holds, so it is never counted again. The original record remains in history.</p>:
@@ -186,7 +187,7 @@ export function GiftRecognition({client,access,gift,onReload}){
    {!busy&&!pending&&!stale?<button type="button" className="prod-secondary" onClick={()=>load()}>{ledger?'Refresh recognition':'Reload recognition'}</button>:null}
    {ledger&&!pending&&!busy?<><h4>Recognition history</h4>
     {ledger.entries.length?<ol>{ledger.entries.map(entry=><li key={entry.recognitionId}>
-     <Entry entry={entry}/>
+     <Entry entry={entry} timeZone={access.timeZone}/>
      {entry.status!=='withdrawn'&&!withdraw?<button type="button" className="prod-secondary"
       aria-describedby={'fr-rec-id-'+entry.recognitionId} onClick={()=>{reset();setWithdraw(entry.recognitionId);}}>Withdraw</button>:null}
      {entry.recognitionId===withdraw?<form className="fr-form" aria-label="Withdraw recognition" onSubmit={submit}>
@@ -260,7 +261,7 @@ export function RecognitionDirectory({client,access,renderGift}){
   {busy?<p role="status">Loading recognition…</p>:null}
   {error?<p role="alert" className="prod-inline-error fr-inline-error">{error}</p>:null}
   {page?<><p role="status">{page.entries.length?'Showing '+(page.offset+1)+'–'+(page.offset+page.entries.length)+' · Newest first':'No recognition found.'}</p>
-   <ol start={page.offset+1}>{page.entries.map(entry=><li key={entry.recognitionId}><Entry entry={entry} showGift/>
+   <ol start={page.offset+1}>{page.entries.map(entry=><li key={entry.recognitionId}><Entry entry={entry} timeZone={access.timeZone} showGift/>
     {renderGift?<button id={'fr-rec-open-'+entry.recognitionId} type="button" className="prod-secondary"
      onClick={()=>onOpenGift(entry.giftId,entry.recognitionId)}>{`Open ${lower(terms.gift.singular)}`}</button>:null}
    </li>)}</ol>

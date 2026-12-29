@@ -40,7 +40,7 @@ const item=(key,extra={})=>({key,sourceStates:{core:'enabled',fundraising:'enabl
 const listing=(reports=['members_giving','event_then_giving','volunteers_giving','dues_settled'].map(key=>item(key)),events=[{eventId:'e-1',name:'Spring gala',startsAt:'2026-03-04T18:00:00.000Z'}])=>({reports,events});
 const giftRow={personName:'Ada Lovelace',personId:'p-1',giftCount:2,cashTotalText:'USD 12.00',cashTotalMinor:1200,inKindText:'USD 3.50',inKindMinor:350,currency:'USD',currencyScale:2,plans:'Friends',memberSince:'2026-01-01',membershipEnds:'2027-01-01',eventName:'Spring gala',eventStartsAt:'2026-03-04T18:00:00.000Z',checkedInAt:'2026-03-04T18:30:00.000Z'};
 const fail=(status,code,message)=>Object.assign(new Error(message),{status,code});
-function screen({lists=[listing()],answer=()=>({rows:[giftRow],truncated:false,sourceStates:{core:'enabled'}})}={}){
+function screen({view={locale:'en-US'},lists=[listing()],answer=()=>({rows:[giftRow],truncated:false,sourceStates:{core:'enabled'}})}={}){
   const h=hookHarness('src/production/CrossReports.jsx'),calls=[];
   let read=0;
   const client={request:async(path,options={})=>{
@@ -48,7 +48,7 @@ function screen({lists=[listing()],answer=()=>({rows:[giftRow],truncated:false,s
     if(path==='/crm/cross-reports'){const value=lists[Math.min(read++,lists.length-1)];if(value instanceof Error)throw value;return value;}
     const value=answer(path,options.body);if(value instanceof Error)throw value;return value;
   }};
-  const props={client,modules};
+  const props={client,modules,...view};
   let tree=h.render(props);
   const draw=()=>(tree=h.render(props));
   return {calls,draw,tree:()=>tree,async load(){h.effects()[0]();await settle();return draw();},
@@ -104,8 +104,19 @@ test('the event question takes an event and a number of days and says gave after
   tree=await s.run();
   assert.deepEqual(s.calls.at(-1).body,{from:'2026-01-01',to:'2026-12-31',eventId:'e-1',withinDays:14});
   assert.match(textOf(tree),/Gave after attending/);
-  assert.match(textOf(tree),/2026-03-04 18:30 UTC/);
+  assert.match(textOf(tree),/Mar 4, 2026, 6:30 PM UTC/);
   assert.doesNotMatch(textOf(tree),/because of/i);
+});
+
+test('event and check-in times are shown in the workspace zone, named',async()=>{
+  const row={...giftRow,eventName:'Spring gala',eventStartsAt:'2026-03-04T18:00:00.000Z',checkedInAt:'2026-03-04T18:30:00.000Z'};
+  const s=screen({view:{timeZone:'Pacific/Auckland',locale:'en-US'},answer:()=>({rows:[row],sourceStates:{core:'enabled'}})});
+  await s.load();s.choose('event_then_giving');
+  assert.match(textOf(s.tree()),/Spring gala \(2026-03-05\)/);
+  s.change('cross-event','e-1');s.change('cross-from','2026-01-01');s.change('cross-to','2026-12-31');
+  const tree=await s.run();
+  assert.match(textOf(tree),/Mar 5, 2026, 7:30 AM Pacific\/Auckland/);
+  assert.doesNotMatch(textOf(find(tree,node=>node.type==='table')),/UTC/);
 });
 
 test('dates the wrong way round are refused on screen',async()=>{
