@@ -226,9 +226,9 @@ test('navigation groups render only nonempty authorized sections with accessible
   const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{},session:{identity,membership:member},memberships:[member],modules,initialRoute:'home',initialParties:[]}));
   const nav=html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...nav.matchAll(/role="group" aria-label="([^"]+)"/g)].map(match=>match[1]),['Workspace','Giving &amp; growth','Management']);
-  assert.match(nav,/aria-current="page"[^>]*><span>Operating brief<\/span>/);
-  assert.match(html,/class="prod-topbar-context"[^>]*aria-label="Current workspace: Operating brief"/);
-  assert.match(html,/Current workspace<\/span><strong>Operating brief<\/strong><small>Workspace<\/small>/);
+  assert.match(nav,/aria-current="page"[^>]*><span>Home<\/span>/);
+  assert.match(html,/class="prod-topbar-context"[^>]*aria-label="Current workspace: Home"/);
+  assert.match(html,/Current workspace<\/span><strong>Home<\/strong><small>Workspace<\/small>/);
   assert.match(nav,/Sales<\/span>.*?Read-only/);
   assert.doesNotMatch(nav,/Automation|Payments|Intelligence|Workspace settings|Audit log/);
  }
@@ -315,7 +315,7 @@ test('production workspace renders an operating brief, escaped content and expli
  const hostileMarkup='<'+ 'img onerror=alert(1)>';
  const render=route=>renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:route,initialParties:[{partyId:'p1',displayName:hostileMarkup,partyType:'person'}]}));
  const html=render('home'),people=render('people');
- assert.match(html,/Today’s operating brief/);
+ assert.match(html,/<h1>Welcome/);
  assert.match(html,/Search people and organizations/);
  assert.match(html,/Skip to workspace/);
  assert.match(people,/&lt;img onerror=alert\(1\)&gt;/);
@@ -361,7 +361,7 @@ test('mobile navigation is hidden while closed and exposes keyboard-safe drawer 
  const html=renderToStaticMarkup(React.createElement(CrmWorkspace,{client:{request:async()=>({})},session:{identity,membership},memberships:[membership],modules,initialRoute:'home',initialParties:[],initialMobile:true}));
  assert.match(html,/aria-label="Workspace navigation"[^>]*aria-hidden="true"[^>]*inert=""/);
  assert.match(html,/aria-label="Workspace sections"/);
- assert.match(html,/class="prod-topbar-context"[^>]*aria-label="Current workspace: Operating brief"/);
+ assert.match(html,/class="prod-topbar-context"[^>]*aria-label="Current workspace: Home"/);
  assert.match(html,/class="prod-org-switch"/);
  assert.match(html,/class="brief-primary"/);
  assert.match(html,/aria-label="Menu, open navigation"[^>]*aria-expanded="false"/);

@@ -49,7 +49,7 @@ export function navigationForModules(modules,role,terms=resolveTerms()){
  const intelligence=byCode.get('intelligence'),payments=byCode.get('payments'),service=byCode.get('service'),membership=byCode.get('membership'),marketing=byCode.get('marketing'),events=byCode.get('events'),volunteer=byCode.get('volunteer');
  const items=[];
  if(moduleAllows(core,'read'))items.push(
-  {key:'home',label:'Operating brief',writable:roleWrites&&moduleAllows(core,'write')},
+  {key:'home',label:'Home',writable:roleWrites&&moduleAllows(core,'write')},
   {key:'people',label:`${terms.person.plural} & ${lower(terms.organization.plural)}`,writable:roleWrites&&moduleAllows(core,'write')},
   {key:'work',label:'Work timeline',writable:roleWrites&&moduleAllows(core,'write')},
   {key:'reports',label:'Reports & data',writable:roleWrites&&moduleAllows(core,'write')}
@@ -487,7 +487,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>{banner}</div>
   <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{pendingLink?null:<ScreenGuide key={membershipId} route={route} navigation={labelled} role={session.membership.role} canImport={canImport} navigate={navigate}/>}<div className="prod-route" key={`page-${route}`}><ScreenSuspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
  <header className="prod-page-head">
-  <div><h1>Today’s operating brief</h1>
+  <div><h1>Welcome{session.identity.displayName?`, ${session.identity.displayName}`:''}</h1>
    <p>{todayLine(config)}{viewer?' · Read-only access':''}</p>
   </div>
   {navigation.some(item=>item.key==='people'&&item.writable)?<div className="brief-actions">

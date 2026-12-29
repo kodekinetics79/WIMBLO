@@ -8,6 +8,9 @@ import * as fundraisingApi from '../src/production/fundraisingApi.js';
 import * as fundraisingLabels from '../src/production/fundraisingLabels.js';
 import * as fundraisingMoney from '../src/production/fundraisingMoney.js';
 import * as workspaceTime from '../src/production/workspaceTime.js';
+import * as screenGuide from '../src/production/screenGuide.js';
+import * as performanceData from '../src/production/performanceData.js';
+import * as fundraisingDonors from '../src/production/fundraisingDonors.js';
 import {wordingModules} from './wording-test-support.js';
 
 // The brief keeps every hook in one component, so this small harness can run its loads and render the result.
@@ -16,7 +19,7 @@ function harness(){
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
   useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};
  const load=path=>{const module={exports:{}},code=transformSync(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?mock:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:wordingModules[id];
+  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.')}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:wordingModules[id];
   new Function('require','module','exports',code)(require,module,module.exports);return module.exports;};
  const Brief=load('src/production/OperatingBrief.jsx').default;
  return {render(props){index=0;effects=[];return Brief(props);},run:async()=>{effects.forEach(fn=>fn());await new Promise(resolve=>setTimeout(resolve,0));}};
@@ -44,13 +47,19 @@ const DATA={
  '/service/overview':{totals:{open:6,waiting:2,closed:9,unassigned:1,overdue:1,escalated:0,mine:3},queues:[{queueId:'q1'}]},
  '/grants/summary':grants,
  '/fundraising/pledges':{pledges:[{pledgeId:'p1',partyId:DONOR,name:'Annual pledge',currency:'EUR',overdueCents:5000},{pledgeId:'p2',partyId:'b',name:'Paid up pledge',currency:'EUR',overdueCents:0}]},
- '/fundraising/summary':{summary},
+ '/fundraising/summary':path=>path.includes('groupBy=month')
+  ?{summary:{currency:'EUR',rows:[{key:'2025-08',cashCents:100000},{key:'2026-08',cashCents:100000},{key:'2026-12',cashCents:23456}],totals:{cashCents:path.includes('to=2025-12-26')?100000:223456}}}
+  :path.includes('groupBy=campaign')?{summary:{currency:'EUR',rows:[{key:'c-1',cashCents:6400000}]}}:{summary},
+ '/fundraising/settings':{settings:{configured:true,fiscalYearStartMonth:7,currency:'EUR'}},
+ '/fundraising/campaigns':{campaigns:[{campaignId:'c-1',name:'Year-end appeal',status:'active',goalCents:10000000,currency:'EUR'}]},
+ '/fundraising/gifts':{gifts:[{giftId:'g-1',partyId:DONOR,giftDate:'2026-12-20',amountCents:150000,currency:'EUR'}]},
+ [`/crm/parties/${DONOR}`]:{party:{displayName:'Margaret Ellison'}},
  '/fundraising/designations':{designations:[{designationId:'d1'}]},
  '/crm/members':{members:[{identityId:'1'},{identityId:'2'}]}
 };
 function client(over={}){
  const calls=[];
- return {calls,request:async(path,options={})=>{calls.push([path,options]);const key=path.split('?')[0];const value=Object.hasOwn(over,key)?over[key]:DATA[key];if(value instanceof Error)throw value;return typeof value==='function'?value():value;}};
+ return {calls,request:async(path,options={})=>{calls.push([path,options]);const key=path.split('?')[0];const value=Object.hasOwn(over,key)?over[key]:DATA[key];if(value instanceof Error)throw value;return typeof value==='function'?value(path):value;}};
 }
 const props=(over={})=>({client:client(),navigation:ALL,role:'owner',timeZone:'UTC',locale:'en-GB',now:new Date('2026-12-26T12:00:00Z'),parties:[{partyId:'x'}],partyStatus:'ready',canImport:true,
  navigate(){},openRecord(){},onAddRelationship(){},onImport(){},onRetryParties(){},...over});
@@ -60,7 +69,9 @@ test('needs attention lists overdue and due-today work from each admitted source
  const given=props(),{tree}=await show(given),page=html(tree);
  assert.match(page,/Needs attention/);
  for(const text of ['Call the venue','Send minutes','Housing referral','Sam Lee','Interim report','Budget due','Annual pledge','€50.00'])assert.ok(page.includes(text),text);
- assert.doesNotMatch(page,/Next week task|Far milestone|Paid up pledge/);
+ const attention=html(nodes(tree).find(node=>node.props?.['aria-labelledby']==='brief-attention-heading'));
+ assert.doesNotMatch(attention,/Next week task|Far milestone|Paid up pledge/);
+ assert.doesNotMatch(page,/Next week task|Paid up pledge/);
  assert.match(page,/Due today/);assert.match(page,/Overdue/);
  const paths=given.client.calls.map(([path])=>path);
  assert.ok(paths.includes('/service/cases?status=unresolved&attention=overdue'));
@@ -83,13 +94,44 @@ test('every attention row opens its record or screen',async()=>{
  assert.equal(button(tree,'Call the venue'),undefined,'a task has no record link, so it is not a button');
 });
 
-test('the snapshot shows the two latest fiscal years, grant applications and case counts from the server figures',async()=>{
+test('the banner shows what came in this fiscal year, against last year, with the campaign goal and open figures',async()=>{
  const page=html((await show(props())).tree);
- assert.match(page,/2026–2027/);assert.match(page,/2025–2026/);assert.doesNotMatch(page,/2023–2024/);
- assert.match(page,/€1,234\.56/);assert.match(page,/€2,500\.00/);
+ assert.match(page,/Raised this fiscal year/);assert.match(page,/€1,234\.56/);
+ assert.match(page,/23% more than by the same date last year/);
+ assert.match(page,/2 gifts from 2 donors/);
+ assert.match(page,/Year-end appeal/);assert.match(page,/€64,000\.00 of €100,000\.00/);assert.match(page,/64% of goal/);
  assert.match(page,/Open applications/);assert.match(page,/€60\.00/);
  assert.match(page,/Awarded, last 365 days/);assert.match(page,/€5,000\.00/);
  assert.match(page,/Unassigned/);assert.match(page,/Assigned to you/);
+});
+
+test('gifts by month, the latest gifts and what is coming up each have their own panel',async()=>{
+ const seen=[],given=props({openRecord:id=>seen.push(id)}),{tree}=await show(given),page=html(tree);
+ assert.match(page,/Monthly chart for 2026–2027/);
+ assert.match(page,/Recent gifts/);assert.match(page,/Margaret Ellison/);assert.match(page,/€1,500\.00/);
+ button(tree,'Margaret Ellison').props.onClick();
+ assert.deepEqual(seen,[DONOR]);
+ const soon=html(nodes(tree).find(node=>node.props?.['aria-labelledby']==='brief-soon-heading'));
+ assert.match(soon,/Far milestone/);assert.doesNotMatch(soon,/Interim report|Budget due/);
+ assert.ok(given.client.calls.some(([path])=>path==='/fundraising/gifts?status=posted&limit=5'));
+});
+
+test('home asks what the person wants to do, in plain words, and starts the walk-through',async()=>{
+ const asked=[],previous={window:globalThis.window,CustomEvent:globalThis.CustomEvent};
+ globalThis.window={dispatchEvent:event=>asked.push([event.type,event.detail])};
+ try{
+  const {tree}=await show(props()),page=html(tree);
+  assert.match(page,/What would you like to do\?/);
+  button(tree,'Record a gift').props.onClick();
+  button(tree,'Add a person or organization').props.onClick();
+  assert.deepEqual(asked,[['wimblo:guide','record-gift'],['wimblo:guide','add-person']]);
+ }finally{globalThis.window=previous.window;}
+});
+
+test('someone who can only read is offered no job that changes anything',async()=>{
+ const page=html((await show(props({role:'viewer',canImport:false,navigation:ALL.map(item=>({...item,writable:false}))}))).tree);
+ assert.doesNotMatch(page,/Record a gift|Add a person or organization|Add a grant application/);
+ assert.match(page,/Find a person or organization/);
 });
 
 test('only admitted modules are asked for and shown',async()=>{
@@ -101,7 +143,7 @@ test('only admitted modules are asked for and shown',async()=>{
 
 test('each panel has its own loading state',()=>{
  const page=html(harness().render(props()));
- for(const name of ['tasks','service cases','grant milestones','pledges','giving','grant applications','case counts'])assert.match(page,new RegExp('role="status"[^>]*>Loading '+name));
+ for(const name of ['tasks','service cases','grant milestones','pledges','giving','grant applications','case counts','gifts by month','recent gifts'])assert.match(page,new RegExp('role="status"[^>]*>Loading '+name));
 });
 
 test('one failing endpoint leaves the other panels and offers a retry of that one',async()=>{
@@ -119,7 +161,8 @@ test('one failing endpoint leaves the other panels and offers a retry of that on
 test('panels with nothing to report say so without inventing figures',async()=>{
  const empty=client({'/crm/due-tasks':{rows:[],truncated:false},'/service/cases':{cases:[]},'/service/overview':{totals:{open:0,waiting:0,closed:0,unassigned:0,overdue:0,escalated:0,mine:0},queues:[{queueId:'q'}]},
   '/grants/summary':{pipeline:[],decisionsLast365:[],milestones:{open:0,overdue:0,dueNext30:0,completedLast30:0},upcoming:[]},'/fundraising/pledges':{pledges:[]},
-  '/fundraising/summary':{summary:{currency:null,rows:[],totals:{giftCount:0,donorCount:0,totalCents:0}}}});
+  '/fundraising/summary':{summary:{currency:null,rows:[],totals:{giftCount:0,donorCount:0,totalCents:0}}},
+  '/fundraising/settings':{settings:{configured:false}},'/fundraising/campaigns':{campaigns:[]},'/fundraising/gifts':{gifts:[]}});
  const page=html((await show(props({client:empty}))).tree);
  assert.match(page,/No tasks due/);assert.match(page,/No overdue service cases/);assert.match(page,/No milestones due/);assert.match(page,/No overdue pledges/);
  assert.match(page,/No gifts recorded/);assert.match(page,/No grant applications/);
@@ -184,7 +227,8 @@ test('a capped page from the server is never presented as the whole list',async(
 
 test('giving shows money received and names in-kind value separately',async()=>{
  const rows=[{key:'y',label:'2026–2027',giftCount:2,donorCount:2,cashCents:100000,noncashCents:5000000,totalCents:5100000}];
- const page=html((await show(props({client:client({'/fundraising/summary':{summary:{...summary,rows}}})}))).tree);
+ const month={summary:{currency:'EUR',rows:[{key:'2026-08',cashCents:100000}],totals:{cashCents:100000}}};
+ const page=html((await show(props({client:client({'/fundraising/summary':path=>path.includes('groupBy=month')?month:{summary:{...summary,rows:rows.map(row=>({...row,key:'2026–2027'}))}}})}))).tree);
  assert.match(page,/€1,000\.00/);assert.match(page,/plus €50,000\.00 in kind/);assert.doesNotMatch(page,/51,000/);
 });
 

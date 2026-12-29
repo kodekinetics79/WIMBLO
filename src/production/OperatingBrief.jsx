@@ -4,8 +4,15 @@ import {formatMoney} from './fundraisingMoney.js';
 import {toLocal,zoneOf} from './workspaceTime.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {createFundraisingApi} from './fundraisingApi.js';
+import {createDonorDirectory} from './fundraisingDonors.js';
+import {loadCampaigns,loadGiving} from './performanceData.js';
+import {GivingTrend} from './PerformanceDashboard.jsx';
+import {GUIDE_EVENT,guideTasks} from './screenGuide.js';
 
 const SHOWN=5,OPEN_STAGES=['prospect','preparing','submitted'];
+// The jobs offered first, most usual first. Only the ones this person's menu allows are shown.
+const JOBS=['record-gift','add-person','new-case','new-grant','register','record-pledge','add-note','find-person'],JOBS_SHOWN=4;
 const plusDays=(day,days)=>new Date(Date.parse(`${day}T00:00:00Z`)+days*86_400_000).toISOString().slice(0,10);
 const dayOf=(instant,zone)=>toLocal(instant,zone).slice(0,10);
 const sum=(items,value)=>items.reduce((total,item)=>total+value(item),0);
@@ -28,6 +35,17 @@ function block(title,resource,content){
    :content(resource.data)}
  </div>;
 }
+
+// Running totals for this year and last, drawn small; the chart below carries the figures.
+function trend(series){
+ const running=key=>series.reduce((line,row)=>row[key]===null?line:[...line,(line.at(-1)??0)+row[key]],[]);
+ const prior=running('prior'),current=running('current'),top=Math.max(1,...prior,...current);
+ const points=line=>line.map((value,index)=>`${index*300/11},${52-value/top*48}`).join(' ');
+ return <svg className="home-trend" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+  <polyline className="home-trend-prior" points={points(prior)}/><polyline className="home-trend-current" points={points(current)}/>
+ </svg>;
+}
+const pace=change=>change===0?'Level with the same date last year':`${Math.abs(change)}% ${change>0?'more':'less'} than by the same date last year`;
 
 // A row is a button only when it can open that record. A list without record links gets one footer button instead.
 function rows(items,empty,more,footer){
@@ -68,6 +86,16 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const giving=useResource(get(fundraising,'/fundraising/summary?groupBy=fiscal_year',result=>result.summary),[client,fundraising]);
  const designations=useResource(get(writes('fundraising'),'/fundraising/designations',result=>result.designations),[client,writes('fundraising')]);
  const members=useResource(get(role==='owner'&&has('settings'),'/crm/members',result=>result.members),[client,role]);
+ const monthly=useResource(async signal=>fundraising?loadGiving(createFundraisingApi(client),today,{locale:region,signal}):null,[client,fundraising,today,region]);
+ const campaigns=useResource(async signal=>fundraising?loadCampaigns(createFundraisingApi(client),{signal}):null,[client,fundraising]);
+ // Gift rows carry only the person's id, so their names are looked up before the list is shown.
+ const latest=useResource(async signal=>{
+  if(!fundraising)return null;
+  const {gifts}=await createFundraisingApi(client).listGifts({status:'posted',limit:SHOWN},{signal}),directory=createDonorDirectory(client);
+  const who=gift=>gift.personPartyId??gift.partyId;
+  await directory.lookup(gifts.map(who),signal);
+  return gifts.map(gift=>({...gift,donorId:who(gift),donor:directory.nameOf(who(gift))||terms.donor.singular}));
+ },[client,fundraising]);
 
  const due=day=>day<today?`Overdue · ${dateText(day,region)}`:'Due today';
  const attention=[
@@ -85,23 +113,48 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  ].filter(Boolean);
 
  const count=(number,one,many)=>`${number} ${lower(number===1?one:many)}`;
- const snapshot=[
-  fundraising?block('Giving',giving,data=>data.currency&&data.rows.length?<>
-   {figures(data.rows.slice(-2).reverse().map(row=>[row.label,formatMoney(row.cashCents??row.totalCents,data.currency,region),
-    `${count(row.giftCount,terms.gift.singular,terms.gift.plural)} from ${count(row.donorCount,terms.donor.singular,terms.donor.plural)}${row.noncashCents?`, plus ${formatMoney(row.noncashCents,data.currency,region)} in kind`:''}`]))}
-   <button type="button" className="prod-quiet brief-link" onClick={()=>navigate('fundraising')}>Open fundraising</button>
-  </>:<p className="brief-note">No {lower(terms.gift.plural)} recorded.</p>):null,
-  grants?block('Grant applications',grantSummary,data=>data.pipeline.length||data.decisionsLast365.length?<>
-   {figures([...data.pipeline.map(({currency,stages})=>['Open applications',formatMoney(sum(OPEN_STAGES,stage=>stages[stage].requestedCents),currency,region),count(sum(OPEN_STAGES,stage=>stages[stage].count),'application','applications'),currency]),
-    ...data.decisionsLast365.map(item=>['Awarded, last 365 days',formatMoney(item.awardedCents,item.currency,region),`${item.awardedCount} awarded`,item.currency])]
-    .map(([label,value,detail,currency])=>[data.pipeline.length>1||data.decisionsLast365.length>1?`${label} (${currency})`:label,value,detail]))}
-   <button type="button" className="prod-quiet brief-link" onClick={()=>navigate('grants')}>Open grants</button>
-  </>:<p className="brief-note">No grant applications.</p>):null,
-  service?block(`${terms.case.singular} counts`,overview,data=><>
-   {figures([['Open',data.totals.open],['Waiting',data.totals.waiting],['Overdue',data.totals.overdue],['Escalated',data.totals.escalated],['Unassigned',data.totals.unassigned],['Assigned to you',data.totals.mine]])}
-   <button type="button" className="prod-quiet brief-link" onClick={()=>navigate('service')}>Open service</button>
-  </>):null
+ const open=(label,route)=><button type="button" className="prod-quiet brief-link" onClick={()=>navigate(route)}>{label}</button>;
+ const banner=[
+  fundraising?<div className="home-cell home-raised" key="raised">{block('Giving',monthly,data=>{
+   if(!data.configured||!data.hasGifts)return <p className="brief-note">No {lower(terms.gift.plural)} recorded.</p>;
+   const raised=data.series.reduce((total,row)=>total+(row.current??0),0),year=giving.data?.rows.find(row=>row.key===data.window.label);
+   return <>
+    <p className="home-label">Raised this fiscal year</p>
+    <p className="home-big">{formatMoney(raised,data.currency,region)}</p>
+    {data.change!==null?<p className="home-pace">{pace(data.change)}</p>:null}
+    {trend(data.series)}
+    {year?<p className="brief-note">{count(year.giftCount,terms.gift.singular,terms.gift.plural)} from {count(year.donorCount,terms.donor.singular,terms.donor.plural)}{year.noncashCents?`, plus ${formatMoney(year.noncashCents,data.currency,region)} in kind`:''}</p>:null}
+   </>;
+  })}</div>:null,
+  fundraising&&campaigns.data?.campaigns.length?<div className="home-cell" key="campaign">{block('Campaign goal',campaigns,data=>{
+   const [first]=data.campaigns,money=cents=>formatMoney(cents,data.currency,region);
+   return <>
+    <p className="home-name">{first.name}</p>
+    <p className="home-sum">{money(first.raisedCents)} of {money(first.goalCents)}</p>
+    <div className="home-bar" role="img" aria-label={`${first.percent}% of goal`}><span style={{width:`${Math.min(100,first.percent)}%`}}/></div>
+    <p className="brief-note">{first.met?'Goal met':`${first.percent}% of goal`}</p>
+    {open('Open fundraising','fundraising')}
+   </>;
+  })}</div>:null,
+  grants||service?<div className="home-cell home-open" key="open">
+   {grants?block('Grant applications',grantSummary,data=>data.pipeline.length||data.decisionsLast365.length?<>
+    {figures([...data.pipeline.map(({currency,stages})=>['Open applications',formatMoney(sum(OPEN_STAGES,stage=>stages[stage].requestedCents),currency,region),count(sum(OPEN_STAGES,stage=>stages[stage].count),'application','applications'),currency]),
+     ...data.decisionsLast365.map(item=>['Awarded, last 365 days',formatMoney(item.awardedCents,item.currency,region),`${item.awardedCount} awarded`,item.currency])]
+     .map(([label,value,detail,currency])=>[data.pipeline.length>1||data.decisionsLast365.length>1?`${label} (${currency})`:label,value,detail]))}
+    {open('Open grants','grants')}
+   </>:<p className="brief-note">No grant applications.</p>):null}
+   {service?block(`${terms.case.singular} counts`,overview,data=><>
+    {figures([['Open',data.totals.open,data.totals.overdue?`${data.totals.overdue} overdue`:null],['Assigned to you',data.totals.mine],['Unassigned',data.totals.unassigned]])}
+    {open('Open service','service')}
+   </>):null}
+  </div>:null
  ].filter(Boolean);
+
+ const soon=grants&&grantSummary.status!=='error'?block('Grant milestones ahead',grantSummary,data=>rows(data.upcoming.filter(item=>item.dueDate>today).map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,
+  when:dateText(item.dueDate,region),open:()=>navigate('grants')})),'No milestones coming up.',false)):null;
+
+ const jobs=guideTasks(navigation,terms,{canImport}).filter(task=>JOBS.includes(task.id)).sort((a,b)=>JOBS.indexOf(a.id)-JOBS.indexOf(b.id)).slice(0,JOBS_SHOWN);
+ const walk=id=>window.dispatchEvent(new CustomEvent(GUIDE_EVENT,{detail:id}));
 
  // Setup steps come from what the server holds; each one disappears once its record exists.
  const step=(label,open)=>({label,open});
@@ -118,7 +171,11 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  ].filter(Boolean);
  const failed=[[partyStatus==='error'&&writes('people'),'directory',onRetryParties],[designations.status==='error','designations',designations.reload],[members.status==='error','members',members.reload]].filter(([is])=>is);
 
- return <div className="brief-panels">
+ return <div className={`brief-panels${fundraising?'':' home-single'}`}>
+  {jobs.length?<section className="home-jobs" aria-labelledby="home-jobs-heading">
+   <h2 id="home-jobs-heading">What would you like to do?</h2>
+   <ul>{jobs.map(task=><li key={task.id}><button type="button" className="home-job" onClick={()=>walk(task.id)}><strong>{task.label}</strong><small>Shows you each step</small></button></li>)}</ul>
+  </section>:null}
   {steps.length||failed.length?<section className="brief-panel brief-setup" aria-labelledby="brief-setup-heading">
    <h2 id="brief-setup-heading">Getting started</h2>
    {steps.length?<ul className="brief-list">{steps.map(item=><li key={item.label}><button type="button" className="brief-row" onClick={item.open}><span className="brief-what">{item.label}</span></button></li>)}</ul>:null}
@@ -127,11 +184,23 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
     <button type="button" className="prod-secondary" aria-label={`Try again: ${name}`} onClick={retry}>Try again</button>
    </div>)}
   </section>:null}
-  {attention.length?<section className="brief-panel brief-attention" aria-labelledby="brief-attention-heading">
-   <h2 id="brief-attention-heading">Needs attention</h2>{attention}
-  </section>:null}
-  {snapshot.length?<section className="brief-panel brief-snapshot" aria-labelledby="brief-snapshot-heading">
-   <h2 id="brief-snapshot-heading">Snapshot</h2>{snapshot}
-  </section>:null}
+  {banner.length?<section className="home-banner" aria-label="Summary">{banner}</section>:null}
+  {fundraising?<div className="home-main">
+   <section className="home-card" aria-label={`${terms.gift.plural} by month`}>
+    {block(`${terms.gift.plural} by month`,monthly,data=><GivingTrend giving={data} locale={region}/>)}
+   </section>
+   <section className="home-card" aria-label={`Recent ${lower(terms.gift.plural)}`}>
+    {block(`Recent ${lower(terms.gift.plural)}`,latest,data=>rows(data.map(gift=>({key:gift.giftId,name:gift.donor,detail:dateText(gift.giftDate,region),
+     when:formatMoney(gift.amountCents,gift.currency,region),open:()=>openRecord(gift.donorId)})),`No ${lower(terms.gift.plural)} yet.`,false,open(`All ${lower(terms.gift.plural)}`,'fundraising')))}
+   </section>
+  </div>:null}
+  {attention.length||soon?<div className="home-side">
+   {attention.length?<section className="home-card brief-attention" aria-labelledby="brief-attention-heading">
+    <h2 id="brief-attention-heading">Needs attention</h2>{attention}
+   </section>:null}
+   {soon?<section className="home-card" aria-labelledby="brief-soon-heading">
+    <h2 id="brief-soon-heading">Coming up</h2>{soon}
+   </section>:null}
+  </div>:null}
  </div>;
 }

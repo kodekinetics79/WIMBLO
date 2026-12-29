@@ -966,9 +966,9 @@ test('a deep link to Grants falls back to the operating brief when the pack is d
   const session={identity:{identityId:ME,displayName:'Avery Chen'},membership:{membershipId:ID(9),tenantId:ID(8),role:'staff'}},client={request:async()=>({})};
   const render=modules=>html(workspace.default,{client,session,memberships:[],modules,initialRoute:'grants',initialParties:[],initialMobile:false});
   const off=render(packs.disabled);
-  assert.match(off,/Today.s operating brief/);assert.doesNotMatch(off,/>Grants</);assert.doesNotMatch(off,/Grant pipeline|Grants is not available/);
+  assert.match(off,/<h1>Welcome/);assert.doesNotMatch(off,/>Grants</);assert.doesNotMatch(off,/Grant pipeline|Grants is not available/);
   const on=render(packs.enabled);
-  assert.match(on,/<span>Grants<\/span>/);assert.match(on,/aria-current="page"[^>]*><span>Grants<\/span>/);assert.doesNotMatch(on,/Today.s operating brief/);
+  assert.match(on,/<span>Grants<\/span>/);assert.match(on,/aria-current="page"[^>]*><span>Grants<\/span>/);assert.doesNotMatch(on,/<h1>Welcome/);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

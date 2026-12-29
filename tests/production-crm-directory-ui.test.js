@@ -26,7 +26,7 @@ test('Lists & views is a Core navigation route for all four roles without Sales'
       assert.equal(/aria-current="page"[^>]*><span>Lists &amp; views/.test(html),role!=='support'&&module===core);
       if(module.state!=='enabled'){
         assert.doesNotMatch(html,/Lists &amp; views/);
-        assert.match(html,/Today’s operating brief/);
+        assert.match(html,/<h1>Welcome/);
       }
       assert.doesNotMatch(html,/>Sales</);
     }

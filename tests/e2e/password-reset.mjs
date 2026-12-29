@@ -51,7 +51,7 @@ async function journey(harness,browser,viewport,user,colleague){
   await button(page,'Enter workspace').press('Enter');
   await field(page,'Authenticator or recovery code').fill(totp(person.secret));
   await button(page,'Verify and continue').press('Enter');
-  await page.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
+  await page.getByRole('heading',{name:/^Welcome/,exact:true}).waitFor();
  };
  const me=page=>page.evaluate(async()=>(await fetch('/api/auth/me')).status);
 
@@ -143,7 +143,7 @@ async function journey(harness,browser,viewport,user,colleague){
  await still.waitFor();
  assert.ok(await focused(still));
  await shared.getByText(colleague.email,{exact:false}).waitFor();
- assert.equal(await shared.getByRole('heading',{name:'Today’s operating brief',exact:true}).count(),0,'No workspace opens unasked');
+ assert.equal(await shared.getByRole('heading',{name:/^Welcome/,exact:true}).count(),0,'No workspace opens unasked');
  // The long email address has to wrap inside the screen's padding, at 320 px too.
  assert.deepEqual(await shared.locator('main').evaluate(main=>{
   const style=getComputedStyle(main),box=main.getBoundingClientRect(),left=box.left+parseFloat(style.paddingLeft),right=box.right-parseFloat(style.paddingRight);

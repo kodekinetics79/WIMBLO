@@ -21,7 +21,7 @@ export async function runCoreSecurityWorkflows({page,harness,account,mobile,part
  const switched=responseFor(page,'/api/auth/tenant','POST');
  await page.getByRole('combobox',{name:/^Organization/}).selectOption(membership.membershipId);
  assert.equal((await switched).status(),200);
- await page.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
+ await page.getByRole('heading',{name:/^Welcome/,exact:true}).waitFor();
  const current=await page.evaluate(()=>fetch('/api/auth/me').then(r=>r.json()));
  assert.equal(current.membership.tenantId,other.tenantId);
  assert.equal(current.membership.role,'viewer');
@@ -46,7 +46,7 @@ export async function runCoreSecurityWorkflows({page,harness,account,mobile,part
  const restored=responseFor(page,'/api/auth/tenant','POST');
  await page.getByRole('combobox',{name:/^Organization/}).selectOption(original.membership.membershipId);
  assert.equal((await restored).status(),200);
- await page.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
+ await page.getByRole('heading',{name:/^Welcome/,exact:true}).waitFor();
  await openPeople(page,mobile);
  assert.equal(await page.getByRole('button',{name:'Add relationship',exact:true}).count(),1);
  const after=await harness.tenantPool.withTenantSession(account.tenantId,async session=>(await session.query('SELECT party_id,display_name,version FROM parties ORDER BY party_id')).rows);

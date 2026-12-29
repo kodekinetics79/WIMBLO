@@ -30,10 +30,10 @@ test('owner and administrator see the saved workspace name and settings route, s
     const html=route(role,{...core,config:{...settings,brandingName:'Local <team>'}});
     assert.match(html,/<strong class="settings-brand">Local &lt;team&gt;<\/strong>/);
     assert.match(html,/aria-current="page"[^>]*><span>Workspace settings<\/span>/);
-    assert.doesNotMatch(html,/Today’s operating brief/);
+    assert.doesNotMatch(html,/<h1>Welcome/);
   }
   for(const html of [route('staff'),route('viewer'),route('owner',{...core,state:'disabled'}),route('admin',{...core,capabilities:[]})]){
-    assert.doesNotMatch(html,/Workspace settings/);assert.match(html,/Today’s operating brief/);
+    assert.doesNotMatch(html,/Workspace settings/);assert.match(html,/<h1>Welcome/);
   }
 });
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
