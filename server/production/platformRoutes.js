@@ -4,6 +4,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES} from '../persistence/contract.js';
 import {cookieValue} from './authRoutes.js';
+import {FUNCTIONS,FUNCTION_KEYS} from './functionCatalog.js';
 
 export const PLATFORM_COOKIE='wimblo_platform_session';
 const SESSION_MS=60*60*1000;
@@ -16,6 +17,7 @@ const statusChange=z.strictObject({
  expectedVersion:z.number().int().positive(),
  reason:z.string().trim().min(3).max(500)
 });
+const controlChange=z.strictObject({mode:z.enum(['on','read_only','off']),reason:z.string().trim().min(3).max(500)});
 const OUTCOMES={
  missing:[404,'NOT_FOUND','That workspace does not exist.'],
  conflict:[409,'VERSION_CONFLICT','The workspace changed since this page loaded. Reload and try again.'],
@@ -127,18 +129,38 @@ export function installPlatformRoutes(app,{controlPool,identityService,mfaServic
   res.json({tenantId:target.data,status,lifecycleVersion:expectedVersion+1});
  });
 
+ app.get('/api/platform/workspaces/:tenantId/functions',operator,async(req,res)=>{
+  const target=z.string().uuid().safeParse(req.params.tenantId);
+  if(!target.success)return refuse(res,...OUTCOMES.missing);
+  const workspaces=await query('SELECT * FROM wimblo_platform.platform_workspaces($1)',[req.operator.identityId]);
+  if(!workspaces.some(row=>row.tenant_id===target.data.toLowerCase()))return refuse(res,...OUTCOMES.missing);
+  const saved=new Map((await query('SELECT function_key,mode FROM wimblo_platform.function_controls($1)',[target.data])).map(row=>[row.function_key,row.mode]));
+  res.json({tenantId:target.data,functions:FUNCTIONS.map(({key,module,label})=>({key,module,label,mode:saved.get(key)??'on'}))});
+ });
+
+ app.post('/api/platform/workspaces/:tenantId/functions/:key',operator,csrf,async(req,res)=>{
+  const body=controlChange.safeParse(req.body),target=z.string().uuid().safeParse(req.params.tenantId);
+  if(!target.success)return refuse(res,...OUTCOMES.missing);
+  if(!FUNCTION_KEYS.has(req.params.key))return refuse(res,404,'NOT_FOUND','There is no such function.');
+  if(!body.success)return refuse(res,400,'INVALID','Choose on, read-only or off and give a reason of 3 to 500 characters.');
+  const [{outcome}]=await query('SELECT wimblo_platform.platform_set_function_control($1,$2,$3,$4,$5) AS outcome',
+   [req.operator.identityId,target.data,req.params.key,body.data.mode,body.data.reason]);
+  if(outcome!=='updated')return refuse(res,...OUTCOMES[outcome]);
+  res.json({tenantId:target.data,key:req.params.key,mode:body.data.mode});
+ });
+
  // Platform actions and workspace creation only; other control events belong to the workspaces themselves.
  // shortcut: newest 100 entries, no paging; add a cursor when an operator needs older history here.
  app.get('/api/platform/activity',operator,async(req,res)=>{
   const rows=await query(
    `SELECT a.audit_id,a.at,a.action,a.tenant_id,i.display_name AS actor,s.display_name AS subject,
-      a.details->>'from' AS from_status,a.details->>'to' AS to_status,a.details->>'reason' AS reason
+      a.details->>'from' AS from_status,a.details->>'to' AS to_status,a.details->>'reason' AS reason,a.details->>'function' AS function_key
      FROM wimblo_platform.control_audit a
      LEFT JOIN wimblo_platform.global_identities i ON i.identity_id=a.actor_identity_id
      LEFT JOIN wimblo_platform.global_identities s ON a.target_type='identity' AND s.identity_id=a.identity_id
     WHERE a.action LIKE 'platform.%' OR a.action IN ('tenant.provisioned','production.bootstrap')
     ORDER BY a.audit_id DESC LIMIT 100`);
   res.json({events:rows.map(row=>({id:String(row.audit_id),at:row.at,action:row.action,tenantId:row.tenant_id,actor:row.actor,subject:row.subject,
-   from:row.from_status,to:row.to_status,reason:row.reason}))});
+   from:row.from_status,to:row.to_status,reason:row.reason,function:row.function_key,functionLabel:FUNCTIONS.find(item=>item.key===row.function_key)?.label}))});
  });
 }

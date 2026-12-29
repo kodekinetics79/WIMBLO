@@ -67,12 +67,16 @@ export function createHomeTotals({tenantPool,moduleService,clock=()=>new Date()}
  return Object.freeze({read});
 }
 
-export function installHomeTotalsRoutes(app,{tenantPool,moduleService,clock,service,requireTenantSession,requireRecentAuthentication}){
+export function installHomeTotalsRoutes(app,{tenantPool,moduleService,clock,service,functionControls,requireTenantSession,requireRecentAuthentication}){
  const totals=service??createHomeTotals({tenantPool,moduleService,clock});
  const staff=roleCheck((req,res,next)=>{requireRole(req.productionSession);next();});
  app.get('/api/home/totals',requireTenantSession,requireRecentAuthentication,staff,async(req,res)=>{
   if(Object.keys(req.query).length)persistenceFail(PERSISTENCE_CODES.INVALID,'Unexpected parameters.');
   res.set('Cache-Control','private, no-store');
-  res.json(await totals.read(req.productionSession));
+  const result=await totals.read(req.productionSession),saved=await functionControls?.modes(req.productionSession.tenantId);
+  // A switched-off function's figures are not shown here either; Home has no panel for a part it is not given.
+  if(saved?.['membership.memberships']==='off')result.memberships=null;
+  if(saved?.['volunteer.hours']==='off')result.volunteerHours=null;
+  res.json(result);
  });
 }

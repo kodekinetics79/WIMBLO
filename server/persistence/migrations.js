@@ -39,6 +39,7 @@ import {customConnectionMigrations} from './customConnectionMigrations.js';
 import {eventWaitlistCapacityMigrations} from './eventWaitlistCapacityMigrations.js';
 import {grantSpendingMigrations} from './grantSpendingMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
+import {functionControlMigrations} from './functionControlMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
 
 const migration=(version,name,statements)=>Object.freeze({version,name,statements:Object.freeze(statements.map(s=>s.trim())),checksum:sha256(canonicalJson([version,name,statements.map(s=>s.trim().replace(/\s+/g,' '))]))});
@@ -6390,7 +6391,8 @@ export const MIGRATIONS=Object.freeze([
   ...automationMigrations(migration),
   ...customConnectionMigrations(migration),
   ...eventWaitlistCapacityMigrations(migration),
-  ...grantSpendingMigrations(migration)
+  ...grantSpendingMigrations(migration),
+  ...functionControlMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

@@ -43,7 +43,7 @@ export function requireConnectionOwner(session,now){
  return tenantId;
 }
 
-export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secret,auditService,receiver=null}={}){
+export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secret,auditService,receiver=null,open=async()=>true}={}){
  if(!tenantPool?.withTransaction||!auditService?.assertActor||!auditService?.recordInTransaction||
     typeof secret!=='string'||Buffer.byteLength(secret)<32||typeof clock!=='function')
   throw new TypeError('Connection transactions, audit, signing secret and clock are required.');
@@ -125,7 +125,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
  }
 
  // Runs fn in the workspace of a credential that is current, enabled and not expired. Every refusal reads the same.
- async function withCredential(credential,fn){
+ async function withCredential(credential,fn,reading=false){
   const {tenantId,id}=verify(credential);
   try{
    return await tenantPool.withTransaction(tenantId,async session=>{
@@ -133,7 +133,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
     if(state?.enabled!==true)persistenceFail(C.ISOLATION,'Connection is unavailable.');
     const row=await read(session,tenantId);
     if(!row?.enabled||row.credential_id!==id||!equal(row.key_hash,hash(credential))||
-       !(new Date(row.expires_at).getTime()>now()))persistenceFail(C.ISOLATION,'Connection is unavailable.');
+       !(new Date(row.expires_at).getTime()>now())||!await open(tenantId,reading))persistenceFail(C.ISOLATION,'Connection is unavailable.');
     return fn(session,{tenantId,id,donationsEnabled:row.donations_enabled});
    });
   }catch(error){
@@ -169,7 +169,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
      partyId:party.party_id,partyType:party.party_type,displayName:party.display_name,status:party.status
     }));
     return {relationships,nextCursor:rows.length>limit?pageToken(relationships.at(-1).partyId):null};
-  });
+  },true);
  }
  return Object.freeze({getConnection,changeConnection,listRelationships,withSignedRequest});
 }

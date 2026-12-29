@@ -15,7 +15,8 @@ const EFFECT={
  legal_hold:'Members are signed out and cannot sign in. Connections and background jobs stop. A hold is released to Suspended first.',
  active:'Members can sign in again.'
 };
-const ACTIONS={'platform.workspace.status':'Workspace status changed','platform.sign_in':'Operator signed in','platform.sign_out':'Operator signed out',
+export const MODES={on:'On',read_only:'Read-only',off:'Off'};
+const ACTIONS={'platform.function.control':'Function switched','platform.workspace.status':'Workspace status changed','platform.sign_in':'Operator signed in','platform.sign_out':'Operator signed out',
  'platform.sign_in_failed':'Operator sign-in failed','platform.operator.granted':'Operator added','platform.operator.revoked':'Operator removed',
  'tenant.provisioned':'Workspace created','production.bootstrap':'First workspace created'};
 const when=value=>new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
@@ -63,6 +64,50 @@ function StatusForm({client,workspace,target,label,onDone,onCancel}){
  </form>;
 }
 
+// What the operator has picked but not saved, as [key, mode] pairs.
+export const changedFunctions=(functions,picked)=>functions.filter(item=>picked[item.key]&&picked[item.key]!==item.mode).map(item=>[item.key,picked[item.key]]);
+
+function FunctionsPanel({client,workspace,onDone,onClose}){
+ const [functions,setFunctions]=useState(null),[picked,setPicked]=useState({}),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const load=useCallback(async()=>{
+  try{setFunctions((await client.request(`/platform/workspaces/${workspace.tenantId}/functions`)).functions);setError('');}
+  catch(failure){setError(failure.message);}
+ },[client,workspace.tenantId]);
+ useEffect(()=>{load();},[load]);
+ const changes=functions?changedFunctions(functions,picked):[];
+ // Only modules the workspace has; a switch elsewhere would change nothing it can see.
+ const modules=[...new Set((functions||[]).map(item=>item.module))].filter(module=>workspace.modules.includes(module));
+ async function submit(event){
+  event.preventDefault();setBusy(true);setError('');
+  let saved=0;
+  try{
+   for(const [key,mode] of changes){await client.request(`/platform/workspaces/${workspace.tenantId}/functions/${key}`,{method:'POST',body:{mode,reason}});saved+=1;}
+   setPicked({});setReason('');await load();
+   onDone(`${saved} function${saved===1?'':'s'} changed for ${workspace.name}.`);
+  }catch(failure){await load();setError(`${saved} of ${changes.length} saved. ${failure.message}`);}
+  finally{setBusy(false);}
+ }
+ return <form className="platform-change platform-functions" onSubmit={submit} onKeyDown={event=>{if(event.key==='Escape'&&!busy&&!changes.length)onClose();}} aria-label={`Functions: ${workspace.name}`}>
+  <p><strong>Functions: {workspace.name}.</strong> Off refuses the function. Read-only lets members look but not change. A change applies to their next action.</p>
+  {!functions&&!error?<p role="status">Loading functions…</p>:null}
+  {modules.map(module=><fieldset key={module}>
+   <legend>{module[0].toUpperCase()+module.slice(1)}</legend>
+   {functions.filter(item=>item.module===module).map(item=>{const mode=picked[item.key]||item.mode;return <label key={item.key} className={`is-${mode}${mode===item.mode?'':' is-changed'}`}>
+    <span>{item.label}{mode===item.mode?null:<em> (not saved)</em>}</span>
+    <select value={mode} disabled={busy} onChange={event=>setPicked(current=>({...current,[item.key]:event.target.value}))}>
+     {Object.entries(MODES).map(([value,text])=><option key={value} value={value}>{text}</option>)}
+    </select>
+   </label>;})}
+  </fieldset>)}
+  {changes.length?<label>Reason, kept in the activity log<textarea required minLength={3} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)}/></label>:null}
+  {error?<div role="alert" className="prod-inline-error">{error} {functions?null:<button type="button" className="platform-quiet" onClick={load}>Try again</button>}</div>:null}
+  <div className="platform-actions">
+   <button className="platform-primary" disabled={busy||!changes.length||reason.trim().length<3}>{busy?'Saving…':changes.length?`Save ${changes.length} change${changes.length===1?'':'s'}`:'No changes to save'}</button>
+   <button type="button" className="platform-quiet" disabled={busy} onClick={onClose}>{changes.length?'Discard and close':'Close'}</button>
+  </div>
+ </form>;
+}
+
 function Console({client,operator,onSignOut}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[change,setChange]=useState(null);
  const trigger=useRef(null);
@@ -87,7 +132,7 @@ function Console({client,operator,onSignOut}){
    {data&&!data.workspaces.length?<p>No workspaces yet. Create one with the <code>provision:tenant</code> command.</p>:null}
    {data?.workspaces.length?<table className="platform-table">
     <caption className="sr-only">Workspaces</caption>
-    <thead><tr><th scope="col">Workspace</th><th scope="col">Status</th><th scope="col" className="platform-number">Members</th><th scope="col">Modules</th><th scope="col">Created</th><th scope="col">Change status</th></tr></thead>
+    <thead><tr><th scope="col">Workspace</th><th scope="col">Status</th><th scope="col" className="platform-number">Members</th><th scope="col">Modules</th><th scope="col">Created</th><th scope="col">Manage</th></tr></thead>
     <tbody>{data.workspaces.map(workspace=><React.Fragment key={workspace.tenantId}>
      <tr>
       <th scope="row">{workspace.name}</th>
@@ -95,13 +140,15 @@ function Console({client,operator,onSignOut}){
       <td data-label="Members" className="platform-number">{workspace.members}</td>
       <td data-label="Modules">{workspace.modules.join(', ')||'None'}</td>
       <td data-label="Created">{day(workspace.createdAt)}</td>
-      <td data-label="Change status"><div className="platform-actions">{(CHANGES[workspace.status]||[]).map(([target,label])=>
+      <td data-label="Manage"><div className="platform-actions"><button type="button" className="platform-quiet" aria-label={`Functions of ${workspace.name}`} aria-expanded={change?.tenantId===workspace.tenantId&&change.target==='functions'}
+       onClick={event=>{trigger.current=event.currentTarget;setNotice('');setChange({tenantId:workspace.tenantId,target:'functions'});}}>Functions</button>{(CHANGES[workspace.status]||[]).map(([target,label])=>
        <button key={target} type="button" className="platform-quiet" aria-label={`${label} ${workspace.name}`} aria-expanded={change?.tenantId===workspace.tenantId&&change.target===target}
         onClick={event=>{trigger.current=event.currentTarget;setNotice('');setChange({tenantId:workspace.tenantId,target,label});}}>{label}</button>)}</div></td>
      </tr>
      {change?.tenantId===workspace.tenantId?<tr className="platform-change-row"><td colSpan={6}>
-      <StatusForm key={change.target} client={client} workspace={workspace} target={change.target} label={change.label} onCancel={close}
-       onDone={message=>{setChange(null);setNotice(message);load();}}/>
+      {change.target==='functions'?<FunctionsPanel client={client} workspace={workspace} onClose={close} onDone={message=>{setNotice(message);load();}}/>
+      :<StatusForm key={change.target} client={client} workspace={workspace} target={change.target} label={change.label} onCancel={close}
+       onDone={message=>{setChange(null);setNotice(message);load();}}/>}
      </td></tr>:null}
     </React.Fragment>)}</tbody>
    </table>:null}
@@ -113,7 +160,7 @@ function Console({client,operator,onSignOut}){
      <thead><tr><th scope="col">When</th><th scope="col">What happened</th><th scope="col">By</th><th scope="col">Reason</th></tr></thead>
      <tbody>{data.events.map(item=><tr key={item.id}>
       <th scope="row">{when(item.at)}</th>
-      <td data-label="What happened">{ACTIONS[item.action]||item.action}{names.has(item.tenantId)?`: ${names.get(item.tenantId)}`:item.subject?`: ${item.subject}`:''}{item.to?` (${STATUS[item.from]||item.from} to ${STATUS[item.to]||item.to})`:''}</td>
+      <td data-label="What happened">{ACTIONS[item.action]||item.action}{names.has(item.tenantId)?`: ${names.get(item.tenantId)}`:item.subject?`: ${item.subject}`:''}{item.function?`, ${item.functionLabel||item.function}`:''}{item.to?` (${MODES[item.from]||STATUS[item.from]||item.from} to ${MODES[item.to]||STATUS[item.to]||item.to})`:''}</td>
       <td data-label="By">{item.actor||(item.action==='platform.sign_in_failed'?'Not signed in':'Command line')}</td>
       <td data-label="Reason">{item.reason||'None given'}</td>
      </tr>)}</tbody>

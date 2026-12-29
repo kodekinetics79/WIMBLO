@@ -21,6 +21,7 @@ export function describeGrantsError(error){
   if(status===409)return {kind:'conflict',message:'This record changed; reload to see the current data.',status};
   if(status===403){
     if(signInAgain(error))return {kind:'reauth',message:signInAgain(error),status};
+    if(String(error?.code).startsWith('FUNCTION_'))return {kind:'refused',message,status};
     if(error?.code==='MODULE_UNAVAILABLE')return {kind:'unavailable',message:'Grants is not available for this organization.',status};
     return {kind:'forbidden',message:'You do not have access.',status};
   }
