@@ -29,9 +29,9 @@ export const CAPABILITY_CATALOG=Object.freeze([
    'src/production/WorkspaceInvitations.jsx','src/production/WorkspaceTeams.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('sales','Sales',['core'],implementation.available({
-  migrations:['14','42','43','44','45','46'],routes:['/api/crm/sales-targets','/api/crm/subjects/:subjectId/owner','/api/crm/opportunities/:opportunityId/quote-drafts','/api/crm/products','/api/crm/pipelines','/api/crm/leads','/api/crm/opportunities'],tables:['sales_team_targets','sales_quote_drafts','sales_products','pipelines','pipeline_stages','leads','opportunities','opportunity_stage_events'],
+  migrations:['14','42','43','44','45','46','106'],routes:['/api/crm/opportunities/:opportunityId/gifts','/api/crm/opportunities/:opportunityId/gifts/eligible','/api/crm/opportunities/:opportunityId/gifts/:recordId/unlink','/api/crm/sales-targets','/api/crm/subjects/:subjectId/owner','/api/crm/opportunities/:opportunityId/quote-drafts','/api/crm/products','/api/crm/pipelines','/api/crm/leads','/api/crm/opportunities'],tables:['sales_team_targets','sales_quote_drafts','sales_products','pipelines','pipeline_stages','leads','opportunities','opportunity_stage_events','opportunity_gift_links'],
   ui:['src/production/SalesTargets.jsx','src/production/SalesOwner.jsx','src/production/QuoteDrafts.jsx','src/production/SalesCatalog.jsx','src/production/PipelineBoard.jsx','src/production/PipelineSetup.jsx','src/production/LeadDesk.jsx',
-   'src/production/SalesForecast.jsx','src/production/StageHistory.jsx'],e2e:'tests/e2e/product.spec.mjs'
+   'src/production/SalesForecast.jsx','src/production/StageHistory.jsx','src/production/OpportunityGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('marketing','Marketing',['core'],implementation.available({
   migrations:['59','60','61','62','98'],routes:[

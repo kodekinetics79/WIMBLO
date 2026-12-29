@@ -3,6 +3,7 @@ import {signInAgain} from '../../shared/signInAgain.js';
 import {formatMoney} from './fundraisingMoney.js';
 import QuoteDrafts from './QuoteDrafts.jsx';
 import StageHistory from './StageHistory.jsx';
+import OpportunityGifts from './OpportunityGifts.jsx';
 import PipelineSetup from './PipelineSetup.jsx';
 import LeadDesk from './LeadDesk.jsx';
 import SalesForecast from './SalesForecast.jsx';
@@ -78,7 +79,7 @@ function stageTotal(cards){
  return currencyScale===0||currencyScale===3?currency+' '+formatSalesAmount(sum,currency):formatMoney(sum,currency);
 }
 
-export default function PipelineBoard({client,readOnly=false,canConfigure=false,initialData=null,timeZone,locale}){
+export default function PipelineBoard({client,readOnly=false,canConfigure=false,initialData=null,gifts=null,timeZone,locale}){
  const {terms}=useWording();
  const one=lower(terms.opportunity.singular),many=lower(terms.opportunity.plural);
  const [data,setData]=useState(initialData),[status,setStatus]=useState(initialData?'ready':'loading');
@@ -303,6 +304,7 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
       {!writable||!isSalesCurrency(item.currency,item.currencyScale)?null:<button onClick={()=>move(item)} disabled={locked||!moving||moving.id!==item.opportunityId||moving.stageId===item.stageId}>{`Move ${one}`}</button>}
       {live&&isSalesCurrency(item.currency,item.currencyScale)?<QuoteDrafts setPendingQuoteCount={setPendingQuoteCount} client={client} opportunity={item} readOnly={!writable||locked||item.status!=='open'} timeZone={timeZone} locale={locale}/>:null}
       {live?<StageHistory client={client} opportunity={item} stages={stages} timeZone={timeZone} locale={locale}/>:null}
+      {live&&gifts?<OpportunityGifts client={client} opportunity={item} admin={gifts.admin} readOnly={readOnly} locale={locale}/>:null}
      </article>)}{!cards.length?<p className="stage-empty">No {many} in this stage.</p>:null}</div>
     </section>;
    })}</div>

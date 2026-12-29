@@ -37,6 +37,7 @@ const SINCE_100=/event_public_pages|event_online|wimblo_crm_event_(page|paid_onl
 const SINCE_101=/donor_(portal|sign_ins|sessions|party|email|proof)/;
 const SINCE_102=/crm_automation_/;
 const SINCE_105=/grant_expenditures|grant_outcomes|grant_outcome_results/;
+const SINCE_106=/opportunity_gift_links/;
 // upTo leaves the source on an earlier version; migrate() then brings it forward. The second database exists only once a
 // restore check calls restoreTarget(). Push onto closing whatever must stop before the databases are dropped.
 export async function mergeFixture(t,{upTo}={}){
@@ -61,7 +62,7 @@ export async function mergeFixture(t,{upTo}={}){
  await createDatabase(source);
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
- const grant=async(s,version)=>{for(const sql of applicationRoleGrants(runtimeRole))if((!version||version>=86||!SINCE_86.test(sql))&&(!version||version>=87||!SINCE_87.test(sql))&&(!version||version>=88||!SINCE_88.test(sql))&&(!version||version>=89||!SINCE_89.test(sql))&&(!version||version>=90||!SINCE_90.test(sql))&&(!version||version>=94||!SINCE_94.test(sql))&&(!version||version>=95||!SINCE_95.test(sql))&&(!version||version>=96||!SINCE_96.test(sql))&&(!version||version>=97||!SINCE_97.test(sql))&&(!version||version>=98||!SINCE_98.test(sql))&&(!version||version>=100||!SINCE_100.test(sql))&&(!version||version>=101||!SINCE_101.test(sql))&&(!version||version>=102||!SINCE_102.test(sql))&&(!version||version>=105||!SINCE_105.test(sql)))await s.query(sql);};
+ const grant=async(s,version)=>{for(const sql of applicationRoleGrants(runtimeRole))if((!version||version>=86||!SINCE_86.test(sql))&&(!version||version>=87||!SINCE_87.test(sql))&&(!version||version>=88||!SINCE_88.test(sql))&&(!version||version>=89||!SINCE_89.test(sql))&&(!version||version>=90||!SINCE_90.test(sql))&&(!version||version>=94||!SINCE_94.test(sql))&&(!version||version>=95||!SINCE_95.test(sql))&&(!version||version>=96||!SINCE_96.test(sql))&&(!version||version>=97||!SINCE_97.test(sql))&&(!version||version>=98||!SINCE_98.test(sql))&&(!version||version>=100||!SINCE_100.test(sql))&&(!version||version>=101||!SINCE_101.test(sql))&&(!version||version>=102||!SINCE_102.test(sql))&&(!version||version>=105||!SINCE_105.test(sql))&&(!version||version>=106||!SINCE_106.test(sql)))await s.query(sql);};
  const migrated=async(database,version)=>{const pool=poolFor(database,ownerRole);
   await pool.withAdminSession(async s=>{await applyMigrations(s,version?{list:MIGRATIONS.filter(m=>m.version<=version)}:{});await grant(s,version);});return pool;};
  const owner=await migrated(source,upTo);
