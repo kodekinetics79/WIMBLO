@@ -141,7 +141,7 @@ export async function runCoreMerge({root, chrome}) {
   try {
     harness = await createProductionHarness(root, cleanup => {cleanupHarness = cleanup;}, {includeFundraising: true});
     browser = await chromium.launch({executablePath: chrome, headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+      args: ['--disable-background-networking','--ignore-certificate-errors', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
     for (const viewport of [{name: 'desktop', width: 1440, height: 900}, {name: 'mobile', width: 320, height: 844}]) {
       const mobile = viewport.name === 'mobile', account = harness.accounts[viewport.name], type = mobile ? 'organization' : 'person';
       const options = {viewport: {width: viewport.width, height: viewport.height}, isMobile: mobile, hasTouch: mobile, ignoreHTTPSErrors: true, serviceWorkers: 'block'};

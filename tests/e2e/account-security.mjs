@@ -195,7 +195,7 @@ export async function runAccountSecurity({root,chrome}){
  let browser,cleanup;
  try{
   const harness=await createProductionHarness(root,fn=>{cleanup=fn;});
-  browser=await chromium.launch({executablePath:chrome,headless:true});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--ignore-certificate-errors']});
   const passwords={};
   for(const viewport of viewports)passwords[viewport.name]=await journey(harness,browser,viewport,harness.accounts[viewport.name]);
   await helperReachesSecurity(harness,browser,harness.accounts.mobile.viewer,passwords.mobile);

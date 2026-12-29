@@ -13,7 +13,7 @@ import './WorkspaceSystem.css';
 import './Payments.css';
 
 // Online giving for owners and administrators: the Stripe account, the public giving pages and the donations that
-// still need to be recorded as gifts. The server has no giving routes until it is configured, and then nothing shows.
+// still need to be recorded as gifts. Without Stripe on the server, only what other systems reported is left to show.
 
 const STRIPE='https://connect.stripe.com/';
 const STRIPE_LINES={
@@ -24,6 +24,7 @@ const STRIPE_LINES={
  finished:['Stripe is connected and can take payments.',null]
 };
 const MONTHLY_STATES={failing:'Payment failing since',active:'Active since',stopped:'Stopped'};
+const METHODS={credit_card:'Card',ach:'Bank transfer (ACH)',check:'Check',cash:'Cash'};
 const goTo=url=>window.location.assign(url);
 
 function failure(error){
@@ -53,6 +54,9 @@ function checkPage(draft,creating){
  return {errors,ok:!Object.keys(errors).length,body};
 }
 
+// Null when the server does not have the route.
+const ifOffered=request=>request.catch(error=>{if(error?.status===404)return null;throw error;});
+
 const supporter=name=>{
  const [first,...rest]=name.split(/\s+/);
  return {displayName:name,firstName:first,lastName:rest.join(' '),legalName:name};
@@ -63,10 +67,11 @@ function donationList({title,note,list,empty,detail}){
   <h3>{title}</h3>
   {note?<p className="pay-guidance">{note}</p>:null}
   {list.items.length?<ul className="pay-list">{list.items.map(item=><li key={item.donationId} className="pay-stack">
-   <div className="pay-headline"><strong>{item.donorName}</strong><strong>{formatMoney(item.amountCents,item.currency)}</strong></div>
-   <div className="pay-meta"><small>{item.donorEmail}</small><small>{item.pageTitle}</small>
+   <div className="pay-headline"><strong id={'og-'+item.donationId}>{item.donorName}</strong><strong>{formatMoney(item.amountCents,item.currency)}</strong></div>
+   <div className="pay-meta"><small>{item.donorEmail}</small>{item.pageTitle?<small>{item.pageTitle}</small>:null}
+    {item.reportedBy?<><small>Reported by {item.reportedBy}, not checked by Wimblo</small><small>Their ID <code>{item.reportedId}</code></small><small>{METHODS[item.paymentMethod]}</small></>:null}
     {item.monthly?<small>Monthly gift</small>:null}
-    {item.paidOn?<small>Paid <time dateTime={item.paidOn}>{item.paidOn}</time></small>:null}
+    {item.paidOn?<small>{item.reportedBy?'Dated':'Paid'} <time dateTime={item.paidOn}>{item.paidOn}</time></small>:null}
     {item.reference?<small>Stripe reference <code>{item.reference}</code></small>:null}</div>
    {detail(item)}
   </li>)}</ul>:<p>{empty}</p>}
@@ -78,7 +83,7 @@ function donationList({title,note,list,empty,detail}){
 export default function OnlineGiving({client,access,canStop,assign=goTo}){
  const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write),stoppable=canStop??writable;
  const [view,setView]=useState(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[arrived,setArrived]=useState(null);
+ const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[dismissing,setDismissing]=useState(null),[arrived,setArrived]=useState(null);
  const [refusals,setRefusals]=useState(0),pageForm=useRef(null);
  const flight=useRef(false),latest=useRef(0),said=useRef(null);
  useFocusFirstError(pageForm,refusals);
@@ -86,13 +91,14 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
  async function load(){
   const turn=++latest.current;
   try{
-   const account=await client.request('/giving/account');
+   const [account,donations]=await Promise.all([ifOffered(client.request('/giving/account')),ifOffered(client.request('/giving/donations'))]);
+   if(!donations){if(turn===latest.current)setView({off:true});return;}
    const fundraising=createFundraisingApi(client);
-   const [{pages},donations,monthly,settings,designations]=await Promise.all([client.request('/giving/pages'),client.request('/giving/donations'),client.request('/giving/monthly'),
+   const [{pages},monthly,settings,designations]=await Promise.all([account?client.request('/giving/pages'):{pages:[]},account?client.request('/giving/monthly'):{items:[],next:null},
     fundraising.getSettings().catch(()=>null),fundraising.listAllDesignations().catch(()=>[])]);
    if(turn===latest.current)setView({account,pages,donations,monthly,settings,designations});
   }catch(error){
-   if(turn===latest.current)setView(error?.status===404?{off:true}:{error:failure(error)});
+   if(turn===latest.current)setView({error:failure(error)});
   }
  }
  useEffect(()=>{if(permitted)load();return ()=>{latest.current++;};},[client,permitted]);
@@ -108,21 +114,21 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   flight.current=true;setBusy(true);setProblem('');setNotice('');
   try{
    await work();
-   setEditor(null);setRecording(null);setStopping(null);setNotice(done);
+   setEditor(null);setRecording(null);setStopping(null);setDismissing(null);setNotice(done);
    await load();
   }catch(error){refused(failure(error),error);}
   finally{flight.current=false;setBusy(false);}
  }
 
  if(!permitted||!view||view.off)return null;
- const head=<header className="pay-line"><h2>Online giving</h2><small>Test mode: no real money is taken.</small></header>;
+ const head=<header className="pay-line"><h2>Online giving</h2>{view.account?<small>Stripe is in test mode: no real money is taken.</small>:null}</header>;
  if(view.error)return <section className="pay-workspace pay-panel pay-stack" aria-label="Online giving">{head}
   <div role="alert" className="prod-inline-error">{view.error}</div>
   <div><button type="button" onClick={()=>{setView(null);return load();}}>Reload online giving</button></div>
  </section>;
 
  const {account,pages,donations,monthly,settings,designations}=view;
- const [line,connectLabel]=STRIPE_LINES[account.connected?account.onboarding:'none']||STRIPE_LINES.unknown;
+ const [line,connectLabel]=STRIPE_LINES[account?.connected?account.onboarding:'none']||STRIPE_LINES.unknown;
 
  function connect(){
   if(flight.current)return;
@@ -161,6 +167,14 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
     ?'This donation was already recorded with other details, or it changed. Close this and reload online giving.':message}));
  }
 
+ function dismissReport(event){
+  event.preventDefault();
+  const {donation}=dismissing;
+  setDismissing({donation});
+  return save(()=>client.request(`/giving/donations/${donation.donationId}/dismiss`,{method:'POST',body:{}}),`The report from ${donation.reportedBy} is dismissed.`,
+   (message,error)=>setDismissing({donation,problem:error?.status===409?'This donation was already recorded, or it changed. Close this and refresh the donations.':message}));
+ }
+
  async function moreMonthly(){
   if(flight.current)return;
   flight.current=true;setBusy(true);setProblem('');setNotice('');
@@ -184,13 +198,15 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
 
  const designationSelect=(prefix,value,onChange,extra)=>selectField({prefix,name:'designationId',label:'Designation',value,onChange,
   options:designationOptions(designations,value?[value]:[]),...extra});
+ const recordButton=item=>writable?<div className="fr-actions"><button type="button" disabled={busy} onClick={()=>setRecording({donation:item,donor:null,designationId:item.designationId||''})}>Record as gift</button>
+  {item.status==='reported'?<button type="button" className="prod-secondary" disabled={busy} aria-describedby={'og-'+item.donationId} onClick={()=>setDismissing({donation:item})}>Dismiss</button>:null}</div>:null;
  const errors=editor?.errors||{};
 
  return <section className="pay-workspace pay-panel pay-stack" aria-label="Online giving">
   {head}
   {problem?<div role="alert" className="prod-inline-error">{problem}</div>:null}
   {notice?<p role="status" className="pay-saved" ref={said} tabIndex={-1}>{notice}</p>:null}
-  <div className="pay-line">
+  {account?<><div className="pay-line">
    <p>{line}</p>
    {connectLabel&&writable?<button type="button" disabled={busy} onClick={connect}>{connectLabel}</button>:null}
   </div>
@@ -211,18 +227,22 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
      <button type="button" className="prod-secondary" disabled={busy} aria-describedby={'og-'+page.pageId} onClick={()=>toggle(page)}>{page.status==='open'?'Close page':'Reopen page'}</button>
     </div>:null}
    </li>)}</ul>:<p>No giving pages yet.</p>}
-  </section>
+  </section></>:null}
 
   <div className="pay-line"><p>Online donations become gifts only when you record them.</p>
    <button type="button" className="prod-secondary" disabled={busy} onClick={()=>{setNotice('');setProblem('');return load();}}>Refresh donations</button></div>
-  {donationList({title:'Waiting to be recorded',list:donations.waiting,empty:'No paid donations are waiting.',
-   detail:item=>writable?<div><button type="button" disabled={busy} onClick={()=>setRecording({donation:item,donor:null,designationId:item.designationId||''})}>Record as gift</button></div>:null})}
-  {donationList({title:'Needing review',list:donations.review,empty:'Nothing needs review.',
+  {account||donations.waiting.items.length?donationList({title:'Waiting to be recorded',list:donations.waiting,empty:'No paid donations are waiting.',detail:recordButton}):null}
+  {donationList({title:'Reported by another system',list:donations.reported,empty:'No reported donations are waiting.',
+   note:'Another system sent these through the workspace connection. Wimblo has not checked that any money arrived: find the payment in that system or at your bank before you record it. Dismiss one that is a test or a mistake.',
+   detail:recordButton})}
+  {account||donations.review.items.length?donationList({title:'Needing review',list:donations.review,empty:'Nothing needs review.',
    note:'Stripe reported a refund or dispute. Wimblo changes no gift for it: check Stripe, then correct the gift under Fundraising if one was recorded.',
-   detail:item=><p>{item.giftId?`Recorded as a gift (${item.giftStatus}).`:'Not recorded as a gift.'}</p>})}
+   detail:item=><p>{item.giftId?`Recorded as a gift (${item.giftStatus}).`:'Not recorded as a gift.'}</p>}):null}
   {donationList({title:'Recorded',list:donations.recorded,empty:'No online donations have been recorded.',detail:item=><p>Gift {item.giftStatus}.</p>})}
+  {donations.dismissed.items.length?donationList({title:'Dismissed',list:donations.dismissed,detail:()=>null,
+   note:'Reports that staff chose not to record. They stay here, also when the other system sends them again.'}):null}
 
-  <section className="pay-stack" aria-label="Monthly gifts">
+  {account?<section className="pay-stack" aria-label="Monthly gifts">
    <h3>Monthly gifts</h3>
    <p className="pay-guidance">Stripe takes these every month. Each payment waits above to be recorded. If a payment fails, Stripe may try again by the settings of your Stripe account.</p>
    {monthly.items.length?<ul className="pay-list">{monthly.items.map(gift=><li key={gift.monthlyId} className="pay-stack">
@@ -233,7 +253,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
    </li>)}</ul>:<p>No monthly gifts yet.</p>}
    {monthly.items.length?<p role="status">{monthly.items.length} monthly {monthly.items.length===1?'gift':'gifts'} shown{monthly.next?'; there are more.':', and there are no more.'}</p>:null}
    {monthly.next?<div><button type="button" className="prod-secondary" disabled={busy} onClick={moreMonthly}>{busy?'Loading…':'Load more monthly gifts'}</button></div>:null}
-  </section>
+  </section>:null}
 
   {stopping?<FundraisingDialog title="Stop this monthly gift?" idPrefix="og-stop" onClose={()=>{if(!busy)setStopping(null);}}
     description={`${formatMoney(stopping.gift.amountCents,stopping.gift.currency)} a month from ${stopping.gift.donorName} (${stopping.gift.donorEmail}). Stripe takes no more payments. Past payments are not refunded, and it cannot be started again: the supporter would give again on the giving page.`}>
@@ -242,6 +262,17 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
     <div className="fr-actions">
      <button type="submit" className="prod-danger" disabled={busy}>{busy?'Stopping…':'Stop the gift'}</button>
      <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setStopping(null)}>Keep it</button>
+    </div>
+   </form>
+  </FundraisingDialog>:null}
+
+  {dismissing?<FundraisingDialog title="Dismiss this report?" idPrefix="og-dismiss" onClose={()=>{if(!busy)setDismissing(null);}}
+    description={`${formatMoney(dismissing.donation.amountCents,dismissing.donation.currency)} from ${dismissing.donation.donorName} (${dismissing.donation.donorEmail}), reported by ${dismissing.donation.reportedBy}. It leaves the waiting list and stays under Dismissed. This cannot be undone: if the money turns out to be real, enter the gift under Fundraising.`}>
+   <form className="fr-form" onSubmit={dismissReport}>
+    {dismissing.problem?<div role="alert" className="prod-inline-error">{dismissing.problem}</div>:null}
+    <div className="fr-actions">
+     <button type="submit" className="prod-danger" disabled={busy}>{busy?'Dismissing…':'Dismiss the report'}</button>
+     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setDismissing(null)}>Keep it waiting</button>
     </div>
    </form>
   </FundraisingDialog>:null}
@@ -268,7 +299,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   </FundraisingDialog>:null}
 
   {recording?<FundraisingDialog title="Record as gift" idPrefix="og-record" onClose={()=>{if(!busy)setRecording(null);}}
-    description={`${formatMoney(recording.donation.amountCents,recording.donation.currency)} from ${recording.donation.donorName} (${recording.donation.donorEmail}), paid ${recording.donation.paidOn}. Check that you choose the right record: one email address can be shared.`}>
+    description={`${formatMoney(recording.donation.amountCents,recording.donation.currency)} from ${recording.donation.donorName} (${recording.donation.donorEmail}), ${recording.donation.reportedBy?`dated ${recording.donation.paidOn}. ${recording.donation.reportedBy} reported it and Wimblo has not checked the payment. Record it only after you have found the money.`:`paid ${recording.donation.paidOn}.`} Check that you choose the right record: one email address can be shared.`}>
    {recording.adding?<RelationshipCreate client={client} writable={writable} initialDraft={supporter(recording.donation.donorName)}
      onCancel={()=>choose({adding:false})} onCreated={party=>choose({adding:false,donor:{partyId:party.partyId,displayName:party.displayName}})}/>:
     <form className="fr-form" noValidate onSubmit={recordGift}>

@@ -66,9 +66,10 @@ import {installPaymentOfflineRoutes} from './paymentOfflineRoutes.js';
 import {createPaymentStatusService} from './paymentStatus.js';
 import {installPaymentStatusRoutes} from './paymentStatusRoutes.js';
 import {createGivingRepository} from './giving/givingRepository.js';
-import {createGivingService} from './giving/givingService.js';
+import {createDonationQueue,createGivingService} from './giving/givingService.js';
 import {createStripeConnector} from './giving/stripeConnector.js';
-import {installGivingPublicRoutes,installGivingRoutes} from './giving/givingRoutes.js';
+import {installDonationQueueRoutes,installGivingPublicRoutes,installGivingRoutes,installReportedDonationRoute} from './giving/givingRoutes.js';
+import {createReportedDonationService} from './giving/reportedDonations.js';
 import {createRegistrationRepository} from './registration/registrationRepository.js';
 import {createRegistrationService} from './registration/registrationService.js';
 import {installRegistrationRoutes} from './registration/registrationRoutes.js';
@@ -186,7 +187,9 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   accountingExport:createAccountingExport({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  const automationService=createAutomationService({tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
  const registrationService=createRegistrationService({repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
- const givingService=config.giving?createGivingService({onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:createGivingRepository({tenantPool,moduleService,auditService}),connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin,createGift:fundraisingService.createGift}):null;
+ const givingRepository=createGivingRepository({tenantPool,moduleService,auditService});
+ const givingService=config.giving?createGivingService({onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin}):null;
+ const crmConnectionService=createCrmConnectionService({tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
  return {
   controlRepository,
   identityService,passwordResetService,
@@ -210,6 +213,8 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentSourceService:createPaymentSourceService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
   registrationService,
   givingService,
+  donationQueue:createDonationQueue({repository:givingRepository,createGift:fundraisingService.createGift}),
+  reportedDonationService:createReportedDonationService({connectionService:crmConnectionService}),
   automationService,
   donorPortalService:createDonorPortalService({tenantPool,moduleService,auditService,appOrigin:config.appOrigin,deliver:deliverDonorLink,stopMonthly:givingService?.stopMonthlyFor}),
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
@@ -241,7 +246,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   crmService:createCrmService({repository:crmRepository,moduleService,memberDirectory:identityService}),
   crmDirectoryService:createCrmDirectoryService({tenantPool,moduleService,auditService,reviewSecret:derivedSecret(config.sessionSecret,'crm-directory-review'),clock}),
   crmCustomizationService:createCrmCustomizationService({tenantPool,moduleService,auditService,clock}),
-  crmConnectionService:createCrmConnectionService({tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver}),
+  crmConnectionService,
   crmNoticeService:createCrmNoticeService({tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-notice'),receiver:noticeReceiver}),
   crmReportScheduleService:createCrmReportScheduleService({tenantPool,moduleService,clock}),
   crmReportingService:createCrmReportingService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -336,6 +341,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({}),manageLimit:rateLimit({}),
   onRejected:(req,res,rejected)=>emit(req,res,'giving_invoice_rejected',200,'INVOICE_REJECTED',rejected),
   onManageFailure:(req,res,error)=>emit(req,res,'server_error',503,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR')});
+ if(resolved.reportedDonationService)installReportedDonationRoute(app,{service:resolved.reportedDonationService,rateLimit:rateLimit({limit:120,rejectAtCapacity:true,keyFor:ipKey})});
  // Event registration. Free tickets work without a payment provider, so the page is always there.
  if(resolved.registrationService)installRegistrationRoutes(app,{service:resolved.registrationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),
   // Higher than giving: one household or office often registers several people.
@@ -414,6 +420,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.paymentSourceService)installPaymentSourceRoutes(app,{...connectionGuards,service:resolved.paymentSourceService,requireModule});
  if(resolved.paymentOfflineService)installPaymentOfflineRoutes(app,{...connectionGuards,service:resolved.paymentOfflineService,requireModule});
  if(resolved.paymentStatusService)installPaymentStatusRoutes(app,{...connectionGuards,service:resolved.paymentStatusService,requireModule});
+ if(resolved.donationQueue)installDonationQueueRoutes(app,{...connectionGuards,service:resolved.donationQueue,requireModule});
  if(resolved.givingService)installGivingRoutes(app,{...connectionGuards,service:resolved.givingService,requireModule});
  if(resolved.donorPortalService)installDonorPortalRoutes(app,{...connectionGuards,service:resolved.donorPortalService,requireModule});
  if(automation)installAutomationRoutes(app,{...connectionGuards,service:automation,requireModule});

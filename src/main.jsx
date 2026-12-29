@@ -3,6 +3,7 @@ import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
+import {LoadError} from './production/ScreenBoundary.jsx';
 
 const mode=import.meta.env.VITE_WIMBLO_APP_MODE;
 // No default: an unset or unknown mode must not load any part of the old app.
@@ -19,4 +20,4 @@ async function loadEntry(){
  for(const load of [()=>import('./styles.css'),()=>import('./wimblo.css'),()=>import('./styles/messaging.css'),()=>import('./styles/giving.css'),()=>import('./styles/programs.css'),()=>import('./styles/reporting-packs.css'),()=>import('./styles/administration.css'),()=>import('./styles/quality.css'),()=>import('./design-system.css')])await load();
  const {default:App}=await import('./App.jsx');return <App/>;
 }
-loadEntry().then(element=>createRoot(document.getElementById('root')).render(element));
+loadEntry().catch(()=><LoadError/>).then(element=>createRoot(document.getElementById('root')).render(element));

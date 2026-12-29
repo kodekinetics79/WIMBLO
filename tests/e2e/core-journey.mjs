@@ -129,7 +129,7 @@ export async function runCoreJourney({root,chrome}){
  try{
   console.log('Product E2E: building local production app with disposable PostgreSQL; scope=admitted-core only.');
   harness=await createProductionHarness(root,cleanup=>{cleanupHarness=cleanup;});
-  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of viewports){
    const mobile=viewport.name==='mobile',account=harness.accounts[viewport.name];
    const type=mobile?'organization':'person',displayName=`Browser ${viewport.name} ${randomUUID()}`;

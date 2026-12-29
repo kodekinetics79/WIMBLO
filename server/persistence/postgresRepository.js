@@ -72,6 +72,14 @@ const RESTORE_MERGE_GUARDS=Object.freeze([
  ...['people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','crm_party_profiles','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
 ]);
 const RESTORE_SUSPENDED_GUARDS=Object.freeze([['parties','crm_party_notice'],...RESTORE_MIRRORS,...RESTORE_MERGE_GUARDS]);
+// References from a row to another row of the same table that PostgreSQL checks at once: [id, earlier row's id].
+export const SELF_REFERENCES=Object.freeze({
+ fundraising_receipts:['receipt_id','prior_receipt_id'],
+ fundraising_annual_receipts:['annual_receipt_id','prior_receipt_id'],
+ fundraising_designations:['designation_id','parent_designation_id'],
+ grant_documents:['document_id','supersedes_document_id'],
+ fundraising_fiscal_assignments:['assignment_id','previous_assignment_id']
+});
 const sqlIdentifier=value=>{if(!/^[a-z_][a-z0-9_]{0,62}$/.test(value))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'Tenant backup contains an unsafe SQL identifier.');return `"${value}"`;};
 const sqlRelation=value=>String(value).split('.').map(sqlIdentifier).join('.');
 const restoreParameter=(table,column,value)=>{
@@ -111,7 +119,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
  // Never export usable connection keys or pending delivery work. The live source
  // is untouched, and verification still checks the restored rows without masking them.
  function offlineRow(table,row){
-  if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,key_hash:null};
+  if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,donations_enabled:false,key_hash:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   return row;
  }
@@ -132,6 +140,19 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   return data;
  }
 
+ // These self-references are checked row by row, so a row must follow the one it names. A missing or circular
+ // reference cannot be satisfied in any order and is left for the database to refuse.
+ function earlierFirst(rows,id,earlier){
+  const byId=new Map(rows.map(row=>[row?.[id],row])),done=new Set();
+  for(const start of rows){
+   if(!start||typeof start!=='object'){done.add(start);continue;} // importTenantData refuses it
+   const chain=new Set();
+   for(let row=start;row&&!done.has(row)&&!chain.has(row);row=byId.get(row[earlier]))chain.add(row);
+   for(const row of [...chain].reverse())done.add(row);
+  }
+  return [...done];
+ }
+
  async function importTenantData(session,data={}){
   const counts={},convertedLeads=[];
   for(const table of TENANT_DATA_TABLES){
@@ -140,10 +161,10 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
    // Backups are canonicalized by value. Replay recognition grants before their withdrawals.
    const ordered=table==='fundraising_recognition_events'
     ? [...rows].sort((left,right)=>left?.revision-right?.revision)
-    : rows;
+    : SELF_REFERENCES[table]?earlierFirst(rows,...SELF_REFERENCES[table]):rows;
    for(const row of ordered){
     if(!row||typeof row!=='object'||row.tenant_id!==tenant_id)persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" contains a row outside the selected tenant.`);
-    if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||row.key_hash!==null))
+    if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||![false,undefined].includes(row.donations_enabled)||row.key_hash!==null))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
