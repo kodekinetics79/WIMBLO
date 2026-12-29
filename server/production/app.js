@@ -472,7 +472,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.crmReportScheduleService)installCrmReportScheduleRoutes(app,{scheduleService:resolved.crmReportScheduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmService)installCrmRoutes(app,{tenantPool,auditCursorSecret:config.sessionSecret?derivedSecret(config.sessionSecret,'crm-audit-cursor'):null,crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(tenantPool&&resolved.moduleService&&resolved.auditService)installCrmCrossReportRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,auditService:resolved.auditService,clock:()=>new Date(nowMs(clock))});
- if(tenantPool&&resolved.moduleService)installHomeTotalsRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,clock:()=>new Date(nowMs(clock))});
+ if(tenantPool&&resolved.moduleService)installHomeTotalsRoutes(app,{...connectionGuards,tenantPool,moduleService:resolved.moduleService,functionControls:resolved.functionControls,clock:()=>new Date(nowMs(clock))});
  if(typeof config.root==='string'){
   // The console is the same built page at its own address; there is no general page fallback.
   app.get('/platform',(req,res,next)=>res.sendFile('index.html',{root:join(config.root,'dist')},error=>{if(error)next();}));

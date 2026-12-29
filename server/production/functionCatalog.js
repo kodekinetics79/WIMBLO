@@ -75,7 +75,7 @@ const ALSO=[
 // Deliberately not switchable: signing in and your own account, the audit trail, consent and opt-outs, the home page,
 // and public endpoints that carry money already paid (their sign-up pages are checked in their services).
 export const NOT_SWITCHABLE=Object.freeze([
- `auth/(?!(?:members|teams)(?:/|$)|invitations(?:$|/(?!accept)))`,'platform','function-controls','modules','operator/audit','crm/audit','crm/dashboard','payment-status',
+ `auth/(?!(?:members|teams)(?:/|$)|invitations(?:$|/(?!accept)))`,'platform','function-controls','modules','operator/audit','crm/audit','crm/dashboard','home/totals','payment-status',
  `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','give/','register/'
 ].map(route=>new RegExp(`^/api/${route}`)));
 
