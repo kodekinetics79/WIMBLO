@@ -114,7 +114,7 @@ async function production(browser){
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   const page=await context.newPage();
   await page.goto(`http://127.0.0.1:${WEB}/`);await page.waitForSelector('aside',{timeout:20000});
-  for(const name of ['Home','People & organizations','Sales','Fundraising','Work timeline','Reports & data']){
+  for(const name of ['Home','People & organizations','Sales','Fundraising','Tasks & history','Reports & data']){
    await page.locator('aside').getByRole('button',{name:new RegExp('^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))}).first().click();await page.waitForTimeout(900);await check(page,`production ${name}`);}
   await page.setViewportSize({width:320,height:568});await page.goto(`http://127.0.0.1:${WEB}/`);await page.waitForSelector('main',{timeout:15000});await check(page,'production 320px home');
   await context.close();

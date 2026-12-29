@@ -12,7 +12,7 @@ import {hashPassword} from '../../server/production/passwordHash.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const refused={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const refused={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 
 async function fixture(t){
  const harness=await createProductionHarness(root,cleanup=>t.after(cleanup),{invitationDelivery:'link'});
