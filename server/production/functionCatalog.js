@@ -63,6 +63,15 @@ export const FUNCTIONS=Object.freeze([
 ]);
 export const FUNCTION_KEYS=new Set(FUNCTIONS.map(item=>item.key));
 
+// A change on these routes also writes the records of a second function, so that one has to be on as well.
+const ALSO=[
+ [`giving/donations/${P}/record`,'fundraising.gifts'],['fundraising/gift-imports','fundraising.gifts'],
+ ['fundraising/pledge-imports','fundraising.pledges'],
+ [`service/cases/${P}/task`,'core.tasks'],[`events/${P}/registrations/${P}/follow-up`,'core.tasks'],
+ [`membership/enrollments/${P}/follow-up`,'core.tasks'],
+ ['crm/directory/bulk','core.records'],['crm/imports','core.records'],['crm/merges','core.records']
+].map(([route,key])=>[new RegExp(`^/api/${route}(?:/|$)`),key]);
+
 // Deliberately not switchable: signing in and your own account, the audit trail, consent and opt-outs, the home page,
 // and public endpoints that carry money already paid (their sign-up pages are checked in their services).
 export const NOT_SWITCHABLE=Object.freeze([
@@ -82,4 +91,5 @@ export function functionFor(path){
  if(NOT_SWITCHABLE.some(route=>route.test(clean)))return null;
  return FUNCTIONS.find(item=>item.routes.some(route=>route.test(clean)))??null;
 }
+export const alsoNeeded=path=>{const clean=normalize(path);return ALSO.filter(([route])=>route.test(clean)).map(([,key])=>key);};
 export const onlyReads=(method,path)=>method==='GET'||method==='HEAD'||(method==='POST'&&READS.some(route=>route.test(normalize(path))));

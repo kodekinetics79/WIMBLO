@@ -188,11 +188,11 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   retention:createFundraisingRetention({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   accountingExport:createAccountingExport({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  const functionControls=createFunctionControls({controlPool}),open=key=>tenantId=>functionControls.on(tenantId,key);
- const automationService=createAutomationService({open:open('core.automations'),tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
+ const automationService=createAutomationService({open:async tenantId=>await open('core.automations')(tenantId)&&open('core.tasks')(tenantId),tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
  const registrationService=createRegistrationService({open:open('events.online'),repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
  const givingRepository=createGivingRepository({tenantPool,moduleService,auditService});
  const givingService=config.giving?createGivingService({open:open('fundraising.online'),onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin}):null;
- const crmConnectionService=createCrmConnectionService({open:open('core.connections'),tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
+ const crmConnectionService=createCrmConnectionService({open:async(tenantId,reading)=>{const mode=await functionControls.mode(tenantId,'core.connections');return mode==='on'||(reading&&mode==='read_only');},tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
  return {
   controlRepository,functionControls,
   identityService,passwordResetService,

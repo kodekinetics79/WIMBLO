@@ -1,4 +1,4 @@
-import {functionFor,onlyReads} from './functionCatalog.js';
+import {alsoNeeded,functionFor,onlyReads} from './functionCatalog.js';
 
 const REFUSALS={
  off:['FUNCTION_OFF','This has been turned off for your workspace.'],
@@ -16,10 +16,14 @@ export function createFunctionControls({controlPool}){
   try{
    const tenantId=req.productionSession?.tenantId,path=req.baseUrl+req.path,found=tenantId&&functionFor(path);
    if(!found)return next();
-   const current=await mode(tenantId,found.key);
-   if(current==='on'||(current==='read_only'&&onlyReads(req.method,path)))return next();
-   const [code,message]=REFUSALS[current]??REFUSALS.off;
-   res.status(403).json({error:message,code,function:found.key});
+   const saved=await modes(tenantId),reading=onlyReads(req.method,path);
+   for(const key of [found.key,...(reading?[]:alsoNeeded(path))]){
+    const current=saved[key]??'on';
+    if(current==='on'||(current==='read_only'&&reading))continue;
+    const [code,message]=REFUSALS[current]??REFUSALS.off;
+    return res.status(403).json({error:message,code,function:key});
+   }
+   next();
   }catch(failure){next(failure);}
  });
  // For work with no signed-in member: public pages, signed requests and background follow-ups.

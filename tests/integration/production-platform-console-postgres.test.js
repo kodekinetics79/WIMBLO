@@ -179,10 +179,15 @@ test('platform operators manage workspaces without reading business data; tenant
   cookie='';
   assert.notEqual((await read()).status,200);
   cookie=operatorCookie;
+  assert.equal((await set('core.connections','read_only')).status,200);
+  cookie='';
+  assert.equal((await read()).status,200,'read-only still lets a connected application read');
+  cookie=operatorCookie;
+  assert.equal((await call('GET','/api/platform/workspaces/00000000-0000-4000-8000-000000000000/functions')).status,404);
   assert.equal((await set('core.connections','on','Restored')).status,200);
 
   const changes=(await call('GET','/api/platform/activity')).data.events.filter(event=>event.action==='platform.function.control');
-  assert.equal(changes.length,5);
+  assert.equal(changes.length,6);
   assert.deepEqual([changes.at(-1).function,changes.at(-1).from,changes.at(-1).to,changes.at(-1).actor],['core.tasks','on','read_only','Operator One']);
  });
 

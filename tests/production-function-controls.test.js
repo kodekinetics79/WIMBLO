@@ -25,7 +25,13 @@ function mountedRoutes(){
  const app=createProductionApp({config,controlPool:pool(),tenantPool:pool()}),found=new Map();
  const add=(path,route)=>{for(const method of Object.keys(route.methods))if(method!=='_all'&&path.startsWith('/api/'))found.set(`${method.toUpperCase()} ${path}`,{method:method.toUpperCase(),path});};
  for(const layer of app.router.stack){
-  if(layer.route){if(typeof layer.route.path==='string')add(layer.route.path,layer.route);continue;}
+  if(layer.route){
+   for(const path of [layer.route.path].flat()){
+    assert.equal(typeof path,'string',`A route declared as ${path} cannot be checked for a function switch.`);
+    add(path,layer.route);
+   }
+   continue;
+  }
   const children=layer.handle?.stack?.filter(child=>child.route);
   if(!children?.length)continue;
   const prefix=ROUTERS.find(item=>layer.match(item)&&layer.path===item);
@@ -131,4 +137,26 @@ test('public pages and background follow-ups of a switched-off function do nothi
 test('a switched-off function says so on screen, not that the member lacks access',()=>{
   for(const describe of [describeFundraisingError,describeGrantsError])for(const code of ['FUNCTION_OFF','FUNCTION_READ_ONLY'])
     assert.deepEqual(describe({status:403,code,message:'Server wording.'}),{kind:'refused',message:'Server wording.',status:403});
+});
+
+test('a change that writes the records of another function needs that function too',async()=>{
+ const id='11111111-1111-4111-8111-111111111111';
+ const cases=[
+  [`giving/donations/${id}/record`,'fundraising.gifts'],
+  ['fundraising/gift-imports/commit','fundraising.gifts'],
+  ['fundraising/pledge-imports','fundraising.pledges'],
+  [`service/cases/${id}/task`,'core.tasks'],
+  [`events/${id}/registrations/${id}/follow-up`,'core.tasks'],
+  [`membership/enrollments/${id}/follow-up`,'core.tasks'],
+  ['crm/directory/bulk/confirm','core.records'],
+  [`crm/imports/${id}/commit`,'core.records'],
+  ['crm/merges','core.records']
+ ];
+ for(const [route,key] of cases)for(const mode of ['off','read_only']){
+  const controls=createFunctionControls({controlPool:{withAdminSession:async()=>({[key]:mode})}});
+  const run=method=>new Promise(done=>controls.gate((req,res,next)=>next())({productionSession:{tenantId:id},baseUrl:'',path:'/api/'+route,method},
+   {status:()=>({json:body=>done(body.function)})},()=>done('passed')));
+  assert.equal(await run('POST'),key,`POST ${route} with ${key} ${mode}`);
+  assert.equal(await run('GET'),'passed',`GET ${route}`);
+ }
 });

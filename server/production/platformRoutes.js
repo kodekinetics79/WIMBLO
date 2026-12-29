@@ -132,6 +132,8 @@ export function installPlatformRoutes(app,{controlPool,identityService,mfaServic
  app.get('/api/platform/workspaces/:tenantId/functions',operator,async(req,res)=>{
   const target=z.string().uuid().safeParse(req.params.tenantId);
   if(!target.success)return refuse(res,...OUTCOMES.missing);
+  const workspaces=await query('SELECT * FROM wimblo_platform.platform_workspaces($1)',[req.operator.identityId]);
+  if(!workspaces.some(row=>row.tenant_id===target.data.toLowerCase()))return refuse(res,...OUTCOMES.missing);
   const saved=new Map((await query('SELECT function_key,mode FROM wimblo_platform.function_controls($1)',[target.data])).map(row=>[row.function_key,row.mode]));
   res.json({tenantId:target.data,functions:FUNCTIONS.map(({key,module,label})=>({key,module,label,mode:saved.get(key)??'on'}))});
  });
