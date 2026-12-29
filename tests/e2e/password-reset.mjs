@@ -162,7 +162,7 @@ export async function runPasswordReset({root,chrome}){
  let browser,cleanup;
  try{
   const harness=await createProductionHarness(root,fn=>{cleanup=fn;});
-  browser=await chromium.launch({executablePath:chrome,headless:true});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--ignore-certificate-errors']});
   for(const viewport of viewports)await journey(harness,browser,viewport,harness.accounts[viewport.name].viewer,harness.accounts[viewport.name].owner);
   return {viewports:viewports.map(item=>item.width),reset:true,sessionsEnded:true,secondFactor:true,reuseRefused:true,codesGuarded:true,otherSessionNamed:true,keyboard:true,axe:true};
  }finally{await browser?.close();await cleanup?.();}

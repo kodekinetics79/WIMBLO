@@ -11,6 +11,6 @@ function local(name){
  new Function('require','module','exports',code)(id=>id==='react'?React:id.endsWith('.jsx')?local(id.slice(2)):{},module,module.exports);
  return module.exports;
 }
-export const wordingModules={'./PartyRowLabel.jsx':local('PartyRowLabel.jsx'),'./PartyAvatar.jsx':local('PartyAvatar.jsx'),'../../shared/signInAgain.js':signInAgain,
+export const wordingModules={'./PartyRowLabel.jsx':local('PartyRowLabel.jsx'),'./PartyAvatar.jsx':local('PartyAvatar.jsx'),'./ScreenBoundary.jsx':local('ScreenBoundary.jsx'),'../../shared/signInAgain.js':signInAgain,
  '../../shared/organizationWording.js':organizationWording,
  './wording.jsx':{useWording:()=>charity,WordingProvider:({children})=>children}};

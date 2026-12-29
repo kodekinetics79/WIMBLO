@@ -94,7 +94,7 @@ export async function runCoreTasks({root, chrome}) {
   try {
     harness = await createProductionHarness(root, cleanup => {cleanupHarness = cleanup;});
     browser = await chromium.launch({executablePath: chrome, headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+      args: ['--disable-background-networking','--ignore-certificate-errors', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
     for (const viewport of [{name: 'desktop', width: 1440, height: 900}, {name: 'mobile', width: 390, height: 844}]) {
       console.log(`Core tasks: ${viewport.name} starting actual PostgreSQL journey`);
       const mobile = viewport.name === 'mobile', account = harness.accounts[viewport.name];

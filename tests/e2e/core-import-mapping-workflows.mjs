@@ -310,7 +310,7 @@ export async function runCoreImportMapping({root,chrome}){
  const interrupted=async()=>{if(stopping)return;stopping=true;try{await closeCoreAcceptance(browser,cleanupHarness);}finally{process.exit(130);}};
  process.once('SIGINT',interrupted);process.once('SIGTERM',interrupted);
  try{
-  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   const errors=[],remote=[],serverErrors=[];
   const observe=context=>{const origin=harness.origin;context.on('page',page=>{page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(new URL(request.url()).origin!==origin)remote.push(request.url());});page.on('response',response=>{if(response.status()>=500)serverErrors.push(`${response.status()} ${new URL(response.url()).pathname}`);});});};
   const views=[{name:'desktop',width:1440,height:900},{name:'mobile',width:390,height:844}];
