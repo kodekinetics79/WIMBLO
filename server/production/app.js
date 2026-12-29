@@ -44,6 +44,8 @@ import {installProductionAuthRoutes} from './authRoutes.js';
 import {createPasswordResets,derivePasswordResetSecret} from './passwordReset.js';
 import {installPlatformRoutes} from './platformRoutes.js';
 import {installModuleRoutes} from './moduleRoutes.js';
+import {createFunctionControls} from './functionControls.js';
+import {FUNCTIONS} from './functionCatalog.js';
 import {createFundraisingRepository} from './fundraisingRepository.js';
 import {createFundraisingService} from './fundraisingService.js';
 import {installFundraisingRoutes} from './fundraisingRoutes.js';
@@ -185,13 +187,14 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   retention:createFundraisingRetention({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
   accountingExport:createAccountingExport({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
- const automationService=createAutomationService({tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
- const registrationService=createRegistrationService({repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
+ const functionControls=createFunctionControls({controlPool}),open=key=>tenantId=>functionControls.on(tenantId,key);
+ const automationService=createAutomationService({open:open('core.automations'),tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
+ const registrationService=createRegistrationService({open:open('events.online'),repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
  const givingRepository=createGivingRepository({tenantPool,moduleService,auditService});
- const givingService=config.giving?createGivingService({onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin}):null;
- const crmConnectionService=createCrmConnectionService({tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
+ const givingService=config.giving?createGivingService({open:open('fundraising.online'),onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin}):null;
+ const crmConnectionService=createCrmConnectionService({open:open('core.connections'),tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
  return {
-  controlRepository,
+  controlRepository,functionControls,
   identityService,passwordResetService,
   mfaService:createGlobalMfaService({repository,key:config.mfaEncryptionKey,clock:()=>nowMs(clock),issuer:'Wimblo'}),
   sessionService:createSessionService({repository,clock:()=>nowMs(clock),cookieName:config.cookieName}),
@@ -216,7 +219,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   donationQueue:createDonationQueue({repository:givingRepository,createGift:fundraisingService.createGift}),
   reportedDonationService:createReportedDonationService({connectionService:crmConnectionService}),
   automationService,
-  donorPortalService:createDonorPortalService({tenantPool,moduleService,auditService,appOrigin:config.appOrigin,deliver:deliverDonorLink,stopMonthly:givingService?.stopMonthlyFor}),
+  donorPortalService:createDonorPortalService({open:async tenantId=>await functionControls.mode(tenantId,'fundraising.portal')!=='off',tenantPool,moduleService,auditService,appOrigin:config.appOrigin,deliver:deliverDonorLink,stopMonthly:givingService?.stopMonthlyFor}),
   intelligenceService:createIntelligenceService({tenantPool,moduleService,auditService,
    proofSecret:Buffer.from(derivedSecret(config.sessionSecret,'task-priority-review'),'base64url'),clock:()=>new Date(nowMs(clock))}),
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
@@ -388,7 +391,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
  const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
  const profileRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
- const account=installProductionAuthRoutes(app,{profileRateLimit,passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ const account=installProductionAuthRoutes(app,{functionGate:resolved.functionControls?.gate,profileRateLimit,passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
  if(controlPool)installPlatformRoutes(app,{controlPool,identityService:resolved.identityService,mfaService:resolved.mfaService,appOrigin:config.appOrigin,securityEvent,refusedEvent:(req,res,event,status,code)=>emit(req,res,event,status,code,{account:accountPseudonym(req)}),clock});
  if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
  if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
@@ -397,6 +400,11 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.volunteerSelfService)installVolunteerSelfRoutes(app,{...account,service:resolved.volunteerSelfService});
  if(resolved.eventHelperService)installEventHelperRoutes(app,{...account,service:resolved.eventHelperService});
  const auth={...account,requireTenantSession:ordinaryTenantSession(account.requireTenantSession)};
+ // What the workspace's screens hide or lock; the server enforces the same list on every request.
+ if(resolved.functionControls)app.get('/api/function-controls',account.requireTenantSession,async(req,res)=>{
+  const modes=await resolved.functionControls.modes(req.productionSession.tenantId);
+  res.set('Cache-Control','no-store').json({functions:FUNCTIONS.filter(item=>modes[item.key]).map(({key,module,label})=>({key,module,label,mode:modes[key]}))});
+ });
  // Follow-up tasks are made while the organization is using the system: after a change at once, after a read now and then.
  const automation=resolved.automationService;
  if(automation)app.use('/api',(req,res,next)=>{

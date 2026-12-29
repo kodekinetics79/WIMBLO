@@ -165,6 +165,10 @@ Slug uniqueness is enforced by the application, not by a database constraint: th
 
 The console at `/platform` lists every workspace (name, status, member count, modules, creation date), changes a workspace between active, suspended and legal hold with a recorded reason, and shows the platform activity log. It cannot read any workspace's business data. Suspension and legal hold end member sign-in, existing sessions, CRM connections and background jobs for that workspace. Creating a workspace stays in `provision:tenant`; closing, exporting and deleting one are not built.
 
+"Functions" on a workspace row sets each function of its modules to On, Read-only or Off, with a recorded reason (schema 105). The server refuses the call from the member's next request: Off refuses everything, Read-only refuses changes. A switch that cannot be read refuses too. The list is `server/production/functionCatalog.js`; a test fails when an API route has neither a switch nor a place on its not-switchable list. Sign-in, account security, consent, the audit log and inbound provider webhooks are deliberately not switchable.
+
+Limits: a switched-off function's data can still appear on screens that combine several functions (home, a person's page, cross-module reports); menu entries stay visible with a notice on the screen; the donation-report email worker is not covered (no worker runs today). To undo, set the function back to On.
+
 Operators are a separate identity from any workspace member. Grant and revoke them only from an operator environment holding the migration credential:
 
 Read the secrets with a silent prompt (see "Operator commands and secrets"), run the command, then unset them. `revoke` needs only `MIGRATION_DATABASE_URL`.

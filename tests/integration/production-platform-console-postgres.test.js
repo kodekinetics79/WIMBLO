@@ -134,11 +134,66 @@ test('platform operators manage workspaces without reading business data; tenant
   assert.equal(changes[0].actor,'Operator One');
  });
 
+ await t.test('a function switch applies to the workspace at once: read-only, off, then on again',async()=>{
+  const user=accounts.desktop.owner,operatorCookie=cookie,operatorCsrf=csrf;
+  cookie='';csrf='';await rewindAuthenticator(user.identityId);
+  // Another client address: the earlier sign-ins use up this one's allowance.
+  const from={'X-Forwarded-For':'203.0.113.20'};
+  const first=await call('POST','/api/auth/login',{email:user.email,password:user.password},from);
+  const second=await call('POST','/api/auth/mfa/verify',{challengeToken:first.data.challengeToken,code:totp(user.secret)},from);
+  assert.equal(second.status,200,JSON.stringify([first.status,first.data,second.data]));
+  const member={Cookie:second.cookie.split(';')[0],'X-CSRF-Token':second.data.csrfToken};
+  cookie=operatorCookie;csrf=operatorCsrf;
+  const asMember=(method,route,body)=>call(method,route,body,member);
+  const set=(key,mode,reason='Asked for by the customer',target=tenantId)=>call('POST',`/api/platform/workspaces/${target}/functions/${key}`,{mode,reason});
+  const code=async(method,route,body)=>(await asMember(method,route,body)).data?.code;
+
+  const listed=await call('GET',`/api/platform/workspaces/${tenantId}/functions`);
+  assert.equal(listed.status,200);
+  assert.ok(listed.data.functions.length>40&&listed.data.functions.every(item=>item.mode==='on'));
+  assert.equal((await set('core.tasks','off','')).status,400);
+  assert.equal((await set('core.tasks','hidden')).status,400);
+  assert.equal((await set('core.nothing','off')).status,404);
+  assert.equal((await set('core.tasks','off','Reason text',randomUUID())).status,404);
+  const token=csrf;csrf='';assert.equal((await set('core.tasks','off')).status,403);csrf=token;
+  assert.equal((await call('POST',`/api/platform/workspaces/${tenantId}/functions/core.tasks`,{mode:'off',reason:'Member try'},member)).status,401);
+
+  assert.equal((await asMember('GET','/api/crm/due-tasks?through=2026-12-29')).status,200);
+  assert.equal((await set('core.tasks','read_only')).status,200);
+  assert.equal((await asMember('GET','/api/crm/due-tasks?through=2026-12-29')).status,200);
+  assert.equal(await code('POST','/api/crm/subjects/'+randomUUID()+'/tasks',{}),'FUNCTION_READ_ONLY');
+  assert.equal((await set('core.tasks','off')).status,200);
+  assert.equal(await code('GET','/api/crm/due-tasks?through=2026-12-29'),'FUNCTION_OFF');
+  assert.deepEqual((await asMember('GET','/api/function-controls')).data,{functions:[{key:'core.tasks',module:'core',label:'Tasks and follow-ups',mode:'off'}]});
+  assert.equal((await set('core.tasks','on','Restored')).status,200);
+  assert.equal((await asMember('GET','/api/crm/due-tasks?through=2026-12-29')).status,200);
+
+  // A connected application signs in with its credential, not a session, and is switched off all the same.
+  const enabled=await asMember('POST','/api/crm/connection',{action:'issue',expectedVersion:0});
+  assert.equal(enabled.status,200);
+  const read=()=>call('GET','/api/v1/relationships',null,{Authorization:'Bearer '+enabled.data.credential});
+  cookie='';
+  assert.equal((await read()).status,200);
+  cookie=operatorCookie;
+  assert.equal((await set('core.connections','off')).status,200);
+  cookie='';
+  assert.notEqual((await read()).status,200);
+  cookie=operatorCookie;
+  assert.equal((await set('core.connections','on','Restored')).status,200);
+
+  const changes=(await call('GET','/api/platform/activity')).data.events.filter(event=>event.action==='platform.function.control');
+  assert.equal(changes.length,5);
+  assert.deepEqual([changes.at(-1).function,changes.at(-1).from,changes.at(-1).to,changes.at(-1).actor],['core.tasks','on','read_only','Operator One']);
+ });
+
  await t.test('the database itself refuses the tenant role and unlisted writes',async()=>{
   const denied=sql=>assert.rejects(tenantPool.withTenantSession(tenantId,s=>s.query(sql,[])),error=>error.code===PERSISTENCE_CODES.ISOLATION);
   await denied(`SELECT * FROM wimblo_platform.platform_workspaces('${operator.identityId}')`);
   await denied('SELECT * FROM wimblo_platform.platform_operators');
   await denied('SELECT * FROM wimblo_platform.operator_sessions');
+  await denied('SELECT * FROM wimblo_platform.tenant_function_controls');
+  await denied(`SELECT * FROM wimblo_platform.function_controls('${tenantId}')`);
+  await denied(`SELECT wimblo_platform.platform_set_function_control('${operator.identityId}','${tenantId}','core.tasks','off','Tenant role try')`);
   assert.equal((await rows(`SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname='wimblo_platform' AND p.proname='mirror_sensitive_event'
       AND EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')`))[0].n,0,
@@ -250,6 +305,9 @@ test('platform operators manage workspaces without reading business data; tenant
   await owner.withAdminSession(s=>s.query(`GRANT INSERT ON wimblo_platform.platform_operators TO "${control}"`));
   await assert.rejects(asControl(assertControlPlaneRole),/platform_operators/);
   await owner.withAdminSession(s=>s.query(`REVOKE INSERT ON wimblo_platform.platform_operators FROM "${control}"`));
+  await owner.withAdminSession(s=>s.query(`GRANT SELECT ON wimblo_platform.tenant_function_controls TO "${control}"`));
+  await assert.rejects(asControl(assertControlPlaneRole),/tenant_function_controls/);
+  await owner.withAdminSession(s=>s.query(`REVOKE SELECT ON wimblo_platform.tenant_function_controls FROM "${control}"`));
   await owner.withAdminSession(s=>s.query(`GRANT DELETE ON wimblo_platform.control_audit TO "${control}"`));
   await assert.rejects(asControl(assertControlPlaneRole),/control_audit/);
  });

@@ -102,7 +102,7 @@ const CORE_TEAMS='wimblo_platform.core_teams';
 const CORE_TEAM_MEMBERS='wimblo_platform.core_team_members';
 export const CONTROL_PLANE_TABLES=Object.freeze([...CONTROL_CRUD_TABLES,CORE_TEAMS,CORE_TEAM_MEMBERS,CORE_ROLES]);
 const CONTROL_PLANE_SEQUENCE='wimblo_platform.control_audit_audit_id_seq';
-const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']);
+const CONTROL_PLANE_FUNCTIONS=Object.freeze(['wimblo_platform.function_controls(uuid)','wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']);
 // The old merge pair (without _v2) stays granted for this release, because the previous version's startup check requires it.
 // That check also refuses the _v2 pair, so going back means running the previous version's migrate step as well.
 const TENANT_SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_donor_portal(text)','public.wimblo_crm_event_page(text)','public.wimblo_crm_giving_page(text)','public.wimblo_crm_giving_page_account(text)','public.wimblo_crm_giving_account_tenant(text,text)','public.wimblo_crm_import_payment_dependency(uuid)','public.wimblo_crm_payment_status(text,uuid[],text[])','public.wimblo_crm_membership_assigned_version(uuid,uuid)','public.wimblo_crm_event_helper_version(uuid)','public.wimblo_sales_teams()','wimblo_platform.can_reverse_import(uuid,uuid)','public.wimblo_crm_connection_enabled()','public.wimblo_crm_manager_granted(uuid,integer,text)','public.wimblo_crm_customization_role(uuid)','public.wimblo_crm_schedule_role(uuid)','public.wimblo_crm_merge_authorize(uuid,boolean)','public.wimblo_crm_merge_review(uuid,uuid)','public.wimblo_crm_merge_commit(uuid,jsonb,text,text,text,text)','public.wimblo_crm_merge_review_v2(uuid,uuid)','public.wimblo_crm_merge_commit_v2(uuid,jsonb,text,text,text,text)','wimblo_platform.active_membership(uuid,uuid)','wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)','wimblo_platform.membership_role(uuid,uuid)','wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamptz)']);
@@ -113,7 +113,8 @@ const SECURITY_DEFINER_FUNCTIONS=Object.freeze(['public.wimblo_crm_payment_dues_
 // Operators are granted with the owner login only; the web role reads that list and manages operator sessions.
 const PLATFORM_OPERATORS='wimblo_platform.platform_operators';
 const OPERATOR_SESSIONS='wimblo_platform.operator_sessions';
-const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit',PLATFORM_OPERATORS,OPERATOR_SESSIONS]);
+const FUNCTION_CONTROLS='wimblo_platform.tenant_function_controls';
+const TENANT_FORBIDDEN_CONTROL_TABLES=Object.freeze([...CONTROL_PLANE_TABLES,'wimblo_platform.control_audit',PLATFORM_OPERATORS,OPERATOR_SESSIONS,FUNCTION_CONTROLS]);
 
 const identifier=name=>{
  if(typeof name!=='string'||!/^[a-z_][a-z0-9_]{0,62}$/.test(name))persistenceFail(PERSISTENCE_CODES.INVALID,'A role name must be a simple lower-case identifier.');
@@ -214,6 +215,9 @@ export function controlPlaneRoleGrants(role){
   `REVOKE ALL PRIVILEGES ON ${PLATFORM_OPERATORS}, ${OPERATOR_SESSIONS} FROM ${name}`,
   `GRANT SELECT ON ${PLATFORM_OPERATORS} TO ${name}`,
   `GRANT SELECT, INSERT, UPDATE ON ${OPERATOR_SESSIONS} TO ${name}`,
+  `REVOKE ALL PRIVILEGES ON ${FUNCTION_CONTROLS} FROM ${name}`,
+  `GRANT EXECUTE ON FUNCTION wimblo_platform.function_controls(uuid) TO ${name}`,
+  `GRANT EXECUTE ON FUNCTION wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text) TO ${name}`,
   `GRANT EXECUTE ON FUNCTION wimblo_platform.platform_workspaces(uuid) TO ${name}`,
   `GRANT EXECUTE ON FUNCTION wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text) TO ${name}`,
   `GRANT SELECT ON ${MIGRATION_LEDGER_TABLE} TO ${name}`

@@ -43,7 +43,7 @@ export function requireConnectionOwner(session,now){
  return tenantId;
 }
 
-export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secret,auditService,receiver=null}={}){
+export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secret,auditService,receiver=null,open=async()=>true}={}){
  if(!tenantPool?.withTransaction||!auditService?.assertActor||!auditService?.recordInTransaction||
     typeof secret!=='string'||Buffer.byteLength(secret)<32||typeof clock!=='function')
   throw new TypeError('Connection transactions, audit, signing secret and clock are required.');
@@ -133,7 +133,7 @@ export function createCrmConnectionService({tenantPool,clock=()=>new Date(),secr
     if(state?.enabled!==true)persistenceFail(C.ISOLATION,'Connection is unavailable.');
     const row=await read(session,tenantId);
     if(!row?.enabled||row.credential_id!==id||!equal(row.key_hash,hash(credential))||
-       !(new Date(row.expires_at).getTime()>now()))persistenceFail(C.ISOLATION,'Connection is unavailable.');
+       !(new Date(row.expires_at).getTime()>now())||!await open(tenantId))persistenceFail(C.ISOLATION,'Connection is unavailable.');
     return fn(session,{tenantId,id,donationsEnabled:row.donations_enabled});
    });
   }catch(error){
