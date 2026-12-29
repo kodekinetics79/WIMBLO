@@ -69,7 +69,7 @@ const RESTORE_MIRRORS=Object.freeze([
 // commit. The write gate, immutable ledger, all FK/check/RLS and financial guards stay enabled.
 const RESTORE_MERGE_GUARDS=Object.freeze([
  ['parties','crm_merge_party_guard'],
- ...['people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','crm_party_profiles','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
+ ...['grant_expenditures','grant_outcomes','grant_outcome_results','people','organizations','contact_points','relationships','party_events','leads','opportunities','opportunity_stage_events','crm_subjects','crm_activities','crm_tasks','crm_task_events','crm_notes','crm_note_revisions','crm_attachment_links','crm_ownership_events','crm_documents','crm_document_scans','crm_document_revisions','crm_import_source_mappings','crm_saved_reports','crm_party_profiles','fundraising_giving_statements','fundraising_giving_statement_gifts','fundraising_pledges','fundraising_gifts','fundraising_gift_allocations','fundraising_receipts','fundraising_annual_receipts','fundraising_annual_receipt_gifts','fundraising_fiscal_assignments','fundraising_gift_adjustments','fundraising_events','grant_applications','grant_documents','grant_milestones','grant_gift_links','grant_events','wimblo_platform.durable_jobs'].map(table=>[table,'crm_merge_reference_guard'])
 ]);
 const RESTORE_SUSPENDED_GUARDS=Object.freeze([['parties','crm_party_notice'],...RESTORE_MIRRORS,...RESTORE_MERGE_GUARDS]);
 // References from a row to another row of the same table that PostgreSQL checks at once: [id, earlier row's id].
@@ -78,6 +78,7 @@ export const SELF_REFERENCES=Object.freeze({
  fundraising_annual_receipts:['annual_receipt_id','prior_receipt_id'],
  fundraising_designations:['designation_id','parent_designation_id'],
  grant_documents:['document_id','supersedes_document_id'],
+ grant_expenditures:['expenditure_id','reverses_id'],
  fundraising_fiscal_assignments:['assignment_id','previous_assignment_id']
 });
 const sqlIdentifier=value=>{if(!/^[a-z_][a-z0-9_]{0,62}$/.test(value))persistenceFail(PERSISTENCE_CODES.VERIFICATION,'Tenant backup contains an unsafe SQL identifier.');return `"${value}"`;};

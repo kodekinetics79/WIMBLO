@@ -23,7 +23,7 @@ const MONEY=Object.freeze({
  fundraising_gifts:['amount_cents'],fundraising_gift_allocations:['amount_cents'],fundraising_gift_adjustments:['amount_cents'],
  fundraising_receipts:['monetary_cents'],fundraising_annual_receipts:['monetary_cents'],fundraising_annual_receipt_gifts:['amount_cents'],
  fundraising_giving_statements:['cash_cents'],fundraising_giving_statement_gifts:['amount_cents'],
- grant_applications:['requested_cents','awarded_cents'],grant_gift_links:['amount_cents_at_link'],
+ grant_applications:['requested_cents','awarded_cents'],grant_gift_links:['amount_cents_at_link'],grant_expenditures:['amount_cents'],
  sales_products:['unit_price_cents'],sales_quote_drafts:['total_cents'],sales_team_targets:['target_cents'],event_sponsorships:['amount_cents'],
  membership_dues:['amount_minor'],payment_intents:['amount_minor'],payment_events:['amount_minor'],
  payment_settlements:['gross_minor','fee_minor','refund_minor','loss_minor','net_minor'],payment_postings:['net_minor']
