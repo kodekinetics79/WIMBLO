@@ -23,7 +23,7 @@ async function catalog(t,origin,{email,password,secret}){
   const status=response.status(),body=await response.json();
   if(expected!==null)assert.equal(status,expected,method+' '+suffix+' '+JSON.stringify(body));
   if(status>=500)assert.deepEqual(body,{error:'Internal service error.',code:'INTERNAL_ERROR'});
-  else if(status>=400)assert.deepEqual(body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+  else if(status>=400)assert.deepEqual(body,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
   return expected===null?{status,body}:body;
  };
  return {list:(query='',status=200)=>call('GET',query,undefined,status),create:(data,status=201)=>call('POST','',data,status),

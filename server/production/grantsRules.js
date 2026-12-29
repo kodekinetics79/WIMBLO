@@ -282,7 +282,7 @@ export function normalizeMilestonePatch(existing,patch){
   return {next,changedFields};
 }
 
-// ---- spending and outcomes (migration 104) ------------------------------------
+// ---- spending and outcomes (migration 105) ------------------------------------
 // The database guard repeats the spending rules; these give the caller a readable refusal first.
 export const OUTCOME_UNITS=Object.freeze(['count','hours','percent','score']);
 export const OUTCOME_DIRECTIONS=Object.freeze(['at_least','at_most']);

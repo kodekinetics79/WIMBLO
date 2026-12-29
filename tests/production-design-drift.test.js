@@ -4,14 +4,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Guards the production shell's module stylesheets against drift from the
-// DESIGN.md ramps: type 12/13/16/22/24/32px, radius 4/6/8px, colours by token.
+// DESIGN.md ramps: type 12/13/14/16/22/24/28/32/44px, radius 4/6/8/10/12/14/16px, colours by token.
 // production.css owns the token definitions, so it is the one file exempt from
 // the literal-colour rule.
 const directory = new URL('../src/production/', import.meta.url).pathname;
 const files = readdirSync(directory).filter(name => name.endsWith('.css') && name !== 'production.css');
 
-const fontRamp = new Set(['12px', '13px', '16px', '22px', '24px', '32px', '.75rem', '.8125rem', '1rem', '1.375rem', '1.5rem', '2rem', '0.75rem', '0.8125rem', '1.375rem']);
-const radiusAllowed = new Set(['0', '2px', '3px', '4px', '6px', '8px', '.125rem', '.1875rem', '.25rem', '.375rem', '.5rem', '50%', '100%', '999px', '9999px']);
+const sizes = [12, 13, 14, 16, 22, 24, 28, 32, 44];
+const fontRamp = new Set(sizes.flatMap(px => [`${px}px`, `${px / 16}rem`, `${String(px / 16).replace(/^0/, '')}rem`]));
+const radiusAllowed = new Set(['0', '2px', '3px', '4px', '6px', '8px', '10px', '12px', '14px', '16px', '.125rem', '.1875rem', '.25rem', '.375rem', '.5rem', '50%', '100%', '999px', '9999px']);
 
 function declarations(source, property) {
   const stripped = source.replace(/\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, ' '));

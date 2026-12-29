@@ -1,4 +1,4 @@
-// Grant spending and outcomes (104). Nothing here is edited: a spending mistake is a full reversal plus a new entry, and outcomes and
+// Grant spending and outcomes (105). Nothing here is edited: a spending mistake is a full reversal plus a new entry, and outcomes and
 // results gain versions. The guards repeat the service rules so that no other writer can overspend an award or accept its own result.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
@@ -263,7 +263,7 @@ const triggerReads=`DO $ddl$
 const NAMES=['grant_expenditures','grant_outcomes','grant_outcome_results'];
 
 export const grantSpendingMigrations=migration=>[
- migration(104,'grant-spending-outcomes',[
+ migration(105,'grant-spending-outcomes',[
   driftCheck('grant spending'),
   ...tables,
   `CREATE INDEX grant_expenditures_grant ON grant_expenditures(tenant_id,grant_id,spent_on)`,
@@ -294,6 +294,6 @@ export const grantSpendingMigrations=migration=>[
    "'grant_documents','grant_milestones','grant_gift_links','grant_events','grant_expenditures','grant_outcomes','grant_outcome_results'"),
   'REVOKE ALL ON FUNCTION public.wimblo_grants_spending_guard(),public.wimblo_grants_spending_floor(),public.wimblo_grants_outcome_guard(),public.wimblo_grants_evidence_guard() FROM PUBLIC',
   triggerReads,
-  repin(104)
+  repin(105)
  ])
 ];

@@ -282,6 +282,12 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
     res.set('Cache-Control','private, no-store');
     res.json(await crmReportingService.listReports({limit:limit===undefined?undefined:Number(limit),...(before?{before}:{}),...context(req)}));
    });
+   // The home page asks for this on every visit, so it is a fixed read and not a report run, which counts against the bulk allowance.
+   app.get('/api/crm/due-tasks',...read,async(req,res)=>{
+    const through=req.query.through;
+    if(typeof through!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(through))persistenceFail(PERSISTENCE_CODES.INVALID,'Due date is invalid.');
+    res.json(await crmReportingService.dueTasks({through,...context(req)}));
+   });
    app.post('/api/crm/reports/execute',requireTenantSession,requireCsrf,readRole,async(req,res)=>res.json(await crmReportingService.executeReport({...parse(reportRequestSchema,req.body),...context(req)})));
    app.post('/api/crm/reports',...write,async(req,res)=>res.status(201).json({report:await crmReportingService.saveReport({...parse(reportSaveSchema,req.body),...context(req)})}));
    app.patch('/api/crm/reports/:reportId',...write,async(req,res)=>res.json({report:await crmReportingService.updateReport({...parse(reportUpdateSchema,req.body),reportId:req.params.reportId,...context(req)})}));

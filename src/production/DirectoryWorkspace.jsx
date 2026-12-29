@@ -36,7 +36,7 @@ const validCounts = (result, size) => result?.selectedCount === size
   && result.changedCount + result.unchangedCount === size;
 const forbidden = error => [401, 403, 428].includes(error?.status);
 
-export default function DirectoryWorkspace({client, role, membership, writable = false}) {
+export default function DirectoryWorkspace({client, role, membership, writable = false, openRecord}) {
   const {terms} = useWording();
   const [state, setState] = useState(initial);
   const session = useRef(null), destination = useRef(null);
@@ -287,11 +287,14 @@ export default function DirectoryWorkspace({client, role, membership, writable =
               <div className="directory-row-name">
                 <PartyAvatar party={row}/>
                 <div className="directory-row-id">
-                  {canBulk && row.status === 'active' ? <label>
-                    <input type="checkbox" aria-label={'Select ' + rowLabel(row)} checked={selected.includes(row)} disabled={locked}
-                      onChange={event => select(row, event.target.checked)}/>
-                    <strong>{rowLabel(row)}</strong>
-                  </label> : <strong>{rowLabel(row)}</strong>}
+                  <div className="directory-row-title">
+                    {canBulk && row.status === 'active' && <label>
+                      <input type="checkbox" aria-label={'Select ' + rowLabel(row)} checked={selected.includes(row)} disabled={locked}
+                        onChange={event => select(row, event.target.checked)}/>
+                    </label>}
+                    <button type="button" className="directory-name" aria-label={'Open ' + rowLabel(row)} disabled={locked}
+                      onClick={() => openRecord(row.partyId)}><strong>{rowLabel(row)}</strong></button>
+                  </div>
                   <span>{row.partyType === 'person' ? terms.person.singular : terms.organization.singular}{row.status === 'inactive' && ' · Inactive'}</span>
                 </div>
               </div>

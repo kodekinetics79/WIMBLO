@@ -10,7 +10,7 @@ async function workspace(page,viewer,account,mobile){
  const member=access.getByRole('listitem').filter({hasText:'Browser viewer'});
  const choice=member.getByLabel('Role for Browser viewer',{exact:true});
  await viewer.goto(new URL('/?view=settings',page.url()).href);
- await viewer.getByRole('heading',{name:'Today’s operating brief',exact:true}).waitFor();
+ await viewer.getByRole('heading',{name:/^Welcome/,exact:true}).waitFor();
  assert.equal(await button(viewer,'Workspace settings').count(),0);
  // Readers can fetch the four display preferences. Only administrators edit them.
  const limited=await viewer.evaluate(async({path,members})=>{

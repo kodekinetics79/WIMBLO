@@ -15,7 +15,7 @@ async function withSlowDirectory(page,act){
  },{times:1});
  try{
   await page.reload();
-  await page.locator('.brief-guide').waitFor();
+  await page.locator('.brief-panels').waitFor();
   await waiting;
   await act();
  }finally{release();}
@@ -23,7 +23,7 @@ async function withSlowDirectory(page,act){
 
 async function checkLateDirectory(page,mobile){
  await createParty(page,'organization','A local organization');
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  await withSlowDirectory(page,async()=>{
   const search=page.getByPlaceholder('Search people and organizations');
   await search.fill('Riley');
@@ -32,7 +32,7 @@ async function checkLateDirectory(page,mobile){
  });
  await page.locator('.party-list').waitFor();
  assert.equal(await page.locator('.party-list button.active strong').textContent(),'Riley Morgan');
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  await withSlowDirectory(page,async()=>{
   await button(page.locator('.operating-brief'),'Add relationship').press('Enter');
   const form=page.getByRole('form',{name:'Add relationship'});
@@ -80,26 +80,49 @@ async function checkManagementNavigation(page,mobile,options){
   await waitForOpenRail(page);
  }
  assert.equal(await settings.getAttribute('aria-current'),'page');
- const home=button(rail.getByRole('group',{name:'Workspace',exact:true}),'Operating brief');
+ const home=button(rail.getByRole('group',{name:'Workspace',exact:true}),'Home');
  await home.scrollIntoViewIfNeeded();
  await home.press('Enter');
  await page.locator('.operating-brief').waitFor();
 }
 
+// Every panel loads on its own, so wait for all of them and fail on any that could not load.
+async function settled(page){
+ await page.locator('.brief-panels').waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.brief-panels [role="status"]'));
+ assert.equal(await page.locator('.brief-panels [role="alert"]').count(),0,'No brief panel may fail to load');
+}
+
+async function checkLateResponse(page,mobile){
+ const pattern='**/api/service/overview';
+ let release;
+ const hold=new Promise(resolve=>{release=resolve;});
+ await page.route(pattern,async route=>{await hold;await route.continue();},{times:1});
+ const brief=page.locator('.operating-brief');
+ await navigate(page,mobile,'Payments');
+ await navigate(page,mobile,'Home');
+ const first=button(brief,'Add your first person or organization');
+ await first.focus();
+ assert.equal(await button(brief,'Create a service queue').count(),0);
+ release();
+ await button(brief,'Create a service queue').waitFor();
+ await settled(page);
+ assert.ok(await first.evaluate(el=>el===document.activeElement),'A late panel response must not move keyboard focus');
+}
+
 export async function runWorkspaceGuide(options){
  return runWorkspace(options,async(page,viewer,account,mobile)=>{
   const brief=page.locator('.operating-brief');
-  const guide=page.getByRole('region',{name:'Quick guide'});
-  const chooser=guide.getByLabel('Choose a task');
-  const preview=page.getByRole('region',{name:'Directory preview'});
-  await preview.getByText('No relationships yet',{exact:true}).waitFor();
-  assert.equal(await preview.locator('#directory-preview-all-count').textContent(),'0');
-  assert.equal(await preview.locator('.brief-mix-bar').count(),0);
+  const setup=brief.getByRole('region',{name:'Getting started'});
+  // An empty workspace is told what to do first.
+  await settled(page);
+  await button(setup,'Add your first person or organization').waitFor();
+  await button(setup,'Import records from CSV').waitFor();
   // Grouping changes presentation only: owner labels remain readable and viewer grants remain bounded.
   if(mobile)await button(page,'Menu, open navigation').press('Enter');
   const rail=page.locator('.prod-rail nav');
   assert.deepEqual(await rail.getByRole('group').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Workspace','Giving & growth','Community','Operations','Management']);
-  assert.equal(await button(rail.getByRole('group',{name:'Workspace',exact:true}),'Operating brief').getAttribute('aria-current'),'page');
+  assert.equal(await button(rail.getByRole('group',{name:'Workspace',exact:true}),'Home').getAttribute('aria-current'),'page');
   assert.equal(await rail.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'Navigation groups must not widen the scrolling rail');
   assert.equal(await viewer.locator('.prod-nav-group[aria-label="Operations"]').count(),0);
   if(mobile){
@@ -107,78 +130,37 @@ export async function runWorkspaceGuide(options){
    await button(page,'Menu, open navigation').waitFor();
   }
   await checkManagementNavigation(page,mobile,options);
-  const launchpad=page.getByRole('region',{name:'Workspaces',exact:true});
-  await launchpad.waitFor();
-  const paymentLauncher=button(launchpad,'Open Payments workspace');
-  await paymentLauncher.waitFor();
-  assert.equal(await viewer.getByRole('region',{name:'Workspaces',exact:true}).getByRole('button',{name:'Open Payments workspace',exact:true}).count(),0);
-  await paymentLauncher.press('Enter');
+  // Found by its description, because a closed drawer's hidden help text would otherwise count as part of the name.
+  const payments=target=>target.locator('.prod-rail nav button[aria-describedby="nav-hint-payments"]');
+  assert.equal(await payments(page).count(),1);
+  assert.equal(await payments(viewer).count(),0);
+  await settled(viewer);
+  await viewer.locator('.operating-brief').getByText('Read-only access').waitFor();
+  assert.equal(await viewer.getByRole('region',{name:'Getting started'}).count(),0,'A viewer is not offered setup');
+  assert.equal(await viewer.locator('.brief-actions button').count(),0);
+  await navigate(page,mobile,'Payments');
   await page.getByRole('heading',{name:'Payments',exact:true}).waitFor();
-  assert.equal(await page.getByRole('region',{name:'Task guide',exact:true}).count(),0,'Direct launcher must not force a walkthrough');
-  await navigate(page,mobile,'Operating brief');
+  await navigate(page,mobile,'Home');
+  await settled(page);
   await checkPanel(page,brief,{alignStart:true});
   const minTarget=mobile?44:24;
-  for(const filter of await preview.locator('button[aria-pressed]').all()){
-   const bounds=await filter.boundingBox();
-   assert.ok(bounds.width>=minTarget&&bounds.height>=minTarget,'Preview filters need a usable target');
+  for(const control of await brief.locator('button:visible').all()){
+   const bounds=await control.boundingBox();
+   assert.ok(bounds.width>=minTarget&&bounds.height>=minTarget,'Brief controls need a usable target: '+await control.textContent());
   }
-  assert.equal(await viewer.locator('.brief-guide option[value="payments"]').count(),0);
-  assert.equal(await viewer.locator('.brief-actions button').count(),0);
   assert.equal(await page.locator('.prod-wordmark img').evaluate(el=>el.naturalWidth>0),true);
-  const policy='**/api/intelligence/policy';
-  let unblock;
-  const hold=new Promise(resolve=>{unblock=resolve;});
-  await page.route(policy,async route=>{await hold;await route.continue();},{times:1});
-  await chooser.selectOption('intelligence');
-  await button(guide,'Open Intelligence').press('Enter');
-  const guided=page.getByRole('region',{name:'Task guide'});
-  await guided.waitFor();
-  await page.waitForFunction(()=>document.activeElement.id==='production-main');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  const nextTip=button(guided,'Next tip');
-  assert.ok(await nextTip.evaluate(el=>el===document.activeElement));
-  unblock();
-  await page.getByText('Priorities off',{exact:true}).waitFor();
-  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-  assert.ok(await nextTip.evaluate(el=>el===document.activeElement),'A late response must not interrupt keyboard guidance');
-  await page.keyboard.press('Enter');
-  await guided.getByText('Review tasks due today or overdue',{exact:true}).waitFor();
-  await navigate(page,mobile,'Operating brief');
-  await chooser.selectOption('payments');
-  await guide.getByText('Check the amount and currency',{exact:true}).waitFor();
-  await button(guide,'Open Payments').press('Enter');
-  await page.getByRole('heading',{name:'Payments',exact:true}).waitFor();
-  const helper=page.getByRole('region',{name:'Task guide'});
-  await helper.getByText('Search by contact name',{exact:true}).waitFor({timeout:4000});
-  await checkPanel(page,helper,{alignStart:true});
-  await button(helper,'Next tip').press('Enter');
-  await helper.getByText('Check the amount and currency',{exact:true}).waitFor();
-  await button(helper,'Previous tip').press('Enter');
-  await helper.getByText('Search by contact name',{exact:true}).waitFor();
-  await button(helper,'Next tip').press('Enter');
-  await button(helper,'Next tip').press('Enter');
-  await helper.getByText('Review test events. No funds move.',{exact:true}).waitFor();
-  await button(helper,'Close guide').press('Enter');
-  assert.equal(await helper.count(),0);
-  assert.ok(await page.locator('#production-main').evaluate(el=>el===document.activeElement));
-  await navigate(page,mobile,'Operating brief');
-  await chooser.selectOption('people');
-  await button(guide,'Open people & organizations').press('Enter');
-  await helper.getByText('Search by name',{exact:true}).waitFor();
-  await navigate(page,mobile,'Operating brief');
-  await navigate(page,mobile,'People & organizations');
-  assert.equal(await helper.count(),0);
-  await navigate(page,mobile,'Operating brief');
+  await checkLateResponse(page,mobile);
+  await button(setup,'Add your first person or organization').press('Enter');
+  await page.getByRole('form',{name:'Add relationship',exact:true}).waitFor();
+  await navigate(page,mobile,'Home');
   await button(brief,'Add relationship').press('Enter');
   await page.getByRole('form',{name:'Add relationship',exact:true}).waitFor();
   await navigate(page,mobile,'People & organizations');
   await createParty(page,'person','Riley Morgan');
-  await navigate(page,mobile,'Operating brief');
-  await preview.getByText('Riley Morgan',{exact:true}).waitFor();
-  for(const [key,count] of Object.entries({all:'1',person:'1',organization:'0'}))assert.equal(await preview.locator('#directory-preview-'+key+'-count').textContent(),count);
-  assert.equal(await preview.locator('.brief-mix-bar').count(),1);
-  assert.match(await preview.locator('#directory-preview-scope').textContent(),/Counts reflect loaded records, not directory totals/);
+  await navigate(page,mobile,'Home');
+  await settled(page);
+  assert.equal(await button(brief,'Add your first person or organization').count(),0);
+  assert.equal(await button(brief,'Import records from CSV').count(),0);
   const search=page.getByPlaceholder('Search people and organizations');
   const matches=page.locator('.prod-search-results');
   for(const key of ['Escape','Tab']){
@@ -192,33 +174,21 @@ export async function runWorkspaceGuide(options){
    assert.equal(await search.evaluate(el=>el===document.activeElement),key==='Escape');
   }
   await page.emulateMedia({reducedMotion:'reduce'});
-  await button(preview,'Organizations').press('Enter');
-  await preview.getByText('No matches in this preview',{exact:true}).waitFor();
-  await button(preview,'People').press('Enter');
-  assert.equal(await button(preview,'People').getAttribute('aria-pressed'),'true');
-  assert.equal(await preview.locator('#directory-preview-person-count').textContent(),'1');
-  await preview.getByText('Riley Morgan',{exact:true}).waitFor();
-  await chooser.selectOption('reports');
-  assert.equal(await guide.locator('li').first().evaluate(el=>getComputedStyle(el).animationName),'none');
-  await checkPanel(page,brief,{alignStart:true});
-  await button(guide,'Open reports').press('Enter');
-  await button(helper,'Next tip').press('Enter');
-  assert.equal(await helper.locator('strong').evaluate(el=>getComputedStyle(el).animationName),'none');
-  await button(helper,'Dismiss guide').press('Enter');
-  assert.equal(await helper.count(),0);
-  await navigate(page,mobile,'Operating brief');
-  await preview.getByRole('button',{name:/Riley Morgan/}).press('Enter');
-  await page.locator('.party-list button.active').filter({hasText:'Riley Morgan'}).waitFor();
+  await navigate(page,mobile,'People & organizations');
+  await navigate(page,mobile,'Home');
+  await settled(page);
+  assert.deepEqual(await page.locator('.prod-route').evaluate(el=>[getComputedStyle(el).animationName,el.getAnimations({subtree:true}).length]),['none',0]);
+  await button(brief,'Open service').press('Enter');
+  await page.getByRole('heading',{name:'Service',exact:true}).waitFor();
+  await navigate(page,mobile,'People & organizations');
   await checkLateDirectory(page,mobile);
-  await navigate(page,mobile,'Operating brief');
-  await page.waitForFunction(()=>document.querySelector('#directory-preview-all-count')?.textContent==='3');
-  assert.equal(await preview.locator('#directory-preview-person-count').textContent(),'1');
-  assert.equal(await preview.locator('#directory-preview-organization-count').textContent(),'2');
+  await navigate(page,mobile,'Home');
+  await settled(page);
   await checkPanel(page,brief,{alignStart:true});
   await options.captureDashboard?.(page,mobile?'mobile':'desktop');
   await button(brief,'Import CSV').press('Enter');
   await page.getByRole('heading',{name:/Import|CSV/i}).first().waitFor();
-  return {launchpadNavigation:true,guidedNavigation:true,managementNavigation:true,selectionRetained:true,roleBound:true,guide:true,filters:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
+  return {managementNavigation:true,selectionRetained:true,roleBound:true,gettingStarted:true,lateResponse:true,create:true,importEntry:true,reducedMotion:true,keyboard:true};
  },{includeIntelligence:true,includeSales:true,includePayments:true,includeService:true,includeMembership:true,
     includeVolunteer:true,includeMarketing:true,includeEvents:true,includeFundraising:true,includeGrants:true});
 }

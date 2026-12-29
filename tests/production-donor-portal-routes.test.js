@@ -57,6 +57,16 @@ test('the sign-in page is public and escaped, and says the same thing for any ad
  assert.equal(calls.length,2);
 });
 
+test('every donor page is styled from its own address, also where online giving is not set up',async t=>{
+ const {send}=await setup(t);
+ for(const path of [base,'/donor/nobody-00000000']){
+  const [,href]=(await send(path)).text.match(/<link rel="stylesheet" href="([^"]+)">/);
+  assert.equal(href,'/donor/assets/give.css');
+  const style=await send(href);
+  assert.equal(style.status,200);assert.match(style.headers.get('content-type'),/css/);
+ }
+});
+
 test('the pages say which address a yes is for, and what to do when no email arrives',()=>{
  const organization={name:'Hope',slug:'hope-1234abcd'};
  assert.match(linkSentPage(organization),/spam/);assert.match(linkSentPage(organization),/wait 15 minutes and ask again/);assert.match(linkSentPage(organization),/contact Hope/i);

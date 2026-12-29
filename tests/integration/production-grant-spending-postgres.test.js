@@ -27,7 +27,7 @@ async function fixture({through=MIGRATIONS.length}={}){
   const owner=createPostgresPool({connectionString:databaseUrl(database,ownerRole,password),max:2,applicationName:'wimblo-grant-spending-owner'});
   await owner.withAdminSession(async session=>{
     await applyMigrations(session,{list:MIGRATIONS.slice(0,through)});
-    for(const sql of applicationRoleGrants(tenantRole))if(through>=104||!/grant_(expenditures|outcomes|outcome_results) /.test(sql))await session.query(sql);
+    for(const sql of applicationRoleGrants(tenantRole))if(through>=105||!/grant_(expenditures|outcomes|outcome_results) /.test(sql))await session.query(sql);
   });
   const pool=createPostgresPool({connectionString:databaseUrl(database,tenantRole,password),max:8,applicationName:'wimblo-grant-spending-tenant'});
   // The application's audit service names the acting member to the database; this stands in for its trusted signed-in session.
@@ -380,12 +380,12 @@ test('a pending result can be withdrawn or rejected, and nothing else, once its 
   }finally{await f.cleanup();}
 });
 
-test('the previous build keeps working between migration 104 and the role grants',async()=>{
-  const f=await fixture({through:103});
+test('the previous build keeps working between migration 105 and the role grants',async()=>{
+  const f=await fixture({through:104});
   try{
     const w=await f.world(),{repo}=f,{grantId}=await f.award(w);
     const document=await repo.createDocument({...w.staff,grantId,title:'Receipt',category:'report',docStatus:'final',evidenceDate:'2026-06-01',source:'external',externalLocation:'https://example.org/receipt.pdf',sha256:'a'.repeat(64)});
-    await f.owner.withAdminSession(session=>applyMigrations(session,{list:MIGRATIONS.slice(0,104)}));
+    await f.owner.withAdminSession(session=>applyMigrations(session,{list:MIGRATIONS.slice(0,105)}));
     const amended=await f.raw(w.tenantId,w.ownerId,'UPDATE grant_applications SET awarded_cents=90000,version=version+1 WHERE grant_id=$1',[grantId]);
     const archived=await f.raw(w.tenantId,w.ownerId,ARCHIVE,[document.documentId,w.ownerId]);
     assert.deepEqual([amended.rowCount,archived.rowCount],[1,1]);

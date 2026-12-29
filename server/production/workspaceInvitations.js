@@ -11,9 +11,13 @@ const revoke=z.object({expectedVersion:z.number().int().positive()}).strict();
 const accept=z.object({
  email,token:z.string().trim().min(1).max(4096),
  password:z.string().refine(value=>value.isWellFormed()&&value.length>0&&value.length<=4096),
- displayName:z.string().trim().refine(value=>value.isWellFormed()&&value.length>0&&value.length<=120&&!/[\u0000-\u001f\u007f]/.test(value)).optional()
-}).strict();
-const unavailable=()=>persistenceFail(C.CONFLICT,'Invitation is invalid or unavailable.');
+ displayName:z.string().trim().refine(value=>value.isWellFormed()&&value.length>0&&value.length<=120&&!/[\u0000-\u001f\u007f]/.test(value)).optional(),
+ // Said by a signed-out person who already has an account. It only chooses which proof is asked for.
+ existingAccount:z.literal(true).optional(),
+ code:z.string().trim().max(64).optional()
+}).strict().refine(value=>value.existingAccount?value.displayName===undefined:value.code===undefined);
+// `proof` names the failed step for the security log only. The person gets the same answer for every refusal.
+const unavailable=proof=>persistenceFail(C.CONFLICT,'Invitation is invalid or unavailable.',proof&&{proof});
 const invalid=()=>persistenceFail(C.INVALID,'Invalid invitation request.');
 const parse=(schema,input)=>{
  const result=schema.safeParse(input);
@@ -71,10 +75,18 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
   });
  }
 
- async function acceptManagedInvitation({session,sessionToken,body}){
+ // Password first, then the second step if the account has one: the same proof as signing in, without needing a workspace.
+ async function proveAccount({email,password,code},proveSecondStep){
+  const identity=await authenticatePassword({email,password}).catch(error=>{if(error?.code===C.INVALID)unavailable('password');throw error;});
+  await proveSecondStep(identity.identityId,code).catch(error=>{if(error?.status<500)unavailable('second_step');throw error;});
+  return identity;
+ }
+
+ async function acceptManagedInvitation({session,sessionToken,body,proveSecondStep}){
   if(session)requireFreshMfa(session,{signInAgain:true});
-  const {email,token,password,displayName}=parse(accept,body);
-  if(!session&&(!displayName||!password.trim()||password.length>256||[...password].length<14))invalid();
+  const {email,token,password,displayName,existingAccount,code}=parse(accept,body);
+  if(existingAccount&&(session||typeof proveSecondStep!=='function'))invalid();
+  if(!session&&!existingAccount&&(!displayName||!password.trim()||password.length>256||password.includes('\u0000')||[...password].length<15))invalid();
   const claims=verifyToken(token,kind);
   if(claims.email!==email||!role.safeParse(claims.role).success)unavailable();
   const {invitationId,tenantId,expiresAt}=claims;
@@ -91,6 +103,10 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
     const identity=await authenticatePassword({email,password});
     if(identity.identityId!==session.identityId||identity.securityVersion!==session.securityVersion)unavailable();
     Object.assign(input,{identityId:identity.identityId,expectedSecurityVersion:identity.securityVersion,sessionToken});
+   }else if(existingAccount){
+    // The security version ties this proof to the account as it is now; the repository checks it again under a lock.
+    const identity=await proveAccount({email,password,code},proveSecondStep);
+    Object.assign(input,{identityId:identity.identityId,expectedSecurityVersion:identity.securityVersion,accountProven:true});
    }else{
     // Never infer account ownership from an invitation. The insert is new-only, including during races.
     input.identityId=randomUUID();
@@ -100,7 +116,7 @@ export function createWorkspaceInvitations({repository,withOwner,withCore,issueT
    const {identityId,status,securityVersion}=accepted.identity;
    return {membership:accepted.membership,identity:{identityId,status,securityVersion}};
   }catch(error){
-   if([C.NOT_FOUND,C.CONFLICT,C.INVALID,C.ISOLATION].includes(error?.code))unavailable();
+   if([C.NOT_FOUND,C.CONFLICT,C.INVALID,C.ISOLATION].includes(error?.code))unavailable(error.detail?.proof);
    throw error;
   }
  }

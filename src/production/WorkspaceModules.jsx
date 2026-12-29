@@ -15,7 +15,7 @@ const ABOUT = {
   fundraising: 'Gifts, pledges, campaigns and receipts.',
   grants: 'Grant applications, awards, milestones and evidence.',
   volunteer: 'Volunteer opportunities, shifts and hours.',
-  payments: 'Payment intents and settlement records.',
+  payments: 'Practice payment and payout records.',
   intelligence: 'Priority suggestions from your own tasks and records.',
 };
 const TESTING = {

@@ -70,7 +70,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
    setView({data,page,notice,manual,payments});
   }catch(err){
    if(signal.aborted)return;
-   if(denied(err)){onRefused(err.status);return;}
+   if(denied(err)){onRefused(err.status,'',err);return;}
    const message=err?.status===409?'This enrollment changed. Refresh enrollment to review the current terms.':
     'Could not verify the latest decisions. Refresh dues before continuing.';
    hold.settle();setView({page,saved,manual,error:(saved?'Change accepted. ':'')+message});
@@ -106,7 +106,7 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
   try{result=await createDuesApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
-   if(denied(err)){onRecovery(false);onRefused(err.status);return;}
+   if(denied(err)){onRecovery(false);onRefused(err.status,'',err);return;}
    if([400,409].includes(err?.status)){
     onRecovery(false);setPending(null);setChosen(null);
     setView({page:view.page,manual:true,error:err.status===409?

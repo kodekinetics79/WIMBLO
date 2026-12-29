@@ -36,6 +36,7 @@ import {eventRegistrationMigrations} from './eventRegistrationMigrations.js';
 import {donorPortalMigrations} from './donorPortalMigrations.js';
 import {automationMigrations} from './automationMigrations.js';
 import {customConnectionMigrations} from './customConnectionMigrations.js';
+import {eventWaitlistCapacityMigrations} from './eventWaitlistCapacityMigrations.js';
 import {grantSpendingMigrations} from './grantSpendingMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {PERSISTENCE_CODES,persistenceFail,sha256,canonicalJson} from './contract.js';
@@ -6388,6 +6389,7 @@ export const MIGRATIONS=Object.freeze([
   ...donorPortalMigrations(migration),
   ...automationMigrations(migration),
   ...customConnectionMigrations(migration),
+  ...eventWaitlistCapacityMigrations(migration),
   ...grantSpendingMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;

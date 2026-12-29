@@ -7,6 +7,7 @@ import MarketingCampaigns from './MarketingCampaigns.jsx';
 import {zonedTime} from './workspaceTime.js';
 import './Marketing.css';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const labels={
  grant:['Record consent','Confirm consent','Consent recorded'],
@@ -67,7 +68,7 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
    if(signal.aborted)return;
    // A refusal with its own sentence, such as a merged record or a hold: it says what to do, and the form keeps what was typed.
    if(err?.code==='PARTY_MERGED'||err?.code==='CONFLICT_REFUSED'){setPending(null);setError(err.message);}
-   else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   else if([401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    else if(err?.status===400){
     setPending(null);setError('Check your reason before submitting this decision again.');
    }else{
@@ -106,8 +107,8 @@ function permissionsNote(row){
  if(row.eligible)return 'This address meets the current criteria for internal planning.';
  return 'No explicit permission has been recorded for this address.';
 }
-function failure(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Marketing.';
+function failure(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
  if(status===409)return 'The contact or its permission has changed. Reload to check the current address and decision history before continuing.';
  if(status===404)return 'This email contact is unavailable. Return to contacts to check the current record.';
  return 'Could not verify email permissions. Reload to try again.';
@@ -150,7 +151,7 @@ export function MarketingSession({client,access}){
    setView({target,detail,notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({target,saved,error:(saved?'Decision accepted. Reload to confirm the latest permission. ':'')+failure(err?.status)});
+   hold.settle();setView({target,saved,error:(saved?'Decision accepted. Reload to confirm the latest permission. ':'')+failure(err?.status,err)});
   }finally{if(flight.current===controller)flight.current=null;}
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
@@ -165,8 +166,8 @@ export function MarketingSession({client,access}){
  }
  function search(e){e.preventDefault();return load({q:query.trim(),page:1,search:true});}
  function close(command){setPending(command||null);setDialog(null);}
- function refuse(status){
-  setDialog(null);setPending(null);setView({target:{contactId:view.detail.contact.contactId},error:failure(status)});
+ function refuse(status,cause){
+  setDialog(null);setPending(null);setView({target:{contactId:view.detail.contact.contactId},error:failure(status,cause)});
  }
  const {target,list,detail}=view;
  const contact=detail?.contact;

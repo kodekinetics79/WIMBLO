@@ -14,7 +14,7 @@ const core={listParties:async()=>[],getParty:async()=>({}),createPerson:async()=
 
 function appFor({role='admin',csrf=pass,recent=pass,calls=[],reportingOverride={},importsOverride={}}={}){
  const app=express();app.use('/api/crm/imports',express.text({type:'text/csv',limit:'1mb'}));app.use(express.json());
- const reporting={dashboard:async input=>(calls.push(['dashboard',input]),{total:1}),executeReport:async input=>(calls.push(['executeReport',input]),{rows:[]}),saveReport:async input=>(calls.push(['saveReport',input]),{}),updateReport:async input=>(calls.push(['updateReport',input]),{}),exportReport:async input=>(calls.push(['exportReport',input]),{csv:'name\r\nAda\r\n',filename:'wimblo-parties.csv',rowCount:1}),...reportingOverride};
+ const reporting={dashboard:async input=>(calls.push(['dashboard',input]),{total:1}),executeReport:async input=>(calls.push(['executeReport',input]),{rows:[]}),dueTasks:async input=>(calls.push(['dueTasks',input]),{rows:[]}),saveReport:async input=>(calls.push(['saveReport',input]),{}),updateReport:async input=>(calls.push(['updateReport',input]),{}),exportReport:async input=>(calls.push(['exportReport',input]),{csv:'name\r\nAda\r\n',filename:'wimblo-parties.csv',rowCount:1}),...reportingOverride};
  const imports={previewPeople:async input=>(calls.push(['previewPeople',input]),{batchId}),commitPeople:async input=>(calls.push(['commitPeople',input]),{batchId,status:'committed'}),...importsOverride};
  installCrmRoutes(app,{crmService:core,crmReportingService:reporting,crmImportService:imports,requireTenantSession:session(role),requireCsrf:csrf,requireRecentAuthentication:recent});
  app.use((error,req,res,next)=>{if(res.headersSent)return next(error);res.status(error.status||500).json({error:'refused'});});return app;
@@ -35,6 +35,14 @@ test('reporting and import routes propagate tenant actor and bounded acquisition
  assert.equal(calls.find(([name])=>name==='previewPeople')[1].csv,csv);
  assert.equal(calls.find(([name])=>name==='updateReport')[1].reportId,reportId);
  assert.equal(calls.find(([name])=>name==='commitPeople')[1].batchId,batchId);
+});
+
+test('the home page reads due tasks through a fixed definition that a caller can only date',async()=>{
+ const calls=[],app=appFor({role:'viewer',calls});
+ assert.equal((await request(app,'/api/crm/due-tasks?through=2026-12-27&dataset=gifts')).status,200);
+ assert.deepEqual(calls.map(([name,input])=>[name,input.tenantId,input.actorRole,input.through,input.definition,input.dataset]),[['dueTasks',tenantId,'viewer','2026-12-27',undefined,undefined]]);
+ for(const query of ['','?through=tomorrow','?through=2026-12-27&through=2026-12-28'])assert.equal((await request(app,'/api/crm/due-tasks'+query)).status,400,query);
+ assert.equal(calls.length,1);
 });
 
 test('viewer can read dashboards but cannot save, export or import and middleware blocks writes',async()=>{

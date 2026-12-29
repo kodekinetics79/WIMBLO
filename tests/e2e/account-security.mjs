@@ -23,7 +23,7 @@ async function check(page,selector){
  assert.deepEqual(failures,[]);
  await noOverflow(page);
 }
-async function signIn(harness,page,user,password,heading='Today’s operating brief'){
+async function signIn(harness,page,user,password,heading=/^Welcome/){
  await harness.rewindAuthenticator(user.identityId);
  await page.goto(harness.origin);
  await field(page,'Email address').fill(user.email);
@@ -79,6 +79,8 @@ async function journey(harness,browser,viewport,account){
  assert.equal(await field(passwordForm,'Current password').getAttribute('aria-invalid'),'true');
  await summary.getByRole('link').first().press('Enter');
  assert.ok(await focused(field(passwordForm,'Current password')),'Summary links move to the field');
+ // Moving to the field scrolls the headings above it under the stuck top bar, where axe cannot measure them.
+ await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
  await check(page,'#production-main');
 
  await fillAndSubmit(harness,user,page,passwordForm,[['Current password','not-the-current-password'],['New password',replacement],['Confirm new password',replacement],['Authenticator code',totp(user.secret)]]);

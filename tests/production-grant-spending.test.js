@@ -302,11 +302,11 @@ test('an award with accepted results cannot be rescinded',async()=>{
 const NEW_TABLES=['grant_expenditures','grant_outcomes','grant_outcome_results'];
 const source=path=>readFileSync(new URL(`../${path}`,import.meta.url),'utf8');
 
-test('104 follows 103 and every new table has forced row security, the merge gate and the reference guard',()=>{
-  const history=MIGRATIONS.slice(0,103).map(({version,name,checksum})=>({version,name,checksum}));
-  const {pending}=planMigrations(history,MIGRATIONS.slice(0,104));
-  assert.deepEqual(pending.map(row=>[row.version,row.name]),[[104,'grant-spending-outcomes']]);
-  const sql=MIGRATIONS[103].statements.join('\n');
+test('105 follows 104 and every new table has forced row security, the merge gate and the reference guard',()=>{
+  const history=MIGRATIONS.slice(0,104).map(({version,name,checksum})=>({version,name,checksum}));
+  const {pending}=planMigrations(history,MIGRATIONS.slice(0,105));
+  assert.deepEqual(pending.map(row=>[row.version,row.name]),[[105,'grant-spending-outcomes']]);
+  const sql=MIGRATIONS[104].statements.join('\n');
   for(const table of NEW_TABLES)for(const fragment of [`CREATE TABLE ${table}(`,`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`,`CREATE POLICY ${table}_tenant_isolation`,
     `CREATE TRIGGER crm_merge_write_gate BEFORE INSERT OR UPDATE OR DELETE ON ${table}`,`CREATE TRIGGER crm_merge_reference_guard BEFORE INSERT OR UPDATE ON ${table}`])
     assert.ok(sql.includes(fragment),fragment);

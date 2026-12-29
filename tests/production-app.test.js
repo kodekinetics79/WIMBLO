@@ -238,5 +238,5 @@ test('worker loop rejection closes initialized pools and later close is idempote
 test('a violated database constraint is never named in an HTTP response',async t=>{
  const f=await fixture(t,{serviceError:classifyError({code:'23505',constraint:'private_constraint_name',message:secret})});
  const refused=await f.request('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"email":"a@example.test","password":"invalid"}'});
- assert.equal(refused.status,409);assert.deepEqual(await refused.json(),{error:'Request was refused.',code:'REQUEST_REFUSED'});
+ assert.equal(refused.status,409);assert.deepEqual(await refused.json(),{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
 });

@@ -46,7 +46,7 @@ export async function enrollAndRecover(page,harness,{email,password,identityId,t
   return (await post('mfa/verify','Verify and continue',status)).status();
  }
  await recover(200);
- await page.getByRole('heading',{name:'Today’s operating brief'}).waitFor();
+ await page.getByRole('heading',{name:/^Welcome/}).waitFor();
  const current=await page.evaluate(async()=>(await fetch('/api/auth/me')).json());
  if(fromInvitation){
   assert.equal(current.identity.normalizedEmail,email);assert.equal(current.membership.tenantId,tenantId);
@@ -57,7 +57,7 @@ export async function enrollAndRecover(page,harness,{email,password,identityId,t
  const replay=await recover(401);
  await page.getByRole('alert').first().waitFor();
  assert.equal(await sessionStatus(),401);
- assert.equal(await page.getByRole('heading',{name:'Today’s operating brief'}).count(),0);
+ assert.equal(await page.getByRole('heading',{name:/^Welcome/}).count(),0);
  await noOverflow(page);
  return {enrolled:true,acknowledged:true,codes:codes.length,recoveryLogin:true,logout:true,replay,noOverflow:true};
 }

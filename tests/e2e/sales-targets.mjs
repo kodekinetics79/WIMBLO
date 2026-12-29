@@ -154,12 +154,15 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
  await button(banner,'Dismiss').click();
  await banner.waitFor({state:'detached'});
  // A refusal whose own message does not say it, as on a screen with no message of its own: the banner announces.
- await navigate(page,mobile,'Operating brief');
+ await navigate(page,mobile,'Home');
  await page.route('**/api/crm/parties?*',route=>route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({...refused,error:'Search refused.'})}),{times:1});
  await page.getByRole('textbox',{name:'Search people and organizations'}).or(page.getByLabel('Search people and organizations',{exact:true})).first().fill('Harbor');
  await banner.getByRole('alert').filter({hasText:refused.error}).waitFor();
  await checkPanel(page,banner);
  await page.getByLabel('Search people and organizations',{exact:true}).fill('');
+ // The home page has only a handful of controls, so coverage under the stuck banner is checked on a long screen.
+ await navigate(page,mobile,'Sales');
+ await page.locator('.pipeline-cards button').first().waitFor();
  const widths=mobile?[375,320]:[1440];
  for(const width of widths){
   if(mobile)await page.setViewportSize({width,height:844});
@@ -167,7 +170,8 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
   await noOverflow(page);
   await assertNotCovered(page,banner);
   if(mobile){
-   await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+   // The keyboard walk above can stop on the skip link, which drops over the menu button while it has focus.
+   await page.evaluate(()=>{document.activeElement.blur();window.scrollTo({top:0,behavior:'instant'});});
    await button(page,'Menu, open navigation').click();
    const drawer=page.getByRole('complementary',{name:'Workspace navigation'});
    await assertTopmost(button(drawer,'Done'),'Done at '+width);

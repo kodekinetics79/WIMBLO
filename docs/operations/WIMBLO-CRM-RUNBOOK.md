@@ -179,7 +179,7 @@ PLATFORM_CONFIRM=PLATFORM_OPERATOR OPERATOR_EMAIL=... npm run platform:operator 
 unset MIGRATION_DATABASE_URL MFA_ENCRYPTION_KEY OPERATOR_PASSWORD
 ```
 
-`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 14 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. The "Operator password reset" script below also accepts an operator's address; the authenticator is still required and open console sessions end. There is no authenticator reset: revoke and grant a new address.
+`MFA_ENCRYPTION_KEY` must be the web runtime's own. The password needs at least 15 characters. `grant` prints an authenticator address, asks for a code (three tries), then prints the recovery codes once. Revocation takes effect on the next request. A revoked address cannot be granted again; use a new one. An enrolment that fails after all three code tries also uses up the address. The "Operator password reset" script below also accepts an operator's address; the authenticator is still required and open console sessions end. There is no authenticator reset: revoke and grant a new address.
 
 Before deploying schema 92, check the live database (nothing here has been run against it):
 
@@ -465,9 +465,13 @@ A report waits under Payments, Online giving, marked as not checked by Wimblo. I
 
 A misused credential can fill the queue, at most 120 requests per address in 5 minutes. Stop its donations or revoke it. Reports already taken cannot be deleted; an owner or administrator dismisses them one at a time, which is also audited.
 
+## Event places and ticket waiting lists
+
+Schema 104. Run the migration and the role grants together (the normal migrate command does both). No new setting, table or grant. It changes what the public event page offers: people waiting for a full ticket type no longer count against the event's capacity, so an event that read as sold out with places empty offers them again. People waiting for a ticket type that still has room keep those places.
+
 ## Grant spending and outcomes
 
-Schema 104. The normal migrate command runs the migration, then the role grants. Between the two, the running version keeps working: the migration itself lets roles that already read grants read the spending and results its award and document checks need. The new version needs the role grants, so if that step fails, run the command again before starting it. No new setting, service or `render.yaml` change.
+Schema 105. The normal migrate command runs the migration, then the role grants. Between the two, the running version keeps working: the migration itself lets roles that already read grants read the spending and results its award and document checks need. The new version needs the role grants, so if that step fails, run the command again before starting it. No new setting, service or `render.yaml` change.
 
 Owners, admins and staff record spending on an awarded grant, in the grant's currency. An entry must fit the remaining award and the award period, and cannot be dated in the future. The database repeats these checks, so two people cannot overspend an award together.
 

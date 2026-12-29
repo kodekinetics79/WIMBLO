@@ -8,6 +8,7 @@ import MarketingSend from './MarketingSend.jsx';
 import MarketingRuns from './MarketingRuns.jsx';
 import MarketingResults from './MarketingResults.jsx';
 import './MarketingCampaigns.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 function Message({template}){
  return <div className="mk-identity">
@@ -16,8 +17,8 @@ function Message({template}){
  </div>;
 }
 function Digest({value}){return <small>Source digest <code>{value}</code></small>;}
-function failure(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Marketing.';
+function failure(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
  if(status===404)return 'This campaign or a selected record is unavailable. Check the latest list.';
  if(status===409)return 'Review required. The campaign, audience, template or permissions may have changed. Reload and check the current draft. If a source changed, edit the campaign to select its latest version.';
  return 'Could not verify campaign data. Reload to try again.';
@@ -47,7 +48,7 @@ export function CampaignDialog({client,access,detail,preview,approve,recovery,on
    if(!signal.aborted)setPicker({...(kind?picker:{}),...Object.fromEntries(entries),loading:false});
   }catch(err){
    if(signal.aborted)return;
-   if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   if([401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    setPicker({failed:true});setError('Could not load current audiences and approved templates. Reload the choices.');
   }
  }
@@ -74,7 +75,7 @@ export function CampaignDialog({client,access,detail,preview,approve,recovery,on
    result=await createCampaignApi(client).save(command,signal);
   }catch(err){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   if([400,401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    setPending(command);setError('Save unconfirmed. Retry the original request to verify the result.');
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
@@ -176,7 +177,7 @@ export default function MarketingCampaigns({client,access,onRecovery}){
    setView({detail,back,notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({target,saved,back,error:(saved?'Save accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target,saved,back,error:(saved?'Save accepted. ':'')+failure(err?.status,err)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
@@ -185,8 +186,8 @@ export default function MarketingCampaigns({client,access,onRecovery}){
  const historical=detail&&!detail.current;
  const target=(version=row.version,page=1)=>({campaignId:row.campaignId,version,page,back});
  function close(command){setDialog(null);setPending(command||null);onRecovery(Boolean(command));}
- function refuse(status){
-  close(null);setView({back,target:row?target():{page:back},error:failure(status)});
+ function refuse(status,cause){
+  close(null);setView({back,target:row?target():{page:back},error:failure(status,cause)});
  }
  function saved({command,result}){
   close(null);return load({campaignId:result.campaignId,version:result.version,back:1},{command,result});
@@ -199,7 +200,7 @@ export default function MarketingCampaigns({client,access,onRecovery}){
    hold.settle();setView({detail,preview:live,back});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({back,target:target(),error:failure(err?.status)});
+   hold.settle();setView({back,target:target(),error:failure(err?.status,err)});
   }
  }
  const snapshot=row?.status==='approved';

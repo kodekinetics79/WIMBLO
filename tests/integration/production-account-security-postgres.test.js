@@ -262,5 +262,32 @@ test('sign-in skips a suspended workspace and refuses when no workspace is activ
  await f.rows("UPDATE tenants SET status='suspended' WHERE tenant_id=$1",[second]);
  const refused=await f.attempt(user);
  assert.equal(refused.status,403);
- assert.deepEqual(refused.data,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+ assert.deepEqual(refused.data,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
+});
+
+test('a person renames only themselves and sees only their own live sessions',async t=>{
+ const f=await fixture(t),user=f.accounts.desktop.viewer,other=f.accounts.desktop.owner;
+ const session=await f.signIn(user),second=await f.signIn(user);await f.signIn(other);
+ const names=async()=>Object.fromEntries((await f.rows('SELECT identity_id,display_name FROM wimblo_platform.global_identities')).map(row=>[row.identity_id,row.display_name]));
+ const version=async()=>(await f.rows('SELECT security_version FROM wimblo_platform.global_identities WHERE identity_id=$1',[user.identityId]))[0].security_version;
+ const summary=await f.call('GET','/api/auth/account',session);
+ assert.equal(summary.status,200);
+ assert.equal(summary.data.email,user.email);
+ assert.equal(summary.data.role,'viewer');
+ assert.equal(summary.data.sessions.length,2,'another person’s session is not listed');
+ assert.equal(summary.data.sessions.filter(row=>row.current).length,1);
+ const before=await names(),previousVersion=await version();
+ assert.equal((await f.call('POST','/api/auth/account/profile',session,{displayName:'Renamed Viewer',identityId:other.identityId})).status,400);
+ assert.equal((await f.call('POST','/api/auth/account/profile',{Cookie:session.Cookie},{displayName:'Renamed Viewer'})).status,403,'CSRF is required');
+ assert.deepEqual(await names(),before);
+ const renamed=await f.call('POST','/api/auth/account/profile',session,{displayName:'  Renamed Viewer  '});
+ assert.equal(renamed.status,200);
+ assert.deepEqual(await names(),{...before,[user.identityId]:'Renamed Viewer'});
+ assert.equal(await version(),previousVersion,'a rename ends no session');
+ assert.equal(await f.me(second),200);
+ assert.equal((await f.call('GET','/api/auth/me',session)).data.identity.displayName,'Renamed Viewer');
+ const entries=(await f.audit(user.identityId)).filter(entry=>entry.action==='identity.profile.changed');
+ assert.equal(entries.length,1);
+ assert.equal(entries[0].actor_identity_id,user.identityId);
+ assert.equal(JSON.stringify(entries).includes('Renamed Viewer'),false);
 });

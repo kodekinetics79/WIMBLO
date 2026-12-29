@@ -32,13 +32,16 @@ async function relationshipLayout(page){
  }finally{await page.setViewportSize(original);}
  return measurements;
 }
+// The menu button also holds a few words of help, so compare its name alone.
+const currentSection=page=>page.locator('nav [aria-current=page] > span:first-child').evaluate(el=>el.firstChild.textContent);
 async function historyNavigation(page,origin,mobile){
- const routes={home:{label:'Operating brief',heading:'Today’s operating brief'},people:{label:'People & organizations',heading:'People & organizations'},reports:{label:'Reports & data',heading:'Reports & data exchange'}};
+ const routes={home:{label:'Home',heading:/^Welcome/},people:{label:'People & organizations',heading:'People & organizations'},reports:{label:'Reports & data',heading:'Reports & data exchange'}};
  async function check(key){
   await page.getByRole('heading',{name:routes[key].heading,exact:true}).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('view'),key==='home'?null:key);
-  assert.equal(await page.locator('nav [aria-current=page]').textContent(),routes[key].label);
-  await page.waitForFunction(()=>document.activeElement.id==='production-main');
+  assert.equal(await currentSection(page),routes[key].label);
+  // The page takes focus; returning to a person's record then moves it to their name once that loads.
+  await page.waitForFunction(()=>document.activeElement.matches('#production-main,#production-main h2[tabindex="-1"]'));
   if(mobile)assert.equal(await page.getByRole('button',{name:'Menu, open navigation',exact:true}).getAttribute('aria-expanded'),'false');
  }
  async function navigate(key){
@@ -55,7 +58,7 @@ async function historyNavigation(page,origin,mobile){
  for(const view of ['unknown-view','marketing']){
   await page.goto(`${origin}/?view=${view}`);
   await page.getByRole('heading',{name:routes.home.heading,exact:true}).waitFor();
-  assert.equal(await page.locator('nav [aria-current=page]').textContent(),routes.home.label);
+  assert.equal(await currentSection(page),routes.home.label);
   await navigate('people');
   await page.goBack();await check('home');
  }
@@ -76,7 +79,7 @@ async function login(page,origin,account,role){
  const mfaResponse=responseFor(page,'/api/auth/mfa/verify','POST');
  await page.getByRole('button',{name:'Verify and continue',exact:true}).click();
  assert.equal((await mfaResponse).status(),200,'Real MFA challenge must succeed');
- await page.getByRole('heading',{name:role==='helper'?'Event check-in':'Today’s operating brief',exact:true}).waitFor();
+ await page.getByRole('heading',{name:role==='helper'?'Event check-in':/^Welcome/,exact:true}).waitFor();
  const session=await page.evaluate(async()=>{const response=await fetch('/api/auth/me');return {status:response.status,body:await response.json()};});
  assert.equal(session.status,200);
  assert.equal(session.body.identity.identityId,account.identityId);

@@ -9,6 +9,7 @@ import './Service.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const events={create:'Created',assign:'Assignment changed',move:'Moved',wait:'Marked waiting',resume:'Resumed',close:'Closed',reopen:'Reopened',deadline:'Deadline changed',
  escalate:'Escalated','resolve-escalation':'Escalation resolved'};
@@ -53,9 +54,9 @@ function Summary({row,members,timeZone,locale,targeted}){
   <small>{terms.case.singular} ID <code>{row.caseId}</code> · Updated <time dateTime={row.updatedAt}>{zonedTime(row.updatedAt,timeZone,locale)}</time></small>
  </div>;
 }
-function failure(status,terms){
+function failure(status,terms,cause){
  const item=lower(terms.case.singular);
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Service.';
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Service.';
  if(status===404)return `The ${item}, contact or queue is unavailable. Refresh the list.`;
  if(status===409)return `${terms.case.singular} or queue changed. Reload and check the current records, owner and queue name before continuing.`;
  return 'Could not verify service records. Reload and check the details.';
@@ -104,7 +105,7 @@ export function ServiceSession({client,access}){
    setView({target,detail,members,notice:saved?verifySaved(detail,saved,terms):''});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setChoices(null);setView({target,saved,error:(saved?'Save accepted. ':'')+failure(err?.status,terms)});
+   hold.settle();setChoices(null);setView({target,saved,error:(saved?'Save accepted. ':'')+failure(err?.status,terms,err)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
@@ -121,8 +122,8 @@ export function ServiceSession({client,access}){
  const row=detail?.case,isQueues=Boolean(target.queues),isOverview=Boolean(target.overview);
  function open(action,item=null){setDialog({action,row:item});}
  function close(command){setPending(command||null);setDialog(null);}
- function refuse(status){
-  close();setChoices(null);setView({target:row?{caseId:row.caseId}:target,error:failure(status,terms)});
+ function refuse(status,cause){
+  close();setChoices(null);setView({target:row?{caseId:row.caseId}:target,error:failure(status,terms,cause)});
  }
  function saved({command,result}){return load(command.isQueue?{queues:true}:{caseId:result.caseId},{command,result});}
  // A completed empty directory is usable. Until the first full read, edits must not abort queue discovery.

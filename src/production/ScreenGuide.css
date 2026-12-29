@@ -1,0 +1,30 @@
+/* Plain-language help: the line that says what a screen is for, the "How do I" list and the step card. */
+.prod-guide-bar{display:flex;align-items:center;gap:16px;justify-content:space-between;margin-bottom:16px;padding:10px 12px 10px 16px;border-radius:14px;background:var(--selected-context);color:var(--selected-ink)}
+.prod-guide-bar p{margin:0;font-size:.875rem;line-height:1.45}
+.prod-guide-bar button{flex:none}
+.prod-guide-panel{margin-bottom:16px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--paper);box-shadow:var(--lift)}
+.prod-guide-panel>p{margin:0;color:var(--muted);font-size:.875rem}
+.prod-guide-panel h3{margin:16px 0 8px;font-size:.875rem}
+.prod-guide-panel ul{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
+.prod-guide-coach{position:fixed;right:16px;bottom:16px;z-index:55;width:min(340px,calc(100vw - 32px));max-height:60vh;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--paper);box-shadow:var(--lift)}
+.prod-guide-coach header{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.prod-guide-coach header strong{font-size:1rem;line-height:1.35}
+.prod-guide-coach header button{flex:none;white-space:nowrap}
+.prod-guide-coach p{margin:4px 0;font-size:.875rem;line-height:1.5}
+.prod-guide-coach p.prod-guide-count,.prod-guide-coach p.prod-guide-note{color:var(--muted);font-size:.8125rem}
+.prod-guide-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.production-shell [data-guide-target]{outline:3px solid var(--data-organization);outline-offset:3px;animation:prod-guide-point 1.2s ease-in-out 3}
+@keyframes prod-guide-point{50%{outline-offset:7px}}
+/* Tab strips scroll, so an outline drawn outside a tab gets cut off: draw it inside. */
+.production-shell [role=tablist] [data-guide-target]{outline-offset:-3px;animation:none}
+.prod-rail nav button>span:first-child{display:block;flex:1;min-width:0}
+.prod-rail nav button{padding-block:4px}
+.prod-rail nav button small{position:absolute;top:5px;right:11px}
+.prod-nav-hint{display:block;color:var(--rail-muted);font-size:.75rem;font-weight:400;line-height:1.3}
+.prod-rail nav button.active .prod-nav-hint{color:var(--rail-text)}
+@media(max-width:700px){
+ .prod-guide-bar{align-items:flex-start;flex-direction:column;gap:8px}
+ .prod-guide-coach{right:8px;bottom:8px;left:8px;width:auto;max-height:45vh}
+}
+@media(prefers-reduced-motion:reduce){.production-shell [data-guide-target]{animation:none}}
+@media(forced-colors:active){.production-shell [data-guide-target]{outline-color:Highlight}}

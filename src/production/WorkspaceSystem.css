@@ -4,15 +4,15 @@
  * Loaded after production.css by each workspace chunk. Every selector is scoped under .production-main (or a dialog
  * root) so it outranks the per-module sheets without !important. Tokens only, rem sizes on the 12/13/16/22/24/32 ramp.
  *
- * Vocabulary: page head (ledger rule, from production.css), tabs (underline), sheet (paper surface, hairline),
+ * Vocabulary: page head (from production.css), tabs (underline), sheet (paper surface, hairline),
  * stat strip (figures separated by hairlines), table (hairline rows, tabular numerals), rows (hairline lists),
  * toolbar (labels above controls), quiet labels (text with a marker, never a filled pill), composed states.
  */
 .production-main{--ws-rule:color-mix(in srgb,var(--ink) 12%,transparent);--ws-hover:color-mix(in srgb,var(--surface-subtle) 70%,var(--paper));--ws-gap:20px}
 
-/* ---------- page head layout (the rule and tick come from .prod-page-head in production.css) ---------- */
+/* ---------- page head layout ---------- */
 .production-main :is(.fr-header,.pipeline-workspace>header,.reports-workspace>header,.ev-workspace>header.ev-line,.mb-workspace>header.mb-line){display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:12px 24px;margin:0 0 var(--ws-gap)}
-.production-main :is(.fr-header,.pipeline-workspace>header,.reports-workspace>header,.ev-workspace>header.ev-line,.mb-workspace>header.mb-line) h1{margin:0;font-size:1.5rem;font-weight:600;line-height:1.25;letter-spacing:-.01em;color:var(--ink)}
+.production-main :is(.fr-header,.pipeline-workspace>header,.reports-workspace>header,.ev-workspace>header.ev-line,.mb-workspace>header.mb-line) h1{margin:0;font-size:1.75rem;font-weight:600;line-height:1.2;letter-spacing:-.02em;color:var(--ink)}
 .production-main :is(.fr-header,.pipeline-workspace>header,.reports-workspace>header) p{margin:4px 0 0;color:var(--muted);font-size:.8125rem;max-width:70ch}
 .production-main :is(.fr-header,.pipeline-workspace>header,.reports-workspace>header,.ev-workspace>header.ev-line) .prod-eyebrow{margin:0 0 4px}
 .production-main .fr-workspace{display:grid;gap:var(--ws-gap);min-width:0}
@@ -30,7 +30,7 @@
 .production-main .mk-nav button:is([aria-current],[aria-pressed=true],.is-active){color:var(--ink);border-bottom-color:var(--river)}
 
 /* ---------- sheets: one paper surface per view, hairline edge, no shadow ---------- */
-.production-main :is(.fr-panel,.ev-panel,.ev-empty,.mk-panel,.mb-panel,.svc-panel,.pay-panel,.intel-panel,.team-panel,.module-panel,.connection-panel,.connection-review,.target-panel,.catalog-body,.sales-forecast,.lead-desk>div,.pipeline-setup form){background:var(--paper);border:1px solid var(--line);border-radius:8px;box-shadow:none}
+.production-main :is(.fr-panel,.ev-panel,.ev-empty,.mk-panel,.mb-panel,.svc-panel,.pay-panel,.intel-panel,.team-panel,.module-panel,.connection-panel,.connection-review,.target-panel,.catalog-body,.sales-forecast,.lead-desk>div,.pipeline-setup form){background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift)}
 .production-main .fr-panel{padding:clamp(16px,2.2vw,24px);gap:20px}
 .production-main :is(.ev-panel,.mk-panel,.mb-panel,.svc-panel,.pay-panel,.intel-panel,.team-panel,.target-panel,.sales-forecast,.lead-desk>div){padding:clamp(16px,2vw,20px)}
 .production-main :is(.ev-panel,.mk-panel,.mb-panel,.svc-panel,.pay-panel,.intel-panel) :is(.ev-panel,.mk-panel,.mb-panel,.svc-panel,.pay-panel,.intel-panel){border-width:1px 0 0;border-radius:0;padding:16px 0 0;background:none}
@@ -84,7 +84,7 @@
 .production-main :is(.fr-table,.report-table) thead th:is(.fr-num,.report-num){text-align:right}
 .production-main :is(.fr-table-wrap,.report-table-wrap){position:relative;min-width:0;overflow-x:auto;border:0;border-radius:0}
 .production-main .fr-panel :is(.fr-table-wrap,.report-table-wrap):focus-visible{outline-offset:2px}
-.production-main .report-table-wrap{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 16px}
+.production-main .report-table-wrap{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:8px 16px}
 /* a column header follows its figures: right-aligned when that column's cells carry fr-num */
 .production-main .fr-table:has(tbody>tr:first-child>td.fr-num:nth-child(1)) thead th:nth-child(1),
 .production-main .fr-table:has(tbody>tr:first-child>td.fr-num:nth-child(2)) thead th:nth-child(2),
@@ -96,7 +96,7 @@
 .production-main .fr-table:has(tbody>tr:first-child>td.fr-num:nth-child(8)) thead th:nth-child(8),
 .production-main .fr-table:has(tbody>tr:first-child>td.fr-num:nth-child(9)) thead th:nth-child(9){text-align:right}
 /* row actions are secondary, not a wall of filled teal */
-.production-main .fr-table td button:not(.prod-danger):not([type=submit]):not(.prod-primary){min-height:44px;padding:0 12px;background:var(--paper);color:var(--ink);border:1px solid var(--field-border);border-radius:6px;font-size:.8125rem;font-weight:500}
+.production-main .fr-table td button:not(.prod-danger):not([type=submit]):not(.prod-primary){min-height:44px;padding:0 12px;background:var(--paper);color:var(--ink);border:1px solid var(--field-border);border-radius:10px;font-size:.875rem;font-weight:500}
 .production-main .fr-table td button:not(.prod-danger):not([type=submit]):hover{background:var(--surface-subtle)}
 .production-main .fr-status{font-weight:500;font-size:.8125rem}
 .production-main .fr-flag{font-weight:500}
@@ -104,7 +104,7 @@
 /* ---------- row lists ---------- */
 .production-main :is(.ev-list,.mk-list,.mb-list,.svc-list,.pay-list,.intel-list)>li{padding-block:14px;border-top:1px solid var(--line)}
 .production-main :is(.ev-list,.mk-list,.mb-list,.svc-list,.pay-list,.intel-list)>li:first-child{border-top:0}
-.production-main :is(.ev-workspace>.ev-list,.vol-workspace .ev-panel.ev-list){background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:0 clamp(16px,2vw,20px)}
+.production-main :is(.ev-workspace>.ev-list,.vol-workspace .ev-panel.ev-list){background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift);padding:0 clamp(16px,2vw,20px)}
 .production-main :is(.ev-workspace>.ev-list,.vol-workspace .ev-panel.ev-list)>li{padding-block:16px}
 .production-main .ev-line h2,.production-main .ev-title h2{font-size:1rem;font-weight:600}
 .production-main .ev-workspace h2{font-size:1rem}
@@ -115,7 +115,7 @@
 .production-main .ev-title{gap:8px 12px}
 
 .production-main :is(.ev-workspace>header.ev-line,.mb-workspace>header.mb-line).prod-page-head{padding:0 0 14px;border-top:0;border-bottom:1px solid var(--rule)}
-.production-main :is(.ev-list,.mk-list,.mb-list,.svc-list,.pay-list,.intel-list,.vol-list)>li button:not(.prod-danger):not(.prod-primary),.production-main :is(.ev-actions,.mk-actions,.mb-actions,.svc-actions,.pay-actions,.intel-actions) button:not(.prod-danger):not(.prod-primary){min-height:44px;padding:0 14px;background:var(--paper);color:var(--ink);border:1px solid var(--field-border);border-radius:6px;font-size:.8125rem;font-weight:500}
+.production-main :is(.ev-list,.mk-list,.mb-list,.svc-list,.pay-list,.intel-list,.vol-list)>li button:not(.prod-danger):not(.prod-primary),.production-main :is(.ev-actions,.mk-actions,.mb-actions,.svc-actions,.pay-actions,.intel-actions) button:not(.prod-danger):not(.prod-primary){min-height:44px;padding:0 14px;background:var(--paper);color:var(--ink);border:1px solid var(--field-border);border-radius:10px;font-size:.875rem;font-weight:500}
 .production-main :is(.ev-list,.mk-list,.mb-list,.svc-list,.pay-list,.intel-list,.vol-list)>li button:not(.prod-danger):not(.prod-primary):enabled:hover,.production-main :is(.ev-actions,.mk-actions,.mb-actions,.svc-actions,.pay-actions,.intel-actions) button:not(.prod-danger):not(.prod-primary):enabled:hover{background:var(--surface-subtle);color:var(--ink)}
 .production-main :is(.ev-list,.mk-list,.mb-list,.svc-list,.pay-list,.intel-list,.vol-list)>li button:disabled,.production-main :is(.ev-actions,.mk-actions,.mb-actions,.svc-actions,.pay-actions,.intel-actions) button:disabled{background:var(--surface-subtle);border-color:var(--line);color:var(--muted)}
 .production-main :is(.fr-help,.fr-basis) a{color:var(--selected-ink)}
@@ -147,7 +147,7 @@
 .production-main .fr-filters{margin:0 0 16px}
 .production-main :is(.fr-filters,.catalog-filters,.report-filters,.mk-search,.mb-search,.pay-search,.svc-search){padding:0 0 4px}
 .production-main :is(.fr-workspace,.pipeline-workspace,.pipeline-setup,.lead-desk,.sales-targets,.sales-catalog,.sales-forecast,.reports-workspace,.report-layout,.workspace-settings,.workspace-invitations,.workspace-teams,.workspace-modules,.workspace-connection,.constituent-import,.mk-form,.mb-form,.svc-form,.pay-form,.ev-form,.intel-form,.invitee) :is(label,.fr-label-text){font-size:.8125rem;font-weight:500;color:var(--secondary-ink)}
-.production-main :is(.fr-workspace,.pipeline-workspace,.pipeline-setup,.lead-desk,.sales-targets,.sales-catalog,.sales-forecast,.reports-workspace,.report-layout,.workspace-settings,.workspace-invitations,.workspace-teams,.workspace-modules,.workspace-connection,.constituent-import,.mk-form,.mb-form,.svc-form,.pay-form,.ev-form,.intel-form,.invitee) :is(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea){min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:6px;background:var(--paper);color:var(--ink);font-size:.8125rem;font-weight:400;line-height:1.4}
+.production-main :is(.fr-workspace,.pipeline-workspace,.pipeline-setup,.lead-desk,.sales-targets,.sales-catalog,.sales-forecast,.reports-workspace,.report-layout,.workspace-settings,.workspace-invitations,.workspace-teams,.workspace-modules,.workspace-connection,.constituent-import,.mk-form,.mb-form,.svc-form,.pay-form,.ev-form,.intel-form,.invitee) :is(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,textarea){min-height:44px;padding:0 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--paper);color:var(--ink);font-size:.875rem;font-weight:400;line-height:1.4}
 .production-main :is(.fr-workspace,.pipeline-workspace,.pipeline-setup,.lead-desk,.sales-targets,.sales-catalog,.sales-forecast,.reports-workspace,.report-layout,.workspace-settings,.workspace-invitations,.workspace-teams,.workspace-modules,.workspace-connection,.constituent-import,.mk-form,.mb-form,.svc-form,.pay-form,.ev-form,.intel-form,.invitee) textarea:not([type]){padding:10px 12px;min-height:5.5rem}
 .production-main :is(.fr-workspace,.pipeline-workspace,.pipeline-setup,.lead-desk,.sales-targets,.sales-catalog,.sales-forecast,.reports-workspace,.report-layout,.workspace-settings,.workspace-invitations,.workspace-teams,.workspace-modules,.workspace-connection,.constituent-import,.mk-form,.mb-form,.svc-form,.pay-form,.ev-form,.intel-form,.invitee) :is(input,select,textarea)::placeholder{color:var(--muted);opacity:1}
 .production-main :is(.fr-workspace,.pipeline-workspace,.pipeline-setup,.lead-desk,.sales-targets,.sales-catalog,.reports-workspace,.report-layout,.workspace-settings,.workspace-invitations,.workspace-teams,.workspace-modules,.workspace-connection,.constituent-import,.mk-form,.mb-form,.svc-form,.pay-form,.ev-form,.intel-form,.invitee) :is(input,select,textarea):focus-visible{outline:3px solid var(--river);outline-offset:1px}
@@ -164,7 +164,7 @@
 .production-main .report-field>span,.production-main .report-builder legend{font-size:.8125rem;font-weight:500;color:var(--secondary-ink)}
 
 /* ---------- composed states ---------- */
-.production-main .fr-workspace .fr-state{min-height:0;padding:32px 24px;gap:8px;justify-items:start;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.production-main .fr-workspace .fr-state{min-height:0;padding:32px 24px;gap:8px;justify-items:start;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift)}
 .production-main .fr-panel .fr-state{padding:24px 0;border:0;background:none}
 .production-main .fr-state :is(h2,h3){margin:0;font-size:1rem;font-weight:600}
 .production-main .fr-state p{margin:0;max-width:56ch;color:var(--muted);font-size:.8125rem}
@@ -189,7 +189,7 @@
 .production-main .pipeline-workspace>header>div:first-child{flex:1 1 16rem}
 .production-main .pipeline-selector{font-size:.75rem;font-weight:500;color:var(--muted);gap:4px}
 .production-main .pipeline-selector select{width:12rem;max-width:100%}
-.production-main .pipeline-workspace>header button:not(.prod-primary){min-height:44px;padding:0 14px;background:var(--paper);color:var(--ink);border:1px solid var(--field-border);border-radius:6px;font-size:.8125rem;font-weight:500}
+.production-main .pipeline-workspace>header button:not(.prod-primary){min-height:44px;padding:0 14px;background:var(--paper);color:var(--ink);border:1px solid var(--field-border);border-radius:10px;font-size:.875rem;font-weight:500}
 .production-main .pipeline-workspace>header button:not(.prod-primary):hover:enabled{background:var(--surface-subtle)}
 .production-main .pipeline-workspace>header button:disabled{color:var(--muted);background:var(--surface-subtle);border-color:var(--line);cursor:not-allowed}
 .production-main .pipeline-workspace .prod-actions{display:flex;align-items:end;gap:12px;margin:0}
@@ -250,10 +250,14 @@
 .production-main .sales-targets .target-panel{margin-top:0}
 .production-main .sales-targets .quota{border-top:1px solid var(--line)}
 .production-main .sales-targets .quota h3{font-size:.8125rem;font-weight:600}
-.production-main :is(.sales-targets,.sales-catalog) button:not(.catalog-secondary):not(.prod-secondary){background:var(--river);border:1px solid var(--river);color:var(--paper);font-weight:500;font-size:.8125rem}
+.production-main :is(.sales-targets,.sales-catalog) button:not([aria-expanded]):not(.catalog-secondary):not(.prod-secondary){background:var(--river);border:1px solid var(--river);color:var(--paper);font-weight:500;font-size:.8125rem}
 .production-main :is(.sales-targets,.sales-catalog) button:disabled{background:var(--surface-subtle);border-color:var(--line);color:var(--muted)}
 .production-main .sales-catalog button.catalog-secondary{background:var(--paper);border:1px solid var(--field-border);color:var(--ink);font-weight:500}
-.production-main .sales-catalog h2 button{display:inline-flex;align-items:center;width:100%;justify-content:space-between;background:none;border:0;color:var(--ink);font-size:1rem;font-weight:600;padding:0;border-radius:0}
+/* Section toggles: a heading with a chevron that points down when closed and up when open. */
+.production-main :is(.sales-targets,.sales-catalog) h2 button{display:inline-flex;align-items:center;width:100%;justify-content:space-between;background:none;border:0;color:var(--ink);font-size:1rem;font-weight:600;padding:0;border-radius:0}
+.production-main :is(.sales-targets,.sales-catalog) h2 button::after{content:"";flex:none;width:.45em;height:.45em;margin:0 .2em .18em .85em;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}
+.production-main :is(.sales-targets,.sales-catalog) h2 button[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:-.1em}
+.production-main :is(.sales-targets,.sales-catalog) h2 button:disabled{background:none;border:0;color:var(--muted)}
 .production-main .sales-catalog button:not(:disabled):hover{text-decoration:none}
 .production-main .catalog-body,.production-main .catalog-editor{border-radius:8px;gap:16px}
 .production-main .catalog-editor{background:var(--surface-subtle);border:1px solid var(--line)}
