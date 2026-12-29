@@ -6,6 +6,7 @@ import {volunteerTime} from './VolunteerApi.js';
 import {createSelfApi,grantCommand,selfCommand} from './VolunteerSelfApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recovery,onClose,onSaved,onRefused}){
  const {terms}=useWording(),one=lower(terms.person.singular);
@@ -40,7 +41,7 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
    if(err?.code==='PARTY_MERGED'){
     if(pendingWrite)pendingWrite.current=null;
     setPending(null);setError(err.message);
-   }else if([401,403,404,409].includes(err?.status)){onRefused(err.status);return;}
+   }else if([401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    else if(err?.status===400){
     if(pendingWrite)pendingWrite.current=null;
     setPending(null);setError('Check your selection and reason, then try again.');
@@ -93,8 +94,8 @@ export function ResumeSave({onClick,feedback}){
  </div>;
 }
 
-export function signIn(status){
- return status===401||status===403?'Sign out and sign in again. If access is still unavailable, check with an organizer.':'';
+export function signIn(status,cause){
+ return status===401||status===403?signInAgain(cause)||'Sign out and sign in again. If access is still unavailable, check with an organizer.':'';
 }
 
 export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
@@ -128,7 +129,7 @@ export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
    setView({helpers,notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+(signIn(err?.status)||'Could not verify current access. Refresh access to check the latest assignments.')});
+   hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+(signIn(err?.status,err)||'Could not verify current access. Refresh access to check the latest assignments.')});
   }
  }
  function toggle(){
@@ -166,7 +167,7 @@ export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){
      })}
     </ul>:null}
    {dialog?<SelfDialog {...dialog} {...{client,opportunity}} onClose={close} onSaved={(command,result)=>load({command,result})}
-    onRefused={status=>clear({error:signIn(status)||`The assignment may have changed. Refresh access and verify the opportunity, helper and active ${person}. ${terms.person.singular==='Person'?'A person':`Each ${person}`} can have only one account here.`})}/>:null}
+    onRefused={(status,cause)=>clear({error:signIn(status,cause)||`The assignment may have changed. Refresh access and verify the opportunity, helper and active ${person}. ${terms.person.singular==='Person'?'A person':`Each ${person}`} can have only one account here.`})}/>:null}
   </section>:null}
  </div>;
 }

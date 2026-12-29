@@ -227,11 +227,11 @@ test('admin-only milestones are excluded from the milestone figures unless the c
  }
 });
 
-test('upcoming lists the next ten open milestones by due date',async()=>{
+test('upcoming lists ten open milestones, those needing attention first, then by due date',async()=>{
  const {service,calls}=summaryFixture();
  await service.summary({tenantId,actorRole:'viewer',asOf:'2026-06-15'});
  const upcoming=calls.find(call=>call.sql.includes('/*grants:summary:upcoming*/'));
- assert.match(upcoming.sql,/m\.status='open'/);assert.match(upcoming.sql,/ORDER BY m\.due_date, m\.milestone_id LIMIT 10/);
+ assert.match(upcoming.sql,/m\.status='open'/);assert.match(upcoming.sql,/ORDER BY \(m\.due_date-COALESCE\(m\.reminder_days_before,0\)<=\$2::date\) DESC, m\.due_date, m\.milestone_id LIMIT 10/);
 });
 
 test('sums and counts must be exact safe integers; anything else is refused rather than rounded',async()=>{

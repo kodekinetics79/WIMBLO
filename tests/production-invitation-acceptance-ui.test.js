@@ -35,7 +35,7 @@ function recipient({reply=()=>newReceipt,signedIn=false,firstOwner=false,refresh
   const requests=[],accepted=[];
   const client={request:async(path,options)=>{requests.push({path,...options});return reply();}};
   const h=harness('InvitationAcceptance',{client,signedIn,firstOwner,email:signedIn?email:undefined,onAccepted:async(...args)=>{accepted.push(args);return refresh?.();},onBack(){}});
-  const fields={email:{value:'  Recipient@example.test '},password:{value:password},token:{value:' '+token+' '},displayName:{value:'  Avery Chen  '}};
+  const fields={email:{value:'  Recipient@example.test '},password:{value:password},token:{value:' '+token+' '},displayName:{value:'  Avery Chen  '},secondStep:{value:''}};
   const form={elements:{...fields,namedItem:name=>fields[name]}};
   const submit=()=>find(h.render(),node=>node.type==='form').props.onSubmit({preventDefault(){},currentTarget:form});
   h.render();return {...h,fields,form,requests,accepted,submit};
@@ -59,6 +59,38 @@ test('an existing identity requires the current email and password, omits the di
   h.fields.email.value=email;h.fields.password.value='legacy';h.fields.token.value=token;
   await h.submit();assert.equal(h.requests.length,1);assert.deepEqual(h.requests[0].body,{email,token,password:'legacy'});
   assert.equal(h.accepted.length,1);assert.match(h.html(),/Invitation accepted/);assert.doesNotMatch(h.html(),/Join workspace/);
+});
+
+const joinedReceipt={accepted:true,mfaEnrollmentRequired:false,signInRequired:true};
+function returning(options={}){
+  const h=recipient({reply:()=>joinedReceipt,...options}),joined=[];h.props.onJoined=()=>joined.push(true);
+  const press=label=>find(h.render(),node=>node.type==='button'&&node.props.children===label).props.onClick();
+  press('I already have a Wimblo account');h.render();
+  return {...h,joined,press};
+}
+test('a signed-out person with an account proves it with password and code, then is sent to sign in',async()=>{
+  const h=returning();
+  for(const text of ['Current password','Authenticator or recovery code','even if your other workspace is suspended','two-step verification'])assert.ok(h.html().includes(text),text);
+  assert.doesNotMatch(h.html(),/Full name|New password/);
+  h.fields.password.value='legacy';h.fields.secondStep.value=' 123456 ';await h.submit();
+  assert.equal(h.requests[0].path,'/auth/invitations/accept');
+  assert.deepEqual(h.requests[0].body,{email,token,password:'legacy',existingAccount:true,code:'123456'});
+  assert.equal(h.fields.password.value,'');assert.equal(h.fields.secondStep.value,'');
+  assert.match(h.html(),/Invitation accepted\. Sign in to open your new workspace/);assert.match(h.html(),/Go to sign in/);
+  assert.equal(h.joined.length,1);assert.equal(h.accepted.length,0,'no authenticator setup is started');
+  // Without a second step nothing is sent for it.
+  const plain=returning();await plain.submit();assert.equal('code' in plain.requests[0].body,false);
+  // And the form can go back to creating an account.
+  const back=returning();back.press('I’m new to Wimblo');assert.match(back.html(),/Full name/);
+});
+
+test('a refused account proof has one wording for every cause and offers another try',async()=>{
+  const messages=new Set();
+  for(const reply of [refusedWith(409),refusedWith(429,'RATE_LIMITED'),()=>newReceipt,()=>existingReceipt]){
+    const h=returning({reply});await h.submit();
+    assert.equal(h.joined.length,0);messages.add(alertText(h));assert.match(h.html(),/Join workspace/);
+  }
+  assert.equal(messages.size,1);assert.match([...messages][0],/current password.*wait 15 minutes.*new invitation/);
 });
 
 test('invalid fields and short Unicode passwords never send',async()=>{
@@ -193,7 +225,7 @@ const linkCode='eyJraW5kIjoi.c2lnbmF0dXJl';
 test('a code from the link is submitted from memory and never written into the page',async()=>{
   const h=recipient();h.props.code=linkCode;delete h.fields.token;
   assert.doesNotMatch(h.html(),/Invitation code<|name="token"|c2lnbmF0dXJl/);
-  assert.match(h.html(),/came with your link/);assert.match(h.html(),/sign in first/i);
+  assert.match(h.html(),/came with your link/);assert.match(h.html(),/I already have a Wimblo account/);
   await h.submit();
   assert.deepEqual(h.requests[0].body,{email,displayName:'Avery Chen',password,token:linkCode});
 });
@@ -230,6 +262,20 @@ test('the link fragment leaves the address bar before the first request and open
     await again.props.onAccepted('csrf');
     assert.equal(events.at(-1),'replace /');
     assert.equal(h.render().props.invitation,'');
+  });
+});
+
+test('joining with an existing account drops the used code, keeps the confirmation on screen and then opens sign-in',async()=>{
+  const {window,events}=browser('#invitation='+linkCode);
+  await withWindow(window,async()=>{
+    const Invite=()=>null,h=harness('ProductionApp',{client:signedOutClient(events)},{'./InvitationAcceptance.jsx':Invite});
+    h.render();await flush();
+    let signIn=h.render();const screen=()=>h.render(signIn.type,signIn.props),panel=()=>find(screen(),node=>node.type===Invite);
+    panel().props.onJoined();
+    assert.equal(h.render().props.invitation,'');assert.equal(events.at(-1),'replace /');
+    assert.ok(panel(),'the confirmation stays');
+    panel().props.onBack();signIn=h.render();
+    assert.match(renderToStaticMarkup(screen()),/Enter workspace/);
   });
 });
 

@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import {noOverflow,responseFor} from './core-journey.mjs';
 import {button,checkPanel,runWorkspace} from './core-workspace-browser.mjs';
 import {prepare,mutate,banner} from './payment-intents.mjs';
+// The words the screen uses for each kind of practice step.
+const words={
+ capture:{event:'Practice payment'},
+ refund:{button:'Record practice refund',step:'refund',event:'Practice refund'},
+ dispute:{button:'Record practice dispute',step:'dispute',event:'Practice dispute'},
+ release:{button:'Record dispute won',step:'dispute won',event:'Practice dispute won'},
+ loss:{button:'Record dispute lost',step:'dispute lost',event:'Practice dispute lost'}
+};
 
 const intents='/api/payments/intents';
 const region=(page,name)=>page.getByRole('region',{name,exact:true});
@@ -36,17 +44,17 @@ async function verify(page,pending,prior,event,balances){
  assert.equal(capturedMinor,12346);
  assert.equal(capturedMinor,refundedMinor+disputedMinor+lostMinor+availableMinor);
  assert.ok(Object.values(data.balances).every(minor=>Number.isSafeInteger(minor)&&minor>=0));
- const rows=region(page,'Test events').getByRole('listitem');
+ const rows=region(page,'Practice history').getByRole('listitem');
  await rows.first().locator('code').filter({hasText:data.events[0].eventId}).waitFor();
  assert.equal(await rows.count(),data.events.length);
  for(const [index,item] of data.events.entries()){
   const row=rows.nth(index);
   await row.locator('code').filter({hasText:item.eventId}).waitFor();
-  await show(row,'Simulated '+item.type);
+  await show(row,words[item.type].event);
   await show(row,amount(item.amountMinor));
  }
- const totals=region(page,'Test balances');
- for(const [name,value] of [['Captured',capturedMinor],['Refunded',refundedMinor],['In dispute',disputedMinor],
+ const totals=region(page,'Practice totals');
+ for(const [name,value] of [['Practice payment',capturedMinor],['Refunded',refundedMinor],['In dispute',disputedMinor],
   ['Lost',lostMinor],['Available',availableMinor]]){
   const line=totals.locator('dl > div').filter({has:page.getByText(name,{exact:true})});
   await show(line,amount(value));
@@ -84,20 +92,20 @@ async function overRefund(page,form,data){
 
 export async function adjust(page,prior,type,amountMinor,balances,{retry=false,excess=false}={}){
  const endpoint=path(prior)+'/'+type;
- const label='Simulate '+type;
+ const {button:label,step}=words[type];
  const form=page.getByRole('dialog',{name:label,exact:true});
- await enter(region(page,'Intent details'),label);
+ await enter(region(page,'Planned payment details'),label);
  const fields={expectedVersion:prior.intent.version};
  if(type==='refund'||type==='dispute'){
   if(excess)await overRefund(page,form,prior);
   const input=form.getByLabel(/^Amount/);
   await input.fill(decimal(amountMinor));
   await input.press('Tab');
-  await button(form,'Review '+type).and(page.locator(':focus')).waitFor();
+  await button(form,'Review '+step).and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Enter');
   fields.amountMinor=amountMinor;
  }
- const submit='Confirm '+type;
+ const submit='Confirm '+step;
  await button(form,submit).waitFor();
  assert.ok((await form.innerText()).includes(amount(amountMinor)));
  let first;
@@ -153,7 +161,7 @@ async function exercise(page,viewer,account,mobile){
  await page.reload();
  assert.deepEqual(await read(listing),{provider:'test',intents:[lost.intent],page:1,hasMore:false});
  const loading=responseFor(page,path(lost),'GET');
- await enter(page,'Open intent');
+ await enter(page,'Open planned payment');
  await verify(page,loading,lost);
  return {refunded:true,exactRetry:true,disputed:true,overRefundDenied:true,released:true,lost:true,
   conserved:true,history:true,reloaded:true,noCharge:true,keyboard:true,noOverflow:true};

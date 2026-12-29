@@ -265,9 +265,9 @@ test('the workspace hands its configured time zone to every screen with dates an
     config: code === 'core' ? {displayTimezone: zone} : {}}));
   const membership = {membershipId: randomUUID(), tenantId: randomUUID(), role: 'owner', status: 'active', version: 1};
   const party = {partyId: randomUUID(), partyType: 'person', displayName: 'Avery', status: 'active', version: 1};
-  const screen = (initialRoute, name) => {
+  const screen = (initialRoute, name, parties = [party]) => {
     const tree = module.exports.default({client: {}, session: {identity: {identityId: randomUUID(), displayName: 'A'}, membership}, memberships: [membership],
-      modules, initialRoute, initialParties: [party]});
+      modules, initialRoute, initialParties: parties});
     const found = find(tree, node => node.type.screen === name);
     assert.ok(found, name);
     return found.props;
@@ -277,4 +277,7 @@ test('the workspace hands its configured time zone to every screen with dates an
   assert.equal(screen('service', 'ServiceWorkspace').access.timeZone, zone);
   assert.equal(screen('people', 'RelationshipWorkspace').timeZone, zone);
   assert.equal(screen('work', 'RecordTimeline').timeZone, zone);
+  assert.equal(screen('work', 'WorkTasks').timeZone, zone);
+  // After a reload nothing is selected: the task list is still there and still opens records.
+  assert.equal(typeof screen('work', 'WorkTasks', []).openRecord, 'function');
 });

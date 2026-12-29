@@ -8,9 +8,10 @@ import './MemberSelf.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
-function failure(status){
- if(status===401||status===403)return 'Sign out and sign in again, then check your access to Membership.';
+function failure(status,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Membership.';
  if(status===404)return 'Access to this enrollment ended. Refresh your memberships.';
  if(status===409)return 'The membership or request changed. Refresh and review the current term.';
  return 'Could not verify membership access. Refresh to try again.';
@@ -44,7 +45,7 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
    setView({data,notice});
   }catch(err){
    if(signal.aborted)return;
-   if(denied(err?.status)){onRefused(err.status);return;}
+   if(denied(err?.status)){onRefused(err.status,'',err);return;}
    hold.settle();setView({saved,error:(saved?'Change accepted. ':'')+`Could not verify helper accounts. Refresh ${member} access.`});
   }
  }
@@ -73,7 +74,7 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
   try{result=await createMemberSelfApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
-   if(denied(err?.status)){onRecovery(false);onRefused(err.status);return;}
+   if(denied(err?.status)){onRecovery(false);onRefused(err.status,'',err);return;}
    if([400,409].includes(err?.status)){
     onRecovery(false);setPending(null);setChosen(null);
     setView({error:`Access was not changed. Refresh the enrollment and verify the account. Revoke any existing access to another ${lower(terms.person.singular)} before assigning this account.`});
@@ -144,12 +145,12 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
   setChosen(null);setPending(null);setError('');setBusy(false);
   setView({...next,holding:Boolean(held.current)});
  }
- function deny(status,saved){
+ function deny(status,cause,saved){
   hold.settle();
   if(held.current&&(!status||status>=500)){
    clear({error:'Could not verify access. Refresh memberships to recover your request.'},true);return;
   }
-  clear({error:(saved?'Change accepted. ':'')+failure(status)});
+  clear({error:(saved?'Change accepted. ':'')+failure(status,cause)});
  }
  function schedule(){
   const now=Date.now(),tomorrow=(Math.floor(now/86400000)+1)*86400000;
@@ -162,7 +163,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
   if(quiet)stop();else clear({loading:true},true);
   const controller=new AbortController(),{signal}=controller;
   read.current=controller;
-  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null,saved);},8000);
+  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null,null,saved);},8000);
   signal.addEventListener('abort',()=>win?.clearTimeout(deadline),{once:true});
   try{
    const data=await createMemberSelfApi(client).list(signal);
@@ -178,7 +179,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
    }
    const notice=saved?verifyRequest(data,saved):'';
    setView({data,notice,quiet});schedule();
-  }catch(err){if(!signal.aborted)deny(err?.status,saved);}
+  }catch(err){if(!signal.aborted)deny(err?.status,err,saved);}
   finally{win?.clearTimeout(deadline);if(read.current===controller)read.current=null;}
  }
  useEffect(()=>{
@@ -224,7 +225,7 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
   try{result=await createMemberSelfApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
-   if(denied(err?.status)||[400,409].includes(err?.status)){deny(err.status);return;}
+   if(denied(err?.status)||[400,409].includes(err?.status)){deny(err.status,err);return;}
    setPending({row:chosen,command});setError(uncertain);schedule();
   }finally{
    win?.clearTimeout(deadline);

@@ -36,7 +36,7 @@ async function login(t,origin,{email,password,secret}){
 const KEYS=['members_giving','event_then_giving','volunteers_giving','dues_settled','tickets_paid'];
 const day=ago=>new Date(Date.now()-ago*86_400_000).toISOString().slice(0,10);
 const FORMULA='=HYPERLINK(1)';
-const REFUSED={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const REFUSED={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 
 test('Cross-module reports add each record once and follow each source',{timeout:900_000},async t=>{
  const {origin,accounts,tenantPool,database,rewindAuthenticator}=await createProductionHarness(root,cleanup=>t.after(cleanup),

@@ -1,6 +1,7 @@
 import {salesScale} from '../../shared/salesMoney.js';
 import {hasManagerGrant,requireCurrentGrant} from './crmManagerGrants.js';
 import {randomUUID} from 'node:crypto';
+import {dueTasksDefinition} from '../../shared/dueTasksReport.js';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {createSensitiveAuditService} from './sensitiveAuditService.js';
 import {CAPABILITY_CATALOG} from './moduleService.js';
@@ -236,14 +237,37 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
  const moduleAllows=(tenantId,session)=>async(code,action)=>(await moduleService.authorize({tenantId,code,action},session))?.allowed;
  const gate=(input,dataset,action,session)=>requireDataset(input,dataset,action,{datasets,clock,allows:moduleAllows(input.tenantId,session)});
  const parseDefinition=input=>validateReportDefinition(input.definition,datasets);
- async function executeReport(input){const definition=parseDefinition(input),spec=await gate(input,definition.dataset,'read');
+ // alongside runs in the same tenant session as the report, with the rows found and the scope they were read under.
+ async function executeReport(input,alongside){const definition=parseDefinition(input),spec=await gate(input,definition.dataset,'read');
   const {rows}=await tenantPool.withTenantSession(input.tenantId,async session=>{
    const visibility=await workFilter(moduleService,session,input.tenantId,definition.dataset,'read');
    const compiled=compile(definition,{datasets,actorRole:input.actorRole,visibility});
    compiled.values[0]=input.tenantId;
-   return session.query(compiled.sql,compiled.values);
+   const result=await session.query(compiled.sql,compiled.values);
+   if(alongside)await alongside(session,result.rows,visibility);
+   return result;
   });
   const cap=spec.exportRoles.includes(input.actorRole)?1000:VIEW_ROW_CAP,truncated=rows.length>cap;return {dataset:definition.dataset,rows:rows.slice(0,cap).map(row=>mapRow(spec,row)),truncated};}
+ // Due tasks name the record they are about. A name is read under the same visibility test as its task, so it never
+ // reaches a caller who could not read the task. A lead or opportunity task is about that record's person or
+ // organization, and a merged record is named for the one that survived.
+ async function dueTasks({through,...input}){
+  let found=[],records=new Map();
+  const report=await executeReport({...input,definition:dueTasksDefinition(through)},async(session,rows,visibility)=>{
+   found=rows.map(row=>row._id);
+   const {rows:named}=await session.query(`SELECT crm_tasks.task_id,shown.party_id,shown.display_name
+     FROM crm_tasks
+     JOIN crm_subjects subject ON subject.tenant_id=crm_tasks.tenant_id AND subject.subject_id=crm_tasks.subject_id
+     LEFT JOIN leads lead ON lead.tenant_id=subject.tenant_id AND lead.lead_id=subject.lead_id
+     LEFT JOIN opportunities opportunity ON opportunity.tenant_id=subject.tenant_id AND opportunity.opportunity_id=subject.opportunity_id
+     JOIN parties recorded ON recorded.tenant_id=subject.tenant_id AND recorded.party_id=COALESCE(subject.party_id,lead.party_id,opportunity.party_id)
+     JOIN parties shown ON shown.tenant_id=recorded.tenant_id AND shown.party_id=CASE WHEN recorded.status='merged'
+       THEN (public.wimblo_crm_party_group(recorded.party_id))[1] ELSE recorded.party_id END
+     WHERE crm_tasks.tenant_id=$1 AND crm_tasks.task_id=ANY($2::uuid[]) AND ${visibility}`,[input.tenantId,found]);
+   records=new Map(named.map(row=>[row.task_id,{id:row.party_id,name:row.display_name}]));
+  });
+  return {...report,rows:report.rows.map((row,index)=>({...row,record:records.get(found[index])}))};
+ }
  // A report may keep naming a record that was merged away. A person filter that adds one is refused with the current record.
  async function refuseEarlierRecords(tenantId,definition,kept=[]){
   const added=definition.filters.filter(filter=>datasets[definition.dataset].fields[filter.field].person&&!kept.includes(filter.value));
@@ -331,5 +355,5 @@ export function createCrmReportingService({tenantPool,moduleService,auditService
   }
   return tenantPool.withTenantSession(input.tenantId,generate);
  }
- return Object.freeze({executeReport,saveReport,updateReport,listReports,dashboard,exportReport});
+ return Object.freeze({executeReport,dueTasks,saveReport,updateReport,listReports,dashboard,exportReport});
 }

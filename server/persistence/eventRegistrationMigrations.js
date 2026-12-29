@@ -88,7 +88,7 @@ const events=`CREATE TABLE event_online_events(
  )`;
 
 // An overdue hold with a payment page keeps its seat until the provider says that page is closed: the buyer may have paid.
-const seatHeld=`registration_id IS NULL AND (status='confirmed' OR status='held' AND (session_id IS NOT NULL OR held_until>transaction_timestamp()))`;
+export const seatHeld=`registration_id IS NULL AND (status='confirmed' OR status='held' AND (session_id IS NOT NULL OR held_until>transaction_timestamp()))`;
 const seats=`CREATE FUNCTION public.wimblo_crm_event_online_seats(p_event uuid,p_ticket uuid,p_except uuid)
   RETURNS TABLE(total integer,ticket integer) LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $fn$
    SELECT count(*)::integer,(count(*) FILTER (WHERE ticket_type_id=p_ticket))::integer FROM public.event_online_registrations

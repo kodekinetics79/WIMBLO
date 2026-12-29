@@ -60,8 +60,8 @@ test('the lead screen and funder search use the saved words and keep charity tex
  assert.match(lead(null),/Person or organization/);assert.match(lead(null),/find an active constituent/);
  const funder=settings=>html(app.FunderPicker,{client,onChange(){}},settings);
  assert.match(funder(words),/Search companies by name/);assert.match(funder(words),/Funders come from existing company records/);
- assert.match(funder(words),/People &amp; companies<\/a>/);
- assert.match(funder(null),/Funders come from existing organization records\. Find or add one in <a href="\?view=people">People &amp; organizations<\/a>/);
+ assert.match(funder(words),/People &amp; companies \(opens in a new tab\)<\/a>/);
+ assert.match(funder(null),/Funders come from existing organization records\. Find or add one in <a href="\?view=people" target="_blank" rel="noopener">People &amp; organizations \(opens in a new tab\)<\/a>/);
 });
 
 function provider(request){

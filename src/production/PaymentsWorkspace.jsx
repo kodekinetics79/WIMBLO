@@ -9,6 +9,7 @@ import './Payments.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 function Time({value}){return <time dateTime={value}>{value.slice(0,-1).replace('T',' ')} UTC</time>;}
 function Summary({row,children,showPrepared=false}){
@@ -24,53 +25,53 @@ function Summary({row,children,showPrepared=false}){
   </div>
   {children}
   <div className="pay-meta">
-   <small>Intent ID <code>{row.intentId}</code></small>
-   <small>CRM record ID <code>{row.partyId}</code></small>
+   <small>Planned payment ID <code>{row.intentId}</code></small>
+   <small>Contact record ID <code>{row.partyId}</code></small>
    <small>Updated <Time value={row.updatedAt}/></small>
-   {showPrepared?<small>Prepared <Time value={row.createdAt}/></small>:null}
+   {showPrepared?<small>Planned <Time value={row.createdAt}/></small>:null}
   </div>
-  {row.status==='prepared'&&!row.partyActive?<p>This CRM contact is unavailable for checkout simulation.</p>:
-   !row.partyVersionCurrent&&row.status==='prepared'?<p>This CRM contact changed. Cancel this intent and prepare a new one.</p>:null}
+  {row.status==='prepared'&&!row.partyActive?<p>This contact is unavailable for a practice payment.</p>:
+   !row.partyVersionCurrent&&row.status==='prepared'?<p>This contact changed. Cancel this planned payment and create a new one.</p>:null}
  </div>;
 }
-const balanceLabels={availableMinor:'Available',capturedMinor:'Captured',refundedMinor:'Refunded',disputedMinor:'In dispute',lostMinor:'Lost'};
+const balanceLabels={availableMinor:'Available',capturedMinor:'Practice payment',refundedMinor:'Refunded',disputedMinor:'In dispute',lostMinor:'Lost'};
 function TestBalances({row,balances,provider}){
  const {terms}=useWording();
- return <section className="pay-balances pay-stack" aria-label="Test balances">
-  <h3>Test balances</h3>
+ return <section className="pay-balances pay-stack" aria-label="Practice totals">
+  <h3>Practice totals</h3>
   <dl className={formatMoney(row).length>12?'pay-totals pay-wide':'pay-totals'}>{Object.entries(balanceLabels).map(([key,label])=>
    <div key={key}><dt>{label}</dt><dd>{formatMoney({...row,amountMinor:balances[key]})}</dd></div>)}
   </dl>
-  <p>Simulations leave {lower(terms.gift.singular)==='payment'?'receipts':`${lower(terms.gift.plural)} and receipts`} unchanged.</p>
+  <p>Practice payments do not change {lower(terms.gift.singular)==='payment'?'receipts':`${lower(terms.gift.plural)} or receipts`}.</p>
   {provider==='disabled'?null:
-   balances.disputedMinor?<p>One dispute is open. Release the full amount or record it as lost.{balances.availableMinor?' Refunds can use the available balance.':''}</p>:
-   !balances.availableMinor?<p>No test balance remains available.</p>:null}
+   balances.disputedMinor?<p>One dispute is open. Record it as won or lost.{balances.availableMinor?' You can still refund the available amount.':''}</p>:
+   !balances.availableMinor?<p>No practice amount is left.</p>:null}
  </section>;
 }
 function EventHistory({events,page,hasMore,onPage,focus}){
- return <section className="pay-panel pay-stack" aria-label="Test events">
-  <h3 ref={focus} tabIndex={-1}>Test events</h3>
-  {events.length?<><p>These events record a local simulation. They do not prove payment or settlement.</p>
+ return <section className="pay-panel pay-stack" aria-label="Practice history">
+  <h3 ref={focus} tabIndex={-1}>Practice history</h3>
+  {events.length?<><p>This history is for practice. It does not show that anyone paid or that money reached your bank.</p>
    <small>Newest first · Page {page}</small><ol className="pay-list pay-events">{events.map(item=><li key={item.eventId}>
     <div className="pay-headline"><strong>{eventNames[item.type]}</strong><strong>{formatMoney(item)}</strong></div>
-    <div className="pay-meta"><small>Event ID <code>{item.eventId}</code></small><small><Time value={item.at}/></small></div>
+    <div className="pay-meta"><small>History entry ID <code>{item.eventId}</code></small><small><Time value={item.at}/></small></div>
    </li>)}</ol>
    {page>1||hasMore?<div className="fr-actions">
-    {page>1?<button type="button" className="prod-secondary" onClick={()=>onPage(page-1)}>Newer events</button>:null}
-    {hasMore?<button type="button" className="prod-secondary" onClick={()=>onPage(page+1)}>Older events</button>:null}
+    {page>1?<button type="button" className="prod-secondary" onClick={()=>onPage(page-1)}>Newer entries</button>:null}
+    {hasMore?<button type="button" className="prod-secondary" onClick={()=>onPage(page+1)}>Older entries</button>:null}
    </div>:null}
-  </>:<p>No test events recorded.</p>}
+  </>:<p>No practice history yet.</p>}
  </section>;
 }
-function failure(status,action){
- if(status===401||status===403)return 'Sign out and sign in again, then check your Payments access.';
- if(status===404)return 'This record is unavailable. Reload to review current intents.';
+function failure(status,action,cause){
+ if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
+ if(status===404)return 'This record is unavailable. Reload to see current planned payments.';
  if((status===409||status===400)&&['refund','dispute','release','loss'].includes(action))
-  return 'This simulation could not be recorded. Reload and review the latest test balances.';
- if(status===400)return 'Check the contact, amount and currency before preparing the intent again.';
- if(status===409)return action==='simulate'?'This intent, contact or provider changed. Reload to check the current status. If the CRM record changed, cancel the prepared intent and prepare a new one.':
-  'This contact or intent changed. Reload and check the latest details.';
- return 'Could not verify payment intents. Reload to try again.';
+  return 'This practice step could not be recorded. Reload and check the latest practice totals.';
+ if(status===400)return 'Check the contact, amount and currency, then try the planned payment again.';
+ if(status===409)return action==='simulate'?'This planned payment, contact or payment setup changed. Reload to check the current status. If the contact changed, cancel the planned payment and create a new one.':
+  'This contact or planned payment changed. Reload and check the latest details.';
+ return 'Could not check planned payments. Reload to try again.';
 }
 export function PaymentsSession({client,access,recoveryRef,sources}){
  const [view,setView]=useState({loading:true}),[query,setQuery]=useState(''),[selection,setSelection]=useState({q:'',page:1});
@@ -121,12 +122,12 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
    if(detail.changed){
     target={intentId};
     detail=await api.detail(intentId,signal);if(signal.aborted)return;
-    notice='The intent changed. Showing the latest test events.';
+    notice='The planned payment changed. Showing the latest practice history.';
    }
    hold.settle();setView({target,detail,provider:detail.provider,notice:saved?verifySaved(detail,saved):notice});
   }catch(err){
    if(signal.aborted)return;
-   hold.settle();setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status)});
+   hold.settle();setView({target:intentId?{intentId}:target,saved,error:(saved?'Change accepted. ':'')+failure(err?.status,undefined,err)});
   }
  }
  useEffect(()=>{load();return ()=>flight.current?.abort();},[client]);
@@ -159,82 +160,82 @@ export function PaymentsSession({client,access,recoveryRef,sources}){
  }
  function search(e){e.preventDefault();if(!provider)return;return load({q:query.trim(),page:1,search:true});}
  function close(command){setDialog(null);setPending(command||null);}
- function refuse(status,action){close();setView({target,error:failure(status,action)});}
+ function refuse(status,cause,action){close();setView({target,error:failure(status,action,cause)});}
  function saved({command,result}){return load({intentId:result.intentId},{command,result});}
  return <section className="fr-workspace pay-workspace" aria-label="Payments">
   <header className="fr-header prod-page-head">
-   <div><p>Internal intents and test events</p><h1>Payments</h1></div>
+   <div><p>Practice records only</p><h1>Payments</h1></div>
    <div className="pay-provider">
     <span>No money collected.</span>
-    {provider==='test'?<span>Test only</span>:null}
+    {provider==='test'?<span>Practice only</span>:null}
     {!writable?<span>Read-only</span>:null}
    </div>
   </header>
   <p>Cash, cheques and bank transfers for membership dues are recorded on the membership.</p>
   {provider==='disabled'?<p className="fr-note" role="status">{NO_PAYMENT_PROVIDER}</p>:null}
   {provider&&!pending&&!nothing?<div className="fr-tabs" role="group" aria-label="Payments views">
-   <button type="button" disabled={guard||Boolean(dialog)} className={!settlements?'is-active':''} aria-pressed={!settlements} onClick={()=>openIntents()}>Intents</button>
-   <button type="button" disabled={guard||Boolean(dialog)||Boolean(view.loading)} className={settlements?'is-active':''} aria-pressed={Boolean(settlements)} onClick={()=>openSettlements()}>Settlements</button>
+   <button type="button" disabled={guard||Boolean(dialog)} className={!settlements?'is-active':''} aria-pressed={!settlements} onClick={()=>openIntents()}>Planned payments</button>
+   <button type="button" disabled={guard||Boolean(dialog)||Boolean(view.loading)} className={settlements?'is-active':''} aria-pressed={Boolean(settlements)} onClick={()=>openSettlements()}>Payouts</button>
   </div>:null}
   {settlements?<PaymentsSettlements {...{client,access,provider,sources}} initialId={settlements.id} restore={settlements.restore} recoveryRef={recoveryRef} onGuard={setGuard} onIntent={openIntents}/>:<>
-  {view.loading?<p role="status">Checking payment intents…</p>:null}
+  {view.loading?<p role="status">Checking planned payments…</p>:null}
   {view.error?<div role="alert" className="prod-inline-error pay-stack" ref={focus} tabIndex={-1}>
    {view.error}
    <div className="fr-actions">
     <button type="button" onClick={()=>load(target,view.saved)}>Reload</button>
-    {target.intentId?<button type="button" className="prod-secondary" onClick={()=>load(selection)}>Back to intents</button>:null}
+    {target.intentId?<button type="button" className="prod-secondary" onClick={()=>load(selection)}>Back to planned payments</button>:null}
    </div>
   </div>:null}
   {pending?<div role="alert" className="fr-note pay-stack" ref={focus} tabIndex={-1}>
    Save unconfirmed. Resume this request before leaving Payments.
    <div><button type="button" onClick={()=>setDialog(pending.action)}>Resume save</button></div>
   </div>:null}
-  {!pending&&!view.error&&!target.intentId&&!nothing?<section className="pay-panel pay-stack" aria-label="Payment intents">
+  {!pending&&!view.error&&!target.intentId&&!nothing?<section className="pay-panel pay-stack" aria-label="Planned payments">
    <div className="pay-line">
-    <h2>Payment intents</h2>
-    {writable&&provider==='test'?<button type="button" disabled={Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New intent</button>:null}
+    <h2>Planned payments</h2>
+    {writable&&provider==='test'?<button type="button" disabled={Boolean(view.loading)} onClick={()=>setDialog('prepare')}>New planned payment</button>:null}
    </div>
-   <p className="pay-guidance">Use CRM contacts only. Never enter card or bank details. Preparing an intent does not create a donation or receipt.</p>
-   <form role="search" className="pay-search" aria-label="Payment intents" onSubmit={search}>
+   <p className="pay-guidance">Choose an existing contact. Never enter card or bank details. A planned payment collects no money and creates no donation or receipt.</p>
+   <form role="search" className="pay-search" aria-label="Planned payments" onSubmit={search}>
     <label>Contact name<input type="search" disabled={!provider} autoComplete="off" name="q" maxLength={200} value={query} onChange={change}/></label>
     <button type="submit" className="prod-secondary" disabled={!provider}>Search</button>
     <button type="button" className="prod-secondary" disabled={!provider} onClick={()=>load()}>Clear search</button>
    </form>
    {list?<div className="pay-stack">
     <div className="pay-line">
-     <small tabIndex={-1} ref={target.search?null:focus} role="status">Page {list.page} · {list.intents.length} {list.intents.length===1?'intent':'intents'}</small>
-     <button type="button" className="prod-secondary" onClick={()=>load(selection)}>Refresh intents</button>
+     <small tabIndex={-1} ref={target.search?null:focus} role="status">Page {list.page} · {list.intents.length} {list.intents.length===1?'planned payment':'planned payments'}</small>
+     <button type="button" className="prod-secondary" onClick={()=>load(selection)}>Refresh planned payments</button>
     </div>
-    {list.intents.length?<ul className="pay-list pay-directory" aria-label="Payment intents">
+    {list.intents.length?<ul className="pay-list pay-directory" aria-label="Planned payments">
      {list.intents.map(item=><li key={item.intentId}>
       <div id={'pay-'+item.intentId}><Summary row={item}/></div>
       <div><button type="button" className="prod-secondary" aria-describedby={'pay-'+item.intentId}
-       onClick={()=>load({intentId:item.intentId})}>Open intent</button></div>
+       onClick={()=>load({intentId:item.intentId})}>Open planned payment</button></div>
      </li>)}
-    </ul>:<p>{selection.q?'No intents match this contact name.':'No payment intents on this page.'}</p>}
+    </ul>:<p>{selection.q?'No planned payments match this contact name.':'No planned payments on this page.'}</p>}
     <div className="fr-actions">
-     {list.page>1?<button type="button" className="prod-secondary" onClick={()=>load({...selection,page:list.page-1})}>Previous intents</button>:null}
-     {list.hasMore?<button type="button" onClick={()=>load({...selection,page:list.page+1})}>Next intents</button>:null}
+     {list.page>1?<button type="button" className="prod-secondary" onClick={()=>load({...selection,page:list.page-1})}>Previous planned payments</button>:null}
+     {list.hasMore?<button type="button" onClick={()=>load({...selection,page:list.page+1})}>Next planned payments</button>:null}
     </div>
    </div>:null}
   </section>:null}
-  {detail&&!pending?<section aria-label="Intent details" className="pay-stack">
+  {detail&&!pending?<section aria-label="Planned payment details" className="pay-stack">
    <div className="fr-actions">
-    <button type="button" className="prod-secondary" onClick={()=>load(selection)}>Back to intents</button>
-    <button type="button" className="prod-secondary" onClick={()=>load({intentId:row.intentId})}>Refresh intent</button>
+    <button type="button" className="prod-secondary" onClick={()=>load(selection)}>Back to planned payments</button>
+    <button type="button" className="prod-secondary" onClick={()=>load({intentId:row.intentId})}>Refresh planned payment</button>
    </div>
    {view.notice?<p role="status" className="pay-saved" ref={focus} tabIndex={-1}>{view.notice}</p>:null}
    <div className="pay-panel pay-stack">
-    <h2 ref={view.notice||target.history?null:focus} tabIndex={-1}>Intent details</h2>
+    <h2 ref={view.notice||target.history?null:focus} tabIndex={-1}>Planned payment details</h2>
     <Summary row={row} showPrepared>
      {row.status==='simulated'?<TestBalances row={row} balances={detail.balances} provider={provider}/>:null}
     </Summary>
-    {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'A test checkout can record one local simulation. No external account is used.':
-     'This prepared record can be cancelled.'}</p>:null}
+    {row.status==='prepared'&&row.partyActive&&row.partyVersionCurrent?<p>{provider==='test'?'You can record one practice payment. No bank or card service is used.':
+     'This planned payment can be cancelled.'}</p>:null}
     {detail.settlement?<div className="pay-stack">
-     <p>{detail.settlement.status==='posted'?'Posted internally. Refunds, disputes and losses can still be recorded.':'Matched to a simulated payout. Unmatch or post it before adjusting the capture.'}</p>
-     <small>Settlement ID <code>{detail.settlement.settlementId}</code> · Version {detail.settlement.version}</small>
-     <div><button type="button" className="prod-secondary" onClick={()=>openSettlements(detail.settlement.settlementId)}>Review settlement</button></div>
+     <p>{detail.settlement.status==='posted'?'This payout is final. You can still practice refunds and disputes.':'Matched to a practice payout. Remove the match or mark the payout final before changing this payment.'}</p>
+     <small>Payout ID <code>{detail.settlement.settlementId}</code> · Version {detail.settlement.version}</small>
+     <div><button type="button" className="prod-secondary" onClick={()=>openSettlements(detail.settlement.settlementId)}>Review payout</button></div>
     </div>:null}
     {detail.settlement?.status==='matched'?null:<div className="fr-actions">{actionsFor(access,provider,row,detail.balances).map((action,index)=>
      <button type="button" key={action} className={action==='cancel'||index>0?'prod-secondary':''} onClick={()=>setDialog(action)}>{titles[action]}</button>)}</div>}

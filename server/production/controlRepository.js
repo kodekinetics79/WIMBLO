@@ -563,8 +563,11 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   if(!rows.length)unavailableInvitation();
  }
 
- async function verifyInvitationRecipient(session,{sessionToken,expectedSecurityVersion},identityRow){
-  if(!sessionToken||Number(identityRow.security_version)!==expectedSecurityVersion)unavailableInvitation();
+ async function verifyInvitationRecipient(session,{sessionToken,expectedSecurityVersion,accountProven},identityRow){
+  if(Number(identityRow.security_version)!==expectedSecurityVersion)unavailableInvitation();
+  // The service has just checked the password and any second step. Changing either one changes the security version.
+  if(accountProven===true&&!sessionToken)return;
+  if(!sessionToken||accountProven!==undefined)unavailableInvitation();
   const {rows:[verified]}=await session.query(
    `SELECT s.expires_at,s.mfa_verified_at,s.recent_authenticated_at
     FROM wimblo_platform.opaque_sessions s

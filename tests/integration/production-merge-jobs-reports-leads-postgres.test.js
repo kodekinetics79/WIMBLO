@@ -48,6 +48,11 @@ test('jobs, reports and leads follow a merged person in PostgreSQL',async t=>{
  const saved=await reports.saveReport(giftsBy(a)),other=await reports.saveReport(giftsBy(b));
  await w.merge(a,b);
 
+ await t.test('a due task recorded on the earlier record is named for the survivor',async()=>{
+  const {rows}=await reports.dueTasks({...owner(),through:DUE.slice(0,10)});
+  assert.deepEqual(rows.find(row=>row.title==='Call').record,{id:b,name:'New record'});
+ });
+
  await t.test('the reminder of an existing task can change; nothing new names the earlier record',async()=>{
   const moved=await crm.updateTask({...owner(),taskId:task.taskId,expectedVersion:task.version,reminderAt:later(48)});
   assert.equal(moved.subjectId,a);

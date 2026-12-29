@@ -363,12 +363,16 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   return readyProbe;
  };
  app.get('/ready',async(req,res)=>(await probeReady())?res.json({status:'ready'}):res.status(503).json({status:'unavailable'}));
- app.use(['/api/auth/login','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],rateLimit({}));
- app.use(['/api/auth/login','/api/platform/login'],rateLimit({rejectAtCapacity:true,keyFor:accountKey}));
+ const signInAddressLimit=rateLimit({}),signInAccountLimit=rateLimit({rejectAtCapacity:true,keyFor:accountKey});
+ app.use(['/api/auth/login','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],signInAddressLimit);
+ app.use(['/api/auth/login','/api/platform/login'],signInAccountLimit);
  app.use(['/api/auth/mfa/verify','/api/platform/verify'],rateLimit({rejectAtCapacity:true,keyFor:challengeKey}));
  for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
   app.post(path,rateLimit({limit:30,rejectAtCapacity:true}),rateLimit({keyFor:accountKey,rejectAtCapacity:true}));
  }
+ // Proving an existing account on an invitation is a sign-in attempt, so it uses up the same allowance.
+ const ifExistingAccount=limit=>(req,res,next)=>req.body?.existingAccount===true?limit(req,res,next):next();
+ app.post('/api/auth/invitations/accept',ifExistingAccount(signInAddressLimit),ifExistingAccount(signInAccountLimit));
  const resets=resolved.passwordResetService??null;
  if(resets){
   // A full address table drops its oldest entry instead of refusing, so a flood cannot lock a genuine link out. Only a link we signed is counted per link, so junk cannot fill that table.
@@ -465,7 +469,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  }
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));
- app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.survivorPartyId==='string'?{error:MERGED_MESSAGE,code:'PARTY_MERGED',survivorPartyId:error.detail.survivorPartyId}:status===409&&typeof error.detail?.paymentDuplicate==='string'?{error:error.detail.paymentDuplicate,code:'PAYMENT_DUPLICATE'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status===409&&error.detail?.mergeNotSaved===true?{error:'Request was refused.',code:'MERGE_NOT_SAVED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:SIGN_IN_AGAIN_MESSAGE,code:SIGN_IN_AGAIN}:{error:'Request was refused.',code:'REQUEST_REFUSED'};const route=req.route?.path;if(safe.code==='REQUEST_REFUSED'&&[400,401].includes(status)&&Object.hasOwn(PROOF_REFUSALS,route))safe.error=PROOF_REFUSALS[route];const event=status>=500?'server_error':route==='/api/auth/login'?'login_failed':route==='/api/auth/mfa/verify'||route==='/api/platform/verify'?'mfa_failed':route==='/api/auth/password-reset/complete'?'password_reset_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
+ app.use((error,req,res,next)=>{if(res.headersSent)return next(error);const candidate=error?.type==='entity.too.large'?413:error?.status,status=Number.isInteger(candidate)&&candidate>=400&&candidate<=599?candidate:500;const safe=status===413?{error:'Request body is too large.',code:'BODY_TOO_LARGE'}:status===429?{error:'Too many requests.',code:'RATE_LIMITED'}:status===409&&typeof error.detail?.survivorPartyId==='string'?{error:MERGED_MESSAGE,code:'PARTY_MERGED',survivorPartyId:error.detail.survivorPartyId}:status===409&&typeof error.detail?.paymentDuplicate==='string'?{error:error.detail.paymentDuplicate,code:'PAYMENT_DUPLICATE'}:status===409&&typeof error.detail?.refusal==='string'?{error:error.detail.refusal,code:'CONFLICT_REFUSED'}:status===409&&error.detail?.mergeNotSaved===true?{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'MERGE_NOT_SAVED'}:status>=500?{error:'Internal service error.',code:'INTERNAL_ERROR'}:status===403&&error.detail?.signInAgain===true?{error:SIGN_IN_AGAIN_MESSAGE,code:SIGN_IN_AGAIN}:{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};const route=req.route?.path;if(safe.code==='REQUEST_REFUSED'&&[400,401].includes(status)&&Object.hasOwn(PROOF_REFUSALS,route))safe.error=PROOF_REFUSALS[route];const proof=error?.detail?.proof,event=status>=500?'server_error':route==='/api/auth/login'||proof==='password'?'login_failed':route==='/api/auth/mfa/verify'||route==='/api/platform/verify'||proof==='second_step'?'mfa_failed':route==='/api/auth/password-reset/complete'?'password_reset_failed':res.locals.denial==='csrf'?'csrf_rejected':status===403?'authorization_denied':null;
   if(event)emit(req,res,event,status,SAFE_CODE.test(error?.code)?error.code:safe.code);
   res.status(status).json(safe);});
  return app;

@@ -37,7 +37,8 @@ export default function GrantsFunderPicker({client,value,onChange,error,errorId,
       <li key={party.partyId}>
         <button type="button" onClick={()=>{onChange({partyId:party.partyId,displayName:party.displayName,partyType:party.partyType});setQuery('');}}>
           <strong>{party.displayName}</strong> <small>{party.partyType==='organization'?organization:party.partyType}</small></button></li>)}</ul>:null}
-    <small id={`${inputId}-note`} className="fr-help">Funders come from existing {organization} records. Find or add one in <a href="?view=people">{`${terms.person.plural} & ${lower(terms.organization.plural)}`}</a>.</small>
+    <small id={`${inputId}-note`} className="fr-help">Funders come from existing {organization} records. Find or add one in{' '}
+      <a href="?view=people" target="_blank" rel="noopener">{`${terms.person.plural} & ${lower(terms.organization.plural)} (opens in a new tab)`}</a>.</small>
     {error?<small id={errorId} className="fr-error">{error}</small>:null}
   </div>;
 }

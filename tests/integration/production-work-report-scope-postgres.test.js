@@ -141,6 +141,48 @@ test('Core work reports respect Sales subject access across interactive and sche
  }finally{await fixture.end();}
 });
 
+test('Due tasks name their record only for a caller who may read the task',async t=>{
+ const {tenantPool,accounts}=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeStaff:true});
+ const owner=actor(accounts.desktop),other=actor(accounts.mobile),{tenantId}=owner;
+ const moduleService=createModuleService({tenantPool});
+ const reports=createCrmReportingService({tenantPool,moduleService});
+ const sales={tenantId,code:'sales',reason:'Verify the record named on a due task'};
+ const enabled=await moduleService.enable({...sales,expectedVersion:0});
+ const crm=createCrmRepository({tenantPool,clock:()=>new Date('2026-03-10T12:00:00Z')});
+ const person=(caller,firstName,lastName)=>crm.createPerson({...caller,firstName,lastName,displayName:firstName+' '+lastName});
+ const task=(caller,subjectId,title,day)=>crm.createTask({...caller,subjectId,title,ownerIdentityId:caller.actorIdentityId,dueAt:day+'T12:00:00Z'});
+ const casey=await person(owner,'Casey','Lee'),dana=await person(owner,'Dana','Prospect'),omar=await person(owner,'Omar','Deal');
+ const stages=['open','won','lost'].map((kind,i)=>({kind,name:kind,stageId:randomUUID(),position:i+1,probability:[50,100,0][i]}));
+ const {pipelineId}=await crm.ensureDefaultPipeline({...owner,name:'Sales',stages});
+ const terms={currency:'USD',probability:50,expectedCloseDate:'2026-04-30'};
+ const lead=partyId=>crm.createLead({...owner,...terms,partyId,pipelineId,stageId:stages[0].stageId,source:'Referral',expectedValueCents:100});
+ const danaLead=await lead(dana.partyId),omarLead=await lead(omar.partyId);
+ const {opportunity}=await crm.convertLead({...owner,...terms,leadId:omarLead.leadId,expectedVersion:omarLead.version,name:'Renewal'});
+ await task(owner,casey.partyId,'Call Casey','2026-03-11');
+ await task(owner,danaLead.leadId,'Ring the lead','2026-03-12');
+ await task(owner,opportunity.opportunityId,'Send the proposal','2026-03-13');
+ await task(owner,casey.partyId,'Much later','2026-05-01');
+ const foreign=await person(other,'Foreign','Person');
+ await task(other,foreign.partyId,'Foreign task','2026-03-11');
+ const named=(title,party)=>[title,{id:party.partyId,name:party.displayName}];
+ const due=async caller=>(await reports.dueTasks({...caller,through:'2026-03-31'})).rows;
+ const listed=async caller=>(await due(caller)).map(row=>[row.title,row.record]);
+ const all=[named('Call Casey',casey),named('Ring the lead',dana),named('Send the proposal',omar)];
+ const staff={tenantId,actorIdentityId:accounts.desktop.staff.identityId,actorRole:'staff'};
+ for(const caller of [owner,staff,{...staff,actorRole:'viewer'}]){
+  await t.test(caller.actorRole+' sees the record each task is about',async()=>assert.deepEqual(await listed(caller),all));
+ }
+ await t.test('another organization gets only its own records',async()=>assert.deepEqual(await listed(other),[named('Foreign task',foreign)]));
+ await t.test('a role without report access gets nothing',async()=>assert.rejects(()=>due({...owner,actorRole:'volunteer'}),{code:C.ISOLATION}));
+ const retiring=await moduleService.beginRetirement({...sales,expectedVersion:enabled.version,dependencyReview:true,exportReview:true});
+ await moduleService.disable({...sales,expectedVersion:retiring.version});
+ await t.test('with Sales off, Sales work and the names on it stay hidden',async()=>{
+  const rows=await due(owner);
+  assert.deepEqual(rows.map(row=>[row.title,row.record]),[named('Call Casey',casey)]);
+  assert.doesNotMatch(JSON.stringify(rows),/Dana Prospect|Omar Deal|Foreign Person/);
+ });
+});
+
 test('Saved report pages use the last visible report as a tenant-scoped cursor across timestamp ties',async t=>{
  const {tenantPool,accounts}=await createProductionHarness(root,cleanup=>t.after(cleanup));
  const owner=actor(accounts.desktop),other=actor(accounts.mobile);

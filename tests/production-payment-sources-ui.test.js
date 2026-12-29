@@ -102,12 +102,12 @@ test('review shows gross, posting ID and distinct term before one write, prevent
  assert.match(h.html(),/Term 2/);assert.match(h.html(),/does not confirm payment/i);
  const first=h.submit();await h.submit();assert.equal(h.calls.length,3);assert.equal(h.calls[2].path,base+'/source');
  release({settlementId,requestId:h.calls[2].body.requestId,version:1,linked:true,replayed:false});await first;await tick();
- assert.match(h.html(),/Source matches/);assert.doesNotMatch(h.html(),/Find gifts/);
+ assert.match(h.html(),/Record matches/);assert.doesNotMatch(h.html(),/Find gifts/);
 });
 test('changed source removal survives a lost reply and remount with only an exact request held in memory',async()=>{
  const recoveryRef={current:null},guard=[];
  const h=panel((p,o,n)=>n===1?stale:fail(503),{recoveryRef,onGuard:value=>guard.push(value)});
- await h.mount();assert.match(h.html(),/Source changed/);h.click('Remove comparison');await h.submit();
+ await h.mount();assert.match(h.html(),/Record changed/);h.click('Remove comparison');await h.submit();
  assert.match(h.html(),/Save unconfirmed/);assert.equal(guard.at(-1),true);
  const original=h.calls[1].body;assert.equal(original.sourceVersion,3);
  assert.doesNotMatch(JSON.stringify(recoveryRef.current),/Ari|Membership dues|private/);
@@ -119,7 +119,7 @@ test('changed source removal survives a lost reply and remount with only an exac
 test('stale writes drop old candidate names, previous conflicts recover only from a fresh read',async()=>{
  const h=panel((p,o,n)=>n===1?empty:n===2?options:n===3?fail(409):linked);
  await h.mount();await h.click('Find dues');h.click('Review comparison');await h.submit();
- assert.ok(!h.html().includes(sourceId));assert.match(h.html(),/changed/i);await h.click('Refresh comparison');assert.match(h.html(),/Source matches/);
+ assert.ok(!h.html().includes(sourceId));assert.match(h.html(),/changed/i);await h.click('Refresh comparison');assert.match(h.html(),/Record matches/);
 });
 
 test('recovery allows only the original request after a test provider is disabled and clears the route lock on replay',async()=>{
@@ -150,7 +150,7 @@ test('a paused source module shows the stored reference and offers only its remo
   await h.mount();
   assert.match(h.html(),/Record not checked/);assert.match(h.html(),/details are unavailable while its module is off or paused\. You can still remove the comparison\./);
   assert.ok(h.html().includes(sourceId));
-  assert.doesNotMatch(h.html(),/Restore source module access|Source changed|Find dues|Find gifts/);
+  assert.doesNotMatch(h.html(),/Restore source module access|Record changed|Find dues|Find gifts/);
   h.click('Remove comparison');await h.submit();await tick();
   assert.deepEqual({...h.calls[1].body,requestId:0},{...ref,requestId:0,expectedVersion:1,linked:false});
   assert.match(h.html(),/Comparison removed\./);
@@ -173,14 +173,14 @@ test('after a partial refund only the amount still held can be compared, and the
  assert.equal(sourceCommand(row,sources,empty,held,true,after).body.linked,true);
  assert.throws(()=>sourceCommand(row,sources,empty,candidate,true,after));
  const h=panel((p,o,n)=>n===1?empty:{...options,candidates:[held]},{after});
- await h.mount();assert.match(h.html(),/Refunded after posting<\/span><strong>USD 10\.00/);
- assert.match(h.html(),/Lost after posting<\/span><strong>USD 0\.67/);assert.match(h.html(),/Still held<\/span><strong>USD 35\.00/);
+ await h.mount();assert.match(h.html(),/Refunded after it was final<\/span><strong>USD 10\.00/);
+ assert.match(h.html(),/Lost after it was final<\/span><strong>USD 0\.67/);assert.match(h.html(),/Still held<\/span><strong>USD 35\.00/);
  assert.doesNotMatch(h.html(),/without refunds or losses|open dispute/);
  await h.click('Find dues');h.click('Review comparison');assert.match(h.html(),/USD 35\.00/);
  // A linked record stays visible and removable after a refund, a dispute or a full refund.
  for(const taken of [after,{refundedMinor:4567,lostMinor:0,disputedMinor:0},{refundedMinor:0,lostMinor:0,disputedMinor:500}]){
   const kept=panel(()=>stale,{after:taken});await kept.mount();
-  assert.match(kept.html(),/Source changed/);assert.match(kept.html(),/Remove comparison/);
+  assert.match(kept.html(),/Record changed/);assert.match(kept.html(),/Remove comparison/);
  }
  for(const [taken,text] of [[{refundedMinor:0,lostMinor:0,disputedMinor:500},/In an open dispute<\/span><strong>USD 5\.00[\s\S]*A dispute is open/],
   [{refundedMinor:4567,lostMinor:0,disputedMinor:0},/Nothing is still held/]]){
@@ -209,8 +209,8 @@ test('a posted settlement says what was refunded or lost afterwards is not recon
   await h.mount();await tick();return h.html();
  };
  const refunded=await open({refundedMinor:1000,lostMinor:0,disputedMinor:0});
- assert.match(refunded,/Refunds, disputes, releases and losses can still be recorded/);
- assert.match(refunded,/Refunded after posting, not reconciled to a bank batch: USD 10\.00/);
- assert.doesNotMatch(refunded,/Lost after posting, not reconciled/);
+ assert.match(refunded,/Refunds and disputes can still be recorded/);
+ assert.match(refunded,/Refunded after the payout was final, not checked against a bank statement: USD 10\.00/);
+ assert.doesNotMatch(refunded,/Lost after the payout was final, not checked/);
  assert.doesNotMatch(await open({refundedMinor:0,lostMinor:0,disputedMinor:0}),/not reconciled/);
 });

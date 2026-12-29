@@ -262,7 +262,7 @@ test('sign-in skips a suspended workspace and refuses when no workspace is activ
  await f.rows("UPDATE tenants SET status='suspended' WHERE tenant_id=$1",[second]);
  const refused=await f.attempt(user);
  assert.equal(refused.status,403);
- assert.deepEqual(refused.data,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+ assert.deepEqual(refused.data,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
 });
 
 test('a person renames only themselves and sees only their own live sessions',async t=>{

@@ -337,5 +337,5 @@ test('the production app shows a conflict message only when the module marked it
   let response=await voidGift();
   assert.deepEqual([response.status,await response.json()],[409,{error:'This gift is part of an issued annual receipt. Void the annual receipt first.',code:'CONFLICT_REFUSED'}]);
   next='unmarked';response=await voidGift();
-  assert.deepEqual([response.status,await response.json()],[409,{error:'Request was refused.',code:'REQUEST_REFUSED'}]);
+  assert.deepEqual([response.status,await response.json()],[409,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'}]);
 });

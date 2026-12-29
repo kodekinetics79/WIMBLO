@@ -23,7 +23,7 @@ async function login(t,origin,{email,password,secret}){
   const response=await client.fetch('/api/crm/'+path,{method,data,headers:{'X-CSRF-Token':csrfToken}});
   const body=await response.json();
   if(expected!==null)assert.equal(response.status(),expected,path+' '+JSON.stringify(body));
-  if(response.status()>=400)assert.deepEqual(body,{error:'Request was refused.',code:'REQUEST_REFUSED'});
+  if(response.status()>=400)assert.deepEqual(body,{error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'});
   return expected===null?{status:response.status(),body}:body;
  };
 }

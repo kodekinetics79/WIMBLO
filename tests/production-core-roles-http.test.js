@@ -84,7 +84,7 @@ test('the role limit has a fixed public code and assignment conflicts stay gener
  f.conflict='assigned';
  const refused=await f.post(...changes[1]);
  assert.equal(refused.status,409);
- assert.deepEqual(await refused.json(),{code:'REQUEST_REFUSED',error:'Request was refused.'});
+ assert.deepEqual(await refused.json(),{code:'REQUEST_REFUSED',error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.'});
 });
 
 test('team edits and role assignment still target the existing team and access handlers',async t=>{

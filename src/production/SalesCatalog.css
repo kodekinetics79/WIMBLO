@@ -1,8 +1,5 @@
 .sales-catalog{margin-block:1rem;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .sales-catalog h2,.sales-catalog h3,.sales-catalog p{margin:0}
-.sales-catalog h2 button{font-size:1rem}
-.sales-catalog h2 button::after{content:"";display:inline-block;width:.45em;height:.45em;margin:0 .2em .18em .85em;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}
-.sales-catalog h2 button[aria-expanded=true]::after{transform:rotate(225deg);margin-bottom:-.1em}
 .sales-catalog button{min-height:44px;max-width:100%;font-size:.8125rem}
 .sales-catalog button.catalog-secondary{background:var(--paper);border:1px solid var(--river);color:var(--river)}
 .sales-catalog button:disabled{background:var(--mineral);border:1px solid var(--line);color:var(--muted)}

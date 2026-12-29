@@ -162,7 +162,7 @@ const cases=[
  {file:'PaymentsWorkspace',name:'PaymentsSession',props:{client:client(path=>path.includes(intent.intentId)
     ?{provider:'test',intent,settlement:null,page:1,hasMore:false,balances:{capturedMinor:100,refundedMinor:0,disputedMinor:0,lostMinor:0,availableMinor:100},events:[{eventId:id(81),type:'capture',...money,at:intent.createdAt}]}
     :{provider:'test',intents:[intent],page:1,hasMore:false}),access:grantAccess},
-  act:async h=>{await h.settle();await h.click('Open intent');await tick();},expect:['Simulations leave offerings and receipts unchanged.']}
+  act:async h=>{await h.settle();await h.click('Open planned payment');await tick();},expect:['Practice payments do not change offerings or receipts.']}
 ];
 cases.push(
  {file:'FundraisingPledges',props:{client:client(),access,currency:'USD',reference,donors,seed:{pledges:[pledge]}},
@@ -245,9 +245,9 @@ test('payments screens do not say "payment" twice when a gift is called a paymen
  const wording={gift:{singular:'Payment',plural:'Payments'}};
  const screens=file=>cases.find(spec=>spec.file===file&&(file!=='PaymentsDialog'||spec.name==='PaymentsDialog'));
  for(const [spec,expect] of [
-  [source(linked),'This simulation does not confirm payment or settle a debt. Compare'],
-  [source(linked,{act:async h=>{await h.settle();await h.click('Remove comparison');}}),'Simulation only. This does not confirm payment or settle a debt.'],
-  [screens('PaymentsWorkspace'),'Simulations leave receipts unchanged.'],
+  [source(linked),'This practice record does not confirm payment or settle a debt. Compare'],
+  [source(linked,{act:async h=>{await h.settle();await h.click('Remove comparison');}}),'Practice only. This does not confirm payment or settle a debt.'],
+  [screens('PaymentsWorkspace'),'Practice payments do not change receipts.'],
   [screens('PaymentsDialog'),'No money moves and no receipt changes.']
  ]){
   const out=await render(spec,wording);

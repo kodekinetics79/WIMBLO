@@ -5,14 +5,15 @@ import {createVolunteerApi,volunteerCommand,volunteerTime} from './VolunteerApi.
 import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const labels={
  create:['New opportunity','Create opportunity'],shift:['Add shift','Save shift'],signup:['Sign up','Confirm signup'],
  close:['Close opportunity','Confirm closure'],cancel:['Cancel signup','Confirm cancellation']
 };
-function refusal(action,status,terms){
+function refusal(action,status,terms,cause){
  const volunteer=lower(terms.volunteer.singular);
- if(status===401||status===403)return `Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
+ if(status===401||status===403)return signInAgain(cause)||`Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
  if(status===404)return `The opportunity, shift or ${lower(terms.person.singular)} is unavailable. Reload the current schedule.`;
  if(status===409)return action==='signup'?
   `The ${volunteer} may already have a signup, an overlapping shift or an inactive record. Waitlisted shifts also count. Reload the schedule before trying again.`:
@@ -55,7 +56,7 @@ export function VolunteerDialog(props){
    const status=err?.status;
    if(err?.code==='PARTY_MERGED'){setPending(null);setError(err.message);}
    else if([400,401,403,404,409].includes(status)){
-    setPending(null);setConflict(status!==400);setError(refusal(action,status,terms));
+    setPending(null);setConflict(status!==400);setError(refusal(action,status,terms,err));
    }else{
     setPending(request);setError('Save unconfirmed. Retry this exact request to check the result.');
    }

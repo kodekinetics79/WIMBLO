@@ -10,7 +10,7 @@ import {SIGN_IN_AGAIN_MESSAGE} from '../../shared/signInAgain.js';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const reason='Checked with the person by phone';
-const refused={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const refused={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 
 async function login(t,origin,{email,password,secret}){
  assert.equal(new URL(origin).hostname,'127.0.0.1');
