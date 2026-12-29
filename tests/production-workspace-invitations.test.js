@@ -136,7 +136,7 @@ test('existing account requires its verified session, matching identity, CSRF an
  assert.equal(f.calls[0].sessionToken,f.viewer.token);assert.equal(f.issued,undefined);
 });
 
-const refusedBody={error:'Request was refused.',code:'REQUEST_REFUSED'};
+const refusedBody={error:'This could not be done. Refresh the page, check what you entered and try again. If it still fails, ask your workspace owner.',code:'REQUEST_REFUSED'};
 test('a signed-out existing account is proven by password and second step, and gets no session',async t=>{
  const f=await fixture(t);assert.equal((await f.invite()).status,201);f.twoStep=true;
  const claim=(patch={},actor=null,headers={})=>f.accept({existingAccount:true,...patch},actor,headers);
