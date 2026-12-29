@@ -9,6 +9,8 @@ import PartyRowLabel from './PartyRowLabel.jsx';
 import OperatingBrief from './OperatingBrief.jsx';
 import {useWording} from './wording.jsx';
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
+import ScreenGuide from './ScreenGuide.jsx';
+import MenuHint from './MenuHint.jsx';
 
 const ConstituentImport=lazy(()=>import('./ConstituentImport.jsx'));
 const DirectoryWorkspace=lazy(()=>import('./DirectoryWorkspace.jsx'));
@@ -153,8 +155,8 @@ function NavigationRail({brandingName,organizationName,synthetic,groups,route,na
      onMouseLeave={hideTip}
      onBlur={hideTip}
      onFocus={event=>{if(item.key==='sales')import('./PipelineBoard.jsx');showTip(event,item.readOnly?`${item.label} · Read-only`:item.label);}}
-     onClick={()=>navigate(item.key)}>
-     <span>{item.label}</span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}
+     aria-describedby={`nav-hint-${item.key}`} onClick={()=>navigate(item.key)}>
+     <span>{item.label}<MenuHint screen={item.key} id={`nav-hint-${item.key}`}/></span><WorkspaceIcon name={item.key}/>{item.readOnly?<small>Read-only</small>:null}
     </button>)}
    </div>)}
   </nav>
@@ -483,7 +485,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    searchState={searchState} searchResults={searchResults} clearSearch={clearSearch} selectParty={selectParty} navigate={navigate}
    labels={labels} memberships={memberships} membershipId={membershipId} onSwitchTenant={id=>guarded(()=>onSwitchTenant?.(id))} synthetic={synthetic} onReset={onReset}
    routeLabel={currentItem?.label||'Workspace'} groupLabel={currentGroup?.label}/>{banner}</div>
-  <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}<div className="prod-route" key={`page-${route}`}><ScreenSuspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
+  <main id="production-main" tabIndex={-1} className="production-main"><p role="status" aria-atomic="true" className={creation?'prod-notice':'sr-only'}>{creation?.message||''}</p>{notice?<div className="prod-notice" role="alert">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></div>:null}{suspended&&route==='sales'?<div className="prod-readonly-banner" role="status"><strong>Sales is read-only.</strong> Existing data and complete exports remain available while this capability is {sales.state}.</div>:null}{pendingLink?null:<ScreenGuide key={membershipId} route={route} navigation={labelled} canImport={canImport} navigate={navigate}/>}<div className="prod-route" key={`page-${route}`}><ScreenSuspense fallback={<Loading/>}>{pendingLink==='unavailable'?<RecordUnavailable onHome={()=>navigate('home')}/>:pendingLink==='error'?<section className="prod-state prod-error"><p role="alert">Could not load this record.</p><button type="button" onClick={()=>setLinked({id:linked.id,status:'loading'})}>Try again</button></section>:pendingLink?<Loading/>:route==='home'?<section className="operating-brief">
  <header className="prod-page-head">
   <div><h1>Today’s operating brief</h1>
    <p>{todayLine(config)}{viewer?' · Read-only access':''}</p>
