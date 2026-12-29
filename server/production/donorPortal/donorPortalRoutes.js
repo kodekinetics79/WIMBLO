@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url';
 import {PERSISTENCE_CODES as C,persistenceFail} from '../../persistence/contract.js';
 import {badLinkPage,dashboardPage,failedPage,linkSentPage,missingPortalPage,signInPage} from './donorPortalPages.js';
 
-const assets=fileURLToPath(new URL('./assets',import.meta.url));
+const assets=fileURLToPath(new URL('./assets',import.meta.url)),shared=fileURLToPath(new URL('../giving/assets',import.meta.url));
 // Its own name and path: no staff route ever reads it, and no donor route reads the staff cookie.
 export const DONOR_COOKIE='wimblo_donor';
 const SESSION_MS=60*60*1000;
@@ -27,6 +27,7 @@ export function installDonorPortalRoutes(app,{service,requireTenantSession,requi
 }
 
 export function installDonorPortalPublicRoutes(app,{service,appOrigin,pageLimit,linkLimit,addressLimit,sessionLimit,actionLimit}){
+ app.get('/donor/assets/give.css',(req,res)=>res.sendFile('give.css',{root:shared}));
  app.use('/donor/assets',express.static(assets,{index:false,dotfiles:'deny'}));
  const page=(res,status,html)=>res.status(status).set({'Cache-Control':'no-store','X-Robots-Tag':'noindex',
   // The default, no-referrer, makes browsers send "Origin: null" with a form, which the origin check refuses.
