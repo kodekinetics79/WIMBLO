@@ -167,7 +167,7 @@ The console at `/platform` lists every workspace (name, status, member count, mo
 
 "Functions" on a workspace row sets each function of its modules to On, Read-only or Off, with a recorded reason (schema 106). The server refuses the call from the member's next request: Off refuses everything, Read-only refuses changes. A switch that cannot be read refuses too. The list is `server/production/functionCatalog.js`; a test fails when an API route has neither a switch nor a place on its not-switchable list. Sign-in, account security, consent, the audit log and inbound provider webhooks are deliberately not switchable. A change that also writes another function's records (recording an online donation, importing gifts, creating a follow-up task, bulk label changes) needs both functions on; automations need Tasks on.
 
-Limits: a switched-off function's data can still appear on screens that combine several functions (home, a person's page, cross-module reports); menu entries stay visible with a notice on the screen; the donation-report email worker is not covered (no worker runs today). To undo, set the function back to On.
+Limits: a switched-off function's data can still appear on screens that combine several functions (home, a person's page, cross-module reports); menu entries stay visible with a notice on the screen; the donation-report email worker is not covered (no worker runs today). To undo, set the function back to On. Switches are operator controls, so a workspace backup does not carry them: a restored workspace starts with everything On.
 
 Operators are a separate identity from any workspace member. Grant and revoke them only from an operator environment holding the migration credential:
 
