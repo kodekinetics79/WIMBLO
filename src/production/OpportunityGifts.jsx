@@ -81,7 +81,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
   const rowId=`opportunity-${opportunityId}-${record.recordId}`;
   return <li key={record.recordId}>
    <div id={rowId}>{body}</div>
-   {manage&&!pending?<button type="button" aria-describedby={rowId} disabled={busy}
+   {manage&&!form&&!pending?<button type="button" className="prod-secondary" aria-describedby={rowId} disabled={busy}
     onClick={()=>{setError('');setNotice('');setForm({record,reason:''});}}>Unlink</button>:null}
   </li>;
  };
@@ -89,13 +89,13 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
 
  return <div className="opportunity-gifts-body">
   {view.loading?<p role="status">Loading {many} and pledges…</p>:null}
-  {view.error?<div><p role="alert">{view.error}</p><button type="button" onClick={reload}>Try again</button></div>:null}
+  {view.error?<div><p role="alert">{view.error}</p><button type="button" className="prod-secondary" onClick={reload}>Try again</button></div>:null}
   {notice?<p role="status" tabIndex={-1} ref={feedback}>{notice}</p>:null}
   {error?<p role="alert" tabIndex={-1} ref={feedback}>{error}</p>:null}
-  {pending?<button type="button" disabled={busy} onClick={()=>send(pending)}>Retry save</button>:null}
+  {pending?<button type="button" className="prod-primary" disabled={busy} onClick={()=>send(pending)}>Retry save</button>:null}
   {data&&!data.linkable?<p>This amount can’t be compared with {many} and pledges. Linking works for currencies with two decimal places.</p>:null}
   {data?.linkable?<>
-   <p><strong>{`Asked ${show(data.askedCents,data.currency)} · Received ${show(data.receivedCents,data.currency)} · Pledged ${show(data.pledgedCents,data.currency)}`}</strong></p>
+   <p className="opportunity-gifts-totals"><strong><span>{`Asked ${show(data.askedCents,data.currency)} ·`}</span> <span>{`Received ${show(data.receivedCents,data.currency)} ·`}</span> <span>{`Pledged ${show(data.pledgedCents,data.currency)}`}</span></strong></p>
    <p className="opportunity-gifts-hint">Received is money already given. Pledged is money still to come.</p>
    {data.gifts.length||data.pledges.length?<ul aria-label={`Linked ${many} and pledges`}>
     {data.gifts.map(gift=>row(gift,<>
@@ -108,7 +108,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
       :`${show(pledge.receivedCents,pledge.currency)} paid, ${show(pledge.toComeCents,pledge.currency)} still to come${pledge.status==='cancelled'?' (cancelled)':''}`}</small>
     </>))}
    </ul>:<p>Nothing linked yet.</p>}
-   {manage&&!form&&!pending?<button type="button" disabled={busy} onClick={()=>offer(0)}>{`Link a ${one} or pledge`}</button>:null}
+   {manage&&!form&&!pending?<button type="button" className="prod-primary" disabled={busy} onClick={()=>offer(0)}>{`Link a ${one} or pledge`}</button>:null}
   </>:null}
   {form&&!pending?<form tabIndex={-1} ref={panel} aria-label={form.link?`Link a ${one} or pledge`:'Unlink'} onSubmit={submit}>
    {form.link?!form.offered?<p role="status">Loading…</p>:<fieldset disabled={busy}>
@@ -118,8 +118,8 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
      `${terms.gift.singular} · ${show(gift.amountCents,gift.currency)} · ${gift.giftDate}`))}
     {form.offered.pledges.map(pledge=>choice('pledge',pledge.pledgeId,pledge.version,
      `Pledge · ${pledge.name} · ${show(pledge.amountCents,pledge.currency)} · from ${pledge.startDate}${pledge.status==='cancelled'?' (cancelled)':''}`))}
-    {form.offset>0?<button type="button" onClick={()=>offer(form.offset-50)}>Previous page</button>:null}
-    {form.offered.nextOffset!==null?<button type="button" onClick={()=>offer(form.offered.nextOffset)}>Next page</button>:null}
+    {form.offset>0?<button type="button" className="prod-secondary" onClick={()=>offer(form.offset-50)}>Previous page</button>:null}
+    {form.offered.nextOffset!==null?<button type="button" className="prod-secondary" onClick={()=>offer(form.offered.nextOffset)}>Next page</button>:null}
    </fieldset>:<fieldset disabled={busy}>
     <legend>Unlink from {opportunity.name}</legend>
     <p>The {one} or pledge stays in Fundraising. Only this link is removed.</p>
@@ -128,8 +128,8 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
    </fieldset>}
    {busy?<p role="status">Saving…</p>:null}
    <div className="opportunity-gifts-actions">
-    <button type="submit" disabled={busy||form.link&&!form.chosen}>{form.link?'Confirm link':'Confirm unlink'}</button>
-    <button type="button" disabled={busy} onClick={()=>{read.current?.abort();setForm(null);setError('');setNotice('Nothing was changed.');}}>Cancel</button>
+    <button type="submit" className="prod-primary" disabled={busy||form.link&&!form.chosen}>{form.link?'Confirm link':'Confirm unlink'}</button>
+    <button type="button" className="prod-secondary" disabled={busy} onClick={()=>{read.current?.abort();setForm(null);setError('');setNotice('Nothing was changed.');}}>Cancel</button>
    </div>
   </form>:null}
  </div>;

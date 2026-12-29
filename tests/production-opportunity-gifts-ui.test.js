@@ -69,7 +69,8 @@ test('the card says asked, received and pledged and why something is not counted
  assert.match(h.html(),/role="status">Loading gifts and pledges/);
  await h.mount();
  const shown=h.html();
- assert.match(shown,/Asked \$1,000\.00 · Received \$300\.00 · Pledged \$300\.00/);
+ // Each amount stays whole, so a narrow card never starts a line with a dot.
+ assert.match(shown,/<span>Asked \$1,000\.00 ·<\/span> <span>Received \$300\.00 ·<\/span> <span>Pledged \$300\.00<\/span>/);
  assert.match(shown,/Not counted: refunded/);assert.match(shown,/Five year pledge/);
  assert.match(shown,/\$200\.00 paid, \$300\.00 still to come/);
  assert.doesNotMatch(shown,/>(Link a gift or pledge|Unlink)</);
@@ -117,6 +118,16 @@ test('unlinking needs a reason, and a refusal is shown in the server’s words',
  assert.match(sent.path,/\/gifts\/[0-9a-f-]{36}\/unlink$/);
  assert.deepEqual({...sent.body,requestId:'x'},{requestId:'x',expectedVersion:1,reason:'Linked by mistake'});
  assert.match(h.html(),/This record changed/);assert.doesNotMatch(h.html(),/>Retry save</);
+});
+
+test('only the confirm button is filled, and an open unlink form replaces the Unlink buttons',async()=>{
+ const h=screen({},reads);await h.mount();
+ assert.match(h.html(),/<button type="button" class="prod-secondary"[^>]*>Unlink</);
+ assert.match(h.html(),/<button type="button" class="prod-primary"[^>]*>Link a gift or pledge</);
+ await h.click('Unlink');
+ assert.doesNotMatch(h.html(),/>Unlink</);
+ assert.match(h.html(),/<button type="submit" class="prod-primary"[^>]*>Confirm unlink</);
+ assert.match(h.html(),/<button type="button" class="prod-secondary"[^>]*>Cancel</);
 });
 
 test('the section appears only with Sales and Fundraising both on and a role that may read',()=>{
