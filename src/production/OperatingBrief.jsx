@@ -105,17 +105,19 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
   return gifts.map(gift=>({...gift,donorId:who(gift),donor:directory.nameOf(who(gift))||terms.donor.singular}));
  },[client,fundraising]);
 
- const due=day=>day<today?`Overdue · ${dateText(day,region)}`:'Due today';
+ const due=day=>day<today?`Overdue · ${dateText(day,region)}`:day===today?'Due today':`Due ${dateText(day,region)}`;
+ // A milestone needs attention from the day its reminder window opens, not only on its due date.
+ const pressing=item=>item.dueDate<=plusDays(today,item.reminderDaysBefore??0);
  const attention=[
   work?block('Tasks',tasks,data=>rows(data.rows.map((task,index)=>({...task,index,day:dayOf(task.dueAt,zone)})).filter(task=>task.day<=today)
    .map(task=>({key:task.index,name:task.title,when:due(task.day)})),'No tasks due.',data.truncated,
    <button type="button" className="prod-quiet brief-link" onClick={()=>navigate('work')}>Open work timeline</button>)):null,
   service?block(`Service ${lower(terms.case.plural)}`,cases,data=>rows(data.cases.map(item=>({key:item.caseId,name:item.subject,detail:item.partyName,
    when:item.dueAt?`Overdue · ${dateText(dayOf(item.dueAt,zone),region)}`:'Overdue',open:()=>navigate('service')})),`No overdue service ${lower(terms.case.plural)}.`,data.hasMore)):null,
-  grants?block('Grant milestones',grantSummary,data=>rows(data.upcoming.filter(item=>item.dueDate<=today).map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,
+  grants?block('Grant milestones',grantSummary,data=>rows(data.upcoming.filter(pressing).map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,
    when:due(item.dueDate),open:()=>navigate('grants')})),'No milestones due.',
-   // The server returns at most ten upcoming milestones, so a full list ending by today may hide more.
-   data.milestones.overdue>data.upcoming.filter(item=>item.dueDate<today).length||(data.upcoming.length===10&&data.upcoming[9].dueDate<=today))):null,
+   // The server returns at most ten milestones, those needing attention first, so a list full of them may hide more.
+   data.milestones.overdue>data.upcoming.filter(item=>item.dueDate<today).length||(data.upcoming.length===10&&pressing(data.upcoming[9])))):null,
   fundraising?block('Pledges',pledges,data=>rows(data.filter(item=>item.overdueCents>0).map(item=>({key:item.pledgeId,name:item.name,detail:'Amount due',
    when:formatMoney(item.overdueCents,item.currency,region),open:()=>openRecord(item.partyId)})),data.length===100?'No overdue pledges among the 100 most recent active pledges.':'No overdue pledges.',data.length===100)):null
  ].filter(Boolean);
@@ -162,11 +164,11 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  ].filter(Boolean);
 
  const soon=grants&&grantSummary.status!=='error'?block('Grant milestones ahead',grantSummary,data=>{
-  // The server sends ten milestones, earliest first, so a full list may stop short of the later ones.
-  const later=data.upcoming.filter(item=>item.dueDate>today),full=data.upcoming.length===10;
+  // The server sends only ten milestones, so a full list may stop short of the later ones.
+  const later=data.upcoming.filter(item=>!pressing(item)),full=data.upcoming.length===10;
   if(full&&!later.length)return <><p className="brief-note">Open grants to see later milestones.</p>{open('Open grants','grants')}</>;
   return rows(later.map(item=>({key:item.milestoneId,name:item.name,detail:item.grantName,
-   when:dateText(item.dueDate,region),open:()=>navigate('grants')})),'No milestones coming up.',full);
+   when:dateText(item.dueDate,region),open:()=>navigate('grants')})),data.upcoming.some(item=>item.dueDate>today)?'No other milestones coming up.':'No milestones coming up.',full);
  }):null;
 
  const jobs=guideTasks(navigation,terms,{canImport}).filter(task=>JOBS.includes(task.id)).sort((a,b)=>JOBS.indexOf(a.id)-JOBS.indexOf(b.id)).slice(0,JOBS_SHOWN);
