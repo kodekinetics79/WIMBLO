@@ -104,7 +104,7 @@ Render itself sets `RENDER` and `RENDER_EXTERNAL_HOSTNAME`; do not type them in.
 
 ## Order of work
 
-1. From your own machine, set `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` and run `npm run migrate:saas:production`. Repeat before any release that changes the database. Web and worker refuse to start on an older database.
+1. From your own machine, set `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` and run `npm run migrate:saas:production`. Web and worker refuse to start on an older database. Later releases can do this for you: see "Releasing from GitHub" in the runbook.
 2. Apply the Blueprint, type in the values above, and deploy the web service and the worker. The web service also refuses to start if either bucket fails its privacy checks.
 3. Create the first organization in the empty database, once, from your own machine: `npm run bootstrap:saas:production` with `MIGRATION_DATABASE_URL`, `BOOTSTRAP_CONFIRM=CREATE_INITIAL_TENANT`, `BOOTSTRAP_TENANT_NAME`, `BOOTSTRAP_OWNER_EMAIL`, `BOOTSTRAP_OWNER_NAME`, `BOOTSTRAP_OWNER_PASSWORD` (14 bytes or more), `BOOTSTRAP_DATABASE_REGION` and `BOOTSTRAP_STORAGE_REGION`. The storage region must match `AWS_REGION`. Further organizations use `npm run provision:tenant`; see the runbook.
 

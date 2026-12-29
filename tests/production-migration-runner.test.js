@@ -26,7 +26,7 @@ test('production migration runner applies the reviewed ledger and least-privileg
   verifyOwners:async()=>{calls.push('verify-owners');return {functions:4,ownersBypassRls:true};},
   verifyPrivileges:async(_session,roles)=>{calls.push('verify-privileges');assert.equal(roles.tenant,'wimblo_tenant_runtime');return {roles:2,leastPrivilege:true};}
  });
- assert.deepEqual(calls,['session','preflight','migrate','REVOKE broad','ALTER defaults','GRANT tenant','GRANT control','verify-owners','verify-privileges','close']);
+ assert.deepEqual(calls,['session','preflight','migrate','BEGIN','REVOKE broad','ALTER defaults','GRANT tenant','GRANT control','verify-owners','verify-privileges','COMMIT','close']);
  assert.deepEqual(result,{schemaVersion:22,appliedVersions:[22],tenantRole:'wimblo_tenant_runtime',controlRole:'wimblo_control_runtime',securityDefinerFunctions:4,runtimeRolesVerified:2});
  assert.doesNotMatch(JSON.stringify(result),/secret|postgresql:/);
 });
@@ -43,6 +43,19 @@ test('production migration runner refuses unsafe role reuse and closes after a m
   apply:async()=>{throw new Error('synthetic migration failure');}
  }),/synthetic migration failure/);
  assert.equal(closed,true);
+});
+
+// The live app keeps serving while this runs: a revoke that commits on its own would leave it without access.
+test('production migration runner rolls permission changes back when any of them fails',async()=>{
+ const {runProductionMigration}=await import('../server/production/migrate.js');
+ const calls=[];
+ await assert.rejects(()=>runProductionMigration({
+  env:validEnv(),
+  poolFactory:()=>({withAdminSession:async fn=>fn({query:async sql=>{if(sql.includes('/*migrate:preflight*/'))return {rows:[]};calls.push(sql);if(sql==='GRANT tenant')throw new Error('synthetic grant failure');return {rows:[]};}}),end:async()=>{}}),
+  apply:async()=>({currentVersion:22,applied:[]}),
+  hardenRoles:()=>['REVOKE broad'],applicationGrants:()=>['GRANT tenant'],controlGrants:()=>['GRANT control']
+ }),/synthetic grant failure/);
+ assert.deepEqual(calls,['BEGIN','REVOKE broad','GRANT tenant','ROLLBACK']);
 });
 
 test('production migration runner refuses runtime URLs for a different database target before connecting',async()=>{

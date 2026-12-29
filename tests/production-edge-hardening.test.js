@@ -92,6 +92,15 @@ test('GET /ready caches an unavailable result for the window as well',async t=>{
  for(let index=0;index<5;index++)assert.equal((await f.request('/ready')).status,503);assert.equal(calls,1);
 });
 
+test('GET /health names the running commit when Render supplies one, so a release can confirm it is live',async t=>{
+ const before=process.env.RENDER_GIT_COMMIT;
+ t.after(()=>{if(before===undefined)delete process.env.RENDER_GIT_COMMIT;else process.env.RENDER_GIT_COMMIT=before;});
+ delete process.env.RENDER_GIT_COMMIT;
+ assert.equal((await (await start(t)).request('/health')).headers.get('x-wimblo-commit'),null);
+ process.env.RENDER_GIT_COMMIT='0123456789abcdef0123456789abcdef01234567';
+ assert.equal((await (await start(t)).request('/health')).headers.get('x-wimblo-commit'),'0123456789abcdef0123456789abcdef01234567');
+});
+
 test('GET /health stays reachable without a forwarded-proto header because Render probes it directly',async t=>{
  const f=await start(t),secure=await f.request('/health');assert.equal(secure.status,200);assert.deepEqual(await secure.json(),{status:'ok',service:'wimblo-web'});
  const bare=await fetch(`${f.base}/health`);assert.equal(bare.status,200);
