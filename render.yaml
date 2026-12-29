@@ -78,8 +78,8 @@ services:
     branch: main
     autoDeploy: false
     buildCommand: npm ci --include=dev && npm run build
-    # Migrations are NOT run on deploy: the schema-owner credential stays with the operator. Run `npm run migrate:saas:production`
-    # from an operator environment before promoting a release (see the runbook).
+    # Migrations are NOT run by Render: this service never holds the schema-owner credential. The "Release to production"
+    # GitHub workflow runs them and then triggers this service's deploy hook (see the runbook).
     startCommand: npm run start:saas:web
     healthCheckPath: /health
     numInstances: 1

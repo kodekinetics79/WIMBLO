@@ -147,10 +147,20 @@ export async function runProductionMigration({
   return await pool.withAdminSession(async session=>{
    await assertMigratable(session,roles);
    const migration=await apply(session);
-   for(const statement of hardenRoles(roles))await session.query(statement);
-   for(const statement of [...applicationGrants(roles.tenant),...controlGrants(roles.control)])await session.query(statement);
-   const ownership=await verifyOwners(session);
-   const privileges=await verifyPrivileges(session,roles);
+   // One transaction: the live app must never see the moment between the blanket revokes and the grants, and a
+   // failed grant or check must leave its access as it was.
+   await session.query('BEGIN');
+   let ownership,privileges;
+   try{
+    for(const statement of hardenRoles(roles))await session.query(statement);
+    for(const statement of [...applicationGrants(roles.tenant),...controlGrants(roles.control)])await session.query(statement);
+    ownership=await verifyOwners(session);
+    privileges=await verifyPrivileges(session,roles);
+    await session.query('COMMIT');
+   }catch(error){
+    await session.query('ROLLBACK').catch(()=>{});
+    throw error;
+   }
    return {
     schemaVersion:migration.currentVersion,
     appliedVersions:migration.applied.map(entry=>entry.version),

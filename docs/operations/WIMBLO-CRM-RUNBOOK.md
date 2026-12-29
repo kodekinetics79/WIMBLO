@@ -93,19 +93,23 @@ Provision a third, non-runtime migration owner. It may be `NOSUPERUSER`, but it 
 
 Migrations are run by the operator, not on deploy: `render.yaml` has no `preDeployCommand` and does not declare `MIGRATION_DATABASE_URL`, so no Render environment holds the schema-owner (`BYPASSRLS`) credential. Before promoting a release, run `npm run migrate:saas:production` from an operator environment with `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL` set, confirm it reports the expected schema version, then deploy. Deploying code that needs a newer schema than the database has will fail readiness, so migrate first. `tests/ci-render-blueprint.test.js` pins this arrangement. With the blueprint non-activating (`autoDeploy: false`), nothing has run on Render.
 
-### Running the migration from GitHub
+### Releasing from GitHub
 
-The **Migrate production database** workflow (`.github/workflows/migrate-production.yml`) runs the same command from GitHub, so the URLs are saved once instead of pasted each time. It starts only by hand and applies the migrations on `main`; then deploy that same commit. The web service still never holds the owner credential.
+The **Release to production** workflow (`.github/workflows/migrate-production.yml`) runs when **Build and tests** passes on `main`. It applies the migrations for that commit, asks Render to deploy the same commit, and waits until `/health` reports it in the `X-Wimblo-Commit` header. Nobody pastes a URL or clicks anything. The web service still never holds the owner credential.
 
-One-time setup, in the GitHub repository:
+**Merging to `main` therefore changes the live database and the live site.** Migrations are forward-only: the way back is a Neon point-in-time restore plus a deploy of the earlier commit. Each run prints the time to restore to. To stop automatic releases, set the repository variable `AUTO_RELEASE` to anything but `on`.
 
-1. **Settings → Branches** (or **Rules**): protect `main` — require a pull request, block force pushes and deletion. Whatever is on `main` runs with the owner credential.
-2. **Settings → Environments**: create an environment named `production-database`.
-3. Under **Deployment branches and tags**, choose **Selected branches and tags**, then **Add deployment branch or tag rule** with ref type **Branch** and name `main`. Do this before adding secrets: without it, a workflow on any branch could read them.
-4. In the same environment, turn on **Required reviewers** (yourself is enough; leave self-review allowed) and turn off **Allow administrators to bypass configured protection rules**. Each run then waits for a click.
-5. Add three environment secrets (not repository secrets): `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `CONTROL_DATABASE_URL`. All three must name the same host, port and database, with three different roles. Each needs the direct (not `-pooler`) host and `sslmode=verify-full`; Neon's copied string says `sslmode=require`, so change it.
+One-time setup:
 
-To run it: **Actions → Migrate production database → Run workflow**, with `main` selected. Success prints `"schemaVersion"`. This repository is public, so its run logs are public: in GitHub Actions the command prints only the schema and migration versions, and on failure the migration number and error codes. For the full message, run the command from your own terminal.
+1. In GitHub, **Settings → Rules** (or **Branches**): protect `main` — require a pull request, block force pushes and deletion. Whatever is on `main` runs with the owner credential.
+2. **Settings → Environments**: create `production-database`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the branch `main`. Do this before adding secrets: without it, a workflow on any branch could read them. Do not add required reviewers, or every release waits for a click.
+3. In that environment add the secrets `MIGRATION_DATABASE_URL`, `DATABASE_URL` and `CONTROL_DATABASE_URL`. All three must name the same host, port and database, with three different roles. Each needs the direct (not `-pooler`) host and `sslmode=verify-full`; Neon's copied string says `sslmode=require`, so change it.
+4. In Render, open the web service's **Settings → Deploy Hook** and save that URL in the same environment as `RENDER_DEPLOY_HOOK_URL`. If the worker service exists, save its hook as `RENDER_WORKER_DEPLOY_HOOK_URL`. Leave **Auto-Deploy** off, so nothing deploys ahead of its migration.
+5. **Settings → Secrets and variables → Actions → Variables**: add `AUTO_RELEASE` with the value `on`.
+
+To release by hand (the first time, or after fixing a failed run): **Actions → Release to production → Run workflow**, with `main` selected.
+
+If a run fails at the migration, the database is unchanged from the last completed migration and nothing is deployed. If it fails after the migration, the site is still on the old build, which cannot restart against the new schema: deploy the printed commit in Render. This repository is public, so its run logs are public: the migration prints only versions, and on failure the migration number and error codes. For the full message, run the command from your own terminal.
 
 ## Health and readiness
 

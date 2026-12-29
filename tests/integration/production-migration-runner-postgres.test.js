@@ -76,8 +76,20 @@ test('actual production migration runner grants least privilege and succeeds aga
   await session.query(`GRANT EXECUTE ON FUNCTION ${signatures[0]} TO ${identifier(roles.control)}`);
   await assert.rejects(()=>assertRuntimeRoleHardening(session,roles),/unexpected EXECUTE/);
  });
- const repeated=await runProductionMigration({env,poolFactory});
+ // Run again beside a connected app: straight after each blanket revoke, the app must still have its access.
+ const seen=[];
+ const watched=options=>{
+  const pool=poolFactory(options);
+  return {...pool,end:()=>pool.end(),withAdminSession:fn=>pool.withAdminSession(session=>fn({query:async(sql,values)=>{
+   const result=await session.query(sql,values);
+   if(sql.startsWith('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public'))
+    seen.push(await tenant.withAdminSession(async live=>(await live.query("SELECT has_table_privilege(current_user,'public.tenants','SELECT') AS ok")).rows[0].ok));
+   return result;
+  }}))};
+ };
+ const repeated=await runProductionMigration({env,poolFactory:watched});
  assert.deepEqual(repeated,{...first,appliedVersions:[]});
+ assert.deepEqual(seen,[true,true]);
  await control.withAdminSession(async session=>{
   const {rows:[row]}=await session.query("SELECT has_function_privilege(current_user,$1,'EXECUTE') AS executable",[signatures[0]]);
   assert.equal(row.executable,false,'repeat run must remove the extra control grant');
