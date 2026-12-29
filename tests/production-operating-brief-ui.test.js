@@ -14,15 +14,15 @@ import * as fundraisingDonors from '../src/production/fundraisingDonors.js';
 import {wordingModules} from './wording-test-support.js';
 
 // The brief keeps every hook in one component, so this small harness can run its loads and render the result.
-function harness(){
+function harness(screen='src/production/OperatingBrief.jsx'){
  let index=0,effects=[];const state=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
   useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};
  const load=path=>{const module={exports:{}},code=transformSync(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.')}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:wordingModules[id];
+  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.')}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:id==='./OperatingBrief.jsx'?load('src/production/OperatingBrief.jsx'):wordingModules[id];
   new Function('require','module','exports',code)(require,module,module.exports);return module.exports;};
- const Brief=load('src/production/OperatingBrief.jsx').default;
- return {render(props){index=0;effects=[];return Brief(props);},run:async()=>{effects.forEach(fn=>fn());await new Promise(resolve=>setTimeout(resolve,0));}};
+ const Screen=load(screen).default;
+ return {render(props){index=0;effects=[];return Screen(props);},run:async()=>{effects.forEach(fn=>fn());await new Promise(resolve=>setTimeout(resolve,0));}};
 }
 const nodes=(node,found=[])=>{if(Array.isArray(node))node.forEach(child=>nodes(child,found));else if(node&&typeof node==='object'){found.push(node);nodes(node.props?.children,found);}return found;};
 const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.props?.children):typeof node==='string'||typeof node==='number'?String(node):'';
@@ -42,7 +42,7 @@ const grants={asOf:'2026-12-26',pipeline:[{currency:'EUR',stages:{prospect:{coun
   {milestoneId:'m3',grantId:'g1',name:'Far milestone',grantName:'Youth fund',dueDate:'2027-03-01',overdue:false}]};
 const DONOR='a1111111-1111-4111-8111-111111111111';
 const DATA={
- '/crm/due-tasks':{rows:[{title:'Call the venue',status:'open',dueAt:'2026-12-20T10:00:00Z'},{title:'Send minutes',status:'open',dueAt:'2026-12-26T23:00:00Z'},{title:'Next week task',status:'open',dueAt:'2026-12-27T09:00:00Z'}],truncated:false},
+ '/crm/due-tasks':{rows:[{title:'Call the venue',status:'open',dueAt:'2026-12-20T10:00:00Z',record:{id:'r-venue',name:'Riverside Hall'}},{title:'Send minutes',status:'open',dueAt:'2026-12-26T23:00:00Z'},{title:'Next week task',status:'open',dueAt:'2026-12-27T09:00:00Z'}],truncated:false},
  '/service/cases':{cases:[{caseId:'c1',subject:'Housing referral',partyName:'Sam Lee',dueAt:'2026-12-22T09:00:00Z',overdue:true,escalated:false}]},
  '/service/overview':{totals:{open:6,waiting:2,closed:9,unassigned:1,overdue:1,escalated:0,mine:3},queues:[{queueId:'q1'}]},
  '/grants/summary':grants,
@@ -89,9 +89,10 @@ test('the day a task is due follows the workspace time zone',async()=>{
 
 test('every attention row opens its record or screen',async()=>{
  const seen=[],{tree}=await show(props({navigate:route=>seen.push(route),openRecord:id=>seen.push(id)}));
- for(const label of ['Annual pledge','Open work timeline','Housing referral','Interim report'])button(tree,label).props.onClick();
- assert.deepEqual(seen,[DONOR,'work','service','grants']);
- assert.equal(button(tree,'Call the venue'),undefined,'a task has no record link, so it is not a button');
+ for(const label of ['Annual pledge','Call the venue','See all tasks','Housing referral','Interim report'])button(tree,label).props.onClick();
+ assert.deepEqual(seen,[DONOR,'r-venue','work','service','grants']);
+ assert.match(textOf(button(tree,'Call the venue')),/Riverside Hall/,'the row says which person or organization the task is about');
+ assert.equal(button(tree,'Send minutes'),undefined,'a task sent without a record is not a button');
 });
 
 test('the banner shows what came in this fiscal year, against last year, with the campaign goal and open figures',async()=>{
@@ -291,4 +292,35 @@ test('a gift that is not money says what it is in the recent list',async()=>{
  const page=html((await show(props({client:client({'/fundraising/gifts':{gifts}})}))).tree);
  assert.equal(page.match(/In-kind/g)?.length,1);assert.equal(page.match(/Fee payment/g)?.length,1);
  assert.doesNotMatch(page,/· Cash/);
+});
+
+const WORK='src/production/WorkTasks.jsx';
+const workProps=(over={})=>({client:client(),timeZone:'UTC',locale:'en-GB',now:new Date('2026-12-26T12:00:00Z'),openRecord(){},...over});
+async function showWork(given){const h=harness(WORK);h.render(given);await h.run();return {h,tree:h.render(given)};}
+const task=(title,dueAt,record)=>({title,status:'open',dueAt,...(record?{record}:{})});
+
+test('the work screen lists every overdue and coming task with its record',async()=>{
+ const overdue=Array.from({length:7},(_,index)=>task('Overdue '+(index+1),'2026-12-0'+(index+1)+'T09:00:00Z',{id:'o'+index,name:'Person '+(index+1)}));
+ const rows=[...overdue,task('Today task','2026-12-26T09:00:00Z'),task('Coming task','2027-01-10T09:00:00Z',{id:'c1',name:'Harbor Trust'}),task('Too far off','2027-01-26T09:00:00Z',{id:'f1',name:'Far Org'})];
+ const seen=[],given=workProps({client:client({'/crm/due-tasks':{rows,truncated:false}}),openRecord:id=>seen.push(id)});
+ const {tree}=await showWork(given),page=html(tree);
+ assert.deepEqual(given.client.calls.map(([path])=>path),['/crm/due-tasks?through=2027-01-26']);
+ assert.match(page,/<h1[^>]*>Tasks and history<\/h1>/);
+ for(const text of ['Overdue 1','Overdue 7','Person 7','Today task','Due today','Coming task','Harbor Trust','Due 10 Jan 2027'])assert.ok(page.includes(text),text);
+ assert.doesNotMatch(page,/Too far off|Far Org|more shown|more in the full list/i);
+ button(tree,'Coming task').props.onClick();button(tree,'Overdue 7').props.onClick();
+ assert.deepEqual(seen,['c1','o6']);
+ assert.equal(button(tree,'Today task'),undefined,'a task sent without a record is not a button');
+});
+
+test('the work screen says when nothing is due, but not when the list was cut short',async()=>{
+ const empty=html((await showWork(workProps({client:client({'/crm/due-tasks':{rows:[],truncated:false}})}))).tree);
+ assert.match(empty,/No tasks overdue or due today\./);assert.match(empty,/No tasks due in the next 30 days\./);
+ const cut=html((await showWork(workProps({client:client({'/crm/due-tasks':{rows:[task('Old one','2026-12-01T09:00:00Z')],truncated:true}})}))).tree);
+ assert.match(cut,/Old one/);assert.match(cut,/More not shown\./);assert.doesNotMatch(cut,/No tasks due in the next 30 days/);
+});
+
+test('the work screen says so when tasks cannot be loaded and offers another try',async()=>{
+ const page=html((await showWork(workProps({client:client({'/crm/due-tasks':new Error('offline')})}))).tree);
+ assert.match(page,/Couldn’t load tasks/);assert.match(page,/Try again/);assert.doesNotMatch(page,/No tasks/);
 });

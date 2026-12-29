@@ -34,7 +34,7 @@ export function screenGuide(terms){
     say('Choose your file and check the preview. Nothing is added until you confirm.')],{imports:true})
   ]},
   directory:{short:'Saved lists of people',about:'Lists and saved searches, so you can find the same group of people again.',tasks:[]},
-  work:{short:'Tasks and history',about:'The tasks you and your team still have to do, and what has happened recently.',tasks:[]},
+  work:{short:'What is due, and past work',about:'Tasks that are overdue or due in the next 30 days, and the history of one person or organization.',tasks:[]},
   sales:{short:'Leads and possible deals',about:'Possible income you are following up, from first contact to a decision.',tasks:[
    task('add-lead','Record a new lead',[press('Create lead','LeadDesk.jsx',{then:'after filling in the form'})])
   ]},

@@ -153,8 +153,9 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 .prod-loading-row:nth-of-type(odd)::after{width:30%}
 
 /* Operating brief */
-.operating-brief h2{font-size:1rem;line-height:1.35;font-weight:600;margin:0}
-.operating-brief h3{font-size:.8125rem;line-height:1.4;font-weight:600;margin:0}
+:is(.operating-brief,.work-page) h2{font-size:1rem;line-height:1.35;font-weight:600;margin:0}
+:is(.operating-brief,.work-page) h3{font-size:.8125rem;line-height:1.4;font-weight:600;margin:0}
+.work-page .home-card p{margin:0;color:var(--muted)}
 .operating-brief p{margin:0;color:var(--muted)}
 .brief-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .brief-actions .brief-primary{background:var(--river);border-color:var(--river);color:var(--paper)}
@@ -166,6 +167,7 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 .home-single .home-side{grid-column:1/-1}
 .brief-setup,.home-card{display:grid;gap:12px;min-width:0;padding:16px 20px;border:1px solid var(--line);border-radius:14px;background:var(--paper);box-shadow:var(--lift)}
 .operating-brief .home-card>.brief-block>h3{font-size:1rem}
+.work-page{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:62rem;margin-bottom:20px}
 .brief-setup{gap:8px}
 .brief-setup .brief-list{display:flex;flex-wrap:wrap;gap:8px}
 .brief-setup .brief-list li{display:flex;flex:1 1 16rem}
@@ -204,7 +206,7 @@ button.brief-row:hover{background:var(--surface-subtle)}
 .brief-what{display:grid;flex:1 1 14rem;min-width:0}
 .brief-what strong{font-weight:500}
 .brief-what small,.brief-when,.brief-figures small{color:var(--muted);font-size:.75rem;font-variant-numeric:tabular-nums}
-.operating-brief .brief-note{padding:8px 0}
+:is(.operating-brief,.work-page) .brief-note{padding:8px 0}
 .brief-failed{display:grid;justify-items:start;gap:6px;padding:8px 0}
 .brief-figures{margin:0}
 .brief-figures>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -510,7 +512,7 @@ button.brief-row:hover{background:var(--surface-subtle)}
 @media (max-width:700px){.report-filter-row{grid-template-columns:1fr}.report-columns{grid-template-columns:1fr}}
 @media (forced-colors:active){.report-builder fieldset,.report-table th,.report-table td{border-color:CanvasText}}
 /* a11y: these titles are the page's h1 (they were h2 with no h1 on the page); keep the h2 look. */
-.pipeline-workspace h1,.record-timeline h1{margin:0;font-size:1.5rem;font-weight:600;letter-spacing:-.02em;line-height:1.25}
+.pipeline-workspace h1{margin:0;font-size:1.5rem;font-weight:600;letter-spacing:-.02em;line-height:1.25}
 .pipeline-stage h2{margin:0;font-size:1rem;font-weight:600}
 /* grants pack: pipeline table, agenda calendar, grant detail. Tokens only; status is always text plus a glyph, never colour alone */
 .gr-workspace .gr-live{margin:0;min-height:1.4em;font-weight:600}
