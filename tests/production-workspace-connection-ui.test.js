@@ -7,19 +7,20 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {loadFocusModule} from './load-focus-module.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React){
   const code=transformSync(source(file),{loader:'jsx',format:'cjs'}).code;
   const module={exports:{}};
-  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
+  new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(react):id==='react'?react:id==='./workspaceTime.js'?workspaceTime:wordingModules[id]??{__esModule:true,default:()=>null},module,module.exports);
   return module.exports.default;
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const id=n=>'40000000-0000-4000-8000-'+String(n).padStart(12,'0');
-function harness(handle,role='owner'){
+function harness(handle,role='owner',view={locale:'en-US'}){
   const calls=[];
-  const props={role,client:{async request(path,options={}){calls.push({path,...options});return handle(path,options);}}};
+  const props={role,...view,client:{async request(path,options={}){calls.push({path,...options});return handle(path,options);}}};
   const values=[],deps=[],cleanup=[];let index=0,effects=[];
   const Viewer=component('WorkspaceConnection.jsx',{...React,
     useState(initial){
@@ -77,6 +78,14 @@ test('connection is owner only and unavailable reads never authorize an issuance
   const denied=await ready(()=>{throw refusal(403);});assert.match(denied.html(),/sign in again/i);assert.doesNotMatch(denied.html(),/private backend/);
 });
 
+test('credential and notice times are shown in the workspace zone, named',async()=>{
+  const h=await ready(api({...enabled,expiresAt:'2099-01-01T00:00:00.000Z'},{notices:[failed]}),'owner',{timeZone:'Asia/Riyadh',locale:'en-US'});
+  await tick();
+  assert.match(h.html(),/Jan 1, 2099, 3:00 AM Asia\/Riyadh/);
+  assert.match(h.html(),/<time dateTime="2026-02-01T00:00:00.000Z">Feb 1, 2026, 3:00 AM Asia\/Riyadh<\/time>/);
+  assert.doesNotMatch(h.html(),/ UTC</);
+});
+
 test('issuing requires an exact review, returns a one-time credential and clears it on dismiss',async()=>{
   const h=await ready(api(null,{write:()=>({connection:active,credential:secret})}));
   assert.match(h.html(),/\/api\/v1\/relationships/);assert.equal(h.calls.length,1);
@@ -86,7 +95,7 @@ test('issuing requires an exact review, returns a one-time credential and clears
   await Promise.all([save(),save()]);assert.equal(h.calls.length,2);
   assert.equal(h.calls.at(-1).path,base);assert.deepEqual(h.calls.at(-1).body,{action:'issue',expectedVersion:0});
   const input=h.field('Connection credential');assert.equal(input.props.readOnly,true);assert.equal(input.props.value,secret);
-  assert.match(h.html(),/2099-01-01/);await h.click('Dismiss credential');assert.doesNotMatch(h.html(),new RegExp(secret));
+  assert.match(h.html(),/Jan 1, 2099, 12:00 AM UTC/);await h.click('Dismiss credential');assert.doesNotMatch(h.html(),new RegExp(secret));
   assert.equal(h.field('Connection credential'),null);assert.ok(h.field('Rotate credential'));
   assert.doesNotMatch(source('WorkspaceConnection.jsx'),/localStorage|sessionStorage|console\.|fetch\(|navigator\.clipboard/);
 });

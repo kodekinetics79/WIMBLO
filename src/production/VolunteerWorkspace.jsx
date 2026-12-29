@@ -45,7 +45,7 @@ export function OpportunityDetail({client,identityId,detail,pinned,access,act,re
   {access.write&&identityId&&scheduled&&!accessRecovery&&!reminderRecovery?<VolunteerHours timeZone={timeZone} key={opportunityId}
    {...{client,access,identityId,detail,locale}} onChanged={()=>setRevision(value=>value+1)} onRecovery={setHoursRecovery}/>:null}
   {access.admin&&!hoursRecovery&&!reminderRecovery?<VolunteerSelfAccess key={'access-'+opportunityId} {...{client,opportunity,access}} onRecovery={setAccessRecovery}/>:null}
-  <HistoryList key={'history-'+opportunityId} {...{client,opportunityId,locale}}/>
+  <HistoryList key={'history-'+opportunityId} {...{client,opportunityId,locale,timeZone}}/>
   {open&&access.admin&&!recovering?<div className="ev-line">
    <span>Close this opportunity to end signups and waitlist promotions.</span>
    <button type="button" className="prod-secondary" onClick={()=>act({action:'close'})}>Close opportunity</button>

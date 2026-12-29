@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {zonedTime} from './workspaceTime.js';
 
 const roles={owner:'Owner',admin:'Administrator',staff:'Member',viewer:'Viewer',helper:'Event helper'};
-const when=value=><time dateTime={value}>{new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}</time>;
 const nameProblem=name=>!name?'Enter a display name.':name.length>200?'Use 200 characters or fewer.':/\p{Cc}/u.test(name)?'Remove line breaks, tabs and other control characters.':'';
 const refusal=status=>status===400?'Check the display name.'
  :status===429?'Too many attempts. Wait up to 15 minutes before trying again.'
@@ -9,7 +9,9 @@ const refusal=status=>status===400?'Check the display name.'
  :'The change could not be confirmed. Reload the page to check before retrying.';
 
 // The signed-in person's own profile and sessions. Children sit under the session list, beside what they act on.
-export default function AccountProfile({client,workspaceName,onProfileSaved,refreshKey,children}){
+export default function AccountProfile({client,workspaceName,onProfileSaved,refreshKey,children,timeZone,locale}){
+ // Outside a workspace (the helper view) there is no configured zone, so the browser's is named.
+ const when=value=><time dateTime={value}>{zonedTime(value,timeZone??Intl.DateTimeFormat().resolvedOptions().timeZone,locale)}</time>;
  const [account,setAccount]=useState(null),[unavailable,setUnavailable]=useState(false),[retry,setRetry]=useState(0),[name,setName]=useState(null);
  const [problem,setProblem]=useState(''),[failure,setFailure]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0),[saves,setSaves]=useState(0);
  const summary=useRef(null),status=useRef(null);

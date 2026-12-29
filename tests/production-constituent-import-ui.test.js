@@ -1,5 +1,6 @@
 import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import * as taskDates from '../src/production/taskDateTime.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -16,7 +17,7 @@ function harness(path,dependencies={'../../shared/peopleCsvMapping.js':peopleCsv
  let index=0,state=[],effects=[];
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};
  const module={exports:{}},source=readFileSync(new URL('../'+path,import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(mock):id==='react'?mock:id==='./taskDateTime.js'?taskDates:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='./loadFocus.js'?loadFocusModule(mock):id==='react'?mock:id==='./taskDateTime.js'?taskDates:id==='./workspaceTime.js'?workspaceTime:dependencies[id]||wordingModules[id]||{__esModule:true,default:()=>null},module,module.exports);
  return {render(props){index=0;effects=[];return module.exports.default(props);},effects:()=>effects,exports:module.exports};
 }
 const find=(node,predicate)=>{if(!node||typeof node!=='object')return null;if(predicate(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,predicate);if(match)return match;}return null;};
@@ -276,7 +277,7 @@ test('Reports displays a historical reversal receipt from either preview or comm
   await click(h.render(),'Preview file');if(stage==='commit')await click(h.render(),'Commit import');
   const tree=h.render(),shown=markup(tree);
   assert.match(shown,/Historical import/);assert.match(shown,/1 record[s]? retired/);assert.match(shown,/not deleted/);
-  assert.match(shown,new RegExp(batch.batchId));assert.match(shown,/2026-12-17T01:02:03.000Z/);
+  assert.match(shown,new RegExp(batch.batchId));assert.match(shown,/<time dateTime="2026-12-17T01:02:03.000Z">Dec 17, 2026, 1:02:03 AM UTC<\/time>/);
   assert.doesNotMatch(shown,/Import complete|<dt>New<\/dt>/);assert.equal(button(tree,'Commit import').props.disabled,true);
  }
 });

@@ -6,6 +6,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as money from '../src/production/fundraisingMoney.js';
+import * as workspaceTime from '../src/production/workspaceTime.js';
 
 const PERSON='20000000-0000-4000-8000-00000000000a',OTHER='20000000-0000-4000-8000-00000000000b';
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
@@ -22,7 +23,7 @@ function mount(name){
   useRef(initial){const i=index++;return state[i]??=({current:initial});},
   useEffect(fn,deps){const i=index++;if(changed(state[i],deps)){const old=state[i];state[i]={deps:deps||[],cleanup:null};queued.push(()=>{old?.cleanup?.();state[i].cleanup=fn()||null;});}}};
  const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/PersonSection.jsx',import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id==='react'?mock:id==='./fundraisingMoney.js'?money:{},module,module.exports);
+ new Function('require','module','exports',code)(id=>id==='react'?mock:id==='./fundraisingMoney.js'?money:id==='./workspaceTime.js'?workspaceTime:{},module,module.exports);
  const component=module.exports[name];
  return props=>{index=0;queued=[];const tree=component(props);for(const run of queued)run();return tree;};
 }

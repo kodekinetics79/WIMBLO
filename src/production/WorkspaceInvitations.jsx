@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {zonedTime} from './workspaceTime.js';
 
 const path = '/auth/invitations';
 const roles = {viewer: 'Viewer', staff: 'Staff', admin: 'Admin'};
@@ -24,7 +25,7 @@ function invitation(row) {
   return {invitationId, normalizedEmail, role, status, expiresAt, createdAt, version};
 }
 
-export default function WorkspaceInvitations({client, role}) {
+export default function WorkspaceInvitations({client, role, timeZone, locale}) {
   const [state, setState] = useState(empty);
   const session = useRef(null), destination = useRef(null);
   const hold=useLoadFocus();
@@ -203,7 +204,7 @@ export default function WorkspaceInvitations({client, role}) {
         return <li key={entry.invitationId} {...focus('row-' + index)}>
           <div id={'invitation-' + index}>
             <strong>{entry.normalizedEmail}</strong> · {roles[entry.role]}
-            <p>{statuses[status]} · {active ? 'Expires' : status === 'expired' ? 'Expired on' : 'Created'} <time dateTime={at}>{new Date(at).toLocaleString()}</time></p>
+            <p>{statuses[status]} · {active ? 'Expires' : status === 'expired' ? 'Expired on' : 'Created'} <time dateTime={at}>{zonedTime(at, timeZone, locale)}</time></p>
           </div>
           {active && <button type="button" disabled={locked} ref={focusButton(entry.invitationId)}
             aria-describedby={'invitation-' + index} onClick={() => reviewRevoke(entry)}>Revoke invitation</button>}

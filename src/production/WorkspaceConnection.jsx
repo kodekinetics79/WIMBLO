@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
+import {zonedTime} from './workspaceTime.js';
 import './WorkspaceConnection.css';
 import './WorkspaceSystem.css';
 
@@ -33,7 +34,6 @@ const statuses = {pending:'Pending', failed:'Failed', sent:'Sent', cancelled:'Ca
 const id = value => typeof value==='string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 const version = value => Number.isSafeInteger(value) && value>0;
 const instant = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) && Number.isFinite(Date.parse(value));
-const utc = value => new Date(value).toISOString().slice(0,19).replace('T',' ')+' UTC';
 const validConnection = item => id(item?.credentialId) && version(item.version) && typeof item.enabled==='boolean'
   && typeof item.noticesEnabled==='boolean' && typeof item.donationsEnabled==='boolean' && (item.enabled || !item.noticesEnabled && !item.donationsEnabled) && instant(item.updatedAt) && instant(item.expiresAt);
 const validNotice = row => id(row?.eventId) && id(row.partyId) && version(row.version) && Object.hasOwn(statuses,row.status)
@@ -70,7 +70,8 @@ function failure(cause,writing) {
   return writing?'We could not confirm the change. Refresh the connection before trying again.':'Connection details are unavailable. Refresh the connection to try again.';
 }
 
-export default function WorkspaceConnection({client,role}) {
+export default function WorkspaceConnection({client,role,timeZone,locale}) {
+  const when=value=>zonedTime(value,timeZone,locale);
   const [state,setState]=useState(initial);
   const session=useRef(null),destination=useRef(null),credential=useRef('');
   const hold=useLoadFocus();
@@ -206,8 +207,8 @@ export default function WorkspaceConnection({client,role}) {
       <h3>Credential</h3>
       {connection?<dl>
         <dt>Status</dt><dd>{!connection.enabled?'Revoked':expired(connection)?'Expired':'Active'}</dd>
-        <dt>Expires</dt><dd><time dateTime={connection.expiresAt}>{utc(connection.expiresAt)}</time></dd>
-        <dt>Last updated</dt><dd><time dateTime={connection.updatedAt}>{utc(connection.updatedAt)}</time></dd>
+        <dt>Expires</dt><dd><time dateTime={connection.expiresAt}>{when(connection.expiresAt)}</time></dd>
+        <dt>Last updated</dt><dd><time dateTime={connection.updatedAt}>{when(connection.updatedAt)}</time></dd>
       </dl>:<p>No credential issued.</p>}
       <div className="connection-actions">{connection?.enabled?<>{control('rotate')}{control('revoke')}</>:control('issue')}</div>
     </div>
@@ -239,9 +240,9 @@ export default function WorkspaceConnection({client,role}) {
         </div>:null}
         {notices.length?<ul aria-label="Recent notices">{notices.map(row=><li key={row.eventId}>
           <div id={'event-'+row.eventId}>
-            <strong>{statuses[row.status]}</strong> · Attempts {row.attempts} · <time dateTime={row.occurredAt}>{utc(row.occurredAt)}</time>
+            <strong>{statuses[row.status]}</strong> · Attempts {row.attempts} · <time dateTime={row.occurredAt}>{when(row.occurredAt)}</time>
             <div>Event ID {row.eventId}</div><div>Relationship ID {row.partyId}</div>
-            {row.nextAt?<div>Next attempt <time dateTime={row.nextAt}>{utc(row.nextAt)}</time></div>:null}
+            {row.nextAt?<div>Next attempt <time dateTime={row.nextAt}>{when(row.nextAt)}</time></div>:null}
           </div>
           {row.status==='failed'?control('retry',row):null}
         </li>)}</ul>:<p>No recent notices for this credential.</p>}
