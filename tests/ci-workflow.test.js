@@ -125,3 +125,10 @@ test('the database job runs every integration file once, split into two parts',(
  for(const name of ['verify:postgres-foundation','test:postgres','verify:postgres'])
   assert.match(job,new RegExp(`- run: npm run ${name}\\n\\s+if: matrix\\.part == '1/2'`),`${name} runs once`);
 });
+
+test('CI refuses a library with a known weakness, build tools included, and a daily scan watches the code already released',()=>{
+ assert.ok(steps.includes('npm audit --audit-level=moderate'),'every library, not only the shipped ones, moderate and worse');
+ const scan=read('.github/workflows/library-scan.yml');
+ assert.match(scan,/schedule:\s*\n\s+- cron:/,'a weakness published after a merge must still be noticed');
+ assert.match(scan,/- run: npm audit --audit-level=low\n/);
+});
