@@ -79,7 +79,8 @@ test('Campaign results: counts and totals that followed a test run, over authent
   assert.deepEqual(await owner(results(campaignId)),{campaignId,version:2,basis:null});
  });
  await owner(campaigns+'/'+campaignId+'/test-run',{...command(2),sourceDigest});
- await fixture(session=>session.query(`UPDATE marketing_test_runs SET at=at-interval '10 days' WHERE campaign_id=$1`,[campaignId]));
+ // Dated from the same `today` as every record below, so a run that crosses midnight keeps one calendar.
+ await fixture(session=>session.query('UPDATE marketing_test_runs SET at=$2 WHERE campaign_id=$1',[campaignId,day(RUN)+'T12:00:00.000Z']));
 
  // Giving
  await owner('/api/fundraising/settings',{baseCurrency:'USD',fiscalYearStartMonth:1,acknowledgementTaskEnabled:false,expectedVersion:0},200,'PUT');
