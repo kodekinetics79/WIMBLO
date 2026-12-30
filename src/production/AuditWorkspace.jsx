@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
 import {signInAgain} from '../../shared/signInAgain.js';
 import {zonedTime} from './workspaceTime.js';
+import OperatorActions from './OperatorActions.jsx';
 import './AuditWorkspace.css';
 
 const names = new Map([
@@ -134,5 +135,6 @@ export default function AuditWorkspace({client, timeZone, locale}) {
             {page.nextCursor && <button type="button" onClick={() => load([...cursors, page.nextCursor])}>Older events</button>}
           </div>}
         </>}
+    <OperatorActions client={client} timeZone={timeZone} locale={locale}/>
   </section>;
 }

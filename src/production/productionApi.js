@@ -46,4 +46,6 @@ const downloadDocument=(path,{signal}={})=>productionRequest(path,{response:'blo
 
 const listAuditEvents=({cursor,signal}={})=>productionRequest(`/crm/audit?limit=25${cursor?'&cursor='+encodeURIComponent(cursor):''}`,{signal});
 
-export const productionApi=Object.freeze({request:productionRequest,listAuditEvents,upload:uploadDocument,download:downloadDocument,restore:restoreProductionSession,setCsrf:setProductionCsrf,clear:clearProductionSession,subscribeSession:subscribeProductionSession,synthetic:false});
+const listPlatformActions=({signal}={})=>productionRequest('/crm/audit/platform',{signal});
+
+export const productionApi=Object.freeze({request:productionRequest,listAuditEvents,listPlatformActions,upload:uploadDocument,download:downloadDocument,restore:restoreProductionSession,setCsrf:setProductionCsrf,clear:clearProductionSession,subscribeSession:subscribeProductionSession,synthetic:false});

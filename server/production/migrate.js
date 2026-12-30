@@ -61,11 +61,12 @@ export async function assertRuntimeRoleHardening(session,{tenant,control}){
    'public.wimblo_current_tenant()',
    'wimblo_platform.active_membership(uuid,uuid)',
    'wimblo_platform.can_reverse_import(uuid,uuid)',
+   'wimblo_platform.workspace_operator_actions()',
    'wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)',
    'wimblo_platform.membership_role(uuid,uuid)',
    'wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamp with time zone)'
   ],
-  [roles[1]]:['wimblo_platform.function_controls(uuid)','wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']
+  [roles[1]]:['wimblo_platform.function_controls(uuid)','wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)','wimblo_platform.platform_workspace_members(uuid,uuid,text)','wimblo_platform.platform_member_action(uuid,text,uuid,uuid,text,text)','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']
  };
  const {rows:functions}=await session.query(`SELECT requested.role_name,n.nspname||'.'||p.proname||'('||replace(oidvectortypes(p.proargtypes),', ', ',')||')' AS signature
    FROM unnest($1::text[]) requested(role_name)

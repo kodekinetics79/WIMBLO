@@ -78,6 +78,7 @@ test('runtime hardening requires only the exact tenant and control function capa
   [
    {role_name:roles.tenant,signature:'public.wimblo_current_tenant()'},
    {role_name:roles.tenant,signature:'wimblo_platform.can_reverse_import(uuid,uuid)'},
+   {role_name:roles.tenant,signature:'wimblo_platform.workspace_operator_actions()'},
    {role_name:roles.tenant,signature:'wimblo_platform.active_membership(uuid,uuid)'},
    {role_name:roles.tenant,signature:'wimblo_platform.append_sensitive_audit(uuid,text,text,text,jsonb)'},
    {role_name:roles.tenant,signature:'wimblo_platform.membership_role(uuid,uuid)'},
@@ -89,7 +90,9 @@ test('runtime hardening requires only the exact tenant and control function capa
    {role_name:roles.control,signature:'wimblo_platform.function_controls(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)'},
    {role_name:roles.control,signature:'wimblo_platform.platform_workspaces(uuid)'},
-   {role_name:roles.control,signature:'wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)'}
+   {role_name:roles.control,signature:'wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)'},
+   {role_name:roles.control,signature:'wimblo_platform.platform_workspace_members(uuid,uuid,text)'},
+   {role_name:roles.control,signature:'wimblo_platform.platform_member_action(uuid,text,uuid,uuid,text,text)'}
   ]
  ];
  let index=0;
