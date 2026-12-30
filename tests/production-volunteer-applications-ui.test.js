@@ -1,0 +1,109 @@
+// The staff panel for volunteer applications: what it says, and what it sends.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+
+function component(react){
+ const entry=fileURLToPath(new URL('../src/production/VolunteerApplications.jsx',import.meta.url));
+ const result=buildSync({entryPoints:[entry],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
+ const module={exports:{}};
+ new Function('require','module','exports',result.outputFiles[0].text)(()=>({...react,useContext:context=>context._currentValue}),module,module.exports);
+ return module.exports.VolunteerApplications;
+}
+const applicationId=randomUUID(),partyId=randomUUID();
+const application={applicationId,firstName:'Ada',lastName:'Okafor',email:'ada@example.invalid',phone:'0700 900123',message:'Weekends.',
+ receivedAt:'2027-01-02T10:00:00.000Z',matches:[{partyId,displayName:'Ada O.'}]};
+const data=(over={})=>({page:{status:'open',slug:'helpers-0123456789ab',version:3},applications:[application],more:false,approved:[],...over});
+const tick=()=>new Promise(done=>setImmediate(done));
+function find(node,predicate){
+ if(!React.isValidElement(node))return;
+ if(predicate(node))return node;
+ for(const child of React.Children.toArray(node.props.children)){const hit=find(child,predicate);if(hit)return hit;}
+}
+function setup(reply,props={write:true,admin:true}){
+ const state=[],calls=[],effects=[];
+ let i=0;
+ const Component=component({...React,
+  useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+  useRef(v){return state[i++]??={current:v};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}});
+ const client={request:async(path,options={})=>{calls.push({path,method:options.method??'GET',body:options.body});return reply(path,options);}};
+ const tree=()=>{i=0;effects.length=0;return Component({client,...props});};
+ const button=label=>find(tree(),n=>n.type==='button'&&(n.props.children===label||n.props['aria-label']===label));
+ const click=async label=>{const el=button(label);assert.ok(el,label);assert.ok(!el.props.disabled,label);await el.props.onClick();await tick();};
+ const mount=async()=>{tree();effects[0]();await tick();};
+ return {calls,click,button,mount,html:()=>renderToStaticMarkup(tree())};
+}
+
+test('staff see the address, what each person sent and the records with the same email',async()=>{
+ const h=setup(()=>data());await h.mount();
+ const html=h.html();
+ for(const words of ['Ada Okafor','ada@example.invalid','0700 900123','Weekends.','/volunteer-apply/helpers-0123456789ab','Turn off page','Ada O.','Create a new record','Decline'])
+  assert.ok(html.includes(words),words);
+});
+
+test('approving onto a matching record, or a new one, sends that choice and reloads',async()=>{
+ const h=setup(()=>data());await h.mount();
+ await h.click('Approve Ada Okafor as Ada O.');
+ assert.deepEqual(h.calls.map(c=>[c.method,c.path,c.body]).slice(1,3),[['POST',`/volunteer/applications/${applicationId}/approve`,{partyId}],['GET','/volunteer/applications',undefined]]);
+ await h.click('Create a new record and approve Ada Okafor');
+ assert.deepEqual(h.calls[3].body,{createRecord:true});
+});
+
+test('declining is confirmed first',async()=>{
+ const h=setup(()=>data());await h.mount();
+ await h.click('Decline Ada Okafor');
+ assert.equal(h.calls.length,1);
+ assert.match(h.html(),/cannot be undone/);
+ await h.click('Decline and delete details');
+ assert.deepEqual(h.calls[1],{path:`/volunteer/applications/${applicationId}/decline`,method:'POST',body:{}});
+});
+
+test('only an administrator turns the page on, and someone who cannot change anything sees no buttons',async()=>{
+ const off=setup(()=>data({page:null,applications:[]}));await off.mount();
+ assert.match(off.html(),/page is off/);
+ await off.click('Turn on page');
+ assert.deepEqual(off.calls[1].body,{status:'open',expectedVersion:0});
+ const staff=setup(()=>data(),{write:true,admin:false});await staff.mount();
+ assert.equal(staff.button('Turn off page'),undefined);
+ const reader=setup(()=>data(),{write:false,admin:false});await reader.mount();
+ assert.doesNotMatch(reader.html(),/<button/);
+});
+
+test('a refusal is shown in words, without the applicant having been changed',async()=>{
+ const h=setup((path,options)=>{
+  if(options.method==='POST')throw Object.assign(new Error('This function is read-only for your workspace.'),{status:403,code:'FUNCTION_READ_ONLY'});
+  return data();
+ });
+ await h.mount();
+ await h.click('Create a new record and approve Ada Okafor');
+ assert.match(h.html(),/read-only for your workspace/);
+});
+
+test('the Volunteers list offers applications to people who may change it, not to viewers',async()=>{
+ const workspace=fileURLToPath(new URL('../src/production/VolunteerWorkspace.jsx',import.meta.url));
+ const built=buildSync({stdin:{contents:`export {VolunteerSession} from ${JSON.stringify(workspace)};export {VolunteerApplications} from ${JSON.stringify(fileURLToPath(new URL('../src/production/VolunteerApplications.jsx',import.meta.url)))};`,resolveDir:fileURLToPath(new URL('.',import.meta.url)),loader:'js'},
+  write:false,outdir:'out',platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']});
+ for(const [access,shown] of [[{read:true,write:true,admin:false},true],[{read:true,write:false,admin:false},false]]){
+  const state=[],effects=[];let i=0;
+  const react={...React,useContext:context=>context._currentValue,
+   useState(v){const k=i++;if(!(k in state))state[k]=typeof v==='function'?v():v;return [state[k],n=>state[k]=typeof n==='function'?n(state[k]):n];},
+   useRef(v){return state[i++]??={current:v};},useEffect(fn){effects.push(fn);},useMemo(fn){return fn();}};
+  const module={exports:{}};
+  new Function('require','module','exports',built.outputFiles.find(f=>f.path.endsWith('.js')).text)(()=>react,module,module.exports);
+  const client={request:async()=>({opportunities:[],nextCursor:null})};
+  const tree=()=>{i=0;effects.length=0;return module.exports.VolunteerSession({client,access});};
+  tree();effects[0]();await tick();await tick();
+  const panel=find(tree(),n=>n.type===module.exports.VolunteerApplications);
+  assert.equal(Boolean(panel),shown);
+  if(shown)assert.deepEqual([panel.props.write,panel.props.admin],[access.write,access.admin]);
+ }
+});
+
+test('the day something was sent is the workspace day, not the browser day',async()=>{
+ const h=setup(()=>data({applications:[{...application,receivedAt:'2027-01-02T22:30:00.000Z'}]}),{write:true,admin:true,locale:'en-GB',timeZone:'Asia/Riyadh'});
+ await h.mount();assert.match(h.html(),/3 Jan 2027/);
+});

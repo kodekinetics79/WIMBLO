@@ -73,6 +73,9 @@ import {createDonationQueue,createGivingService} from './giving/givingService.js
 import {createStripeConnector} from './giving/stripeConnector.js';
 import {installDonationQueueRoutes,installGivingPublicRoutes,installGivingRoutes,installReportedDonationRoute} from './giving/givingRoutes.js';
 import {createReportedDonationService} from './giving/reportedDonations.js';
+import {createVolunteerApplicationRepository} from './volunteerApplications/applicationRepository.js';
+import {createVolunteerApplicationService} from './volunteerApplications/applicationService.js';
+import {installVolunteerApplicationPublicRoutes,installVolunteerApplicationRoutes} from './volunteerApplications/applicationRoutes.js';
 import {createRegistrationRepository} from './registration/registrationRepository.js';
 import {createRegistrationService} from './registration/registrationService.js';
 import {installRegistrationRoutes} from './registration/registrationRoutes.js';
@@ -184,6 +187,8 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const crmRepository=createCrmRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingRepository=createFundraisingRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const volunteerRepository=createVolunteerRepository({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))});
+ const volunteerApplicationService=createVolunteerApplicationService({open:tenantId=>functionControls.on(tenantId,'volunteer.applications'),
+  repository:createVolunteerApplicationRepository({tenantPool,moduleService,auditService,crmRepository})});
  const eventsRepository=createEventsRepository({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))});
  const grantsRepository=createGrantsRepository({tenantPool,jobRepository,auditService,clock:()=>new Date(nowMs(clock))});
  const fundraisingService=createFundraisingService({repository:fundraisingRepository,moduleService,summary:createFundraisingSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),
@@ -237,7 +242,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   volunteerReminderService:createVolunteerReminderService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   volunteerSelfService:createVolunteerSelfService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   volunteerHoursService:createVolunteerHoursService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
-  volunteerService:createVolunteerService({repository:volunteerRepository}),
+  volunteerService:createVolunteerService({repository:volunteerRepository}),volunteerApplicationService,
   eventsService:createEventsService({repository:eventsRepository,connector:config.giving?createStripeConnector(config.giving):null,registrations:registrationService}),
   eventCreditService:createEventCreditService({tenantPool,moduleService,auditService}),
   eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -352,6 +357,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.registrationService)installRegistrationRoutes(app,{service:resolved.registrationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),
   // Higher than giving: one household or office often registers several people.
   checkoutLimit:rateLimit({limit:20})});
+ if(resolved.volunteerApplicationService)installVolunteerApplicationPublicRoutes(app,{service:resolved.volunteerApplicationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:10})});
  // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
  if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:600})});
  if(resolved.donorPortalService)installDonorPortalPublicRoutes(app,{service:resolved.donorPortalService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),linkLimit:rateLimit({limit:20,rejectAtCapacity:true}),
@@ -424,6 +430,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmCustomizationService)installCrmCustomizationRoutes(app,{customizationService:resolved.crmCustomizationService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};
+ if(resolved.volunteerApplicationService&&resolved.moduleService)installVolunteerApplicationRoutes(app,{...connectionGuards,service:resolved.volunteerApplicationService,requireModule});
  if(resolved.eventSponsorshipService)installEventSponsorshipRoutes(app,{...connectionGuards,service:resolved.eventSponsorshipService});
  if(resolved.eventGiftService)installEventGiftRoutes(app,{...connectionGuards,service:resolved.eventGiftService});
  if(resolved.opportunityGiftService)installOpportunityGiftRoutes(app,{...connectionGuards,service:resolved.opportunityGiftService});

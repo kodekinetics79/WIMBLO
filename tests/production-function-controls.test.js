@@ -19,7 +19,7 @@ const config={processRole:'web',appOrigin:ORIGIN,cookieName:'wimblo_session',mfa
 const never=()=>assert.fail('No database is needed here.');
 const pool=extra=>({healthy:never,withAdminSession:never,withTenantSession:never,withTransaction:never,end:never,...extra});
 // Where each nested router is mounted; a router mounted anywhere else fails the listing below.
-const ROUTERS=['/api/fundraising','/api/events','/api/grants','/api/volunteer/opportunities'];
+const ROUTERS=['/api/fundraising','/api/events','/api/grants','/api/volunteer/opportunities','/api/volunteer/applications'];
 
 function mountedRoutes(){
  const app=createProductionApp({config,controlPool:pool(),tenantPool:pool()}),found=new Map();

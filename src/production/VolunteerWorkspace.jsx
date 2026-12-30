@@ -4,6 +4,7 @@ import {VolunteerReminders} from './VolunteerReminders.jsx';
 import {VolunteerSelfAccess} from './VolunteerSelf.jsx';
 import {VolunteerHours} from './VolunteerHours.jsx';
 import {VolunteerDialog} from './VolunteerDialog.jsx';
+import {VolunteerApplications} from './VolunteerApplications.jsx';
 import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {HistoryList,ShiftList,Status} from './VolunteerSchedule.jsx';
 import {createVolunteerApi,verifyVolunteerSave,volunteerAccess} from './VolunteerApi.js';
@@ -135,6 +136,7 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
      <button type="button" aria-label={'Open '+item.name} onClick={()=>load(item.opportunityId)}>Open opportunity</button>
     </li>)}</ul>}
    <LoadMore pages={pages} noun="opportunities" one="opportunity"/>
+   {access.write?<VolunteerApplications {...{client,locale,timeZone}} write={access.write} admin={access.admin}/>:null}
   </div>:null}
   {!pending&&view.detail?<OpportunityDetail detail={view.detail} pinned={view.pinned} {...{access,locale,timeZone,heading,client,identityId}} act={setDialog} refresh={reload} back={()=>load()}/>:null}
   {dialog?<VolunteerDialog {...dialog} {...{client,access,locale,timeZone}}

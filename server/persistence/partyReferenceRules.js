@@ -18,7 +18,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('fundraising_annual_receipts',['party_id']),map('fundraising_giving_statements',['party_id']),map('fundraising_recognition_events',['party_id']),
  map('grant_applications',['funder_party_id']),
  map('event_registrations',['party_id']),map('event_sponsorships',['party_id']),
- map('volunteer_signups',['party_id']),map('volunteer_self_access',['party_id']),
+ map('volunteer_signups',['party_id']),map('volunteer_applications',['party_id']),map('volunteer_self_access',['party_id']),
  map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
  map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
  map('party_contact_holds',['party_id']),
@@ -85,7 +85,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   online_donations.donation_id online_monthly_gifts.monthly_id opportunity_gift_links.record_id opportunity_stage_events.event_id party_events.event_id payment_events.event_id payment_intents.intent_id payment_offline_events.payment_id payment_postings.posting_id
   payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
   sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
-  volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
+  volunteer_applications.application_id volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
  ...holdsNone('a client request, import or transaction key',`
   crm_automation_tasks.source_key crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
   event_online_registrations.request_key event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key

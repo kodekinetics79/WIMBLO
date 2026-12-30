@@ -62,7 +62,8 @@ function setup(name,reply,props={},source){
   assert.ok(el,label);assert.ok(!el.props.disabled);return el.props.onClick();
  };
  const mount=async()=>{tree();const cleanup=effects[0]();await tick();return cleanup;};
- return {calls,tree,click,mount,html:()=>renderToStaticMarkup(tree()),submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
+ return {calls,tree,click,mount,// Children rendered for the markup take hook slots after the component's own; drop them so they never leak into each other.
+  html:()=>{const element=tree(),own=i,markup=renderToStaticMarkup(element);state.length=own;return markup;},submit:()=>find(tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}})};
 }
 
 
