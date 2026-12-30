@@ -8,6 +8,8 @@ import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 const VERSION=109;
 const TABLES=['volunteer_application_pages','volunteer_applications'];
 const PAYMENT_CHECK='OR public.wimblo_crm_import_payment_dependency(requested_party)';
+export const VOLUNTEER_PATCHES=Object.freeze([['public.wimblo_crm_import_assert_party_reversible(uuid,uuid)',PAYMENT_CHECK,`${PAYMENT_CHECK}
+      OR EXISTS (SELECT 1 FROM public.volunteer_applications WHERE tenant_id=requested_tenant AND party_id=requested_party)`]]);
 
 const pages=`CREATE TABLE volunteer_application_pages(
   tenant_id uuid NOT NULL,
@@ -171,8 +173,7 @@ export const volunteerApplicationMigrations=migration=>[
   ...['wimblo_crm_volunteer_page(text)','wimblo_crm_volunteer_page_guard()','wimblo_crm_volunteer_application_guard()']
    .map(signature=>`REVOKE ALL ON FUNCTION public.${signature} FROM PUBLIC`),
   // Reversing an import must not retire a person an approved application is linked to.
-  patchFunction('public.wimblo_crm_import_assert_party_reversible(uuid,uuid)',PAYMENT_CHECK,`${PAYMENT_CHECK}
-      OR EXISTS (SELECT 1 FROM public.volunteer_applications WHERE tenant_id=requested_tenant AND party_id=requested_party)`),
+  ...VOLUNTEER_PATCHES.map(patch=>patchFunction(...patch)),
   repin(VERSION)
  ])
 ];
