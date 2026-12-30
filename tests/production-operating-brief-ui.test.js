@@ -470,3 +470,17 @@ test('owners and admins see the overview first; others see their usual jobs firs
  const order=async role=>{const page=html((await show(props({role}))).tree);return page.indexOf('home-glance-heading')<page.indexOf('home-jobs-heading');};
  assert.equal(await order('owner'),true);assert.equal(await order('admin'),true);assert.equal(await order('staff'),false);
 });
+
+test('no heading level is skipped when the overview comes first',async()=>{
+ for(const role of ['owner','admin','staff']){
+  const levels=[...html((await show(props({role}))).tree).matchAll(/<h([1-6])/g)].map(match=>Number(match[1]));
+  // The route title is the page's h1, so Home starts below it.
+  assert.ok(levels.every((level,at)=>level<=(levels[at-1]??1)+1),`${role}: ${levels.join()}`);
+ }
+});
+
+// A shortened transition still starts one. A button that appears under a resting pointer must not move at all.
+test('reduced motion starts no transition on Home',()=>{
+ const css=readFileSync(new URL('../src/production/production.css',import.meta.url),'utf8');
+ assert.match(css,/@media \(prefers-reduced-motion:reduce\)\{\.brief-panels \*\{transition:none\}\}/);
+});

@@ -273,7 +273,7 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  return <div className={`brief-panels${fundraising?'':' home-single'}`}>
   {leads?null:jobsPanel}
   {leads?null:setupPanel}
-  {banner.length?<section className="home-banner" aria-label="Summary">{banner}</section>:null}
+  {banner.length?<section className="home-banner" aria-label="Summary">{leads?<h2 className="sr-only">Summary</h2>:null}{banner}</section>:null}
   {glance.length?<section className="home-glance" aria-labelledby="home-glance-heading">
    <h2 id="home-glance-heading">At a glance</h2>
    <div className="home-glance-grid">{glance}</div>
