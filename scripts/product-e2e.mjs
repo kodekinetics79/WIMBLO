@@ -83,6 +83,9 @@ try{
  }else if(process.argv.includes('--marketing-consent')){
   const {runMarketingConsent}=await import('../tests/e2e/marketing-consent.mjs');
   console.log('MARKETING_CONSENT_RESULT '+JSON.stringify(await runMarketingConsent({root,chrome})));
+ }else if(process.argv.includes('--volunteer-applications')){
+  const {runVolunteerApplications}=await import('../tests/e2e/volunteer-applications.mjs');
+  console.log('VOLUNTEER_APPLICATIONS_RESULT '+JSON.stringify(await runVolunteerApplications({root,chrome})));
  }else if(process.argv.includes('--volunteer-pages')){
   const {runVolunteerPages}=await import('../tests/e2e/volunteer-pages.mjs');
   console.log('VOLUNTEER_PAGES_RESULT '+JSON.stringify(await runVolunteerPages({root,chrome})));

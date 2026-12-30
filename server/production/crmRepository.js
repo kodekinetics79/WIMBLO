@@ -287,11 +287,11 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     );
   }
 
-  async function createPerson(input){
+  function personWork(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),partyId=uuid(input.partyId??randomUUID(),'Party ID');
     const displayName=text(input.displayName,'Display name',200),firstName=text(input.firstName,'First name',120),lastName=text(input.lastName,'Last name',160);
     const status=input.status===undefined?'active':oneOf(input.status,PARTY_STATUSES,'Party status'),actor=uuid(input.actorIdentityId,'Actor identity ID');
-    return tenantPool.withTransaction(tenant,async session=>{
+    return {tenant,run:async session=>{
       await requireActiveMembership(session,tenant,actor);
       const {rows:[party]}=await session.query(
         `/*party:insert*/ INSERT INTO parties(tenant_id,party_id,party_type,display_name,status,created_at,updated_at)
@@ -308,8 +308,11 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       await registerSubject(session,{tenantId:tenant,subjectId:partyId,subjectType:'party'});
       await appendEvent(session,{tenantId:tenant,targetType:'party',targetId:partyId,action:'party.created',actorIdentityId:actor,details:{partyType:'person',displayName}});
       return {...mapParty(party),person:mapPerson(person)};
-    });
+    }};
   }
+  // The `In` forms write inside a transaction the caller already holds, so one decision can make a record and use it.
+  const createPerson=async input=>{const work=personWork(input);return tenantPool.withTransaction(work.tenant,work.run);};
+  const createPersonIn=(session,input)=>personWork(input).run(session);
 
   async function createOrganization(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),partyId=uuid(input.partyId??randomUUID(),'Party ID');
@@ -392,11 +395,11 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
-  async function createContact(input){
+  function contactWork(input){
     const tenant=uuid(input.tenantId,'Tenant ID'),contactId=uuid(input.contactId??randomUUID(),'Contact ID'),partyId=uuid(input.partyId,'Party ID');
     const type=oneOf(input.type,CONTACT_TYPES,'Contact type'),normalized=normalizeContact(type,input.value),display=input.displayValue===undefined?text(input.value,'Contact value',500):text(input.displayValue,'Display value',500);
     const actor=uuid(input.actorIdentityId,'Actor identity ID');
-    return tenantPool.withTransaction(tenant,async session=>{
+    return {tenant,run:async session=>{
       await requireActiveMembership(session,tenant,actor);
       await requireUnmerged(session,tenant,partyId);
       if(input.isPrimary===true){
@@ -416,8 +419,10 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       );
       await appendEvent(session,{tenantId:tenant,targetType:'contact',targetId:contactId,action:'contact.created',actorIdentityId:actor,details:{type,normalizedValue:normalized}});
       return mapContact(row);
-    });
+    }};
   }
+  const createContact=async input=>{const work=contactWork(input);return tenantPool.withTransaction(work.tenant,work.run);};
+  const createContactIn=(session,input)=>contactWork(input).run(session);
 
   async function listContacts(tenantId,{partyId=null,limit=50,offset=0}={}){
     const tenant=uuid(tenantId,'Tenant ID'),take=count(limit,'Limit',100),skip=safeOffset(offset),party=partyId===null?null:uuid(partyId,'Party ID');
@@ -1296,7 +1301,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     });
   }
 
-  return Object.freeze({createPerson,createOrganization,getParty,listParties,updateParty,createContact,listContacts,createRelationship,updateRelationship,updateDetails,updateContact,listRelationships,
+  return Object.freeze({createPerson,createPersonIn,createContactIn,createOrganization,getParty,listParties,updateParty,createContact,listContacts,createRelationship,updateRelationship,updateDetails,updateContact,listRelationships,
     updatePipelineSettings:input=>updatePipelineSettings({tenantPool,auditService,clock},input),
     ensureDefaultPipeline,createPipeline,createLead,changeLeadStatus,convertLead,changeOpportunityStage,listOpportunityHistory,listPipelines,listLeads,listOpportunities,getSubject,getSubjectType,getTaskSubject,listTasks,getTask,getNoteSubject,listNotes,createActivity,createTask,createTaskInTransaction,updateTask,processTaskReminder,createNote,getNote,reviseNote,linkAttachment,changeSubjectOwner,listTimeline});
 }
