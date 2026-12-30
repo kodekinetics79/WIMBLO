@@ -126,6 +126,7 @@ import {createEventsService} from './eventsService.js';
 import {createEventSponsorshipService} from './eventSponsorships.js';
 import {installEventSponsorshipRoutes} from './eventSponsorshipRoutes.js';
 import {createEventGiftService,installEventGiftRoutes} from './eventGifts.js';
+import {createOpportunityGiftService,installOpportunityGiftRoutes} from './opportunityGifts.js';
 import {createEventFollowUpService} from './eventFollowUps.js';
 import {installEventFollowUpRoutes} from './eventFollowUpRoutes.js';
 import {createEventHelperService} from './eventHelpers.js';
@@ -241,6 +242,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   eventCreditService:createEventCreditService({tenantPool,moduleService,auditService}),
   eventSponsorshipService:createEventSponsorshipService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   eventGiftService:createEventGiftService({tenantPool,moduleService,auditService}),
+  opportunityGiftService:createOpportunityGiftService({tenantPool,moduleService,auditService}),
   eventFollowUpService:createEventFollowUpService({tenantPool,moduleService,auditService,crmRepository,clock:()=>new Date(nowMs(clock))}),
   eventHelperService:createEventHelperService({tenantPool,moduleService,auditService,controlRepository,clock:()=>new Date(nowMs(clock))}),
   grantsService:createGrantsService({repository:grantsRepository,moduleService,giftReader:giftReaderFor(fundraisingService),summary:createGrantsSummary({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))}),clock:()=>new Date(nowMs(clock))}),
@@ -424,6 +426,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};
  if(resolved.eventSponsorshipService)installEventSponsorshipRoutes(app,{...connectionGuards,service:resolved.eventSponsorshipService});
  if(resolved.eventGiftService)installEventGiftRoutes(app,{...connectionGuards,service:resolved.eventGiftService});
+ if(resolved.opportunityGiftService)installOpportunityGiftRoutes(app,{...connectionGuards,service:resolved.opportunityGiftService});
  if(resolved.eventFollowUpService)installEventFollowUpRoutes(app,{...connectionGuards,service:resolved.eventFollowUpService});
  if(resolved.membershipDuesService)installMembershipDuesRoutes(app,{...connectionGuards,service:resolved.membershipDuesService,requireModule});
  if(resolved.serviceTaskService)installServiceTaskRoutes(app,{...connectionGuards,service:resolved.serviceTaskService,requireModule});

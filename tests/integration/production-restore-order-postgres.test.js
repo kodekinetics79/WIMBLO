@@ -150,6 +150,27 @@ for(const table of Object.keys(CASES))test(`${table}: a damaged backup is refuse
  await assertNothingLeft(tenantId);
 });
 
+test('a backup restores opportunity gift links with their whole history',async()=>{
+ const tenant=await makeTenant(),{tenantId,identityId,partyId}=tenant;
+ await owner.withTransaction(tenantId,async s=>{
+  await seedDonor(s,tenant);
+  const giftId=await seedGift(s,tenant),pipelineId=randomUUID(),stageId=randomUUID(),opportunityId=randomUUID();
+  await insert(s,'pipelines',{tenant_id:tenantId,pipeline_id:pipelineId,name:'Major gifts'});
+  await insert(s,'pipeline_stages',{tenant_id:tenantId,stage_id:stageId,pipeline_id:pipelineId,name:'Asked',kind:'open',position:1,probability:50});
+  await insert(s,'opportunities',{tenant_id:tenantId,opportunity_id:opportunityId,party_id:partyId,pipeline_id:pipelineId,stage_id:stageId,name:'Ask',amount_cents:10000,currency:'USD',probability:50,expected_close_date:'2027-01-01'});
+  for(const [version,linked] of [[1,true],[2,false],[3,true]])await s.query(`INSERT INTO opportunity_gift_links
+   (tenant_id,record_id,version,linked,opportunity_id,gift_id,reason,actor_identity_id,request_id,request_sha256,at)
+   VALUES($1,$2,$3,$4,$5,$2,$6,$7,$8,$9,$10)`,[tenantId,giftId,version,linked,opportunityId,linked?null:'Order check',identityId,randomUUID(),'a'.repeat(64),AT]);
+ });
+ const source=await createPostgresRepository({pool:tenantPool,tenantId,ensureTenant:false});
+ const dump=await source.exportTenant();
+ const target=await createPostgresRepository({pool:restoreOwner,tenantId,ensureTenant:false,requireRowLevelSecurity:false,allowOwnerRestore:true});
+ await target.importTenant(dump);
+ const original=await rowsOf(owner,'opportunity_gift_links',tenantId);
+ assert.equal(original.length,3);
+ assert.deepEqual(await rowsOf(restoreOwner,'opportunity_gift_links',tenantId),original);
+});
+
 test('every replayed table with an immediately checked reference to itself is declared for ordering',async()=>{
  const {rows}=await owner.withAdminSession(s=>s.query(`SELECT CASE WHEN n.nspname='public' THEN c.relname ELSE n.nspname||'.'||c.relname END AS name,
    named.attname AS key,pointer.attname AS earlier

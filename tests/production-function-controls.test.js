@@ -160,3 +160,18 @@ test('a change that writes the records of another function needs that function t
   assert.equal(await run('GET'),'passed',`GET ${route}`);
  }
 });
+
+test('gift links on an opportunity need the pipeline, gifts and pledges: off blocks everything, read-only blocks changes',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',base=`/api/crm/opportunities/${id}/gifts`;
+ const reads=[['GET',base],['GET',base+'/eligible']],changes=[['POST',base],['POST',`${base}/${id}/unlink`]];
+ for(const key of ['sales.pipeline','fundraising.gifts','fundraising.pledges'])for(const mode of ['off','read_only']){
+  const server=await serve({[key]:mode});
+  try{
+   for(const [method,path] of [...reads,...changes]){
+    const {status,body}=await server.call(method,path),label=`${method} ${path} with ${key} ${mode}`;
+    if(mode==='read_only'&&method==='GET')assert.ok(!body.function,label);
+    else assert.deepEqual([status,body.code,body.function],[403,mode==='off'?'FUNCTION_OFF':'FUNCTION_READ_ONLY',key],label);
+   }
+  }finally{await server.close();}
+ }
+});

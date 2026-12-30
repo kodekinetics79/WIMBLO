@@ -1,4 +1,4 @@
-import {alsoNeeded,functionFor,onlyReads} from './functionCatalog.js';
+import {alsoNeeded,alsoShown,functionFor,onlyReads} from './functionCatalog.js';
 
 const REFUSALS={
  off:['FUNCTION_OFF','This has been turned off for your workspace.'],
@@ -17,7 +17,7 @@ export function createFunctionControls({controlPool}){
    const tenantId=req.productionSession?.tenantId,path=req.baseUrl+req.path,found=tenantId&&functionFor(path);
    if(!found)return next();
    const saved=await modes(tenantId),reading=onlyReads(req.method,path);
-   for(const key of [found.key,...(reading?[]:alsoNeeded(path))]){
+   for(const key of [found.key,...alsoShown(path),...(reading?[]:alsoNeeded(path))]){
     const current=saved[key]??'on';
     if(current==='on'||(current==='read_only'&&reading))continue;
     const [code,message]=REFUSALS[current]??REFUSALS.off;

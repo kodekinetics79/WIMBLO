@@ -72,6 +72,9 @@ const ALSO=[
  ['crm/directory/bulk','core.records'],['crm/imports','core.records'],['crm/merges','core.records']
 ].map(([route,key])=>[new RegExp(`^/api/${route}(?:/|$)`),key]);
 
+// These routes show another function's records and link to them: they need it not off to read and on to change.
+const SHOWS=['fundraising.gifts','fundraising.pledges'].map(key=>[new RegExp(`^/api/crm/opportunities/${P}/gifts(?:/|$)`),key]);
+
 // Deliberately not switchable: signing in and your own account, the audit trail, consent and opt-outs, the home page,
 // and public endpoints that carry money already paid (their sign-up pages are checked in their services).
 export const NOT_SWITCHABLE=Object.freeze([
@@ -92,4 +95,5 @@ export function functionFor(path){
  return FUNCTIONS.find(item=>item.routes.some(route=>route.test(clean)))??null;
 }
 export const alsoNeeded=path=>{const clean=normalize(path);return ALSO.filter(([route])=>route.test(clean)).map(([,key])=>key);};
+export const alsoShown=path=>{const clean=normalize(path);return SHOWS.filter(([route])=>route.test(clean)).map(([,key])=>key);};
 export const onlyReads=(method,path)=>method==='GET'||method==='HEAD'||(method==='POST'&&READS.some(route=>route.test(normalize(path))));

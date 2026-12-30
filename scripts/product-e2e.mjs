@@ -140,6 +140,9 @@ try{
  }else if(process.argv.includes('--sales-owners')){
   const {runSalesOwners}=await import('../tests/e2e/sales-owners.mjs');
   console.log('SALES_OWNERS_RESULT '+JSON.stringify(await runSalesOwners({root,chrome})));
+ }else if(process.argv.includes('--sales-gifts')){
+  const {runOpportunityGifts}=await import('../tests/e2e/opportunity-gifts.mjs');
+  console.log('OPPORTUNITY_GIFTS_RESULT '+JSON.stringify(await runOpportunityGifts({root,chrome})));
  }else if(process.argv.includes('--sales-multiple')){
   const {runMultiplePipelines}=await import('../tests/e2e/sales-multiple.mjs');
   console.log('SALES_MULTIPLE_RESULT '+JSON.stringify(await runMultiplePipelines({root,chrome})));
