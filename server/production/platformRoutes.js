@@ -133,7 +133,8 @@ export function installPlatformRoutes(app,{passwordResetService=null,controlPool
   stale:[403,'SIGN_IN_AGAIN','Sign out and sign in again. Changing a member needs a sign-in from the last 15 minutes.'],
   missing:[404,'NOT_FOUND','There is no such member or workspace.'],
   conflict:[409,'CONFLICT','This member has changed. Reload the list and try again.'],
-  last_owner:[409,'LAST_OWNER','This is the last active owner of the workspace. It needs another active owner first.'],
+  operator_member:[409,'OPERATOR_MEMBER','That person is a Wimblo operator. Only the workspace can bring them back.'],
+ last_owner:[409,'LAST_OWNER','This is the last active owner of the workspace. It needs another active owner first.'],
   invalid:[400,'INVALID','Give a reason of 3 to 500 characters.'],
   refused:OUTCOMES.refused
  };
@@ -162,7 +163,7 @@ export function installPlatformRoutes(app,{passwordResetService=null,controlPool
   if(result.outcome!=='updated')return refuse(res,...MEMBER_OUTCOMES[result.outcome]);
   if(action!=='reset_link')return res.json({ok:true});
   const {sent}=await passwordResetService.sendForOperator({email:result.email,actorIdentityId:req.operator.identityId});
-  if(!sent)return refuse(res,409,'NOT_SENT','No link was sent. The member needs two-step verification, and a link can only be sent a few times a day.');
+  if(!sent)return refuse(res,409,'NOT_SENT','No new link was sent. The member needs two-step verification, a link sent in the last 30 minutes still works, and only a few can be sent a day.');
   res.json({sent:true});
  });
 

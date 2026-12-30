@@ -102,7 +102,7 @@ export default function AuditWorkspace({client, timeZone, locale}) {
     <header className="prod-page-head audit-head">
       <div>
         <h1 id="audit-title">Audit log</h1>
-        <p>Recent activity for this organization, newest first. Names and record details are hidden.</p>
+        <p>Recent activity for this organization, newest first. Record details are hidden.</p>
       </div>
       {!page?.denied && <button type="button" disabled={!page} onClick={() => load([])}>Refresh</button>}
     </header>
@@ -135,6 +135,6 @@ export default function AuditWorkspace({client, timeZone, locale}) {
             {page.nextCursor && <button type="button" onClick={() => load([...cursors, page.nextCursor])}>Older events</button>}
           </div>}
         </>}
-    <OperatorActions client={client} timeZone={timeZone} locale={locale}/>
+    <OperatorActions client={client} timeZone={timeZone} locale={locale} refresh={request}/>
   </section>;
 }

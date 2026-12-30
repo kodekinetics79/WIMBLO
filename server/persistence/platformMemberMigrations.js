@@ -44,8 +44,10 @@ export const platformMemberMigrations=migration=>[migration(108,'platform-worksp
    PERFORM pg_advisory_xact_lock(hashtextextended('wimblo:membership:' || target::text,0));
    -- Checked again: the operator may have been revoked while this call waited for the lock.
    IF NOT ${ACTIVE_OPERATOR} THEN RETURN jsonb_build_object('outcome','refused'); END IF;
+   -- The person is locked with the membership, in the order a password reset takes them, so the two cannot deadlock.
    SELECT m.identity_id,m.role,m.status INTO subject FROM wimblo_platform.memberships m
-    WHERE m.tenant_id=target AND m.membership_id=member AND m.status IN ('active','suspended') FOR UPDATE;
+     JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+    WHERE m.tenant_id=target AND m.membership_id=member AND m.status IN ('active','suspended') FOR UPDATE OF m FOR SHARE OF i;
    IF NOT FOUND THEN RETURN jsonb_build_object('outcome','missing'); END IF;
    IF action='deactivate' THEN
      IF subject.status<>'active' THEN RETURN jsonb_build_object('outcome','conflict'); END IF;
@@ -57,6 +59,9 @@ export const platformMemberMigrations=migration=>[migration(108,'platform-worksp
      done:='deactivated';
    ELSIF action='reactivate' THEN
      IF subject.status<>'suspended' THEN RETURN jsonb_build_object('outcome','conflict'); END IF;
+     -- An operator has no standing in a workspace unless its owner gives it; a removal is not the operator's to undo.
+     IF EXISTS(SELECT 1 FROM wimblo_platform.platform_operators o WHERE o.identity_id=subject.identity_id AND o.revoked_at IS NULL)
+       THEN RETURN jsonb_build_object('outcome','operator_member'); END IF;
      UPDATE wimblo_platform.memberships SET status='active',version=version+1,updated_at=now() WHERE membership_id=member;
      done:='reactivated';
    ELSIF action='reset_link' THEN
@@ -76,11 +81,15 @@ export const platformMemberMigrations=migration=>[migration(108,'platform-worksp
  `CREATE FUNCTION wimblo_platform.workspace_operator_actions()
   RETURNS TABLE(audit_id bigint,at timestamptz,action text,member text,reason text)
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $fn$
+   -- Changes and views are limited separately, so looking often cannot push a change out of sight.
    SELECT a.audit_id,a.at,a.action,i.display_name,a.details->>'reason'
-     FROM wimblo_platform.control_audit a
+     FROM ((SELECT c.* FROM wimblo_platform.control_audit c
+             WHERE c.tenant_id=public.wimblo_current_tenant() AND c.action LIKE 'platform.member.%' ORDER BY c.audit_id DESC LIMIT 100)
+           UNION ALL
+           (SELECT v.* FROM wimblo_platform.control_audit v
+             WHERE v.tenant_id=public.wimblo_current_tenant() AND v.action='platform.members.viewed' ORDER BY v.audit_id DESC LIMIT 20)) a
      LEFT JOIN wimblo_platform.global_identities i ON i.identity_id=a.identity_id
-    WHERE a.tenant_id=public.wimblo_current_tenant() AND (a.action LIKE 'platform.member.%' OR a.action='platform.members.viewed')
-    ORDER BY a.audit_id DESC LIMIT 100
+    ORDER BY a.audit_id DESC
   $fn$`,
  'REVOKE ALL ON FUNCTION wimblo_platform.platform_workspace_members(uuid,uuid,text) FROM PUBLIC',
  'REVOKE ALL ON FUNCTION wimblo_platform.platform_member_action(uuid,text,uuid,uuid,text,text) FROM PUBLIC',

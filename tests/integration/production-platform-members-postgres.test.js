@@ -118,6 +118,27 @@ test('a platform operator looks after workspace users without reading records, a
   assert.equal((await rows('SELECT status FROM wimblo_platform.memberships WHERE membership_id=$1',[memberId]))[0].status,'active');
  });
 
+ await t.test('two owners deactivated at the same moment leave one owner',async()=>{
+  const identityId=randomUUID(),address=`second-${randomUUID()}@example.test`;
+  await repository.createIdentity({identityId,email:address,displayName:'Second Owner',passwordHash:await hashPassword(randomBytes(24).toString('base64url'))});
+  await repository.createMembership({membershipId:randomUUID(),tenantId:desktop.tenantId,identityId,role:'owner'});
+  const both=[await idOf(desktop.owner.email),await idOf(address)];
+  const results=await Promise.all(both.map(memberId=>act(memberId,'deactivate')));
+  assert.deepEqual(results.map(result=>result.status).sort(),[200,409]);
+  assert.equal((await act(both[results.findIndex(result=>result.status===200)],'reactivate')).status,200);
+  assert.equal((await act(await idOf(address),'deactivate')).status,200);
+ });
+
+ await t.test('an operator cannot switch an operator back into a workspace',async()=>{
+  // An owner once let this operator in, then removed them. Undoing that is the owner's decision, not the operator's.
+  const membershipId=randomUUID();
+  await repository.createMembership({membershipId,tenantId:desktop.tenantId,identityId:operator.identityId,role:'admin'});
+  await rows("UPDATE wimblo_platform.memberships SET status='suspended' WHERE membership_id=$1",[membershipId]);
+  const refused=await act(membershipId,'reactivate');
+  assert.deepEqual([refused.status,refused.data.code],[409,'OPERATOR_MEMBER']);
+  assert.equal((await rows('SELECT status FROM wimblo_platform.memberships WHERE membership_id=$1',[membershipId]))[0].status,'suspended');
+ });
+
  await t.test('a member of another workspace cannot be reached through this one',async()=>{
   const [{membership_id:other}]=await rows('SELECT membership_id FROM wimblo_platform.memberships WHERE tenant_id=$1 AND identity_id=$2',[mobile.tenantId,mobile.staff.identityId]);
   assert.equal((await act(other,'deactivate')).status,404);
@@ -136,12 +157,15 @@ test('a platform operator looks after workspace users without reading records, a
 
  await t.test('owners see what operators did to their members, and only theirs',async()=>{
   await harness.restartWeb(); // clears the sign-in rate limit this file has used up
+  // Looking often must not push what was done out of the owner's sight.
+  await rows(`INSERT INTO wimblo_platform.control_audit(tenant_id,actor_identity_id,action,target_type,target_id,details)
+    SELECT $1::uuid,$2::uuid,'platform.members.viewed','tenant',$1::text,'{"reason":"Looking again"}' FROM generate_series(1,101)`,[desktop.tenantId,operator.identityId]);
   const seen=await call('GET','/api/crm/audit/platform',await login(desktop.owner));
   assert.equal(seen.status,200);
   const actions=seen.data.actions;
   for(const action of ['platform.members.viewed','platform.member.reset_requested','platform.member.sessions_ended','platform.member.deactivated','platform.member.reactivated'])
    assert.ok(actions.some(item=>item.action===action),action);
-  const reactivated=actions.find(item=>item.action==='platform.member.reactivated');
+  const reactivated=actions.find(item=>item.action==='platform.member.reactivated'&&item.member==='Browser staff');
   assert.deepEqual(Object.keys(reactivated).sort(),['action','at','id','member','reason']);
   assert.deepEqual([reactivated.member,reactivated.reason],['Browser staff','Support ticket 12']);
   assert.deepEqual((await call('GET','/api/crm/audit/platform',await login(mobile.owner))).data.actions,[]);

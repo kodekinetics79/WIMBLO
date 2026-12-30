@@ -20,7 +20,7 @@ export const MODES={on:'On',read_only:'Read-only',off:'Off'};
 const ACTIONS={'platform.function.control':'Function switched','platform.workspace.status':'Workspace status changed','platform.sign_in':'Operator signed in','platform.sign_out':'Operator signed out',
  'platform.sign_in_failed':'Operator sign-in failed','platform.operator.granted':'Operator added','platform.operator.revoked':'Operator removed',
  'tenant.provisioned':'Workspace created','production.bootstrap':'First workspace created',...MEMBER_ACTIONS};
-const ROLES={owner:'Owner',admin:'Administrator',staff:'Staff',viewer:'Viewer'};
+const ROLES={owner:'Owner',admin:'Administrator',staff:'Staff',viewer:'Viewer',helper:'Event helper'};
 const when=value=>new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const day=value=>new Date(value).toLocaleDateString(undefined,{dateStyle:'medium'});
 
@@ -111,7 +111,7 @@ function FunctionsPanel({client,workspace,onDone,onClose}){
 }
 
 // Looking at a workspace's users and changing them are both recorded with the reason, so the reason comes first.
-function UsersPanel({client,workspace,onClose,onRecorded}){
+function UsersPanel({client,workspace,onClose,onRecorded,onMembersChanged}){
  const [reason,setReason]=useState(''),[data,setData]=useState(null),[busy,setBusy]=useState(false),[armed,setArmed]=useState(''),[error,setError]=useState(''),[done,setDone]=useState('');
  const members=`/platform/workspaces/${workspace.tenantId}/members`,ready=!busy&&reason.trim().length>=3;
  async function send(path){
@@ -128,6 +128,7 @@ function UsersPanel({client,workspace,onClose,onRecorded}){
  async function act(member,action){
   if(!await send(`${members}/${member.memberId}/${action}`))return;
   const status={deactivate:'suspended',reactivate:'active'}[action];
+  if(status)onMembersChanged();
   if(status)setData(current=>({...current,members:current.members.map(item=>item.memberId===member.memberId?{...item,status}:item)}));
   setDone({'reset-link':`A reset link was sent to ${member.email}.`,deactivate:`${member.name} is deactivated.`,reactivate:`${member.name} is active again.`,'end-sessions':`${member.name} was signed out.`}[action]);
  }
@@ -139,6 +140,7 @@ function UsersPanel({client,workspace,onClose,onRecorded}){
   <p role="status" className={done?'prod-notice':'sr-only'}>{done}</p>
   {data&&!data.resetAvailable?<p>Email delivery is not set up, so reset links cannot be sent.</p>:null}
   {data&&!data.members.length?<p>This workspace has no users.</p>:null}
+  {data?.members.length===500?<p>Showing the first 500 users by name.</p>:null}
   {data?.members.length?<table className="platform-table">
    <caption className="sr-only">Users of {workspace.name}</caption>
    <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Manage</th></tr></thead>
@@ -174,8 +176,9 @@ function Console({client,operator,onSignOut}){
   }catch(failure){setError(failure.message);}
  },[client]);
  useEffect(()=>{load();},[load]);
- // Only the activity list: reloading the whole page state would not change anything else.
+ // Without the loading state, so an open panel keeps its place.
  const reloadActivity=useCallback(()=>{client.request('/platform/activity').then(activity=>setData(current=>current&&{...current,events:activity.events}),()=>{});},[client]);
+ const reloadWorkspaces=useCallback(()=>{client.request('/platform/workspaces').then(list=>setData(current=>current&&{...current,workspaces:list.workspaces}),()=>{});},[client]);
  const close=()=>{setChange(null);requestAnimationFrame(()=>trigger.current?.focus());};
  const names=new Map((data?.workspaces||[]).map(item=>[item.tenantId,item.name]));
  return <div className="platform-shell">
@@ -205,7 +208,7 @@ function Console({client,operator,onSignOut}){
      </tr>
      {change?.tenantId===workspace.tenantId?<tr className="platform-change-row"><td colSpan={6}>
       {change.target==='functions'?<FunctionsPanel client={client} workspace={workspace} onClose={close} onDone={message=>{setNotice(message);load();}}/>
-      :change.target==='members'?<UsersPanel key={workspace.tenantId} client={client} workspace={workspace} onClose={close} onRecorded={reloadActivity}/>
+      :change.target==='members'?<UsersPanel key={workspace.tenantId} client={client} workspace={workspace} onClose={close} onRecorded={reloadActivity} onMembersChanged={reloadWorkspaces}/>
       :<StatusForm key={change.target} client={client} workspace={workspace} target={change.target} label={change.label} onCancel={close}
        onDone={message=>{setChange(null);setNotice(message);load();}}/>}
      </td></tr>:null}
@@ -234,7 +237,7 @@ export default function PlatformConsole({client=productionApi}){
  useEffect(()=>{
   document.title='Wimblo platform console';
   client.request('/platform/me').then(setSession).catch(failure=>{setSession(null);if(failure.status!==401)setMessage(failure.message);});
-  return client.subscribeSession(()=>setSession(current=>{if(current)setMessage('Your session ended. Sign in again.');return current?null:current;}));
+  return client.subscribeSession(event=>{if(event?.type==='sign-in-again')return;setSession(current=>{if(current)setMessage('Your session ended. Sign in again.');return current?null:current;});});
  },[client]);
  async function signOut(){
   setMessage('');
