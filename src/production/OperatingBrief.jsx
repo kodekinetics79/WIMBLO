@@ -7,8 +7,8 @@ import {lower} from '../../shared/organizationWording.js';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {GIFT_TYPES,labelOf} from './fundraisingLabels.js';
 import {createDonorDirectory} from './fundraisingDonors.js';
-import {loadCampaigns,loadGiving} from './performanceData.js';
-import {GivingTrend} from './PerformanceDashboard.jsx';
+import {loadCampaigns,loadFunds,loadGiving,pipelineStages} from './performanceData.js';
+import {CampaignGoals,GivingTrend,GrantPipeline} from './PerformanceDashboard.jsx';
 import {bars,monthColumns} from './AtAGlance.jsx';
 import {GUIDE_EVENT,guideTasks} from './screenGuide.js';
 
@@ -103,6 +103,7 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  const totals=useResource(get(membership||hours,'/home/totals',result=>result),[client,membership,hours]);
  const monthly=useResource(async signal=>fundraising?loadGiving(createFundraisingApi(client),today,{locale:region,signal}):null,[client,fundraising,today,region]);
  const campaigns=useResource(async signal=>fundraising?loadCampaigns(createFundraisingApi(client),{signal}):null,[client,fundraising]);
+  const funds=useResource(async signal=>fundraising?loadFunds(createFundraisingApi(client),today,{signal}):null,[client,fundraising,today]);
  // Gift rows carry only the person's id, so their names are looked up before the list is shown.
  const latest=useResource(async signal=>{
   if(!fundraising)return null;
@@ -184,11 +185,21 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  // The server leaves out an area it will not count for this person, and then there is no panel.
  const counted=(wanted,part)=>wanted&&!(totals.status==='ready'&&!totals.data[part]);
  const glance=[
+  fundraising?<div className="home-card perf-wide" key="monthly">{block(`${terms.gift.plural} by month`,monthly,data=><GivingTrend giving={data} locale={region}/>)}</div>:null,
+  grants?chart('pipeline','Grant applications by stage',grantSummary,data=>data.pipeline.length
+   ?<><GrantPipeline groups={pipelineStages(data.pipeline)} locale={region} onOpen={()=>navigate('grants')}/>{open('Open grants','grants')}</>
+   :nothing('No applications to chart yet.','Add a grant application','grants')):null,
+  fundraising?chart('goals','Campaign goals',campaigns,data=>data.campaigns.length
+   ?<CampaignGoals data={data} locale={region} onOpen={()=>navigate('fundraising')}/>
+   :nothing('No active campaign has a goal yet.','Set a campaign goal','fundraising')):null,
+  fundraising?chart('funds',`${terms.gift.plural} by fund this fiscal year`,funds,data=>data.funds.length
+   ?bars(data.funds.map(fund=>({key:fund.key,name:fund.name,value:formatMoney(fund.cashCents,data.currency,region),amount:fund.cashCents,open:()=>navigate('fundraising')})))
+   :<p className="brief-note">{`No cash ${lower(terms.gift.plural)} this fiscal year.`}</p>):null,
   service?chart('cases',`${terms.case.plural} still to finish`,overview,({totals:{open:stillOpen,waiting,closed,overdue,mine,unassigned}})=>{
    if(!stillOpen&&!waiting)return closed?<><p className="brief-note">{`Nothing left to finish. ${closed} closed so far.`}</p>{open('Open service','service')}</>
     :nothing(`No ${lower(terms.case.plural)} yet.`,`Add your first ${lower(terms.case.singular)}`,'service');
    return <>
-    {bars([{key:'open',name:'Open',value:stillOpen,amount:stillOpen},{key:'waiting',name:'Waiting',value:waiting,amount:waiting}])}
+    {bars([['open','Open',stillOpen],['waiting','Waiting',waiting]].map(([key,name,value])=>({key,name,value,amount:value,open:()=>navigate('service')})))}
     <p className="brief-note">{`${overdue?`${overdue} overdue. `:''}${closed} closed so far.`}</p>
     <p className="brief-note">{`Assigned to you: ${mine}. Unassigned: ${unassigned}.`}</p>
     {open('Open service','service')}
@@ -244,28 +255,32 @@ export default function OperatingBrief({client,navigation,role,timeZone,locale,p
  ].filter(Boolean);
  const failed=[[partyStatus==='error'&&writes('people'),'directory',onRetryParties],[designations.status==='error','designations',designations.reload],[members.status==='error','members',members.reload]].filter(([is])=>is);
 
- return <div className={`brief-panels${fundraising?'':' home-single'}`}>
-  {jobs.length?<section className="home-jobs" aria-labelledby="home-jobs-heading">
+ // Owners and admins run the organization, so they see its picture before the list of jobs.
+ const leads=['owner','admin'].includes(role);
+ const jobsPanel=jobs.length?<section className="home-jobs" aria-labelledby="home-jobs-heading">
    <h2 id="home-jobs-heading">What would you like to do?</h2>
    <ul>{jobs.map(task=><li key={task.id}><button type="button" className="home-job" onClick={()=>walk(task.id)}><strong>{task.label}</strong><small>Shows you each step</small></button></li>)}</ul>
-  </section>:null}
-  {steps.length||failed.length?<section className="brief-panel brief-setup" aria-labelledby="brief-setup-heading">
+  </section>:null;
+ const setupPanel=steps.length||failed.length?<section className="brief-panel brief-setup" aria-labelledby="brief-setup-heading">
    <h2 id="brief-setup-heading">Getting started</h2>
    {steps.length?<ul className="brief-list">{steps.map(item=><li key={item.label}><button type="button" className="brief-row" onClick={item.open}><span className="brief-what">{item.label}</span></button></li>)}</ul>:null}
    {failed.map(([,name,retry])=><div role="alert" className="brief-failed" key={name}>
     <p>Couldn’t check {name} setup.</p>
     <button type="button" className="prod-secondary" aria-label={`Try again: ${name}`} onClick={retry}>Try again</button>
    </div>)}
-  </section>:null}
-  {banner.length?<section className="home-banner" aria-label="Summary">{banner}</section>:null}
+  </section>:null;
+
+ return <div className={`brief-panels${fundraising?'':' home-single'}`}>
+  {leads?null:jobsPanel}
+  {leads?null:setupPanel}
+  {banner.length?<section className="home-banner" aria-label="Summary">{leads?<h2 className="sr-only">Summary</h2>:null}{banner}</section>:null}
   {glance.length?<section className="home-glance" aria-labelledby="home-glance-heading">
    <h2 id="home-glance-heading">At a glance</h2>
    <div className="home-glance-grid">{glance}</div>
   </section>:null}
+  {leads?setupPanel:null}
+  {leads?jobsPanel:null}
   {fundraising?<div className="home-main">
-   <section className="home-card" aria-label={`${terms.gift.plural} by month`}>
-    {block(`${terms.gift.plural} by month`,monthly,data=><GivingTrend giving={data} locale={region}/>)}
-   </section>
    <section className="home-card" aria-label={`Recent ${lower(terms.gift.plural)}`}>
     {block(`Recent ${lower(terms.gift.plural)}`,latest,data=>rows(data.map(gift=>({key:gift.giftId,name:gift.donor,
      // In-kind gifts and fee payments are not money raised, so the row says so.

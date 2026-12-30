@@ -135,3 +135,18 @@ test('a refused grants panel never talks about fundraising', async () => {
   assert.doesNotMatch(text,/Fundraising/);
   assert.match(text,/not available for this organization/);
 });
+
+test('the giving chart can be switched between each month and a running total', () => {
+  const byMonth=html(screen.GivingTrend,{giving,locale:'en-US'});
+  assert.match(byMonth,/aria-pressed="true"[^>]*>By month</);
+  assert.match(byMonth,/aria-pressed="false"[^>]*>Running total</);
+  const total=html(screen.GivingTrend,{giving,locale:'en-US',view:'running'});
+  assert.match(total,/aria-pressed="true"[^>]*>Running total</);
+  assert.match(total,/Aug: \$2,500\.00 in 2026–2027, \$1,000\.00 in 2025–2026/);
+});
+
+test('a chart row opens its area only when a way to open it is given', () => {
+  const groups=pipelineStages([{currency:'USD',stages:{prospect:{count:1,requestedCents:100}}}]);
+  assert.match(html(screen.GrantPipeline,{groups,locale:'en-US',onOpen(){}}),/<button type="button" class="perf-link">/);
+  assert.doesNotMatch(html(screen.GrantPipeline,{groups,locale:'en-US'}),/perf-link/);
+});

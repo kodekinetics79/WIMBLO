@@ -1,11 +1,11 @@
-import React,{useMemo} from 'react';
+import React,{useMemo,useState} from 'react';
 import {errorState,loadingState,useResource} from './FundraisingStates.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import {createGrantsApi} from './grantsApi.js';
 import {labelOf} from './fundraisingLabels.js';
 import {GRANT_STAGES} from './grantsLabels.js';
 import {formatMoney} from './fundraisingMoney.js';
-import {loadCampaigns,loadGiving,niceCeiling,pipelineStages} from './performanceData.js';
+import {loadCampaigns,loadGiving,niceCeiling,pipelineStages,running} from './performanceData.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './PerformanceDashboard.css';
@@ -20,10 +20,14 @@ const panel=(id,title,hint,children)=><section className="perf-panel" aria-label
 const paceText=change=>change===null?null:change===0?'Level with the same date last year.'
   :`${Math.abs(change)}% ${change>0?'more':'less'} than by the same date last year.`;
 
-export function GivingTrend({giving,locale}){
-  const words=useWording().terms.gift;
+// A row's name becomes a button that covers the whole row when the row can open its area.
+const rowName=(text,onOpen)=><strong>{onOpen?<button type="button" className="perf-link" onClick={onOpen}>{text}</button>:text}</strong>;
+
+const VIEWS=[['month','By month'],['running','Running total']];
+export function GivingTrend({giving,locale,view}){
+  const words=useWording().terms.gift,[chosen,choose]=useState(view??'month');
   if(!giving.configured)return <p className="perf-note">Set up fundraising to chart {lower(words.plural)} by month.</p>;
-  const {series,window,currency,change,hasGifts}=giving;
+  const {window,currency,change,hasGifts}=giving,series=chosen==='running'?running(giving.series):giving.series;
   if(!hasGifts)return <p className="perf-note">No cash {lower(words.plural)} posted in {window.priorLabel} or {window.label}.</p>;
   const money=cents=>formatMoney(cents,currency,locale);
   const ceiling=niceCeiling(Math.max(...series.flatMap(row=>[row.current??0,row.prior])));
@@ -36,6 +40,7 @@ export function GivingTrend({giving,locale}){
     {change!==null?<p className="perf-takeaway">{paceText(change)}</p>:null}
     <ul className="perf-legend"><li><span className="perf-key perf-current" aria-hidden="true"/>{window.label}</li>
       <li><span className="perf-key perf-prior" aria-hidden="true"/>{window.priorLabel}</li></ul>
+    <div className="perf-views" role="group" aria-label="Chart view">{VIEWS.map(([key,name])=><button type="button" key={key} aria-pressed={chosen===key} onClick={()=>choose(key)}>{name}</button>)}</div>
     <div className="perf-plot">
       <div className="perf-axis" aria-hidden="true"><span>{tick(ceiling)}</span><span>{tick(ceiling/2)}</span><span>{tick(0)}</span></div>
       <ol className="perf-months">{series.map(row=><li className="perf-month" key={row.key} tabIndex={0}>
@@ -55,12 +60,12 @@ export function GivingTrend({giving,locale}){
 }
 
 const SHOWN_CAMPAIGNS=5;
-export function CampaignGoals({data,locale}){
+export function CampaignGoals({data,locale,onOpen}){
   const {campaigns,currency}=data;
   if(!campaigns.length)return <p className="perf-note">Add a goal to an active campaign in {currency} to follow its progress here.</p>;
   const money=cents=>formatMoney(cents,currency,locale);
   return <><ul className="perf-rows">{campaigns.slice(0,SHOWN_CAMPAIGNS).map(item=><li key={item.id}>
-    <div className="perf-row-head"><strong>{item.name}</strong><span>{item.met?'✓ Goal met':`${money(item.remainingCents)} to go`}</span></div>
+    <div className="perf-row-head">{rowName(item.name,onOpen)}<span>{item.met?'✓ Goal met':`${money(item.remainingCents)} to go`}</span></div>
     <div className="perf-track" role="progressbar" aria-label={`${item.name} goal progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,item.percent)}>
       <span className="perf-fill" style={{width:`${share(item.raisedCents,item.goalCents)}%`}}/></div>
     <p>{money(item.raisedCents)} of {money(item.goalCents)} · {item.percent}%</p>
@@ -68,12 +73,12 @@ export function CampaignGoals({data,locale}){
   {campaigns.length>SHOWN_CAMPAIGNS?<p className="perf-note">{campaigns.length-SHOWN_CAMPAIGNS} more in Fundraising.</p>:null}</>;
 }
 
-export function GrantPipeline({groups,locale}){
+export function GrantPipeline({groups,locale,onOpen}){
   if(!groups.length)return <p className="perf-note">No grants in the pipeline yet.</p>;
   return groups.map(({currency,stages})=>{
     const largest=Math.max(...stages.map(stage=>stage.requestedCents));
     return <div key={currency}>{groups.length>1?<h3>{currency}</h3>:null}<ul className="perf-rows">{stages.map(row=><li key={row.stage}>
-      <div className="perf-row-head"><strong>{labelOf(GRANT_STAGES,row.stage)}</strong>
+      <div className="perf-row-head">{rowName(labelOf(GRANT_STAGES,row.stage),onOpen)}
         <span>{formatMoney(row.requestedCents,currency,locale)} · {row.count} {row.count===1?'grant':'grants'}</span></div>
       <div className="perf-track" aria-hidden="true"><span className="perf-fill" style={{width:`${share(row.requestedCents,largest)}%`}}/></div>
     </li>)}</ul></div>;

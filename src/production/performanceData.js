@@ -60,3 +60,22 @@ export async function loadCampaigns(api,{signal}={}){
   ]);
   return {currency:summary.currency,campaigns:campaignProgress(campaigns,summary.rows,summary.currency)};
 }
+
+// Each month added to those before it. A month that has not happened stays empty.
+export function running(series){
+  let current=0,prior=0;
+  return series.map(row=>({...row,prior:prior+=row.prior,current:row.current===null?null:current+=row.current}));
+}
+
+const SHOWN_FUNDS=5;
+// Cash by fund for the fiscal year so far.
+export async function loadFunds(api,today,{signal}={}){
+  const settings=await api.getSettings({signal});
+  if(!settings.configured)return {funds:[],currency:null};
+  const window=fiscalWindow(today,settings.fiscalYearStartMonth);
+  const summary=await api.givingSummary({groupBy:'designation',from:window.from,to:window.to},{signal});
+  const rows=summary.rows.filter(row=>row.cashCents>0).map(row=>({key:row.key,name:row.label,cashCents:row.cashCents})).sort((a,b)=>b.cashCents-a.cashCents);
+  const rest=rows.slice(SHOWN_FUNDS);
+  return {currency:summary.currency??settings.currency,funds:rest.length
+    ?[...rows.slice(0,SHOWN_FUNDS),{key:'other-funds',name:rest.length===1?rest[0].name:`${rest.length} other funds`,cashCents:rest.reduce((total,row)=>total+row.cashCents,0)}]:rows};
+}
