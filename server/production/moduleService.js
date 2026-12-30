@@ -82,8 +82,8 @@ export const CAPABILITY_CATALOG=Object.freeze([
   ui:['src/production/GrantsWorkspace.jsx','src/production/GrantsEvidence.jsx','src/production/GrantsSpendingDialog.jsx','src/production/GrantsOutcomeDialog.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('volunteer','Volunteer',['core'],implementation.available({
-  migrations:['55','56','57','58','108'],routes:[
-   '/api/volunteer/applications','/api/volunteer/applications/page','/api/volunteer/applications/:applicationId/approve','/api/volunteer/applications/:applicationId/decline',
+  migrations:['55','56','57','58','109'],routes:[
+   '/api/volunteer/applications','/api/volunteer/applications/page','/api/volunteer/applications/:applicationId/approve','/api/volunteer/applications/:applicationId/decline','/api/volunteer/applications/:applicationId/remove-details',
    '/api/volunteer/opportunities/:opportunityId/reminders','/api/volunteer/opportunities/:opportunityId/shifts/:shiftId/reminders',
    '/api/volunteer-self/opportunities/:opportunityId/reminders',
    '/api/volunteer/opportunities/:opportunityId/access','/api/volunteer-self/opportunities','/api/volunteer-self/opportunities/:opportunityId',

@@ -26,7 +26,7 @@ const OUTCOMES={
  refused:[401,'SIGNED_OUT','Sign in again.']
 };
 
-export function installPlatformRoutes(app,{controlPool,identityService,mfaService,appOrigin,securityEvent=()=>{},refusedEvent=()=>{},clock=Date.now}){
+export function installPlatformRoutes(app,{passwordResetService=null,controlPool,identityService,mfaService,appOrigin,securityEvent=()=>{},refusedEvent=()=>{},clock=Date.now}){
  const query=(sql,values)=>controlPool.withAdminSession(async session=>(await session.query(sql,values)).rows);
  const now=()=>new Date(typeof clock==='function'?clock():Date.now());
  const record=(action,identityId,actorIdentityId)=>query(
@@ -127,6 +127,44 @@ export function installPlatformRoutes(app,{controlPool,identityService,mfaServic
    [req.operator.identityId,target.data,expectedVersion,status,reason]);
   if(outcome!=='updated')return refuse(res,...OUTCOMES[outcome]);
   res.json({tenantId:target.data,status,lifecycleVersion:expectedVersion+1});
+ });
+
+ const MEMBER_OUTCOMES={
+  stale:[403,'SIGN_IN_AGAIN','Sign out and sign in again. Changing a member needs a sign-in from the last 15 minutes.'],
+  missing:[404,'NOT_FOUND','There is no such member or workspace.'],
+  conflict:[409,'CONFLICT','This member has changed. Reload the list and try again.'],
+  operator_member:[409,'OPERATOR_MEMBER','That person is a Wimblo operator. Only the workspace can bring them back.'],
+ last_owner:[409,'LAST_OWNER','This is the last active owner of the workspace. It needs another active owner first.'],
+  invalid:[400,'INVALID','Give a reason of 3 to 500 characters.'],
+  refused:OUTCOMES.refused
+ };
+ const memberReason=z.strictObject({reason:z.string().trim().min(3).max(500)});
+ const MEMBER_ACTIONS={'reset-link':'reset_link',deactivate:'deactivate',reactivate:'reactivate','end-sessions':'end_sessions'};
+ const resetAvailable=Boolean(passwordResetService?.emailEnabled);
+
+ // A POST because it takes a reason and is recorded, in the platform log and where the workspace's owners can read it.
+ app.post('/api/platform/workspaces/:tenantId/members',operator,csrf,async(req,res)=>{
+  const body=memberReason.safeParse(req.body),target=z.string().uuid().safeParse(req.params.tenantId);
+  if(!target.success)return refuse(res,...MEMBER_OUTCOMES.missing);
+  if(!body.success)return refuse(res,...MEMBER_OUTCOMES.invalid);
+  const [{result}]=await query('SELECT wimblo_platform.platform_workspace_members($1,$2,$3) AS result',[req.operator.identityId,target.data,body.data.reason]);
+  if(result.outcome!=='listed')return refuse(res,...MEMBER_OUTCOMES[result.outcome]);
+  res.json({members:result.members,resetAvailable});
+ });
+
+ app.post('/api/platform/workspaces/:tenantId/members/:memberId/:action',operator,csrf,async(req,res)=>{
+  const body=memberReason.safeParse(req.body),ids=z.tuple([z.string().uuid(),z.string().uuid()]).safeParse([req.params.tenantId,req.params.memberId]);
+  const action=Object.hasOwn(MEMBER_ACTIONS,req.params.action)?MEMBER_ACTIONS[req.params.action]:null;
+  if(!ids.success||!action)return refuse(res,...MEMBER_OUTCOMES.missing);
+  if(!body.success)return refuse(res,...MEMBER_OUTCOMES.invalid);
+  if(action==='reset_link'&&!resetAvailable)return refuse(res,409,'NOT_SENT','Email delivery is not set up, so no reset link can be sent.');
+  const [{result}]=await query('SELECT wimblo_platform.platform_member_action($1,$2,$3,$4,$5,$6) AS result',
+   [req.operator.identityId,sha(req.operator.token),...ids.data,action,body.data.reason]);
+  if(result.outcome!=='updated')return refuse(res,...MEMBER_OUTCOMES[result.outcome]);
+  if(action!=='reset_link')return res.json({ok:true});
+  const {sent}=await passwordResetService.sendForOperator({email:result.email,actorIdentityId:req.operator.identityId});
+  if(!sent)return refuse(res,409,'NOT_SENT','No new link was sent. The member needs two-step verification, a link sent in the last 30 minutes still works, and only a few can be sent a day.');
+  res.json({sent:true});
  });
 
  app.get('/api/platform/workspaces/:tenantId/functions',operator,async(req,res)=>{

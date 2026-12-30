@@ -231,6 +231,8 @@ test('the application role receives only the grants it needs, and its name is va
   +2+1
   // Opportunity gift links: one narrowed table.
   +1
+  // What operators did to this workspace's users: one function.
+  +1
   // Volunteer applications: two narrowed tables, column updates on both and one public lookup.
   +2+2+1);
  assert.ok(grants.includes('GRANT USAGE ON SCHEMA wimblo_platform TO wimblo_app'));

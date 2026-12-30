@@ -4,6 +4,7 @@ import {zonedTime} from './workspaceTime.js';
 import './Events.css';
 
 const PATH='/volunteer/applications';
+const listed=words=>words.join(' and ');
 // One approved application: what was sent, and for an administrator, removing it. A plain function, like card().
 function approvedRow({row,admin,busy,remove,choice,choose,received}){
  const open=choice?.id===row.applicationId&&choice.mode==='remove';
@@ -13,10 +14,11 @@ function approvedRow({row,admin,busy,remove,choice,choose,received}){
    {row.detailsRemoved?<span>Details removed</span>:<>
     <span>{row.email}{row.phone?' · '+row.phone:''}</span>
     {row.message?<p className="vol-description">{row.message}</p>:null}
+    {row.notAdded?.length?<span>{'Not on their person record: '+listed(row.notAdded)+'. Check it is theirs before adding it there.'}</span>:null}
    </>}
   </div>
   {!admin||row.detailsRemoved?null:open?<div className="ev-info" role="group" aria-label={'Remove details of '+row.name}>
-   <p>Remove what {row.name} sent? The email, phone and message kept with this application are deleted. Their person record stays. This cannot be undone.</p>
+   <p>Remove what {row.name} sent? The email, phone and message kept with this application are deleted. An email or phone that is not on their person record will be lost. Their person record stays. This cannot be undone.</p>
    <div className="ev-actions">
     <button type="button" disabled={busy} onClick={()=>remove(row)}>Remove what they sent</button>
     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>choose(null)}>Keep details</button>
@@ -51,6 +53,7 @@ function card({client,application,write,busy,decide,choice,choose,received}){
    </div>
   </div>:<>
    {application.matches.length?<p>Someone here already uses this email address. Choose them so they are not listed twice.</p>:null}
+   {application.matches.length||open==='find'?<p>Approving onto an existing record does not add their email or phone to it. Anything it does not have stays under Approved applications, for you to check and add.</p>:null}
    <div className="ev-actions">
     {application.matches.map(match=><button type="button" key={match.partyId} disabled={busy}
      onClick={()=>decide(application,'approve',{partyId:match.partyId})}>{`Approve ${name} as ${match.displayName}`}</button>)}
@@ -99,7 +102,7 @@ export function VolunteerApplications({client,write,admin,locale,timeZone}){
  }
  const decide=(application,action,body)=>send('/'+application.applicationId+'/'+action,body,action==='decline'?
   'Declined. Their details have been deleted.':result=>`Approved. ${application.firstName} ${application.lastName} can now be signed up for shifts.`
-   +(result?.phoneSkipped?' Their phone number already belongs to another record, so it was not added. You can still see it under Approved applications.':''));
+   +(result?.notAdded?.length?` Not added to their record: ${listed(result.notAdded.map(type=>type+' '+application[type]))}. Check it is theirs before adding it there. You can still see it under Approved applications.`:''));
  const remove=row=>send('/'+row.applicationId+'/remove-details',{},'Removed what they sent.');
  const {data}=view,open=data?.page?.status==='open',href=data?.page?'/volunteer-apply/'+data.page.slug:null;
  const manage=data&&write&&admin;

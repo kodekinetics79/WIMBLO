@@ -52,11 +52,18 @@ test('approving onto a matching record, or a new one, sends that choice and relo
  assert.equal(h.button('Create a new record and approve Ada Okafor'),undefined,'their email is already on that record');
 });
 
-test('with no record for the email, a new one can be made, and a phone left off is said',async t=>{
- const h=setup((path,options)=>options.method==='POST'?{phoneSkipped:true}:data({applications:[{...application,matches:[]}]}));await h.mount();
+test('with no record for the email, a new one can be made, and what was left off is said',async t=>{
+ const h=setup((path,options)=>options.method==='POST'?{notAdded:['phone']}:data({applications:[{...application,matches:[]}]}));await h.mount();
  await h.click('Create a new record and approve Ada Okafor');
  assert.deepEqual(h.calls[1].body,{createRecord:true});
- assert.match(h.html(),/phone number already belongs to another record/);
+ assert.match(h.html(),/Not added to their record: phone 0700 900123/);
+});
+
+test('approving onto an existing record says beforehand that nothing is added to it, and afterwards what was not',async()=>{
+ const h=setup((path,options)=>options.method==='POST'?{notAdded:['email','phone']}:data());await h.mount();
+ assert.match(h.html(),/does not add their email or phone/);
+ await h.click('Approve Ada Okafor as Ada O.');
+ assert.match(h.html(),/Not added to their record: email ada@example\.invalid and phone 0700 900123/);
 });
 
 test('declining is confirmed first',async()=>{
@@ -121,6 +128,7 @@ test('approved applications keep what was sent, and only an administrator remove
  for(const words of ['ada@example.invalid','0700 900123','Mornings.'])assert.ok(h.html().includes(words),words);
  await h.click('Remove details of Ada Okafor');
  assert.equal(h.calls.length,1);
+ assert.match(h.html(),/email or phone that is not on their person record will be lost/);
  await h.click('Remove what they sent');
  assert.deepEqual(h.calls[1],{path:`/volunteer/applications/${applicationId}/remove-details`,method:'POST',body:{}});
  const staff=setup(()=>data({approved:[approved()]}),{write:true,admin:false});await staff.mount();
@@ -128,6 +136,11 @@ test('approved applications keep what was sent, and only an administrator remove
  const gone=setup(()=>data({approved:[approved({email:null,phone:null,message:null,detailsRemoved:true})]}));await gone.mount();
  assert.match(gone.html(),/Details removed/);
  assert.equal(gone.button('Remove details of Ada Okafor'),undefined);
+});
+
+test('an approved application keeps saying which details are not on the person record',async()=>{
+ const h=setup(()=>data({applications:[],approved:[approved({notAdded:['email']})]}));await h.mount();
+ assert.match(h.html(),/Not on their person record: email/);
 });
 
 test('an administrator changes the daily limit and replaces the address after confirming',async()=>{

@@ -7,6 +7,7 @@ import {createProductionApp} from '../server/production/app.js';
 import {createVolunteerApplicationService} from '../server/production/volunteerApplications/applicationService.js';
 import {functionFor,alsoNeeded,NOT_SWITCHABLE} from '../server/production/functionCatalog.js';
 import {PERSISTENCE_CODES as C} from '../server/persistence/contract.js';
+import {CAPABILITY_CATALOG} from '../server/production/moduleService.js';
 
 const origin='https://crm.example.test',tenantId=randomUUID();
 const config={processRole:'web',appOrigin:origin,cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),
@@ -17,7 +18,7 @@ const person=(more={})=>({firstName:'Ada',lastName:'Okafor',email:'Ada@Example.i
 async function setup(t,{open=async()=>true,full=false,clock}={}){
  const submitted=[],known=new Set();
  const repository={
-  publicPage:async slug=>slug==='helpers-0123456789ab'?{tenantId,name:'Riverside <Trust>'}:null,
+  publicPage:async slug=>['helpers-0123456789ab','second-0123456789ab'].includes(slug)?{tenantId,name:'Riverside <Trust>'}:null,
   submit:async input=>{
    if(full)throw Object.assign(new Error('secret detail'),{code:C.CONFLICT,status:409,detail:{constraint:'volunteer_apply_daily_limit'}});
    submitted.push(input);
@@ -69,14 +70,30 @@ test('the public form is rate limited by address',async t=>{
  assert.equal(submitted.length,10);
 });
 
-test('one address may send ten a day, however they are spread out',async t=>{
- let now=Date.parse('2027-01-02T00:00:00Z');
- const {apply,submitted}=await setup(t,{clock:()=>new Date(now)});
- for(let n=0;n<10;n++){assert.equal((await apply(person({email:`p${n}@example.invalid`}))).status,200);now+=10*60_000;}
+// Ten minutes apart, so only the daily allowance can refuse.
+const later=()=>{let now=Date.parse('2027-01-02T00:00:00Z');return {clock:()=>new Date(now),pass:(ms=10*60_000)=>now+=ms};};
+
+test('one address may send thirty a day to one page, however they are spread out',async t=>{
+ const {clock,pass}=later(),{apply,submitted}=await setup(t,{clock});
+ for(let n=0;n<30;n++){assert.equal((await apply(person({email:`p${n}@example.invalid`}))).status,200,String(n));pass();}
+ assert.equal((await apply()).status,429);pass();
  assert.equal((await apply()).status,429);
- assert.equal(submitted.length,10);
- now+=24*60*60_000;
+ assert.equal(submitted.length,30);
+ assert.equal((await apply(person(),{Origin:origin},'second-0123456789ab')).status,200,'another page has its own allowance');
+ pass(24*60*60_000);
  assert.equal((await apply()).status,200);
+});
+
+test('refused input and closed pages do not use up the daily allowance',async t=>{
+ let isOpen=false;
+ const {clock,pass}=later(),{apply,submitted}=await setup(t,{clock,open:async()=>isOpen});
+ for(let n=0;n<40;n++){
+  isOpen=n%2===1;
+  assert.equal((await apply(isOpen?person({consent:false}):person())).status,isOpen?400:404);pass();
+ }
+ isOpen=true;
+ for(let n=0;n<30;n++){assert.equal((await apply()).status,200,String(n));pass();}
+ assert.equal(submitted.length,30);
 });
 
 test('a request from another site, or with too much or the wrong thing in it, is refused and stored nowhere',async t=>{
@@ -110,4 +127,10 @@ test('staff routes have their own switch, and approving also needs People to be 
  assert.deepEqual(alsoNeeded('/api/volunteer/applications/x/decline'),[]);
  assert.equal(functionFor('/api/volunteer/opportunities').key,'volunteer.opportunities');
  assert.ok(NOT_SWITCHABLE.some(rule=>rule.test('/api/volunteer-apply/x')));
+});
+
+test('every staff route is listed for the Volunteer module',()=>{
+ const {routes}=CAPABILITY_CATALOG.find(item=>item.code==='volunteer').implementation;
+ for(const path of ['','/page','/:applicationId/approve','/:applicationId/decline','/:applicationId/remove-details'])
+  assert.ok(routes.includes('/api/volunteer/applications'+path),path||'/');
 });

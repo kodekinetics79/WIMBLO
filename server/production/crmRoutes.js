@@ -194,6 +194,10 @@ export function installCrmRoutes(app,{crmService,crmReportingService=null,crmImp
       res.set('Cache-Control','private, no-store');
       res.json(await audit.list(req.productionSession,req.query));
     });
+    app.get('/api/crm/audit/platform',requireTenantSession,requireRecentAuthentication,async(req,res)=>{
+      res.set('Cache-Control','private, no-store');
+      res.json(await audit.listPlatformActions(req.productionSession));
+    });
   }
   const context=req=>({tenantId:req.productionSession.tenantId,actorRole:req.productionSession.membership.role,actorIdentityId:req.productionSession.identityId,auditSession:req.productionSession});
 

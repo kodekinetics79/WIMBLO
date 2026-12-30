@@ -1,11 +1,11 @@
-// Volunteer applications (108): a public "apply to volunteer" page, and what members of the public sent through it. The
+// Volunteer applications (109): a public "apply to volunteer" page, and what members of the public sent through it. The
 // public request has no signed-in person and no CRM record is made for it. Staff approve it onto a person they choose or
 // create, or decline it, which removes what the applicant wrote.
 // To renumber: change VERSION here and the version-pinned tests.
 import {line} from './onlineGivingMigrations.js';
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
-const VERSION=108;
+const VERSION=109;
 const TABLES=['volunteer_application_pages','volunteer_applications'];
 const PAYMENT_CHECK='OR public.wimblo_crm_import_payment_dependency(requested_party)';
 

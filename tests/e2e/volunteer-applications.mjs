@@ -80,7 +80,9 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,cycle,helper
   await panel(owner).locator('summary',{hasText:'Approved applications'}).press('Enter');
   await panel(owner).locator('details').filter({hasText:'Approved applications'}).getByText('ada@example.invalid',{exact:false}).waitFor();
   await button(panel(owner),'Remove details of Ada Okafor').press('Enter');
-  await checkPanel(owner,panel(owner),{allowStatusGlyphs:true});
+  await panel(owner).getByText('not on their person record will be lost',{exact:false}).waitFor();
+  // Only the confirmation: the whole panel is taller than the screen, so its top would sit under the sticky bar.
+  await checkPanel(owner,panel(owner).getByRole('group',{name:'Remove details of Ada Okafor'}));
   await noOverflow(owner);
   const removed=responseFor(owner,root+'/'+listed.applications[0].applicationId+'/remove-details','POST');
   await button(panel(owner),'Remove what they sent').press('Enter');
@@ -88,7 +90,7 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,cycle,helper
   await panel(owner).getByText('Details removed',{exact:true}).waitFor();
   await panel(owner).locator('summary',{hasText:'Page settings'}).press('Enter');
   await panel(owner).getByRole('spinbutton').waitFor();
-  await checkPanel(owner,panel(owner),{allowStatusGlyphs:true});
+  await checkPanel(owner,panel(owner).locator('details').filter({hasText:'Page settings'}));
   await noOverflow(owner);
   await shot(owner,size+'-5b-removed-and-settings');
  }catch(error){console.error('Visitor step failed:',error.stack);throw error;}
@@ -100,6 +102,8 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,cycle,helper
  const again=await open(owner,mobile);
  assert.equal(again.applications[0].matches.length,1);
  await button(panel(owner),'Approve Ada Okafor as Ada Okafor').waitFor();
+ await panel(owner).getByText('does not add their email or phone',{exact:false}).waitFor();
+ await shot(owner,size+'-5c-existing-record');
  await button(panel(owner),'Decline Ada Okafor').press('Enter');
  await panel(owner).getByText('This cannot be undone.',{exact:false}).waitFor();
  await checkPanel(owner,panel(owner),{allowStatusGlyphs:true});

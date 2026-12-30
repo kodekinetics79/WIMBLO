@@ -242,25 +242,27 @@ test('a new record is not made over a taken email, and a taken phone is left off
  await apply({email:'free@example.invalid',phone:'0700 900 1234'});
  const next=(await a.waiting())[1];
  const result=await a.approve(next.applicationId,{createRecord:true});
- assert.equal(result.phoneSkipped,true);
+ assert.deepEqual(result.notAdded,['phone']);
  assert.deepEqual(await admin('SELECT type,normalized_value FROM contact_points WHERE party_id=$1',[result.partyId]),[{type:'email',normalized_value:'free@example.invalid'}]);
  await assert.rejects(a.approve(next.applicationId,{createRecord:true}),told(/already decided/));
 });
 
-test('linking adds the email and phone the record lacks, and staff keep seeing what was sent',async t=>{
+// The applicant's address is unproven, and the donor portal signs in whoever holds an address on a record.
+test('linking changes no contact point of the existing person, and staff are told what was not added',async t=>{
  const {charity,admin}=await setup(t),a=await charity(),{apply}=await a.open();
  const bare=await a.person('Bare'),full=await a.person('Full');
  await a.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email','kept@example.invalid','kept@example.invalid',true)",[a.tenantId,randomUUID(),full]);
- const contacts=party=>admin('SELECT type,normalized_value,is_primary FROM contact_points WHERE party_id=$1 ORDER BY type,normalized_value',[party]);
+ const contacts=()=>admin('SELECT * FROM contact_points WHERE tenant_id=$1 ORDER BY contact_id',[a.tenantId]);
+ const before=await contacts();
  await apply({phone:'0700 900 111',message:'Mornings.'});
- await apply({email:'two@example.invalid',phone:'0700 900 111'});
+ await apply({email:'kept@example.invalid'});
  const [one,two]=await a.waiting();
- await a.approve(one.applicationId,{partyId:bare});
- assert.deepEqual(await contacts(bare),[{type:'email',normalized_value:'ada@example.invalid',is_primary:true},{type:'phone',normalized_value:'0700900111',is_primary:true}]);
- await a.approve(two.applicationId,{partyId:full});
- assert.deepEqual(await contacts(full),[{type:'email',normalized_value:'kept@example.invalid',is_primary:true}],'their own email stays; the taken phone is not added');
- const sent=(await a.list()).approved.find(x=>x.applicationId===one.applicationId);
- assert.deepEqual([sent.email,sent.phone,sent.message,sent.name],['ada@example.invalid','0700 900 111','Mornings.','Ada Okafor']);
+ assert.deepEqual((await a.approve(one.applicationId,{partyId:bare})).notAdded,['email','phone']);
+ assert.equal((await a.approve(two.applicationId,{partyId:full})).notAdded,undefined,'what the record already has is not reported');
+ assert.deepEqual(await contacts(),before);
+ const list=(await a.list()).approved,sent=list.find(x=>x.applicationId===one.applicationId);
+ assert.deepEqual([sent.email,sent.phone,sent.message,sent.name,sent.notAdded],['ada@example.invalid','0700 900 111','Mornings.','Ada Okafor',['email','phone']]);
+ assert.deepEqual(list.find(x=>x.applicationId===two.applicationId).notAdded,[]);
 });
 
 test('an import that created a person with an approved application cannot be reversed',async t=>{
@@ -274,8 +276,6 @@ test('an import that created a person with an approved application cannot be rev
   VALUES($1,'test','people','1',$2,$3,1,$4)`,[a.tenantId,partyId,hash,batchId]);
  const reversible=()=>a.q('SELECT public.wimblo_crm_import_assert_party_reversible($1,$2)',[a.tenantId,partyId]);
  await reversible();
- // Their address is already on another record, so linking adds nothing that would hold the import on its own.
- await a.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email','ada@example.invalid','ada@example.invalid')",[a.tenantId,randomUUID(),await a.person('Other')]);
  await apply();
  const [application]=await a.waiting();
  await a.approve(application.applicationId,{partyId});
