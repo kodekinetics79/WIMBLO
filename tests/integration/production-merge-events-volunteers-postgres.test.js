@@ -52,6 +52,7 @@ const SINCE_101=/donor_(portal|sign_ins|sessions|party|email|proof)/;
 const SINCE_102=/crm_automation_/;
 const SINCE_105=/grant_expenditures|grant_outcomes|grant_outcome_results/;
 const SINCE_107=/opportunity_gift_links/;
+const SINCE_108=/workspace_operator_actions/;
 async function fixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`mergeev_o_${stamp}`,runtimeRole=`mergeev_t_${stamp}`;
@@ -73,7 +74,7 @@ async function fixture(t,{upTo}={}){
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant)&&!SINCE_105.test(grant)&&!SINCE_107.test(grant))await s.query(grant);});
+ for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant)&&!SINCE_105.test(grant)&&!SINCE_107.test(grant)&&!SINCE_108.test(grant))await s.query(grant);});
  const tenantPool=poolFor(databases[0],runtimeRole);
  const clock=()=>new Date(),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
@@ -556,7 +557,7 @@ test('a version 83 database with events, volunteering, receipts, documents and t
  for(const table of ['event_sessions','event_registrations','event_sponsorships','event_sponsorship_actions','event_follow_ups','volunteer_signups','volunteer_hour_events','volunteer_self_access','fundraising_receipts','crm_document_scans','crm_documents','crm_tasks'])assert.ok(before[table]?.length,`${table} has data before the upgrade`);
  await f.owner.withAdminSession(async s=>{
   const upgrade=await applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)});assert.deepEqual(upgrade.applied.map(m=>m.version),[84]);
-  for(const grant of applicationRoleGrants(f.runtimeRole))if(!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant)&&!SINCE_105.test(grant)&&!SINCE_107.test(grant))await s.query(grant);
+  for(const grant of applicationRoleGrants(f.runtimeRole))if(!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant)&&!SINCE_105.test(grant)&&!SINCE_107.test(grant)&&!SINCE_108.test(grant))await s.query(grant);
  });
  assert.deepEqual(await snapshot(),before);
  const again=await f.owner.withAdminSession(s=>applyMigrations(s,{list:MIGRATIONS.filter(m=>m.version<=84)}));

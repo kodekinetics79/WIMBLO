@@ -169,6 +169,8 @@ The console at `/platform` lists every workspace (name, status, member count, mo
 
 Limits: a switched-off function's data can still appear on screens that combine several functions (home, a person's page, cross-module reports); menu entries stay visible with a notice on the screen; the donation-report email worker is not covered (no worker runs today). To undo, set the function back to On. Switches are operator controls, so a workspace backup does not carry them: a restored workspace starts with everything On.
 
+"Users" on a workspace row (schema 108) shows each member's name, email, role and status, after the operator gives a reason. From it the operator can email a member their own password reset link, sign them out of that workspace, deactivate them or bring them back. The link goes only to the member; it is never shown to the operator, and is not offered when email delivery is not configured or the member has no authenticator. Actions (not looking) need an operator sign-in from the last 15 minutes. The last active owner cannot be deactivated. Each view and action is in the platform activity log, and the workspace's owners and administrators see it on their Audit log screen under "Actions by Wimblo operators". The list shows at most 500 members.
+
 Operators are a separate identity from any workspace member. Grant and revoke them only from an operator environment holding the migration credential:
 
 Read the secrets with a silent prompt (see "Operator commands and secrets"), run the command, then unset them. `revoke` needs only `MIGRATION_DATABASE_URL`.

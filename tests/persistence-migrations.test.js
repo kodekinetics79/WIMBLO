@@ -229,6 +229,8 @@ test('the application role receives only the grants it needs, and its name is va
   // Automation: two narrowed tables and one column update grant.
   +2+1
   // Opportunity gift links: one narrowed table.
+  +1
+  // What operators did to this workspace's users: one function.
   +1);
  assert.ok(grants.includes('GRANT USAGE ON SCHEMA wimblo_platform TO wimblo_app'));
  for(const table of TENANT_TABLES.filter(name=>!['tenants','object_metadata','crm_party_merges','crm_report_schedules','crm_notices','sales_products'].includes(name))){
