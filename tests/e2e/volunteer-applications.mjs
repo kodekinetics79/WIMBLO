@@ -67,22 +67,35 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,cycle,helper
 
   await owner.reload();
   const listed=await open(owner,mobile);
-  assert.equal(listed.applications.length,1);
+  // Both sends are waiting: the page answered them alike.
+  assert.equal(listed.applications.length,2);
   await panel(owner).getByText('Weekends suit me.').waitFor();
   await checkPanel(owner,panel(owner),{allowStatusGlyphs:true});
   await shot(owner,size+'-4-waiting');
   const approved=responseFor(owner,root+'/'+listed.applications[0].applicationId+'/approve','POST');
-  await button(panel(owner),'Create a new record and approve Ada Okafor').press('Enter');
+  await button(panel(owner),'Create a new record and approve Ada Okafor').first().press('Enter');
   await read(approved);
   await panel(owner).getByRole('status').filter({hasText:'Approved. Ada Okafor can now be signed up for shifts.'}).waitFor();
   await shot(owner,size+'-5-approved');
-
-  // Once decided, the same person may apply again, and the record made above is offered.
-  await send(form,address,'A second go.','ada@example.invalid');
+  await panel(owner).locator('summary',{hasText:'Approved applications'}).press('Enter');
+  await panel(owner).locator('details').filter({hasText:'Approved applications'}).getByText('ada@example.invalid',{exact:false}).waitFor();
+  await button(panel(owner),'Remove details of Ada Okafor').press('Enter');
+  await checkPanel(owner,panel(owner),{allowStatusGlyphs:true});
+  await noOverflow(owner);
+  const removed=responseFor(owner,root+'/'+listed.applications[0].applicationId+'/remove-details','POST');
+  await button(panel(owner),'Remove what they sent').press('Enter');
+  await read(removed);
+  await panel(owner).getByText('Details removed',{exact:true}).waitFor();
+  await panel(owner).locator('summary',{hasText:'Page settings'}).press('Enter');
+  await panel(owner).getByRole('spinbutton').waitFor();
+  await checkPanel(owner,panel(owner),{allowStatusGlyphs:true});
+  await noOverflow(owner);
+  await shot(owner,size+'-5b-removed-and-settings');
  }catch(error){console.error('Visitor step failed:',error.stack);throw error;}
  finally{await visitor.close();}
  assert.deepEqual(errors,[]);
 
+ // The second one is still waiting, and now the record made above is offered for it.
  await owner.reload();
  const again=await open(owner,mobile);
  assert.equal(again.applications[0].matches.length,1);
@@ -101,7 +114,7 @@ async function exercise(owner,viewer,account,mobile,recipient,inbox,cycle,helper
  assert.equal(await panel(viewer).count(),0);
  assert.equal(await viewer.evaluate(async path=>(await fetch(path)).status,root),403);
  await noOverflow(viewer);
- return {turnedOn:true,applied:true,sameReply:true,approved:true,matched:true,declined:true,viewerDenied:true,keyboard:true,noOverflow:true};
+ return {turnedOn:true,applied:true,sameReply:true,approved:true,detailsRemoved:true,matched:true,declined:true,viewerDenied:true,keyboard:true,noOverflow:true};
 }
 
 export const runVolunteerApplications=options=>runWorkspace(options,exercise,{includeVolunteer:true});

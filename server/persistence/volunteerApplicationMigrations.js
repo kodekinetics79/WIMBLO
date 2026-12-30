@@ -3,10 +3,11 @@
 // create, or decline it, which removes what the applicant wrote.
 // To renumber: change VERSION here and the version-pinned tests.
 import {line} from './onlineGivingMigrations.js';
-import {driftCheck,repin} from './partyMergeMigrations.js';
+import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
 const VERSION=108;
 const TABLES=['volunteer_application_pages','volunteer_applications'];
+const PAYMENT_CHECK='OR public.wimblo_crm_import_payment_dependency(requested_party)';
 
 const pages=`CREATE TABLE volunteer_application_pages(
   tenant_id uuid NOT NULL,
@@ -22,8 +23,9 @@ const pages=`CREATE TABLE volunteer_application_pages(
   FOREIGN KEY (tenant_id,actor_identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT
  )`;
 
-// new: waiting for staff. approved: linked to a person. declined: only the fact that someone applied and was declined is
-// left; the check below holds that nothing the applicant wrote remains.
+// new: waiting for staff. approved: linked to a person; an owner or administrator may later remove what was sent.
+// declined: only the fact that someone applied and was declined is left. The checks below hold that nothing the applicant
+// wrote remains in a declined or removed row.
 const applications=`CREATE TABLE volunteer_applications(
   tenant_id uuid NOT NULL,
   application_id uuid NOT NULL,
@@ -39,8 +41,9 @@ const applications=`CREATE TABLE volunteer_applications(
   decided_by_identity_id uuid,
   decided_at timestamptz CHECK (isfinite(decided_at)),
   PRIMARY KEY (tenant_id,application_id),
-  CHECK (num_nulls(first_name,last_name,email)=CASE WHEN status='declined' THEN 3 ELSE 0 END),
-  CHECK (status<>'declined' OR (phone IS NULL AND message IS NULL)),
+  CHECK (CASE status WHEN 'new' THEN num_nulls(first_name,last_name,email)=0 WHEN 'declined' THEN num_nulls(first_name,last_name,email)=3
+   ELSE num_nulls(first_name,last_name,email) IN (0,3) END),
+  CHECK (first_name IS NOT NULL OR (phone IS NULL AND message IS NULL)),
   CHECK ((status='approved')=(party_id IS NOT NULL)),
   CHECK (num_nulls(decided_by_identity_id,decided_at)=CASE WHEN status='new' THEN 2 ELSE 0 END),
   FOREIGN KEY (tenant_id) REFERENCES volunteer_application_pages(tenant_id) ON DELETE RESTRICT,
@@ -77,15 +80,18 @@ const pageGuard=`CREATE FUNCTION public.wimblo_crm_volunteer_page_guard() RETURN
   END IF;
   IF TG_OP='INSERT' THEN
    IF NEW.version<>1 THEN ${refuse('A new application page starts at version 1')} END IF;
-  ELSIF (NEW.tenant_id,NEW.public_slug,NEW.created_at) IS DISTINCT FROM (OLD.tenant_id,OLD.public_slug,OLD.created_at)
+  ELSIF (NEW.tenant_id,NEW.created_at) IS DISTINCT FROM (OLD.tenant_id,OLD.created_at)
     OR NEW.version<>OLD.version+1 THEN
    ${refuse('The application page has changed')}
   END IF;
   RETURN NEW;
  END $fn$`;
 
-// Every tenant write queues at wimblo_crm_write_gate(), so the daily count cannot race. It counts every address, new or
-// already waiting, so a full day looks the same for both.
+// Every tenant write queues at wimblo_crm_write_gate(), so the counts cannot race. The daily limit counts what arrived in
+// the last day and is still waiting, so deciding makes room. It is checked before the per-address limit, so a full day
+// answers every address alike; an address keeps at most three waiting and the next one is dropped with the same reply.
+// What remains: someone who knows an address can take its three places, and a caller able to fill the day's limit could
+// infer that an address already has three waiting, because a dropped one takes no room.
 const applicationGuard=`CREATE FUNCTION public.wimblo_crm_volunteer_application_guard() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
  DECLARE
   ${start}
@@ -103,13 +109,28 @@ const applicationGuard=`CREATE FUNCTION public.wimblo_crm_volunteer_application_
      OR NEW.created_at IS DISTINCT FROM transaction_timestamp() OR NEW.consented_at IS DISTINCT FROM transaction_timestamp() THEN
     ${refuse('An application requires an open page')}
    END IF;
-   IF (SELECT count(*) FROM public.volunteer_applications a WHERE a.tenant_id=NEW.tenant_id
+   IF (SELECT count(*) FROM public.volunteer_applications a WHERE a.tenant_id=NEW.tenant_id AND a.status='new'
      AND a.created_at>NEW.created_at-interval '24 hours')>=page.daily_limit THEN
     ${refuse('The page has reached its daily limit','volunteer_apply_daily_limit')}
+   END IF;
+   IF (SELECT count(*) FROM public.volunteer_applications a WHERE a.tenant_id=NEW.tenant_id AND a.status='new' AND a.email=NEW.email)>=3 THEN
+    RETURN NULL;
    END IF;
    RETURN NEW;
   END IF;
 
+  -- The one change to a decided application: removing what an approved applicant sent.
+  IF OLD.status='approved' THEN
+   IF coalesce(public.wimblo_crm_customization_role(actor),'') NOT IN ('owner','admin') OR NOT ${moduleOn} THEN
+    RAISE EXCEPTION 'Removing applicant details requires administrator and module access' USING ERRCODE='42501';
+   END IF;
+   IF OLD.email IS NULL OR num_nonnulls(NEW.first_name,NEW.last_name,NEW.email,NEW.phone,NEW.message)<>0
+     OR (NEW.tenant_id,NEW.application_id,NEW.status,NEW.created_at,NEW.consented_at,NEW.party_id,NEW.decided_by_identity_id,NEW.decided_at)
+      IS DISTINCT FROM (OLD.tenant_id,OLD.application_id,OLD.status,OLD.created_at,OLD.consented_at,OLD.party_id,OLD.decided_by_identity_id,OLD.decided_at) THEN
+    ${refuse('The application was already decided')}
+   END IF;
+   RETURN NEW;
+  END IF;
   IF NEW.decided_by_identity_id IS DISTINCT FROM actor OR coalesce(public.wimblo_crm_customization_role(actor),'') NOT IN ('owner','admin','staff')
     OR NOT ${moduleOn} THEN
    RAISE EXCEPTION 'Deciding an application requires staff and module access' USING ERRCODE='42501';
@@ -141,8 +162,7 @@ export const volunteerApplicationMigrations=migration=>[
  migration(VERSION,'crm-volunteer-applications',[
   driftCheck('volunteer applications'),
   pages,applications,
-  // One waiting application per address: sending the form again changes nothing and is answered the same.
-  `CREATE UNIQUE INDEX volunteer_applications_waiting ON volunteer_applications(tenant_id,email) WHERE status='new'`,
+  `CREATE INDEX volunteer_applications_waiting ON volunteer_applications(tenant_id,email) WHERE status='new'`,
   `CREATE INDEX volunteer_applications_listed ON volunteer_applications(tenant_id,status,created_at,application_id)`,
   publicPage,pageGuard,applicationGuard,
   ...TABLES.flatMap(protect),
@@ -150,6 +170,9 @@ export const volunteerApplicationMigrations=migration=>[
   `CREATE TRIGGER volunteer_application_guard BEFORE INSERT OR UPDATE OR DELETE ON volunteer_applications FOR EACH ROW EXECUTE FUNCTION public.wimblo_crm_volunteer_application_guard()`,
   ...['wimblo_crm_volunteer_page(text)','wimblo_crm_volunteer_page_guard()','wimblo_crm_volunteer_application_guard()']
    .map(signature=>`REVOKE ALL ON FUNCTION public.${signature} FROM PUBLIC`),
+  // Reversing an import must not retire a person an approved application is linked to.
+  patchFunction('public.wimblo_crm_import_assert_party_reversible(uuid,uuid)',PAYMENT_CHECK,`${PAYMENT_CHECK}
+      OR EXISTS (SELECT 1 FROM public.volunteer_applications WHERE tenant_id=requested_tenant AND party_id=requested_party)`),
   repin(VERSION)
  ])
 ];

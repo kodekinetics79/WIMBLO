@@ -23,7 +23,7 @@ form.addEventListener('submit',async event=>{
   show('firstName',value('firstName')?'':'Enter your first name.'),
   show('lastName',value('lastName')?'':'Enter your last name.'),
   show('email',/^[^\s@]+@[^\s@]+$/.test(value('email'))?'':'Enter an email address such as name@example.org.'),
-  show('phone',/^$|^\+?[\d(][\d ().-]{5,38}$/.test(value('phone'))?'':'Enter a phone number using digits, spaces and + ( ) - only, or leave it empty.'),
+  show('phone',/^$|^\+?[\d(][\d ().-]{5,38}$/.test(value('phone'))&&(!value('phone')||value('phone').replace(/\D/g,'').length>=6)?'':'Enter a phone number using digits, spaces and + ( ) - only, or leave it empty.'),
   show('message',''),
   show('consent',form.elements.consent.checked?'':'Tick the box to agree before sending.')
  ].find(Boolean);

@@ -7,17 +7,22 @@ const line=(min,max)=>z.string().refine(value=>value.isWellFormed()).regex(contr
  .refine(value=>[...value].length>=min&&[...value].length<=max);
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
 const slugShape=z.string().min(8).max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
-const phone=z.string().trim().max(40).regex(/^$|^\+?[\d(][\d ().-]{5,38}$/).optional().transform(value=>value||null);
+const phone=z.string().trim().max(40).regex(/^$|^\+?[\d(][\d ().-]{5,38}$/).refine(value=>!value||value.replace(/\D/g,'').length>=6)
+ .optional().transform(value=>value||null);
 const message=z.string().max(2000).refine(value=>value.isWellFormed()).transform(value=>value.replaceAll('\r\n','\n').trim())
  .refine(value=>[...value].length<=1000&&value.split('\n').every(part=>controls.test(part))).optional().transform(value=>value||null);
 const applicant=z.object({firstName:line(1,80),lastName:line(1,100),
  email:line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value)).transform(value=>value.toLowerCase()),
  phone,message,consent:z.literal(true)}).strict();
+const offset=z.string().regex(/^\d{1,6}$/).transform(Number).optional();
 const commands={
- page:z.object({status:z.enum(['open','closed']),expectedVersion:z.number().int().min(0).max(2147483646)}).strict(),
+ list:z.object({offset,approvedOffset:offset}).strict(),
+ page:z.object({status:z.enum(['open','closed']),expectedVersion:z.number().int().min(0).max(2147483646),
+  dailyLimit:z.number().int().min(1).max(10000).optional(),newAddress:z.literal(true).optional()}).strict(),
  approve:z.union([z.object({partyId:uuid}).strict(),z.object({createRecord:z.literal(true)}).strict()]),
  decline:z.object({}).strict()
 };
+commands.removeDetails=commands.decline;
 const FIELDS={firstName:'Enter your first name.',lastName:'Enter your last name.',email:'Enter an email address such as name@example.org.',
  phone:'Enter a phone number using digits, spaces and + ( ) - only, or leave it empty.',message:'Keep your message to 1000 characters.',
  consent:'Tick the box to agree before sending.'};
@@ -56,7 +61,10 @@ export function createVolunteerApplicationService({repository,open=async()=>true
    await repository.submit({tenantId:page.tenantId,slug,...details});
    return {received:true};
   },
-  list({auth}){authorize(auth,STAFF);return repository.list({auth});},
+  list({auth,query}){
+   authorize(auth,STAFF);
+   return repository.list({auth,...parse(commands.list,query??{},'Unexpected volunteer query.')});
+  },
   setPage({auth,body}){
    authorize(auth,['owner','admin']);
    return repository.setPage({auth,...parse(commands.page,body,'Check the page setting and try again.')});
@@ -70,6 +78,11 @@ export function createVolunteerApplicationService({repository,open=async()=>true
    authorize(auth,STAFF);
    parse(commands.decline,body??{},'Check the request.');
    return repository.decline({auth,applicationId:parse(uuid,applicationId,'Choose an application.')});
+  },
+  removeDetails({auth,applicationId,body}){
+   authorize(auth,['owner','admin']);
+   parse(commands.removeDetails,body??{},'Check the request.');
+   return repository.removeDetails({auth,applicationId:parse(uuid,applicationId,'Choose an application.')});
   }
  });
 }

@@ -137,7 +137,7 @@ export function applicationRoleGrants(role){
   ...[...APPLICATION_TABLES,...EVENT_TABLES,...VOLUNTEER_TABLES,...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...ONLINE_GIVING_TABLES,...REGISTRATION_TABLES,...DONOR_TABLES,...AUTOMATION_TABLES,...INTELLIGENCE_TABLES].flatMap(table=>[`REVOKE ALL PRIVILEGES ON ${table} FROM ${name}`,`GRANT SELECT, INSERT ON ${table} TO ${name}`]),
   `GRANT UPDATE (status, version, closed_at) ON volunteer_opportunities TO ${name}`,
   `GRANT UPDATE (status, version, cancelled_at, cancellation_reason) ON volunteer_signups TO ${name}`,
-  `GRANT UPDATE (status, daily_limit, version, actor_identity_id, updated_at) ON volunteer_application_pages TO ${name}`,
+  `GRANT UPDATE (status, public_slug, daily_limit, version, actor_identity_id, updated_at) ON volunteer_application_pages TO ${name}`,
   `GRANT UPDATE (status, first_name, last_name, email, phone, message, party_id, decided_by_identity_id, decided_at) ON volunteer_applications TO ${name}`,
   `GRANT UPDATE (status, version) ON event_sessions TO ${name}`,
   `GRANT UPDATE (status, version, checked_in_at, cancelled_at, cancel_reason) ON event_registrations TO ${name}`,
@@ -387,7 +387,7 @@ export async function assertRowLevelSecurityEffective(session){
  const probes=[
   ...[...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...INTELLIGENCE_TABLES,'giving_accounts','online_donation_events','event_online_events','donor_portal_events','crm_automation_tasks'].map(target=>({target,privilege:'UPDATE'})),
   ...['tenant_id','rule'].map(column_name=>({target:'crm_automation_rules',column_name,privilege:'UPDATE'})),
-  ...['tenant_id','public_slug','created_at'].map(column_name=>({target:'volunteer_application_pages',column_name,privilege:'UPDATE'})),
+  ...['tenant_id','created_at'].map(column_name=>({target:'volunteer_application_pages',column_name,privilege:'UPDATE'})),
   ...['tenant_id','application_id','created_at','consented_at'].map(column_name=>({target:'volunteer_applications',column_name,privilege:'UPDATE'})),
   ...['tenant_id','event_id','public_slug','created_at'].map(column_name=>({target:'event_public_pages',column_name,privilege:'UPDATE'})),
   ...['tenant_id','online_id','event_id','ticket_type_id','name','email','amount_minor','currency','held_until','request_key','provider_account_id','created_at'].map(column_name=>({target:'event_online_registrations',column_name,privilege:'UPDATE'})),

@@ -35,13 +35,13 @@ function setup(reply,props={write:true,admin:true}){
  const button=label=>find(tree(),n=>n.type==='button'&&(n.props.children===label||n.props['aria-label']===label));
  const click=async label=>{const el=button(label);assert.ok(el,label);assert.ok(!el.props.disabled,label);await el.props.onClick();await tick();};
  const mount=async()=>{tree();effects[0]();await tick();};
- return {calls,click,button,mount,html:()=>renderToStaticMarkup(tree())};
+ return {calls,click,button,mount,tree,html:()=>renderToStaticMarkup(tree())};
 }
 
 test('staff see the address, what each person sent and the records with the same email',async()=>{
  const h=setup(()=>data());await h.mount();
  const html=h.html();
- for(const words of ['Ada Okafor','ada@example.invalid','0700 900123','Weekends.','/volunteer-apply/helpers-0123456789ab','Turn off page','Ada O.','Create a new record','Decline'])
+ for(const words of ['Ada Okafor','ada@example.invalid','0700 900123','Weekends.','/volunteer-apply/helpers-0123456789ab','Turn off page','Ada O.','Decline'])
   assert.ok(html.includes(words),words);
 });
 
@@ -49,8 +49,14 @@ test('approving onto a matching record, or a new one, sends that choice and relo
  const h=setup(()=>data());await h.mount();
  await h.click('Approve Ada Okafor as Ada O.');
  assert.deepEqual(h.calls.map(c=>[c.method,c.path,c.body]).slice(1,3),[['POST',`/volunteer/applications/${applicationId}/approve`,{partyId}],['GET','/volunteer/applications',undefined]]);
+ assert.equal(h.button('Create a new record and approve Ada Okafor'),undefined,'their email is already on that record');
+});
+
+test('with no record for the email, a new one can be made, and a phone left off is said',async t=>{
+ const h=setup((path,options)=>options.method==='POST'?{phoneSkipped:true}:data({applications:[{...application,matches:[]}]}));await h.mount();
  await h.click('Create a new record and approve Ada Okafor');
- assert.deepEqual(h.calls[3].body,{createRecord:true});
+ assert.deepEqual(h.calls[1].body,{createRecord:true});
+ assert.match(h.html(),/phone number already belongs to another record/);
 });
 
 test('declining is confirmed first',async()=>{
@@ -79,7 +85,7 @@ test('a refusal is shown in words, without the applicant having been changed',as
   return data();
  });
  await h.mount();
- await h.click('Create a new record and approve Ada Okafor');
+ await h.click('Approve Ada Okafor as Ada O.');
  assert.match(h.html(),/read-only for your workspace/);
 });
 
@@ -106,4 +112,41 @@ test('the Volunteers list offers applications to people who may change it, not t
 test('the day something was sent is the workspace day, not the browser day',async()=>{
  const h=setup(()=>data({applications:[{...application,receivedAt:'2027-01-02T22:30:00.000Z'}]}),{write:true,admin:true,locale:'en-GB',timeZone:'Asia/Riyadh'});
  await h.mount();assert.match(h.html(),/3 Jan 2027/);
+});
+
+const approved=over=>({applicationId,name:'Ada Okafor',partyId,decidedAt:'2027-01-03T10:00:00.000Z',email:'ada@example.invalid',phone:'0700 900123',message:'Mornings.',detailsRemoved:false,...over});
+
+test('approved applications keep what was sent, and only an administrator removes it, after confirming',async()=>{
+ const h=setup(()=>data({applications:[],approved:[approved()]}));await h.mount();
+ for(const words of ['ada@example.invalid','0700 900123','Mornings.'])assert.ok(h.html().includes(words),words);
+ await h.click('Remove details of Ada Okafor');
+ assert.equal(h.calls.length,1);
+ await h.click('Remove what they sent');
+ assert.deepEqual(h.calls[1],{path:`/volunteer/applications/${applicationId}/remove-details`,method:'POST',body:{}});
+ const staff=setup(()=>data({approved:[approved()]}),{write:true,admin:false});await staff.mount();
+ assert.equal(staff.button('Remove details of Ada Okafor'),undefined);
+ const gone=setup(()=>data({approved:[approved({email:null,phone:null,message:null,detailsRemoved:true})]}));await gone.mount();
+ assert.match(gone.html(),/Details removed/);
+ assert.equal(gone.button('Remove details of Ada Okafor'),undefined);
+});
+
+test('an administrator changes the daily limit and replaces the address after confirming',async()=>{
+ const h=setup(()=>data({page:{status:'open',slug:'helpers-0123456789ab',version:3,dailyLimit:100}}));await h.mount();
+ find(h.tree(),n=>n.type==='input'&&n.props.type==='number').props.onChange({target:{value:'25'}});
+ await find(h.tree(),n=>n.type==='form').props.onSubmit({preventDefault(){}});await tick();
+ assert.deepEqual(h.calls[1].body,{status:'open',expectedVersion:3,dailyLimit:25});
+ await h.click('Get a new address');
+ assert.equal(h.calls.length,3);
+ await h.click('Replace the address');
+ assert.deepEqual(h.calls[3].body,{status:'open',expectedVersion:3,newAddress:true});
+});
+
+test('applications past the first page are reachable',async()=>{
+ const h=setup(path=>data({more:!path.includes('offset=50'),approvedMore:true}));await h.mount();
+ await h.click('Newer applications');
+ assert.equal(h.calls.at(-1).path,'/volunteer/applications?offset=50');
+ await h.click('Earlier approvals');
+ assert.equal(h.calls.at(-1).path,'/volunteer/applications?offset=50&approvedOffset=20');
+ await h.click('Older applications');
+ assert.equal(h.calls.at(-1).path,'/volunteer/applications?approvedOffset=20');
 });

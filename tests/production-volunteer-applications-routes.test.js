@@ -14,7 +14,7 @@ const config={processRole:'web',appOrigin:origin,cookieName:'wimblo_session',mfa
 const pool=()=>({healthy:async()=>true,withAdminSession:async()=>assert.fail('no database'),withTransaction:async()=>assert.fail('no database'),end:async()=>{}});
 const person=(more={})=>({firstName:'Ada',lastName:'Okafor',email:'Ada@Example.invalid',consent:true,...more});
 
-async function setup(t,{open=async()=>true,full=false}={}){
+async function setup(t,{open=async()=>true,full=false,clock}={}){
  const submitted=[],known=new Set();
  const repository={
   publicPage:async slug=>slug==='helpers-0123456789ab'?{tenantId,name:'Riverside <Trust>'}:null,
@@ -26,7 +26,7 @@ async function setup(t,{open=async()=>true,full=false}={}){
   }
  };
  const service=createVolunteerApplicationService({repository,open});
- const app=createProductionApp({config,controlPool:pool(),tenantPool:pool(),log:()=>{},services:{identityService:{},mfaService:{},
+ const app=createProductionApp({config,...(clock?{clock}:{}),controlPool:pool(),tenantPool:pool(),log:()=>{},services:{identityService:{},mfaService:{},
   sessionService:{cookieName:'wimblo_session',authenticate:async()=>null},moduleService:{},volunteerApplicationService:service}});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
  const send=async(path,{method='GET',body,headers={}}={})=>{
@@ -44,6 +44,7 @@ test('the page is plain HTML with its script and style as files, and escapes the
  assert.match(page.text,/Riverside &lt;Trust&gt;/);
  assert.match(page.text,/<script src="\/volunteer-apply\/assets\/apply\.js" defer>/);
  assert.doesNotMatch(page.text,/<script>|onsubmit=|style=/);
+ assert.match(page.text,/<form id="apply" method="post"/);
  for(const name of ['firstName','lastName','email','phone','message','consent'])assert.match(page.text,new RegExp(`name="${name}"`));
  assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
  assert.equal((await send('/volunteer-apply/assets/apply.js')).status,200);
@@ -68,12 +69,22 @@ test('the public form is rate limited by address',async t=>{
  assert.equal(submitted.length,10);
 });
 
+test('one address may send ten a day, however they are spread out',async t=>{
+ let now=Date.parse('2027-01-02T00:00:00Z');
+ const {apply,submitted}=await setup(t,{clock:()=>new Date(now)});
+ for(let n=0;n<10;n++){assert.equal((await apply(person({email:`p${n}@example.invalid`}))).status,200);now+=10*60_000;}
+ assert.equal((await apply()).status,429);
+ assert.equal(submitted.length,10);
+ now+=24*60*60_000;
+ assert.equal((await apply()).status,200);
+});
+
 test('a request from another site, or with too much or the wrong thing in it, is refused and stored nowhere',async t=>{
  const {apply,submitted}=await setup(t);
  assert.equal((await apply(person(),{})).status,403);
  assert.equal((await apply(person(),{Origin:'https://elsewhere.example'})).status,403);
  for(const body of [person({consent:false}),person({firstName:''}),person({email:'not-an-address'}),person({message:'x'.repeat(1001)}),
-  person({lastName:'a\u202eb'}),person({phone:'call me'}),person({partyId:randomUUID()})])
+  person({lastName:'a\u202eb'}),person({phone:'call me'}),person({phone:'(((( ----'}),person({partyId:randomUUID()})])
   assert.equal((await apply(body)).status,400,JSON.stringify(body).slice(0,80));
  assert.equal((await apply('{"firstName":"'+'x'.repeat(9000)+'"}')).status,413);
  assert.equal(submitted.length,0);

@@ -7,7 +7,7 @@ import {applicationPage,unavailableApplicationPage} from './applicationPage.js';
 
 const assets=fileURLToPath(new URL('./assets',import.meta.url)),shared=fileURLToPath(new URL('../giving/assets',import.meta.url));
 
-export function installVolunteerApplicationPublicRoutes(app,{service,appOrigin,pageLimit,submitLimit}){
+export function installVolunteerApplicationPublicRoutes(app,{service,appOrigin,pageLimit,submitLimit,dayLimit}){
  // Browsers always name their origin on a POST, so a request without one is refused too.
  const sameOrigin=(req,res,next)=>req.get('Origin')===appOrigin?next():res.status(403).json({error:'Origin is not allowed.',code:'ORIGIN_REFUSED'});
  app.get('/volunteer-apply/assets/give.css',(req,res)=>res.sendFile('give.css',{root:shared}));
@@ -17,7 +17,7 @@ export function installVolunteerApplicationPublicRoutes(app,{service,appOrigin,p
   if(!page)return res.status(404).send(unavailableApplicationPage());
   res.send(applicationPage({slug:req.params.slug,name:page.name}));
  });
- app.post('/api/volunteer-apply/:slug',sameOrigin,submitLimit,express.json({limit:'8kb',strict:true,type:'application/json'}),
+ app.post('/api/volunteer-apply/:slug',sameOrigin,submitLimit,dayLimit,express.json({limit:'8kb',strict:true,type:'application/json'}),
   async(req,res)=>{
    try{res.json(await service.apply(req.params.slug,req.body));}
    catch(error){
@@ -38,11 +38,12 @@ function noQuery(req,res,next){
 
 export function installVolunteerApplicationRoutes(app,{service,requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule}){
  const router=express.Router();
- const read=[requireTenantSession,requireModule('volunteer','read'),noQuery];
+ const read=[requireTenantSession,requireModule('volunteer','read')];
  const write=[requireTenantSession,requireCsrf,requireRecentAuthentication,requireModule('volunteer','write'),noQuery];
- router.get('/',...read,async(req,res)=>res.json(await service.list({auth:req.productionSession})));
+ router.get('/',...read,async(req,res)=>res.json(await service.list({auth:req.productionSession,query:req.query})));
  router.post('/page',...write,async(req,res)=>res.json(await service.setPage({auth:req.productionSession,body:req.body})));
- for(const action of ['approve','decline'])router.post('/:applicationId/'+action,...write,async(req,res)=>
-  res.json(await service[action]({auth:req.productionSession,applicationId:req.params.applicationId,body:req.body})));
+ for(const [path,action] of [['approve','approve'],['decline','decline'],['remove-details','removeDetails']])
+  router.post('/:applicationId/'+path,...write,async(req,res)=>
+   res.json(await service[action]({auth:req.productionSession,applicationId:req.params.applicationId,body:req.body})));
  app.use('/api/volunteer/applications',router);
 }

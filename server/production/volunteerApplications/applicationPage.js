@@ -14,7 +14,7 @@ ${hint?`<p class="hint" id="${name}-hint">${hint}</p>\n`:''}<input id="${name}" 
 export function applicationPage({slug,name}){
  return page(`Volunteer with ${name}`,`<p>Tell us who you are and we will be in touch.</p>
 <noscript><p class="error">This page needs JavaScript to send your application. Turn it on and reload.</p></noscript>
-<form id="apply" novalidate data-slug="${escape(slug)}">
+<form id="apply" method="post" novalidate data-slug="${escape(slug)}">
 <p id="problem" class="error" role="alert"></p>
 <p id="done" role="status" tabindex="-1"></p>
 ${input('firstName','First name','type="text" autocomplete="given-name" maxlength="80" required')}

@@ -4,6 +4,28 @@ import {zonedTime} from './workspaceTime.js';
 import './Events.css';
 
 const PATH='/volunteer/applications';
+// One approved application: what was sent, and for an administrator, removing it. A plain function, like card().
+function approvedRow({row,admin,busy,remove,choice,choose,received}){
+ const open=choice?.id===row.applicationId&&choice.mode==='remove';
+ return <li className="ev-stack" key={row.applicationId}>
+  <div className="ev-info">
+   <strong>{row.name}</strong><small>Approved {received(row.decidedAt)}</small>
+   {row.detailsRemoved?<span>Details removed</span>:<>
+    <span>{row.email}{row.phone?' · '+row.phone:''}</span>
+    {row.message?<p className="vol-description">{row.message}</p>:null}
+   </>}
+  </div>
+  {!admin||row.detailsRemoved?null:open?<div className="ev-info" role="group" aria-label={'Remove details of '+row.name}>
+   <p>Remove what {row.name} sent? The email, phone and message kept with this application are deleted. Their person record stays. This cannot be undone.</p>
+   <div className="ev-actions">
+    <button type="button" disabled={busy} onClick={()=>remove(row)}>Remove what they sent</button>
+    <button type="button" className="prod-secondary" disabled={busy} onClick={()=>choose(null)}>Keep details</button>
+   </div>
+  </div>:<div className="ev-actions"><button type="button" className="prod-secondary" disabled={busy} aria-label={'Remove details of '+row.name}
+   onClick={()=>choose({id:row.applicationId,mode:'remove'})}>Remove details</button></div>}
+ </li>;
+}
+
 // The server writes these sentences for the person reading them.
 const SAID=['FUNCTION_OFF','FUNCTION_READ_ONLY','CONFLICT_REFUSED','PARTY_MERGED','SIGN_IN_AGAIN'];
 const said=(err,otherwise)=>SAID.includes(err?.code)?err.message:otherwise;
@@ -32,8 +54,8 @@ function card({client,application,write,busy,decide,choice,choose,received}){
    <div className="ev-actions">
     {application.matches.map(match=><button type="button" key={match.partyId} disabled={busy}
      onClick={()=>decide(application,'approve',{partyId:match.partyId})}>{`Approve ${name} as ${match.displayName}`}</button>)}
-    <button type="button" className={application.matches.length?'prod-secondary':undefined} disabled={busy}
-     onClick={()=>decide(application,'approve',{createRecord:true})}>{`Create a new record and approve ${name}`}</button>
+    {application.matches.length?null:<button type="button" disabled={busy}
+     onClick={()=>decide(application,'approve',{createRecord:true})}>{`Create a new record and approve ${name}`}</button>}
     <button type="button" className="prod-secondary" disabled={busy} aria-expanded={open==='find'} onClick={()=>setOpen(open==='find'?null:'find')}>Find an existing record</button>
     <button type="button" className="prod-secondary" disabled={busy} aria-label={'Decline '+name} onClick={()=>setOpen('decline')}>Decline</button>
    </div>
@@ -49,31 +71,45 @@ function card({client,application,write,busy,decide,choice,choose,received}){
 export function VolunteerApplications({client,write,admin,locale,timeZone}){
  const received=value=>zonedTime(value,timeZone,locale);
  const [view,setView]=useState({loading:true}),[busy,setBusy]=useState(false),[message,setMessage]=useState(null),[choice,choose]=useState(null);
- const flight=useRef(false),feedback=useRef(null);
+ const [limit,setLimit]=useState(null);
+ const flight=useRef(false),feedback=useRef(null),at=useRef({offset:0,approvedOffset:0});
  async function load(){
-  try{setView({data:await client.request(PATH)});}
-  catch(err){setView({error:said(err,'Could not load the applications.')});}
+  const query=Object.entries(at.current).filter(([,value])=>value).map(([key,value])=>key+'='+value).join('&');
+  try{
+   const data=await client.request(PATH+(query?'?'+query:''));
+   // Deciding the last one on a later page leaves it empty.
+   if(at.current.offset&&!data.applications.length){at.current.offset=0;return load();}
+   setView({data});
+  }catch(err){setView({error:said(err,'Could not load the applications.')});}
  }
  useEffect(()=>{load();},[client]);
  useEffect(()=>{if(message)feedback.current?.focus();},[message]);
+ const turn=(key,by)=>{at.current[key]=Math.max(0,at.current[key]+by);return load();};
  async function send(path,body,done){
   if(flight.current)return;
   flight.current=true;setBusy(true);setMessage(null);
-  try{await client.request(PATH+path,{method:'POST',body});await load();setMessage({text:done});}
-  catch(err){
+  try{
+   const result=await client.request(PATH+path,{method:'POST',body});
+   choose(null);setLimit(null);await load();setMessage({text:typeof done==='function'?done(result):done});
+  }catch(err){
    // Someone else may have decided it, so the list is read again.
    await load();
    setMessage({error:true,text:said(err,'That could not be saved. Check the list below and try again.')});
   }finally{flight.current=false;setBusy(false);}
  }
  const decide=(application,action,body)=>send('/'+application.applicationId+'/'+action,body,action==='decline'?
-  'Declined. Their details have been deleted.':`Approved. ${application.firstName} ${application.lastName} can now be signed up for shifts.`);
+  'Declined. Their details have been deleted.':result=>`Approved. ${application.firstName} ${application.lastName} can now be signed up for shifts.`
+   +(result?.phoneSkipped?' Their phone number already belongs to another record, so it was not added. You can still see it under Approved applications.':''));
+ const remove=row=>send('/'+row.applicationId+'/remove-details',{},'Removed what they sent.');
  const {data}=view,open=data?.page?.status==='open',href=data?.page?'/volunteer-apply/'+data.page.slug:null;
+ const manage=data&&write&&admin;
+ const setPage=(changes,done)=>send('/page',{status:data.page?.status??'closed',expectedVersion:data.page?.version??0,...changes},done);
+ const {offset,approvedOffset}=at.current;
  return <section className="ev-panel ev-stack" aria-label="Volunteer applications">
   <div className="ev-line">
    <h2>Applications</h2>
-   {data&&write&&admin?<button type="button" className="prod-secondary" disabled={busy}
-    onClick={()=>send('/page',{status:open?'closed':'open',expectedVersion:data.page?.version??0},open?'The public page is now off.':'The public page is now on.')}>
+   {manage?<button type="button" className="prod-secondary" disabled={busy}
+    onClick={()=>setPage({status:open?'closed':'open'},open?'The public page is now off.':'The public page is now on.')}>
     {open?'Turn off page':'Turn on page'}</button>:null}
   </div>
   {view.loading?<p role="status">Loading applications…</p>:null}
@@ -82,11 +118,33 @@ export function VolunteerApplications({client,write,admin,locale,timeZone}){
   {data?<>
    {open?<p>Anyone with this address can apply to volunteer: <a href={href} target="_blank" rel="noreferrer">{(globalThis.location?.origin??'')+href}</a></p>:
     <p>The public application page is off.{write&&!admin?' An owner or administrator can turn it on.':''}</p>}
+   {manage&&data.page?<details><summary>Page settings</summary><div className="ev-stack">
+    <form className="ev-actions" onSubmit={event=>{event.preventDefault();return setPage({dailyLimit:Number(limit??data.page.dailyLimit)},'Saved the daily limit.');}}>
+     <label>Waiting applications to accept in a day
+      <input type="number" min="1" max="10000" required value={limit??data.page.dailyLimit??''} onChange={event=>setLimit(event.target.value)}/></label>
+     <button type="submit" className="prod-secondary" disabled={busy}>Save limit</button>
+    </form>
+    {choice?.id==='address'?<div className="ev-info" role="group" aria-label="Get a new address">
+     <p>The old address will stop working. Anyone you gave it to will need the new one.</p>
+     <div className="ev-actions">
+      <button type="button" disabled={busy} onClick={()=>setPage({newAddress:true},'The page has a new address.')}>Replace the address</button>
+      <button type="button" className="prod-secondary" disabled={busy} onClick={()=>choose(null)}>Keep this address</button>
+     </div>
+    </div>:<div className="ev-actions"><button type="button" className="prod-secondary" disabled={busy} onClick={()=>choose({id:'address'})}>Get a new address</button></div>}
+   </div></details>:null}
    {data.applications.length?<ul className="ev-list" aria-label="Waiting applications">{data.applications.map(application=>
     card({client,application,write,busy,decide,choice,choose,received}))}</ul>:<p>No applications are waiting.</p>}
-   {data.more?<p className="fr-note">Only the oldest {data.applications.length} are shown. More appear as you decide these.</p>:null}
-   {data.approved.length?<details><summary>Recently approved</summary><ul className="ev-list">{data.approved.map(row=>
-    <li key={row.applicationId}>{row.name} · {received(row.decidedAt)}</li>)}</ul></details>:null}
+   {offset||data.more?<div className="ev-actions">
+    {offset?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>turn('offset',-50)}>Older applications</button>:null}
+    {data.more?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>turn('offset',50)}>Newer applications</button>:null}
+   </div>:null}
+   {data.approved.length||data.approvedMore||approvedOffset?<details><summary>Approved applications</summary><div className="ev-stack">
+    <ul className="ev-list">{data.approved.map(row=>approvedRow({row,admin:manage,busy,remove,choice,choose,received}))}</ul>
+    <div className="ev-actions">
+     {approvedOffset?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>turn('approvedOffset',-20)}>Later approvals</button>:null}
+     {data.approvedMore?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>turn('approvedOffset',20)}>Earlier approvals</button>:null}
+    </div>
+   </div></details>:null}
   </>:null}
  </section>;
 }
