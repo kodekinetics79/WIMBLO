@@ -9,6 +9,15 @@
 .perf-key{width:.75rem;height:.75rem;border-radius:2px}
 .perf-current{background:var(--river)}
 .perf-prior{background:var(--field-border)}
+.perf-views{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+.perf-views button{min-height:44px;padding:0 .75rem;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--secondary-ink);font:inherit;font-size:.8125rem;cursor:pointer}
+.perf-views button[aria-pressed="true"]{border-color:var(--river);background:var(--selected-context);color:var(--selected-ink);font-weight:600}
+.perf-rows li{position:relative}
+.perf-row-head{align-items:baseline}
+.perf-link{min-height:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.perf-link::after{content:"";position:absolute;inset:-4px}
+.perf-rows li:hover .perf-link{color:var(--river);text-decoration:underline}
+.perf-rows li:hover .perf-track{background:var(--selected-context)}
 .perf-plot{display:flex;gap:.5rem;margin-top:1.5rem}
 .perf-axis{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:12rem;font-size:.75rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .perf-months{flex:1;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));list-style:none;margin:0;padding:0;position:relative}

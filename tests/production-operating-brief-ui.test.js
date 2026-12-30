@@ -19,7 +19,7 @@ function harness(screen='src/production/OperatingBrief.jsx'){
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return [state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},
   useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);}};
  const load=path=>{const module={exports:{}},code=transformSync(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
-  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.')}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:id==='./OperatingBrief.jsx'?load('src/production/OperatingBrief.jsx'):id==='./AtAGlance.jsx'?load('src/production/AtAGlance.jsx'):wordingModules[id];
+  const require=id=>id==='react'?mock:id==='./screenGuide.js'?screenGuide:id==='./performanceData.js'?performanceData:id==='./fundraisingDonors.js'?fundraisingDonors:id==='./PerformanceDashboard.jsx'?{GivingTrend:({giving})=>React.createElement('div',null,giving.configured?'Monthly chart for '+giving.window.label:'Set up fundraising to chart gifts by month.'),CampaignGoals:function CampaignGoals(){return null;},GrantPipeline:function GrantPipeline(){return null;}}:id==='./FundraisingStates.jsx'?load('src/production/FundraisingStates.jsx'):id==='./fundraisingApi.js'?fundraisingApi:id==='./fundraisingLabels.js'?fundraisingLabels:id==='./fundraisingMoney.js'?fundraisingMoney:id==='./workspaceTime.js'?workspaceTime:id==='./OperatingBrief.jsx'?load('src/production/OperatingBrief.jsx'):id==='./AtAGlance.jsx'?load('src/production/AtAGlance.jsx'):wordingModules[id];
   new Function('require','module','exports',code)(require,module,module.exports);return module.exports;};
  const Screen=load(screen).default;
  return {render(props){index=0;effects=[];return Screen(props);},run:async()=>{effects.forEach(fn=>fn());await new Promise(resolve=>setTimeout(resolve,0));}};
@@ -455,4 +455,18 @@ test('totals that fail to load say so in their own panels and can be tried again
  fail=false;button(glance(tree),'Try again: memberships by status').props.onClick();
  await new Promise(resolve=>setTimeout(resolve,0));
  assert.match(html(glance(h.render(given))),/In grace period/);
+});
+
+test('the overview draws giving and grants as graphs that open their area',async()=>{
+ const seen=[],given=props({navigate:route=>seen.push(route)}),{tree}=await show(given),page=html(glance(tree));
+ for(const text of ['Gifts by month','Monthly chart for 2026–2027','Grant applications by stage','Campaign goals','Gifts by fund this fiscal year'])assert.ok(page.includes(text),text);
+ assert.ok(given.client.calls.some(([path])=>path==='/fundraising/summary?groupBy=designation&from=2026-07-01&to=2026-12-26'));
+ const chart=name=>nodes(glance(tree)).find(node=>node.type?.name===name);
+ chart('GrantPipeline').props.onOpen();chart('CampaignGoals').props.onOpen();
+ assert.deepEqual(seen,['grants','fundraising']);
+});
+
+test('owners and admins see the overview first; others see their usual jobs first',async()=>{
+ const order=async role=>{const page=html((await show(props({role}))).tree);return page.indexOf('home-glance-heading')<page.indexOf('home-jobs-heading');};
+ assert.equal(await order('owner'),true);assert.equal(await order('admin'),true);assert.equal(await order('staff'),false);
 });
