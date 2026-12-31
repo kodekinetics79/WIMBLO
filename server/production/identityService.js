@@ -31,12 +31,10 @@ const ownerClaims=z.strictObject({
 });
 
 const ROLES=new Set(['owner','admin','staff','viewer','helper']);
-const ADMIN_ROLES=new Set(['owner','admin']);
 const genericCredentials=()=>persistenceFail(PERSISTENCE_CODES.INVALID,'Invalid credentials.');
 const unavailableInvitation=()=>persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation is invalid or unavailable.');
 const text=(value,label,max=320)=>{const out=typeof value==='string'?value.trim():'';if(!out||out.length>max)persistenceFail(PERSISTENCE_CODES.INVALID,`${label} is invalid.`);return out;};
 const normalizedEmail=value=>text(value,'Email').toLowerCase();
-const timestamp=(value,label)=>{const parsed=new Date(value);if(Number.isNaN(parsed.getTime()))persistenceFail(PERSISTENCE_CODES.INVALID,`${label} is invalid.`);return parsed.toISOString();};
 const cleanIdentity=identity=>identity&&({identityId:identity.identityId,normalizedEmail:identity.normalizedEmail,displayName:identity.displayName,status:identity.status,securityVersion:identity.securityVersion,createdAt:identity.createdAt,updatedAt:identity.updatedAt});
 const cleanMembership=membership=>membership&&({...membership});
 const encode=value=>Buffer.from(value,'utf8').toString('base64url');
@@ -62,7 +60,7 @@ export function claimSigner(secretText){
 
 export function createIdentityService({repository,tenantPool,moduleService,deliverInvitation=null,invitationLinkOrigin=null,passwordHash,verifyPassword,invitationSecret,clock=()=>new Date()}={}){
  if(!repository||typeof repository!=='object')persistenceFail(PERSISTENCE_CODES.INVALID,'An identity repository is required.');
- for(const method of ['findIdentityByEmail','getIdentity','getMembership','listMemberships','listTenantMemberships','changeMembership','createInvitation','getInvitation','acceptInvitationMembership','revokeInvitation','changeIdentity'])
+ for(const method of ['findIdentityByEmail','getIdentity','listMemberships','listTenantMemberships','getInvitation','changeIdentity'])
   if(typeof repository[method]!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,`Identity repository is missing ${method}.`);
  if(typeof passwordHash!=='function'||typeof verifyPassword!=='function')persistenceFail(PERSISTENCE_CODES.INVALID,'Adaptive password hash and verification functions are required.');
  if(typeof invitationSecret!=='string'||Buffer.byteLength(invitationSecret,'utf8')<32)persistenceFail(PERSISTENCE_CODES.INVALID,'Invitation signing secret must contain at least 32 bytes.');
@@ -84,56 +82,10 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   }
  }
 
- async function authorizedMembership(actorIdentityId,tenantId){
-  const memberships=await repository.listMemberships(actorIdentityId,{status:'active'});
-  const authorized=memberships.find(item=>item.tenantId===tenantId&&ADMIN_ROLES.has(item.role));
-  if(!authorized)persistenceFail(PERSISTENCE_CODES.ISOLATION,'An active owner or administrator membership is required.');
-  return authorized;
- }
-
- // Only an owner may grant the owner role or change an existing owner; otherwise an admin could promote themselves.
- const requireOwnerFor=(actor,...roles)=>{if(actor.role!=='owner'&&roles.includes('owner'))persistenceFail(PERSISTENCE_CODES.ISOLATION,'Only an owner can grant or change the owner role.');};
-
  const invitationError=error=>{
   if(error?.code===PERSISTENCE_CODES.NOT_FOUND||error?.code===PERSISTENCE_CODES.CONFLICT)return unavailableInvitation();
   throw error;
  };
-
- async function issueInvitation({actorIdentityId,tenantId,email,role,expiresAt}){
-  const actor=await authorizedMembership(actorIdentityId,tenantId);
-  if(!ROLES.has(role))persistenceFail(PERSISTENCE_CODES.INVALID,'Invitation role is invalid.');
-  requireOwnerFor(actor,role);
-  const expiry=timestamp(expiresAt,'Invitation expiry'),invitationId=randomUUID();
-  const claims={invitationId,tenantId,email:normalizedEmail(email),role,expiresAt:expiry,nonce:randomBytes(32).toString('base64url')};
-  const token=issueToken(claims);
-  const invitation=await repository.createInvitation({invitationId,tenantId,token,email:claims.email,role,createdBy:actorIdentityId,expiresAt:expiry});
-  return {invitation,token};
- }
-
- async function acceptInvitation({token,password,displayName=null}){
-  const claims=verifyToken(token);
-  let invitation;
-  try{invitation=await repository.getInvitation(claims.invitationId);}catch(error){return invitationError(error);}
-  if(invitation.status!=='pending'||invitation.tenantId!==claims.tenantId||invitation.normalizedEmail!==claims.email||invitation.role!==claims.role||timestamp(invitation.expiresAt,'Invitation expiry')!==claims.expiresAt||new Date(invitation.expiresAt).getTime()<=now().getTime())return unavailableInvitation();
-
-  let identity=await repository.findIdentityByEmail(claims.email),newIdentity=null;
-  if(identity){
-   let verified=false;
-   try{verified=identity.status==='active'&&await verifyPassword(text(password,'Password',4096),identity.passwordHash);}catch{}
-   if(!verified)return genericCredentials();
-  }else{
-   const suppliedPassword=text(password,'Password',4096);
-   const encoded=await passwordHash(suppliedPassword);
-   identity={identityId:randomUUID(),normalizedEmail:claims.email};
-   newIdentity={email:claims.email,displayName:text(displayName,'Display name',200),passwordHash:text(encoded,'Password hash',4096)};
-  }
-
-  let accepted;
-  try{accepted=await repository.acceptInvitationMembership({token,identityId:identity.identityId,membershipId:randomUUID(),expectedVersion:invitation.version,newIdentity});}
-  catch(error){return invitationError(error);}
-  if(accepted.invitation.tenantId!==claims.tenantId||accepted.invitation.role!==claims.role)return unavailableInvitation();
-  return {identity:cleanIdentity(accepted.identity),membership:cleanMembership(accepted.membership)};
- }
 
  async function acceptFirstOwner({body,session=null,sessionToken=null}={}){
   if(session||sessionToken)return unavailableInvitation();
@@ -159,14 +111,6 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
    if([PERSISTENCE_CODES.INVALID,PERSISTENCE_CODES.ISOLATION].includes(error?.code))return unavailableInvitation();
    return invitationError(error);
   }
- }
-
- async function revokeInvitation({actorIdentityId,invitationId,expectedVersion}){
-  let invitation;
-  try{invitation=await repository.getInvitation(invitationId);}catch(error){return invitationError(error);}
-  await authorizedMembership(actorIdentityId,invitation.tenantId);
-  try{return await repository.revokeInvitation({invitationId,expectedVersion,actorIdentityId});}
-  catch(error){return invitationError(error);}
  }
 
  async function authenticatePassword({email,password}){
@@ -244,23 +188,6 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   return withOwner(session,sessionToken,async actor=>publicMember(await repository.changeManagedMember({...actor,identityId,...edit.data})));
  }
 
- async function changeMembership({actorIdentityId,membershipId,role,status,expectedVersion}){
-  const target=await repository.getMembership(membershipId);
-  const actor=await authorizedMembership(actorIdentityId,target.tenantId);
-  requireOwnerFor(actor,role,target.role);
-  const removesOwner=target.status==='active'&&target.role==='owner'&&((role!==undefined&&role!=='owner')||(status!==undefined&&status!=='active'));
-  if(removesOwner){
-   const owners=await repository.listTenantMemberships(target.tenantId,{status:'active',role:'owner'});
-   if(owners.length<=1)persistenceFail(PERSISTENCE_CODES.CONFLICT,'The final active owner cannot be removed or demoted.');
-  }
-  return repository.changeMembership({membershipId,role,status,expectedVersion,actorIdentityId});
- }
-
- async function suspendIdentity({actorIdentityId,identityId,expectedSecurityVersion}){
-  if(actorIdentityId!==identityId)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Global identity suspension is self-service only until platform-operator governance is configured.');
-  return cleanIdentity(await repository.changeIdentity({identityId,status:'suspended',expectedSecurityVersion,actorIdentityId}));
- }
-
  const teamOperation=method=>async({session,sessionToken,body,identityId,teamId,roleId})=>{
   const age=now().getTime()-Date.parse(session?.mfaVerifiedAt);
   if(!Number.isFinite(age)||age<0||age>15*60_000)
@@ -273,5 +200,5 @@ export function createIdentityService({repository,tenantPool,moduleService,deliv
   updateCoreTeam:teamOperation('updateCoreTeam'),changeCoreAccess:teamOperation('changeCoreAccess')
  };
  const managedInvitations=createWorkspaceInvitations({repository,withOwner,withCore,issueToken,verifyToken,authenticatePassword,passwordHash,deliverInvitation,linkOrigin:invitationLinkOrigin,now});
- return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,issueInvitation,acceptInvitation,revokeInvitation,authenticatePassword,changeOwnPassword,renameSelf,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember,changeMembership,suspendIdentity});
+ return Object.freeze({...teams,...managedInvitations,acceptFirstOwner,authenticatePassword,changeOwnPassword,renameSelf,listActiveMemberships,listAssignmentMembers,listManageableMembers,changeManagedMember});
 }

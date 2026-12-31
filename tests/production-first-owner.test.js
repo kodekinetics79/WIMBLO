@@ -99,8 +99,9 @@ test('other signed invitations and mismatched credentials do not enter first-own
 });
 
 test('ordinary owner invitations cannot be used to accept a provisioning token',async()=>{
- const {service,body,state}=fixture();
- await assert.rejects(()=>service.acceptInvitation(body),unavailable);
+ const {repository,body,state}=fixture();
+ await assert.rejects(()=>repository.acceptInvitationMembership({token:body.token,expectedVersion:1,identityId:randomUUID(),membershipId:randomUUID(),
+  newIdentity:{email:body.email,displayName:body.displayName,passwordHash:'encoded'}}),unavailable);
  assert.equal(state.calls.some(q=>q.sql.includes('INSERT INTO')),false);
 });
 

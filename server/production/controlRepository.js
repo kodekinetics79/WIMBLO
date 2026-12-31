@@ -687,20 +687,6 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   });
  }
 
- async function revokeInvitation({invitationId,expectedVersion,actorIdentityId}){
-  const id=uuid(invitationId,'Invitation ID'),actor=uuid(actorIdentityId,'Invitation actor ID'),expected=version(expectedVersion),at=currentTime();
-  return transaction(async session=>{
-   const {rows}=await session.query(
-    `UPDATE wimblo_platform.invitations SET status='revoked',revoked_at=$2::timestamptz,version=version+1
-     WHERE invitation_id=$1 AND status='pending' AND version=$3
-     RETURNING invitation_id,tenant_id,normalized_email,role,status,created_by,consumed_by,expires_at,consumed_at,revoked_at,version,created_at`,[id,at,expected]);
-   if(!rows[0])persistenceFail(PERSISTENCE_CODES.CONFLICT,'Invitation cannot be revoked in its current version or state.');
-   const mapped=mapInvitation(rows[0]);
-   await appendAuditWith(session,{tenantId:mapped.tenantId,actorIdentityId:actor,action:'invitation.revoked',targetType:'invitation',targetId:id,at});
-   return mapped;
-  });
- }
-
  async function getMfaState(identityId){
   const {rows}=await read(session=>session.query(
    `SELECT identity_id,state,secret_ciphertext,enrolled_at,version,updated_at FROM wimblo_platform.mfa_settings WHERE identity_id=$1`,[uuid(identityId,'Identity ID')]));
@@ -902,7 +888,7 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   ...createCoreTeamRepository({withRecentOwnerSession,currentTime,recentlyVerified,appendAuditWith}),
   createIdentity,findIdentityByEmail,getIdentity,changeIdentity,issuePasswordReset,cancelPasswordReset,completePasswordReset,
   createMembership,getMembership,listMemberships,listTenantMemberships,listAssignmentMembers,changeMembership,listManageableMembers,changeManagedMember,
-  createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
+  createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,
   createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,
   getMfaState,putMfaState,replaceRecoveryCodes,acknowledgeRecoveryCodeDelivery,consumeRecoveryCode,countRecoveryCodes,createMfaChallenge,getMfaChallenge,updateMfaChallenge,
   createSession,getSession,revokeSessions,revokeOtherSessions,renameIdentity,listSessions,getTenantState,appendAudit,listTenantAudit

@@ -190,10 +190,9 @@ test('expiry, rate limits and opaque generic acceptance errors apply before work
  assert.equal(f.calls.length,0);
 });
 
-test('workspace invitations cannot be used with the legacy acceptance service or read from a URL',async t=>{
+test('workspace invitation tokens cannot be read from a URL',async t=>{
  const f=await fixture(t);assert.equal((await f.invite()).status,201);
  const token=f.inbox[0].token;
- await assert.rejects(f.identityService.acceptInvitation({token,password,displayName:'Recipient'}),{status:409});
  assert.equal((await f.request('?token=invalid')).status,400);
  assert.equal((await f.request('/accept?token=invalid')).status,404);
  assert.equal(f.calls.length,0);
