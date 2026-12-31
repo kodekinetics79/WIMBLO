@@ -13,6 +13,7 @@ import {WordingProvider} from './wording.jsx';
 import InvitationAcceptance from './InvitationAcceptance.jsx';
 import PasswordReset,{StillSignedIn} from './PasswordReset.jsx';
 import ForgottenPassword from './ForgottenPassword.jsx';
+import SsoSignIn from './SsoSignIn.jsx';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import ConfirmSignIn from './ConfirmSignIn.jsx';
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
@@ -127,6 +128,7 @@ function SignIn({client,onReady,message='',invitation='',onInvitationUsed,leaveG
     </div>}
     {recoveryReset?<fieldset><legend>Reset recovery delivery</legend><p>To protect your recovery codes, re-enter your password. Wimblo will invalidate every undelivered code and create a new set.</p><label>Password<input name="reproofPassword" type="password" autoComplete="current-password" required value={reproofPassword} onChange={event=>setReproofPassword(event.target.value)}/></label><button type="button" disabled={busy||!reproofPassword} onClick={resetRecoveryDelivery}>Reset recovery delivery</button></fieldset>
      :<button className="signin-primary" disabled={busy}>{busy?'Checking…':step==='confirm'?'Confirm authenticator':step==='challenge'?'Verify and continue':'Sign in'}<i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></i></button>}
+    <SsoSignIn client={client} step={step} email={email} onChallenge={token=>{setChallenge(token);setStep('challenge');}} onEnroll={()=>setStep('enroll')} onError={setError}/>
     {setup?<p className="signin-invite">Invited by your organisation? <button type="button" className="prod-text signin-link" disabled={busy} onClick={()=>openSetup('invitation')}>Accept your invitation</button></p>:null}
     {step!=='password'?<button type="button" className="prod-text signin-restart" disabled={busy} onClick={()=>{if(busy)return;setEnrollment(null);setChallenge('');setStep('password');setCode('');setRecoveryReset(false);setReproofPassword('');setError('');setProblems({});}}>Start sign-in again</button>:null}
    </form></div>

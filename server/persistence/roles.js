@@ -98,7 +98,12 @@ const CONTROL_CRUD_TABLES=Object.freeze([
  'wimblo_platform.mfa_settings',
  'wimblo_platform.mfa_recovery_codes',
  'wimblo_platform.mfa_challenges',
- 'wimblo_platform.module_catalog'
+ 'wimblo_platform.module_catalog',
+ 'wimblo_platform.sso_connections',
+ 'wimblo_platform.sso_domains',
+ 'wimblo_platform.sso_identity_links',
+ 'wimblo_platform.sso_sign_ins',
+ 'wimblo_platform.sso_challenges'
 ]);
 const CORE_ROLES='wimblo_platform.core_roles';
 const CORE_TEAMS='wimblo_platform.core_teams';

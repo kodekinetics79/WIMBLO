@@ -46,6 +46,9 @@ import {createPasswordResets,derivePasswordResetSecret} from './passwordReset.js
 import {installPlatformRoutes} from './platformRoutes.js';
 import {installModuleRoutes} from './moduleRoutes.js';
 import {createFunctionControls} from './functionControls.js';
+import {createSsoRepository} from './ssoRepository.js';
+import {createSsoService} from './ssoService.js';
+import {productionSsoNetwork} from './ssoNetwork.js';
 import {FUNCTIONS} from './functionCatalog.js';
 import {createFundraisingRepository} from './fundraisingRepository.js';
 import {createFundraisingService} from './fundraisingService.js';
@@ -285,7 +288,7 @@ const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
 const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/accounting-export','/api/fundraising/accounting-export/:batchId/download','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/fundraising/receipts/:receiptId/email','/api/fundraising/annual-receipts/:annualReceiptId/email','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/cross-reports/:key/run','/api/crm/cross-reports/:key/export','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,log=stderrSink,metrics=null,paypalFetch=undefined,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,ssoNetwork=productionSsoNetwork,log=stderrSink,metrics=null,paypalFetch=undefined,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
@@ -388,7 +391,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  };
  app.get('/ready',async(req,res)=>(await probeReady())?res.json({status:'ready'}):res.status(503).json({status:'unavailable'}));
  const signInAddressLimit=rateLimit({}),signInAccountLimit=rateLimit({rejectAtCapacity:true,keyFor:accountKey});
- app.use(['/api/auth/login','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],signInAddressLimit);
+ app.use(['/api/auth/login','/api/auth/sso/start','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],signInAddressLimit);
+ app.use('/api/auth/sso/callback',rateLimit({limit:30}));
  app.use(['/api/auth/login','/api/platform/login'],signInAccountLimit);
  app.use(['/api/auth/mfa/verify','/api/platform/verify'],rateLimit({rejectAtCapacity:true,keyFor:challengeKey}));
  for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
@@ -412,8 +416,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
  const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
  const profileRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
- const account=installProductionAuthRoutes(app,{functionGate:resolved.functionControls?.gate,profileRateLimit,passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
- if(controlPool)installPlatformRoutes(app,{controlPool,passwordResetService:resets,identityService:resolved.identityService,mfaService:resolved.mfaService,appOrigin:config.appOrigin,securityEvent,refusedEvent:(req,res,event,status,code)=>emit(req,res,event,status,code,{account:accountPseudonym(req)}),clock});
+ const sso=controlPool&&config.mfaEncryptionKey&&resolved.controlRepository&&resolved.functionControls?createSsoService({repository:createSsoRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))}),
+  controlRepository:resolved.controlRepository,key:config.mfaEncryptionKey,appOrigin:config.appOrigin,network:ssoNetwork,mode:tenantId=>resolved.functionControls.mode(tenantId,'core.sso'),clock:()=>new Date(nowMs(clock))}):null;
+ const account=installProductionAuthRoutes(app,{sso,functionGate:resolved.functionControls?.gate,profileRateLimit,passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ if(controlPool)installPlatformRoutes(app,{controlPool,passwordResetService:resets,identityService:resolved.identityService,mfaService:resolved.mfaService,sso,appOrigin:config.appOrigin,securityEvent,refusedEvent:(req,res,event,status,code)=>emit(req,res,event,status,code,{account:accountPseudonym(req)}),clock});
  if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
  if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
   ...account,service:resolved.volunteerReminderService,selfService:resolved.volunteerSelfService

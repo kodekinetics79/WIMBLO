@@ -12,6 +12,8 @@ export function createSignInConfirmation(client,{identity,membership}){
    const current=await ask('/auth/me');
    if(current?.identity?.identityId!==expected.identityId)return {step:'other-account'};
    client.setCsrf?.(current.csrfToken);
+   // Sending what waits would only be refused again. It stays held, and the person is told.
+   if(current.recentSignIn!==true)return {step:'not-recent'};
    if(current.membership?.membershipId!==expected.membershipId){
     const switched=await ask('/auth/tenant',{method:'POST',body:{membershipId:expected.membershipId}});
     client.setCsrf?.(switched.csrfToken);
@@ -43,6 +45,14 @@ export function createSignInConfirmation(client,{identity,membership}){
    client.setCsrf?.(result?.csrfToken);return settle();
   },
   resume:settle,
+  // What single sign-on offers this person here; null if it cannot be asked.
+  ssoOptions:()=>ask('/auth/sso/confirm').catch(()=>null),
+  // What the other tab brought back from the provider, finished the same way as a password.
+  async sso({challengeToken:token}){
+   if(token){challengeToken=token;return {step:'code'};}
+   hold();
+   return settle();
+  },
   // Requests held for this page are dropped, never sent: used when the page is about to be left or read again.
   abandon:()=>release(false)
  };

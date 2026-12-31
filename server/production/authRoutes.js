@@ -3,6 +3,7 @@ import {memberChange,memberPage,passwordRule,profileName} from './identityServic
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
 import {runWithAuditSession} from './auditContext.js';
 import {refuseForRole,refuseStaleSignIn,roleCheck} from './recentSignIn.js';
+import {installSsoRoutes} from './ssoRoutes.js';
 
 export const cookieValue=(header,name)=>String(header||'').split(';').map(value=>value.trim()).map(value=>value.split('=')).find(([key])=>key===name)?.slice(1).join('=')||null;
 const forbidden=message=>persistenceFail(PERSISTENCE_CODES.ISOLATION,message);
@@ -21,23 +22,91 @@ export function requireCsrf(sessionService,appOrigin){
 }
 export function requireRecentAuthentication(sessionService){return(req,res,next)=>{try{if(!sessionService.isRecent(req.productionSession)){refuseForRole(req);refuseStaleSignIn();}next();}catch(error){next(error);}};}
 
-export function installProductionAuthRoutes(app,{functionGate=guard=>guard,identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),profileRateLimit=(req,res,next)=>next(),passwordReset=null}){
+export function installProductionAuthRoutes(app,{functionGate=guard=>guard,identityService,mfaService,sessionService,appOrigin,invitationIssueLimit=(req,res,next)=>next(),mfaConfirmationRateLimit=(req,res,next)=>next(),sessionRevokeRateLimit=(req,res,next)=>next(),securityEvent=()=>{},accountProofRateLimit=(req,res,next)=>next(),profileRateLimit=(req,res,next)=>next(),passwordReset=null,sso=null}){
  if(!app||typeof app.get!=='function'||!sessionService)throw new TypeError('Production auth routes require an Express app and session service.');
  const identity=requireIdentitySession(sessionService),tenant=functionGate(requireTenantSession(sessionService)),csrf=requireCsrf(sessionService,appOrigin),recent=requireRecentAuthentication(sessionService);
- app.post('/api/auth/login',async(req,res)=>{
-  const account=await identityService.authenticatePassword(req.body||{}),memberships=await identityService.listActiveMemberships(account.identityId);
-  const membership=await sessionService.signInMembership(memberships);
-  if(!membership)return forbidden('No active tenant membership is available.');
-  const factor=await mfaService.status(account.identityId);
-  if(factor.enabled){const challenge=await mfaService.createChallenge(account.identityId);return res.json({mfaRequired:true,...challenge});}
-  if(factor.turnedOff&&!requiresTwoStep(memberships)){
-   // mfaVerifiedAt records that sign-in is complete; this account has no second step to complete.
-   const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);return res.json({ok:true,csrfToken:issued.csrfToken});
-  }
-  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:null,recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({mfaEnrollmentRequired:true,csrfToken:issued.csrfToken});
- });
  const reported=(req,res)=>error=>{securityEvent(req,res,error);throw error;};
- app.post('/api/auth/mfa/verify',async(req,res)=>{const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code).catch(reported(req,res)),membership=await sessionService.signInMembership(await identityService.listActiveMemberships(verified.identity.identityId));if(!membership)return forbidden('No active tenant membership is available.');const issued=await sessionService.issue({identity:verified.identity,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});});
+ // Where a workspace requires single sign-on, a password does not open it.
+ const passwordMemberships=async(memberships,email)=>sso?sso.passwordMemberships(memberships,email):memberships;
+ const noWorkspace=(res,held)=>{
+  if(held.length)return res.status(403).json({code:'SSO_REQUIRED',error:'Your organization requires single sign-on. Choose “Sign in with single sign-on”.'});
+  return forbidden('No active tenant membership is available.');
+ };
+ // What follows proof of who someone is, whether a password or the workspace's own provider gave it.
+ // authenticatedAt is null when the provider did not say when the person signed in.
+ const completeSignIn=async(account,{memberships,ssoTenantId=null,authenticatedAt=new Date()}={})=>{
+  const held=memberships??await identityService.listActiveMemberships(account.identityId);
+  const open=ssoTenantId?held.filter(item=>item.tenantId===ssoTenantId):await passwordMemberships(held,account.normalizedEmail);
+  const membership=await sessionService.signInMembership(open);
+  if(!membership)return {held:ssoTenantId||open.length?[]:held};
+  const factor=await mfaService.status(account.identityId);
+  if(factor.enabled){
+   const challenge=await mfaService.createChallenge(account.identityId);
+   if(ssoTenantId)await sso.rememberChallenge({challengeToken:challenge.challengeToken,tenantId:ssoTenantId,identityId:account.identityId,expiresAt:challenge.expiresAt,authenticatedAt});
+   return {body:{mfaRequired:true,...challenge}};
+  }
+  // mfaVerifiedAt records that sign-in is complete; an account with two-step off has no second step to complete.
+  // Without a sign-in time from the provider the session could never be recent, so two-step is set up again instead.
+  const done=factor.turnedOff&&!requiresTwoStep(held)&&authenticatedAt!==null;
+  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:done?new Date():null,// An unknown sign-in time counts as now only to finish setting up two-step verification.
+    recentAuthenticatedAt:authenticatedAt??new Date(),ssoTenantId});
+  return {cookie:issued.cookie,body:done?{ok:true,csrfToken:issued.csrfToken}:{mfaEnrollmentRequired:true,csrfToken:issued.csrfToken}};
+ };
+ const openSession=token=>sessionService.authenticate(token);
+ const ownSession=(session,identityId,tenantId)=>session?.identity.identityId===identityId&&session.tenantId===tenantId;
+ // The provider's answer for someone already signed in. The open session is only ever made recent, never replaced, so
+ // a confirmation that cannot succeed costs nothing. A sign-in the provider did not date may have been its own old
+ // session: it counts only where there is no password to ask for, and then only with the authenticator code.
+ const confirmSignIn=async(token,{identity:account,tenantId,authenticatedAt})=>{
+  const session=await openSession(token);
+  if(!ownSession(session,account.identityId,tenantId))return {error:'session_ended'};
+  if(authenticatedAt&&!sessionService.isRecent({recentAuthenticatedAt:authenticatedAt}))return {error:'stale'};
+  const required=await sso.required(session.membership,session.identity.normalizedEmail),factor=await mfaService.status(account.identityId);
+  if(!authenticatedAt&&!(required&&factor.enabled))return {error:required?'sign_in_again':'use_password'};
+  if(factor.enabled){
+   const challenge=await mfaService.createChallenge(account.identityId);
+   await sso.rememberChallenge({challengeToken:challenge.challengeToken,tenantId,identityId:account.identityId,expiresAt:challenge.expiresAt,authenticatedAt,confirming:true});
+   return {challengeToken:challenge.challengeToken};
+  }
+  // With no code, only where a fresh sign-in would not send them to set two-step verification up.
+  if(!factor.turnedOff||requiresTwoStep(await identityService.listActiveMemberships(account.identityId)))return {error:'setup_two_step'};
+  return await sessionService.confirm(token,session,authenticatedAt)?{}:{error:'session_ended'};
+ };
+ app.post('/api/auth/login',async(req,res)=>{
+  const step=await completeSignIn(await identityService.authenticatePassword(req.body||{}));
+  if(!step.body)return noWorkspace(res,step.held);
+  if(step.cookie)res.setHeader('Set-Cookie',step.cookie);
+  res.json(step.body);
+ });
+ app.post('/api/auth/mfa/verify',async(req,res)=>{
+  // Looked up first: a sign-in cancelled since must not fall through to what a password would allow.
+  const bound=sso?await sso.challengeBinding(req.body?.challengeToken):null;
+  const ended=()=>res.status(403).json({code:'SSO_ENDED',error:'Single sign-on changed while you were signing in. Start again.'});
+  if(bound&&!bound.usable)return ended();
+  // A confirmation is finished only by the browser holding the session being confirmed; checked before a code is used up.
+  const token=cookieValue(req.headers.cookie,sessionService.cookieName),confirmed=bound?.confirming?await openSession(token):null;
+  if(bound?.confirming&&!ownSession(confirmed,bound.identityId,bound.tenantId))unauthenticated();
+  const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code).catch(reported(req,res));
+  const held=await identityService.listActiveMemberships(verified.identity.identityId);
+  if(bound&&bound.identityId!==verified.identity.identityId)return ended();
+  const ssoTenantId=bound?.tenantId??null;
+  // After single sign-on the sign-in is as old as the provider says. Where it does not say, the code alone counts only
+  // for someone with no password to give instead.
+  const provenAt=async membership=>{
+   if(!bound)return new Date();
+   if(bound.authenticatedAt)return bound.authenticatedAt;
+   return await sso.required(membership,verified.identity.normalizedEmail)?new Date():new Date(0);
+  };
+  if(bound?.confirming){
+   if(!await sessionService.confirm(token,confirmed,await provenAt(confirmed.membership)))unauthenticated();
+   return res.json({ok:true,csrfToken:confirmed.csrfToken});
+  }
+  const open=ssoTenantId?held.filter(item=>item.tenantId===ssoTenantId):await passwordMemberships(held,verified.identity.normalizedEmail);
+  const membership=await sessionService.signInMembership(open);
+  if(!membership)return noWorkspace(res,ssoTenantId||open.length?[]:held);
+  const issued=await sessionService.issue({identity:verified.identity,membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:await provenAt(membership),ssoTenantId});
+  res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});
+ });
  app.post('/api/auth/mfa/enroll',identity,csrf,recent,async(req,res)=>{
   // A signed-in person adds an authenticator from the account page, which asks for the password first.
   if(req.productionSession.mfaVerifiedAt)return forbidden('Turn on two-step verification from Account security.');
@@ -50,11 +119,13 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
   const account=await identityService.authenticatePassword({email:req.productionSession.identity.normalizedEmail,password:req.body?.password});
   if(account.identityId!==req.productionSession.identityId)return forbidden('Password reproof did not match the current identity.');
   const reset=await mfaService.resetPendingRecoveryDelivery(account.identityId,{sessionToken:req.productionSessionToken});
-  const issued=await sessionService.issue({identity:{...account,securityVersion:reset.securityVersion},membership:req.productionSession.membership,mfaVerifiedAt:null,recentAuthenticatedAt:new Date()});
+  const issued=await sessionService.issue({identity:{...account,securityVersion:reset.securityVersion},membership:req.productionSession.membership,mfaVerifiedAt:null,recentAuthenticatedAt:new Date(),ssoTenantId:req.productionSession.ssoTenantId});
   res.setHeader('Set-Cookie',issued.cookie);res.json({recoveryCodes:reset.recoveryCodes,recoveryAcknowledgementRequired:true,csrfToken:issued.csrfToken});
  });
  app.post('/api/auth/mfa/recovery/ack',identity,csrf,recent,async(req,res)=>{await mfaService.acknowledgeRecoveryCodes(req.productionSession.identityId,{sessionToken:req.productionSessionToken});res.setHeader('Set-Cookie',sessionService.clearCookie());res.json({ok:true,reauthenticationRequired:true,sessionCleanupConfirmed:true});});
  const refuseSwitchWithoutTwoStep=req=>async membership=>{
+  if(sso&&req.productionSession.ssoTenantId!==membership.tenantId&&await sso.required(membership,req.productionSession.identity.normalizedEmail))
+   persistenceFail(PERSISTENCE_CODES.CONFLICT,'That workspace requires single sign-on.',{refusal:'That workspace requires single sign-on. Sign out, then choose “Sign in with single sign-on”.'});
   if(requiresTwoStep([membership])&&!(await mfaService.status(req.productionSession.identityId)).enabled)forbidden('Sign out and sign in again to set up two-step verification for that workspace.');
  };
  const owner=roleCheck((req,res,next)=>{
@@ -133,7 +204,7 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
   const off=input.code===undefined&&!(await mfaService.status(req.productionSession.identityId)).enabled;
   const proven=off?await provePassword(req,input.currentPassword).catch(reported(req,res)):await prove(req,res,input);
   const changed=await identityService.changeOwnPassword({account:proven,password:input.newPassword});
-  const issued=await sessionService.issue({identity:changed,membership:req.productionSession.membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date()});
+  const issued=await sessionService.issue({identity:changed,membership:req.productionSession.membership,mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date(),ssoTenantId:req.productionSession.ssoTenantId});
   res.setHeader('Set-Cookie',issued.cookie);res.json({ok:true,csrfToken:issued.csrfToken});
  });
  app.post(account+'/recovery-codes',tenant,csrf,recent,accountProofRateLimit,bodyOnly,async(req,res)=>{
@@ -236,7 +307,8 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
  });
  app.get('/api/auth/tenants',tenant,async(req,res)=>res.json({memberships:await identityService.listActiveMemberships(req.productionSession.identityId)}));
  app.post('/api/auth/tenant',tenant,csrf,async(req,res)=>{const issued=await sessionService.switchTenant(req.productionSessionToken,req.body?.membershipId,{admit:refuseSwitchWithoutTwoStep(req)});res.setHeader('Set-Cookie',issued.cookie);res.json({csrfToken:issued.csrfToken,tenantId:issued.session.tenantId});});
- app.get('/api/auth/me',tenant,(req,res)=>res.json({identity:publicIdentity(req.productionSession.identity),membership:req.productionSession.membership,mfaVerifiedAt:req.productionSession.mfaVerifiedAt,csrfToken:req.productionSession.csrfToken}));
+ app.get('/api/auth/me',tenant,(req,res)=>res.json({identity:publicIdentity(req.productionSession.identity),membership:req.productionSession.membership,mfaVerifiedAt:req.productionSession.mfaVerifiedAt,recentSignIn:sessionService.isRecent(req.productionSession),csrfToken:req.productionSession.csrfToken}));
  app.post('/api/auth/logout',identity,csrf,async(req,res)=>{const result=await sessionService.logout(req.productionSessionToken);res.setHeader('Set-Cookie',result.cookie);res.json({ok:true});});
+ if(sso)installSsoRoutes(app,{sso,identity,tenant,csrf,recent,appOrigin,bodyOnly,cookieValue,completeSignIn,confirmSignIn,sessionCookie:sessionService.cookieName});
  return {requireIdentitySession:identity,requireTenantSession:tenant,requireCsrf:csrf,requireRecentAuthentication:recent};
 }

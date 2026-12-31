@@ -40,6 +40,7 @@ import {eventWaitlistCapacityMigrations} from './eventWaitlistCapacityMigrations
 import {grantSpendingMigrations} from './grantSpendingMigrations.js';
 import {volunteerApplicationMigrations} from './volunteerApplicationMigrations.js';
 import {paypalGivingMigrations} from './paypalGivingMigrations.js';
+import {ssoMigrations} from './ssoMigrations.js';
 import {opportunityGiftMigrations} from './opportunityGiftMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {functionControlMigrations} from './functionControlMigrations.js';
@@ -6400,7 +6401,8 @@ export const MIGRATIONS=Object.freeze([
   ...opportunityGiftMigrations(migration),
   ...platformMemberMigrations(migration),
   ...volunteerApplicationMigrations(migration),
- ...paypalGivingMigrations(migration)
+ ...paypalGivingMigrations(migration),
+  ...ssoMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 
