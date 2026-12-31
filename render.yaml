@@ -34,7 +34,7 @@ envVarGroups:
       - key: SESSION_COOKIE_NAME
         value: wimblo_session
       - key: DB_POOL_MAX
-        value: "2"
+        value: "10"
       - key: JOB_CONCURRENCY
         value: "2"
       - key: JOB_LEASE_MS

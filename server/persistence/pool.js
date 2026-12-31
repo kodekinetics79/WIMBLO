@@ -79,7 +79,7 @@ export function createPostgresPool(options={}){
  if(config.acquireAttempts>10)persistenceFail(PERSISTENCE_CODES.INVALID,'Pool retry limit must not exceed 10 attempts; unbounded retry hides an outage.');
  if(!config.connectionString&&!config.host)persistenceFail(PERSISTENCE_CODES.INVALID,'An explicit connection string or host is required; no database is discovered implicitly.');
 
- const pool=new pg.Pool({
+ const pool=new (config.Pool||pg.Pool)({
   connectionString:config.connectionString,
   host:config.host,port:config.port,user:config.user,password:config.password,database:config.database,
   ssl:config.ssl,
@@ -120,8 +120,8 @@ export function createPostgresPool(options={}){
     await delay(Math.min(config.retryBaseDelayMs*2**(attempt-1),config.retryMaxDelayMs));
    }
   }
-  consecutiveFailures++;
-  if(consecutiveFailures===config.circuitFailureThreshold)openedAt=Date.now();
+  // Waiting too long for a free connection means the pool is busy, not that the database failed.
+  if(lastError?.message!=='timeout exceeded when trying to connect'&&++consecutiveFailures>=config.circuitFailureThreshold)openedAt=Date.now();
   throw classifyError(lastError);
  }
 
@@ -173,6 +173,23 @@ export function createPostgresPool(options={}){
   }
  }
 
+ // Writes for one organization queue at the database write gate while holding a connection. One organization is kept
+ // to all but one of them, so its waiting writers can never take the last connection from everyone else.
+ // shortcut: a pool of two or less keeps no spare; production runs ten.
+ const writerLimit=Math.max(2,config.max-1),writers=new Map();
+ async function writerTurn(tenant){
+  const gate=writers.get(tenant)??{active:0,queue:[]};
+  writers.set(tenant,gate);
+  if(gate.active<writerLimit)gate.active++;
+  else await new Promise((resolve,reject)=>{
+   const take=()=>{clearTimeout(timer);resolve();};
+   const timer=setTimeout(()=>{gate.queue.splice(gate.queue.indexOf(take),1);reject(new PersistenceError(PERSISTENCE_CODES.TIMEOUT,'Other changes for this organization are still running.'));},config.transactionTimeoutMs);
+   gate.queue.push(take);
+  });
+  // A finished writer hands its place straight to the next one waiting.
+  return ()=>{const next=gate.queue.shift();if(next)next();else if(!--gate.active)writers.delete(tenant);};
+ }
+
  /**
   * Tenant-scoped transaction. All-or-nothing, never retried.
   *
@@ -184,7 +201,9 @@ export function createPostgresPool(options={}){
   */
  async function withTransaction(tenantId,fn,{readOnlySnapshot=false}={}){
   const tenant=assertTenantId(tenantId);
-  const held=await lease();
+  const done=readOnlySnapshot?null:await writerTurn(tenant);
+  let held;
+  try{held=await lease();}catch(e){done?.();throw e;}
   let began=false,committed=false,poisoned=false;
   try{
    await held.query(readOnlySnapshot?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN');
@@ -206,7 +225,7 @@ export function createPostgresPool(options={}){
     try{await held.query('ROLLBACK');}catch{poisoned=true;}
    }
    throw classifyError(e);
-  }finally{held.release(poisoned);}
+  }finally{held.release(poisoned);done?.();}
  }
 
  async function healthy(){

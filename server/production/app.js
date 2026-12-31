@@ -180,7 +180,7 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
 
 function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver}){
  const repository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
- const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
+ const controlRepository=repository;
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
  const moduleService=createModuleService({tenantPool,auditService,clock:()=>new Date(nowMs(clock))});
  const identityService=createIdentityService({repository,tenantPool,moduleService,deliverInvitation,invitationLinkOrigin:config.invitationDelivery==='link'?config.appOrigin:null,passwordHash,verifyPassword,invitationSecret:derivedSecret(config.sessionSecret,'invitation-signing'),clock:()=>new Date(nowMs(clock))});
@@ -377,7 +377,9 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   return readyProbe;
  };
  app.get('/ready',async(req,res)=>(await probeReady())?res.json({status:'ready'}):res.status(503).json({status:'unavailable'}));
- const signInAddressLimit=rateLimit({}),signInAccountLimit=rateLimit({rejectAtCapacity:true,keyFor:accountKey});
+ // Ten per address already stops one caller. The account allowance is far higher so a stranger cannot easily lock the
+ // holder out, and still caps guessing from many addresses against passwords of 15 characters or more.
+ const signInAddressLimit=rateLimit({}),signInAccountLimit=rateLimit({limit:100,rejectAtCapacity:true,keyFor:accountKey});
  app.use(['/api/auth/login','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],signInAddressLimit);
  app.use(['/api/auth/login','/api/platform/login'],signInAccountLimit);
  app.use(['/api/auth/mfa/verify','/api/platform/verify'],rateLimit({rejectAtCapacity:true,keyFor:challengeKey}));

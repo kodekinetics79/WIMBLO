@@ -173,11 +173,20 @@ test('the claim to an account is explicit, and its fields are refused anywhere e
 test('password guesses on an invitation and at sign-in share one account limit',async t=>{
  const f=await fixture(t);assert.equal((await f.invite()).status,201);
  const signIn=ip=>f.request('/../login',{email,password:'wrong'},null,{'X-Forwarded-For':ip});
- for(let i=0;i<5;i++)assert.equal((await signIn('192.0.2.'+i)).status,400);
+ for(let i=0;i<95;i++)assert.equal((await signIn('192.0.2.'+i)).status,400);
  const claims=[];
- for(let i=5;i<11;i++)claims.push((await f.accept({existingAccount:true,password:'wrong'},null,{'X-Forwarded-For':'192.0.2.'+i})).status);
+ for(let i=95;i<101;i++)claims.push((await f.accept({existingAccount:true,password:'wrong'},null,{'X-Forwarded-For':'192.0.2.'+i})).status);
  assert.deepEqual(claims,[409,409,409,409,409,429]);
- assert.equal((await signIn('192.0.2.99')).status,429);
+ assert.equal((await signIn('192.0.2.200')).status,429);
+});
+
+test('wrong guesses from one address do not lock the account holder out elsewhere',async t=>{
+ const f=await fixture(t);
+ const signIn=ip=>f.request('/../login',{email,password:'wrong'},null,{'X-Forwarded-For':ip});
+ const attacker=[];
+ for(let i=0;i<12;i++)attacker.push((await signIn('198.51.100.7')).status);
+ assert.deepEqual(attacker.slice(9),[400,429,429]);
+ assert.equal((await signIn('192.0.2.1')).status,400);
 });
 
 test('expiry, rate limits and opaque generic acceptance errors apply before workspace access',async t=>{

@@ -41,8 +41,8 @@ test('render provider trusts exactly one proxy hop so rotating a spoofed X-Forwa
 
 test('login is also limited per normalized account email regardless of source address',async t=>{
  const f=await start(t),statuses=[];
- for(let index=0;index<11;index++)statuses.push((await login(f,{email:index%2?` ${EMAIL.toUpperCase()} `:EMAIL,ip:`198.51.100.${index+1}`})).status);
- assert.deepEqual(statuses,[401,401,401,401,401,401,401,401,401,401,429]);
+ for(let index=0;index<101;index++)statuses.push((await login(f,{email:index%2?` ${EMAIL.toUpperCase()} `:EMAIL,ip:`198.51.100.${index+1}`})).status);
+ assert.deepEqual(statuses,[...Array(100).fill(401),429]);
  assert.equal((await login(f,{email:'someone-else@example.test',ip:'198.51.100.200'})).status,401);
 });
 
@@ -152,7 +152,7 @@ test('typed CRM import preflight allows the entity header only for the trusted a
 
 test('a rate-limit refusal is logged once per window with a keyed account pseudonym and never the email',async t=>{
  const f=await start(t);
- for(let index=0;index<13;index++)await login(f,{email:index%2?` ${EMAIL.toUpperCase()} `:EMAIL,ip:`198.51.100.${index+1}`});
+ for(let index=0;index<103;index++)await login(f,{email:index%2?` ${EMAIL.toUpperCase()} `:EMAIL,ip:`198.51.100.${index+1}`});
  const refusals=f.lines.map(asJson).filter(line=>line.event==='rate_limited');
  assert.equal(refusals.length,1);
  assert.equal(refusals[0].status,429);

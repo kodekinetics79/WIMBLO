@@ -99,11 +99,11 @@ test('an untrusted direct peer cannot rotate forwarded addresses around the logi
  assert.deepEqual(statuses,[401,401,401,401,401,401,401,401,401,401,429]);
 });
 
-test('the Render profile uses the provider-set first address so appended spoof addresses cannot rotate the login limit',async t=>{
+test('the Render profile counts the address the platform appended, so addresses a caller sends cannot rotate the login limit',async t=>{
  const app=createProductionApp({config:renderAppConfig(),controlPool:pool(),tenantPool:pool(),services:services()}),base=await listen(t,app);
  const statuses=[];
  for(let attempt=0;attempt<11;attempt++){
-  const response=await fetch(`${base}/api/auth/login`,{method:'POST',headers:{'X-Forwarded-Proto':'https','X-Forwarded-For':`198.51.100.10, 203.0.113.${attempt+1}`,'Content-Type':'application/json'},body:'{"email":"first@example.test","password":"wrong"}'});statuses.push(response.status);
+  const response=await fetch(`${base}/api/auth/login`,{method:'POST',headers:{'X-Forwarded-Proto':'https','X-Forwarded-For':`198.51.100.${attempt+1}, 203.0.113.10`,'Content-Type':'application/json'},body:'{"email":"first@example.test","password":"wrong"}'});statuses.push(response.status);
  }
  assert.deepEqual(statuses,[401,401,401,401,401,401,401,401,401,401,429]);
 });
