@@ -352,3 +352,107 @@ test('single sign-on: another workspace’s provider, sign-ins still pending, an
   }
  });
 });
+
+test('single sign-on: confirming a sign-in that is already open',async t=>{
+ const f=await fixture(t),{owner,staff,viewer,tenantId}=f;
+ const ownerHeaders=await f.passwordLogin(owner);
+ const viewerPassword=await f.passwordLogin(viewer);
+ await f.harness.rewindAuthenticator(viewer.identityId);
+ assert.equal((await f.call('POST','/api/auth/account/mfa/disable',viewerPassword,{currentPassword:viewer.password,code:totp(viewer.secret)})).status,200);
+ await f.configure(ownerHeaders);
+ const require_=async required=>assert.equal((await f.post(ownerHeaders,'/policy',{enabled:true,required,expectedVersion:(await f.settings(ownerHeaders)).connection.version})).status,200);
+ const now=(offset=0)=>Math.floor(Date.now()/1000)+offset;
+ const hashOf=location=>new URL(location,f.origin).hash;
+ const challengeIn=back=>{const found=hashOf(back.location).match(/^#sso-mfa=(.+)$/)?.[1];assert.ok(found,back.location);return decodeURIComponent(found);};
+ const recent=async headers=>{const result=await f.me(headers);assert.equal(result.status,200,'the session is still there');return result.data.recentSignIn;};
+ const startConfirm=headers=>f.call('POST','/api/auth/sso/confirm/start',headers,{});
+ // The new tab: it carries the session cookie there and back.
+ const confirm=async(headers,user,extra={},{session=true}={})=>{
+  const started=await startConfirm(headers);
+  assert.equal(started.status,200,JSON.stringify(started.data));
+  assert.ok(started.data.redirect,JSON.stringify(started.data));
+  assert.equal(new URL(started.data.redirect).searchParams.get('max_age'),'900');
+  const back=new URL(f.idp.authorize(started.data.redirect,f.claimsFor(user,extra)));
+  const result=await f.call('GET',back.pathname+back.search,{Cookie:(session?headers.Cookie+'; ':'')+'wimblo_sso='+started.cookies.wimblo_sso});
+  assert.equal(result.cookies.wimblo_session,undefined,'a confirmation never replaces the session');
+  return result;
+ };
+ const code=async(headers,user,challengeToken)=>{
+  await f.harness.rewindAuthenticator(user.identityId);
+  return f.call('POST','/api/auth/mfa/verify',headers,{challengeToken,code:totp(user.secret)});
+ };
+ const signIn=async(user,extra={})=>{
+  const back=await f.sso(user,f.claimsFor(user,extra));
+  const result=await f.secondStep(user,challengeIn(back));
+  assert.equal(result.status,200,JSON.stringify(result.data));
+  return f.session(result);
+ };
+
+ await t.test('the second step does not turn an old or unproven provider sign-in into a recent one',async()=>{
+  assert.equal(await recent(await signIn(staff,{auth_time:now()})),true);
+  assert.equal(await recent(await signIn(staff,{auth_time:now(-3600)})),false);
+  // Offered, not required: the password is the other proof, so an undated sign-in does not count.
+  assert.equal(await recent(await signIn(staff)),false);
+  await require_(true);
+  // Required: there is no password, so the authenticator code is the proof.
+  assert.equal(await recent(await signIn(staff)),true);
+ });
+
+ await t.test('a required member confirms with the provider and a code, keeping the same session',async()=>{
+  const headers=await signIn(staff);
+  await f.harness.ageSignIns(staff.identityId);
+  assert.equal(await recent(headers),false);
+  assert.equal((await startConfirm({Cookie:headers.Cookie})).status,403,'starting needs CSRF');
+  for(const extra of [{},{auth_time:now()}]){
+   await f.harness.ageSignIns(staff.identityId);
+   const challenge=challengeIn(await confirm(headers,staff,extra));
+   assert.equal(await recent(headers),false,'nothing changes before the code');
+   assert.notEqual((await code({},staff,challenge)).status,200,'only the session being confirmed can finish it');
+   const done=await code(headers,staff,challenge);
+   assert.equal(done.status,200,JSON.stringify(done.data));
+   assert.equal(done.cookies.wimblo_session,undefined);
+   assert.equal(done.data.csrfToken,headers['X-CSRF-Token']);
+   assert.equal(await recent(headers),true);
+  }
+ });
+
+ await t.test('a confirmation that cannot succeed says why and leaves the session as it was',async()=>{
+  const headers=await signIn(staff);
+  await f.harness.ageSignIns(staff.identityId);
+  assert.equal(hashOf((await confirm(headers,staff,{auth_time:now(-3600)})).location),'#sso-error=stale');
+  assert.equal(hashOf((await confirm(headers,owner,{auth_time:now()})).location),'#sso-error=other_account');
+  assert.equal(hashOf((await confirm(headers,staff,{auth_time:now()},{session:false})).location),'#sso-error=session_ended');
+  assert.equal(await recent(headers),false);
+ });
+
+ await t.test('two-step off: only a dated, fresh sign-in confirms; otherwise the session is left alone',async()=>{
+  const back=await f.sso(viewer,f.claimsFor(viewer,{auth_time:now()}));
+  assert.equal(back.location,'/');
+  const me=await f.me({Cookie:'wimblo_session='+back.cookies.wimblo_session});
+  const headers=f.session(back,me.data.csrfToken);
+  await f.harness.ageSignIns(viewer.identityId);
+  assert.equal(hashOf((await confirm(headers,viewer)).location),'#sso-error=sign_in_again');
+  assert.equal(await recent(headers),false);
+  await require_(false);
+  assert.equal(hashOf((await confirm(headers,viewer)).location),'#sso-error=use_password');
+  assert.equal(await recent(headers),false);
+  assert.equal((await confirm(headers,viewer,{auth_time:now()})).location,'/#sso-confirmed=1');
+  assert.equal(await recent(headers),true);
+ });
+
+ await t.test('a password session stays one; with other workspaces it confirms with the password',async()=>{
+  const headers=await f.passwordLogin(staff);
+  await f.harness.ageSignIns(staff.identityId);
+  assert.equal((await confirm(headers,staff)).location,'/#sso-error=use_password');
+  const challenge=challengeIn(await confirm(headers,staff,{auth_time:now()}));
+  assert.equal((await code(headers,staff,challenge)).status,200);
+  assert.equal(await recent(headers),true);
+  const bound=()=>f.rows('SELECT sso_tenant_id FROM wimblo_platform.opaque_sessions WHERE identity_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1',[staff.identityId]);
+  assert.equal((await bound())[0].sso_tenant_id,null);
+  await f.rows("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'viewer','active')",
+   [randomUUID(),f.harness.accounts.mobile.tenantId,staff.identityId]);
+  assert.deepEqual((await f.call('GET','/api/auth/sso/confirm',headers)).data,{available:false,required:false});
+  assert.deepEqual((await startConfirm(headers)).data,{redirect:null});
+  assert.equal(tenantId,(await f.me(headers)).data.membership.tenantId);
+ });
+});

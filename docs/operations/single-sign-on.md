@@ -27,8 +27,22 @@ Each workspace can let its people sign in with their work account through OpenID
 - The provider must say the email is verified, and its domain must be verified by the workspace. An account is never linked on an unverified email. After the first sign-in the account is linked to the provider's subject identifier; an owner can unlink it.
 - Wimblo's two-step verification still applies after the provider. A person without it is asked to set it up.
 - A session started with single sign-on belongs to that one workspace. To use another workspace, sign out and sign in there.
-- Actions that need a recent sign-in use the provider's `auth_time`. Some providers (Google among them) do not send it; a person who had turned two-step verification off is then asked to set it up again at single sign-on.
-- When such an action asks someone to confirm it's them, the dialog offers single sign-on in a new tab, so what they typed stays where it is; where the workspace requires single sign-on, that is the only way offered. The new tab goes to the provider, and the person enters their authenticator code back on the first page. The age check itself is the same as for a password.
+
+## Recent sign-in and "Confirm it's you"
+
+Some actions need proof from the last 15 minutes. After single sign-on the age is the provider's `auth_time` (when the person last signed in there), not the time they arrived at Wimblo, and entering the authenticator code does not reset it.
+
+Some providers do not send `auth_time`: **Google never does, and Microsoft Entra does not by default** (add it as an optional ID token claim). An undated sign-in may be the provider's own old session, so:
+
+| The person | Provider sends `auth_time` | Provider does not |
+| --- | --- | --- |
+| Can use a password (single sign-on not required, or an owner) | recent if under 15 minutes old | not recent; they confirm with their password |
+| Must use single sign-on, two-step on | recent if under 15 minutes old | recent once they enter their authenticator code, which is then the proof |
+| Must use single sign-on, two-step off | recent if under 15 minutes old | cannot confirm. They sign out and sign in again, are asked to set up two-step verification, and confirm with its code from then on |
+
+So with Google, people who have a password are asked for it at the first protected action after signing in.
+
+The dialog offers single sign-on in a new tab, so what was typed stays where it is; where the workspace requires single sign-on, that is the only way offered. Wimblo asks the provider for a fresh sign-in (`max_age`), and the person enters their authenticator code, if they have one, back on the first page. A confirmation never replaces the open session: it only marks it recent, and when it cannot succeed the reason is shown and the session is unchanged. A password session that also opens other workspaces is not offered single sign-on, because one workspace's provider does not speak for the others.
 
 ## Requiring it, and break-glass
 

@@ -18,9 +18,10 @@ export default function SsoConfirmTab({found,client=productionApi}){
   keepSsoConfirm({id:found.id,result:null});
   try{
    const session=await client.request('/auth/me');
-   const answer=await client.request('/auth/sso/start',{method:'POST',body:{email:session.identity.normalizedEmail}});
+   client.setCsrf(session.csrfToken);
+   const answer=await client.request('/auth/sso/confirm/start',{method:'POST',body:{}});
    if(answer?.redirect){window.location.assign(answer.redirect);return;}
-   setMessage(SSO_MESSAGES.off);
+   setMessage(SSO_MESSAGES.unavailable);
   }catch(error){setMessage(error.message);}
   setFailed(true);
  }

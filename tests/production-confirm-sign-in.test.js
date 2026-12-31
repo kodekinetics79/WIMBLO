@@ -126,7 +126,7 @@ function open({replies={},membershipId='second'}={}){
  const answers={
   '/auth/login':()=>({mfaRequired:true,challengeToken:'challenge'}),
   '/auth/mfa/verify':()=>({ok:true,csrfToken:'verified'}),
-  '/auth/me':()=>({identity:{identityId:'me'},membership:{membershipId:'first'},csrfToken:'verified'}),
+  '/auth/me':()=>({identity:{identityId:'me'},membership:{membershipId:'first'},recentSignIn:true,csrfToken:'verified'}),
   '/auth/tenant':()=>({ok:true,csrfToken:'switched'}),
   ...replies
  };
@@ -376,12 +376,28 @@ test('a refused single sign-on is explained and can be tried again',async()=>{
  assert.deepEqual(d.outcome,[]);
 });
 
-test('if the provider leads to setting two-step verification up again, only the sign-in screen is left',async()=>{
- const d=dialog({sso:REQUIRED});
+test('a confirmation the server does not count as recent is explained once, with nothing sent or repeated',async()=>{
+ const stale=()=>({identity:{identityId:'me'},membership:{membershipId:'first'},recentSignIn:false,csrfToken:'verified'});
+ const d=dialog({sso:OPTIONAL,replies:{'/auth/me':stale}});
  d.render();await flush();
- await d.answer({setup:true});await flush();
- assert.match(d.html(),/Two-step verification needs to be set up again/);
- assert.equal(d.steps().at(-1),'hold');
+ await d.answer({done:true});await flush();
+ assert.match(d.html(),/role="alert"[^>]*>Wimblo still cannot count this as a recent sign-in/);
+ assert.ok(d.input('password'),'there is still a way to try');
+ assert.deepEqual(d.outcome,[]);
+ assert.equal(d.steps().filter(step=>step==='/auth/me').length,1);
+ assert.ok(!d.steps().includes('confirmed')&&!d.steps().includes('release true'),'a waiting save is not sent into another refusal');
+ await d.submit();await d.submit();
+ assert.match(d.html(),/still cannot count this/,'the password and code path checks the same way');
+ assert.deepEqual(d.outcome,[]);
+});
+
+test('beside the provider the person is told what happens when it does not say when they signed in',async()=>{
+ const required=dialog({sso:REQUIRED});
+ required.render();await flush();
+ assert.match(required.html(),/does not say when you signed in, your authenticator code confirms it/);
+ const offered=dialog({sso:OPTIONAL});
+ offered.render();await flush();
+ assert.match(offered.html(),/does not say when you signed in, use your password/);
 });
 
 test('a password that opened another workspace is not a dead end: single sign-on returns to the open one',async()=>{
@@ -414,7 +430,7 @@ test('the new tab starts single sign-on, then reports what the provider’s retu
  assert.equal(stored.size,0,'reading changes nothing');
  ssoConfirm.keepSsoConfirm(first,start.target);
  assert.deepEqual(start.replaced,['/']);
- for(const [hash,result] of [['#sso-mfa=abc',{challengeToken:'abc'}],['#sso-error=domain',{error:'domain'}],['#sso-enroll=1',{setup:true}],['',{done:true}]]){
+ for(const [hash,result] of [['#sso-mfa=abc',{challengeToken:'abc'}],['#sso-error=domain',{error:'domain'}],['#sso-confirmed=1',{done:true}],['',{error:'unfinished'}],['#sso-enroll=1',{error:'unfinished'}],['?view=settings',{error:'unfinished'}]]){
   const held=new Map(stored),back=tab('/'+hash,held),found=ssoConfirm.readSsoConfirm(back.target);
   assert.deepEqual(found,{id,result},hash);
   ssoConfirm.keepSsoConfirm(found,back.target);
@@ -426,4 +442,9 @@ test('every other page load is the ordinary app',()=>{
  for(const address of ['/','/#sso-mfa=abc','/?view=settings#sso-test=ok','/#sso-confirm=','/#sso-confirm=not%20an%20id'])
   assert.equal(ssoConfirm.readSsoConfirm(tab(address).target),null,address);
  assert.equal(ssoConfirm.readSsoConfirm({location:{hash:'',pathname:'/',search:''},get sessionStorage(){throw new Error('blocked');}}),null);
+});
+
+test('every reason a confirmation is refused has words for it',()=>{
+ for(const code of ['stale','use_password','sign_in_again','other_account','session_ended','unfinished','unavailable'])
+  assert.ok(ssoConfirm.SSO_MESSAGES[code],code);
 });

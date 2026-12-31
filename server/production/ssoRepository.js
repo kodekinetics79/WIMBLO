@@ -130,13 +130,13 @@ export function createSsoRepository({pool,clock=()=>new Date()}){
   }),
   record:event=>transaction(run=>audit(run,event)),
 
-  saveChallenge:({challengeHash,tenantId,identityId,expiresAt})=>transaction(async run=>{
+  saveChallenge:({challengeHash,tenantId,identityId,expiresAt,authenticatedAt,confirming})=>transaction(async run=>{
    await run("DELETE FROM wimblo_platform.sso_challenges WHERE expires_at<$1::timestamptz-interval '1 hour'",[clock()]);
-   await run('INSERT INTO wimblo_platform.sso_challenges(challenge_hash,tenant_id,identity_id,expires_at) VALUES($1,$2,$3,$4::timestamptz)',[challengeHash,tenantId,identityId,expiresAt]);
+   await run('INSERT INTO wimblo_platform.sso_challenges(challenge_hash,tenant_id,identity_id,expires_at,authenticated_at,confirming) VALUES($1,$2,$3,$4::timestamptz,$5::timestamptz,$6)',[challengeHash,tenantId,identityId,expiresAt,authenticatedAt,confirming]);
   }),
   challenge:async challengeHash=>{
-   const [row]=await read('SELECT tenant_id,identity_id,revoked_at FROM wimblo_platform.sso_challenges WHERE challenge_hash=$1',[challengeHash]);
-   return row?{tenantId:row.tenant_id,identityId:row.identity_id,revoked:row.revoked_at!==null}:null;
+   const [row]=await read('SELECT tenant_id,identity_id,revoked_at,authenticated_at,confirming FROM wimblo_platform.sso_challenges WHERE challenge_hash=$1',[challengeHash]);
+   return row?{tenantId:row.tenant_id,identityId:row.identity_id,revoked:row.revoked_at!==null,authenticatedAt:row.authenticated_at&&new Date(row.authenticated_at),confirming:row.confirming}:null;
   }
  });
 }

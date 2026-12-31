@@ -866,6 +866,18 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   });
  }
 
+ // The person proved who they are again: the session stays as it is and counts as recent from that moment.
+ async function refreshRecentAuthentication({token,identityId,tenantId,at}){
+  const tokenHash=digest(text(token,'Current session token',4096)),identity=uuid(identityId,'Identity ID'),tenant=uuid(tenantId,'Tenant ID'),now=currentTime();
+  return transaction(async session=>{
+   const result=await session.query(
+    `UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=GREATEST(recent_authenticated_at,$4::timestamptz)
+     WHERE token_hash=$1 AND identity_id=$2 AND tenant_id=$3 AND revoked_at IS NULL`,[tokenHash,identity,tenant,date(at,'Sign-in time')]);
+   if(result.rowCount)await appendAuditWith(session,{tenantId:tenant,identityId:identity,action:'session.confirmed',targetType:'identity',targetId:identity,at:now});
+   return result.rowCount===1;
+  });
+ }
+
  // Every session of the identity, in any workspace, except the one presented.
  async function revokeOtherSessions({identityId,keepToken,actorIdentityId=null}){
   const identity=uuid(identityId,'Identity ID'),keep=digest(text(keepToken,'Current session token',4096)),at=currentTime();
@@ -914,6 +926,6 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
   createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,
   getMfaState,putMfaState,replaceRecoveryCodes,acknowledgeRecoveryCodeDelivery,consumeRecoveryCode,countRecoveryCodes,createMfaChallenge,getMfaChallenge,updateMfaChallenge,
-  createSession,getSession,revokeSessions,revokeOtherSessions,renameIdentity,listSessions,getTenantState,appendAudit,listTenantAudit
+  createSession,getSession,revokeSessions,revokeOtherSessions,refreshRecentAuthentication,renameIdentity,listSessions,getTenantState,appendAudit,listTenantAudit
  });
 }

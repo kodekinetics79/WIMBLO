@@ -22,7 +22,7 @@ test('an email counts only when the provider says it is verified',()=>{
   assert.equal(verifiedEmail(claims),null,JSON.stringify(claims));
 });
 
-const service=({connection=null,domains=[],mode='on'}={})=>createSsoService({key:randomBytes(32).toString('hex'),appOrigin:'https://app.example.org',network:{},mode:async()=>mode,controlRepository:{},
+const service=({connection=null,domains=[],mode='on',memberships=[{tenantId:'t',status:'active'}]}={})=>createSsoService({key:randomBytes(32).toString('hex'),appOrigin:'https://app.example.org',network:{},mode:async()=>mode,controlRepository:{listMemberships:async()=>memberships},
  repository:{connection:async()=>connection,domains:async()=>domains,links:async()=>[],addDomain:async()=>'added'}});
 
 test('requiring single sign-on spares owners, other domains and a switched-off function',async()=>{
@@ -59,10 +59,16 @@ test('an answer arriving at another workspace’s address is refused before the 
 test('confirming a sign-in offers single sign-on only where it opens the workspace that is open',async()=>{
  const setup={connection:{tenantId:'t',enabled:true,required:true},domains:[{domain:'example.org',verified:true}]};
  const sso=service(setup),member={tenantId:'t',role:'staff'};
- assert.deepEqual(await sso.confirmOptions(member,'a@example.org'),{available:true,required:true});
- assert.deepEqual(await sso.confirmOptions({...member,role:'owner'},'a@example.org'),{available:true,required:false});
+ const session=({membership=member,email='a@example.org',ssoTenantId='t'}={})=>({membership,ssoTenantId,identityId:'i',identity:{normalizedEmail:email}});
+ assert.deepEqual(await sso.confirmOptions(session()),{available:true,required:true});
+ assert.deepEqual(await sso.confirmOptions(session({membership:{...member,role:'owner'}})),{available:true,required:false});
  const none={available:false,required:false};
- assert.deepEqual(await sso.confirmOptions(member,'a@personal.net'),none);
- assert.deepEqual(await service({...setup,mode:'off'}).confirmOptions(member,'a@example.org'),none);
- assert.deepEqual(await service().confirmOptions(member,'a@example.org'),none);
+ assert.deepEqual(await sso.confirmOptions(session({email:'a@personal.net'})),none);
+ assert.deepEqual(await service({...setup,mode:'off'}).confirmOptions(session()),none);
+ assert.deepEqual(await service().confirmOptions(session()),none);
+ // A password session that also opens another workspace is confirmed with the password, not by one workspace's provider.
+ const two=service({...setup,memberships:[{tenantId:'t',status:'active'},{tenantId:'u',status:'active'}]});
+ assert.deepEqual(await two.confirmOptions(session({ssoTenantId:null})),none);
+ assert.equal((await two.confirmOptions(session())).available,true);
+ assert.equal((await service(setup).confirmOptions(session({ssoTenantId:null}))).available,true);
 });

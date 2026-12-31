@@ -68,7 +68,9 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   const url=oidc.buildAuthorizationUrl(config,{redirect_uri:redirectUri(connection.tenantId),scope:'openid email profile',state,nonce,
    code_challenge:await oidc.calculatePKCECodeChallenge(verifier),code_challenge_method:'S256',response_type:'code',
    // Ask the provider to sign the person in again rather than reuse its own session. Google has no such option.
-   prompt:connection.issuer===GOOGLE?'select_account':'login'});
+   prompt:connection.issuer===GOOGLE?'select_account':'login',
+   // To confirm, the sign-in must be newer than the 15 minutes a sign-in counts as recent. This also asks for auth_time.
+   ...(purpose==='confirm'?{max_age:15*60}:{})});
   return {url:url.toString(),browser};
  }
 
@@ -210,33 +212,45 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   if(!identity||identity.status!=='active')return rejected('no_account');
   const membership=(await controlRepository.listMemberships(identity.identityId)).find(item=>item.tenantId===tenantId);
   if(!membership||membership.status!=='active')return rejected('no_account',identity.identityId);
+  // A confirmation is for the person already signed in, nobody else.
+  if(purpose==='confirm'&&identity.identityId!==pending.actorIdentityId)return rejected('other_account',pending.actorIdentityId);
   if(!linked&&!await repository.link({tenantId,identityId:identity.identityId,issuer:connection.issuer,subject:claims.sub}))return rejected('mismatch',identity.identityId);
   // Without auth_time the provider may have reused an old session of its own, so the time of signing in is unknown.
   const authenticatedAt=Number.isSafeInteger(claims.auth_time)?new Date(Math.min(claims.auth_time*1000,time())):null;
-  await repository.record({tenantId,identityId:identity.identityId,action:'sso.signed_in'});
+  await repository.record({tenantId,identityId:identity.identityId,action:purpose==='confirm'?'sso.confirm_answered':'sso.signed_in'});
   return {ok:true,purpose,identity,tenantId,authenticatedAt};
  }
 
- // For someone already signed in who is asked to confirm it: whether their provider opens this workspace, and whether
- // a password no longer can.
- async function confirmOptions(membership,email){
+ // The connection a signed-in person can confirm through, or null. A provider speaks for its own workspace only, so a
+ // session that also opens other workspaces (a password sign-in) is confirmed with the password.
+ async function confirmConnection({ssoTenantId,identityId,identity,membership}){
   const connection=await repository.connection(membership.tenantId);
-  if(!await usable(connection)||!(await verifiedDomains(membership.tenantId)).has(emailDomain(email)))return {available:false,required:false};
-  return {available:true,required:await required(membership,email)};
+  if(!await usable(connection)||!(await verifiedDomains(membership.tenantId)).has(emailDomain(identity.normalizedEmail)))return null;
+  if(!ssoTenantId&&(await controlRepository.listMemberships(identityId)).some(item=>item.status==='active'&&item.tenantId!==membership.tenantId))return null;
+  return connection;
+ }
+ // Whether their provider can confirm it, and whether a password no longer can.
+ async function confirmOptions(session){
+  if(!await confirmConnection(session))return {available:false,required:false};
+  return {available:true,required:await required(session.membership,session.identity.normalizedEmail)};
+ }
+ async function startConfirm(session){
+  const connection=await confirmConnection(session);
+  return connection?authorize(connection,{purpose:'confirm',actorIdentityId:session.identityId}):null;
  }
 
  return Object.freeze({
-  settings,saveConnection,savePolicy,removeConnection,addDomain,verifyDomain,removeDomain,unlink,startTest,start,callback,required,confirmOptions,
+  settings,saveConnection,savePolicy,removeConnection,addDomain,verifyDomain,removeDomain,unlink,startTest,start,callback,required,confirmOptions,startConfirm,
   async passwordMemberships(memberships,email){
    const flags=await Promise.all(memberships.map(membership=>required(membership,email)));
    return memberships.filter((membership,index)=>!flags[index]);
   },
-  rememberChallenge:({challengeToken,tenantId,identityId,expiresAt})=>repository.saveChallenge({challengeHash:hash(challengeToken),tenantId,identityId,expiresAt:new Date(expiresAt)}),
+  rememberChallenge:({challengeToken,tenantId,identityId,expiresAt,authenticatedAt=null,confirming=false})=>repository.saveChallenge({challengeHash:hash(challengeToken),tenantId,identityId,expiresAt:new Date(expiresAt),authenticatedAt,confirming}),
   // Null only for a token single sign-on did not issue. A cancelled one is still bound, and can no longer be used.
   async challengeBinding(challengeToken){
    const bound=typeof challengeToken==='string'?await repository.challenge(hash(challengeToken)):null;
    if(!bound)return null;
-   return {tenantId:bound.tenantId,identityId:bound.identityId,
+   return {tenantId:bound.tenantId,identityId:bound.identityId,authenticatedAt:bound.authenticatedAt,confirming:bound.confirming,
     usable:!bound.revoked&&await usable(await repository.connection(bound.tenantId))&&await activeTenant(bound.tenantId)};
   }
  });

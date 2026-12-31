@@ -39,6 +39,7 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
   for(const membership of memberships){if((await repository.getTenantState(membership.tenantId))?.status==='active')return membership;}
   return null;
  }
+ const confirm=(token,session,at)=>repository.refreshRecentAuthentication({token,identityId:session.identityId,tenantId:session.tenantId,at});
  async function revokeOthers(token,session){return repository.revokeOtherSessions({identityId:session.identityId,keepToken:token,actorIdentityId:session.identityId});}
 
  async function listOwn(token,session){return repository.listSessions({identityId:session.identityId,currentToken:token});}
@@ -56,5 +57,5 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
  async function logout(token){const session=await repository.getSession(token);await revoke(token,session);return {ok:true,cookie:clearCookie()};}
  const verifyCsrf=(session,value)=>Boolean(session?.csrfHash&&typeof value==='string'&&safeEqual(session.csrfHash,digest(value)));
  const isRecent=session=>Boolean(session?.recentAuthenticatedAt&&now()-new Date(session.recentAuthenticatedAt).getTime()<=recentAuthenticationMs);
- return Object.freeze({signInMembership,revokeOthers,listOwn,cookieName,issue,authenticate,switchTenant,logout,verifyCsrf,isRecent,cookie,clearCookie});
+ return Object.freeze({signInMembership,confirm,revokeOthers,listOwn,cookieName,issue,authenticate,switchTenant,logout,verifyCsrf,isRecent,cookie,clearCookie});
 }

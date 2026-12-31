@@ -27,6 +27,7 @@ export default function ConfirmSignIn({client,session,saving,onConfirmed,onCance
     try{
       const outcome=await work();
       if(outcome.step==='done'){onConfirmed();return;}
+      if(outcome.step==='not-recent'){setStep('password');setPassword('');setError('Wimblo still cannot count this as a recent sign-in, so nothing was sent. Try again, or cancel to keep what you typed.');return;}
       if(outcome.step!=='code')setPassword('');
       setStep(outcome.step);
       if(outcome.step==='unfinished')setError(outcome.error?.message||'');
@@ -60,6 +61,7 @@ export default function ConfirmSignIn({client,session,saving,onConfirmed,onCance
   const provider=sso?<>
     <a className="confirm-sso" href={confirmHref(tabId)} target="_blank" rel="noopener" ref={sso.required?focusWhenShown:undefined}
       onClick={()=>{setWaiting(true);setError('');}}>Confirm with single sign-on (opens a new tab)</a>
+    <p>{sso.required?'If your provider does not say when you signed in, your authenticator code confirms it.':'If your provider does not say when you signed in, use your password.'}</p>
     <p role="status">{waiting?'Finish signing in in the new tab, then come back to this one.':''}</p>
   </>:null;
   const passwordStep=step==='password',ssoOnly=passwordStep&&sso?.required;

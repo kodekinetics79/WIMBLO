@@ -50,11 +50,11 @@ export const ssoMigrations=migration=>[
     tenant_id uuid NOT NULL REFERENCES wimblo_platform.sso_connections(tenant_id) ON DELETE CASCADE,
     browser_hash ${hex('browser_hash')},
     secrets_ciphertext text NOT NULL,
-    purpose text NOT NULL CHECK (purpose IN ('signin','test')),
+    purpose text NOT NULL CHECK (purpose IN ('signin','test','confirm')),
     actor_identity_id uuid,
     connection_version integer NOT NULL CHECK (connection_version>=1),
     expires_at timestamptz NOT NULL,
-    CHECK ((purpose='test')=(actor_identity_id IS NOT NULL))
+    CHECK ((purpose='signin')=(actor_identity_id IS NULL))
    )`,
   `CREATE INDEX sso_sign_ins_expiry ON wimblo_platform.sso_sign_ins(expires_at)`,
   // The second step after single sign-on stays tied to the workspace that vouched for the person.
@@ -64,6 +64,10 @@ export const ssoMigrations=migration=>[
     identity_id uuid NOT NULL,
     expires_at timestamptz NOT NULL,
     revoked_at timestamptz,
+    -- When the provider says the person signed in; NULL if it does not say.
+    authenticated_at timestamptz,
+    -- The code finishes a confirmation of the session already open, not a new sign-in.
+    confirming boolean NOT NULL DEFAULT false,
     FOREIGN KEY (tenant_id,identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE CASCADE
    )`,
   ...SSO_TABLES.map(table=>`REVOKE ALL ON wimblo_platform.${table} FROM PUBLIC`),
