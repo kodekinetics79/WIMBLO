@@ -143,7 +143,9 @@ test('nothing is drafted or suggested for someone who must not be contacted',asy
  const blocked=[
   {person:{isDeceased:true}},{permission:{hold:{held:true}}},
   {permission:{contacts:[{type:'email',state:'withdrawn'}]}},{permission:{contacts:[{type:'phone',state:'withdrawn_earlier'}]}},
-  {permission:{contacts:[{type:'email',state:'allowed'},{type:'address',state:'suppressed'}]}},{party:{status:'archived'}}
+  {permission:{contacts:[{type:'email',state:'allowed'},{type:'address',state:'suppressed'}]}},{party:{status:'archived'}},
+  // A contact marked invalid or retired reads as inactive; the refusal behind it still stands.
+  {permission:{contacts:[{type:'email',state:'inactive',refused:true}]}}
  ];
  for(const options of blocked){
   const {service,sent,ledger}=setup(options);

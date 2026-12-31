@@ -90,7 +90,7 @@ export function createAiService({repository,model=null,ceiling=1000,moduleServic
   if(!contactPermissionService)no('contact permissions cannot be checked');
   const {hold,contacts}=await contactPermissionService.read({auth:input.auditSession,partyId:input.partyId});
   if(hold.held)no('there is a contact hold on this record');
-  if(contacts.some(contact=>REFUSED_CONTACT.has(contact.state)))no('they have said no to being contacted, or an address is blocked');
+  if(contacts.some(contact=>contact.refused||REFUSED_CONTACT.has(contact.state)))no('they have said no to being contacted, or an address is blocked');
   return party;
  }
  const requireWriter=input=>{if(!WRITERS.has(input.actorRole))refuseRole();};

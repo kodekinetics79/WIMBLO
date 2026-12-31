@@ -37,7 +37,7 @@ stops the next request. It can also be switched off per workspace with the `core
 |---|---|---|
 | A person or organization's page | Draft a thank-you | Name, what was typed, the latest gift's amount, date and type |
 | A person or organization's page | Draft an email | Name and what was typed |
-| A person or organization's page | Summarise history, Suggest next steps | Name, up to 15 activity notes, 10 task titles, 5 gifts (amount, date and type) |
+| A person or organization's page | Summarise history, Suggest next steps | Name, up to 15 activity notes and their dates, 10 task titles with status and due date, 5 gifts (amount, date and type) |
 | Lists & views | Ask in plain words | The question only. The answer is turned into the screen's own filters, shown before they are used |
 | AI help | Ask how to use Wimblo | The question and a built-in guide (`server/production/ai/helpGuide.js`); no workspace data |
 

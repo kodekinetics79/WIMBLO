@@ -79,6 +79,14 @@ test('migration 110 asks for no grant on what already exists, and drafting obeys
  await assert.rejects(draft(held),{code:'AI_NO_CONTACT'});
  await w.q('UPDATE people SET is_deceased=true WHERE tenant_id=$1 AND party_id=$2',[w.tenantId,gone]);
  await assert.rejects(draft(gone),{code:'AI_NO_CONTACT'});
+ // Withdrawn, then the address marked invalid: it reads as inactive, and the refusal still stands.
+ const said=await w.person('Said No'),contactId=randomUUID();
+ await w.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,is_primary) VALUES($1,$2,$3,'email',$4,$4,true)",[w.tenantId,contactId,said,'said.no@example.invalid']);
+ const [shown]=(await w.run(auth=>permissions.read({auth,partyId:said}))).contacts;
+ await w.run(auth=>permissions.decide({auth,contactId,body:{requestId:randomUUID(),expectedVersion:shown.version,contactVersion:shown.contactVersion,partyVersion:shown.partyVersion,action:'withdraw',reason:'Asked us to stop writing'}}));
+ await w.q("UPDATE contact_points SET status='invalid',version=version+1 WHERE contact_id=$1",[contactId]);
+ assert.equal((await w.run(auth=>permissions.read({auth,partyId:said}))).contacts[0].state,'inactive');
+ await assert.rejects(draft(said),{code:'AI_NO_CONTACT'});
  assert.equal(sent.length,1);
  // Turning it off keeps the stored limit.
  assert.deepEqual(await w.run(auth=>service.saveSettings({...ask(),auditSession:auth,enabled:false,monthlyLimit:0,expectedVersion:1})),{enabled:false,monthlyLimit:10,version:2});
