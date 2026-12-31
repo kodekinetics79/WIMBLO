@@ -11,6 +11,8 @@ export function createSmsSecrets(masterKey){
    const data=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
    return ['v1',iv,cipher.getAuthTag(),data].map(part=>Buffer.isBuffer(part)?part.toString('base64url'):part).join('.');
   },
+  // Null when this server's key cannot open it, as after a restore onto another key.
+  tryOpen(tenantId,sealed){try{return this.open(tenantId,sealed);}catch{return null;}},
   open(tenantId,sealed){
    const [version,iv,tag,data]=String(sealed).split('.');
    if(version!=='v1')throw new Error('Unknown secret format.');

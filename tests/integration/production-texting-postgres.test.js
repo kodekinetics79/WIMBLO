@@ -11,7 +11,7 @@ import {createTwilioProvider,signatureFor} from '../../server/production/texting
 import {createSmsSecrets} from '../../server/production/texting/smsSecrets.js';
 import {createTextingService} from '../../server/production/texting/textingService.js';
 import {createTextingWebhooks} from '../../server/production/texting/textingWebhooks.js';
-import {backup,code,mergeFixture,restoresEqual} from './partyMergeFixture.js';
+import {backup,code,mergeFixture,refusesDamaged,restoresEqual} from './partyMergeFixture.js';
 import {createProductionHarness} from '../e2e/production-harness.mjs';
 
 const ORIGIN='https://crm.example.test',TOKEN='fixture-auth-token-0000',SID='AC'+'0123456789abcdef'.repeat(2),FROM='+15550100000';
@@ -320,6 +320,11 @@ test('A reply goes only to someone who still holds the number and may be texted'
  await w.q('UPDATE people SET is_deceased=true WHERE party_id=$1',[bo.partyId]);
  await assert.rejects(w.send({phone:bo.phone}),refused(409,/not active/));
  assert.equal((await thread(bo.phone)).reason,'inactive');
+ const di=await w.agreed('Di Poe','+15550100004');
+ await w.inbound(di.phone,'hello');
+ await w.q("INSERT INTO party_contact_holds(tenant_id,party_id,version,held,reason,actor_identity_id,request_id,request_sha256) VALUES($1,$2,1,true,'Asked us to stop',$3,$4,$5)",[w.tenantId,di.partyId,w.identityId,randomUUID(),'a'.repeat(64)]);
+ await assert.rejects(w.send({phone:di.phone}),refused(409,/on hold/));
+ assert.equal((await thread(di.phone)).reason,'held');
  // A number nobody had when it wrote in, then given to someone who has died.
  await w.inbound('+15550100003','START');
  assert.equal((await thread('+15550100003')).allowed,true);
@@ -381,6 +386,9 @@ test('A restored workspace has texting off and nothing left to send',async t=>{
  assert.equal(kept.dump.tenantData.sms_settings[0].enabled,false);
  assert.deepEqual(kept.dump.tenantData.sms_messages.map(m=>[m.status,m.reason]),[['skipped','restored']]);
  assert.equal((await w.messages())[0].status,'queued','the live workspace is untouched');
+ // An archive edited to send again is refused.
+ await refusesDamaged(kept,data=>{data.sms_settings[0].enabled=true;},/cannot send texts/);
+ await refusesDamaged(kept,data=>{Object.assign(data.sms_messages[0],{status:'queued',reason:null});},/cannot send texts/);
  await restoresEqual(kept);
 });
 
@@ -395,4 +403,23 @@ test('The timeline pages through a page that ends on a text',async t=>{
   items.push(...page.items);cursor=page.nextCursor;
  }while(cursor);
  assert.equal(items.filter(item=>item.kind==='text').length,2);
+});
+
+test('A mistyped token or a new server key does not lose the STOPs of the account before',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f),other='AC'+'f'.repeat(32);
+ const stop=(accountSid,token,MessageSid)=>{
+  const path=`/sms-hooks/${w.tenantId}/inbound`,params={AccountSid:accountSid,From:'+15550100001',To:FROM,Body:'STOP',MessageSid};
+  return w.hooks.inbound(w.tenantId,{params,signature:signatureFor(token,ORIGIN+path,params)});
+ };
+ await w.save();
+ // Another account with a mistyped token, then corrected: the account before is still believed.
+ await w.save({expectedVersion:1,accountSid:other,authToken:'fixture-auth-token-typo'});
+ await w.save({expectedVersion:2,accountSid:other,authToken:'fixture-auth-token-1111'});
+ assert.ok(await stop(SID,TOKEN,'SMa'));
+ // Restored onto a server with a different key: the stored token cannot be opened, and is entered again.
+ const unopenable=createSmsSecrets('22'.repeat(32)).seal(w.tenantId,'fixture-auth-token-1111');
+ await w.q('UPDATE sms_settings SET token_cipher=$2,prior_account_sid=NULL,prior_token_cipher=NULL,actor_identity_id=$3 WHERE tenant_id=$1',[w.tenantId,unopenable,w.identityId]);
+ assert.equal(await stop(other,'fixture-auth-token-1111','SMb'),null);
+ await w.save({expectedVersion:3,accountSid:other,authToken:'fixture-auth-token-1111'});
+ assert.ok(await stop(other,'fixture-auth-token-1111','SMc'));
 });

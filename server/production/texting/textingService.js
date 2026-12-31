@@ -62,7 +62,10 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
   if(body.enabled&&!(accountSid&&token&&(from||service)))refuse('Add the account SID, auth token and a sending number or messaging service first.');
   if(body.enabled&&!await timeZoneOf(ctx))refuse(NO_ZONE);
   // Keep the account being replaced, so a STOP it signs is still believed.
-  const replaced=row.account_sid&&row.token_cipher&&(accountSid!==row.account_sid||body.authToken&&body.authToken!==secrets.open(tenantId,row.token_cipher));
+  const old=row.account_sid&&row.token_cipher?secrets.tryOpen(tenantId,row.token_cipher):null;
+  // Correcting the token of a newly entered account must not push out the account before it.
+  const correcting=accountSid===row.account_sid&&row.prior_account_sid&&row.prior_account_sid!==accountSid;
+  const replaced=old&&!correcting&&(accountSid!==row.account_sid||body.authToken&&body.authToken!==old);
   const prior=replaced?[row.account_sid,row.token_cipher]:[row.prior_account_sid??null,row.prior_token_cipher??null];
   const version=row.version+1;
   const values=[tenantId,body.enabled,accountSid,token,from,service,body.countryCode,body.quietStart,body.quietEnd,body.dailyLimit,

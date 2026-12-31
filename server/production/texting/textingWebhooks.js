@@ -17,8 +17,10 @@ export function createTextingWebhooks({tenantPool,smsProvider=null,secrets=null,
   if(!smsProvider||!secrets||!UUID.test(tenantId))return null;
   return tenantPool.withTransaction(tenantId,async db=>{
    const settings=await settingsOf({db,tenantId});
-   const signedBy=(accountSid,cipher)=>Boolean(cipher)&&params.AccountSid===accountSid
-    &&smsProvider.verify({authToken:secrets.open(tenantId,cipher),url:appOrigin+path,params,signature});
+   const signedBy=(accountSid,cipher)=>{
+    const authToken=cipher&&params.AccountSid===accountSid?secrets.tryOpen(tenantId,cipher):null;
+    return Boolean(authToken)&&smsProvider.verify({authToken,url:appOrigin+path,params,signature});
+   };
    const current=signedBy(settings.account_sid,settings.token_cipher);
    if(!current&&!signedBy(settings.prior_account_sid,settings.prior_token_cipher))return null;
    await db.query('SELECT public.wimblo_crm_write_gate()');
