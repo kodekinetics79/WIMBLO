@@ -291,6 +291,7 @@ export function createGivingRepository({tenantPool,moduleService,auditService,pr
      [ctx.tenantId,input.clientId,input.sealed,input.webhookId,ctx.actor,current.version]);
    }catch(error){
     if(error.detail?.constraint==='giving_paypal_apps_client_id_key')refusal('These PayPal keys are already used by another workspace.');
+    if(error.detail?.constraint==='giving_paypal_pending')refusal('A supporter started paying through PayPal in the last six hours and may still finish. Try again later.');
     if(error.detail?.constraint==='online_giving_conflict')refusal('The PayPal app cannot be replaced once money has been taken through it. Enter the keys of the same app.');
     throw error;
    }
@@ -305,6 +306,7 @@ export function createGivingRepository({tenantPool,moduleService,auditService,pr
    try{await insertPayment(ctx.db,`/*giving:paypal-disconnect*/ UPDATE giving_paypal_apps SET client_secret_sealed=NULL,webhook_id=NULL,version=version+1,actor_identity_id=$2,updated_at=now() WHERE tenant_id=$1 AND version=$3`,
     [ctx.tenantId,ctx.actor,current.version]);}
    catch(error){
+    if(error.detail?.constraint==='giving_paypal_pending')refusal('A supporter started paying through PayPal in the last six hours and may still finish. Try again later.');
     if(error.detail?.constraint==='giving_paypal_running')refusal('Stop the monthly gifts paid through PayPal before disconnecting it.');
     throw error;
    }

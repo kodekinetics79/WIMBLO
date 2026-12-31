@@ -156,6 +156,15 @@ test('a declined payment sends the supporter back to PayPal, and the next approv
  assert.equal(paypal.captures.size,1);
 });
 
+test('a capture PayPal is still holding is not thanked for',async()=>{
+ const {paypal,connector}=setup();
+ const {sessionId}=await connector.createCheckout(order);
+ const donation={sessionId,donationId,account,amountMinor:2550,currency:'USD'};
+ paypal.approve(sessionId);paypal.holdCapture(sessionId);
+ assert.deepEqual(await connector.capture(donation),{taken:false});
+ assert.deepEqual(await connector.capture(donation),{taken:false},'a reload does not thank either');
+});
+
 test('a failure at PayPal is “unavailable” and never becomes the status Wimblo answers with',async()=>{
  const {paypal,connector}=setup();
  for(const status of [401,403,422,500,'network']){

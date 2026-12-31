@@ -5,7 +5,7 @@ const SITE='https://www.sandbox.paypal.com';
 export function createFakePayPal({apps={'client-id-of-the-charity-0001':'secret-of-the-charity-0001'}}={}){
  const calls=[],orders=new Map(),captures=new Map(),sales=new Map(),subscriptions=new Map(),plans=new Map(),products=new Set(),webhooks=[];
  let next=0,verification='SUCCESS',generation=1,outage=null;
- const refunds=new Map(),answered=new Map(),declines=new Set();
+ const refunds=new Map(),answered=new Map(),declines=new Set(),pending=new Set();
  const id=prefix=>`${prefix}${String(++next).padStart(6,'0')}`;
  const reply=(status,body)=>({status,ok:status<300,json:async()=>body,text:async()=>body===undefined?'':JSON.stringify(body)});
  const missing=()=>reply(404,{name:'RESOURCE_NOT_FOUND'});
@@ -70,7 +70,7 @@ export function createFakePayPal({apps={'client-id-of-the-charity-0001':'secret-
  function approve(orderId){orders.get(orderId).status='APPROVED';}
  function capture(orderId){
   const order=orders.get(orderId),unit=order.purchase_units[0],captureId=id('CAP');
-  const made={id:captureId,status:'COMPLETED',amount:unit.amount,custom_id:unit.custom_id,create_time:'2026-12-30T10:00:00Z',supplementary_data:{related_ids:{order_id:orderId}}};
+  const made={id:captureId,status:pending.delete(orderId)?'PENDING':'COMPLETED',amount:unit.amount,custom_id:unit.custom_id,create_time:'2026-12-30T10:00:00Z',supplementary_data:{related_ids:{order_id:orderId}}};
   captures.set(captureId,made);order.status='COMPLETED';unit.payments={captures:[made]};
   return made;
  }
@@ -80,7 +80,7 @@ export function createFakePayPal({apps={'client-id-of-the-charity-0001':'secret-
   return sale;
  }
  return {fetch,calls,orders,captures,sales,subscriptions,plans,products,webhooks,refunds,approve,capture,charge,
-  declineOnce:orderId=>declines.add(orderId),forgetTokens:()=>{generation++;},fail:status=>{outage=status;},refuseSignatures:()=>{verification='FAILURE';},acceptSignatures:()=>{verification='SUCCESS';}};
+  declineOnce:orderId=>declines.add(orderId),holdCapture:orderId=>pending.add(orderId),forgetTokens:()=>{generation++;},fail:status=>{outage=status;},refuseSignatures:()=>{verification='FAILURE';},acceptSignatures:()=>{verification='SUCCESS';}};
 }
 
 export const signed=(extra={})=>({'paypal-auth-algo':'SHA256withRSA','paypal-cert-url':'https://api.sandbox.paypal.com/v1/notifications/certs/CERT-1',

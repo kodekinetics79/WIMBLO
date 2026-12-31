@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
+import pg from 'pg';
 import {createGivingRepository} from '../../server/production/giving/givingRepository.js';
 import {createDonationQueue} from '../../server/production/giving/givingService.js';
 import {createOnlineGiving,createPayPalGiving} from '../../server/production/giving/onlineGiving.js';
@@ -10,7 +11,7 @@ import {createFundraisingService} from '../../server/production/fundraisingServi
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
 import {assertRowLevelSecurityEffective} from '../../server/persistence/roles.js';
 import {createFakePayPal,event,signed} from '../fakePayPal.js';
-import {mergeFixture,backup,restoresEqual,refusesDamaged,funds,pgCode} from './partyMergeFixture.js';
+import {baseValue,mergeFixture,backup,restoresEqual,refusesDamaged,funds,pgCode} from './partyMergeFixture.js';
 
 const appOrigin='https://crm.example.test',secretKey='11'.repeat(32);
 const secret='secret-of-the-charity-0001',clientId='client-id-of-the-charity-0001',otherId='client-id-of-the-other-charity-0002';
@@ -33,7 +34,14 @@ async function setup(t){
   const donations=()=>admin('SELECT * FROM online_donations WHERE tenant_id=$1',[tenantId]);
   return {...w,account,connect,page,send,donations};
  };
- return {f,records,paypal,side,service,admin,charity};
+ // The rows are immutable to the app, so only a superuser with the triggers off can age them.
+ const age=async()=>{
+  const url=new URL(baseValue);url.pathname='/'+(await admin('SELECT current_database() AS name'))[0].name;
+  const client=new pg.Client({connectionString:url.toString()});await client.connect();
+  try{await client.query("SET session_replication_role='replica';UPDATE online_donations SET reserved_at=reserved_at-interval '7 hours';UPDATE online_monthly_gifts SET started_at=started_at-interval '7 hours'");}
+  finally{await client.end();}
+ };
+ return {f,records,paypal,side,service,admin,charity,age};
 }
 const orderId=url=>new URL(url).searchParams.get('token');
 const subscriptionId=url=>new URL(url).searchParams.get('ba_token');
@@ -171,16 +179,20 @@ test('a backup holds no PayPal secret, restores, and refuses one that carries it
 });
 
 test('an abandoned checkout does not hold the app, and disconnecting waits for running monthly gifts',async t=>{
- const {f,records,paypal,side,service,admin,charity}=await setup(t),a=await charity();
+ const {f,records,paypal,side,service,admin,charity,age}=await setup(t),a=await charity();
  await a.connect();
  const {slug}=await a.page();
  await service.checkout(slug,{...donor,amountMinor:1000});
  await service.checkout(slug,{...donor,amountMinor:2500,frequency:'monthly',payWith:'paypal'});
+ const disconnect=()=>a.run(auth=>service.disconnectPayPal(auth));
+ // Money from a checkout this recent may still be on its way, and only this app can learn of it.
+ await assert.rejects(a.connect(otherId),{code:C.CONFLICT});
+ await assert.rejects(disconnect(),{code:C.CONFLICT});
+ await age();
  assert.equal((await a.connect(otherId)).clientIdEnding,otherId.slice(-6),'nothing was taken, so another app may be used');
  const started=subscriptionId((await service.checkout(slug,{...donor,amountMinor:2500,frequency:'monthly',payWith:'paypal'})).url);
  await a.send('WH-1','PAYMENT.SALE.COMPLETED',paypal.charge(started,{total:'25.00'}));
  await assert.rejects(a.connect(clientId),{code:C.CONFLICT});
- const disconnect=()=>a.run(auth=>service.disconnectPayPal(auth));
  await assert.rejects(service.disconnectPayPal(a.helperAuth),{code:C.ISOLATION});
  await assert.rejects(disconnect(),error=>error.code===C.CONFLICT&&/Stop the monthly gifts/.test(error.detail.refusal));
 
@@ -190,6 +202,7 @@ test('an abandoned checkout does not hold the app, and disconnecting waits for r
  const [gift]=(await a.run(auth=>off.listMonthly(auth))).items.filter(x=>x.state==='active');
  assert.deepEqual(await a.run(auth=>off.stopMonthly(auth,gift.monthlyId)),{state:'stopped'});
 
+ await age();
  const status=await disconnect();
  assert.deepEqual([status.connected,status.ready],[true,false]);
  const [row]=await admin('SELECT client_id,client_secret_sealed,webhook_id FROM giving_paypal_apps');

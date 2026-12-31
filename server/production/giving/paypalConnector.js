@@ -157,7 +157,8 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
   // Takes the money of an order the supporter approved: taken now or before, or not. retry is where a supporter whose
   // payment was declined chooses another way to pay.
   async capture(donation){
-   const taken=found=>({taken:found?.status==='COMPLETED'&&!['DECLINED','FAILED'].includes(found.capture?.status)});
+   // PayPal may hold a capture as pending and deny it later, so only a completed one is thanked for.
+   const taken=found=>({taken:found?.status==='COMPLETED'&&found.capture?.status==='COMPLETED'});
    const found=await orderOf(donation);
    if(!found||found.status!=='APPROVED')return taken(found);
    // An order can be captured only once, so each attempt has its own request ID: PayPal answers a repeated one with what it

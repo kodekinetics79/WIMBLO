@@ -57,6 +57,12 @@ const guard=`CREATE FUNCTION public.wimblo_crm_paypal_app_guard() RETURNS trigge
      WHERE m.tenant_id=NEW.tenant_id AND m.provider='paypal' AND m.state IN ('active','failing')) THEN
    RAISE EXCEPTION 'Monthly gifts are still running' USING ERRCODE='23514',CONSTRAINT='giving_paypal_running';
   END IF;
+  -- A checkout this recent may still be paid, and only the app that opened it can learn of that.
+  IF (NEW.client_secret_sealed IS NULL OR NEW.client_id<>OLD.client_id) AND (EXISTS(SELECT 1 FROM public.online_donations d WHERE d.tenant_id=NEW.tenant_id AND d.provider='paypal'
+      AND d.status='reserved' AND d.session_id IS NOT NULL AND d.reserved_at>now()-interval '6 hours')
+    OR EXISTS(SELECT 1 FROM public.online_monthly_gifts m WHERE m.tenant_id=NEW.tenant_id AND m.provider='paypal' AND m.state='started' AND m.started_at>now()-interval '6 hours')) THEN
+   RAISE EXCEPTION 'A recent checkout may still be paid' USING ERRCODE='23514',CONSTRAINT='giving_paypal_pending';
+  END IF;
   -- Refunds and monthly gifts are read with the app that took them, so it stays once money has been taken through it. A
   -- checkout that nobody finished holds nothing.
   IF NEW.client_id<>OLD.client_id AND (EXISTS(SELECT 1 FROM public.online_donations d WHERE d.tenant_id=NEW.tenant_id AND d.provider='paypal' AND d.status IN ('paid','review'))
