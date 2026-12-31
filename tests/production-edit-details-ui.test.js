@@ -2,6 +2,7 @@ import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
+import {openForms} from './person-forms-test-support.js';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -158,7 +159,7 @@ function workspace(handler,{synthetic,...overrides}={}){
   const props={client,party:person,writable:true,initialRecord:person,initialSubject:{},initialMembers:[],initialContacts:[{...contact,isPrimary:true}],...overrides};
   const render=()=>{index=0;return module.exports.default(props);};
   const list=()=>renderToStaticMarkup(elements(render(),node=>node.type==='ul'&&node.props['aria-label']==='Saved contacts')[0]);
-  const add=async()=>{await elements(render(),node=>node.type==='form'&&node.props['aria-label']==='Add contact')[0].props.onSubmit({preventDefault(){}});await flush();};
+  const add=async()=>{openForms(render(),'contact');await elements(render(),node=>node.type==='form'&&node.props['aria-label']==='Add contact')[0].props.onSubmit({preventDefault(){}});await flush();};
   return {calls,add,list,html:()=>renderToStaticMarkup(render())};
 }
 const added={...contact,contactId:'new',displayValue:'new@example.invalid',isPrimary:true,version:1};

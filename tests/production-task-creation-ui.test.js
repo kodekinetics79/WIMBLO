@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import * as dates from '../src/production/taskDateTime.js';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {openForms} from './person-forms-test-support.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const previousZone = process.env.TZ;
@@ -30,10 +31,12 @@ function harness(client, extra = {}) {
   const module = {exports: {}};
   new Function('require', 'module', 'exports', source)(id => id === 'react' ? mock : id === './taskDateTime.js' ? dates : {__esModule: true, default: () => null}, module, module.exports);
   const props = {client, party, initialRecord: party, initialContacts: [], initialSubject: subject, initialMembers: members, writable: true, signedInIdentityId: owner, timeZone: 'America/New_York', ...extra};
-  return {props, unmount() {cleanups.forEach(fn => fn?.());}, render() {
+  const page = {props, unmount() {cleanups.forEach(fn => fn?.());}, render() {
     for (let pass = 0; pass < 12; pass++) {index = 0; effects = []; changed = false; const tree = module.exports.default(props); effects.forEach(fn => fn()); if (!changed) return tree;}
     throw new Error('Render did not settle');
   }};
+  openForms(page.render(), 'task');
+  return page;
 }
 function find(node, predicate) {if (!node || typeof node !== 'object') return null; if (predicate(node)) return node; for (const child of React.Children.toArray(node.props?.children)) {const found = find(child, predicate); if (found) return found;} return null;}
 const form = h => find(h.render(), node => node.type === 'form' && node.props['aria-label'] === 'Create task');
@@ -41,13 +44,14 @@ const field = (h, name) => find(form(h), node => node.props?.name === name);
 const button = (h, name) => find(form(h), node => node.type === 'button' && React.Children.toArray(node.props.children).includes(name));
 const change = (h, name, value) => {const control = field(h, name); assert.ok(control, `Missing creation field ${name}`); control.props.onChange({target: {name, value}});};
 const submit = h => form(h).props.onSubmit({preventDefault() {}});
+const reopen = h => {assert.equal(form(h), null, 'the next task form starts closed'); openForms(h.render(), 'task');};
 const html = h => renderToStaticMarkup(h.render());
 async function draft(h) {change(h, 'taskTitle', '  Follow up  '); change(h, 'taskDetails', '  Confirm next steps.  '); change(h, 'taskOwner', other); change(h, 'taskDueAt', '2027-07-15T09:30:25.123'); change(h, 'taskReminderAt', '2027-07-14T10:15');}
 
-test('creation adds labelled details and local times without replacing the existing workflow forms', () => {
+test('creation adds labelled details and local times without replacing the other record actions', () => {
   const h = harness(api()), markup = html(h);
   for (const name of ['taskTitle', 'taskOwner', 'taskDetails', 'taskDueAt', 'taskReminderAt']) assert.ok(field(h, name), name);
-  assert.equal((markup.match(/<form /g) ?? []).length, 6);
+  assert.equal((markup.match(/data-action="/g) ?? []).length, 6); assert.equal((markup.match(/<form /g) ?? []).length, 1, 'only the form that was asked for is on screen');
   assert.equal(field(h, 'taskDueAt').props.type, 'datetime-local'); assert.equal(field(h, 'taskReminderAt').props.step, '0.001');
   assert.match(markup, /America\/New_York/); assert.ok(markup.includes('Reminders appear in this record’s timeline.'));
 });
@@ -58,14 +62,15 @@ test('creation posts strict fields with a UUID and exact ISO; resets only after 
   assert.match(body.taskId, /^[a-f0-9-]{36}$/);
   assert.equal(client.calls[0].path, `/crm/subjects/${party.partyId}/tasks`); assert.equal(client.calls[0].method, 'POST');
   assert.deepEqual(body, {taskId: body.taskId, title: 'Follow up', details: 'Confirm next steps.', ownerIdentityId: other, dueAt: '2027-07-15T13:30:25.123Z', reminderAt: '2027-07-14T14:15:00.000Z'});
+  assert.match(html(h), /Task created\./); reopen(h);
   for (const name of ['taskTitle', 'taskDetails', 'taskDueAt', 'taskReminderAt']) assert.equal(field(h, name).props.value, '');
-  assert.equal(field(h, 'taskOwner').props.value, other); assert.match(html(h), /Task created\./);
+  assert.equal(field(h, 'taskOwner').props.value, other);
 });
 
 test('blank optional fields become null and calendar/DST/length errors never send', async () => {
   const client = api(), h = harness(client); change(h, 'taskTitle', 'Valid title'); await submit(h);
   assert.equal(client.calls[0].body.details, null); assert.equal(client.calls[0].body.dueAt, null); assert.equal(client.calls[0].body.reminderAt, null);
-  change(h, 'taskTitle', 'Valid title');
+  reopen(h); change(h, 'taskTitle', 'Valid title');
   for (const value of ['2027-02-30T10:00', '2027-03-14T02:30']) {change(h, 'taskDueAt', value); await submit(h); assert.equal(client.calls.length, 1); assert.match(html(h), /role="alert"/);}
   change(h, 'taskDueAt', ''); change(h, 'taskReminderAt', '2027-03-14T02:30'); await submit(h); assert.equal(client.calls.length, 1);
   change(h, 'taskReminderAt', ''); change(h, 'taskDetails', 'x'.repeat(4001)); await submit(h); assert.equal(client.calls.length, 1);
@@ -106,7 +111,7 @@ test('ambiguous response preserves a frozen draft; explicit GET confirms creatio
   await draft(h); await submit(h); await submit(h);
   assert.equal(client.calls.length, 1); assert.doesNotMatch(html(h), /Task created\./); assert.match(html(h), /could not confirm/i);
   await button(h, 'Check task creation').props.onClick(); assert.equal(client.calls.length, 2); assert.match(html(h), /Task created\./);
-  assert.equal(field(h, 'taskTitle').props.value, '');
+  reopen(h); assert.equal(field(h, 'taskTitle').props.value, '');
 });
 
 test('404 recovery is not proof of failure: retry is explicit, uses the same UUID/body and still cannot auto-create', async () => {
@@ -144,7 +149,7 @@ test('party/client switches and unmount suppress late results and abort the outg
     }
     assert.equal(client.calls[0].signal.aborted, true); await staleSubmit({preventDefault() {}}); assert.equal(client.calls.length, 1);
     pending.resolve(receipt(posted)); await creating;
-    if (mode !== 'unmount') {assert.equal(field(h, 'taskTitle').props.value, ''); assert.doesNotMatch(html(h), /Task created\./);}
+    if (mode !== 'unmount') {reopen(h); assert.equal(field(h, 'taskTitle').props.value, ''); assert.doesNotMatch(html(h), /Task created\./);}
   }
 });
 
@@ -176,7 +181,7 @@ test('late recovery GET after a client switch cannot clear the new context draft
   const pending = deferred(); let body;
   const client = api((path, options) => {if (options.method === 'POST') {body = options.body; throw denied(503);} return pending.promise;}), h = harness(client);
   await draft(h); await submit(h); const checking = button(h, 'Check task creation').props.onClick();
-  h.props.client = api(); h.render(); change(h, 'taskTitle', 'New context draft');
+  h.props.client = api(); h.render(); reopen(h); change(h, 'taskTitle', 'New context draft');
   assert.equal(client.calls[1].signal.aborted, true); pending.resolve(receipt(body)); await checking;
   assert.equal(field(h, 'taskTitle').props.value, 'New context draft'); assert.doesNotMatch(html(h), /Task created\./);
 });
@@ -218,6 +223,7 @@ test('relationship conflict reload preserves creation owner instead of adopting 
     const h = harness(client, {initialTasks: [saved]});
     await find(h.render(), node => node.props?.name === 'savedTask').props.onChange({target: {value: saved.taskId}});
     await draft(h); if (uncertain) await submit(h);
+    openForms(h.render(), 'edit');
     await find(h.render(), node => node.type === 'form' && node.props['aria-label'] === 'Edit relationship').props.onSubmit({preventDefault() {}});
     await find(h.render(), node => node.type === 'button' && React.Children.toArray(node.props.children).includes('Reload current record')).props.onClick();
     assert.equal(field(h, 'taskOwner').props.value, other, 'Reload must retain the selected creation owner, even if membership was removed');

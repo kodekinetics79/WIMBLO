@@ -325,7 +325,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
         {state.preview?.eligible ? <label><input name="confirmed" type="checkbox" checked={state.confirmed} onChange={change}/>I reviewed both records and confirm that the selected survivor should remain active and the source should become read-only.</label> : null}
       </fieldset> : null}
       {state.preview?.eligible && !state.attempt && !success ? <button type="button" disabled={locked || !state.confirmed || !validReason(state.reason)} onClick={commit}>Commit merge</button> : null}
-      {state.attempt ? <div><p>Recovery reference: <code style={{overflowWrap: 'anywhere'}}>{state.attempt.key}</code>. Keep this record open; this request is retained only in this view.</p><button type="button" ref={retryButton} disabled={Boolean(state.busy)} onClick={recover}>Check or retry this merge</button></div> : null}
+      {state.attempt ? <div><p>Keep this record open until the merge is confirmed. If you leave it, you can no longer check or retry this merge from here.</p><button type="button" ref={retryButton} disabled={Boolean(state.busy)} onClick={recover}>Check or retry this merge</button></div> : null}
       {success ? <div><p ref={resultMessage} tabIndex={-1} role="status">Merge confirmed. {success.source.displayName} remains as the retained original; {success.target.displayName} is the survivor.</p>{onOpenParty ? <button type="button" onClick={openSurvivor}>Open survivor</button> : null}</div> : null}
       {state.busy ? <p role="status">{state.busy === 'commit' ? 'Confirming the merge…' : state.busy === 'preview' ? 'Reading current records and reviewing this pair…' : 'Reading suggestions…'}</p> : null}
     </>}

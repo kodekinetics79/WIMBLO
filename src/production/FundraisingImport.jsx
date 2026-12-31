@@ -297,7 +297,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
  if(saved)return <section className="gift-import" aria-label="Import confirmation">
   <h2 ref={heading} tabIndex={-1}>{saved.replayed?'Import already posted':`${terms.gift.plural} posted`}</h2>
   <ImportSteps step={2}/>
-  {saved.replayed?<p className="fr-note">Original posting snapshot. Pledge balances and tax receipt status reflect that posting. Check {terms.gift.plural} and Pledges for current records.</p>:null}
+  {saved.replayed?<p className="fr-note">These are the figures from when this file was first posted. Pledge balances and tax receipt status reflect that posting. Check {terms.gift.plural} and Pledges for current records.</p>:null}
   <p>Batch ID <code>{saved.batchId}</code></p>
   <Summary result={saved}/>
   <FundraisingImportHistory client={client} access={access} currency={currency}/>

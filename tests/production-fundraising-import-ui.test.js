@@ -106,7 +106,7 @@ test('CSV template and inline ID lookup expose active designations only',()=>{
 
 test('recovered confirmation distinguishes original balances from current records',async()=>{
  const h=setup(()=>saved);await h.review();
- assert.match(h.html(),/Original posting snapshot/);
+ assert.match(h.html(),/figures from when this file was first posted/);
 });
 
 test('server 400 gives local correction guidance for header, count and cents mismatches only after checking with the server',async()=>{
