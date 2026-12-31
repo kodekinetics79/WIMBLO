@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createProductionApp} from '../server/production/app.js';
-import {FUNCTIONS,NOT_SWITCHABLE,functionFor,onlyReads} from '../server/production/functionCatalog.js';
+import {FUNCTIONS,NOT_SWITCHABLE,functionFor,onlyReads,stopsAccess} from '../server/production/functionCatalog.js';
 import {createFunctionControls} from '../server/production/functionControls.js';
 import {installFundraisingReceiptRoutes} from '../server/production/fundraisingReceiptRoutes.js';
 import {CAPABILITY_CATALOG} from '../server/production/moduleService.js';
@@ -98,7 +98,8 @@ test('with every function off, every signed-in route refuses',async()=>{
  const server=await serve(Object.fromEntries(FUNCTIONS.map(item=>[item.key,'off'])));
  try{
   const open=[];
-  for(const route of mountedRoutes().filter(signedIn)){
+  // The few routes that only show or shut off outside access are covered by their own test below.
+  for(const route of mountedRoutes().filter(signedIn).filter(item=>!stopsAccess(item.method,concrete(item.path)))){
    const {status,body}=await server.call(route.method,concrete(route.path));
    if(status!==403||body.code!=='FUNCTION_OFF')open.push(`${route.method} ${route.path} -> ${status} ${body.code??''}`);
   }
@@ -111,6 +112,7 @@ test('with every function read-only, every change is refused and no read is',asy
  try{
   const wrong=[];
   for(const route of mountedRoutes().filter(signedIn)){
+   if(stopsAccess(route.method,concrete(route.path)))continue;
    const path=concrete(route.path),{body}=await server.call(route.method,path),refused=body.code==='FUNCTION_READ_ONLY';
    if(refused===onlyReads(route.method,path))wrong.push(`${route.method} ${route.path} ${refused?'refused':'allowed'}`);
   }
@@ -173,5 +175,22 @@ test('gift links on an opportunity need the pipeline, gifts and pledges: off blo
     else assert.deepEqual([status,body.code,body.function],[403,mode==='off'?'FUNCTION_OFF':'FUNCTION_READ_ONLY',key],label);
    }
   }finally{await server.close();}
+ }
+});
+
+// Turning a part of the workspace off must never stop someone shutting off a key or a webhook that is already out.
+test('keys and webhooks can still be seen and switched off while outside connections are off or read-only',async()=>{
+ for(const mode of ['off','read_only']){
+  const controls=createFunctionControls({controlPool:{withAdminSession:run=>run({query:async()=>({rows:[{function_key:'core.connections',mode}]})})}});
+  const gate=controls.gate((req,res,next)=>next());
+  const reaches=(method,path,body)=>new Promise((resolve,reject)=>gate({method,baseUrl:'',path,body,productionSession:{tenantId:'t'}},
+   {status:()=>({json:()=>resolve(false)})},error=>error?reject(error):resolve(true)));
+  for(const [method,path,body] of [['GET','/api/crm/api-keys'],['GET','/api/crm/webhooks'],['GET','/api/crm/webhooks/x/deliveries'],
+   ['POST','/api/crm/api-keys/x/revoke',{}],['POST','/API/crm/webhooks/x/',{action:'disable'}],['POST','/api/crm/webhooks/x',{action:'remove'}]]){
+   assert.equal(await reaches(method,path,body),true,`${mode} ${method} ${path} ${body?.action??''}`);
+  }
+  for(const [path,body] of [['/api/crm/api-keys',{}],['/api/crm/webhooks',{}],['/api/crm/webhooks/x',{action:'enable'}],['/api/crm/webhooks/x',{action:'update'}],
+   ['/api/crm/webhooks/x',{action:'test'}],['/api/crm/webhooks/x',{action:'rotate'}],['/api/crm/webhooks/x',undefined],['/api/crm/webhooks/x/deliveries/y/retry',{action:'remove'}]])
+   assert.equal(await reaches('POST',path,body),false,`${mode} ${path} ${body?.action??''}`);
  }
 });

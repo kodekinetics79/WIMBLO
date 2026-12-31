@@ -816,6 +816,16 @@ test('Core provisioned first owner must enroll before accessing a new workspace'
  }
 });
 
+test('API keys and webhooks are set up and turned off from settings at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--developer-access'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const line=stdout.split('\n').find(line=>line.startsWith('DEVELOPER_ACCESS_RESULT '));
+ assert.ok(line,'Requires an executed developer access journey');
+ const result=JSON.parse(line.slice('DEVELOPER_ACCESS_RESULT '.length));
+ assert.equal(result.cleanup,true);
+ assert.deepEqual(result.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of result.journeys)for(const key of ['key','webhook','deliveryLog','revocation','viewerDenied','noOverflow'])assert.equal(row[key],true,key);
+});
+
 test('Operator password reset by one-time link at desktop and mobile',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--password-reset'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const line=stdout.split('\n').find(line=>line.startsWith('PASSWORD_RESET_RESULT '));

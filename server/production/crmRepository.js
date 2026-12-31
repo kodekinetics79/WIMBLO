@@ -4,6 +4,7 @@ import {isSalesCurrency} from '../../shared/salesMoney.js';
 import {updatePipelineSettings} from './salesPipelineSettings.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {PERSISTENCE_CODES,persistenceFail} from '../persistence/contract.js';
+import {madeWithKey} from './auditContext.js';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Internal only. HTTP task inputs cannot supply a transaction callback or choose a creation event ID.
@@ -283,7 +284,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
     await session.query(
       `/*party-event:insert*/ INSERT INTO party_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at)
        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::timestamptz)`,
-      [tenantId,eventId,targetType,targetId,action,actorIdentityId,JSON.stringify(details),now()]
+      [tenantId,eventId,targetType,targetId,action,actorIdentityId,JSON.stringify(madeWithKey(details)),now()]
     );
   }
 

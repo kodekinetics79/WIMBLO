@@ -1,5 +1,8 @@
 import {createCrmReportScheduleService} from './crmReportScheduleService.js';
-import {randomUUID} from 'node:crypto';
+import {createHmac,randomUUID} from 'node:crypto';
+import {createFunctionControls} from './functionControls.js';
+import {createWebhooks} from './publicApi/webhooks.js';
+import {createWebhookSender} from './publicApi/outbound.js';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {resolveSaasRuntimeConfig} from './runtimeConfig.js';
@@ -91,7 +94,7 @@ export async function loadGrantsRepository({tenantPool,jobRepository,importModul
  return loaded.createGrantsRepository({tenantPool,jobRepository});
 }
 
-export async function runWorker({repository,handlers,reportScheduleService,noticeService,backupScheduler,signal,concurrency=4,tenantIds,pollIntervalMs=DEFAULT_IDLE_POLL_MS,busyPollIntervalMs=DEFAULT_BUSY_POLL_MS,tenantCacheTtlMs=DEFAULT_TENANT_CACHE_TTL_MS,heartbeatIntervalMs=10_000,workerId=`worker-${randomUUID()}`,sleepFn=sleep,now=()=>Date.now(),log=stderrLog,tenantBackoffMs=TENANT_BACKOFF_MS}={}){
+export async function runWorker({repository,handlers,reportScheduleService,noticeService,backupScheduler,webhookService,signal,concurrency=4,webhookConcurrency=4,tenantIds,pollIntervalMs=DEFAULT_IDLE_POLL_MS,busyPollIntervalMs=DEFAULT_BUSY_POLL_MS,tenantCacheTtlMs=DEFAULT_TENANT_CACHE_TTL_MS,heartbeatIntervalMs=10_000,workerId=`worker-${randomUUID()}`,sleepFn=sleep,now=()=>Date.now(),log=stderrLog,tenantBackoffMs=TENANT_BACKOFF_MS}={}){
  if(!repository||typeof repository.claim!=='function'||typeof repository.complete!=='function'||typeof repository.retry!=='function')throw new TypeError('A durable job repository is required.');
  if(!signal||typeof signal.addEventListener!=='function')throw new TypeError('An AbortSignal is required.');
  if(!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>100)throw new TypeError('Worker concurrency must be between 1 and 100.');
@@ -151,6 +154,21 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   const backup=job.kind===TENANT_BACKUP_JOB_KIND;if(backup)backupRunning=true;
   track(job.tenantId,processJob(job).catch(error=>log({level:'error',event:'worker_job_settle_failed',tenantId:job.tenantId,jobId:job.jobId,...cause(error)})).finally(()=>{if(backup)backupRunning=false;}));
  };
+ // A webhook receiver can take its whole time limit to answer, so sending has a few slots of its own: it never
+ // holds up jobs, reports or notices, and one workspace holds at most one of those slots.
+ const sending=new Map(),nextSend=new Map();let sendCursor=0;
+ const sendWebhooks=tenants=>{
+  if(!webhookService)return;
+  let visited=0;
+  for(;visited<tenants.length&&sending.size<webhookConcurrency&&!signal.aborted;visited++){
+   const tenantId=tenants[(sendCursor+visited)%tenants.length];
+   if(sending.has(tenantId)||(nextSend.get(tenantId)??0)>now())continue;
+   sending.set(tenantId,Promise.resolve().then(()=>webhookService.dispatchDue(tenantId))
+    .catch(error=>log({level:'error',event:'worker_webhook_failed',tenantId,...cause(error)}))
+    .finally(()=>{sending.delete(tenantId);nextSend.set(tenantId,now()+5000);}));
+  }
+  if(tenants.length)sendCursor=(sendCursor+visited)%tenants.length;
+ };
  const pollSchedule=async tenantId=>{
   try{await reportScheduleService?.runDue({tenantId,limit:1});}
   catch(error){log({level:'error',event:'worker_schedule_failed',tenantId,...cause(error)});}
@@ -171,6 +189,7 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   while(!signal.aborted){
    let claimed=false;
    const availableTenants=await listTenants();let visited=0;
+   sendWebhooks(availableTenants);
    while(visited<availableTenants.length){
     if(signal.aborted||active.size>=concurrency)break;
     const tenantId=availableTenants[(tenantCursor+visited)%availableTenants.length];visited++;
@@ -203,11 +222,11 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
    if(!claimed||active.size>=concurrency)await (active.size?Promise.race([...active,sleepFn(pause,signal)]):sleepFn(pause,signal));
   }
  }catch(error){loopFailure=error;}
- await Promise.allSettled([...active]);
+ await Promise.allSettled([...active,...sending.values()]);
  if(loopFailure)throw loopFailure;
 }
 
-export async function startWorkerRuntime({config,repository,handlers={},reportScheduleService,noticeService,backupScheduler,tenantIds,signal,pools=[],run=runWorker,verify=async()=>{}}={}){
+export async function startWorkerRuntime({config,repository,handlers={},reportScheduleService,noticeService,backupScheduler,webhookService,tenantIds,signal,pools=[],run=runWorker,verify=async()=>{}}={}){
  if(config?.processRole!=='worker')throw new Error('SaaS worker entrypoint requires the worker process role.');
  if(typeof run!=='function')throw new TypeError('SaaS worker entrypoint requires a polling function.');
  const jobLeaseMs=config.limits?.jobLeaseMs??30_000;
@@ -216,7 +235,7 @@ export async function startWorkerRuntime({config,repository,handlers={},reportSc
  let poolClose;const closePools=()=>poolClose??=Promise.allSettled(pools.map(pool=>pool.end()));
  try{await verify();}catch(error){await closePools();throw error;}
  const controller=new AbortController(),abort=()=>controller.abort();if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
- const execution=Promise.resolve().then(()=>run({repository,handlers,reportScheduleService,noticeService,backupScheduler,tenantIds,signal:controller.signal,concurrency:config.limits?.jobConcurrency??1,heartbeatIntervalMs,pollIntervalMs:config.limits?.jobIdlePollMs}));
+ const execution=Promise.resolve().then(()=>run({repository,handlers,reportScheduleService,noticeService,backupScheduler,webhookService,tenantIds,signal:controller.signal,concurrency:config.limits?.jobConcurrency??1,heartbeatIntervalMs,pollIntervalMs:config.limits?.jobIdlePollMs}));
  const running=execution.catch(async error=>{controller.abort();signal?.removeEventListener?.('abort',abort);await closePools();throw error;});let closed=false;
  return {running,async close(){if(closed)return;closed=true;controller.abort();await running.catch(()=>{});signal?.removeEventListener?.('abort',abort);await closePools();}};
 }
@@ -236,7 +255,10 @@ export async function main(env=process.env,{createBackupStorage=createBackupStor
   const store=createBackupStorage(env);
   tenantBackups=createTenantBackupService({tenantPool,controlPool,jobRepository:repository,store,encryptionKey:config.backupEncryptionKey,maxBytes:config.tenantBackup.maxBytes});
  }
- const runtime=await startWorkerRuntime({config,repository,reportScheduleService,backupScheduler:tenantBackups,handlers:createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService,tenantBackups}),tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyPools({tenantPool,controlPool})});
+ const functionControls=createFunctionControls({controlPool});
+ const webhookService=createWebhooks({tenantPool,auditService,secret:createHmac('sha256',config.sessionSecret).update('wimblo/webhook-signing/v1').digest('base64url'),
+  sender:createWebhookSender(),open:tenantId=>functionControls.on(tenantId,'core.connections')});
+ const runtime=await startWorkerRuntime({config,repository,reportScheduleService,webhookService,backupScheduler:tenantBackups,handlers:createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService,tenantBackups}),tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyPools({tenantPool,controlPool})});
  const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(fatal('Wimblo worker shutdown failed',error));process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
  return runtime;
 }

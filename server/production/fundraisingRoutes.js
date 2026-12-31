@@ -52,7 +52,7 @@ const voidSchema=z.object({expectedVersion:version,reason}).strict();
 const refundSchema=z.object({expectedVersion:version,reason,refundDate:date,requestId:uuid.optional(),amountCents:cents.optional(),allocations:allocations.optional()}).strict();
 const acknowledgementSchema=z.object({expectedVersion:version,acknowledgedOn:date,channel:z.enum(ACKNOWLEDGEMENT_CHANNELS),notes:note(2000)}).strict();
 const fiscalAssignmentSchema=z.object({expectedVersion:version,fiscalStartYear:z.number().int().min(1900).max(9998),reason:reason}).strict();
-const pledgeSchema=z.object({
+export const pledgeSchema=z.object({
   pledgeId:uuid.optional(),partyId:uuid,name:z.string().trim().min(1).max(250),amountCents:cents,currency:z.string().trim().length(3).optional(),startDate:date,
   installments:z.number().int().min(1).max(120),frequency:z.enum(PLEDGE_FREQUENCIES),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),
   status:z.enum(PLEDGE_STATUSES).optional(),notes:note(4000)
@@ -62,7 +62,7 @@ const historicalPledgeSchema=z.object({
   installments:z.number().int().min(1).max(120),frequency:z.enum(PLEDGE_FREQUENCIES),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),
   status:z.literal('active').optional(),notes:note(4000),externalRef:z.string().trim().min(1).max(200),importSourceSha256:z.string().regex(/^[a-fA-F0-9]{64}$/)
 }).strict();
-const pledgeUpdateSchema=z.object({
+export const pledgeUpdateSchema=z.object({
   expectedVersion:version,name:z.string().trim().min(1).max(250).optional(),amountCents:cents.optional(),startDate:date.optional(),installments:z.number().int().min(1).max(120).optional(),
   frequency:z.enum(PLEDGE_FREQUENCIES).optional(),designationId:uuid.nullable().optional(),campaignId:uuid.nullable().optional(),status:z.enum(PLEDGE_STATUSES).optional(),notes:note(4000),reason:reason.optional()
 }).strict();

@@ -8,7 +8,7 @@ const description=z.string().transform(value=>value.replaceAll('\r\n','\n').trim
 const instant=z.iso.datetime().refine(value=>!value.startsWith('0000')&&/T\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value))
  .transform(value=>new Date(value).toISOString());
 const update=z.object({requestId:id,expectedVersion:z.number().int().min(1).max(2147483646)}).strict();
-const commands={
+export const commands={
  create:z.object({requestId:id,name:label(160),description,location:label(200)}).strict(),
  shift:z.object({requestId:id,name:label(120),startsAt:instant,endsAt:instant,capacity:z.number().int().min(1).max(10000)})
   .strict().refine(value=>value.startsAt<value.endsAt),

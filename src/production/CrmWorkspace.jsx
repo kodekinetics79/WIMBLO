@@ -20,6 +20,7 @@ const WorkspaceInvitations=lazy(()=>import('./WorkspaceInvitations.jsx'));
 const WorkspaceAccess=lazy(()=>import('./WorkspaceAccess.jsx'));
 const WorkspaceTeams=lazy(()=>import('./WorkspaceTeams.jsx'));
 const WorkspaceConnection=lazy(()=>import('./WorkspaceConnection.jsx'));
+const DeveloperAccess=lazy(()=>import('./DeveloperAccess.jsx'));
 const SingleSignOn=lazy(()=>import('./SingleSignOn.jsx'));
 const WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.jsx'));
 const WorkspaceModules=lazy(()=>import('./WorkspaceModules.jsx'));
@@ -531,5 +532,6 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}
  {!synthetic&&session.membership.role==='owner'?<SingleSignOn key={'sso-'+membershipId} client={client}/>:null}
  {session.membership.role==='owner'?<WorkspaceConnection key={'connection-'+membershipId} client={client} role={session.membership.role} timeZone={config?.displayTimezone} locale={config?.locale}/>:null}
+{!synthetic&&['owner','admin'].includes(session.membership.role)?<DeveloperAccess key={'developer-'+membershipId} client={client} role={session.membership.role} timeZone={config?.displayTimezone} locale={config?.locale}/>:null}
 </>:route==='ai-help'&&navigation.some(item=>item.key==='ai-help')?<AiHelpWorkspace key={membershipId} client={client}/>:route==='security'&&navigation.some(item=>item.key==='security')?<AccountSecurity key={session.membership.membershipId} client={client} timeZone={config?.displayTimezone||'UTC'} locale={config?.locale} workspaceName={organizationName} onProfileSaved={onProfileSaved} onRecoverySaved={onRecoverySaved} leaveGuard={leaveGuard}/>:route==='audit'&&navigation.some(item=>item.key==='audit')?<AuditWorkspace key={session.membership.membershipId} client={client} timeZone={config?.displayTimezone} locale={config?.locale}/>:route==='reports'?<ReportsWorkspace key={membershipId} synthetic={synthetic} onOpenImport={canImport?openImportReview:undefined} membership={session.membership} client={client} modules={modules} role={session.membership.role} locale={config?.locale||'en-US'} displayTimezone={config?.displayTimezone||'UTC'} defaultCurrency={config?.defaultCurrency||'USD'}/>:renderWorkspaceRoute({route,navigation,modules,session,client,membershipId,config,writable,synthetic,paymentRecovery,paymentSources})}</ScreenSuspense></div></main></div></div>;
 }

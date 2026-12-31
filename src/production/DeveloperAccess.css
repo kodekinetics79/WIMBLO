@@ -1,0 +1,9 @@
+/* Adds only what the connection panel styles do not already cover. */
+.developer-access summary {min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--river);cursor:pointer}
+.developer-access form {display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;width:100%;min-width:0;padding-top:.5rem}
+.developer-access fieldset {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.6rem 1rem;min-width:0;border:1px solid var(--line);border-radius:6px;padding:.85rem}
+.developer-access legend {font-weight:600;padding-inline:.3rem}
+.developer-access .developer-choices label {display:flex;align-items:center;gap:.6rem;min-height:44px;font-weight:400}
+.workspace-connection.developer-access input[type=checkbox] {width:1.4rem;height:1.4rem;min-height:0;flex:none;padding:0}
+.developer-access select {font:inherit;width:100%;min-width:0;min-height:44px;background:var(--paper);color:var(--ink);border:1px solid var(--river);border-radius:6px;padding:.5rem}
+.developer-access .developer-log {display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem;width:100%;min-width:0}

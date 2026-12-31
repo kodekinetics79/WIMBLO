@@ -98,3 +98,18 @@ test('bounded worker verification clears its deadline after exact success',()=>{
  assert.equal(result.stdout.trim(),'done');
  assert.ok(elapsed<1_000,`cleared deadline kept child alive for ${elapsed}ms`);
 });
+
+test('slow webhook receivers take their own few slots and never the ones jobs and notices use',async()=>{
+ const controller=new AbortController(),notices=new Set(),hooked=[],tenants=['slow1','slow2','slow3','fast'];
+ let release;const hang=new Promise(resolve=>{release=resolve;});
+ controller.signal.addEventListener('abort',()=>release());
+ const stop=setTimeout(()=>controller.abort(),2000);
+ await runWorker({handlers:{review:async()=>{}},tenantIds:tenants,concurrency:1,webhookConcurrency:3,pollIntervalMs:1,busyPollIntervalMs:1,signal:controller.signal,log:()=>{},
+  repository:{claim:async()=>[],complete:async()=>{},retry:async()=>{}},
+  noticeService:{dispatchDue:async tenantId=>{notices.add(tenantId);if(notices.size===tenants.length&&hooked.length===3)controller.abort();}},
+  webhookService:{dispatchDue:tenantId=>{hooked.push(tenantId);return tenantId.startsWith('slow')?hang:Promise.resolve();}}});
+ clearTimeout(stop);
+ assert.deepEqual([...notices].sort(),[...tenants].sort(),'other work carried on while three receivers hung');
+ assert.deepEqual(hooked.slice(0,3),['slow1','slow2','slow3']);
+ assert.equal(hooked.filter(id=>id.startsWith('slow')).length,3,'a tenant still sending is not asked again');
+});

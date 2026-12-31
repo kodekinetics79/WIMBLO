@@ -38,6 +38,7 @@ import {automationMigrations} from './automationMigrations.js';
 import {customConnectionMigrations} from './customConnectionMigrations.js';
 import {eventWaitlistCapacityMigrations} from './eventWaitlistCapacityMigrations.js';
 import {grantSpendingMigrations} from './grantSpendingMigrations.js';
+import {publicApiMigrations} from './publicApiMigrations.js';
 import {volunteerApplicationMigrations} from './volunteerApplicationMigrations.js';
 import {paypalGivingMigrations} from './paypalGivingMigrations.js';
 import {ssoMigrations} from './ssoMigrations.js';
@@ -6408,7 +6409,8 @@ export const MIGRATIONS=Object.freeze([
   ...ssoMigrations(migration),
   ...aiAssistantMigrations(migration),
   ...textingMigrations(migration),
-  ...quickbooksMigrations(migration)
+  ...quickbooksMigrations(migration),
+ ...publicApiMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

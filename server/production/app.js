@@ -6,6 +6,10 @@ import {createCrmCustomizationService} from './crmCustomizationService.js';
 import {installCrmCustomizationRoutes} from './crmCustomizationRoutes.js';
 import {createCrmConnectionService} from './crmConnectionService.js';
 import {installCrmConnectionRoutes} from './crmConnectionRoutes.js';
+import {createApiKeys} from './publicApi/keys.js';
+import {createWebhooks} from './publicApi/webhooks.js';
+import {createWebhookSender} from './publicApi/outbound.js';
+import {installApiManagementRoutes,installPublicApiRoutes} from './publicApi/routes.js';
 import {createCrmNoticeService} from './crmNoticeService.js';
 import {installCrmNoticeRoutes} from './crmNoticeRoutes.js';
 import {createCrmReportScheduleService} from './crmReportScheduleService.js';
@@ -233,7 +237,10 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   tokenKey:config.quickbooks?parseBackupKey(config.quickbooks.tokenKey):null});
  return {
   quickbooksSync,
-  controlRepository,functionControls,
+  controlRepository,functionControls,crmRepository,
+  apiKeys:createApiKeys({tenantPool,auditService,secret:derivedSecret(config.sessionSecret,'api-key'),clock:()=>new Date(nowMs(clock))}),
+  apiWebhooks:createWebhooks({tenantPool,auditService,secret:derivedSecret(config.sessionSecret,'webhook-signing'),sender:createWebhookSender(),open:open('core.connections'),clock:()=>new Date(nowMs(clock))}),
+  apiCursorSecret:derivedSecret(config.sessionSecret,'api-cursor'),
   identityService,passwordResetService,
   mfaService:createGlobalMfaService({repository,key:config.mfaEncryptionKey,clock:()=>nowMs(clock),issuer:'Wimblo'}),
   sessionService:createSessionService({repository,clock:()=>nowMs(clock),cookieName:config.cookieName}),
@@ -531,6 +538,14 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  }
  if(resolved.crmConnectionService)installCrmConnectionRoutes(app,{...connectionGuards,connectionService:resolved.crmConnectionService,
   machineRateLimit:rateLimit({limit:120,rejectAtCapacity:true,keyFor:ipKey})});
+ if(resolved.apiKeys&&resolved.functionControls){
+  installApiManagementRoutes(app,{...connectionGuards,keys:resolved.apiKeys,webhooks:resolved.apiWebhooks});
+  // A generous limit on the address, then a tighter one on each key once it has been checked.
+  installPublicApiRoutes(app,{keys:resolved.apiKeys,functionControls:resolved.functionControls,cursorSecret:resolved.apiCursorSecret,
+   services:{...resolved,tenantPool},onLogFailure:(req,res,error)=>emit(req,res,'server_error',500,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR'),
+   addressLimit:rateLimit({limit:600,windowMs:60_000,rejectAtCapacity:true,keyFor:ipKey}),
+   keyLimit:rateLimit({limit:120,windowMs:60_000,rejectAtCapacity:true,keyFor:req=>`apikey:${req.apiKey.auth.tenantId}:${req.apiKey.keyId}`})});
+ }
  if(resolved.crmNoticeService)installCrmNoticeRoutes(app,{...connectionGuards,noticeService:resolved.crmNoticeService});
  if(resolved.crmReportScheduleService)installCrmReportScheduleRoutes(app,{scheduleService:resolved.crmReportScheduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmService)installCrmRoutes(app,{tenantPool,auditCursorSecret:config.sessionSecret?derivedSecret(config.sessionSecret,'crm-audit-cursor'):null,crmService:resolved.crmService,crmReportingService:resolved.crmReportingService,crmImportService:resolved.crmImportService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});

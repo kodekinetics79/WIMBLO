@@ -55,6 +55,11 @@ export function createCrmHouseholds(options){
    WHERE m.tenant_id=$1 AND m.party_id=ANY($2::uuid[]) AND m.left_at IS NULL LIMIT 1`,[tenantId,party.ids]);
   return {partyId,...(party.merged?{survivorPartyId:party.survivorId}:{}),household:row?await view(db,tenantId,row):null};
  });
+ const get=({auth,householdId})=>reading(auth,['core'],async(db,tenantId)=>{
+  const row=await householdRow(db,tenantId,householdId);
+  if(!row)missing();
+  return {household:await view(db,tenantId,row)};
+ });
  const giving=({auth,householdId})=>reading(auth,['core','fundraising'],async(db,tenantId)=>{
   if(!await householdRow(db,tenantId,householdId))missing();
   const {rows:[settings]}=await db.query('/*fundraising:settings*/ SELECT base_currency FROM fundraising_settings WHERE tenant_id=$1',[tenantId]);
@@ -131,5 +136,5 @@ export function createCrmHouseholds(options){
   if(!rows.length)missing();
   return {details:{partyId:party.survivorId,records:rows.length}};
  });
- return Object.freeze({read,giving,create,update,add,remove});
+ return Object.freeze({read,get,giving,create,update,add,remove});
 }

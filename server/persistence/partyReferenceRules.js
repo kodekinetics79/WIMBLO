@@ -33,7 +33,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  child('people','crm_import_source_mappings',['person_target_id']),child('crm_subjects','crm_import_source_mappings',['party_subject_id','target_subject_id']),
  child('relationships','crm_import_source_mappings',['relationship_target_id']),
 
- log('crm_notices',['party_id']),log('party_events',['target_id']),log('fundraising_events',['target_id']),log('grant_events',['target_id']),
+ log('crm_notices',['party_id']),log('crm_webhook_deliveries',['subject_id']),log('party_events',['target_id']),log('fundraising_events',['target_id']),log('grant_events',['target_id']),
  // Text, so no query for person IDs by type or name finds it: a merge's own audit row names the retained person here.
  log('sensitive_audit',['target_id'],{schema:'wimblo_platform'})
 ].flat());
@@ -49,7 +49,9 @@ export const PARTY_IDS_IN_JSON=Object.freeze([
  // The audit of a merge names both IDs.
  json('sensitive_audit',['details'],'wimblo_platform'),
  // Saved responses, replayed when the same request is sent again.
- ...['event','intelligence','marketing','membership','payment','service','volunteer'].map(area=>json(`${area}_requests`,['result']))
+ ...['event','intelligence','marketing','membership','payment','service','volunteer'].map(area=>json(`${area}_requests`,['result'])),
+ // Related record IDs sent with a webhook event.
+ json('crm_webhook_deliveries',['data'])
 ].flat());
 
 // Every other JSON or uuid array column of a tenant table, and why it holds no person or organization ID.
@@ -88,6 +90,8 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   payment_settlements.posting_id payment_settlements.settlement_id pipeline_stages.stage_id pipelines.pipeline_id relationships.relationship_id
   sales_products.product_id service_cases.case_id service_queues.queue_id volunteer_activities.activity_id volunteer_opportunities.opportunity_id
   volunteer_applications.application_id sms_campaigns.campaign_id sms_messages.message_id volunteer_shifts.shift_id volunteer_signups.signup_id wimblo_platform.durable_jobs.job_id wimblo_platform.module_events.event_id`),
+ ...holdsNone('an API key, a request it made or a webhook',`
+  crm_api_keys.key_id crm_api_requests.request_id crm_webhooks.webhook_id crm_webhook_deliveries.delivery_id`),
  ...holdsNone('a client request, import or transaction key',`
   crm_automation_tasks.source_key crm_import_batches.idempotency_key crm_import_reversals.idempotency_key crm_import_source_mappings.external_key crm_party_merges.idempotency_key
   event_online_registrations.request_key event_requests.request_id fundraising_gifts.idempotency_key fundraising_giving_statements.request_id fundraising_pledges.import_idempotency_key

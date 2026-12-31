@@ -14,7 +14,7 @@ export const FUNCTIONS=Object.freeze([
  fn('core.reports','Reports','crm/reports','crm/report-schedules','crm/cross-reports'),
  fn('core.directory','Directory views and bulk changes','crm/directory'),
  fn('core.settings','Workspace settings and custom fields','crm/settings','crm/fields'),
- fn('core.connections','Outside connections','crm/connection','v1'),
+ fn('core.connections','Outside connections','crm/connection','crm/api-keys','crm/webhooks','v1'),
  fn('core.assistant','AI help','ai'),
  fn('core.sso','Single sign-on','crm/sso'),
  fn('core.automations','Automations','automation'),
@@ -96,6 +96,16 @@ const READS=[/^\/api\/crm\/reports\/execute$/,new RegExp(`^/api/crm/cross-report
 
 // Express matches routes regardless of letter case and a trailing slash, so this does too.
 const normalize=path=>path.toLowerCase().replace(/(?<=.)\/+$/,'');
+
+// Seeing what has access, and shutting it off, work whatever the switches say: a key or a webhook already out there
+// must never be left running because the part of the workspace that controls it was turned off.
+export function stopsAccess(method,path,body){
+ const clean=normalize(path);
+ if(method==='GET'||method==='HEAD')return /^\/api\/crm\/(?:api-keys|webhooks)(?:\/|$)/.test(clean);
+ if(method!=='POST')return false;
+ if(new RegExp(`^/api/crm/api-keys/${P}/revoke$`).test(clean))return true;
+ return new RegExp(`^/api/crm/webhooks/${P}$`).test(clean)&&['disable','remove'].includes(body?.action);
+}
 export function functionFor(path){
  const clean=normalize(path);
  if(NOT_SWITCHABLE.some(route=>route.test(clean)))return null;
