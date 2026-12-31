@@ -130,11 +130,11 @@ export default function FundraisingPledges({client,access,currency,reference,don
        </label>
        <label>Original pledge name<input name="name" aria-label="Original pledge name" value={historical.name} maxLength={250} disabled={historicalBusy} onChange={historicalChange} required /></label>
        <label>Original pledged amount
-       <input name="amount" aria-label="Original pledged amount" type="number" min="1" max="1000000000000" step="1" value={historical.amount}
+       <input name="amount" aria-label="Original pledged amount" type="number" inputMode="numeric" min="1" max="1000000000000" step="1" value={historical.amount}
        disabled={historicalBusy} onChange={historicalChange} required /><small>Whole cents</small>
        </label>
        <label>First installment due<input name="startDate" aria-label="First installment due" type="date" value={historical.startDate} disabled={historicalBusy} onChange={historicalChange} required /></label>
-       <label>Installments<input name="installments" aria-label="Installments" type="number" min="1" max="120" value={historical.installments} disabled={historicalBusy} onChange={historicalChange} required /></label>
+       <label>Installments<input name="installments" aria-label="Installments" type="number" inputMode="numeric" min="1" max="120" value={historical.installments} disabled={historicalBusy} onChange={historicalChange} required /></label>
        <label>Frequency<select name="frequency" aria-label="Frequency" value={historical.frequency} disabled={historicalBusy} onChange={historicalChange}>
        <option value="monthly">Monthly</option>
        <option value="quarterly">Quarterly</option>

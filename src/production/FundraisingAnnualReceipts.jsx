@@ -81,7 +81,7 @@ export default function FundraisingAnnualReceipts({client,access,locale,today,ha
       {textField({prefix:'fr-annual',name:'calendarYear',label:'Calendar year',required:true,value:values.calendarYear,onChange:event=>edit({calendarYear:event.target.value}),
         inputMode:'numeric',maxLength:4,error:errors.calendarYear,
         help:'Payroll gifts dated from 1 January to 31 December of this year.'})}
-      {textField({prefix:'fr-annual',name:'currency',label:'Currency (optional)',value:values.currency,onChange:event=>edit({currency:event.target.value}),maxLength:3,error:errors.currency,
+      {textField({prefix:'fr-annual',name:'currency',label:'Currency (optional)',autoCapitalize:'characters',value:values.currency,onChange:event=>edit({currency:event.target.value}),maxLength:3,error:errors.currency,
         help:'Three letters, for example USD. Needed only when the employee has gifts in more than one currency.'})}
       <div className="fr-actions"><button type="submit" disabled={busy}>{busy?'Checking…':'Check eligible gifts'}</button></div>
     </form>:<p className="fr-note" role="status">Annual receipts cannot be prepared with read-only access or while fundraising is suspended. Existing ones can still be viewed.</p>}

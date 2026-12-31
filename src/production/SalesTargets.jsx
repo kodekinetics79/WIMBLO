@@ -134,7 +134,7 @@ export default function SalesTargets({client,readOnly=false}){
    <p>All sales pipelines · Monthly targets by currency</p>
    <form aria-label="Target report" onSubmit={e=>{e.preventDefault();return load();}}>
     <label>Target month<input type="month" name="targetMonth" required value={month} disabled={locked} onChange={e=>{setMonth(e.target.value);setData(null);setNotice('');setError('');}}/></label>
-    <label>Target currency<input name="targetCurrency" required maxLength={3} value={currency} disabled={locked} onChange={e=>{setCurrency(e.target.value.toUpperCase());setData(null);setNotice('');setError('');}}/></label>
+    <label>Target currency<input name="targetCurrency" autoCapitalize="characters" autoCorrect="off" required maxLength={3} value={currency} disabled={locked} onChange={e=>{setCurrency(e.target.value.toUpperCase());setData(null);setNotice('');setError('');}}/></label>
     <button type="submit" disabled={locked}>Load targets</button>
    </form>
    {awaiting&&!settingsFailed?<p role="status">Reading workspace settings…</p>:null}
