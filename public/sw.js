@@ -1,7 +1,7 @@
 // Wimblo's only offline behaviour: a plain "you're offline" page instead of the browser's error.
 // It keeps these three public files and nothing else. No screen, script, API reply or personal data is stored,
 // so there is nothing to go stale after a release and nothing to clear at sign-out.
-const CACHE='wimblo-offline-v1';
+const CACHE='wimblo-offline-v1-dddeaf20';
 const FILES=['/offline.html','/offline.css','/icons/icon-192.png'];
 const PAGES=['/','/platform'];
 

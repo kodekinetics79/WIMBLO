@@ -7,13 +7,14 @@ const DISMISSED='wimblo.installHint.dismissed';
 let offer=null;
 const listeners=new Set();
 const announce=value=>{offer=value;listeners.forEach(listener=>listener(value));};
+const matches=query=>typeof window!=='undefined'&&Boolean(window.matchMedia?.(query).matches);
 if(typeof window!=='undefined'&&window.addEventListener){
- window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();announce(event);});
+ // The browser's own install banner is held back only where the hint below replaces it.
+ window.addEventListener('beforeinstallprompt',event=>{if(!matches('(pointer: coarse)')||!matches('(max-width: 900px)'))return;event.preventDefault();announce(event);});
  window.addEventListener('appinstalled',()=>announce(null));
 }
 // A browser may refuse storage; the hint then returns next visit, which is harmless.
 const stored=()=>{try{return window.localStorage.getItem(DISMISSED)==='1';}catch{return false;}};
-const matches=query=>typeof window!=='undefined'&&Boolean(window.matchMedia?.(query).matches);
 
 export default function InstallHint(){
  const [prompt,setPrompt]=useState(offer),[dismissed,setDismissed]=useState(stored);

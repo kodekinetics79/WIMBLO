@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import {cp,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {once} from 'node:events';
 import {tmpdir} from 'node:os';
@@ -46,6 +47,7 @@ test('the page carries the tags iPhone and Android read',()=>{
 // Customer records must never sit on a phone, and an old screen must never outlive a database upgrade.
 // The service worker therefore keeps the offline page's own files and nothing else.
 const KEPT=['/offline.html','/offline.css','/icons/icon-192.png'];
+const CACHE_NAME=file('public/sw.js').toString().match(/const CACHE='([^']+)'/)[1];
 function worker({online}){
  const listeners={},stores=new Map(),fetched=[];
  const store=name=>stores.get(name)??stores.set(name,new Map()).get(name);
@@ -69,9 +71,9 @@ test('the service worker keeps the offline page and nothing else, and drops olde
  const sw=worker({online:true});
  sw.stores.set('wimblo-offline-v0',new Map([['/api/crm/parties','old']]));
  await sw.lifecycle('install');await sw.lifecycle('activate');
- assert.deepEqual([...sw.stores.keys()],['wimblo-offline-v1']);
+ assert.deepEqual([...sw.stores.keys()],[CACHE_NAME]);
  for(const path of ['/','/?view=people'])assert.match(await sw.request(path,{mode:'navigate'}),/^network/);
- assert.deepEqual([...sw.stores.get('wimblo-offline-v1').keys()],KEPT,'using the app adds nothing');
+ assert.deepEqual([...sw.stores.get(CACHE_NAME).keys()],KEPT,'using the app adds nothing');
 });
 
 test('the service worker leaves data, scripts, saves and other sites to the browser',async()=>{
@@ -153,6 +155,15 @@ test('the hint tells each phone how, in plain words',()=>{
  assert.equal(installHint(iphone).button,false);
  assert.match(installHint(phone).text,/menu.*Add to Home screen/);
  assert.equal(installHint({...phone,canPrompt:true}).button,true);
+});
+
+test('an iPad, which calls itself a Mac, gets the Share button instructions',()=>{
+ assert.match(installHint({...phone,userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/19.0 Safari/605.1.15'}).text,/Share.*Add to Home Screen/);
+});
+
+test('changing a kept file renames the cache, or phones would keep the old one',()=>{
+ const digest=createHash('sha256');for(const path of KEPT)digest.update(file('public'+path));
+ assert.match(file('public/sw.js').toString(),new RegExp(`const CACHE='wimblo-offline-v1-${digest.digest('hex').slice(0,8)}'`));
 });
 
 test('no hint on a computer, once added, or once dismissed',()=>{
