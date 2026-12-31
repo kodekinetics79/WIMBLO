@@ -30,14 +30,11 @@ export function installRegistrationRoutes(app,{service,appOrigin,pageLimit,check
   }
   res.status(409).json({error:'This link no longer works.',code:'LINK_ENDED'});
  });
- app.post('/api/register/:slug/checkout',sameOrigin,checkoutLimit,json,addressLimit,dayLimit,
+ // The day's limits are on free places: someone buying a ticket is never stopped by them.
+ const freeOnly=limit=>async(req,res,next)=>await service.takesPayment(req.params.slug,req.body)?next():limit(req,res,next);
+ app.post('/api/register/:slug/checkout',sameOrigin,checkoutLimit,json,freeOnly(addressLimit),freeOnly(dayLimit),
   async(req,res)=>{
-   try{
-    const answer=await service.checkout(req.params.slug,req.body);
-    // Someone sent on to pay takes nothing from the day's free places.
-    if(answer.url)res.locals.uncounted=true;
-    res.json(answer);
-   }
+   try{res.json(await service.checkout(req.params.slug,req.body));}
    catch(error){
     // Only a refusal written for the registrant says why.
     const {field,notStarted}=error.detail??{};

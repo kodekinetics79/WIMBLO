@@ -178,12 +178,15 @@ test('one address and one network take only so many places at an event in a day,
  const next=()=>{time+=6*60_000;};
  for(let i=0;i<10;i++)assert.equal((await free(i%2?'Sam@Example.test':'sam@example.test')).status,200);
  next();assert.equal((await free(' SAM@example.test ')).status,429,'the same address however it is written');
+ assert.equal((await f.register(f.person({ticketTypeId:freeTicket}),{Origin:origin},'other')).status,429,'nor at another event, so one inbox is not filled');
+ assert.equal((await f.register(f.person())).status,200,'and the same person can still pay');
  // Paid and refused requests use nothing up.
  for(let i=0;i<12;i++)assert.equal((await f.register(f.person({email:'buyer@example.test'}))).status,200);
  next();for(let i=0;i<12;i++)assert.equal((await f.register(f.person({email:'nobody'}))).status,400);
  let taken=10;
  for(;taken<60;taken++){if(taken%10===0)next();assert.equal((await free(`guest${taken}@example.test`)).status,200,String(taken));}
  next();assert.equal((await free('one-more@example.test')).status,429);
+ assert.equal((await f.register(f.person({email:'late@example.test'}))).status,200,'nobody is stopped from paying');
  time+=24*60*60_000;assert.equal((await free('one-more@example.test')).status,200);
 });
 

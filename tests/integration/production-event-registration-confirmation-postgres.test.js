@@ -81,6 +81,18 @@ test('a place nobody confirms is free again when its time is up, and the old lin
  assert.deepEqual(await other.confirm(),{confirmed:false},'the page was closed');
 });
 
+test('a lapsed hold stays with staff while somebody waits, so that releasing it lets them in',async t=>{
+ const {charity}=await setup(t),a=await charity(),page=await a.published({},{capacity:1});
+ await page.ask();
+ const added=await a.change('register',{partyId:await a.person('Alex Roe'),ticketTypeId:page.ticketTypeId},{eventId:page.eventId});
+ await a.expire();
+ const [shown]=(await a.detail(page.eventId)).online;
+ assert.deepEqual([shown.status,shown.overdue],['held',true]);
+ const released=await a.change('release-online',{},{eventId:page.eventId,onlineId:shown.onlineId});
+ assert.equal(released.promotedRegistrationId,added.registrationId);
+ assert.deepEqual((await a.detail(page.eventId)).online,[]);
+});
+
 test('the database refuses a free place that skips its link, and two presses confirm one place',async t=>{
  const {charity,sent}=await setup(t),a=await charity(),page=await a.published({},{capacity:9});
  const insert=over=>{const row={tenant_id:a.tenantId,online_id:randomUUID(),event_id:page.eventId,ticket_type_id:page.ticketTypeId,name:'Sam',email:'sam@example.invalid',amount_minor:0,status:'held',

@@ -75,6 +75,8 @@ export function createRegistrationService({repository,connector=null,deliverLink
   const tickets=connector?page.tickets:page.tickets.filter(t=>t.priceMinor===0);
   return tickets.length?{...page,tickets,confirmsByEmail:deliverLink!==null}:null;
  }
+ const takesPayment=async(slug,body)=>Boolean(connector)&&
+  ((await repository.publicPage(slug))?.tickets.find(t=>t.ticketTypeId===body?.ticketTypeId)?.priceMinor??0)>0;
  async function checkout(slug,body){
   const input=asked.safeParse(body);
   if(!input.success)persistenceFail(C.INVALID,'Check your name, email address and ticket.');
@@ -163,5 +165,5 @@ export function createRegistrationService({repository,connector=null,deliverLink
   await record(made,{tenantId,event:{eventId:facts.eventId,type,account,objectId:facts.objectId},content,...payment});
   return true;
  }
- return Object.freeze({publicPage,checkout,confirm,receive,settle,recover});
+ return Object.freeze({publicPage,takesPayment,checkout,confirm,receive,settle,recover});
 }

@@ -170,8 +170,8 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
   if(bucket?.resetAt<=time){buckets.delete(key);bucket=null;}
   if(!bucket){for(const [candidate,value] of buckets)if(value.resetAt<=time)buckets.delete(candidate);if(buckets.size>=maxKeys){if(rejectAtCapacity){if(time>=capacityReportedUntil){capacityReportedUntil=time+windowMs;onRefuse(req,res);}res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining','0');res.setHeader('RateLimit-Reset',String(Math.ceil((time+windowMs)/1000)));res.setHeader('Retry-After',String(Math.max(1,Math.ceil(windowMs/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}buckets.delete(buckets.keys().next().value);}bucket={count:0,resetAt:time+windowMs};buckets.set(key,bucket);}
   bucket.count++;
-  // A request that is refused after all, or that its route leaves out, gives its place back.
-  if(onlyAccepted)res.once('finish',()=>{if((res.statusCode>=300||res.locals.uncounted)&&!--bucket.count&&buckets.get(key)===bucket)buckets.delete(key);});
+  // A request that is refused after all gives its place back.
+  if(onlyAccepted)res.once('finish',()=>{if(res.statusCode>=300&&!--bucket.count&&buckets.get(key)===bucket)buckets.delete(key);});
   res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining',String(Math.max(0,limit-bucket.count)));res.setHeader('RateLimit-Reset',String(Math.ceil(bucket.resetAt/1000)));
   if(bucket.count>limit){if(!bucket.reported){bucket.reported=true;onRefuse(req,res);}res.setHeader('Retry-After',String(Math.max(1,Math.ceil((bucket.resetAt-time)/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}
   next();
@@ -359,8 +359,9 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.registrationService)installRegistrationRoutes(app,{service:resolved.registrationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),
   // Higher than giving: one household or office often registers several people.
   checkoutLimit:rateLimit({limit:20}),confirmLimit:rateLimit({limit:20}),
-  // Free places cost nothing to take, so one email address and one network get only so many at an event in a day.
-  addressLimit:rateLimit({limit:10,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>`register:${req.params.slug}:${String(req.body?.email??'').trim().toLowerCase().slice(0,254)}`}),
+  // Free places cost nothing to take, so in a day one email address gets only so many anywhere, each of which may send it a
+  // message, and one network only so many at an event.
+  addressLimit:rateLimit({limit:10,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>`register:${String(req.body?.email??'').trim().toLowerCase().slice(0,254)}`}),
   dayLimit:rateLimit({limit:60,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>ipKey(req)+'|'+req.params.slug})});
  if(resolved.volunteerApplicationService)installVolunteerApplicationPublicRoutes(app,{service:resolved.volunteerApplicationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:10}),dayLimit:rateLimit({limit:30,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>ipKey(req)+'|'+req.params.slug})});
  // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
