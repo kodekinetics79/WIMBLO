@@ -209,6 +209,9 @@ try{
  }else if(process.argv.includes('--contact-permissions')){
   const {runContactPermissions}=await import('../tests/e2e/contact-permissions.mjs');
   console.log(`CONTACT_PERMISSIONS_RESULT ${JSON.stringify(await runContactPermissions({root,chrome}))}`);
+ }else if(process.argv.includes('--ai-help')){
+  const {runAiHelp}=await import('../tests/e2e/ai-help.mjs');
+  console.log(`AI_HELP_RESULT ${JSON.stringify(await runAiHelp({root,chrome}))}`);
  }else if(process.argv.includes('--single-sign-on')){
   const {runSingleSignOn}=await import('../tests/e2e/single-sign-on.mjs');
   console.log(`SINGLE_SIGN_ON_RESULT ${JSON.stringify(await runSingleSignOn({root,chrome}))}`);

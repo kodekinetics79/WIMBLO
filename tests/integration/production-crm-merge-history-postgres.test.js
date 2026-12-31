@@ -35,6 +35,7 @@ const SINCE_105=/grant_expenditures|grant_outcomes|grant_outcome_results/;
 const SINCE_107=/opportunity_gift_links/;
 const SINCE_108=/workspace_operator_actions/;
 const SINCE_109=/volunteer_application|wimblo_crm_volunteer_page/;
+const SINCE_112=/\bai_(settings|usage)\b/;
 async function fixture(t,{upTo}={}){
  const base=new URL(baseValue);assert.equal(base.hostname,'127.0.0.1');assert.equal(base.port,'57733');assert.equal(base.search,'');
  const stamp=`${process.pid}_${randomBytes(6).toString('hex')}`,ownerRole=`history_o_${stamp}`,runtimeRole=`history_t_${stamp}`;
@@ -56,7 +57,7 @@ async function fixture(t,{upTo}={}){
  const poolFor=(database,role)=>{const url=new URL(base);url.pathname=`/${database}`;url.username=role;url.password=password;
   const pool=createPostgresPool({connectionString:url.toString(),max:4,acquireAttempts:1});pools.push(pool);return pool;};
  const [owner,restoreOwner]=databases.map(database=>poolFor(database,ownerRole));
- for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!NEW_FUNCTIONS.test(grant)&&!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant)&&!SINCE_105.test(grant)&&!SINCE_107.test(grant)&&!SINCE_108.test(grant)&&!SINCE_109.test(grant)&&!/giving_paypal_apps|wimblo_crm_giving_page_paypal/.test(grant))await s.query(grant);});
+ for(const pool of [owner,restoreOwner])await pool.withAdminSession(async s=>{await applyMigrations(s,upTo?{list:MIGRATIONS.filter(m=>m.version<=upTo)}:{});for(const grant of applicationRoleGrants(runtimeRole))if(!upTo||!NEW_FUNCTIONS.test(grant)&&!SINCE_86.test(grant)&&!SINCE_87.test(grant)&&!SINCE_88.test(grant)&&!SINCE_89.test(grant)&&!SINCE_90.test(grant)&&!SINCE_94.test(grant)&&!SINCE_95.test(grant)&&!SINCE_96.test(grant)&&!SINCE_97.test(grant)&&!SINCE_98.test(grant)&&!SINCE_100.test(grant)&&!SINCE_101.test(grant)&&!SINCE_102.test(grant)&&!SINCE_105.test(grant)&&!SINCE_107.test(grant)&&!SINCE_108.test(grant)&&!SINCE_109.test(grant)&&!/giving_paypal_apps|wimblo_crm_giving_page_paypal/.test(grant)&&!SINCE_112.test(grant))await s.query(grant);});
  const tenantPool=poolFor(databases[0],runtimeRole),restoreTenantPool=poolFor(databases[1],runtimeRole);
  let instant=Date.now();const clock=()=>new Date(instant),auditService=createSensitiveAuditService({tenantPool,clock});
  const moduleService=createModuleService({tenantPool}),repository=createCrmRepository({tenantPool,auditService,clock});
@@ -536,7 +537,7 @@ test('a version 80 database with an old merge and money upgrades without rewriti
  const rows=async()=>({...await L.money(),...await f.snapshot(L.T)});
  const before=await rows();
  await f.owner.withAdminSession(async s=>{
-  assert.equal((await applyMigrations(s)).currentVersion,111);
+  assert.equal((await applyMigrations(s)).currentVersion,112);
   for(const grant of applicationRoleGrants(await runtimeName(f)))await s.query(grant);
  });
  assert.deepEqual(await rows(),before);

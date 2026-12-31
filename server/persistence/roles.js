@@ -35,6 +35,7 @@ export const TENANT_TABLES=Object.freeze([
  ,'event_sessions','event_ticket_types','event_registrations','event_activities','event_requests','event_helper_access','event_follow_ups','event_sponsorships','event_sponsorship_actions','event_registration_credits','event_gift_links'
  ,'volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'
  ,'volunteer_application_pages','volunteer_applications'
+ ,'ai_settings','ai_usage'
  ,'marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events','marketing_sends','marketing_deliveries'
  ,'membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues'
  ,'service_requests','service_queues','service_cases','service_case_tasks'
@@ -63,7 +64,7 @@ export const OBJECT_METADATA_TENANT_UPDATABLE_COLUMNS=Object.freeze([
  'ciphertext_sha256','encryption_algorithm','encryption_key_id','provider_version','created_at','state_changed_at','deleted_at'
 ]);
 const VOLUNTEER_TABLES=['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'];
-const APPLICATION_TABLES=['volunteer_application_pages','volunteer_applications'];
+const APPLICATION_TABLES=['volunteer_application_pages','volunteer_applications','ai_settings','ai_usage'];
 const INTELLIGENCE_TABLES=['intelligence_requests','intelligence_policy_events'];
 const PAYMENT_TABLES=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events'];
 const ONLINE_GIVING_TABLES=['giving_accounts','giving_paypal_apps','giving_pages','online_monthly_gifts','online_donations','online_donation_events'];
@@ -144,6 +145,8 @@ export function applicationRoleGrants(role){
   `GRANT UPDATE (status, version, cancelled_at, cancellation_reason) ON volunteer_signups TO ${name}`,
   `GRANT UPDATE (status, public_slug, daily_limit, version, actor_identity_id, updated_at) ON volunteer_application_pages TO ${name}`,
   `GRANT UPDATE (status, first_name, last_name, email, phone, message, party_id, decided_by_identity_id, decided_at) ON volunteer_applications TO ${name}`,
+  `GRANT UPDATE (enabled, monthly_limit, notice_version, version, actor_identity_id, updated_at) ON ai_settings TO ${name}`,
+  `GRANT UPDATE (status, input_units, output_units, finished_at) ON ai_usage TO ${name}`,
   `GRANT UPDATE (status, version) ON event_sessions TO ${name}`,
   `GRANT UPDATE (status, version, checked_in_at, cancelled_at, cancel_reason) ON event_registrations TO ${name}`,
   `GRANT UPDATE (title, designation_id, minimum_minor, maximum_minor, daily_limit, status, version, actor_identity_id, updated_at) ON giving_pages TO ${name}`,
@@ -395,6 +398,8 @@ export async function assertRowLevelSecurityEffective(session){
  const probes=[
   ...[...MARKETING_TABLES,...MEMBERSHIP_TABLES,...SERVICE_TABLES,...PAYMENT_TABLES,...INTELLIGENCE_TABLES,'giving_accounts','online_donation_events','event_online_events','donor_portal_events','crm_automation_tasks'].map(target=>({target,privilege:'UPDATE'})),
   ...['tenant_id','rule'].map(column_name=>({target:'crm_automation_rules',column_name,privilege:'UPDATE'})),
+  {target:'ai_settings',column_name:'tenant_id',privilege:'UPDATE'},
+  ...['tenant_id','usage_id','actor_identity_id','feature','created_at'].map(column_name=>({target:'ai_usage',column_name,privilege:'UPDATE'})),
   ...['tenant_id','created_at'].map(column_name=>({target:'volunteer_application_pages',column_name,privilege:'UPDATE'})),
   ...['tenant_id','application_id','created_at','consented_at'].map(column_name=>({target:'volunteer_applications',column_name,privilege:'UPDATE'})),
   ...['tenant_id','event_id','public_slug','created_at'].map(column_name=>({target:'event_public_pages',column_name,privilege:'UPDATE'})),

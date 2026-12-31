@@ -825,6 +825,14 @@ test('Operator password reset by one-time link at desktop and mobile',async()=>{
  for(const key of ['reset','sessionsEnded','secondFactor','reuseRefused','codesGuarded','otherSessionNamed','keyboard','axe'])assert.equal(proof[key],true,key);
 });
 
+test('AI help stays off until the owner turns it on, then drafts and suggests at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--ai-help'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='AI_HELP_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.deepEqual(proof.journeys.map(row=>row.width),[1440,320]);
+ for(const key of ['offByDefault','reviewBeforeUse','filtersShownFirst','axe','noOverflow'])assert.equal(proof[key],true,key);
+});
+
 test('Phone app installs, fits 320px and 390px screens, and keeps nothing personal offline',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--phone-app'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='PHONE_APP_RESULT ';
