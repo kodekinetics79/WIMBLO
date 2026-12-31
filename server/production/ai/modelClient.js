@@ -5,18 +5,26 @@ export const DEFAULT_AI_MODEL='claude-opus-5-6';
 
 // The provider's own messages can quote the request, so none of them is passed on or logged.
 export const aiFailure=(code,message,status)=>Object.assign(new Error(message),{code,status,ai:true});
+// The monthly limit is given back only when the provider definitely did not take the request: a 4xx other than a
+// request timeout, or overloaded. After a timeout, a dropped connection or a server error it may have been billed.
+const rejected=status=>status===529||(status>=400&&status<500&&status!==408);
 function failure(error){
+ const status=error instanceof Anthropic.APIError?error.status??null:null;
+ return Object.assign(plain(error,status),{released:rejected(status),provider:{status,requestId:error?.requestID??null}});
+}
+function plain(error,status){
  if(error instanceof Anthropic.APIConnectionTimeoutError)return aiFailure('AI_TIMEOUT','AI help took too long to answer. Try again.',504);
- if(error instanceof Anthropic.AuthenticationError||error instanceof Anthropic.PermissionDeniedError)
+ // A rejected key, no access, an unpaid account, an unknown model or a request the model does not take: the operator's to fix.
+ if([400,401,402,403,404].includes(status))
   return aiFailure('AI_NOT_SET_UP','AI help is not set up correctly. Tell the person who runs this service.',503);
- if(error instanceof Anthropic.APIError&&[429,529].includes(error.status))return aiFailure('AI_BUSY','AI help is busy. Try again in a minute.',503);
+ if([429,529].includes(status))return aiFailure('AI_BUSY','AI help is busy. Try again in a minute.',503);
  return aiFailure('AI_UNAVAILABLE','AI help could not be reached. Try again later.',502);
 }
 
 // One request, one answer: no tools, so nothing the model reads can make it do anything.
-export function createAiModelClient({apiKey,model=DEFAULT_AI_MODEL,sdk=null}={}){
- const client=sdk??new Anthropic({apiKey,authToken:null,baseURL:'https://api.anthropic.com',logLevel:'off',timeout:60_000,maxRetries:1});
- async function generate({system,input,schema=null,effort='medium',maxTokens=8000}){
+export function createAiModelClient({apiKey,model=DEFAULT_AI_MODEL,sdk=null,fetch}={}){
+ const client=sdk??new Anthropic({apiKey,authToken:null,baseURL:'https://api.anthropic.com',logLevel:'off',timeout:60_000,maxRetries:0,...(fetch?{fetch}:{})});
+ async function generate({system,input,schema=null,effort='medium',maxTokens=4000}){
   let response;
   try{
    response=await client.beta.messages.create({

@@ -6,8 +6,8 @@ const DEFAULT_LIMIT=200;
 export function createAiRepository({tenantPool,auditService,clock=()=>new Date()}){
  const now=()=>new Date(clock()).toISOString();
  const read=(session,tenantId,lock='')=>session.query(
-  `/*ai:settings*/ SELECT enabled,monthly_limit,version FROM ai_settings WHERE tenant_id=$1${lock}`,[tenantId]).then(result=>result.rows[0]);
- const shape=row=>({enabled:row?.enabled??false,monthlyLimit:row?.monthly_limit??DEFAULT_LIMIT,version:row?.version??0});
+  `/*ai:settings*/ SELECT enabled,monthly_limit,notice_version,version FROM ai_settings WHERE tenant_id=$1${lock}`,[tenantId]).then(result=>result.rows[0]);
+ const shape=row=>({enabled:row?.enabled??false,monthlyLimit:row?.monthly_limit??DEFAULT_LIMIT,version:row?.version??0,noticeVersion:row?.notice_version??null});
  const counted=(session,tenantId,since)=>session.query(
   `/*ai:used*/ SELECT count(*)::int AS used FROM ai_usage WHERE tenant_id=$1 AND created_at>=$2::timestamptz AND status<>'failed'`,[tenantId,since]).then(result=>result.rows[0].used);
 

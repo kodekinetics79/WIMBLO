@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createAiRepository} from '../../server/production/ai/aiRepository.js';
+import {createAiService} from '../../server/production/ai/aiService.js';
+import {createContactPermissionService} from '../../server/production/contactPermissionService.js';
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
 import {mergeFixture,backup,restoresEqual,pgCode} from './partyMergeFixture.js';
 
@@ -17,11 +19,11 @@ test('the setting, the monthly limit and the usage records stay inside their own
  const save=(w,over={})=>w.run(auth=>repository.saveSettings({tenantId:w.tenantId,actorIdentityId:w.identityId,auditSession:auth,enabled:true,monthlyLimit:3,expectedVersion:0,noticeVersion:1,...over}));
  const reserve=(w,over={})=>repository.reserve(w.tenantId,{actorIdentityId:w.identityId,feature:'help',ceiling:1000,since,...over});
 
- assert.deepEqual(await repository.settings(a.tenantId),{enabled:false,monthlyLimit:200,version:0});
+ assert.deepEqual(await repository.settings(a.tenantId),{enabled:false,monthlyLimit:200,version:0,noticeVersion:null});
  assert.deepEqual(await reserve(a),{refused:'off'});
  assert.deepEqual(await save(a),{enabled:true,monthlyLimit:3,version:1});
  await assert.rejects(save(a),{code:C.CONFLICT});
- assert.deepEqual(await repository.settings(b.tenantId),{enabled:false,monthlyLimit:200,version:0},'another workspace is unchanged');
+ assert.deepEqual(await repository.settings(b.tenantId),{enabled:false,monthlyLimit:200,version:0,noticeVersion:null},'another workspace is unchanged');
  const [event]=await admin("SELECT details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action='ai.settings.changed'",[a.tenantId]);
  assert.deepEqual(event.details,{enabled:true,monthlyLimit:3,noticeVersion:1});
 
@@ -49,4 +51,35 @@ test('the setting, the monthly limit and the usage records stay inside their own
  assert.deepEqual(columns,['feature','status'],'no place to keep what was asked or answered');
 
  await restoresEqual(await backup(f,a.tenantId));
+});
+
+test('migration 110 asks for no grant on what already exists, and drafting obeys holds and deceased as the person asking',async t=>{
+ const f=await mergeFixture(t);
+ const admin=(sql,values=[])=>f.owner.withAdminSession(s=>s.query(sql,values)).then(result=>result.rows);
+ // Between the migration committing and the grant step, the application role has nothing on the new tables.
+ const [{grantee}]=await admin("SELECT DISTINCT grantee FROM information_schema.role_table_grants WHERE table_name='ai_usage' AND grantee LIKE 'mergerest_t_%'");
+ await admin(`REVOKE ALL ON ai_settings,ai_usage FROM "${grantee}"`);
+ const w=await f.world({modules:['core']});
+ const kept=await w.person('Kept Person'),duplicate=await w.person('Kept Person'),held=await w.person('Held Person'),gone=await w.person('Gone Person');
+ await w.merge(duplicate,kept);
+ await assert.rejects(w.q('SELECT 1 FROM ai_usage'),refused(['42501'],'before the grant step'));
+ await f.migrate();
+
+ const permissions=createContactPermissionService({...f.deps,controlRepository:w.controlRepository});
+ const sent=[];
+ const service=createAiService({repository:createAiRepository(f.deps),moduleService:f.moduleService,contactPermissionService:permissions,
+  model:{generate:async request=>{sent.push(request);return {status:'ok',text:'Draft',inputTokens:1,outputTokens:1};}},
+  crmService:{getParty:input=>f.repository.getParty(input.tenantId,input.partyId),listTimeline:async()=>({items:[]}),listSubjectTasks:async()=>({tasks:[]})}});
+ const ask=()=>({tenantId:w.tenantId,actorRole:'owner',actorIdentityId:w.identityId,auditSession:w.context()});
+ await w.run(auth=>service.saveSettings({...ask(),auditSession:auth,enabled:true,monthlyLimit:10,expectedVersion:0,noticeVersion:2}));
+ const draft=partyId=>w.run(auth=>service.draft({...ask(),auditSession:auth,partyId,kind:'thank_you'}));
+ assert.equal((await draft(kept)).text,'Draft');
+ assert.match(sent[0].input,/"firstName":"Merge"/);
+ await w.run(auth=>permissions.setHold({auth,partyId:held,body:{requestId:randomUUID(),expectedVersion:0,held:true,reason:'Asked us to stop for now'}}));
+ await assert.rejects(draft(held),{code:'AI_NO_CONTACT'});
+ await w.q('UPDATE people SET is_deceased=true WHERE tenant_id=$1 AND party_id=$2',[w.tenantId,gone]);
+ await assert.rejects(draft(gone),{code:'AI_NO_CONTACT'});
+ assert.equal(sent.length,1);
+ // Turning it off keeps the stored limit.
+ assert.deepEqual(await w.run(auth=>service.saveSettings({...ask(),auditSession:auth,enabled:false,monthlyLimit:0,expectedVersion:1})),{enabled:false,monthlyLimit:10,version:2});
 });

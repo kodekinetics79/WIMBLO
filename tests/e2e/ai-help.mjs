@@ -82,6 +82,10 @@ export async function runAiHelp({root,chrome}){
     const draft=assist.getByRole('textbox',{name:/check it before you use it/});
     await draft.waitFor();assert.equal(await draft.inputValue(),'A draft from the stand-in model.');
     await draft.fill('Changed by a person');assert.equal(await draft.inputValue(),'Changed by a person');
+    // A draft goes through the real contact-permission read, and the panel says where typed text goes.
+    await assist.getByText(/What you type here is sent to Anthropic/).waitFor();
+    await assist.getByRole('button',{name:'Draft a thank-you',exact:true}).press('Enter');
+    await assist.getByRole('textbox',{name:/^Thank-you note/}).waitFor();
     await accessible(page,'section.ai-person');await noOverflow(page);
 
     await page.goto(`${harness.origin}/?view=directory`);

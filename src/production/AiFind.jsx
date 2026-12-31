@@ -15,6 +15,7 @@ export default function AiFind({client,labels,disabled,onApply}){
    <label>Who are you looking for?<input value={question} maxLength={500} onChange={event=>setQuestion(event.target.value)}/></label>
    <button type="submit" disabled={busy||!question.trim()}>Suggest filters</button>
   </form>
+  <p className="ai-hint">What you type here is sent to Anthropic, the company that runs Claude.</p>
   {busy?<p role="status">Thinking…</p>:null}
   {error?<p role="alert" className="prod-inline-error">{error}</p>:null}
   {result?<div className="ai-result">

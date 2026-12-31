@@ -36,6 +36,7 @@ function HelpQuestion({client}){
    <label>Your question<input value={question} maxLength={500} onChange={event=>setQuestion(event.target.value)}/></label>
    <button type="submit" disabled={busy||!question.trim()}>Ask</button>
   </form>
+  <p className="ai-hint">What you type here is sent to Anthropic, the company that runs Claude.</p>
   {busy?<p role="status">Thinking…</p>:null}
   {error?<p role="alert" className="prod-inline-error">{error}</p>:null}
   {result?<p className="ai-answer">{result.text}</p>:null}
@@ -44,10 +45,12 @@ function HelpQuestion({client}){
 
 function Settings({client,status,onSaved}){
  const [limit,setLimit]=useState(String(status.monthlyLimit)),[accepted,setAccepted]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ // An owner who accepted an earlier notice has not accepted this one.
+ const reaccept=status.enabled&&status.noticeVersion!==NOTICE_VERSION;
  async function save(enabled){
   setBusy(true);setError('');
   try{
-   await client.request('/ai/settings',{method:'PUT',body:{enabled,monthlyLimit:Number(limit),expectedVersion:status.version,...(enabled?{noticeVersion:NOTICE_VERSION}:{})}});
+   await client.request('/ai/settings',{method:'PUT',body:{enabled,...(enabled?{monthlyLimit:Number(limit),noticeVersion:NOTICE_VERSION}:{}),expectedVersion:status.version}});
    onSaved();
   }catch(cause){
    setError(signInAgain(cause)||cause.message||'The settings could not be saved.');
@@ -55,18 +58,17 @@ function Settings({client,status,onSaved}){
   }
  }
  const valid=Number.isSafeInteger(Number(limit))&&Number(limit)>=1&&Number(limit)<=status.ceiling;
- return <form aria-label="AI help settings" onSubmit={event=>{event.preventDefault();save(status.enabled||accepted);}}>
+ return <form aria-label="AI help settings" onSubmit={event=>{event.preventDefault();if(accepted||(status.enabled&&!reaccept))save(true);}}>
   <h2>Settings</h2>
   <h3>What is sent</h3>
   <ul>{AI_NOTICE.map(line=><li key={line}>{line}</li>)}</ul>
   <label>Requests allowed each month (1 to {status.ceiling})<input type="number" min={1} max={status.ceiling} value={limit} onChange={event=>setLimit(event.target.value)}/></label>
+  {reaccept?<p role="status">What is sent has changed since AI help was turned on. Read it and tick the box before saving.</p>:null}
+  {!status.enabled||reaccept?<label className="ai-check"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> I have read what is sent and I want AI help on for this workspace.</label>:null}
   {status.enabled?<div className="ai-actions">
-    <button type="submit" disabled={busy||!valid}>Save limit</button>
+    <button type="submit" disabled={busy||!valid||(reaccept&&!accepted)}>Save limit</button>
     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>save(false)}>Turn AI help off</button>
-   </div>:<>
-    <label className="ai-check"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> I have read what is sent and I want to turn AI help on for this workspace.</label>
-    <button type="submit" disabled={busy||!valid||!accepted}>Turn AI help on</button>
-   </>}
+   </div>:<button type="submit" disabled={busy||!valid||!accepted}>Turn AI help on</button>}
   {error?<p role="alert" className="prod-inline-error">{error}</p>:null}
  </form>;
 }

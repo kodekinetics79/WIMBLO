@@ -42,7 +42,7 @@ function mount(file,props){
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const submit=node=>node.props.onSubmit({preventDefault(){}});
-const on={available:true,enabled:true,monthlyLimit:200,ceiling:1000,used:3,version:1,canManage:false,canSeeUsage:false};
+const on={available:true,enabled:true,canDraft:true,noticeVersion:NOTICE_VERSION,monthlyLimit:200,ceiling:1000,used:3,version:1,canManage:false,canSeeUsage:false};
 function fake(replies){
  const calls=[];
  return {calls,async request(path,options={}){
@@ -113,7 +113,40 @@ test('only an owner can turn AI help on, and only after accepting what is sent',
  for(const line of AI_NOTICE)assert.ok(markup.includes(line.replace(/'/g,'&#x27;').replace(/"/g,'&quot;')),line);
  assert.match(markup,/<button type="submit" disabled="">Turn AI help on<\/button>/);
  assert.equal(saved,undefined);
- assert.equal(NOTICE_VERSION,1);
+ assert.equal(NOTICE_VERSION,2);
+ assert.match(AI_NOTICE.join(' '),/We try to remove/);
+ assert.match(AI_NOTICE.join(' '),/type of/);
+});
+
+test('a newer notice must be ticked again before an enabled workspace saves',async()=>{
+ const stale={...on,noticeVersion:NOTICE_VERSION-1,canManage:true};
+ const view=mount('AiHelpWorkspace.jsx',{client:fake({'/ai/status':stale})});
+ view.html();await tick();
+ const settings=view.find(node=>node.type?.name==='Settings');
+ const markup=renderToStaticMarkup(React.createElement(settings.type,settings.props));
+ assert.match(markup,/type="checkbox"/);
+ assert.match(markup,/<button type="submit" disabled="">Save limit<\/button>/);
+ assert.match(markup,/>Turn AI help off<\/button>/);
+ const current=renderToStaticMarkup(React.createElement(settings.type,{...settings.props,status:{...stale,noticeVersion:NOTICE_VERSION}}));
+ assert.doesNotMatch(current,/type="checkbox"/);
+ assert.match(current,/<button type="submit">Save limit<\/button>/);
+});
+
+test('staff are told that what they type is sent to Anthropic',async()=>{
+ for(const [file,props] of [['AiPersonAssist.jsx',{partyId:'p',name:'Ada'}],['AiFind.jsx',{labels:{}}]]){
+  const view=mount(file,{...props,client:fake({'/ai/status':on})});
+  view.html();await tick();
+  assert.match(view.html(),/What you type here is sent to Anthropic/,file);
+ }
+ assert.match(read('AiHelpWorkspace.jsx'),/What you type here is sent to Anthropic/);
+});
+
+test('someone who cannot draft is offered the summary only',async()=>{
+ const view=mount('AiPersonAssist.jsx',{client:fake({'/ai/status':{...on,canDraft:false}}),partyId:'p',name:'Ada'});
+ view.html();await tick();
+ const html=view.html();
+ assert.match(html,/Summarise history/);
+ assert.doesNotMatch(html,/Draft a|Suggest next steps/);
 });
 
 test('a member is told to ask the owner and sees no settings',async()=>{

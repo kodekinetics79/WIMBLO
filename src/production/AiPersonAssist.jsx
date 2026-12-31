@@ -24,13 +24,15 @@ export default function AiPersonAssist({client,partyId,name}){
  return <section className="ai-help ai-person" aria-labelledby="ai-person-title">
   <h3 id="ai-person-title">AI help with {name}</h3>
   <p className="ai-hint">AI help writes drafts for you to check. It never sends or saves anything.</p>
-  <label>What should an email or note say? <span className="ai-hint">Needed for an email.</span>
-   <input value={purpose} maxLength={500} onChange={event=>setPurpose(event.target.value)}/></label>
+  {status.canDraft?<label>What should an email or note say? <span className="ai-hint">Needed for an email. What you type here is sent to Anthropic, the company that runs Claude.</span>
+   <input value={purpose} maxLength={500} onChange={event=>setPurpose(event.target.value)}/></label>:null}
   <div className="ai-actions">
-   <button type="button" disabled={busy} onClick={()=>run('thank_you')}>Draft a thank-you</button>
-   <button type="button" disabled={busy||!purpose.trim()} onClick={()=>run('email')}>Draft an email</button>
+   {status.canDraft?<>
+    <button type="button" disabled={busy} onClick={()=>run('thank_you')}>Draft a thank-you</button>
+    <button type="button" disabled={busy||!purpose.trim()} onClick={()=>run('email')}>Draft an email</button>
+   </>:null}
    <button type="button" disabled={busy} onClick={()=>run('summary')}>Summarise history</button>
-   <button type="button" disabled={busy} onClick={()=>run('next_steps')}>Suggest next steps</button>
+   {status.canDraft?<button type="button" disabled={busy} onClick={()=>run('next_steps')}>Suggest next steps</button>:null}
   </div>
   {busy?<p role="status">Writing…</p>:null}
   {error?<p role="alert" className="prod-inline-error">{error}</p>:null}

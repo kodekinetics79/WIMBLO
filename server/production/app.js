@@ -437,8 +437,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   const currentTime=()=>new Date(nowMs(clock));
   const service=createAiService({repository:createAiRepository({tenantPool,auditService:resolved.auditService,clock:currentTime}),
    model:aiModel??(config.ai?createAiModelClient({apiKey:config.ai.apiKey,...(config.ai.model?{model:config.ai.model}:{})}):null),ceiling:config.ai?.monthlyCeiling,
-   moduleService:resolved.moduleService,functionMode:resolved.functionControls?.mode,crmService:resolved.crmService,fundraisingService:resolved.fundraisingService,clock:currentTime});
-  installAiRoutes(app,{service,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,
+   moduleService:resolved.moduleService,functionMode:resolved.functionControls?.mode,crmService:resolved.crmService,fundraisingService:resolved.fundraisingService,contactPermissionService:resolved.contactPermissionService,clock:currentTime});
+  installAiRoutes(app,{service,log:line=>log({...line,timestamp:new Date(nowMs(clock)).toISOString()}),requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,
    limit:rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`})});
  }
  if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});

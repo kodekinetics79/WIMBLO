@@ -6,11 +6,11 @@ import {installAiRoutes} from '../server/production/ai/aiRoutes.js';
 import {aiFailure} from '../server/production/ai/modelClient.js';
 
 const PARTY='40000000-0000-4000-8000-000000000001';
-async function serve(service,role='staff'){
+async function serve(service,role='staff',log=()=>{}){
  const app=express();app.use(express.json());
  const calls=[];
  const step=name=>(req,res,next)=>{calls.push(name);next();};
- installAiRoutes(app,{service,limit:step('limit'),requireCsrf:step('csrf'),requireRecentAuthentication:step('recent'),
+ installAiRoutes(app,{service,log,limit:step('limit'),requireCsrf:step('csrf'),requireRecentAuthentication:step('recent'),
   requireTenantSession:(req,res,next)=>{req.productionSession={tenantId:'t1',identityId:'u1',membership:{role}};next();}});
  app.use((error,req,res,next)=>res.status(error.code==='PERSISTENCE_TENANT_ISOLATION'?403:400).json({code:error.code}));
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
@@ -54,4 +54,22 @@ test('only an owner who signed in recently can change the settings',async()=>{
   assert.equal((await owner.send('PUT','/api/ai/settings',body)).status,200);
   assert.deepEqual(owner.calls,['csrf','recent']);
  }finally{await admin.close();await owner.close();}
+});
+
+test('a provider failure is logged with its code, status and request id only',async()=>{
+ const lines=[];
+ const failure=Object.assign(aiFailure('AI_NOT_SET_UP','AI help is not set up correctly.',503),{provider:{status:404,requestId:'req_123'}});
+ const app=await serve({help:async()=>{throw failure;}},'staff',line=>lines.push(line));
+ try{
+  await app.send('POST','/api/ai/help',{question:'private question'});
+  assert.deepEqual(lines,[{level:'warn',event:'ai.provider_failed',code:'AI_NOT_SET_UP',status:404,providerRequestId:'req_123'}]);
+ }finally{await app.close();}
+});
+test('turning AI help off needs no usable limit',async()=>{
+ const saved=[],app=await serve({saveSettings:async input=>{saved.push(input);return {enabled:false};}},'owner');
+ try{
+  for(const body of [{enabled:false,expectedVersion:1},{enabled:false,monthlyLimit:0,expectedVersion:1},{enabled:false,monthlyLimit:null,expectedVersion:1}])
+   assert.equal((await app.send('PUT','/api/ai/settings',body)).status,200,JSON.stringify(body));
+  assert.equal(saved.length,3);
+ }finally{await app.close();}
 });
