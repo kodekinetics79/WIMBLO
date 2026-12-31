@@ -53,6 +53,7 @@ async function decide(page,contactId,action,expectedVersion){
 async function prepare(page,mobile){
  await navigate(page,mobile,'People & organizations');
  const person=await createParty(page,'person','Riley Morgan');
+ await page.locator('[data-action="contact"]').click();
  const form=page.getByRole('form',{name:'Add contact',exact:true});
  await form.getByLabel('Contact value',{exact:true}).fill(email);
  await form.getByLabel('Primary contact',{exact:true}).check();

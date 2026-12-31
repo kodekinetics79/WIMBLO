@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import express from 'express';
 import React from 'react';
+import {openForms} from './person-forms-test-support.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {once} from 'node:events';
 import {createCrmRepository} from '../server/production/crmRepository.js';
@@ -28,7 +29,7 @@ test('relationship reload selects exact saved task and note records, then resume
  const h=harness('src/production/RelationshipWorkspace.jsx'),props={client,party,writable:true,signedInIdentityId:member.identityId};h.render(props);h.commit();await flush();await flush();let tree=h.render(props);
  assert.ok(byName(tree,'savedTask'));assert.ok(byName(tree,'savedNote'));
  await byName(tree,'savedTask').props.onChange({target:{value:taskId}});await flush();tree=h.render(props);assert.match(renderToStaticMarkup(tree),/Persisted task/);await byButton(tree,'Start task').props.onClick();
- await byName(tree,'savedNote').props.onChange({target:{value:noteId}});await flush();tree=h.render(props);assert.equal(byName(tree,'noteBody').props.value,'Persisted private body');byName(tree,'noteBody').props.onChange({target:{name:'noteBody',value:'Reviewed revision'}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Revise note').props.onSubmit({preventDefault(){}});
+ await byName(tree,'savedNote').props.onChange({target:{value:noteId}});await flush();openForms(h.render(props),'note');tree=h.render(props);assert.equal(byName(tree,'noteBody').props.value,'Persisted private body');byName(tree,'noteBody').props.onChange({target:{name:'noteBody',value:'Reviewed revision'}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Revise note').props.onSubmit({preventDefault(){}});
  const taskWrite=calls.find(([path,options])=>path===`/crm/tasks/${taskId}`&&options.method==='PATCH'),noteWrite=calls.find(([path])=>path===`/crm/notes/${noteId}/revisions`);
  assert.deepEqual(taskWrite[1].body,{status:'in_progress',expectedVersion:3});assert.deepEqual(noteWrite[1].body,{body:'Reviewed revision',expectedVersion:2});
 });

@@ -134,7 +134,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, timeZone
   const ownerName = identityId => members.find(member => member.identityId === identityId)?.displayName || 'Owner is not in the current member list';
   return <section aria-label="Task details editor" style={{...gridStyle, overflowWrap: 'anywhere'}}>
     <h4>Task details</h4>
-    <p>Saved version {model.baseline.version}. {!writable ? 'This task is read-only.' : 'Edit the selected saved task.'}</p>
+    <p data-version={model.baseline.version}>{!writable ? 'This task is read-only.' : 'Edit the selected saved task.'}</p>
     <p id={`${id}-zone`}>Dates and times use the workspace time zone: {zone}. Leave a date blank to clear it. A time skipped by a clock change is not accepted.</p>
     <p>Reminders appear in this record’s timeline.</p>
     {model.busy ? <p role="status">{model.busy === 'saving' ? 'Saving task…' : 'Loading current task…'}</p> : null}
@@ -145,7 +145,7 @@ function TaskDetailsForm({client, task, members = [], writable = false, timeZone
       <p>Your draft is preserved. Review the current task before retrying; reloading does not save changes.</p>
       <button type="button" className="prod-secondary" disabled={Boolean(model.busy)} onClick={reload}>Reload current task for review</button>
       {currentTask ? <section aria-label="Current saved task for review" style={{minWidth: 0}}>
-        <h5>Current saved version {currentTask.version}</h5>
+        <h5 data-version={currentTask.version}>Latest saved task</h5>
         <dl>
           <dt>Title</dt><dd>{currentTask.title}</dd>
           <dt>Details</dt><dd style={{whiteSpace: 'pre-wrap'}}>{currentTask.details || 'No details'}</dd>

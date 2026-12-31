@@ -152,7 +152,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
        <label>Original source reference
        <input name="externalRef" aria-label="Original source reference" value={historical.externalRef} maxLength={200} disabled={historicalBusy}
        onChange={historicalChange} placeholder="Stable reference from the source system" required />
-       <small>One per pledge, retained for exact replay. Several pledges can share one source file.</small>
+       <small>One per pledge. Several pledges can share one source file.</small>
        </label>
        <label>Source SHA-256
        <input name="importSourceSha256" aria-label="Source SHA-256" value={historical.importSourceSha256} maxLength={64}

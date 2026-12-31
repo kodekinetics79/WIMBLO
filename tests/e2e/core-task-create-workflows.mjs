@@ -57,7 +57,9 @@ async function audit(page, target, state) {
     incomplete: report.incomplete.length, incompleteDetails: report.incomplete.map(item => ({id: item.id,
       nodes: item.nodes.map(node => ({target: node.target, summary: node.failureSummary}))}))};
 }
+const openTaskForm = page => page.locator('[data-action="task"]').click();
 async function fillDraft(page, draft, dueLocal, reminderLocal) {
+  await openTaskForm(page);
   await form(page).getByLabel('Task title', {exact: true}).fill(draft.title);
   await form(page).getByRole('textbox', {name: 'Task details', exact: true}).fill(draft.details);
   await form(page).getByRole('combobox', {name: 'Task owner', exact: true}).selectOption(draft.ownerIdentityId);
@@ -73,6 +75,8 @@ async function assertDraft(page, draft, dueLocal, reminderLocal) {
 }
 async function confirmed(page) {
   await page.getByRole('status').filter({hasText: 'Task created.'}).waitFor();
+  assert.equal(await form(page).count(), 0, 'the form closes once the task is saved');
+  await openTaskForm(page);
   for (const label of ['Task title', dueLabel, reminderLabel]) assert.equal(await form(page).getByLabel(label, {exact: true}).inputValue(), '');
   assert.equal(await form(page).getByRole('textbox', {name: 'Task details', exact: true}).inputValue(), '');
   assert.equal(await form(page).getByRole('button', {name: 'Check task creation', exact: true}).count(), 0);
@@ -85,7 +89,7 @@ async function selectTask(page, taskId) {
   const read = responseFor(page, `/api/crm/tasks/${taskId}`, 'GET');
   await page.getByRole('combobox', {name: 'Saved task', exact: true}).selectOption(taskId);
   const {task} = await result(read, 200);
-  await page.getByRole('region', {name: 'Task details editor', exact: true}).getByText('Saved version 1.', {exact: false}).waitFor();
+  await page.getByRole('region', {name: 'Task details editor', exact: true}).locator('p[data-version="1"]').waitFor();
   return task;
 }
 

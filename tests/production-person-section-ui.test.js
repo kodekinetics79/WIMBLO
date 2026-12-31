@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {openForms} from './person-forms-test-support.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as money from '../src/production/fundraisingMoney.js';
 import * as workspaceTime from '../src/production/workspaceTime.js';
@@ -241,6 +242,7 @@ test('one save reloads each list once, and the sections get the workspace locale
  const seen=[app.sections().props.revision];
  const note=()=>{const value=app.sections().props.revision;if(value!==seen.at(-1))seen.push(value);};
  for(let save=0;save<2;save++){
+  openForms(app.tree,'activity');app.render();
   const pending=find(app.tree,node=>node.type==='form'&&node.props['aria-label']==='Record activity').props.onSubmit({preventDefault(){}});
   app.render();note();
   await pending;app.render();note();
