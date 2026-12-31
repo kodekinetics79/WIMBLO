@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import RecoveryCodes from './RecoveryCodes.jsx';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import AccountProfile from './AccountProfile.jsx';
 import './WorkspaceSystem.css';
@@ -127,7 +128,7 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
   <h1 id="account-codes-title" tabIndex={-1} ref={codesHeading}>Save these recovery codes</h1>
   <p>Each code works once. Any earlier codes no longer work. Store these outside Wimblo; they are shown only now.</p>
   {failure?<p className="prod-inline-error" role="alert" tabIndex={-1} ref={error}>{failure}</p>:null}
-  <ul className="recovery-codes">{codes.map(value=><li key={value}><code>{value}</code></li>)}</ul>
+  <RecoveryCodes codes={codes}/>
   <button type="button" disabled={busy} onClick={acknowledge}>{busy?'Securing session…':'I saved the codes · sign in again'}</button>
   {leaving?<FundraisingDialog title="Leave without saving your codes?" description="They are shown only now, and your earlier codes no longer work." onClose={()=>setLeaving(null)} idPrefix="account-leave">
    <div className="fr-actions"><button type="button" className="prod-secondary" data-autofocus onClick={()=>setLeaving(null)}>Stay on this page</button>

@@ -5,7 +5,7 @@ configuration, a Grafana dashboard and the provisioning files to load it.
 
 | Process | Start command | Default port | Prometheus job |
 |---|---|---|---|
-| Platform (all workspaces) | `npm start` | 4311 | `wimblo-platform` |
+| Platform (all workspaces) | `npm run start:legacy` | 4311 | `wimblo-platform` |
 | SaaS web | `npm run start:saas:web` | 3000 (`PORT`) | `wimblo-web` |
 
 ## 1. Turn the endpoint on

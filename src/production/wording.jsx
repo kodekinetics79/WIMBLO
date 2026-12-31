@@ -4,7 +4,7 @@ import {DEFAULT_ORGANIZATION_TYPE,resolveTerms} from '../../shared/organizationW
 // The workspace's words, locale and default currency. Screens read them with useWording(); they change presentation only.
 // Locale and currency stay undefined until the settings are read, so nothing assumes a country.
 const wordingFor=(settings,apply,settingsFailed=false,reloadSettings=()=>{})=>({settingsFailed,reloadSettings,organizationType:settings?.organizationType??DEFAULT_ORGANIZATION_TYPE,
-  terms:resolveTerms(settings?.organizationType,settings?.wording),locale:settings?.locale,defaultCurrency:settings?.defaultCurrency,apply});
+  terms:resolveTerms(settings?.organizationType,settings?.wording),brandingName:settings?.brandingName,locale:settings?.locale,defaultCurrency:settings?.defaultCurrency,apply});
 const WordingContext=createContext(wordingFor(null,()=>{}));
 export const useWording=()=>useContext(WordingContext);
 

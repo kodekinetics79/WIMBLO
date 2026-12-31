@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {recoveryCodesModule} from './load-recovery-codes.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as workspaceTime from '../src/production/workspaceTime.js';
 import * as staleSignIn from '../shared/signInAgain.js';
@@ -16,7 +17,7 @@ const account={email:'sam@example.test',displayName:'Sam Ortiz',role:'admin',ses
 
 function compile(path,modules){
  const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id.endsWith('.css')?{}:id==='./workspaceTime.js'?workspaceTime:id==='../../shared/signInAgain.js'?staleSignIn:modules[id]??{__esModule:true,default:()=>null},module,module.exports);
+ new Function('require','module','exports',code)(id=>id.endsWith('.css')?{}:id==='./workspaceTime.js'?workspaceTime:id==='../../shared/signInAgain.js'?staleSignIn:modules[id]??(id==='./RecoveryCodes.jsx'?recoveryCodesModule:{__esModule:true,default:()=>null}),module,module.exports);
  return module.exports;
 }
 function harness({load=async()=>account,save=async body=>({displayName:body.displayName.trim()}),props={}}={}){

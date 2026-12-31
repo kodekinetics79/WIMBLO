@@ -42,14 +42,16 @@ async function detail(db,tenantId,eventId,role){
  const credited=new Map(credits.map(c=>[c.registration_id,c]));
  const {rows:[publicPage]}=await db.query(`/*events:public-page*/ SELECT status,public_slug,daily_limit FROM event_public_pages WHERE tenant_id=$1 AND event_id=$2`,scope);
  // What the public asked for and staff still have to do something about: not added yet, added to a record since
- // cancelled, or refunded in full. A hold that ran out before it had a payment page is left out.
+ // cancelled, or refunded in full. A hold that ran out before it had a payment page is left out, unless somebody is on
+ // the waiting list: releasing it is what lets them in.
  const {rows:online}=await db.query(`/*events:online*/ SELECT online_id,ticket_type_id,name,email,amount_minor,currency,currency_scale,status,
   provider_reference IS NOT NULL AS paid,refunded_minor,disputed,registration_id IS NOT NULL AS added,created_at,
   status='held' AND held_until<=transaction_timestamp() AS overdue FROM event_online_registrations o
   WHERE tenant_id=$1 AND event_id=$2 AND (status='review' OR NOT dismissed AND (registration_id IS NULL OR status='confirmed' AND EXISTS(SELECT 1 FROM event_registrations x
      WHERE x.tenant_id=o.tenant_id AND x.event_id=o.event_id AND x.registration_id=o.registration_id AND x.status='cancelled'))
     AND (status<>'released' OR provider_reference IS NOT NULL AND refunded_minor<amount_minor)
-    AND NOT (status='held' AND session_id IS NULL AND held_until<=transaction_timestamp())) ORDER BY created_at,online_id`,scope);
+    AND NOT (status='held' AND session_id IS NULL AND held_until<=transaction_timestamp()
+     AND NOT EXISTS(SELECT 1 FROM event_registrations w WHERE w.tenant_id=o.tenant_id AND w.event_id=o.event_id AND w.status='waitlisted'))) ORDER BY created_at,online_id`,scope);
  const {rows:paidOnline}=await db.query(`/*events:paid-online*/ SELECT registration_id,
   coalesce(sum(amount_minor-refunded_minor) FILTER (WHERE status IN ('confirmed','review') AND provider_reference IS NOT NULL),0) AS paid
   FROM event_online_registrations WHERE tenant_id=$1 AND event_id=$2 AND registration_id IS NOT NULL GROUP BY registration_id`,scope);

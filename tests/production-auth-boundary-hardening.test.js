@@ -5,6 +5,7 @@ import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {recoveryCodesModule} from './load-recovery-codes.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createProductionApp} from '../server/production/app.js';
 import {resolveSaasRuntimeConfig} from '../server/production/runtimeConfig.js';
@@ -21,7 +22,7 @@ function signInHarness({loginResult={mfaEnrollmentRequired:true,csrfToken:'csrf'
   request:async path=>path==='/auth/login'?loginResult:path==='/auth/mfa/enroll'?enrollment:path==='/auth/mfa/confirm'?{enabled:true,recoveryCodes:['RECOVERY-CODE-ONE']} : Promise.reject(new Error(path))
  };
  const module={exports:{}},source=readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./productionApi.js'?{__esModule:true,productionApi:client}:{__esModule:true,default:()=>null};
+ const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./RecoveryCodes.jsx'?recoveryCodesModule:id==='./productionApi.js'?{__esModule:true,productionApi:client}:{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  const outer=()=>{index=0;effects=[];return module.exports.default({client});};
  const signIn=()=>{const shell=outer();return shell.type(shell.props);};
@@ -98,11 +99,11 @@ test('an untrusted direct peer cannot rotate forwarded addresses around the logi
  assert.deepEqual(statuses,[401,401,401,401,401,401,401,401,401,401,429]);
 });
 
-test('the Render profile uses the provider-set first address so appended spoof addresses cannot rotate the login limit',async t=>{
+test('the Render profile counts the address the platform appended, so addresses a caller sends cannot rotate the login limit',async t=>{
  const app=createProductionApp({config:renderAppConfig(),controlPool:pool(),tenantPool:pool(),services:services()}),base=await listen(t,app);
  const statuses=[];
  for(let attempt=0;attempt<11;attempt++){
-  const response=await fetch(`${base}/api/auth/login`,{method:'POST',headers:{'X-Forwarded-Proto':'https','X-Forwarded-For':`198.51.100.10, 203.0.113.${attempt+1}`,'Content-Type':'application/json'},body:'{"email":"first@example.test","password":"wrong"}'});statuses.push(response.status);
+  const response=await fetch(`${base}/api/auth/login`,{method:'POST',headers:{'X-Forwarded-Proto':'https','X-Forwarded-For':`198.51.100.${attempt+1}, 203.0.113.10`,'Content-Type':'application/json'},body:'{"email":"first@example.test","password":"wrong"}'});statuses.push(response.status);
  }
  assert.deepEqual(statuses,[401,401,401,401,401,401,401,401,401,401,429]);
 });

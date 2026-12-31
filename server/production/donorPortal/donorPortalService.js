@@ -133,7 +133,7 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
  }
 
  // Runs work for a live session; null for anything else. The database reads the session secret itself.
- async function withSession(found,session,work){
+ async function withSession(found,session,work,options){
   if(typeof session!=='string'||!SECRET.test(session))return null;
   return tenantPool.withTransaction(found.tenantId,async db=>{
    await db.query("SELECT set_config('wimblo.donor_session',$1,true)",[session]);
@@ -142,8 +142,10 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
    if(!row?.live)return null;
    const {rows:[who]}=await db.query('/*donor:party*/ SELECT public.wimblo_crm_donor_party($1) AS party_id',[row.live]);
    return work({db,tenantId:found.tenantId,sessionId:row.session_id,email:row.live,partyId:who?.party_id??null});
-  });
+  },options);
  }
+ // Looking takes no write gate, so a donor's page never waits behind staff changes, or makes them wait.
+ const viewing={readOnlySnapshot:true};
  const recordAction=({db,tenantId,sessionId},action,targetId)=>db.query(
   '/*donor:event*/ INSERT INTO donor_portal_events(tenant_id,event_id,session_id,action,record_id) VALUES($1,$2,$3,$4,$5)',[tenantId,randomUUID(),sessionId,action,targetId]);
 
@@ -189,15 +191,14 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
     gifts:gifts.map(row=>({date:day(row.gift_date),amountMinor:Number(row.amount_cents),currency:row.currency,refunded:row.status==='refunded'})),
     receipts:receipts.map(row=>({kind:row.kind,id:row.id,number:row.receipt_number,issuedOn:day(row.issued_on),year:row.year,amountMinor:Number(row.monetary_cents),currency:row.currency})),
     emails:choices&&{allowed:choices.allowed,stopped:choices.stopped,held:choices.held,canAllow:choices.canAllow,canStop:choices.canStop}};
-  });
+  },viewing);
  }
 
  // The bytes staff downloaded, when there are any; otherwise the same renderer on the same snapshot, stored nowhere.
  async function receipt(found,session,kind,id){
   if(!Object.hasOwn(DOCUMENTS,kind)||!UUID.test(String(id)))return null;
   const {table,id:column}=DOCUMENTS[kind],documentKind=kind==='annual'?'annual_receipt':'receipt';
-  return withSession(found,session,async ctx=>{
-   const {db,tenantId,partyId}=ctx;
+  const document=await withSession(found,session,async({db,tenantId,partyId})=>{
    if(!partyId)return null;
    const {rows:[row]}=await db.query(`/*donor:receipt*/ SELECT receipt_number,snapshot,snapshot_sha256,issue_date::text AS issued_on FROM ${table}
      WHERE tenant_id=$1 AND ${column}=$2 AND party_id=ANY(public.wimblo_crm_party_group($3)) AND status='issued'`,[tenantId,id,partyId]);
@@ -206,12 +207,16 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
    if(sha256(canonicalJson(snapshot))!==row.snapshot_sha256)persistenceFail(C.UNAVAILABLE,'Document integrity check failed.');
    const {rows:[file]}=await db.query(`/*donor:file*/ SELECT encode(content,'base64') AS content,content_sha256,snapshot_sha256 FROM fundraising_document_files
      WHERE tenant_id=$1 AND document_kind=$2 AND document_id=$3`,[tenantId,documentKind,id]);
-   let content;
-   if(file){
-    content=Buffer.from(file.content,'base64');
-    if(sha256(content)!==file.content_sha256||file.snapshot_sha256!==row.snapshot_sha256)persistenceFail(C.UNAVAILABLE,'Document integrity check failed.');
-   }else content=await renderDocumentPdf({kind:documentKind,snapshot,snapshotSha256:row.snapshot_sha256,
-    issuedOn:new Date(`${row.issued_on}T00:00:00Z`).toISOString(),receiptNumber:row.receipt_number});
+   if(!file)return {row,snapshot};
+   const content=Buffer.from(file.content,'base64');
+   if(sha256(content)!==file.content_sha256||file.snapshot_sha256!==row.snapshot_sha256)persistenceFail(C.UNAVAILABLE,'Document integrity check failed.');
+   return {row,content};
+  },viewing);
+  if(!document)return null;
+  const {row}=document,content=document.content??await renderDocumentPdf({kind:documentKind,snapshot:document.snapshot,snapshotSha256:row.snapshot_sha256,
+   issuedOn:new Date(`${row.issued_on}T00:00:00Z`).toISOString(),receiptNumber:row.receipt_number});
+  // The session is checked again: it may have ended while the PDF was drawn.
+  return withSession(found,session,async ctx=>{
    await recordAction(ctx,'receipt_download',id);
    return {content,filename:`receipt-${String(row.receipt_number).replace(/[^A-Za-z0-9_-]+/g,'-')}.pdf`};
   });

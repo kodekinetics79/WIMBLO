@@ -571,3 +571,13 @@ test('a file using another system’s column names opens with matching columns t
   assert.equal(byName(h.render(),'mapCsvColumns').props.checked,false);
  }
 });
+
+test('a refused header tells the user which column is wrong; other refusals stay general',async()=>{
+ const refuse=message=>make({respond:()=>{throw Object.assign(new Error(message),{status:400});}});
+ const named=await refuse('CSV required header is missing: legal_name.');
+ await named.preview();
+ assert.match(markup(named.render()),/CSV required header is missing: legal_name\./);
+ const other=await refuse('Request body is invalid.');
+ await other.preview();
+ assert.match(markup(other.render()),/The file was not accepted\./);
+});

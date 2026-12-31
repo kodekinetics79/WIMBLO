@@ -12,6 +12,7 @@ import {createDonationQueue} from '../../server/production/giving/givingService.
 import {createReportedDonationService} from '../../server/production/giving/reportedDonations.js';
 import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
 import {createFundraisingService} from '../../server/production/fundraisingService.js';
+import {MIGRATIONS} from '../../server/persistence/index.js';
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
 import {mergeFixture,backup,restoresEqual,refusesDamaged,funds,code,pgCode} from './partyMergeFixture.js';
@@ -157,7 +158,7 @@ test('an upgrade keeps earlier donations, and a backup restores reported ones on
  const {slug}=await a.run(auth=>giving.createPage(auth,{slug:unique('give-'),title:'Appeal',designationId:null,minimumMinor:500,maximumMinor:100000,dailyLimit:20,status:'open'}));
  const {donationId}=await reserve(slug);
  await a.raw("INSERT INTO crm_connections(tenant_id,credential_id,key_hash,enabled,expires_at) VALUES($1,$2,$3,true,now()+interval '1 day')",[a.tenantId,randomUUID(),'a'.repeat(64)]);
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[103,104,105,106,107,108,109,110]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),MIGRATIONS.slice(102).map(entry=>entry.version));
  assert.equal((await admin('SELECT status FROM online_donations WHERE donation_id=$1',[donationId]))[0].status,'reserved');
  assert.deepEqual(await admin('SELECT enabled,donations_enabled FROM crm_connections WHERE tenant_id=$1',[a.tenantId]),[{enabled:true,donations_enabled:false}],'an existing credential gains nothing');
  await reserve(slug);await a.send();

@@ -238,3 +238,13 @@ test('mapped contact cells retain canonical limits and safe validation errors',a
   assert.throws(()=>parse(selection),error=>error.code==='PERSISTENCE_INVALID'&&!error.message.includes('private'));
  }
 });
+
+test('a header problem names the columns that are wrong',async()=>{
+ const {parseCsv}=await import('../server/production/crmImportService.js');
+ const parse=csv=>parseExtendedCsv(csv,'contacts',parseCsv);
+ assert.throws(()=>parse('external_key,party_type,type\nC-1,people,email\n'),{message:'CSV required header is missing: party_external_key, value.'});
+ assert.throws(()=>parse('external_key,party_type,party_external_key,type,value,consent\nC-1,people,P-1,email,a@example.test,yes\n'),{message:'CSV contains an unsupported header: consent.'});
+ // Unknown names come from the file, so the message stays short however long or many they are.
+ const extra=Array.from({length:8},(_,i)=>'x'.repeat(100)+i);
+ assert.throws(()=>parse(`external_key,party_type,party_external_key,type,value,${extra}\n${'a,'.repeat(12)}a\n`),error=>error.message.length<300&&error.message.endsWith('and 3 more.'));
+});

@@ -127,7 +127,7 @@ function FormContent({action,client,detail,registration,fields,set,zone,paymentC
  if(action==='release-online'&&registration.added)return <p>Remove <strong>{registration.name}</strong> from this list? Their cancelled attendee record and payment stay on record.</p>;
  if(action==='release-online')return <>
   <p>Release the place held by <strong>{registration.name}</strong>?{registration.paid?' This does not return their money. Refund it in your Stripe account.':''}</p>
-  {registration.overdue?<label><input type="checkbox" checked={fields.checked===true} onChange={e=>set('checked',e.target.checked)}/> I checked in Stripe that no payment was taken. Needed only if Wimblo cannot reach your Stripe account.</label>:null}
+  {registration.overdue&&registration.amountMinor>0?<label><input type="checkbox" checked={fields.checked===true} onChange={e=>set('checked',e.target.checked)}/> I checked in Stripe that no payment was taken. Needed only if Wimblo cannot reach your Stripe account.</label>:null}
  </>;
  if(action==='close'){
   const pending=(detail.online??[]).filter(row=>!row.added&&['held','confirmed','full'].includes(row.status)).length;

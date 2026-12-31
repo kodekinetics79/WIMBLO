@@ -13,7 +13,7 @@ const failures={
  400:'Check your name, email address and ticket, then try again.',
  404:'Registration is no longer open. You have not been charged.',
  409:'That ticket is no longer available. You have not been charged. Reload the page to see what is left.',
- 429:'Too many tries from your network. You have not been charged. Please wait a few minutes.'
+ 429:'Too many registrations from your network or email address. You have not been charged. Please wait and try again later.'
 };
 
 form.addEventListener('submit',async event=>{
@@ -37,6 +37,11 @@ form.addEventListener('submit',async event=>{
   if(response.ok){
    const {url,status}=await response.json();
    if(status==='confirmed'){form.reset();busy(false);asked='';done.textContent='You are registered.';return;}
+   if(status==='check_email'){
+    form.reset();busy(false);asked='';
+    done.textContent='Almost done. We sent a link to '+email+'. Open it within 30 minutes to confirm your place. If it does not arrive, look in your spam folder or register again.';
+    return;
+   }
    if(String(url).startsWith('https://checkout.stripe.com/'))return location.assign(url);
   }
   message=failures[response.status]??message;

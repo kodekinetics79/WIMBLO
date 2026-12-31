@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {recoveryCodesModule} from './load-recovery-codes.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {wordingModules} from './wording-test-support.js';
 
@@ -20,7 +21,7 @@ function harness(name,props,imports={}){
     useRef(value){return slots[i++]??={current:value};},
     useEffect(fn,next){const k=i++;if(!deps[k]||next.some((v,j)=>!Object.is(v,deps[k][j])))effects.push(()=>{cleanup[k]?.();deps[k]=next;cleanup[k]=fn();});}};
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
-  new Function('require','module','exports',code)(key=>key==='react'?mock:key==='./giftBatchStore.js'?{__esModule:true,holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:key.endsWith('.css')?{}:wordingModules[key]||imports[key]?.module||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
+  new Function('require','module','exports',code)(key=>key==='react'?mock:key==='./RecoveryCodes.jsx'?recoveryCodesModule:key==='./giftBatchStore.js'?{__esModule:true,holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:key.endsWith('.css')?{}:wordingModules[key]||imports[key]?.module||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
   const render=(component=module.exports.default,p=props)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {render,html:()=>renderToStaticMarkup(render())};
@@ -219,7 +220,7 @@ test('a pasted reset link also asks before it replaces the recovery codes shown 
     await find(screen(),node=>node.type==='button').props.onClick();
     type('signin-code','123456');
     await submit();
-    assert.ok(find(screen(),node=>node.type==='code'),'the codes are on screen');
+    assert.deepEqual(find(screen(),node=>node.type===recoveryCodesModule.default)?.props.codes,['ONE-CODE'],'the codes are on screen');
     window.location.hash='#reset='+code;listeners.hashchange();
     assert.equal(h.render().type,signIn.type,'the codes stay on screen');
     const dialog=find(screen(),node=>node.type===Dialog);

@@ -22,7 +22,7 @@ npm run server:legacy # API only for source development (use `npm run dev:legacy
 # Multi-tenant SaaS (PostgreSQL; needs the environment described in the runbook, no defaults)
 npm run migrate:saas:production     # explicit migrations
 npm run bootstrap:saas:production   # first organization/administrator
-npm run start:saas:web              # PROCESS_ROLE=web (`npm start` is still the legacy evaluator server)
+npm run start:saas:web              # PROCESS_ROLE=web (`npm start` is the same command)
 npm run start:saas:worker           # PROCESS_ROLE=worker (durable jobs)
 
 # Verification

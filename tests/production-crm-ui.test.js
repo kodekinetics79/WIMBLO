@@ -13,9 +13,9 @@ const root=new URL('../',import.meta.url);
 const source=path=>readFileSync(new URL(path,root),'utf8');
 import * as workspaceTime from '../src/production/workspaceTime.js';
 import {loadFocusModule} from './load-focus-module.js';
-function component(path){
+function component(path,dependencies={}){
  const module={exports:{}},code=transformSync(source(path),{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='./loadFocus.js'?loadFocusModule(React):id.endsWith('salesMoney.js')?{isSalesCurrency}:id==='./fundraisingMoney.js'?{formatMoney}:id==='./workspaceTime.js'?workspaceTime:id==='react'?React:id.endsWith('.css')?{}:wordingModules[id]||{__esModule:true,default:()=>null};
+ const require=id=>id==='./loadFocus.js'?loadFocusModule(React):id.endsWith('salesMoney.js')?{isSalesCurrency}:id==='./fundraisingMoney.js'?{formatMoney}:id==='./workspaceTime.js'?workspaceTime:id==='react'?React:id.endsWith('.css')?{}:dependencies[id]||wordingModules[id]||(id.endsWith('organizationWording.js')?wordingModules['../../shared/organizationWording.js']:{__esModule:true,default:()=>null});
  new Function('require','module','exports',code)(require,module,module.exports);
  return module.exports;
 }
@@ -289,6 +289,15 @@ test('the workspace identifies organizations without using a raw ID as the prima
  const collision=home([membership,{...second,tenantId:'33333333-4444-4444-8444-444444443333'}]);
  assert.ok(collision.includes('>'+membership.tenantId+'</option>'));
  assert.match(home([membership]),/>Current workspace<\/option>/);
+ // With nothing saved on the module, the name from workspace settings (the registered organisation name) is shown.
+ const shared=wordingModules['./wording.jsx'];
+ const Named=component('src/production/CrmWorkspace.jsx',{'./wording.jsx':{...shared,useWording:()=>({...shared.useWording(),brandingName:'Harbor Aid Society'})}}).default;
+ const named=renderToStaticMarkup(React.createElement(Named,{client:{},session:{identity,membership},memberships:[membership],initialParties:[],initialRoute:'home',modules:[modules[0]]}));
+ assert.match(named,/>Harbor Aid Society<\/option>/);
+ assert.ok(!named.includes('>Current workspace</option>'));
+ const provider=component('src/production/wording.jsx');
+ const Probe=()=>React.createElement('p',null,provider.useWording().brandingName);
+ assert.equal(renderToStaticMarkup(React.createElement(provider.WordingProvider,{client:{},initialSettings:{version:1,brandingName:'Harbor Aid Society'}},React.createElement(Probe))),'<p>Harbor Aid Society</p>');
 });
 
 test('the home page offers record actions only to those who can use them',()=>{

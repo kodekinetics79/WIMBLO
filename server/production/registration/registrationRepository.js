@@ -13,9 +13,11 @@ const line=(min,max)=>z.string().refine(value=>value.isWellFormed()).regex(/^[^\
 const slug=z.string().min(8).max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 const account=z.string().regex(/^acct_[A-Za-z0-9]{1,64}$/);
 const providerId=z.string().regex(/^\w{1,255}$/);
+const sha256=z.string().regex(/^[0-9a-f]{64}$/);
 export const registrant={requestKey:uuid,ticketTypeId:uuid,name:line(1,200),email:line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value))};
 const schemas={
- reserve:z.object({tenantId:uuid,slug,...registrant}).strict(),
+ reserve:z.object({tenantId:uuid,slug,...registrant,confirmationSha256:sha256.optional()}).strict(),
+ confirm:z.object({tenantId:uuid,slug,confirmationSha256:sha256}).strict(),
  session:z.object({tenantId:uuid,onlineId:uuid,sessionId:providerId}).strict(),
  find:z.union([z.object({tenantId:uuid,account,objectId:providerId}).strict(),z.object({tenantId:uuid,account,onlineId:uuid}).strict()]),
  stale:z.object({tenantId:uuid,eventId:uuid}).strict(),
@@ -60,15 +62,31 @@ export function createRegistrationRepository({tenantPool}){
      if(prior.event_id!==page.event_id||prior.ticket_type_id!==input.ticketTypeId||prior.name!==input.name||prior.email!==input.email)conflict('This request was already used.');
      return answer(prior,true);
     }
-    const paid=ticket.priceMinor>0;
+    const paid=ticket.priceMinor>0,confirmation=paid?null:input.confirmationSha256??null;
     // The price is copied from the ticket type here, and the guard checks it again. Nothing the browser sends is money.
     const {rows:[row]}=await db.query(`/*registration:reserve*/ INSERT INTO event_online_registrations
-      (tenant_id,online_id,event_id,ticket_type_id,name,email,amount_minor,currency,currency_scale,status,held_until,request_key,provider,provider_account_id)
+      (tenant_id,online_id,event_id,ticket_type_id,name,email,amount_minor,currency,currency_scale,status,held_until,request_key,provider,provider_account_id,confirmation_sha256)
      SELECT t.tenant_id,$3,t.event_id,t.ticket_type_id,$4,$5,t.price_minor,t.currency,t.currency_scale,
-      CASE WHEN t.price_minor>0 THEN 'held' ELSE 'confirmed' END,CASE WHEN t.price_minor>0 THEN transaction_timestamp()+interval '45 minutes' END,$6,$7,$8
+      CASE WHEN t.price_minor>0 OR $10::text IS NOT NULL THEN 'held' ELSE 'confirmed' END,
+      CASE WHEN t.price_minor>0 THEN transaction_timestamp()+interval '45 minutes' WHEN $10::text IS NOT NULL THEN transaction_timestamp()+interval '30 minutes' END,$6,$7,$8,$10::text
      FROM event_ticket_types t WHERE t.tenant_id=$1 AND t.ticket_type_id=$2 AND t.event_id=$9 RETURNING *`,
-     [tenantId,input.ticketTypeId,randomUUID(),input.name,input.email,input.requestKey,paid?PROVIDER:null,paid?page.account:null,page.event_id]);
+     [tenantId,input.ticketTypeId,randomUUID(),input.name,input.email,input.requestKey,paid?PROVIDER:null,paid?page.account:null,page.event_id,confirmation]);
     return answer(row,false);
+   });
+  },
+  // The emailed link of a free place, by the hash of its secret. A link that is unknown, too old, or whose place was
+  // given back is one answer. Used again, it says confirmed again.
+  async confirm(body){
+   const {tenantId,slug:value,confirmationSha256}=parse(schemas.confirm,body);
+   return tenantPool.withTransaction(tenantId,async db=>{
+    await queued(db);
+    const page=await look(db,value);
+    if(page?.tenant_id!==tenantId)return {confirmed:false};
+    const {rows:[row]}=await db.query(`/*registration:by-link*/ SELECT online_id,status,held_until>transaction_timestamp() AS running FROM event_online_registrations
+      WHERE tenant_id=$1 AND event_id=$2 AND confirmation_sha256=$3`,[tenantId,page.event_id,confirmationSha256]);
+    if(row?.status==='held'&&row.running)
+     await db.query("/*registration:confirm*/ UPDATE event_online_registrations SET status='confirmed' WHERE tenant_id=$1 AND online_id=$2",[tenantId,row.online_id]);
+    return {confirmed:row?.status==='confirmed'||row?.status==='held'&&row.running};
    });
   },
   async recordSession(body){

@@ -28,7 +28,6 @@ async function fixture(t){
     return f.result;
    },
    acceptManagedInvitation:async()=>assert.fail('unexpected managed invitation'),
-   acceptInvitation:async()=>assert.fail('unexpected legacy invitation')
   },
   mfaService:{beginEnrollment:async identityId=>({enrolling:identityId})},
   moduleService:{authorize:async()=>({allowed:true})}

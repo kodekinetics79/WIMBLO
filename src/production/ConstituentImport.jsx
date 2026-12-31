@@ -99,6 +99,8 @@ function requestError(error,stage){
  if(signInAgain(error))return signInAgain(error);
  if(status===403)return 'The import was not authorized. Check your role, or confirm your identity by signing in again.';
  if(status===409)return stage==='apply'?'The import review is stale. Preview the exact file again before applying.':'The import conflicts with saved source mappings or existing records. Review the source and its external keys before trying again.';
+ // Header refusals name the columns, so they are shown as sent.
+ if(status===400&&/^CSV (required header|contains an unsupported header)/.test(error.message))return error.message;
  if(status===400||status===422)return 'The file was not accepted. Verify the required columns, values, row limit and source system.';
  if(status===413)return `The file exceeds the allowed size of ${MAX_SIZE}.`;
  if(status===429)return 'Too many requests. Wait a moment and retry.';

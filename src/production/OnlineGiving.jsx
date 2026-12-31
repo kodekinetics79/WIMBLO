@@ -342,7 +342,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
      {textField({prefix:'og',name:'minimum',label:`Smallest gift (${settings.baseCurrency})`,inputMode:'decimal',value:editor.draft.minimum,onChange:typed,error:errors.minimum,required:true})}
      {textField({prefix:'og',name:'maximum',label:`Largest gift (${settings.baseCurrency})`,inputMode:'decimal',value:editor.draft.maximum,onChange:typed,error:errors.maximum,required:true})}
      {textField({prefix:'og',name:'dailyLimit',label:'Gifts allowed in 24 hours',inputMode:'numeric',value:editor.draft.dailyLimit,onChange:typed,error:errors.dailyLimit,required:true,
-      help:'Slows down card testing.'})}
+      help:'Slows down card testing. A gift that was started but not paid stops counting after an hour.'})}
      {selectField({prefix:'og',name:'status',label:'Status',value:editor.draft.status,onChange:typed,options:[{value:'open',label:'Open'},{value:'closed',label:'Closed'}]})}
     </div>
     <div className="fr-actions">

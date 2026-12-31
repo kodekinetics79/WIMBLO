@@ -5,7 +5,7 @@ import {assertRowLevelSecurityEffective,CONTROL_PLANE_TABLES,TENANT_TABLES,TENAN
 const FUNCTIONS=Object.freeze([
  'public.wimblo_current_tenant()',
  'wimblo_platform.tenant_state(uuid)',
- 'wimblo_platform.runnable_tenant_ids()',
+ 'wimblo_platform.runnable_tenant_ids()','wimblo_platform.due_tenant_ids(text[],boolean,boolean)',
  'wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)',
  'wimblo_platform.active_membership(uuid,uuid)',
  'wimblo_platform.membership_role(uuid,uuid)',

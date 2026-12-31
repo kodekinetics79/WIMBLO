@@ -1,5 +1,7 @@
 // Public event registration between the routes, the records and the payment provider. Without a connector only free
-// tickets are offered.
+// tickets are offered. With email set up, a free place waits for the link sent to the registrant: otherwise anyone could
+// fill an event with made-up addresses. Without email there is nothing to send, so a free place is confirmed at once.
+import {createHash,randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import {PERSISTENCE_CODES as C,canonicalJson,persistenceFail} from '../../persistence/contract.js';
 import {registrant} from './registrationRepository.js';
@@ -7,6 +9,8 @@ import {registrant} from './registrationRepository.js';
 const PAID=['checkout.session.completed','checkout.session.async_payment_succeeded'];
 const REFUNDS=['charge.refunded','charge.dispute.created','charge.dispute.closed'];
 const asked=z.object(registrant).strict();
+const link=z.object({token:z.string().regex(/^[A-Za-z0-9_-]{43}$/)}).strict();
+const sha256=value=>createHash('sha256').update(value).digest('hex');
 const missing=()=>persistenceFail(C.NOT_FOUND,'Registration is not open for this event.');
 const later=message=>persistenceFail(C.UNAVAILABLE,message);
 // The payment page closes ten minutes before the place is given up.
@@ -16,10 +20,12 @@ const SHORTEST_PAGE=1830;
 // Stripe answered and refused, so it made no session. Anything else may have made one.
 const REFUSED=['StripeInvalidRequestError','StripeAuthenticationError','StripePermissionError','StripeRateLimitError'];
 const NOT_STARTED='Payment could not be started. You have not been charged. Please try again.';
+const NOT_SENT='We could not send the email to confirm your place. Please check your address and try again.';
+const LINK_OVER='The link we sent for this place has ended. Please register again.';
 // How long one event is left alone after the provider fails to answer about it.
 const REST=60_000;
 
-export function createRegistrationService({repository,connector=null,appOrigin,settleMs=4000,now=Date.now,open=async()=>true}){
+export function createRegistrationService({repository,connector=null,deliverLink=null,appOrigin,settleMs=4000,now=Date.now,open=async()=>true}){
  // One round per event at a time, and none for a while after a failed one.
  const rounds=new Map(),resting=new Map();
  // What the provider says of the charge now, so that the order news arrives in does not matter.
@@ -67,18 +73,31 @@ export function createRegistrationService({repository,connector=null,appOrigin,s
   if(await settle(page))page=await repository.publicPage(slug);
   if(!page)return null;
   const tickets=connector?page.tickets:page.tickets.filter(t=>t.priceMinor===0);
-  return tickets.length?{...page,tickets}:null;
+  return tickets.length?{...page,tickets,confirmsByEmail:deliverLink!==null}:null;
  }
+ const takesPayment=async(slug,body)=>Boolean(connector)&&
+  ((await repository.publicPage(slug))?.tickets.find(t=>t.ticketTypeId===body?.ticketTypeId)?.priceMinor??0)>0;
  async function checkout(slug,body){
   const input=asked.safeParse(body);
   if(!input.success)persistenceFail(C.INVALID,'Check your name, email address and ticket.');
   const page=await publicPage(slug);
   if(!page?.tickets.some(t=>t.ticketTypeId===input.data.ticketTypeId))missing();
   let made;
-  try{made=await repository.reserve({tenantId:page.tenantId,slug,...input.data});}
+  const token=deliverLink?randomBytes(32).toString('base64url'):null;
+  try{made=await repository.reserve({tenantId:page.tenantId,slug,...input.data,...(token?{confirmationSha256:sha256(token)}:{})});}
   catch(error){if(error.code===C.ISOLATION)missing();throw error;}
   if(made.status==='confirmed')return {status:'confirmed'};
   if(made.status!=='held')persistenceFail(C.CONFLICT,'This registration can no longer be paid.');
+  if(made.amountMinor===0){
+   if(Date.parse(made.heldUntil)<=now())persistenceFail(C.INVALID,LINK_OVER,{notStarted:true});
+   // Only the first answer to this request knows the secret, so a repeated one sends nothing.
+   if(!made.replayed)try{await deliverLink({email:made.email,token,eventName:made.title,slug});}
+   catch{
+    await repository.abandon({tenantId:page.tenantId,onlineId:made.onlineId});
+    persistenceFail(C.INVALID,NOT_SENT,{notStarted:true});
+   }
+   return {status:'check_email'};
+  }
   const address=`${appOrigin}/register/${slug}`,expiresAt=Math.floor(Date.parse(made.heldUntil)/1000)-BEFORE_HOLD_ENDS;
   const giveUp=()=>repository.abandon({tenantId:page.tenantId,onlineId:made.onlineId});
   // Sent again after the page was made: the same page, while it can still be paid.
@@ -106,6 +125,12 @@ export function createRegistrationService({repository,connector=null,appOrigin,s
   // Nobody is sent to pay for a session that is not stored.
   await repository.recordSession({tenantId:page.tenantId,onlineId:made.onlineId,sessionId});
   return {url};
+ }
+ // Every link that cannot be used gets the same answer.
+ async function confirm(slug,body){
+  const input=link.safeParse(body),page=input.success?await repository.publicPage(slug):null;
+  if(!page||!await open(page.tenantId))return {confirmed:false};
+  return repository.confirm({tenantId:page.tenantId,slug,confirmationSha256:sha256(input.data.token)});
  }
  // True when the event was about a registration, so that donations are left alone. Anything else is not ours.
  async function receive({tenantId,event,rawBody}){
@@ -140,5 +165,5 @@ export function createRegistrationService({repository,connector=null,appOrigin,s
   await record(made,{tenantId,event:{eventId:facts.eventId,type,account,objectId:facts.objectId},content,...payment});
   return true;
  }
- return Object.freeze({publicPage,checkout,receive,settle,recover});
+ return Object.freeze({publicPage,takesPayment,checkout,confirm,receive,settle,recover});
 }

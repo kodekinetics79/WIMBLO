@@ -46,6 +46,14 @@ export const createDonorLinkMailer=({linkOrigin,...options})=>createMailer({...o
    TextBody:`Sign in to see your gifts and receipts from ${name}:\n${linkOrigin}/donor/${slug}#signin=${token}\n\nThe link works once and ends after 15 minutes. If you did not ask for this, ignore this message.\n`};
  }});
 
+// The link that confirms a free place at an event. Nothing the registrant typed is repeated: anyone can type anything.
+export const createRegistrationLinkMailer=({linkOrigin,...options})=>createMailer({...options,event:'registration_link_email_failed',failure:'Registration email was not accepted.',
+ compose:({token,eventName,slug})=>{
+  const name=String(eventName).replace(/\s+/g,' ').trim();
+  return {Subject:`Confirm your place: ${name}`,
+   TextBody:`Someone used this address to register for ${name}.\n\nConfirm the place:\n${linkOrigin}/register/${slug}/confirm#confirm=${token}\n\nThe link ends after 30 minutes, and the place is then given to someone else. If you did not register, ignore this message.\n`};
+ }});
+
 // A donation receipt, sent on behalf of the organization that issued it. The PDF has no handwritten signature.
 export const createReceiptMailer=options=>createMailer({...options,event:'receipt_email_failed',failure:'Receipt email was not accepted.',
  compose:({organizationName,receiptNumber,content,filename})=>{
@@ -70,3 +78,4 @@ export const invitationDeliveryFor=deliveryFor(createInvitationMailer);
 export const passwordResetDeliveryFor=deliveryFor(createPasswordResetMailer);
 export const receiptDeliveryFor=deliveryFor(createReceiptMailer);
 export const donorLinkDeliveryFor=deliveryFor(createDonorLinkMailer);
+export const registrationLinkDeliveryFor=deliveryFor(createRegistrationLinkMailer);
