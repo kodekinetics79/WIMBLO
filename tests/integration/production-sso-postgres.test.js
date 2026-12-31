@@ -296,13 +296,20 @@ test('single sign-on: another workspace’s provider, sign-ins still pending, an
   await f.harness.rewindAuthenticator(viewer.identityId);
   const off=await f.call('POST','/api/auth/account/mfa/disable',viewerHeaders,{currentPassword:viewer.password,code:totp(viewer.secret)});
   assert.equal(off.status,200,JSON.stringify(off.data));
-  const recent=async claims=>{
-   const back=await f.sso(viewer,claims);
-   assert.equal(back.location,'/');
-   return (await f.call('POST','/api/auth/account/mfa/enable',f.session(back,(await f.me({Cookie:'wimblo_session='+back.cookies.wimblo_session})).data.csrfToken),{currentPassword:viewer.password})).status;
-  };
-  assert.equal(await recent(f.claimsFor(viewer)),403);
-  assert.equal(await recent(f.claimsFor(viewer,{auth_time:Math.floor(Date.now()/1000)})),200);
+  const enable=back=>f.me({Cookie:'wimblo_session='+back.cookies.wimblo_session})
+   .then(me=>f.call('POST','/api/auth/account/mfa/enable',f.session(back,me.data.csrfToken),{currentPassword:viewer.password}));
+  const timed=await f.sso(viewer,f.claimsFor(viewer,{auth_time:Math.floor(Date.now()/1000)}));
+  assert.equal(timed.location,'/');
+  assert.equal((await enable(timed)).status,200);
+  // With no sign-in time the session could never be recent, so they are asked to set two-step verification up again.
+  const untimed=await f.sso(viewer);
+  assert.equal(untimed.location,'/#sso-enroll=1');
+  const cookie={Cookie:'wimblo_session='+untimed.cookies.wimblo_session};
+  const again={...cookie,'X-CSRF-Token':(await f.call('GET','/api/auth/sso/step',cookie)).data.csrfToken};
+  const enrolment=await f.call('POST','/api/auth/mfa/enroll',again,{});
+  assert.equal(enrolment.status,200,JSON.stringify(enrolment.data));
+  const confirmed=await f.call('POST','/api/auth/mfa/confirm',again,{code:totp(enrolment.data.secret)});
+  assert.equal(confirmed.status,200,JSON.stringify(confirmed.data));
   // Someone still setting up two-step verification can finish it.
   const identityId=randomUUID(),email=`new-${identityId.slice(0,8)}@${f.domain}`;
   await f.rows("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'New member','fixture')",[identityId,email]);
@@ -319,5 +326,23 @@ test('single sign-on: another workspace’s provider, sign-ins still pending, an
   const {version}=(await f.settings(ownerHeaders)).connection;
   assert.equal((await f.post(ownerHeaders,'/connection/remove',{expectedVersion:version})).status,200);
   await refused(staff,challenge,'removed');
+ });
+
+ await t.test('a single sign-on challenge does not open the platform console, pending or cancelled',async()=>{
+  // The provider was removed above.
+  await f.post(ownerHeaders,'/connection',{issuer:idp.issuer,clientId:idp.clientId,clientSecret:idp.clientSecret,expectedVersion:0});
+  const tested=await f.returnFrom(await f.post(ownerHeaders,'/test',{}),f.claimsFor(owner));
+  assert.equal(tested.location,'/?view=settings#sso-test=ok');
+  await policy(true);
+  const pending=await challengeFrom(staff),cancelled=await challengeFrom(staff);
+  await f.rows("UPDATE wimblo_platform.sso_challenges SET revoked_at=now() WHERE ctid=(SELECT ctid FROM wimblo_platform.sso_challenges ORDER BY expires_at DESC LIMIT 1)");
+  await f.rows("UPDATE wimblo_platform.memberships SET status='suspended' WHERE identity_id=$1",[staff.identityId]);
+  await f.rows('INSERT INTO wimblo_platform.platform_operators(identity_id) VALUES($1)',[staff.identityId]);
+  for(const challengeToken of [pending,cancelled]){
+   await f.harness.rewindAuthenticator(staff.identityId);
+   const result=await f.call('POST','/api/platform/verify',{},{challengeToken,code:totp(staff.secret)});
+   assert.equal(result.status,401,JSON.stringify(result.data));
+   assert.equal(result.cookies.wimblo_platform_session,undefined);
+  }
  });
 });

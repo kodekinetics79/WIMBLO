@@ -27,7 +27,7 @@ Each workspace can let its people sign in with their work account through OpenID
 - The provider must say the email is verified, and its domain must be verified by the workspace. An account is never linked on an unverified email. After the first sign-in the account is linked to the provider's subject identifier; an owner can unlink it.
 - Wimblo's two-step verification still applies after the provider. A person without it is asked to set it up.
 - A session started with single sign-on belongs to that one workspace. To use another workspace, sign out and sign in there.
-- Actions that need a recent sign-in use the provider's `auth_time`. Some providers (Google among them) do not send it; a person with two-step verification off then counts as not recently signed in and must use their password for those actions.
+- Actions that need a recent sign-in use the provider's `auth_time`. Some providers (Google among them) do not send it; a person who had turned two-step verification off is then asked to set it up again at single sign-on.
 
 ## Requiring it, and break-glass
 

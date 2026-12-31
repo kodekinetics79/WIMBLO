@@ -46,9 +46,10 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
    return {body:{mfaRequired:true,...challenge}};
   }
   // mfaVerifiedAt records that sign-in is complete; an account with two-step off has no second step to complete.
-  const done=factor.turnedOff&&!requiresTwoStep(held);
-  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:done?new Date():null,// An unknown sign-in time is not recent, except to finish setting up two-step verification.
-    recentAuthenticatedAt:authenticatedAt??(done?new Date(0):new Date()),ssoTenantId});
+  // Without a sign-in time from the provider the session could never be recent, so two-step is set up again instead.
+  const done=factor.turnedOff&&!requiresTwoStep(held)&&authenticatedAt!==null;
+  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:done?new Date():null,// An unknown sign-in time counts as now only to finish setting up two-step verification.
+    recentAuthenticatedAt:authenticatedAt??new Date(),ssoTenantId});
   return {cookie:issued.cookie,body:done?{ok:true,csrfToken:issued.csrfToken}:{mfaEnrollmentRequired:true,csrfToken:issued.csrfToken}};
  };
  app.post('/api/auth/login',async(req,res)=>{
