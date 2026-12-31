@@ -14,10 +14,10 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
  const cookie=(token,maxAge=sessionTtlMs)=>`${cookieName}=${token}; Path=/; Max-Age=${Math.floor(maxAge/1000)}; Secure; HttpOnly; SameSite=Lax`;
  const clearCookie=()=>`${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax`;
 
- async function issue({identity,membership,mfaVerifiedAt,recentAuthenticatedAt}){
+ async function issue({identity,membership,mfaVerifiedAt,recentAuthenticatedAt,ssoTenantId=null}){
   if(!identity||identity.status!=='active'||!membership||membership.status!=='active'||membership.identityId!==identity.identityId)persistenceFail(PERSISTENCE_CODES.ISOLATION,'An active identity and membership are required.');
   const time=now(),token=randomBytes(32).toString('base64url'),csrfToken=csrfForToken(token);
-  const session=await repository.createSession({token,csrfHash:digest(csrfToken),tenantId:membership.tenantId,identityId:identity.identityId,membershipVersion:membership.version,securityVersion:identity.securityVersion,mfaVerifiedAt,recentAuthenticatedAt:recentAuthenticatedAt??new Date(time),expiresAt:new Date(time+sessionTtlMs)});
+  const session=await repository.createSession({token,csrfHash:digest(csrfToken),tenantId:membership.tenantId,identityId:identity.identityId,membershipVersion:membership.version,securityVersion:identity.securityVersion,mfaVerifiedAt,recentAuthenticatedAt:recentAuthenticatedAt??new Date(time),expiresAt:new Date(time+sessionTtlMs),...(ssoTenantId?{ssoTenantId}:{})});
   return {token,csrfToken,cookie:cookie(token),session};
  }
 
@@ -47,9 +47,11 @@ export function createSessionService({repository,clock=Date.now,sessionTtlMs=8*6
   const current=await authenticate(token);if(!current)persistenceFail(PERSISTENCE_CODES.ISOLATION,'A current verified session is required.');
   const membership=await repository.getMembership(membershipId);if(!membership||membership.identityId!==current.identityId||membership.status!=='active')persistenceFail(PERSISTENCE_CODES.ISOLATION,'An active membership is required for tenant switching.');
   const tenant=await repository.getTenantState(membership.tenantId);if(!tenant||tenant.status!=='active')persistenceFail(PERSISTENCE_CODES.ISOLATION,'The selected tenant is not active.');
+  // One workspace's provider cannot vouch for a person in another.
+  if(current.ssoTenantId&&membership.tenantId!==current.ssoTenantId)persistenceFail(PERSISTENCE_CODES.CONFLICT,'Single sign-on covers one workspace.',{refusal:'You signed in with single sign-on for one workspace. Sign out, then sign in with your password to switch.'});
   // Judged on the row the new session is issued from, so a later role change makes that session stale.
   await admit?.(membership);
-  await revoke(token,current);return issue({identity:current.identity,membership,mfaVerifiedAt:new Date(current.mfaVerifiedAt),recentAuthenticatedAt:new Date(current.recentAuthenticatedAt)});
+  await revoke(token,current);return issue({identity:current.identity,membership,mfaVerifiedAt:new Date(current.mfaVerifiedAt),recentAuthenticatedAt:new Date(current.recentAuthenticatedAt),ssoTenantId:current.ssoTenantId});
  }
  async function logout(token){const session=await repository.getSession(token);await revoke(token,session);return {ok:true,cookie:clearCookie()};}
  const verifyCsrf=(session,value)=>Boolean(session?.csrfHash&&typeof value==='string'&&safeEqual(session.csrfHash,digest(value)));

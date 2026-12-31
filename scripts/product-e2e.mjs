@@ -206,6 +206,9 @@ try{
  }else if(process.argv.includes('--contact-permissions')){
   const {runContactPermissions}=await import('../tests/e2e/contact-permissions.mjs');
   console.log(`CONTACT_PERMISSIONS_RESULT ${JSON.stringify(await runContactPermissions({root,chrome}))}`);
+ }else if(process.argv.includes('--single-sign-on')){
+  const {runSingleSignOn}=await import('../tests/e2e/single-sign-on.mjs');
+  console.log(`SINGLE_SIGN_ON_RESULT ${JSON.stringify(await runSingleSignOn({root,chrome}))}`);
  }else if(process.argv.includes('--household')){
   const {runHousehold}=await import('../tests/e2e/household.mjs');
   console.log(`HOUSEHOLD_RESULT ${JSON.stringify(await runHousehold({root,chrome}))}`);
