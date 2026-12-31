@@ -17,6 +17,8 @@ async function exercise(owner,viewer,_account,mobile){
   assert.ok(!await owner.evaluate(secret=>[localStorage,sessionStorage].some(store=>
    Object.keys(store).some(key=>store.getItem(key).includes(secret))),value));
   await noOverflow(owner);
+  // The screen moves focus to the heading once saving ends; pressing before that loses the key press.
+  await owner.waitForFunction(()=>document.activeElement?.tagName==='H3');
   await button(pane,'I have saved it').press('Enter');
   await field.waitFor({state:'detached'});
   return value;

@@ -94,7 +94,7 @@ export async function loadGrantsRepository({tenantPool,jobRepository,importModul
  return loaded.createGrantsRepository({tenantPool,jobRepository});
 }
 
-export async function runWorker({repository,handlers,reportScheduleService,noticeService,backupScheduler,webhookService,signal,concurrency=4,tenantIds,pollIntervalMs=DEFAULT_IDLE_POLL_MS,busyPollIntervalMs=DEFAULT_BUSY_POLL_MS,tenantCacheTtlMs=DEFAULT_TENANT_CACHE_TTL_MS,heartbeatIntervalMs=10_000,workerId=`worker-${randomUUID()}`,sleepFn=sleep,now=()=>Date.now(),log=stderrLog,tenantBackoffMs=TENANT_BACKOFF_MS}={}){
+export async function runWorker({repository,handlers,reportScheduleService,noticeService,backupScheduler,webhookService,signal,concurrency=4,webhookConcurrency=4,tenantIds,pollIntervalMs=DEFAULT_IDLE_POLL_MS,busyPollIntervalMs=DEFAULT_BUSY_POLL_MS,tenantCacheTtlMs=DEFAULT_TENANT_CACHE_TTL_MS,heartbeatIntervalMs=10_000,workerId=`worker-${randomUUID()}`,sleepFn=sleep,now=()=>Date.now(),log=stderrLog,tenantBackoffMs=TENANT_BACKOFF_MS}={}){
  if(!repository||typeof repository.claim!=='function'||typeof repository.complete!=='function'||typeof repository.retry!=='function')throw new TypeError('A durable job repository is required.');
  if(!signal||typeof signal.addEventListener!=='function')throw new TypeError('An AbortSignal is required.');
  if(!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>100)throw new TypeError('Worker concurrency must be between 1 and 100.');
@@ -154,6 +154,21 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   const backup=job.kind===TENANT_BACKUP_JOB_KIND;if(backup)backupRunning=true;
   track(job.tenantId,processJob(job).catch(error=>log({level:'error',event:'worker_job_settle_failed',tenantId:job.tenantId,jobId:job.jobId,...cause(error)})).finally(()=>{if(backup)backupRunning=false;}));
  };
+ // A webhook receiver can take its whole time limit to answer, so sending has a few slots of its own: it never
+ // holds up jobs, reports or notices, and one workspace holds at most one of those slots.
+ const sending=new Map(),nextSend=new Map();let sendCursor=0;
+ const sendWebhooks=tenants=>{
+  if(!webhookService)return;
+  let visited=0;
+  for(;visited<tenants.length&&sending.size<webhookConcurrency&&!signal.aborted;visited++){
+   const tenantId=tenants[(sendCursor+visited)%tenants.length];
+   if(sending.has(tenantId)||(nextSend.get(tenantId)??0)>now())continue;
+   sending.set(tenantId,Promise.resolve().then(()=>webhookService.dispatchDue(tenantId))
+    .catch(error=>log({level:'error',event:'worker_webhook_failed',tenantId,...cause(error)}))
+    .finally(()=>{sending.delete(tenantId);nextSend.set(tenantId,now()+5000);}));
+  }
+  if(tenants.length)sendCursor=(sendCursor+visited)%tenants.length;
+ };
  const pollSchedule=async tenantId=>{
   try{await reportScheduleService?.runDue({tenantId,limit:1});}
   catch(error){log({level:'error',event:'worker_schedule_failed',tenantId,...cause(error)});}
@@ -161,10 +176,6 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   if(noticeService&&!signal.aborted){
    try{await noticeService.dispatchDue(tenantId);}
    catch(error){log({level:'error',event:'worker_notice_failed',tenantId,...cause(error)});}
-  }
-  if(webhookService&&!signal.aborted){
-   try{await webhookService.dispatchDue(tenantId);}
-   catch(error){log({level:'error',event:'worker_webhook_failed',tenantId,...cause(error)});}
   }
   if(backupScheduler&&!signal.aborted){
    try{await backupScheduler.enqueueDue({tenantId});}
@@ -178,13 +189,14 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
   while(!signal.aborted){
    let claimed=false;
    const availableTenants=await listTenants();let visited=0;
+   sendWebhooks(availableTenants);
    while(visited<availableTenants.length){
     if(signal.aborted||active.size>=concurrency)break;
     const tenantId=availableTenants[(tenantCursor+visited)%availableTenants.length];visited++;
     if(activeTenants.has(tenantId)||(backoffUntil.get(tenantId)??0)>now())continue;
     // Share the concurrency budget. A slow report cannot occupy another tenant's free slot.
     const previousPoll=nextSchedulePoll.get(tenantId);
-    if((reportScheduleService||noticeService||backupScheduler||webhookService)&&!previousPoll?.claimFirst&&(previousPoll?.after??0)<=now()){
+    if((reportScheduleService||noticeService||backupScheduler)&&!previousPoll?.claimFirst&&(previousPoll?.after??0)<=now()){
      track(tenantId,pollSchedule(tenantId));
      continue;
     }
@@ -210,7 +222,7 @@ export async function runWorker({repository,handlers,reportScheduleService,notic
    if(!claimed||active.size>=concurrency)await (active.size?Promise.race([...active,sleepFn(pause,signal)]):sleepFn(pause,signal));
   }
  }catch(error){loopFailure=error;}
- await Promise.allSettled([...active]);
+ await Promise.allSettled([...active,...sending.values()]);
  if(loopFailure)throw loopFailure;
 }
 

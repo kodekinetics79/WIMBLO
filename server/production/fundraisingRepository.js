@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {madeWithKey} from './auditContext.js';
 import {PERSISTENCE_CODES,persistenceFail,canonicalJson,sha256} from '../persistence/contract.js';
 import * as rules from './fundraisingRules.js';
 import {refuse} from './fundraisingRules.js';
@@ -93,7 +94,7 @@ export function createFundraisingRepository({tenantPool,jobRepository=null,audit
   async function appendEvent(session,{tenant,targetType,targetId,action,actor,details={}}){
     await session.query(
       `/*fr-event:insert*/ INSERT INTO fundraising_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at)
-       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::timestamptz)`,[tenant,randomUUID(),targetType,targetId,action,actor,JSON.stringify(details),now()]);
+       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::timestamptz)`,[tenant,randomUUID(),targetType,targetId,action,actor,JSON.stringify(madeWithKey(details)),now()]);
   }
   async function appendAdjustment(session,{tenant,giftId,kind,effectiveDate,amountCents,currency,beforeFacts,afterFacts,reason,actor}){
     const {rows:[row]}=await session.query(`/*fr-adjustment:insert*/ INSERT INTO fundraising_gift_adjustments(tenant_id,adjustment_id,gift_id,kind,effective_date,amount_cents,currency,before_facts,after_facts,reason,actor_identity_id,created_at)

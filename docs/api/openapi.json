@@ -424,7 +424,7 @@
   "/api/v1/people/{id}/contacts": {
    "post": {
     "operationId": "postPeopleByIdContacts",
-    "summary": "Add a contact detail",
+    "summary": "Add a contact detail (on an existing record: address or website only)",
     "tags": [
      "people"
     ],
@@ -529,7 +529,7 @@
   "/api/v1/people/{id}/contacts/{contactId}": {
    "patch": {
     "operationId": "patchPeopleByIdContactsByContactId",
-    "summary": "Correct, retire or restore a contact detail",
+    "summary": "Correct, retire or restore a contact detail (an email or phone can only be retired)",
     "tags": [
      "people"
     ],
@@ -1013,7 +1013,7 @@
   "/api/v1/organisations/{id}/contacts": {
    "post": {
     "operationId": "postOrganisationsByIdContacts",
-    "summary": "Add a contact detail",
+    "summary": "Add a contact detail (on an existing record: address or website only)",
     "tags": [
      "organisations"
     ],
@@ -1118,7 +1118,7 @@
   "/api/v1/organisations/{id}/contacts/{contactId}": {
    "patch": {
     "operationId": "patchOrganisationsByIdContactsByContactId",
-    "summary": "Correct, retire or restore a contact detail",
+    "summary": "Correct, retire or restore a contact detail (an email or phone can only be retired)",
     "tags": [
      "organisations"
     ],
@@ -1726,7 +1726,7 @@
     "tags": [
      "plans"
     ],
-    "description": "Needs the `memberships.read` scope.",
+    "description": "Needs the `memberships.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "memberships.read",
     "parameters": [
      {
@@ -1800,7 +1800,7 @@
     "tags": [
      "memberships"
     ],
-    "description": "Needs the `memberships.read` scope.",
+    "description": "Needs the `memberships.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "memberships.read",
     "parameters": [
      {
@@ -1863,7 +1863,7 @@
     "tags": [
      "memberships"
     ],
-    "description": "Needs the `memberships.write` scope.",
+    "description": "Needs the `memberships.write` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "memberships.write",
     "parameters": [
      {
@@ -1981,7 +1981,7 @@
     "tags": [
      "memberships"
     ],
-    "description": "Needs the `memberships.read` scope.",
+    "description": "Needs the `memberships.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "memberships.read",
     "parameters": [
      {
@@ -2035,7 +2035,7 @@
     "tags": [
      "memberships"
     ],
-    "description": "Needs the `memberships.write` scope.",
+    "description": "Needs the `memberships.write` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "memberships.write",
     "parameters": [
      {
@@ -2150,7 +2150,7 @@
     "tags": [
      "memberships"
     ],
-    "description": "Needs the `memberships.write` scope.",
+    "description": "Needs the `memberships.write` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "memberships.write",
     "parameters": [
      {
@@ -3734,7 +3734,7 @@
     "tags": [
      "pledges"
     ],
-    "description": "Needs the `pledges.read` scope.",
+    "description": "Needs the `pledges.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "pledges.read",
     "parameters": [
      {
@@ -3829,7 +3829,7 @@
     "tags": [
      "pledges"
     ],
-    "description": "Needs the `pledges.write` scope.",
+    "description": "Needs the `pledges.write` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "pledges.write",
     "parameters": [
      {
@@ -3992,7 +3992,7 @@
     "tags": [
      "pledges"
     ],
-    "description": "Needs the `pledges.read` scope.",
+    "description": "Needs the `pledges.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "pledges.read",
     "parameters": [
      {
@@ -4044,7 +4044,7 @@
     "tags": [
      "pledges"
     ],
-    "description": "Needs the `pledges.write` scope.",
+    "description": "Needs the `pledges.write` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "pledges.write",
     "parameters": [
      {
@@ -4201,7 +4201,7 @@
     "tags": [
      "gifts"
     ],
-    "description": "Needs the `gifts.read` scope.",
+    "description": "Needs the `gifts.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "gifts.read",
     "parameters": [
      {
@@ -4318,7 +4318,7 @@
     "tags": [
      "gifts"
     ],
-    "description": "Needs the `gifts.read` scope.",
+    "description": "Needs the `gifts.read` scope. Internal notes, staff reasons and staff identities are not included.",
     "x-required-scope": "gifts.read",
     "parameters": [
      {

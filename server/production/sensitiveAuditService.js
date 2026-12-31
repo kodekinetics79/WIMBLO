@@ -29,15 +29,15 @@ export function createSensitiveAuditService({tenantPool,sessionProvider=currentA
   const tenantId=uuid(session.tenantId,'Trusted session tenant ID'),actorId=uuid(session.identityId,'Trusted session identity ID');
   if(tenantId!==uuid(requestedTenant,'Tenant ID'))refuse('Request tenant does not match the trusted session.');
   if(requestedActor!==null&&uuid(requestedActor,'Actor identity ID')!==actorId)refuse('Caller-supplied actor does not match the trusted session.');
-  return {tenantId,actorId};
+  return {tenantId,actorId,...(session.apiKeyId?{apiKeyId:session.apiKeyId}:{})};
  }
 
- async function insert(session,{tenantId,actorId,action,targetType,targetId,details={},transactionKey=randomUUID()}){
+ async function insert(session,{tenantId,actorId,apiKeyId,action,targetType,targetId,details={},transactionKey=randomUUID()}){
   await session.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actorId]);
   await session.query("SELECT set_config('wimblo.audit_transaction_key',$1,true)",[uuid(transactionKey,'Audit transaction key')]);
   const {rows:[row]}=await session.query(
    `/*audit:sensitive:insert*/ SELECT audit_id,transaction_key,tenant_id,actor_identity_id,action,target_type,target_id,details,at FROM wimblo_platform.append_sensitive_audit($1,$2,$3,$4,$5::jsonb)`,
-   [uuid(transactionKey,'Audit transaction key'),text(action,'Audit action',120),text(targetType,'Audit target type',80),text(String(targetId),'Audit target ID',200),JSON.stringify(redactAuditDetails(details))]);
+   [uuid(transactionKey,'Audit transaction key'),text(action,'Audit action',120),text(targetType,'Audit target type',80),text(String(targetId),'Audit target ID',200),JSON.stringify(redactAuditDetails(apiKeyId?{...details,apiKeyId}:details))]);
   return row;
  }
 

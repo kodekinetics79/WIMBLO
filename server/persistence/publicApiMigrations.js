@@ -16,6 +16,7 @@ const keys=`CREATE TABLE crm_api_keys(
   scopes text[] NOT NULL CHECK (cardinality(scopes) BETWEEN 1 AND 40),
   key_hash text CHECK (key_hash ~ '^[0-9a-f]{64}$'),
   created_by_identity_id uuid NOT NULL,
+  creator_stamp text NOT NULL ${line('creator_stamp',1,200)},
   created_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(created_at)),
   ${at('expires_at')},
   ${at('last_used_at')},
@@ -81,9 +82,22 @@ const deliveries=`CREATE TABLE crm_webhook_deliveries(
   FOREIGN KEY (tenant_id,webhook_id) REFERENCES crm_webhooks(tenant_id,webhook_id) ON DELETE RESTRICT
  )`;
 
+// What the person who made a key looked like at the time. A change of role or status, a new password or authenticator,
+// signing out everywhere, or support ending their sessions changes it, and a key whose stamp differs is revoked for good.
+// Suspending the workspace changes nothing about the person, so it does not.
+const ENDED=`('session.revoked_others','platform.member.sessions_ended')`;
+const stamp=`CREATE FUNCTION public.wimblo_crm_api_key_stamp(p_actor uuid) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+  SELECT concat_ws(':',m.membership_id,m.version,i.security_version,(SELECT max(a.audit_id) FROM wimblo_platform.control_audit a
+    WHERE a.identity_id=m.identity_id AND a.action IN ${ENDED} AND (a.tenant_id IS NULL OR a.tenant_id=m.tenant_id)))
+  FROM wimblo_platform.memberships m JOIN wimblo_platform.global_identities i ON i.identity_id=m.identity_id
+  WHERE m.tenant_id=public.wimblo_current_tenant() AND m.identity_id=p_actor
+ $fn$`;
+
 // Arguments: the event family, the column that identifies the record, and for gifts the word used for a new row.
 // One event per webhook, record and transaction. A record created in this transaction is not also reported as updated.
-const emit=`CREATE FUNCTION public.wimblo_crm_webhook_emit() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
+// SECURITY DEFINER because the triggers exist as soon as this migration commits, before the application role is granted
+// the new tables; as the caller, every write to these records would fail until then. Each statement names the tenant.
+const emit=`CREATE FUNCTION public.wimblo_crm_webhook_emit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
   DECLARE r jsonb:=to_jsonb(NEW); family text:=TG_ARGV[0]; verb text:='changed'; subject uuid;
   BEGIN
    IF NOT EXISTS(SELECT 1 FROM public.crm_webhooks WHERE tenant_id=NEW.tenant_id AND enabled AND removed_at IS NULL) THEN RETURN NULL; END IF;
@@ -136,6 +150,9 @@ export const publicApiMigrations=migration=>[
   ...TABLES.flatMap(protect),
   emit,
   `REVOKE ALL ON FUNCTION public.wimblo_crm_webhook_emit() FROM PUBLIC`,
+  stamp,
+  `REVOKE ALL ON FUNCTION public.wimblo_crm_api_key_stamp(uuid) FROM PUBLIC`,
+  `CREATE INDEX control_audit_sessions_ended ON wimblo_platform.control_audit(identity_id,audit_id) WHERE action IN ${ENDED}`,
   ...WEBHOOK_SOURCES.map(([table,family,column])=>
    `CREATE TRIGGER wimblo_webhook_emit AFTER INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION public.wimblo_crm_webhook_emit('${family}','${column}')`),
   repin(VERSION)

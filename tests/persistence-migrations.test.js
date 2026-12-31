@@ -234,7 +234,9 @@ test('the application role receives only the grants it needs, and its name is va
   // What operators did to this workspace's users: one function.
   +1
   // Volunteer applications: two narrowed tables, column updates on both and one public lookup.
-  +2+2+1);
+  +2+2+1
+  // API keys: the function that says whether a key's maker has changed.
+  +1);
  assert.ok(grants.includes('GRANT USAGE ON SCHEMA wimblo_platform TO wimblo_app'));
  for(const table of TENANT_TABLES.filter(name=>!['tenants','object_metadata','crm_party_merges','crm_report_schedules','crm_notices','sales_products'].includes(name))){
   const expected=[...events,...volunteers,...marketing,...membership,...service,...payments,...giving,...registration,...donor,...applications,'crm_automation_rules','crm_automation_tasks',...intelligence,'grant_evidence_files','fundraising_recognition_events','fundraising_gift_imports','sales_team_targets','sales_quote_drafts','crm_import_reversals','crm_field_definitions','crm_document_scans','crm_document_revisions','party_events','opportunity_stage_events','crm_activities','crm_task_events','crm_note_revisions','crm_attachment_links','crm_ownership_events','fundraising_events','fundraising_receipt_profiles','grant_events','grant_expenditures','grant_outcomes','grant_outcome_results','fundraising_annual_receipt_gifts','fundraising_giving_statement_gifts','fundraising_gift_adjustments','fundraising_receipt_policies','fundraising_document_files','party_contact_holds','accounting_export_batches','accounting_export_entries','opportunity_gift_links'].includes(table)

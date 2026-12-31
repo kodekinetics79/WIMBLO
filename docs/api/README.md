@@ -13,6 +13,8 @@ curl https://<address>/api/v1/people -H "Authorization: Bearer wmk1...."
 
 - Send the key from a server. A request that carries a browser cookie is refused, and browsers on other sites cannot call the API.
 - A key acts as the person who made it. It stops working when it expires, is turned off, or that person is no longer an active owner or administrator.
+- A key is turned off for good when its maker's role or access changes (a promotion counts too), when their password or sign-in verification changes, or when they choose to sign out everywhere. Make a new one afterwards. Suspending the whole workspace only pauses its keys.
+- What a key changes is recorded against the person who made it, with the key's ID.
 - A workspace can have 25 keys that are not turned off.
 
 ### Scopes
@@ -57,11 +59,15 @@ Every `POST` that creates something needs an `Idempotency-Key` header holding a 
 
 Changes need the `version` you last read, as `expectedVersion`. If someone changed the record meanwhile you get 409: read it again and decide. Corrections to people and organisations also need a `reason` of at least 10 characters, which is kept in the record's history.
 
+An email or phone number can be what someone signs in with, so the API never adds, corrects, restores or makes primary either one on a record that already exists; staff do that on screen. A new person or organisation may be created with them, and a key may still retire one.
+
+Internal notes, staff reasons and staff identities are left out of every answer.
+
 Duplicate rules: an email or phone number that is already on another record is refused. A person with the same name as an existing one is added only if you send an email or phone number that tells them apart. Two organisations cannot share a name.
 
 ## Switches and modules
 
-If an owner or the platform turns a function off or read-only, or a module is off or suspended, the API follows the screen: a suspended module can still be read. "Outside connections" off stops the whole API and holds back webhooks.
+If an owner or the platform turns a function off or read-only, or a module is off or suspended, the API follows the screen: a suspended module can still be read. "Outside connections" off stops the whole API and holds back webhooks. Whatever the switches say, an owner or administrator can still see keys and webhooks, turn off a key, and turn off or remove a webhook.
 
 ## Webhooks
 
@@ -96,7 +102,8 @@ function genuine(secret,header,rawBody){
 
 ### Delivery and retries
 
-- Answer with any 2xx within 10 seconds. Anything else is a failure.
+- Answer with any 2xx within 10 seconds. Anything else is a failure. Messages for one workspace are sent side by side, a few at a time, and sending to slow addresses never holds up other work.
+- At most 3 test messages can be waiting for one address.
 - A failed message is tried again after 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 12 hours and 24 hours, then marked failed. It can be sent again from the delivery log.
 - After 20 failures in a row the webhook is turned off.
 - Delivery is at least once and not in order. Use `id` to ignore repeats, and read the record to learn its current state.

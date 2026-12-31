@@ -40,6 +40,14 @@ const taken={email:'email',phone:'phone number',address:'address',website:'websi
 const conflict=message=>persistenceFail(C.CONFLICT,message,{refusal:message});
 const iso=value=>value===null||value===undefined?null:new Date(value).toISOString();
 const without=(value,...keys)=>Object.fromEntries(Object.entries(value).filter(([key])=>!keys.includes(key)));
+// An email or phone on a record is how that person signs in (the donor portal) or is reached to sign in. A key may give
+// one to a record it is creating, never to a record that already exists: otherwise it could take that record over.
+const SIGN_IN=['email','phone'];
+const staffOnly=()=>conflict('An email or phone number can be used to sign in, so it can only be added or changed on an existing record by someone signed in to Wimblo.');
+// Internal notes, the reasons staff give, and which member of staff did what stay inside the workspace.
+const INTERNAL=/IdentityId$|^(notes|reason|statusReason|voidReason|requestSha256|importSourceSha256|importIdempotencyKey)$/;
+const outside=value=>Array.isArray(value)?value.map(outside)
+ :value&&typeof value==='object'&&!(value instanceof Date)?Object.fromEntries(Object.entries(value).filter(([key])=>!INTERNAL.test(key)).map(([key,item])=>[key,outside(item)])):value;
 const actor=auth=>({tenantId:auth.tenantId,actorIdentityId:auth.identityId,actorRole:auth.membership.role,auditSession:auth});
 
 async function allowed({moduleService},tenantId,codes,action){
@@ -135,6 +143,7 @@ async function addContact(ctx,type){
  const {services,auth,body,params,requestId}=ctx;
  const record=await readParty(ctx,type,params.id);
  if(record.contacts.some(item=>item.id===requestId))return record;
+ if(SIGN_IN.includes(body.type))staffOnly();
  await allowed(services,auth.tenantId,['core'],'write');
  await services.tenantPool.withTransaction(auth.tenantId,async db=>{
   await contactFree(db,auth.tenantId,body.type,body.value,params.id);
@@ -145,7 +154,9 @@ async function addContact(ctx,type){
 async function changeContact(ctx,type){
  const {services,auth,body,params}=ctx;
  const record=await readParty(ctx,type,params.id);
- if(!record.contacts.some(item=>item.id===params.contactId))persistenceFail(C.NOT_FOUND,'Not found.');
+ const contact=record.contacts.find(item=>item.id===params.contactId);
+ if(!contact)persistenceFail(C.NOT_FOUND,'Not found.');
+ if(SIGN_IN.includes(contact.type)&&body.action!=='retire')staffOnly();
  await services.crmService.updateContact({...actor(auth),contactId:params.contactId,...body});
  return readParty(ctx,type,params.id);
 }
@@ -164,11 +175,11 @@ async function listHouseholds({services,auth,after,take}){
 }
 async function listGifts({services,auth,query,after,take}){
  const result=await services.fundraisingService.listGifts({...actor(auth),...without(query,'limit','cursor'),limit:take,...(after?{cursor:after}:{})});
- return {items:result.gifts,next:result.nextCursor};
+ return {items:outside(result.gifts),next:result.nextCursor};
 }
 async function listPledges({services,auth,query,after,take}){
  const pledges=await services.fundraisingService.listPledges({...actor(auth),...without(query,'limit','cursor'),limit:take,offset:offset(after)});
- return {items:pledges,next:pledges.length===take?offset(after)+take:null};
+ return {items:outside(pledges),next:pledges.length===take?offset(after)+take:null};
 }
 // Event pages also carry what the public typed into online registration and the staff history; neither is sent out.
 const eventOnly=async(ctx,eventId)=>without(await ctx.services.eventsService.get({auth:ctx.auth,eventId}),'online','publicPage','history');
@@ -198,8 +209,8 @@ const partyEndpoints=(path,type,scope,area,one,create,createSchema,changeSchema)
  endpoint('GET',`${path}/:id`,`${scope}.read`,area,`Read ${one} with contact details`,{run:ctx=>readParty(ctx,type,ctx.params.id)}),
  endpoint('POST',path,`${scope}.write`,area,`Add ${one}`,{body:createSchema,idempotent:true,status:201,run:create}),
  endpoint('PATCH',`${path}/:id`,`${scope}.write`,area,`Correct ${one}`,{body:changeSchema,run:ctx=>updateParty(ctx,type)}),
- endpoint('POST',`${path}/:id/contacts`,`${scope}.write`,area,'Add a contact detail',{body:newContact,idempotent:true,status:201,run:ctx=>addContact(ctx,type)}),
- endpoint('PATCH',`${path}/:id/contacts/:contactId`,`${scope}.write`,area,'Correct, retire or restore a contact detail',{body:contactChange,run:ctx=>changeContact(ctx,type)})
+ endpoint('POST',`${path}/:id/contacts`,`${scope}.write`,area,'Add a contact detail (on an existing record: address or website only)',{body:newContact,idempotent:true,status:201,run:ctx=>addContact(ctx,type)}),
+ endpoint('PATCH',`${path}/:id/contacts/:contactId`,`${scope}.write`,area,'Correct, retire or restore a contact detail (an email or phone can only be retired)',{body:contactChange,run:ctx=>changeContact(ctx,type)})
 ];
 
 export const ENDPOINTS=Object.freeze([
@@ -215,10 +226,10 @@ export const ENDPOINTS=Object.freeze([
  endpoint('POST','/households/:id/members/:partyId/end','households.write','households','Take a person out of a household',{body:removal,run:ctx=>ctx.services.householdService.remove({auth:ctx.auth,householdId:ctx.params.id,partyId:ctx.params.partyId,body:ctx.body})}),
 
  endpoint('GET','/membership-plans','memberships.read','plans','List membership plans',{query:listed,list:true,
-  run:async ctx=>{const number=ctx.after??1;return paged(await ctx.services.membershipService.plans({auth:ctx.auth,page:number}),'plans',number);}}),
+  run:async ctx=>{const number=ctx.after??1;return paged(outside(await ctx.services.membershipService.plans({auth:ctx.auth,page:number})),'plans',number);}}),
  endpoint('GET','/memberships','memberships.read','memberships','List memberships (25 to a page)',{query:z.object({cursor:page.cursor}).strict(),list:true,
-  run:async ctx=>{const number=ctx.after??1;return paged(await ctx.services.membershipService.list({auth:ctx.auth,q:'',page:number}),'enrollments',number);}}),
- endpoint('GET','/memberships/:id','memberships.read','memberships','Read a membership and its history',{run:ctx=>ctx.services.membershipService.get({auth:ctx.auth,enrollmentId:ctx.params.id,page:1})}),
+  run:async ctx=>{const number=ctx.after??1;return paged(outside(await ctx.services.membershipService.list({auth:ctx.auth,q:'',page:number})),'enrollments',number);}}),
+ endpoint('GET','/memberships/:id','memberships.read','memberships','Read a membership and its history',{run:async ctx=>outside(await ctx.services.membershipService.get({auth:ctx.auth,enrollmentId:ctx.params.id,page:1}))}),
  endpoint('POST','/memberships','memberships.write','memberships','Start a membership',{body:body(enroll),idempotent:true,status:201,run:ctx=>membershipWrite({...ctx,params:{}},'enroll')}),
  endpoint('POST','/memberships/:id/renew','memberships.write','memberships','Renew a membership',{body:body(renew),idempotent:true,run:ctx=>membershipWrite(ctx,'renew')}),
  endpoint('POST','/memberships/:id/cancel','memberships.write','memberships','Cancel a membership',{body:body(membershipCancel),idempotent:true,run:ctx=>membershipWrite(ctx,'cancel')}),
@@ -245,13 +256,17 @@ export const ENDPOINTS=Object.freeze([
  endpoint('POST','/volunteer-opportunities/:id/shifts/:shiftId/signups/:signupId/cancel','volunteers.write','volunteers','Cancel a sign-up',{body:body(volunteerCommands.cancel),idempotent:true,run:ctx=>volunteerWrite(ctx,'cancel')}),
 
  endpoint('GET','/pledges','pledges.read','pledges','List pledges',{query:z.object({...page,partyId:uuid.optional(),status:z.enum(PLEDGE_STATUSES).optional()}).strict(),list:true,run:listPledges}),
- endpoint('GET','/pledges/:id','pledges.read','pledges','Read a pledge',{run:async ctx=>({pledge:await ctx.services.fundraisingService.getPledge({...actor(ctx.auth),pledgeId:ctx.params.id})})}),
+ endpoint('GET','/pledges/:id','pledges.read','pledges','Read a pledge',{run:async ctx=>outside({pledge:await ctx.services.fundraisingService.getPledge({...actor(ctx.auth),pledgeId:ctx.params.id})})}),
  endpoint('POST','/pledges','pledges.write','pledges','Record a pledge (a promise, not money received)',{body:pledgeSchema.omit({pledgeId:true}),idempotent:true,status:201,
-  run:async ctx=>({pledge:await existingPledge(ctx)??await ctx.services.fundraisingService.createPledge({...ctx.body,pledgeId:ctx.requestId,...actor(ctx.auth)})})}),
- endpoint('PATCH','/pledges/:id','pledges.write','pledges','Change a pledge',{body:pledgeUpdateSchema,run:async ctx=>({pledge:await ctx.services.fundraisingService.updatePledge({...ctx.body,pledgeId:ctx.params.id,...actor(ctx.auth)})})}),
+  run:async ctx=>outside({pledge:await existingPledge(ctx)??await ctx.services.fundraisingService.createPledge({...ctx.body,pledgeId:ctx.requestId,...actor(ctx.auth)})})}),
+ endpoint('PATCH','/pledges/:id','pledges.write','pledges','Change a pledge',{body:pledgeUpdateSchema,run:async ctx=>outside({pledge:await ctx.services.fundraisingService.updatePledge({...ctx.body,pledgeId:ctx.params.id,...actor(ctx.auth)})})}),
 
  endpoint('GET','/gifts','gifts.read','gifts','List gifts (read only)',{query:z.object({...page,partyId:uuid.optional(),status:z.enum(GIFT_STATUSES).optional(),from:date.optional(),to:date.optional()}).strict(),list:true,run:listGifts}),
- endpoint('GET','/gifts/:id','gifts.read','gifts','Read a gift (read only)',{run:async ctx=>({gift:await ctx.services.fundraisingService.getGift({...actor(ctx.auth),giftId:ctx.params.id})})})
+ endpoint('GET','/gifts/:id','gifts.read','gifts','Read a gift (read only)',{run:async ctx=>{
+  // Only the gift itself. Its history, receipt copies and adjustments are staff records and are not sent out.
+  const {gift}=await ctx.services.fundraisingService.getGift({...actor(ctx.auth),giftId:ctx.params.id});
+  return outside({gift});
+ }})
 ]);
 
 // The volunteer lists keep their own cursor; ours carries it.

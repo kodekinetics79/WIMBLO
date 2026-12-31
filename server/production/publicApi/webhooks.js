@@ -9,6 +9,8 @@ import {RefusedAddress,signatureFor,webhookUrl} from './outbound.js';
 export const BACKOFF=Object.freeze([60,300,1800,7200,21600,43200,86400]);
 // This many failures in a row turns the webhook off, so a dead address is not tried for ever.
 export const PAUSE_AFTER=20;
+// Test pings that may wait at once.
+const PINGS=3;
 const iso=value=>value===null||value===undefined?null:new Date(value).toISOString();
 const refuse=message=>persistenceFail(C.CONFLICT,message,{refusal:message});
 const view=row=>({webhookId:row.webhook_id,url:row.url,events:row.events,enabled:row.enabled,version:row.version,
@@ -26,7 +28,8 @@ function address(url){
 }
 
 // `open` says whether the workspace's outside connections are switched on; while they are off, events wait.
-export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>true,clock=()=>new Date()}){
+// `deadlineMs` bounds one round of sending; it has to stay well under the two minutes a claimed delivery is held for.
+export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>true,clock=()=>new Date(),deadlineMs=30_000}){
  const access=managing({tenantPool,auditService});
  const secretFor=(tenantId,webhookId,version)=>'whsec_'+createHmac('sha256',secret).update(`${tenantId}|${webhookId}|${version}`).digest('base64url');
 
@@ -60,7 +63,10 @@ export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>t
   const row=await locked(db,tenantId,webhookId),{action}=body;
   if(action==='test'){
    if(!row.enabled)refuse('Turn the webhook on before sending a test.');
+   const {rows:[{waiting}]}=await db.query("/*hook:pings*/ SELECT count(*)::int AS waiting FROM crm_webhook_deliveries WHERE tenant_id=$1 AND webhook_id=$2 AND event_type='ping' AND status='pending'",[tenantId,webhookId]);
+   if(waiting>=PINGS)refuse('Test messages are already waiting to be sent. Check the delivery log before sending more.');
    await db.query(`/*hook:ping*/ INSERT INTO crm_webhook_deliveries(tenant_id,delivery_id,webhook_id,event_type,subject_id) VALUES($1,$2,$3,'ping',$3)`,[tenantId,randomUUID(),webhookId]);
+   await audit('api.webhook_test','webhook',webhookId,{host:new URL(row.url).hostname});
    return {webhook:view(row)};
   }
   if(row.version!==body.expectedVersion)refuse('Someone changed this webhook. Reload and try again.');
@@ -92,12 +98,14 @@ export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>t
   return {delivery:delivery(row)};
  });
 
- // Claim a few due events (other workers skip them), send with no transaction open, then record what happened.
+ // Claim a few due events (other workers skip them), send them side by side with no transaction open, then record
+ // what happened. Old log lines are cleared first, so that happens even while sending is switched off.
  async function dispatchDue(tenantId,{limit=10}={}){
-  if(!await open(tenantId))return 0;
+  const sendingOn=await open(tenantId);
   const claimed=await tenantPool.withTransaction(tenantId,async db=>{
    await db.query("/*hook:prune*/ DELETE FROM crm_webhook_deliveries WHERE tenant_id=$1 AND status<>'pending' AND created_at<now()-interval '30 days'",[tenantId]);
    await db.query("/*hook:prune-log*/ DELETE FROM crm_api_requests WHERE tenant_id=$1 AND at<now()-interval '30 days'",[tenantId]);
+   if(!sendingOn)return [];
    const {rows}=await db.query(`/*hook:claim*/ UPDATE crm_webhook_deliveries d SET attempts=d.attempts+1,next_at=now()+interval '2 minutes'
     FROM crm_webhooks w WHERE d.tenant_id=$1 AND w.tenant_id=d.tenant_id AND w.webhook_id=d.webhook_id AND d.delivery_id IN (
      SELECT p.delivery_id FROM crm_webhook_deliveries p JOIN crm_webhooks h ON h.tenant_id=p.tenant_id AND h.webhook_id=p.webhook_id AND h.enabled
@@ -105,10 +113,17 @@ export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>t
     RETURNING d.delivery_id,d.webhook_id,d.event_type,d.subject_id,d.data,d.created_at,d.attempts,w.url,w.secret_version`,[tenantId,limit]);
    return rows;
   });
-  for(const item of claimed){
+  let expired;
+  const deadline=new Promise(resolve=>{expired=setTimeout(()=>resolve({ok:false,code:'TIMEOUT'}),deadlineMs);});
+  const send=async item=>{
    const body=JSON.stringify({id:item.delivery_id,type:item.event_type,createdAt:iso(item.created_at),workspaceId:tenantId,data:{id:item.subject_id,...item.data}});
-   const outcome=await sender({url:item.url,body,headers:{'Content-Type':'application/json','User-Agent':'Wimblo-Webhooks/1',
-    'Wimblo-Event':item.event_type,'Wimblo-Delivery':item.delivery_id,'Wimblo-Signature':signatureFor(secretFor(tenantId,item.webhook_id,item.secret_version),body,Math.floor(new Date(clock()).getTime()/1000))}});
+   const outcome=await Promise.race([sender({url:item.url,body,headers:{'Content-Type':'application/json','User-Agent':'Wimblo-Webhooks/1',
+    'Wimblo-Event':item.event_type,'Wimblo-Delivery':item.delivery_id,'Wimblo-Signature':signatureFor(secretFor(tenantId,item.webhook_id,item.secret_version),body,Math.floor(new Date(clock()).getTime()/1000))}}),deadline]);
+   return {item,outcome};
+  };
+  let outcomes;
+  try{outcomes=await Promise.all(claimed.map(send));}finally{clearTimeout(expired);}
+  for(const {item,outcome} of outcomes){
    await tenantPool.withTransaction(tenantId,async db=>{
     const wait=BACKOFF[item.attempts-1];
     const status=outcome.ok?'delivered':wait===undefined?'failed':'pending';

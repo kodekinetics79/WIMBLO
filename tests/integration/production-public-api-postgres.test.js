@@ -10,6 +10,9 @@ import {createApiKeys} from '../../server/production/publicApi/keys.js';
 import {createWebhooks,BACKOFF,PAUSE_AFTER} from '../../server/production/publicApi/webhooks.js';
 import {signatureFor} from '../../server/production/publicApi/outbound.js';
 import {createMembershipService} from '../../server/production/membershipService.js';
+import {createControlRepository} from '../../server/production/controlRepository.js';
+import {createFundraisingRepository} from '../../server/production/fundraisingRepository.js';
+import {applyMigrations} from '../../server/persistence/index.js';
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
 import {mergeFixture,backup} from './partyMergeFixture.js';
 import {member} from './eventTicketFixture.js';
@@ -49,7 +52,7 @@ const ok=(response,status=200)=>{assert.equal(response.status,status,JSON.string
 const refused=(response,status,code)=>{assert.equal(response.status,status,JSON.stringify(response.body));if(code)assert.equal(response.body.code,code,JSON.stringify(response.body));return response.body;};
 
 test('a key is made by an owner or administrator, shown once, stored as a hash, and stops working when it should',async t=>{
- const {http,keys,admin,charity}=await setup(t),a=await charity();
+ const {f,http,keys,admin,charity}=await setup(t),a=await charity();
  for(const role of ['staff','viewer']){const auth=await a.staff(role);await assert.rejects(async()=>a.run(x=>keys.create({auth:x,body:{keyId:randomUUID(),name:'No',scopes:['people.read']}}),auth),{code:C.ISOLATION},role);}
  const keyId=randomUUID(),made=await a.run(auth=>keys.create({auth,body:{keyId,name:'Reader',scopes:['people.read'],expiresInDays:30}}));
  assert.match(made.key,/^wmk1\./);
@@ -71,14 +74,44 @@ test('a key is made by an owner or administrator, shown once, stored as a hash, 
  await a.q("UPDATE crm_api_keys SET expires_at=now()-interval '1 second',created_at=now()-interval '1 day' WHERE key_id=$1",[keyId]);
  refused(await http('GET','/api/v1/people',{key:made.key}),401);
  const second=await a.makeKey(['people.read']);
- await admin("UPDATE wimblo_platform.memberships SET role='staff' WHERE tenant_id=$1 AND identity_id=$2",[a.tenantId,a.identityId]);
+ const stored=async key=>(await a.q('SELECT key_hash,revoked_at FROM crm_api_keys WHERE key_id=$1',[key.split('.')[2]]))[0];
+ const works=async key=>(await http('GET','/api/v1/people',{key})).status;
+ const version=async()=>(await admin('SELECT version FROM wimblo_platform.memberships WHERE tenant_id=$1 AND identity_id=$2',[a.tenantId,a.identityId]))[0].version;
+ const owner=async()=>a.context(a.identityId,'owner',await version());
+ const fresh=async()=>(await a.run(async auth=>keys.create({auth,body:{keyId:randomUUID(),name:'Again',scopes:['people.read']}}),await owner())).key;
+ const role=value=>admin('UPDATE wimblo_platform.memberships SET role=$3,version=version+1 WHERE tenant_id=$1 AND identity_id=$2',[a.tenantId,a.identityId,value]);
+
+ // A workspace that is suspended and brought back keeps its keys: nothing changed about the person who made them.
+ await admin("UPDATE tenants SET status='suspended' WHERE tenant_id=$1",[a.tenantId]);
+ assert.equal(await works(second),401);
+ await admin("UPDATE tenants SET status='active' WHERE tenant_id=$1",[a.tenantId]);
+ assert.equal(await works(second),200);
+
+ await role('staff');
  refused(await http('GET','/api/v1/people',{key:second}),401,'INVALID_CREDENTIAL');
- await admin("UPDATE wimblo_platform.memberships SET role='owner' WHERE tenant_id=$1 AND identity_id=$2",[a.tenantId,a.identityId]);
- const version=(await admin('SELECT version FROM wimblo_platform.memberships WHERE tenant_id=$1 AND identity_id=$2',[a.tenantId,a.identityId]))[0].version;
- const owner=a.context(a.identityId,'owner',version),[{key_id:secondId}]=await a.q('SELECT key_id FROM crm_api_keys WHERE tenant_id=$1 AND key_id<>$2',[a.tenantId,keyId]);
- await a.run(auth=>keys.revoke({auth,keyId:secondId}),owner);
- refused(await http('GET','/api/v1/people',{key:second}),401);
- assert.equal((await a.q('SELECT key_hash FROM crm_api_keys WHERE key_id=$1',[secondId]))[0].key_hash,null);
+ await role('owner');
+ assert.equal(await works(second),401,'made an owner again does not bring the old key back');
+ assert.deepEqual([(await stored(second)).key_hash,Boolean((await stored(second)).revoked_at)],[null,true]);
+
+ const removed=await fresh();
+ await role('owner');
+ assert.ok((await a.run(async auth=>keys.list({auth}),await owner())).keys.every(k=>k.revokedAt||k.expiresAt),'the list shows a key that stopped as turned off');
+ assert.equal(await works(removed),401);
+
+ const signedOut=await fresh();
+ await createControlRepository({pool:f.owner}).revokeOtherSessions({identityId:a.identityId,keepToken:'k'.repeat(40),actorIdentityId:a.identityId});
+ assert.equal(await works(signedOut),401,'sign out everywhere stops keys too');
+
+ const reset=await fresh();
+ assert.equal(await works(reset),200);
+ // What a password reset, a password change and a new authenticator all do.
+ await admin('UPDATE wimblo_platform.global_identities SET security_version=security_version+1 WHERE identity_id=$1',[a.identityId]);
+ assert.equal(await works(reset),401);
+
+ const last=await fresh(),lastId=last.split('.')[2];
+ await a.run(auth=>keys.revoke({auth,keyId:lastId}),await owner());
+ assert.equal(await works(last),401);
+ assert.equal((await stored(last)).key_hash,null);
  refused(await http('GET','/api/crm/api-keys'),401);
  refused(await http('POST','/api/crm/webhooks',{body:{}}),401);
 });
@@ -114,12 +147,11 @@ test('people and organisations are listed, read, added and corrected, with the s
  const changed=ok(await http('PATCH',`/api/v1/people/${id}`,{key,body:{expectedVersion:created.version,reason:'Correcting the preferred name',changes:{preferredName:'Addie'}}}));
  assert.equal(changed.preferredName,'Addie');
  refused(await http('PATCH',`/api/v1/people/${id}`,{key,body:{expectedVersion:created.version,reason:'Correcting the preferred name',changes:{preferredName:'Old'}}}),409);
- const contactId=randomUUID(),more=ok(await a.post(key,`/api/v1/people/${id}/contacts`,{type:'email',value:'addie@example.invalid'},contactId),201);
+ const contactId=randomUUID(),address={type:'address',value:'1 Harbour Street'},more=ok(await a.post(key,`/api/v1/people/${id}/contacts`,address,contactId),201);
  const contact=more.contacts.find(c=>c.id===contactId);
  assert.ok(contact);
- assert.equal(ok(await a.post(key,`/api/v1/people/${id}/contacts`,{type:'email',value:'addie@example.invalid'},contactId),201).contacts.length,3);
- refused(await a.post(key,`/api/v1/people/${second.id}/contacts`,{type:'email',value:'addie@example.invalid'}),409);
- const retired=ok(await http('PATCH',`/api/v1/people/${id}/contacts/${contactId}`,{key,body:{action:'retire',expectedVersion:contact.version,reason:'The address bounces now'}}));
+ assert.equal(ok(await a.post(key,`/api/v1/people/${id}/contacts`,address,contactId),201).contacts.length,3);
+ const retired=ok(await http('PATCH',`/api/v1/people/${id}/contacts/${contactId}`,{key,body:{action:'retire',expectedVersion:contact.version,reason:'They moved away from there'}}));
  assert.equal(retired.contacts.find(c=>c.id===contactId).status,'retired');
  refused(await http('PATCH',`/api/v1/people/${second.id}/contacts/${contactId}`,{key,body:{action:'restore',expectedVersion:2,reason:'Someone else has this one'}}),404);
 
@@ -133,7 +165,7 @@ test('people and organisations are listed, read, added and corrected, with the s
 });
 
 test('households, memberships, events, volunteers, pledges and gifts',async t=>{
- const {f,http,charity}=await setup(t),a=await charity(),key=await a.makeKey();
+ const {f,http,charity,admin}=await setup(t),a=await charity(),key=await a.makeKey();
  const one=ok(await a.post(key,'/api/v1/people',{firstName:'Ada',lastName:'Okafor'}),201);
  const two=ok(await a.post(key,'/api/v1/people',{firstName:'Bo',lastName:'Lee'}),201);
  const list=async path=>{const response=await http('GET',path,{key});assert.equal(response.status,200,path+JSON.stringify(response.body));return response.body;};
@@ -184,6 +216,31 @@ test('households, memberships, events, volunteers, pledges and gifts',async t=>{
  ok(await http('GET',`/api/v1/pledges/${pledgeId}`,{key}));
  assert.deepEqual((await list(`/api/v1/gifts?partyId=${one.id}`)).data,[]);
  refused(await a.post(key,'/api/v1/gifts',{partyId:one.id,amountCents:100}),404);
+
+ // Every change a key made says which key it was.
+ const keyId=key.split('.')[2];
+ const unmarked=rows=>rows.filter(row=>row.details.apiKeyId!==keyId).map(row=>row.action);
+ const events=await a.q('SELECT action,details FROM party_events');
+ assert.ok(events.length>0);assert.deepEqual(unmarked(events),[]);
+ const audited=(await admin("SELECT action,details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1",[a.tenantId]))
+  .filter(row=>/^(party|contact|household|event|volunteer|membership|pledge|fundraising)/.test(row.action)&&!['membership.plan_saved','membership.plan_created','membership.plan_updated'].includes(row.action));
+ assert.ok(audited.length>0);assert.deepEqual(unmarked(audited),[]);
+ const money=await a.q('SELECT action,details FROM fundraising_events');
+ assert.ok(money.length>0);assert.deepEqual(unmarked(money),[]);
+
+ // Staff notes, reasons and identities stay inside the workspace.
+ const owner=a.input(),fundraising=createFundraisingRepository({tenantPool:f.tenantPool,auditService:f.auditService,clock:f.deps.clock});
+ const fund=await fundraising.createDesignation({...owner,name:'General fund',accountCode:'4000'});
+ const written=await a.run(auth=>fundraising.createGift({...owner,auditSession:auth,partyId:one.id,giftDate:'2026-12-01',amountCents:500,currency:'USD',giftType:'cash',paymentMethod:'check',notes:'STAFF ONLY NOTE',idempotencyKey:randomUUID(),allocations:[{designationId:fund.designationId??fund.designation.designationId,amountCents:500}]}));
+ const giftId=written.giftId??written.gift.giftId;
+ ok(await http('PATCH',`/api/v1/pledges/${pledgeId}`,{key,body:{expectedVersion:made.version+1,notes:'STAFF ONLY NOTE'}}));
+ const answers=[await list('/api/v1/gifts'),await list(`/api/v1/gifts/${giftId}`),await list('/api/v1/pledges'),await list(`/api/v1/pledges/${pledgeId}`),
+  await list('/api/v1/memberships'),await list(`/api/v1/memberships/${enrolled.enrollmentId}`),await list('/api/v1/membership-plans')];
+ const text=JSON.stringify(answers);
+ assert.equal(text.includes(a.identityId),false);
+ for(const word of ['STAFF ONLY NOTE','Moved away','Joined at the desk','IdentityId','"notes"','"reason"','"statusReason"'])assert.equal(text.includes(word),false,word);
+ assert.equal(answers[1].data.gift.amountCents,500);
+ assert.equal(answers[5].data.events.length,2);
 });
 
 test('a key reaches only what its scopes, the function switches, the modules and its own workspace allow',async t=>{
@@ -230,7 +287,7 @@ test('a key reaches only what its scopes, the function switches, the modules and
 });
 
 test('webhooks are queued with the change, signed, retried, paused, and controlled only by owners',async t=>{
- const {hooks,sent,answers,admin,charity}=await setup(t),a=await charity(),b=await charity();
+ const {f,hooks,sent,answers,admin,charity}=await setup(t),a=await charity(),b=await charity();
  const hook=(world,id,events,url='https://hooks.example.org/wimblo')=>world.run(auth=>hooks.create({auth,body:{webhookId:id,url,events}}));
  const staff=await a.staff('staff');
  await assert.rejects(async()=>a.run(auth=>hooks.create({auth,body:{webhookId:randomUUID(),url:'https://hooks.example.org/x',events:['person.created']}}),staff),{code:C.ISOLATION});
@@ -286,6 +343,17 @@ test('webhooks are queued with the change, signed, retried, paused, and controll
  assert.equal((await queued()).filter(r=>r.event_type==='person.created').length,1,'nothing is queued while it is off');
  await change('enable');
  assert.equal((await webhook()).consecutiveFailures,0);
+ // Test pings are audited and cannot be piled up.
+ await a.q("UPDATE crm_webhook_deliveries SET status='failed',next_at=NULL WHERE event_type='ping' AND status='pending'");
+ for(let n=0;n<3;n++)await change('test');
+ await assert.rejects(async()=>change('test'),{code:C.CONFLICT});
+ assert.equal((await queued()).filter(r=>r.event_type==='ping'&&r.status==='pending').length,3);
+ assert.ok((await admin("SELECT count(*)::int n FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action='api.webhook_test'",[a.tenantId]))[0].n>=4);
+ // Old log lines are cleared even while outside connections are switched off.
+ await a.q("UPDATE crm_webhook_deliveries SET created_at=now()-interval '40 days' WHERE status<>'pending'");
+ assert.ok((await queued()).some(r=>r.status!=='pending'));
+ assert.equal(await createWebhooks({...f.deps,secret:'x',sender:async()=>assert.fail('switched off'),open:()=>false}).dispatchDue(a.tenantId),0);
+ assert.equal((await queued()).some(r=>r.status!=='pending'),false);
  assert.ok((await a.run(auth=>hooks.deliveries({auth,webhookId:id}))).deliveries.length>=2);
  await assert.rejects(async()=>b.run(auth=>hooks.deliveries({auth,webhookId:id})),{code:C.NOT_FOUND});
  await change('remove');
@@ -307,4 +375,59 @@ test('keys and webhooks follow a merge, and come back from a backup unable to ac
  assert.deepEqual(out.tenantData.crm_webhooks.map(w=>w.enabled),[false]);
  assert.equal(out.tenantData.crm_webhook_deliveries.some(d=>d.status==='pending'),false);
  assert.equal((await a.q('SELECT count(*)::int n FROM crm_webhooks WHERE enabled'))[0].n,1,'the source workspace is untouched');
+});
+
+// An email on a donor's record is how that donor signs in to the portal and reads their giving.
+test('a key cannot give an existing record a new way to sign in',async t=>{
+ const {f,http,charity,admin}=await setup(t),a=await charity(),key=await a.makeKey(['people.write','organisations.write']);
+ const donor=await a.person('Dana Donor');
+ const add=(type,value,isPrimary)=>a.run(()=>f.repository.createContact({...a.input(),partyId:donor,type,value,isPrimary}));
+ await add('email','dana@example.invalid',true);await add('email','dana.old@example.invalid',false);await add('phone','+44 20 7946 0001',true);
+ await add('email','gone@example.invalid',false);
+ await a.q("UPDATE contact_points SET status='retired',is_primary=false WHERE normalized_value='gone@example.invalid'");
+ const organisation=ok(await a.post(key,'/api/v1/organisations',{displayName:'Harbour Trust'}),201);
+ const contacts=()=>a.q('SELECT party_id,type,normalized_value,status,is_primary,version FROM contact_points ORDER BY normalized_value,contact_id');
+ const before=await contacts();
+ const path=`/api/v1/people/${donor}`,read=ok(await http('GET',path,{key}));
+ const one=value=>read.contacts.find(c=>c.value===value);
+ const no=response=>assert.match(refused(response,409,'CONFLICT_REFUSED').error,/sign in/);
+
+ no(await a.post(key,`${path}/contacts`,{type:'email',value:'attacker@example.invalid'}));
+ no(await a.post(key,`${path}/contacts`,{type:'email',value:'attacker@example.invalid',isPrimary:true}));
+ no(await a.post(key,`${path}/contacts`,{type:'phone',value:'+44 7700 900999'}));
+ no(await a.post(key,`/api/v1/organisations/${organisation.id}/contacts`,{type:'email',value:'attacker@example.invalid'}));
+ const patch=(value,body)=>http('PATCH',`${path}/contacts/${one(value).id}`,{key,body:{expectedVersion:one(value).version,reason:'Trying to take over the record',...body}});
+ no(await patch('dana@example.invalid',{action:'correct',value:'attacker@example.invalid'}));
+ no(await patch('dana.old@example.invalid',{action:'make_primary'}));
+ no(await patch('gone@example.invalid',{action:'restore'}));
+ no(await patch('+44 20 7946 0001',{action:'correct',value:'+44 7700 900999'}));
+ // Reusing the donor's ID as the ID of a "new" record is read as a retry, and writes nothing.
+ assert.equal(ok(await a.post(key,'/api/v1/people',{firstName:'Mal',lastName:'Lory',email:'attacker@example.invalid'},donor),201).displayName,'Dana Donor');
+ assert.notEqual((await a.post(key,'/api/v1/organisations',{displayName:'Another name'},donor)).status,201);
+ refused(await http('PATCH',path,{key,body:{expectedVersion:read.version,reason:'Trying to take over the record',changes:{email:'attacker@example.invalid'}}}),400);
+ assert.deepEqual(await contacts(),before);
+ assert.equal((await a.q("SELECT public.wimblo_crm_donor_party('attacker@example.invalid') AS party"))[0].party,null);
+ // Turning an address off is still allowed, and so is a new record with its own email.
+ ok(await patch('dana.old@example.invalid',{action:'retire'}));
+ ok(await a.post(key,'/api/v1/people',{firstName:'New',lastName:'Person',email:'new@example.invalid'}),201);
+});
+
+test('a record can still be written between the migration and the grants that follow it',async t=>{
+ const f=await mergeFixture(t,{upTo:109}),w=await f.world();
+ await f.owner.withAdminSession(s=>applyMigrations(s));
+ await w.person('Written While Upgrading');
+ assert.equal((await w.q('SELECT count(*)::int n FROM parties'))[0].n,1);
+});
+
+test('a receiver that never answers is given up on, and does not hold back the others',async t=>{
+ const {f,hooks,charity}=await setup(t),a=await charity();
+ for(const host of ['slow','fast'])await a.run(auth=>hooks.create({auth,body:{webhookId:randomUUID(),url:`https://${host}.example.org/w`,events:['person.created']}}));
+ await a.person('Ada Okafor');
+ const called=[];
+ const worker=createWebhooks({...f.deps,secret:'x',deadlineMs:300,sender:message=>{called.push(message.url);
+  return message.url.includes('slow')?new Promise(()=>{}):Promise.resolve({ok:true,status:204});}});
+ assert.equal(await worker.dispatchDue(a.tenantId),2);
+ assert.equal(called.length,2);
+ assert.deepEqual((await a.q('SELECT w.url,d.status,d.error_code FROM crm_webhook_deliveries d JOIN crm_webhooks w USING (tenant_id,webhook_id) ORDER BY w.url'))
+  .map(r=>[r.url,r.status,r.error_code]),[['https://fast.example.org/w','delivered',null],['https://slow.example.org/w','pending','TIMEOUT']]);
 });

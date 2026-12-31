@@ -21,7 +21,7 @@ function operation(endpoint){
   operationId:`${endpoint.method.toLowerCase()}${endpoint.path.replace('/api/v1','').split(/[\/-]/).filter(Boolean).map(part=>part.startsWith(':')?`By${part[1].toUpperCase()}${part.slice(2)}`:part[0].toUpperCase()+part.slice(1)).join('')}`,
   summary:endpoint.summary,
   tags:[endpoint.area],
-  description:`Needs the \`${endpoint.scope}\` scope.`,
+  description:`Needs the \`${endpoint.scope}\` scope.${['gifts','pledges','plans','memberships'].includes(endpoint.area)?' Internal notes, staff reasons and staff identities are not included.':''}`,
   'x-required-scope':endpoint.scope,
   ...(parameters.length?{parameters}:{}),
   ...(endpoint.body?{requestBody:{required:true,...json(schema(endpoint.body))}}:{}),
