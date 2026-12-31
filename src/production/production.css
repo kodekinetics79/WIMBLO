@@ -859,9 +859,12 @@ button.brief-row:hover{background:var(--surface-subtle)}
 .fr-dialog:has(.confirm-sign-in){width:min(28rem,94vw)}
 .confirm-sign-in{display:grid;gap:12px;margin-top:12px}
 .confirm-sign-in label{display:grid;gap:4px;font-weight:500}
-.fr-dialog form.confirm-sign-in input{width:100%;min-width:0;min-height:44px;border:1px solid var(--field-border);border-radius:8px;padding:9px 12px;background:var(--paper);color:var(--ink);font-size:1rem}
+.fr-dialog form.confirm-sign-in input,.fr-dialog div.confirm-sign-in input{width:100%;min-width:0;min-height:44px;border:1px solid var(--field-border);border-radius:8px;padding:9px 12px;background:var(--paper);color:var(--ink);font-size:1rem}
 .fr-dialog form.confirm-sign-in input:read-only{background:var(--surface-subtle)}
 .confirm-sign-in .prod-inline-error{margin:0}
+.confirm-sign-in p{margin:0}
+.confirm-sign-in p[role="status"]:empty{position:absolute}
+.confirm-sign-in a.confirm-sso{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border:1px solid var(--field-border);border-radius:8px;color:var(--ink);font-weight:600;text-align:center;text-decoration:none}
 @media (max-width:700px){.prod-sticky-head{display:contents}.prod-sign-in-again button{min-height:44px}}
 @media print{.prod-sign-in-again{display:none}}
 @media (min-width:901px){.production-shell:has(.prod-sign-in-again) .directory-bulk{top:11rem}}

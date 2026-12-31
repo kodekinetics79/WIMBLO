@@ -43,6 +43,14 @@ export function createSignInConfirmation(client,{identity,membership}){
    client.setCsrf?.(result?.csrfToken);return settle();
   },
   resume:settle,
+  // What single sign-on offers this person here; null if it cannot be asked.
+  ssoOptions:()=>ask('/auth/sso/confirm').catch(()=>null),
+  // What the other tab brought back from the provider, finished the same way as a password.
+  async sso({challengeToken:token,setup}){
+   if(token){challengeToken=token;return {step:'code'};}
+   hold();
+   return setup?{step:'setup'}:settle();
+  },
   // Requests held for this page are dropped, never sent: used when the page is about to be left or read again.
   abandon:()=>release(false)
  };

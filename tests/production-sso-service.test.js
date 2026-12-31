@@ -55,3 +55,14 @@ test('an answer arriving at another workspace’s address is refused before the 
  assert.deepEqual(await sso.callback({search:'?state=s&code=c',browser:'b',workspace:'tenant-b'}),{ok:false,code:'expired'});
  assert.equal(contacted+read,0);
 });
+
+test('confirming a sign-in offers single sign-on only where it opens the workspace that is open',async()=>{
+ const setup={connection:{tenantId:'t',enabled:true,required:true},domains:[{domain:'example.org',verified:true}]};
+ const sso=service(setup),member={tenantId:'t',role:'staff'};
+ assert.deepEqual(await sso.confirmOptions(member,'a@example.org'),{available:true,required:true});
+ assert.deepEqual(await sso.confirmOptions({...member,role:'owner'},'a@example.org'),{available:true,required:false});
+ const none={available:false,required:false};
+ assert.deepEqual(await sso.confirmOptions(member,'a@personal.net'),none);
+ assert.deepEqual(await service({...setup,mode:'off'}).confirmOptions(member,'a@example.org'),none);
+ assert.deepEqual(await service().confirmOptions(member,'a@example.org'),none);
+});

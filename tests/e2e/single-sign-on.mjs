@@ -106,6 +106,41 @@ export async function runSingleSignOn({root,chrome}){
     await staff.getByRole('heading',{name:/^Welcome/}).waitFor();
     assert.ok(!staff.url().includes('#'),'the challenge leaves the address bar');
 
+    // Fifteen minutes on, a save asks for the sign-in again. The staff member also belongs to a workspace that takes a
+    // password, but that password must not be asked for here: it would open the other workspace, not this one.
+    {
+     const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
+     try{await createControlRepository({pool:db}).createMembership({membershipId:randomUUID(),tenantId:harness.accounts[mobile?'desktop':'mobile'].tenantId,identityId:accounts.staff.identityId,role:'staff'});}
+     finally{await db.end();}
+     await staff.goto(`${harness.origin}/?view=security`);
+     const field=staff.getByLabel('Display name',{exact:true});
+     await field.fill('Name typed before confirming');
+     await harness.ageSignIns(accounts.staff.identityId);
+     await staff.getByRole('button',{name:'Save name',exact:true}).press('Enter');
+     const dialog=staff.getByRole('dialog',{name:'Confirm it’s you',exact:true});
+     const provider=dialog.getByRole('link',{name:'Confirm with single sign-on (opens a new tab)',exact:true});
+     await provider.waitFor();
+     assert.equal(await dialog.getByLabel('Password',{exact:true}).count(),0);
+     assert.ok(await provider.evaluate(node=>node===document.activeElement),'the way forward has the focus');
+     assert.ok((await provider.boundingBox()).height>=43.5);
+     await checked(staff,dialog);
+     if(process.env.SSO_SHOTS)await staff.screenshot({path:`${process.env.SSO_SHOTS}/sso-confirm-${viewport.name}.png`});
+     const [tab]=await Promise.all([staff.context().waitForEvent('page'),provider.press('Enter')]);
+     await dialog.getByRole('status').filter({hasText:'in the new tab'}).waitFor();
+     await atProvider(tab);
+     await tab.getByRole('status').filter({hasText:'enter your authenticator code'}).waitFor();
+     await checked(tab,tab.locator('main'));
+     await tab.close();
+     await harness.rewindAuthenticator(accounts.staff.identityId);
+     await dialog.getByLabel('Authenticator or recovery code',{exact:true}).fill(totp(accounts.staff.secret,Date.now()));
+     const saved=staff.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/account/profile'&&response.status()===200);
+     await dialog.getByRole('button',{name:'Confirm',exact:true}).press('Enter');
+     await saved;
+     await dialog.waitFor({state:'detached'});
+     await staff.locator('.prod-sign-in-again').waitFor({state:'detached'});
+     assert.equal(await field.inputValue(),'Name typed before confirming');
+    }
+
     // A member who has not set up two-step verification is led to do so after the provider.
     const email=`new-${randomUUID().slice(0,8)}@${domain}`,identityId=randomUUID();
     const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});

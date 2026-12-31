@@ -30,6 +30,8 @@ export function installSsoRoutes(app,{sso,identity,tenant,csrf,recent,appOrigin,
   if(step.cookie)cookies.push(step.cookie);
   finish(step.body.mfaRequired?`/#sso-mfa=${encodeURIComponent(step.body.challengeToken)}`:step.body.mfaEnrollmentRequired?'/#sso-enroll=1':'/');
  });
+ // What "Confirm it’s you" can offer. It needs no recent sign-in: it is how one is got.
+ app.get('/api/auth/sso/confirm',tenant,async(req,res)=>res.json(await sso.confirmOptions(req.productionSession.membership,req.productionSession.identity.normalizedEmail)));
  // The token a page needs to finish setting up two-step verification after arriving by redirect.
  app.get('/api/auth/sso/step',identity,(req,res)=>{
   if(!req.productionSession.ssoTenantId||req.productionSession.mfaVerifiedAt)return forbidden('There is no sign-in to finish.');

@@ -1,7 +1,7 @@
 // The owner's single sign-on setup: provider details, domain proof, a test, then turning it on.
 import React,{useEffect,useRef,useState} from 'react';
 import {signInAgain} from '../../shared/signInAgain.js';
-import {SSO_MESSAGES} from './SsoSignIn.jsx';
+import {SSO_MESSAGES} from './ssoConfirm.js';
 import './WorkspaceConnection.css';
 import './WorkspaceSystem.css';
 

@@ -167,8 +167,14 @@ test('single sign-on: setup, sign-in, its refusals and requiring it',async t=>{
   assert.equal(refused.data.code,'SSO_REQUIRED');
   const wrong=await f.password({...staff,password:'not the password at all'});
   assert.notEqual(wrong.data.code,'SSO_REQUIRED','the wrong password learns nothing');
-  assert.equal((await f.me(await f.ssoLogin(staff))).status,200);
-  assert.equal((await f.me(await f.passwordLogin(owner))).status,200);
+  const member=await f.ssoLogin(staff),boss=await f.passwordLogin(owner);
+  assert.equal((await f.me(member)).status,200);
+  assert.equal((await f.me(boss)).status,200);
+  // What "Confirm it's you" may offer, asked by someone whose sign-in is no longer recent.
+  await f.rows("UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=recent_authenticated_at-interval '16 minutes' WHERE identity_id=$1",[staff.identityId]);
+  assert.deepEqual((await f.call('GET','/api/auth/sso/confirm',member)).data,{available:true,required:true});
+  assert.deepEqual((await f.call('GET','/api/auth/sso/confirm',boss)).data,{available:true,required:false});
+  assert.equal((await f.call('GET','/api/auth/sso/confirm')).status,401);
  });
 
  await t.test('a session from one workspace’s provider cannot move to another workspace',async()=>{

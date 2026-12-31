@@ -28,6 +28,7 @@ Each workspace can let its people sign in with their work account through OpenID
 - Wimblo's two-step verification still applies after the provider. A person without it is asked to set it up.
 - A session started with single sign-on belongs to that one workspace. To use another workspace, sign out and sign in there.
 - Actions that need a recent sign-in use the provider's `auth_time`. Some providers (Google among them) do not send it; a person who had turned two-step verification off is then asked to set it up again at single sign-on.
+- When such an action asks someone to confirm it's them, the dialog offers single sign-on in a new tab, so what they typed stays where it is; where the workspace requires single sign-on, that is the only way offered. The new tab goes to the provider, and the person enters their authenticator code back on the first page. The age check itself is the same as for a password.
 
 ## Requiring it, and break-glass
 

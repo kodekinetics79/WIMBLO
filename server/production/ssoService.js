@@ -217,8 +217,16 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   return {ok:true,purpose,identity,tenantId,authenticatedAt};
  }
 
+ // For someone already signed in who is asked to confirm it: whether their provider opens this workspace, and whether
+ // a password no longer can.
+ async function confirmOptions(membership,email){
+  const connection=await repository.connection(membership.tenantId);
+  if(!await usable(connection)||!(await verifiedDomains(membership.tenantId)).has(emailDomain(email)))return {available:false,required:false};
+  return {available:true,required:await required(membership,email)};
+ }
+
  return Object.freeze({
-  settings,saveConnection,savePolicy,removeConnection,addDomain,verifyDomain,removeDomain,unlink,startTest,start,callback,required,
+  settings,saveConnection,savePolicy,removeConnection,addDomain,verifyDomain,removeDomain,unlink,startTest,start,callback,required,confirmOptions,
   async passwordMemberships(memberships,email){
    const flags=await Promise.all(memberships.map(membership=>required(membership,email)));
    return memberships.filter((membership,index)=>!flags[index]);

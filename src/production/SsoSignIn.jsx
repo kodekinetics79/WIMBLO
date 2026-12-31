@@ -1,16 +1,6 @@
 // Single sign-on on the sign-in screen: the button, and picking up where the provider's redirect left off.
 import React,{useEffect,useState} from 'react';
-
-export const SSO_MESSAGES=Object.freeze({
- expired:'That sign-in took too long or was started in another browser. Start again.',
- changed:'Single sign-on settings changed while you were signing in. Start again.',
- off:'Single sign-on is turned off for your organization. Sign in with your password.',
- provider:'Your provider’s answer could not be verified. Try again, or ask your workspace owner to test the setup.',
- email_unverified:'Your provider did not confirm your email address, so Wimblo could not sign you in.',
- domain:'That account’s email domain is not set up for this workspace.',
- no_account:'There is no active Wimblo account for that email in this workspace. Ask your workspace owner for an invitation.',
- mismatch:'That email is linked to a different account at your provider. Ask your workspace owner to unlink it.',
-});
+import {SSO_MESSAGES} from './ssoConfirm.js';
 
 // The redirect leaves what happened in the fragment, which browsers never send to a server. Read once and clear it.
 function takeRedirect(){

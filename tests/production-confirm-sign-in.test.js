@@ -7,6 +7,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 import {productionApi,productionRequest,setProductionCsrf,clearProductionSession,hasProductionCsrf,subscribeProductionSession} from '../src/production/productionApi.js';
 import {createSignInConfirmation,confirmFailureMessage} from '../src/production/signInConfirmation.js';
+import * as ssoConfirm from '../src/production/ssoConfirm.js';
 
 const flush=async()=>{for(let turn=0;turn<3;turn++)await new Promise(resolve=>setTimeout(resolve,0));};
 const STALE=[403,{error:SIGN_IN_AGAIN_MESSAGE,code:'SIGN_IN_AGAIN'}];
@@ -210,14 +211,16 @@ test('two-step verification that must be set up again is left to the sign-in scr
 });
 
 // The dialog itself, with React's hooks and the two modules it uses replaced.
-function dialog({replies={},membershipId='first',saving=false}={}){
- const h=open({replies,membershipId}),slots=[],outcome=[];let index=0,effects=[];
+function dialog({replies={},membershipId='first',saving=false,sso=null}={}){
+ const h=open({replies:{...(sso?{'/auth/sso/confirm':()=>sso}:{}),...replies},membershipId}),slots=[],outcome=[];let index=0,effects=[];
+ let heard=null,channelId=null,stopped=0;
+ const channel={...ssoConfirm,listenForSsoConfirm:(id,handler)=>{channelId=id;heard=handler;return()=>{stopped++;};}};
  const mock={...React,
   useState(value){const at=index++;if(!(at in slots))slots[at]=typeof value==='function'?value():value;return [slots[at],next=>{slots[at]=typeof next==='function'?next(slots[at]):next;}];},
   useRef(value){return slots[index++]??={current:value};},
   useEffect(run){const at=index++;if(!(at in slots)){slots[at]=true;effects.push(run);}}};
  const Dialog=()=>null,code=transformSync(readFileSync(new URL('../src/production/ConfirmSignIn.jsx',import.meta.url),'utf8'),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
- new Function('require','module','exports',code)(name=>name==='react'?mock:name==='./signInConfirmation.js'?{createSignInConfirmation,confirmFailureMessage}:{__esModule:true,default:Dialog},module,module.exports);
+ new Function('require','module','exports',code)(name=>name==='react'?mock:name==='./ssoConfirm.js'?channel:name==='./signInConfirmation.js'?{createSignInConfirmation,confirmFailureMessage}:{__esModule:true,default:Dialog},module,module.exports);
  const client=h.client;
  const props={client,session:{identity:{identityId:'me',normalizedEmail:'person@example.test'},membership:{membershipId}},saving,
   onConfirmed:()=>outcome.push('confirmed'),onCancel:()=>outcome.push('cancelled'),onSignedOut:()=>outcome.push('signed out'),onReload:()=>outcome.push('reload')};
@@ -225,7 +228,9 @@ function dialog({replies={},membershipId='first',saving=false}={}){
  const find=(node,check)=>{if(!node||typeof node!=='object')return null;if(check(node))return node;for(const child of React.Children.toArray(node.props?.children)){const match=find(child,check);if(match)return match;}return null;};
  const input=type=>find(render(),node=>node.type==='input'&&node.props.type===type);
  const typed=()=>find(render(),node=>node.type==='input'&&node.props.autoComplete==='one-time-code');
- return {...h,outcome,render,find,input,typed,
+ const link=()=>find(render(),node=>node.type==='a');
+ return {...h,outcome,render,find,input,typed,link,
+  answer:result=>heard(result),channelId:()=>channelId,
   html:()=>renderToStaticMarkup(React.createElement('div',null,render().props.children)),
   submit:()=>find(render(),node=>node.type==='form').props.onSubmit({preventDefault(){}}),
   press:label=>find(render(),node=>node.type==='button'&&node.props.children===label).props.onClick(),
@@ -308,4 +313,117 @@ test('screens can tell that a request is waiting for the confirmation',async t=>
  assert.equal(productionApi.awaitingSignIn(),true);
  fresh=true;productionApi.confirmed();await read;
  assert.equal(productionApi.awaitingSignIn(),false);
+});
+
+const REQUIRED={available:true,required:true},OPTIONAL={available:true,required:false};
+
+test('where single sign-on is required there is no password to type, only a new tab to the provider',async()=>{
+ const d=dialog({sso:REQUIRED});
+ d.render();await flush();
+ assert.equal(d.input('password'),null);
+ assert.equal(d.input('email').props.value,'person@example.test');
+ const link=d.link();
+ assert.equal(link.props.href,ssoConfirm.confirmHref(d.channelId()));
+ assert.equal(link.props.target,'_blank');assert.equal(link.props.rel,'noopener');
+ assert.match(d.html(),/Confirm with single sign-on \(opens a new tab\)/);
+ assert.match(d.html(),/role="status"/);
+ link.props.onClick();
+ assert.match(d.html(),/Finish signing in in the new tab/);
+ d.press('Cancel');assert.deepEqual(d.outcome,['cancelled']);
+ assert.ok(!d.steps().includes('hold'),'nothing is held while the person is away at the provider');
+});
+
+test('where single sign-on is only offered, the password stays beside it',async()=>{
+ const d=dialog({sso:OPTIONAL});
+ d.render();await flush();
+ assert.ok(d.input('password'));assert.ok(d.link());
+ const without=dialog();
+ without.render();await flush();
+ assert.ok(without.input('password'));assert.equal(without.link(),null);
+});
+
+test('the other tab’s single sign-on is finished here with the authenticator code, in the open workspace',async()=>{
+ const d=dialog({sso:REQUIRED,membershipId:'second'});
+ d.render();await flush();
+ await d.answer({challengeToken:'from-provider'});await flush();
+ d.typed().props.onChange({target:{value:'123456'}});
+ await d.submit();
+ assert.deepEqual(d.sent('/auth/mfa/verify'),{challengeToken:'from-provider',code:'123456'});
+ assert.deepEqual(d.outcome,['confirmed']);
+ assert.equal(d.sent('/auth/login'),undefined);
+ assert.equal(d.sent('/auth/tenant').membershipId,'second');
+});
+
+test('a single sign-on that needed no code is checked like any other confirmation',async()=>{
+ const d=dialog({sso:REQUIRED});
+ d.render();await flush();
+ await d.answer({done:true});await flush();
+ assert.deepEqual(d.outcome,['confirmed']);
+ assert.deepEqual(d.steps().filter(step=>step!=='/auth/sso/confirm'),['hold','/auth/me','release true','confirmed']);
+ const other=dialog({sso:REQUIRED,replies:{'/auth/me':()=>({identity:{identityId:'else'},membership:{membershipId:'x'},csrfToken:'x'})}});
+ other.render();await flush();
+ await other.answer({done:true});await flush();
+ assert.match(other.html(),/different account/);assert.deepEqual(other.outcome,[]);
+});
+
+test('a refused single sign-on is explained and can be tried again',async()=>{
+ const d=dialog({sso:REQUIRED});
+ d.render();await flush();
+ d.link().props.onClick();
+ await d.answer({error:'no_account'});await flush();
+ assert.match(d.html(),/role="alert"[^>]*>There is no active Wimblo account/);
+ assert.ok(d.link());assert.doesNotMatch(d.html(),/Finish signing in in the new tab/);
+ assert.deepEqual(d.outcome,[]);
+});
+
+test('if the provider leads to setting two-step verification up again, only the sign-in screen is left',async()=>{
+ const d=dialog({sso:REQUIRED});
+ d.render();await flush();
+ await d.answer({setup:true});await flush();
+ assert.match(d.html(),/Two-step verification needs to be set up again/);
+ assert.equal(d.steps().at(-1),'hold');
+});
+
+test('a password that opened another workspace is not a dead end: single sign-on returns to the open one',async()=>{
+ let switches=0;
+ const d=dialog({sso:OPTIONAL,membershipId:'second',replies:{
+  '/auth/tenant':()=>{if(++switches===1)throw Object.assign(new Error('That workspace requires single sign-on.'),{status:409,code:'CONFLICT'});return {ok:true,csrfToken:'s'};}}});
+ d.render();await flush();
+ await d.submit();await d.submit();
+ assert.match(d.html(),/could not return you to the workspace you had open/);
+ assert.ok(d.link(),'single sign-on is offered');
+ await d.answer({challengeToken:'again'});await flush();
+ d.typed().props.onChange({target:{value:'123456'}});
+ await d.submit();
+ assert.deepEqual(d.outcome,['confirmed']);
+});
+
+// The new tab: it remembers why it was opened while it is away at the provider.
+function tab(address,stored=new Map()){
+ const url=new URL(address,'https://crm.example.test'),replaced=[];
+ const target={location:{hash:url.hash,pathname:url.pathname,search:url.search},history:{state:null,replaceState:(...args)=>replaced.push(args[2])},
+  sessionStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value),removeItem:key=>stored.delete(key)}};
+ return {target,stored,replaced};
+}
+
+test('the new tab starts single sign-on, then reports what the provider’s return says, once',()=>{
+ const id='0b6f6a3e-7a53-4a57-9a53-1f2f3a4b5c6d',stored=new Map();
+ const start=tab(ssoConfirm.confirmHref(id),stored);
+ const first=ssoConfirm.readSsoConfirm(start.target);
+ assert.deepEqual(first,{id,result:null});
+ assert.equal(stored.size,0,'reading changes nothing');
+ ssoConfirm.keepSsoConfirm(first,start.target);
+ assert.deepEqual(start.replaced,['/']);
+ for(const [hash,result] of [['#sso-mfa=abc',{challengeToken:'abc'}],['#sso-error=domain',{error:'domain'}],['#sso-enroll=1',{setup:true}],['',{done:true}]]){
+  const held=new Map(stored),back=tab('/'+hash,held),found=ssoConfirm.readSsoConfirm(back.target);
+  assert.deepEqual(found,{id,result},hash);
+  ssoConfirm.keepSsoConfirm(found,back.target);
+  assert.equal(ssoConfirm.readSsoConfirm(tab('/',held).target),null,'a reload is the ordinary app');
+ }
+});
+
+test('every other page load is the ordinary app',()=>{
+ for(const address of ['/','/#sso-mfa=abc','/?view=settings#sso-test=ok','/#sso-confirm=','/#sso-confirm=not%20an%20id'])
+  assert.equal(ssoConfirm.readSsoConfirm(tab(address).target),null,address);
+ assert.equal(ssoConfirm.readSsoConfirm({location:{hash:'',pathname:'/',search:''},get sessionStorage(){throw new Error('blocked');}}),null);
 });

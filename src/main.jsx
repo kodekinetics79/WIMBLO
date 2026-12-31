@@ -12,6 +12,10 @@ async function loadEntry(){
  // The operator console is its own entry: it shares no session, navigation or data with a workspace.
  if(mode==='production'&&/^\/platform\/?$/.test(location.pathname)){const {default:PlatformConsole}=await import('./production/PlatformConsole.jsx');return <PlatformConsole/>;}
  if(mode==='production'){
+  // A tab opened from "Confirm it’s you" only goes to the provider and back; it never opens a workspace.
+  const {readSsoConfirm}=await import('./production/ssoConfirm.js');
+  const confirming=readSsoConfirm();
+  if(confirming){const {default:SsoConfirmTab}=await import('./production/SsoConfirmTab.jsx');return <SsoConfirmTab found={confirming}/>;}
   const [{default:ProductionApp},{default:AppUpdate}]=await Promise.all([import('./production/ProductionApp.jsx'),import('./production/AppUpdate.jsx')]);
   import('./production/phoneTables.js').then(({watchTables})=>watchTables()).catch(()=>{});
   return <><ProductionApp mode="production"/>{import.meta.env.PROD?<AppUpdate/>:null}</>;
