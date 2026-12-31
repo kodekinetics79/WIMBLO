@@ -127,6 +127,53 @@ test('the daily limit holds for each page, also when donations arrive together',
  await a.reserve(other.slug);
 });
 
+// Moves the start of a gift back, as if it had begun then.
+async function age(f,table,id,interval){
+ const [key,at]=table==='online_donations'?['donation_id','reserved_at']:['monthly_id','started_at'];
+ await f.owner.withAdminSession(async s=>{
+  await s.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+  await s.query(`UPDATE ${table} SET ${at}=now()-$2::interval WHERE ${key}=$1`,[id,interval]);
+  await s.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+ });
+}
+
+test('checkouts nobody paid stop counting toward the daily limit after an hour, and paid gifts keep counting',async t=>{
+ const {f,giving,charity}=await setup(t),a=await charity();await a.connect();
+ const full=code('23514','online_giving_daily_limit'),{slug}=await a.page({dailyLimit:2});
+ const refusedNow=async()=>{
+  await assert.rejects(a.donate(slug),full);await assert.rejects(a.reserve(slug),conflict);
+  await assert.rejects(giving.reserveMonthly({tenantId:a.tenantId,slug,...donor,amountMinor:2500}),conflict);
+ };
+ const left=await a.started(slug),promise=await monthly(giving,a,slug);
+ await age(f,'online_donations',left.donationId,'59 minutes');await age(f,'online_monthly_gifts',promise.monthlyId,'59 minutes');
+ await refusedNow();
+ await age(f,'online_donations',left.donationId,'61 minutes');await age(f,'online_monthly_gifts',promise.monthlyId,'61 minutes');
+ // Both places are free again: one for a gift that is paid, one for a promise that starts.
+ const paid=await a.started(slug);await a.record(a.event(paid.sessionId));
+ const kept=await monthly(giving,a,slug);await kept.move('active',1);
+ await age(f,'online_donations',paid.donationId,'23 hours');await age(f,'online_monthly_gifts',kept.monthlyId,'23 hours');
+ await refusedNow();
+ // A payment that arrives late is still recorded, whatever the limit says.
+ assert.equal((await a.record(a.event(left.sessionId))).status,'paid');
+ await age(f,'online_donations',paid.donationId,'25 hours');await refusedNow();
+ await age(f,'online_monthly_gifts',kept.monthlyId,'25 hours');
+ // Together again: one place is left, and only one of these gets it.
+ const together=await Promise.allSettled(Array.from({length:6},()=>a.reserve(slug)));
+ assert.equal(together.filter(row=>row.status==='fulfilled').length,1);
+});
+
+test('a page filled before the upgrade by checkouts nobody paid opens again',async t=>{
+ const f=await mergeFixture(t,{upTo:110}),giving=createGivingRepository(f.deps),w=await f.world({modules:['core','payments']}),{tenantId}=w,account=unique('acct_');
+ await funds(f,w);await w.run(auth=>giving.connectAccount(auth,{account}));
+ const {slug}=await w.run(auth=>giving.createPage(auth,{slug:unique('give-'),...settings,dailyLimit:1})),reserve=()=>giving.reserve({tenantId,slug,...donor,amountMinor:2500});
+ const {donationId}=await reserve();await age(f,'online_donations',donationId,'2 hours');
+ await assert.rejects(reserve(),conflict,'the old limit');
+ const before=await w.q('SELECT * FROM online_donations');
+ await f.migrate();
+ assert.deepEqual(await w.q('SELECT * FROM online_donations'),before);
+ await reserve();await assert.rejects(reserve(),conflict);
+});
+
 test('a provider event is recorded once and only for its own account',async t=>{
  const {giving,charity,admin}=await setup(t),a=await charity(),b=await charity();
  await a.connect();await b.connect();
