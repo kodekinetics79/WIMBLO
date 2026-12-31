@@ -7,7 +7,7 @@ Each workspace can let its people sign in with their work account through OpenID
 - The server must have `APP_ORIGIN`, the control database and the two-step secret key (the same key that protects two-step secrets also encrypts provider client secrets). If any is missing, single sign-on is not offered.
 - The function switch `core.sso` ("Single sign-on") must be on for the workspace.
 - Only a workspace owner can set it up, and the owner is asked to sign in again if their sign-in is not recent.
-- The redirect address is `<APP_ORIGIN>/api/auth/sso/callback`. The settings screen shows it.
+- Each workspace has its own redirect address, `<APP_ORIGIN>/api/auth/sso/callback/<workspace id>`. The settings screen shows it; copy it exactly. Never register it with a wildcard: an answer sent to another workspace's address is refused.
 
 ## Set it up
 
@@ -27,12 +27,13 @@ Each workspace can let its people sign in with their work account through OpenID
 - The provider must say the email is verified, and its domain must be verified by the workspace. An account is never linked on an unverified email. After the first sign-in the account is linked to the provider's subject identifier; an owner can unlink it.
 - Wimblo's two-step verification still applies after the provider. A person without it is asked to set it up.
 - A session started with single sign-on belongs to that one workspace. To use another workspace, sign out and sign in there.
+- Actions that need a recent sign-in use the provider's `auth_time`. Some providers (Google among them) do not send it; a person with two-step verification off then counts as not recently signed in and must use their password for those actions.
 
 ## Requiring it, and break-glass
 
 **Require single sign-on** stops password sign-in for members whose address is on a verified domain and signs them out. Owners keep password and two-step sign-in, so a provider outage or a wrong setting cannot lock the workspace out. Turn requiring off, or single sign-on off, from the same screen.
 
-Removing or suspending a member ends their sessions. Turning single sign-on off or removing the provider ends the sessions it started. Removing someone only at the provider stops new sign-ins; also suspend them in Wimblo to end a session that is already open.
+Removing or suspending a member ends their sessions. Turning single sign-on off, removing the provider or unlinking an account ends the sessions it started and cancels sign-ins still waiting for their two-step code. Removing someone only at the provider stops new sign-ins; also suspend them in Wimblo to end a session that is already open.
 
 ## Backup and restore
 

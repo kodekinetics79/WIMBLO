@@ -72,6 +72,7 @@ export async function runSingleSignOn({root,chrome}){
     const press=name=>panel.getByRole('button',{name,exact:true}).press('Enter');
     const said=text=>panel.getByRole('status').filter({hasText:text}).waitFor();
     await press('Set up single sign-on');
+    assert.equal(await panel.getByLabel('Redirect address',{exact:true}).inputValue(),`${harness.origin}/api/auth/sso/callback/${accounts.tenantId}`);
     await panel.getByLabel('Provider').selectOption('other');
     await panel.getByLabel('Issuer address',{exact:true}).fill(idp.issuer);
     await panel.getByLabel('Client ID',{exact:true}).fill(idp.clientId);

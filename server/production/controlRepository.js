@@ -830,6 +830,14 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
  async function createSession({token,csrfHash,tenantId,identityId,membershipVersion,securityVersion,mfaVerifiedAt,recentAuthenticatedAt,expiresAt,ssoTenantId=null}){
   const tenant=uuid(tenantId,'Tenant ID'),identity=uuid(identityId,'Identity ID'),at=currentTime();
   return transaction(async session=>{
+   if(ssoTenantId!==null){
+    // Under the lock that turning single sign-on off or unlinking takes: the session is either refused here or ended by them.
+    await session.query('SELECT pg_advisory_xact_lock(hashtextextended($1,110))',[tenant]);
+    const held=await session.query(
+     `SELECT 1 FROM wimblo_platform.sso_connections c JOIN wimblo_platform.sso_identity_links l ON l.tenant_id=c.tenant_id
+      WHERE c.tenant_id=$1 AND c.enabled AND l.identity_id=$2`,[tenant,identity]);
+    if(!held.rows.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Single sign-on changed. Sign in again.');
+   }
    const {rows}=await session.query(
     `INSERT INTO wimblo_platform.opaque_sessions(token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at,sso_tenant_id)
      VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9::timestamptz,$10::timestamptz,$11)

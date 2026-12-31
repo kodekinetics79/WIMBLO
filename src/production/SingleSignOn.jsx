@@ -79,6 +79,7 @@ export default function SingleSignOn({client}){
     <label>Provider<select value={provider} onChange={choose}>{Object.entries(PROVIDERS).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</select></label>
     <ol>{PROVIDERS[provider].steps.map(step=><li key={step}>{step}</li>)}</ol>
     <label>Redirect address<input readOnly value={redirectUri}/></label>
+    <p>This address belongs to your workspace only. Copy all of it into your provider.</p>
     <form className="connection-panel" onSubmit={event=>{event.preventDefault();send('/connection',{issuer:form.issuer.trim(),clientId:form.clientId.trim(),...(form.clientSecret?{clientSecret:form.clientSecret}:{}),expectedVersion:version},'Saved. Single sign-on stays off until you test it and turn it on.');}}>
      <label>Issuer address<input required value={form.issuer} onChange={field('issuer')}/></label>
      <label>Client ID<input required autoComplete="off" value={form.clientId} onChange={field('clientId')}/></label>

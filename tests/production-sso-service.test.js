@@ -40,3 +40,18 @@ test('public email domains cannot be claimed',async()=>{
  await assert.rejects(service().addDomain({tenantId:'t',identityId:'i'},'gmail.com'),refused);
  await assert.rejects(service().addDomain({tenantId:'t',identityId:'i'},'https://example.org'),refused);
 });
+
+test('each workspace has its own redirect address',async()=>{
+ const sso=service();
+ assert.equal((await sso.settings('tenant-a')).redirectUri,'https://app.example.org/api/auth/sso/callback/tenant-a');
+ assert.equal((await sso.settings('tenant-b')).redirectUri,'https://app.example.org/api/auth/sso/callback/tenant-b');
+});
+
+test('an answer arriving at another workspace’s address is refused before the provider is contacted',async()=>{
+ let contacted=0,read=0;
+ const sso=createSsoService({key:randomBytes(32).toString('hex'),appOrigin:'https://app.example.org',controlRepository:{},
+  network:{fetch:async()=>{contacted++;throw new Error('contacted');}},
+  repository:{takeSignIn:async()=>({tenantId:'tenant-a',purpose:'signin'}),connection:async()=>{read++;return null;}}});
+ assert.deepEqual(await sso.callback({search:'?state=s&code=c',browser:'b',workspace:'tenant-b'}),{ok:false,code:'expired'});
+ assert.equal(contacted+read,0);
+});

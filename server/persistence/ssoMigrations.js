@@ -63,6 +63,7 @@ export const ssoMigrations=migration=>[
     tenant_id uuid NOT NULL,
     identity_id uuid NOT NULL,
     expires_at timestamptz NOT NULL,
+    revoked_at timestamptz,
     FOREIGN KEY (tenant_id,identity_id) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE CASCADE
    )`,
   ...SSO_TABLES.map(table=>`REVOKE ALL ON wimblo_platform.${table} FROM PUBLIC`),

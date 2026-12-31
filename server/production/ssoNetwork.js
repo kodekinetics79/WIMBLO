@@ -35,10 +35,12 @@ export function createSsoFetch({lookup=host=>dnsLookup(host,{all:true}),request=
     const parts=[];let size=0;
     res.on('data',part=>{
      size+=part.length;
-     if(size>maxBytes){res.destroy();req.destroy(new Error('The identity provider reply is too large.'));return;}
+     // Settle first: destroying the reply means neither 'end' nor an error may ever follow.
+     if(size>maxBytes){reject(new Error('The identity provider reply is too large.'));req.destroy();return;}
      parts.push(part);
     });
     res.on('error',reject);
+    res.on('close',()=>{if(res.complete===false)reject(new Error('The identity provider reply was cut off.'));});
     res.on('end',()=>{
      if(size>maxBytes)return;
      const status=res.statusCode,type=res.headers['content-type'];

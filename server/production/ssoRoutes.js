@@ -18,9 +18,9 @@ export function installSsoRoutes(app,{sso,identity,tenant,csrf,recent,appOrigin,
   res.setHeader('Set-Cookie',browserCookie(started.browser,600));
   res.json({redirect:started.url});
  });
- app.get(CALLBACK_PATH,async(req,res)=>{
+ app.get(`${CALLBACK_PATH}/:workspace`,async(req,res)=>{
   const query=req.originalUrl.indexOf('?');
-  const result=await sso.callback({search:query<0?'':req.originalUrl.slice(query),browser:cookieValue(req.headers.cookie,BROWSER_COOKIE)});
+  const result=await sso.callback({search:query<0?'':req.originalUrl.slice(query),browser:cookieValue(req.headers.cookie,BROWSER_COOKIE),workspace:req.params.workspace});
   const cookies=[browserCookie('',0)];
   const finish=location=>{res.setHeader('Set-Cookie',cookies);res.setHeader('Cache-Control','no-store');res.redirect(303,location);};
   if(result.purpose==='test')return finish(`/?view=settings#sso-test=${result.ok?'ok':result.code}`);

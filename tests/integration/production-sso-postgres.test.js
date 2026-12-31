@@ -5,15 +5,17 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {totp} from '../../server/mfa.js';
 import {createPostgresPool} from '../../server/persistence/index.js';
+import {createControlRepository} from '../../server/production/controlRepository.js';
 import {createProductionHarness,localDatabaseUrl} from '../e2e/production-harness.mjs';
 import {createMockIdp} from '../sso-mock-idp.js';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 
 async function fixture(t){
- const idp=createMockIdp(),records=new Map();
+ const idp=createMockIdp(),second=createMockIdp({issuer:'https://idp-two.example.test'}),records=new Map();
+ const providers=(url,options)=>(new URL(url).origin===second.issuer?second:idp).fetch(url,options);
  const harness=await createProductionHarness(root,cleanup=>t.after(cleanup),{includeStaff:true,
-  ssoNetwork:{fetch:idp.fetch,resolveTxt:async name=>records.get(name)??[]}});
+  ssoNetwork:{fetch:providers,resolveTxt:async name=>records.get(name)??[]}});
  const {origin,accounts,database}=harness,{owner,staff,viewer}=accounts.desktop,tenantId=accounts.desktop.tenantId;
  const url=localDatabaseUrl();url.pathname='/'+database;
  const db=createPostgresPool({connectionString:url.toString(),max:1,acquireAttempts:1});
@@ -77,7 +79,7 @@ async function fixture(t){
   return result.data;
  };
  const me=headers=>call('GET','/api/auth/me',headers);
- return {harness,idp,records,call,rows,domain,owner,staff,viewer,tenantId,password,passwordLogin,secondStep,session,settings,post,configure,sso,ssoLogin,startSso,returnFrom,claimsFor,me};
+ return {harness,idp,second,records,origin,db,url,call,rows,domain,owner,staff,viewer,tenantId,password,passwordLogin,secondStep,session,settings,post,configure,sso,ssoLogin,startSso,returnFrom,claimsFor,me};
 }
 
 test('single sign-on: setup, sign-in, its refusals and requiring it',async t=>{
@@ -205,5 +207,117 @@ test('single sign-on: setup, sign-in, its refusals and requiring it',async t=>{
  await t.test('the tenant role cannot read the records',async()=>{
   for(const table of ['sso_connections','sso_domains','sso_identity_links','sso_sign_ins','sso_challenges'])
    await assert.rejects(f.harness.tenantPool.withTenantSession(tenantId,s=>s.query(`SELECT 1 FROM wimblo_platform.${table}`)),table);
+ });
+});
+
+test('single sign-on: another workspace’s provider, sign-ins still pending, and sign-in age',async t=>{
+ const f=await fixture(t),{owner,staff,viewer,tenantId,idp,second}=f;
+ const ownerHeaders=await f.passwordLogin(owner);
+ await f.configure(ownerHeaders);
+ const challengeFrom=async user=>{
+  const back=await f.sso(user);
+  const challenge=new URL(back.location,f.origin).hash.match(/^#sso-mfa=(.+)$/)?.[1];
+  assert.ok(challenge,back.location);
+  return decodeURIComponent(challenge);
+ };
+ const refused=async(user,challenge,why)=>{
+  const result=await f.secondStep(user,challenge);
+  assert.equal(result.status,403,why+' '+JSON.stringify(result.data));
+  assert.equal(result.data.code,'SSO_ENDED',why);
+  assert.equal(result.cookies.wimblo_session,undefined,why);
+ };
+ const policy=async enabled=>{
+  const {version}=(await f.settings(ownerHeaders)).connection;
+  assert.equal((await f.post(ownerHeaders,'/policy',{enabled,required:false,expectedVersion:version})).status,200);
+ };
+
+ await t.test('one workspace’s provider cannot relay a sign-in into another',async()=>{
+  const other=f.harness.accounts.mobile,attacker=await f.passwordLogin(other.owner),domain='attacker.example';
+  assert.equal((await f.post(attacker,'/connection',{issuer:second.issuer,clientId:second.clientId,clientSecret:second.clientSecret,expectedVersion:0})).status,200);
+  const [record]=(await f.post(attacker,'/domains',{domain})).data.domains;
+  f.records.set(record.recordName,[[record.recordValue]]);
+  assert.equal((await f.post(attacker,'/domains/verify',{domain})).status,200);
+  const tested=await f.post(attacker,'/test',{});
+  const answer=new URL(second.authorize(tested.data.redirect,{sub:'boss',email:'boss@'+domain,email_verified:true}));
+  assert.equal((await f.call('GET',answer.pathname+answer.search,{Cookie:'wimblo_sso='+tested.cookies.wimblo_sso})).location,'/?view=settings#sso-test=ok');
+  assert.equal((await f.post(attacker,'/policy',{enabled:true,required:false,expectedVersion:(await f.settings(attacker)).connection.version})).status,200);
+  const addresses=[(await f.settings(ownerHeaders)).redirectUri,(await f.settings(attacker)).redirectUri];
+  assert.deepEqual(addresses,[tenantId,other.tenantId].map(id=>f.origin+'/api/auth/sso/callback/'+id));
+
+  // The victim starts at the attacker's workspace. The attacker's provider sends them on to the victim's provider
+  // with the attacker's own nonce and code challenge, keeping the victim's state.
+  const victim=await f.startSso('someone@'+domain),own=await f.startSso(staff.email);
+  const relayed=new URL(own.data.redirect);
+  relayed.searchParams.set('state',new URL(victim.data.redirect).searchParams.get('state'));
+  const back=new URL(idp.authorize(relayed.toString(),f.claimsFor(staff)));
+  assert.equal(back.pathname,'/api/auth/sso/callback/'+tenantId);
+  const tokenCalls=()=>[...idp.requests,...second.requests].filter(url=>url.endsWith('/token')).length,before=tokenCalls();
+  const finished=await f.call('GET',back.pathname+back.search,{Cookie:'wimblo_sso='+victim.cookies.wimblo_sso});
+  assert.equal(finished.location,'/#sso-error=expired');
+  assert.equal(finished.cookies.wimblo_session,undefined);
+  assert.equal(tokenCalls(),before,'the code is never sent to a token endpoint');
+ });
+
+ await t.test('turning it off, unlinking or removing the provider cancels a pending second step',async()=>{
+  let challenge=await challengeFrom(staff);
+  await policy(false);
+  await refused(staff,challenge,'turned off');
+  await policy(true);
+  await refused(staff,challenge,'turned on again');
+  challenge=await challengeFrom(staff);
+  assert.equal((await f.post(ownerHeaders,'/unlink',{identityId:staff.identityId})).status,200);
+  await refused(staff,challenge,'unlinked');
+ });
+
+ await t.test('a session cannot be issued once single sign-on has been turned off, even while it is being turned off',async()=>{
+  await challengeFrom(staff);
+  const repository=createControlRepository({pool:f.db});
+  const issue=()=>repository.createSession({token:randomUUID(),csrfHash:'a'.repeat(64),tenantId,identityId:staff.identityId,membershipVersion:1,securityVersion:1,
+   mfaVerifiedAt:new Date(),recentAuthenticatedAt:new Date(),expiresAt:new Date(Date.now()+3_600_000),ssoTenantId:tenantId});
+  const other=createPostgresPool({connectionString:f.url.toString(),max:1,acquireAttempts:1});
+  try{
+   let pending;
+   await other.withAdminSession(async s=>{
+    await s.query('BEGIN');
+    await s.query('SELECT pg_advisory_xact_lock(hashtextextended($1,110))',[tenantId]);
+    pending=issue().then(()=>'issued',()=>'refused');
+    await new Promise(resolve=>setTimeout(resolve,500));
+    await s.query('UPDATE wimblo_platform.sso_connections SET enabled=false,required=false WHERE tenant_id=$1',[tenantId]);
+    await s.query('COMMIT');
+   });
+   assert.equal(await pending,'refused');
+   assert.equal(await issue().then(()=>'issued',()=>'refused'),'refused');
+  }finally{await other.end();}
+  await policy(true);
+ });
+
+ await t.test('without auth_time a sign-in is not recent for an account with two-step off',async()=>{
+  const viewerHeaders=await f.passwordLogin(viewer);
+  await f.harness.rewindAuthenticator(viewer.identityId);
+  const off=await f.call('POST','/api/auth/account/mfa/disable',viewerHeaders,{currentPassword:viewer.password,code:totp(viewer.secret)});
+  assert.equal(off.status,200,JSON.stringify(off.data));
+  const recent=async claims=>{
+   const back=await f.sso(viewer,claims);
+   assert.equal(back.location,'/');
+   return (await f.call('POST','/api/auth/account/mfa/enable',f.session(back,(await f.me({Cookie:'wimblo_session='+back.cookies.wimblo_session})).data.csrfToken),{currentPassword:viewer.password})).status;
+  };
+  assert.equal(await recent(f.claimsFor(viewer)),403);
+  assert.equal(await recent(f.claimsFor(viewer,{auth_time:Math.floor(Date.now()/1000)})),200);
+  // Someone still setting up two-step verification can finish it.
+  const identityId=randomUUID(),email=`new-${identityId.slice(0,8)}@${f.domain}`;
+  await f.rows("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'New member','fixture')",[identityId,email]);
+  await f.rows("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'viewer','active')",[randomUUID(),tenantId,identityId]);
+  const back=await f.sso({identityId,email});
+  assert.equal(back.location,'/#sso-enroll=1');
+  const headers={Cookie:'wimblo_session='+back.cookies.wimblo_session};
+  const step=await f.call('GET','/api/auth/sso/step',headers);
+  assert.equal((await f.call('POST','/api/auth/mfa/enroll',{...headers,'X-CSRF-Token':step.data.csrfToken},{})).status,200);
+ });
+
+ await t.test('removing the provider cancels a pending second step',async()=>{
+  const challenge=await challengeFrom(staff);
+  const {version}=(await f.settings(ownerHeaders)).connection;
+  assert.equal((await f.post(ownerHeaders,'/connection/remove',{expectedVersion:version})).status,200);
+  await refused(staff,challenge,'removed');
  });
 });

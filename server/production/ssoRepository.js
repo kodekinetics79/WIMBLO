@@ -20,8 +20,12 @@ export function createSsoRepository({pool,clock=()=>new Date()}){
    WHERE s.tenant_id=$1 AND s.revoked_at IS NULL AND s.sso_tenant_id IS NULL AND m.tenant_id=s.tenant_id AND m.identity_id=s.identity_id AND m.role<>'owner'
      AND i.identity_id=s.identity_id AND c.tenant_id=s.tenant_id AND c.required
      AND EXISTS(SELECT 1 FROM wimblo_platform.sso_domains d WHERE d.tenant_id=s.tenant_id AND d.verified_at IS NOT NULL AND d.domain=split_part(i.normalized_email,'@',2))`,[tenantId,clock()]);
- const endSsoSessions=(run,tenantId,identityId=null)=>run(
-  'UPDATE wimblo_platform.opaque_sessions SET revoked_at=$3::timestamptz WHERE sso_tenant_id=$1 AND ($2::uuid IS NULL OR identity_id=$2) AND revoked_at IS NULL',[tenantId,identityId,clock()]);
+ // Sessions end, and second steps still pending are cancelled. Their rows stay until they expire, so that a
+ // cancelled one is never mistaken for a password sign-in.
+ const endSsoSessions=async(run,tenantId,identityId=null)=>{
+  for(const table of ['opaque_sessions','sso_challenges'])await run(
+   `UPDATE wimblo_platform.${table} SET revoked_at=$3::timestamptz WHERE ${table==='opaque_sessions'?'sso_tenant_id':'tenant_id'}=$1 AND ($2::uuid IS NULL OR identity_id=$2) AND revoked_at IS NULL`,[tenantId,identityId,clock()]);
+ };
  const lockTenant=(run,tenantId)=>run('SELECT pg_advisory_xact_lock(hashtextextended($1,110))',[tenantId]);
  const removeLinks=(run,tenantId)=>run('DELETE FROM wimblo_platform.sso_identity_links WHERE tenant_id=$1',[tenantId]);
 
@@ -117,6 +121,7 @@ export function createSsoRepository({pool,clock=()=>new Date()}){
    return rows.length===1;
   }),
   unlink:({tenantId,identityId,actorIdentityId})=>transaction(async run=>{
+   await lockTenant(run,tenantId);
    const {rowCount}=await run('DELETE FROM wimblo_platform.sso_identity_links WHERE tenant_id=$1 AND identity_id=$2',[tenantId,identityId]);
    if(!rowCount)return false;
    await endSsoSessions(run,tenantId,identityId);
@@ -126,12 +131,12 @@ export function createSsoRepository({pool,clock=()=>new Date()}){
   record:event=>transaction(run=>audit(run,event)),
 
   saveChallenge:({challengeHash,tenantId,identityId,expiresAt})=>transaction(async run=>{
-   await run('DELETE FROM wimblo_platform.sso_challenges WHERE expires_at<$1::timestamptz',[clock()]);
+   await run("DELETE FROM wimblo_platform.sso_challenges WHERE expires_at<$1::timestamptz-interval '1 hour'",[clock()]);
    await run('INSERT INTO wimblo_platform.sso_challenges(challenge_hash,tenant_id,identity_id,expires_at) VALUES($1,$2,$3,$4::timestamptz)',[challengeHash,tenantId,identityId,expiresAt]);
   }),
   challenge:async challengeHash=>{
-   const [row]=await read('SELECT tenant_id,identity_id FROM wimblo_platform.sso_challenges WHERE challenge_hash=$1',[challengeHash]);
-   return row?{tenantId:row.tenant_id,identityId:row.identity_id}:null;
+   const [row]=await read('SELECT tenant_id,identity_id,revoked_at FROM wimblo_platform.sso_challenges WHERE challenge_hash=$1',[challengeHash]);
+   return row?{tenantId:row.tenant_id,identityId:row.identity_id,revoked:row.revoked_at!==null}:null;
   }
  });
 }

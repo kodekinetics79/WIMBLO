@@ -35,3 +35,16 @@ test('a public host is contacted only at the address that was checked, and redir
  assert.equal(moved.status,302);
  await assert.rejects(createSsoFetch({lookup,request:fake(200,'x'.repeat(20)),maxBytes:10})('https://idp.example.com/x',{}),/too large/i);
 });
+
+test('a reply over the size limit is refused from a real connection, not left hanging',async t=>{
+ const {createServer,request}=await import('node:http');
+ const server=createServer((req,res)=>{res.writeHead(200,{'content-type':'application/json'});res.write('x'.repeat(200_000));});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.closeAllConnections();server.close();});
+ // The address check runs as usual; only the socket goes to the local server.
+ const fetch=createSsoFetch({lookup:async()=>[{address:'93.184.216.34',family:4}],maxBytes:1000,timeoutMs:60_000,
+  request:(url,options,onResponse)=>request({host:'127.0.0.1',port:server.address().port,method:options.method,agent:false},onResponse)});
+ let timer;
+ const hung=new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(new Error('the request never settled')),5000);});
+ try{await assert.rejects(Promise.race([fetch('https://idp.example.com/x',{}),hung]),/too large/i);}finally{clearTimeout(timer);}
+});

@@ -39,7 +39,9 @@ export function verifiedEmail(claims){
 }
 
 export function createSsoService({repository,controlRepository,key,appOrigin,network,mode=async()=>'on',clock=()=>new Date()}){
- const protector=createMfaSecretProtector(key),redirectUri=appOrigin+CALLBACK_PATH,configurations=new Map();
+ const protector=createMfaSecretProtector(key),configurations=new Map();
+ // Each workspace registers its own address, so another workspace's provider cannot send its answer here.
+ const redirectUri=tenantId=>`${appOrigin}${CALLBACK_PATH}/${tenantId}`;
  const time=()=>new Date(clock()).getTime();
  const context=tenantId=>`sso:${tenantId}`;
 
@@ -63,7 +65,7 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   const state=oidc.randomState(),nonce=oidc.randomNonce(),verifier=oidc.randomPKCECodeVerifier(),browser=randomBytes(32).toString('base64url');
   await repository.saveSignIn({stateHash:hash(state),tenantId:connection.tenantId,browserHash:hash(browser),secretsCiphertext:protector.encrypt(JSON.stringify({nonce,verifier}),context(connection.tenantId)),
    purpose,actorIdentityId,connectionVersion:connection.version,expiresAt:new Date(time()+SIGN_IN_LIFETIME_MS)});
-  const url=oidc.buildAuthorizationUrl(config,{redirect_uri:redirectUri,scope:'openid email profile',state,nonce,
+  const url=oidc.buildAuthorizationUrl(config,{redirect_uri:redirectUri(connection.tenantId),scope:'openid email profile',state,nonce,
    code_challenge:await oidc.calculatePKCECodeChallenge(verifier),code_challenge_method:'S256',response_type:'code',
    // Ask the provider to sign the person in again rather than reuse its own session. Google has no such option.
    prompt:connection.issuer===GOOGLE?'select_account':'login'});
@@ -85,7 +87,7 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
 
  async function settings(tenantId){
   const [connection,domains,links]=await Promise.all([repository.connection(tenantId),repository.domains(tenantId),repository.links(tenantId)]);
-  return {redirectUri,
+  return {redirectUri:redirectUri(tenantId),
    connection:connection?{issuer:connection.issuer,clientId:connection.clientId,enabled:connection.enabled,required:connection.required,tested:connection.testedAt!==null,version:connection.version}:null,
    domains:domains.map(item=>({domain:item.domain,verified:item.verified,recordName:`_wimblo.${item.domain}`,recordValue:`wimblo-verification=${item.token}`})),
    links};
@@ -168,12 +170,14 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   return authorize(connection,{purpose:'signin'});
  }
 
- async function callback({search,browser}){
+ async function callback({search,browser,workspace}){
   const params=new URLSearchParams(search),state=params.get('state');
   if(!state||!browser)return {ok:false,code:'expired'};
   const pending=await repository.takeSignIn({stateHash:hash(state),browserHash:hash(browser)});
   if(!pending)return {ok:false,code:'expired'};
   const {tenantId,purpose}=pending,test=purpose==='test';
+  // Checked before any token request: a code from one provider must never reach another's token endpoint.
+  if(workspace!==tenantId)return {ok:false,code:'expired'};
   const connection=await repository.connection(tenantId);
   if(!connection||connection.version!==pending.connectionVersion)return {ok:false,code:'changed',purpose};
   if(!test&&(!await usable(connection)||!await activeTenant(tenantId)))return {ok:false,code:'off',purpose};
@@ -185,7 +189,7 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   let claims;
   try{
    const config=await configuration(connection);
-   const current=new URL(redirectUri);current.search=params.toString();
+   const current=new URL(redirectUri(tenantId));current.search=params.toString();
    const tokens=await oidc.authorizationCodeGrant(config,current,{pkceCodeVerifier:verifier,expectedState:state,expectedNonce:nonce,idTokenExpected:true});
    claims=tokens.claims();
    // Some providers keep the address out of the ID token and give it only from userinfo.
@@ -207,18 +211,25 @@ export function createSsoService({repository,controlRepository,key,appOrigin,net
   const membership=(await controlRepository.listMemberships(identity.identityId)).find(item=>item.tenantId===tenantId);
   if(!membership||membership.status!=='active')return rejected('no_account',identity.identityId);
   if(!linked&&!await repository.link({tenantId,identityId:identity.identityId,issuer:connection.issuer,subject:claims.sub}))return rejected('mismatch',identity.identityId);
-  const authenticatedAt=new Date(Number.isSafeInteger(claims.auth_time)?Math.min(claims.auth_time*1000,time()):time());
+  // Without auth_time the provider may have reused an old session of its own, so the time of signing in is unknown.
+  const authenticatedAt=Number.isSafeInteger(claims.auth_time)?new Date(Math.min(claims.auth_time*1000,time())):null;
   await repository.record({tenantId,identityId:identity.identityId,action:'sso.signed_in'});
   return {ok:true,purpose,identity,tenantId,authenticatedAt};
  }
 
  return Object.freeze({
-  redirectUri,settings,saveConnection,savePolicy,removeConnection,addDomain,verifyDomain,removeDomain,unlink,startTest,start,callback,required,
+  settings,saveConnection,savePolicy,removeConnection,addDomain,verifyDomain,removeDomain,unlink,startTest,start,callback,required,
   async passwordMemberships(memberships,email){
    const flags=await Promise.all(memberships.map(membership=>required(membership,email)));
    return memberships.filter((membership,index)=>!flags[index]);
   },
   rememberChallenge:({challengeToken,tenantId,identityId,expiresAt})=>repository.saveChallenge({challengeHash:hash(challengeToken),tenantId,identityId,expiresAt:new Date(expiresAt)}),
-  challengeBinding:async challengeToken=>typeof challengeToken==='string'?repository.challenge(hash(challengeToken)):null
+  // Null only for a token single sign-on did not issue. A cancelled one is still bound, and can no longer be used.
+  async challengeBinding(challengeToken){
+   const bound=typeof challengeToken==='string'?await repository.challenge(hash(challengeToken)):null;
+   if(!bound)return null;
+   return {tenantId:bound.tenantId,identityId:bound.identityId,
+    usable:!bound.revoked&&await usable(await repository.connection(bound.tenantId))&&await activeTenant(bound.tenantId)};
+  }
  });
 }

@@ -33,6 +33,7 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
   return forbidden('No active tenant membership is available.');
  };
  // What follows proof of who someone is, whether a password or the workspace's own provider gave it.
+ // authenticatedAt is null when the provider did not say when the person signed in.
  const completeSignIn=async(account,{memberships,ssoTenantId=null,authenticatedAt=new Date()}={})=>{
   const held=memberships??await identityService.listActiveMemberships(account.identityId);
   const open=ssoTenantId?held.filter(item=>item.tenantId===ssoTenantId):await passwordMemberships(held,account.normalizedEmail);
@@ -46,7 +47,8 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
   }
   // mfaVerifiedAt records that sign-in is complete; an account with two-step off has no second step to complete.
   const done=factor.turnedOff&&!requiresTwoStep(held);
-  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:done?new Date():null,recentAuthenticatedAt:authenticatedAt,ssoTenantId});
+  const issued=await sessionService.issue({identity:account,membership,mfaVerifiedAt:done?new Date():null,// An unknown sign-in time is not recent, except to finish setting up two-step verification.
+    recentAuthenticatedAt:authenticatedAt??(done?new Date(0):new Date()),ssoTenantId});
   return {cookie:issued.cookie,body:done?{ok:true,csrfToken:issued.csrfToken}:{mfaEnrollmentRequired:true,csrfToken:issued.csrfToken}};
  };
  app.post('/api/auth/login',async(req,res)=>{
@@ -56,10 +58,14 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
   res.json(step.body);
  });
  app.post('/api/auth/mfa/verify',async(req,res)=>{
+  // Looked up first: a sign-in cancelled since must not fall through to what a password would allow.
+  const bound=sso?await sso.challengeBinding(req.body?.challengeToken):null;
+  const ended=()=>res.status(403).json({code:'SSO_ENDED',error:'Single sign-on changed while you were signing in. Start again.'});
+  if(bound&&!bound.usable)return ended();
   const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code).catch(reported(req,res));
   const held=await identityService.listActiveMemberships(verified.identity.identityId);
-  const bound=sso?await sso.challengeBinding(req.body?.challengeToken):null;
-  const ssoTenantId=bound?.identityId===verified.identity.identityId?bound.tenantId:null;
+  if(bound&&bound.identityId!==verified.identity.identityId)return ended();
+  const ssoTenantId=bound?.tenantId??null;
   const open=ssoTenantId?held.filter(item=>item.tenantId===ssoTenantId):await passwordMemberships(held,verified.identity.normalizedEmail);
   const membership=await sessionService.signInMembership(open);
   if(!membership)return noWorkspace(res,ssoTenantId||open.length?[]:held);
