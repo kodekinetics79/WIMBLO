@@ -10,14 +10,17 @@
 @media screen and (max-width:700px){
  .production-main{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
  .production-shell .prod-rail{padding-left:calc(12px + env(safe-area-inset-left));padding-bottom:env(safe-area-inset-bottom)}
+ /* Fundraising has ten sections: wrap them so none is hidden off the side. */
+ .production-main .fr-workspace .fr-tabs{flex-wrap:wrap;overflow:visible}
  .production-main .fr-workspace .fr-tabs button{min-width:44px}
- /* Wide tables become one card per row; phoneTables.js names each cell. */
+ /* Wide tables become one card per row; phoneTables.js names each cell.
+    The empty alt text keeps the printed column name out of the cell's spoken name; the hidden header already says it. */
  .production-main table[data-cards],.production-main table[data-cards]>:is(caption,tbody,tfoot){display:block;width:100%;min-width:0}
  .production-main table[data-cards]>thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .production-main table[data-cards]>:is(tbody,tfoot)>tr{display:block;margin-bottom:12px;padding:4px 12px;border:1px solid var(--line);border-radius:6px}
  .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;width:100%;padding:8px 0;border:0;text-align:right;white-space:normal;overflow-wrap:anywhere}
  .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td)>*{grid-column:2;justify-self:end}
- .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td)::before{content:attr(data-label);text-align:left;font-size:.75rem;font-weight:500;color:var(--muted)}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td)::before{content:attr(data-label);content:attr(data-label) / '';text-align:left;font-size:.75rem;font-weight:500;color:var(--muted)}
  .production-main table[data-cards]>:is(tbody,tfoot)>tr>[data-label='']{display:block;text-align:left}
  .production-main table[data-cards]>:is(tbody,tfoot)>tr>[data-label='']::before{content:none}
  /* The gift, pledge and grant cards: without this the table's title is squeezed into the first column. */
