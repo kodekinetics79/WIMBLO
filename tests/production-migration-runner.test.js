@@ -86,6 +86,7 @@ test('runtime hardening requires only the exact tenant and control function capa
    {role_name:roles.control,signature:'wimblo_platform.lock_first_owner_workspace(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.tenant_state(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.runnable_tenant_ids()'},
+   {role_name:roles.control,signature:'wimblo_platform.due_tenant_ids(text[],boolean,boolean)'},
    {role_name:roles.control,signature:'wimblo_platform.dead_letter_count()'},
    {role_name:roles.control,signature:'wimblo_platform.function_controls(uuid)'},
    {role_name:roles.control,signature:'wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)'},

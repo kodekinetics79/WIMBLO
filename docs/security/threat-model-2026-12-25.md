@@ -56,7 +56,7 @@ flowchart LR
 | Web to database | Two login roles, `sslmode=verify-full`: `prod/runtimeConfig.js:87-90`; grants: `pers/roles.js` |
 | Workspace to workspace | Forced RLS on `wimblo_current_tenant()`: `pers/migrations.js:42,188` |
 | Database owner functions | Fixed `search_path`, PUBLIC revoked; the tenant is the current one or is compared with it: `pers/migrations.js:939-947,1658-1664,3118-3129` |
-| Control-plane functions | `tenant_state`, `runnable_tenant_ids`, `dead_letter_count` are deliberately cross-tenant and granted to the control role only: `pers/migrations.js:411-433` |
+| Control-plane functions | `tenant_state`, `runnable_tenant_ids`, `due_tenant_ids`, `dead_letter_count` are deliberately cross-tenant and granted to the control role only: `pers/migrations.js:411-433` |
 
 The operator is trusted: a person holding the migration role can change anything.
 

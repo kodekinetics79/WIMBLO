@@ -8,6 +8,7 @@ import {createGivingRepository} from '../../server/production/giving/givingRepos
 import {createEventsRepository} from '../../server/production/eventsRepository.js';
 import {createEventsService} from '../../server/production/eventsService.js';
 import {createRegistrationService} from '../../server/production/registration/registrationService.js';
+import {MIGRATIONS} from '../../server/persistence/index.js';
 import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
 import {assertRowLevelSecurityEffective} from '../../server/persistence/roles.js';
 import {mergeFixture,backup,restoresEqual,funds} from './partyMergeFixture.js';
@@ -188,7 +189,7 @@ test('an upgrade from 103 frees the places and keeps who may run the public func
   WHERE proname IN ('wimblo_crm_event_page','wimblo_crm_event_online_guard') ORDER BY proname`);
  const before=await guards();
  assert.deepEqual(await available(repository,page.slug),[0,4]);
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[104,105,106,107,108,109]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),MIGRATIONS.slice(103).map(entry=>entry.version));
  assert.deepEqual(await guards(),before);
  assert.deepEqual(await available(repository,page.slug),[0,8]);
  assert.equal((await ask()).status,'confirmed');

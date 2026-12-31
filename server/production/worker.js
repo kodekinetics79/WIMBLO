@@ -29,6 +29,9 @@ export function createTenantIdCache(source,{ttlMs=DEFAULT_TENANT_CACHE_TTL_MS,no
   return loading;
  };
 }
+// The workspaces with something to do now, by the database's own list of what the worker does for one (migration 110).
+export const workspacesWithWork=({controlPool,kinds,notices=false,backups=false})=>()=>controlPool.withAdminSession(async session=>
+ (await session.query('SELECT tenant_id::text AS tenant_id FROM wimblo_platform.due_tenant_ids($1::text[],$2,$3) ORDER BY tenant_id',[kinds,notices,backups])).rows.map(row=>row.tenant_id));
 const handlerFor=(handlers,kind)=>handlers instanceof Map?handlers.get(kind):handlers?.[kind];
 const failure=error=>({errorCode:cause(error).code??'HANDLER_FAILED',errorDetail:['Job handler failed.',...Object.entries(cause(error)).map(([key,value])=>`${key}=${value}`)].join(' ')});
 
@@ -216,7 +219,8 @@ export async function startWorkerRuntime({config,repository,handlers={},reportSc
  let poolClose;const closePools=()=>poolClose??=Promise.allSettled(pools.map(pool=>pool.end()));
  try{await verify();}catch(error){await closePools();throw error;}
  const controller=new AbortController(),abort=()=>controller.abort();if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
- const execution=Promise.resolve().then(()=>run({repository,handlers,reportScheduleService,noticeService,backupScheduler,tenantIds,signal:controller.signal,concurrency:config.limits?.jobConcurrency??1,heartbeatIntervalMs,pollIntervalMs:config.limits?.jobIdlePollMs}));
+ // The list is of due work, so it is read on every idle poll: an older one would hold new work back.
+ const execution=Promise.resolve().then(()=>run({repository,handlers,reportScheduleService,noticeService,backupScheduler,tenantIds,signal:controller.signal,concurrency:config.limits?.jobConcurrency??1,heartbeatIntervalMs,pollIntervalMs:config.limits?.jobIdlePollMs,tenantCacheTtlMs:config.limits?.jobIdlePollMs}));
  const running=execution.catch(async error=>{controller.abort();signal?.removeEventListener?.('abort',abort);await closePools();throw error;});let closed=false;
  return {running,async close(){if(closed)return;closed=true;controller.abort();await running.catch(()=>{});signal?.removeEventListener?.('abort',abort);await closePools();}};
 }
@@ -226,7 +230,6 @@ export async function main(env=process.env,{createBackupStorage=createBackupStor
  const tenantPool=poolFromEnv(env,overrides),controlPool=controlPoolFromEnv(env,overrides),repository=createJobRepository({tenantPool,leaseMs:config.limits.jobLeaseMs});
  const auditService=createSensitiveAuditService({tenantPool});
  const crmRepository=createWorkerTaskRepository({tenantPool,crmRepository:createCrmRepository({tenantPool,jobRepository:repository,auditService})});
- const tenantIds=async()=>controlPool.withAdminSession(async session=>(await session.query('SELECT tenant_id::text AS tenant_id FROM wimblo_platform.runnable_tenant_ids() ORDER BY tenant_id')).rows.map(row=>row.tenant_id));
  const fundraisingRepository=await loadFundraisingRepository({tenantPool,jobRepository:repository,auditService});
  const grantsRepository=await loadGrantsRepository({tenantPool,jobRepository:repository,auditService});
  const moduleService=createModuleService({tenantPool,auditService});
@@ -236,7 +239,9 @@ export async function main(env=process.env,{createBackupStorage=createBackupStor
   const store=createBackupStorage(env);
   tenantBackups=createTenantBackupService({tenantPool,controlPool,jobRepository:repository,store,encryptionKey:config.backupEncryptionKey,maxBytes:config.tenantBackup.maxBytes});
  }
- const runtime=await startWorkerRuntime({config,repository,reportScheduleService,backupScheduler:tenantBackups,handlers:createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService,tenantBackups}),tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyPools({tenantPool,controlPool})});
+ const handlers=createProductionJobHandlers({crmRepository,fundraisingRepository,grantsRepository,moduleService,tenantBackups});
+ const tenantIds=workspacesWithWork({controlPool,kinds:Object.keys(handlers),backups:Boolean(tenantBackups)});
+ const runtime=await startWorkerRuntime({config,repository,reportScheduleService,backupScheduler:tenantBackups,handlers,tenantIds,pools:[controlPool,tenantPool],verify:()=>certifyPools({tenantPool,controlPool})});
  const shutdown=()=>runtime.close().catch(error=>{process.stderr.write(fatal('Wimblo worker shutdown failed',error));process.exitCode=1;});process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
  return runtime;
 }

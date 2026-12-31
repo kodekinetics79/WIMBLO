@@ -36,7 +36,7 @@ Web and worker startup also fail before listening or polling unless both databas
 - a non-superuser, non-`BYPASSRLS` tenant role with forced RLS on every tenant table;
 - a tenant role that can only read `tenants`, has no DELETE or table-clearing privilege on `object_metadata`, and cannot UPDATE its `legal_hold`, `retain_until` or `state` columns (`assertRowLevelSecurityEffective` in `server/persistence/roles.js`; these change only through the owner-controlled `wimblo_platform.object_lifecycle_update` function from migration 20, which rejects shortening retention, deleting a held or retained revision, illegal state transitions and any change after deletion);
 - a distinct least-privilege control-plane role with no tenant-business-table privileges;
-- control-role access to the audit sequence and `tenant_state`, `runnable_tenant_ids`, and `dead_letter_count` functions required at runtime.
+- control-role access to the audit sequence and `tenant_state`, `runnable_tenant_ids`, `due_tenant_ids`, and `dead_letter_count` functions required at runtime.
 - every required `SECURITY DEFINER` function is owned by a superuser or `BYPASSRLS` migration owner, so forced-RLS global lifecycle and readiness reads cannot silently disappear.
 
 Any verification, listener, or worker-loop failure must close every initialized database pool exactly once before the process exits. Repeated shutdown signals must remain idempotent.
