@@ -126,7 +126,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(env.PAYPAL_GIVING!=='sandbox')fail('SaaS production PAYPAL_GIVING must be sandbox or off.');
   if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
   paypalGiving=Object.freeze({monthly:env.GIVING_MONTHLY==='on'});
-  }
+ }
  // AI help is off unless this service has its own Anthropic key. Only the web process calls the provider.
  let ai=null;
  if(env.PROCESS_ROLE==='web'&&env.ANTHROPIC_API_KEY){
