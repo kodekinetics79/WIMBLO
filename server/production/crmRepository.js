@@ -1275,7 +1275,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
       if(typeof value!=='string'||value.length>1500)throw new Error();
       const parsed=JSON.parse(Buffer.from(value,'base64url').toString('utf8'));
       const validInstant=candidate=>typeof candidate==='string'&&!Number.isNaN(Date.parse(candidate))&&new Date(candidate).toISOString()===candidate;
-      if(parsed.tenantId!==tenant||parsed.subjectId!==subject||!validInstant(parsed.asOf)||!validInstant(parsed.lastAt)||parsed.lastAt>parsed.asOf||!Number.isInteger(parsed.lastRank)||parsed.lastRank<1||parsed.lastRank>5||typeof parsed.lastKey!=='string'||!UUID.test(parsed.lastKey)||!Number.isSafeInteger(parsed.lastVersion)||parsed.lastVersion<1)throw new Error();
+      if(parsed.tenantId!==tenant||parsed.subjectId!==subject||!validInstant(parsed.asOf)||!validInstant(parsed.lastAt)||parsed.lastAt>parsed.asOf||!Number.isInteger(parsed.lastRank)||parsed.lastRank<1||parsed.lastRank>6||typeof parsed.lastKey!=='string'||!UUID.test(parsed.lastKey)||!Number.isSafeInteger(parsed.lastVersion)||parsed.lastVersion<1)throw new Error();
       return parsed;
     }catch{persistenceFail(PERSISTENCE_CODES.INVALID,'Timeline cursor is invalid.');}
   }

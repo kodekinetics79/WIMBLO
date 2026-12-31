@@ -61,7 +61,7 @@ test('timeline cursor strictly rejects invalid timestamps, ranks, keys and versi
   {...valid,asOf:'not-a-date'},
   {...valid,lastAt:'2026-99-99T00:00:00.000Z'},
   {...valid,lastRank:0},
-  {...valid,lastRank:6},
+  {...valid,lastRank:7},
   {...valid,lastKey:'not-a-uuid'},
   {...valid,lastVersion:0},
   {...valid,lastAt:'2026-11-13T00:00:00.000Z'}

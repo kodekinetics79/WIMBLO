@@ -44,6 +44,15 @@ export async function runTexting({root,chrome}){
     await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name,exact:true}).click();
    };
 
+   // Texting needs a workspace time zone first.
+   assert.equal(await page.evaluate(async()=>{
+    const me=await(await fetch('/api/auth/me')).json();
+    const {settings}=await(await fetch('/api/crm/settings')).json();
+    const {version,brandingName,locale,defaultCurrency}=settings;
+    const response=await fetch('/api/crm/settings',{method:'PUT',headers:{'content-type':'application/json','x-csrf-token':me.csrfToken??''},
+     body:JSON.stringify({brandingName,locale,defaultCurrency,displayTimezone:'Europe/London',expectedVersion:version})});
+    return response.status;
+   }),200);
    // Settings: the token is write-only and the incoming address is shown.
    await menu('Workspace settings');
    const settings=page.getByRole('region',{name:'Texting',exact:true});

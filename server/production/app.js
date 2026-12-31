@@ -369,7 +369,9 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   checkoutLimit:rateLimit({limit:20})});
  if(resolved.volunteerApplicationService)installVolunteerApplicationPublicRoutes(app,{service:resolved.volunteerApplicationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:10}),dayLimit:rateLimit({limit:30,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>ipKey(req)+'|'+req.params.slug})});
  // The text provider posts a signed form. Many workspaces' reports arrive from the same few addresses.
- if(resolved.textingWebhooks)installTextingWebhookRoutes(app,{webhooks:resolved.textingWebhooks,rateLimit:rateLimit({limit:1200})});
+ if(resolved.textingWebhooks)installTextingWebhookRoutes(app,{webhooks:resolved.textingWebhooks,statusLimit:rateLimit({limit:1200}),
+  // A STOP must never wait behind delivery reports, or behind another workspace's messages.
+  inboundLimits:[rateLimit({limit:12000}),rateLimit({limit:1200,keyFor:req=>ipKey(req)+'|'+req.params.tenantId})]});
  // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
  if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:600})});
  if(resolved.donorPortalService)installDonorPortalPublicRoutes(app,{service:resolved.donorPortalService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),linkLimit:rateLimit({limit:20,rejectAtCapacity:true}),

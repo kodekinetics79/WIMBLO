@@ -3,7 +3,8 @@ import {signInAgain} from '../../shared/signInAgain.js';
 
 // The plain words for texting, shared by its screens.
 export const REASONS=Object.freeze({no_phone:'No usable phone number',unknown:'No permission recorded',withdrawn:'Asked not to be texted',
- held:'Contact is on hold',inactive:'Person or number is not active',shared_number:'Number shared with someone already counted'});
+ held:'Contact is on hold',inactive:'Person or number is not active',shared_number:'Number shared with someone already counted',
+ moved:'This number is no longer on that person\'s record',restored:'Closed when the workspace was restored from a backup'});
 export const STATES=Object.freeze({queued:'Waiting',attempted:'Unconfirmed',sent:'Sent',delivered:'Delivered',undelivered:'Not delivered',
  failed:'Refused by the text provider',not_sent:'Not sent, can be tried again',unconfirmed:'Unconfirmed, may have arrived',skipped:'Skipped',received:'Received'});
 export const STOPPED=Object.freeze({quietHours:'Paused for quiet hours. Continue after they end.',dailyLimit:'The daily limit is reached. Continue tomorrow.',

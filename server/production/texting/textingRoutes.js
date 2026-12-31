@@ -53,10 +53,10 @@ export function installTextingRoutes(app,{service,requireTenantSession,requireCs
 }
 
 // Public, signed by the provider. Installed before the JSON parser: the provider posts a form.
-export function installTextingWebhookRoutes(app,{webhooks,rateLimit}){
+export function installTextingWebhookRoutes(app,{webhooks,statusLimit,inboundLimits}){
  const form=express.urlencoded({extended:false,limit:'32kb',parameterLimit:100});
  const request=req=>({params:Object.fromEntries(Object.entries(req.body??{}).filter(([,value])=>typeof value==='string')),signature:req.get('x-twilio-signature')});
  const answer=(res,result)=>result?res.type('text/xml').send(twiml(result.reply)):res.status(403).json({error:'The request was not accepted.',code:'FORBIDDEN'});
- app.post('/sms-hooks/:tenantId/inbound',rateLimit,form,async(req,res)=>answer(res,await webhooks.inbound(req.params.tenantId,request(req))));
- app.post('/sms-hooks/:tenantId/status/:messageId',rateLimit,form,async(req,res)=>answer(res,await webhooks.status(req.params.tenantId,req.params.messageId,request(req))));
+ app.post('/sms-hooks/:tenantId/inbound',...inboundLimits,form,async(req,res)=>answer(res,await webhooks.inbound(req.params.tenantId,request(req))));
+ app.post('/sms-hooks/:tenantId/status/:messageId',statusLimit,form,async(req,res)=>answer(res,await webhooks.status(req.params.tenantId,req.params.messageId,request(req))));
 }

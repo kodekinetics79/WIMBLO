@@ -21,8 +21,10 @@ const noon=new Date(Date.now()-86400_000);noon.setUTCHours(12,0,0,0);
 const settingsBody=extra=>({expectedVersion:0,enabled:true,accountSid:SID,authToken:TOKEN,fromNumber:FROM,messagingServiceSid:'',
  countryCode:'1',quietStart:1260,quietEnd:540,dailyLimit:200,priceMicros:8300,helpReply:'Hope Fund. Reply STOP to opt out.',...extra});
 
-async function workspace(f){
+async function workspace(f,{zone='UTC'}={}){
  const w=await f.world({modules:['core','marketing']}),members={owner:w.context()};
+ const setZone=value=>f.owner.withAdminSession(s=>s.query("UPDATE wimblo_platform.tenant_modules SET config=config||jsonb_build_object('displayTimezone',$2::text) WHERE tenant_id=$1 AND module_key='core'",[w.tenantId,value]));
+ if(zone)await setZone(zone);
  const identityId=randomUUID();
  await f.owner.withAdminSession(async s=>{
   await s.query("INSERT INTO wimblo_platform.global_identities(identity_id,normalized_email,display_name,password_hash) VALUES($1,$2,'Sam Staff','fixture')",[identityId,`${identityId}@example.invalid`]);
@@ -57,7 +59,7 @@ async function workspace(f){
  const report=(messageId,params)=>hooks.status(w.tenantId,messageId,signed(`/sms-hooks/${w.tenantId}/status/${messageId}`,{AccountSid:SID,...params}));
  const messages=()=>w.q('SELECT * FROM sms_messages ORDER BY created_at,message_id');
  const audience=async()=>(await as('owner',auth=>definitions.saveAudience({auth,body:{requestId:randomUUID(),expectedVersion:0,name:'Everyone',partyType:'all',tag:null,list:null,giving:null}}))).audienceId;
- return {...w,as,time,outbox,logs,fake,service,hooks,save,phone,someone,consent,agreed,send,signed,inbound,report,messages,audience};
+ return {...w,as,time,outbox,logs,fake,service,hooks,setZone,save,phone,someone,consent,agreed,send,signed,inbound,report,messages,audience};
 }
 
 test('Single texts: off until set up, consent at send time, quiet hours, daily limit, no second send',async t=>{
@@ -252,6 +254,9 @@ test('Over HTTP: strict commands, signed provider posts, no session on the webho
   return {get:path=>c.get(path),put:(path,data)=>c.put(path,{data,headers}),post:(path,data)=>c.post(path,{data,headers})};
  };
  const owner=await login(accounts.desktop.owner),staff=await login(accounts.desktop.staff),viewer=await login(accounts.desktop.viewer);
+ const {settings:{version,brandingName,locale,defaultCurrency}}=await (await owner.get('/api/crm/settings')).json();
+ const zoned=await owner.put('/api/crm/settings',{brandingName,locale,defaultCurrency,displayTimezone:'Europe/London',expectedVersion:version});
+ assert.equal(zoned.status(),200,await zoned.text());
  const body=settingsBody({quietStart:0,quietEnd:0});
  assert.equal((await viewer.get('/api/texting/settings')).status(),403);
  assert.equal((await staff.put('/api/texting/settings',body)).status(),403);
@@ -281,4 +286,113 @@ test('Over HTTP: strict commands, signed provider posts, no session on the webho
  assert.match(await accepted.text(),/<Response><\/Response>/);
  assert.equal((await staff.post('/api/texting/messages',{requestId:randomUUID(),contactId:number.contactId,body:'Hi again'})).status(),409);
  assert.equal((await (await staff.get('/api/texting/inbox')).json()).conversations.length,1);
+
+ // A flood of delivery reports, or of posts for another workspace, never takes the room a STOP needs.
+ const flood=async path=>{let last;for(let n=0;n<=1200;n+=100)last=await Promise.all(Array.from({length:100},()=>provider.post(path,{form:{}})));return last.map(r=>r.status());};
+ assert.ok((await flood('/sms-hooks/elsewhere/status/x')).includes(429));
+ assert.ok((await flood('/sms-hooks/elsewhere/inbound')).includes(429));
+ const stop={...form,MessageSid:'SMreply2'};
+ assert.equal((await provider.post(new URL(inboundUrl).pathname,{form:stop,headers:{'x-twilio-signature':signatureFor(TOKEN,inboundUrl,stop)}})).status(),200);
+});
+
+test('Texting needs a time zone before it can be on',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f,{zone:null});
+ await assert.rejects(w.save(),refused(409,/time zone/));
+ const off=await w.save({enabled:false});
+ assert.equal(off.timeZone,null);
+ await w.setZone('America/New_York');
+ assert.equal((await w.save({expectedVersion:1})).timeZone,'America/New_York');
+});
+
+test('A reply goes only to someone who still holds the number and may be texted',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ await w.save();
+ const thread=phone=>w.as('staff',auth=>w.service.thread({auth,body:{phone}}));
+ // The person moved to another number.
+ const ada=await w.agreed('Ada Lee','+15550100001');
+ await w.inbound(ada.phone,'hello');
+ await w.q('UPDATE contact_points SET normalized_value=$2,display_value=$2,version=version+1 WHERE contact_id=$1',[ada.contactId,'+15550100011']);
+ await assert.rejects(w.send({phone:ada.phone}),refused(409,/no longer/));
+ assert.deepEqual([(await thread(ada.phone)).allowed,(await thread(ada.phone)).reason],[false,'moved']);
+ // The person is held, or has died.
+ const bo=await w.agreed('Bo Kim','+15550100002');
+ await w.inbound(bo.phone,'hello');
+ await w.q('UPDATE people SET is_deceased=true WHERE party_id=$1',[bo.partyId]);
+ await assert.rejects(w.send({phone:bo.phone}),refused(409,/not active/));
+ assert.equal((await thread(bo.phone)).reason,'inactive');
+ // A number nobody had when it wrote in, then given to someone who has died.
+ await w.inbound('+15550100003','START');
+ assert.equal((await thread('+15550100003')).allowed,true);
+ const cy=await w.someone('Cy Roe','(555) 010-0003');
+ await w.q('UPDATE people SET is_deceased=true WHERE party_id=$1',[cy.partyId]);
+ await assert.rejects(w.send({phone:'+15550100003'}),refused(409,/not active/));
+ assert.equal((await thread('+15550100003')).allowed,false);
+ assert.equal(w.outbox.length,0);
+});
+
+test('Only the person can undo their own STOP',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ await w.save();
+ const person=()=>w.as('staff',auth=>w.service.person({auth,partyId:ada.partyId}));
+ const ada=await w.someone('Ada Lee','+15550100001');
+ await w.consent(ada.contactId);
+ await w.inbound(ada.phone,'STOP');
+ assert.equal((await person()).numbers[0].stopped,true);
+ await assert.rejects(w.consent(ada.contactId),refused(409,/START/));
+ await assert.rejects(w.q(`INSERT INTO sms_consent_events(tenant_id,phone,version,action,source,reason,party_id,actor_identity_id)
+  VALUES($1,$2,99,'grant','staff','x',$3,$4)`,[w.tenantId,ada.phone,ada.partyId,w.identityId]),code('23514','sms_stopped'));
+ await w.consent(ada.contactId,'withdraw');
+ await assert.rejects(w.consent(ada.contactId),refused(409,/START/));
+ // The provider's own handling of START counts, whatever the person typed.
+ await w.hooks.inbound(w.tenantId,w.signed(`/sms-hooks/${w.tenantId}/inbound`,{AccountSid:SID,From:ada.phone,Body:'please resume',OptOutType:'START',MessageSid:'SMresume'}));
+ assert.equal((await person()).numbers[0].allowed,true);
+ assert.equal((await person()).numbers[0].stopped,undefined);
+ await w.consent(ada.contactId,'withdraw');await w.consent(ada.contactId);
+ await w.hooks.inbound(w.tenantId,w.signed(`/sms-hooks/${w.tenantId}/inbound`,{AccountSid:SID,From:ada.phone,Body:'no more',OptOutType:'STOP',MessageSid:'SMoptout'}));
+ assert.equal((await person()).numbers[0].stopped,true);
+});
+
+test('A signed STOP is still recorded after a token change or a disconnect',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ await w.save();
+ const inboundWith=(token,From,Body,MessageSid)=>{
+  const path=`/sms-hooks/${w.tenantId}/inbound`,params={AccountSid:SID,From,To:FROM,Body,MessageSid};
+  return w.hooks.inbound(w.tenantId,{params,signature:signatureFor(token,ORIGIN+path,params)});
+ };
+ const withdrawn=async()=>(await w.q("SELECT phone FROM sms_consent_events WHERE action='withdraw' ORDER BY phone")).map(row=>row.phone);
+ await w.save({expectedVersion:1,authToken:'fixture-auth-token-1111'});
+ assert.ok(await inboundWith(TOKEN,'+15550100001','STOP','SMa'));
+ // The old token is honoured for opting out only.
+ assert.equal(await inboundWith(TOKEN,'+15550100001','START','SMb'),null);
+ await w.save({expectedVersion:2,authToken:undefined,enabled:false,accountSid:'',fromNumber:''});
+ assert.ok(await inboundWith('fixture-auth-token-1111','+15550100002','stop','SMc'));
+ assert.equal(await inboundWith('fixture-auth-token-9999','+15550100003','STOP','SMd'),null);
+ assert.deepEqual(await withdrawn(),['+15550100001','+15550100002']);
+ assert.equal((await w.messages()).length,2);
+});
+
+test('A restored workspace has texting off and nothing left to send',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ await w.save();
+ await w.agreed('Ada Lee','+15550100001');
+ const audienceId=await w.audience();
+ await w.as('owner',auth=>w.service.start({auth,body:{requestId:randomUUID(),name:'Later',audienceId,version:1,body:'Soon.',expectedCount:1}}));
+ const kept=await backup(f,w.tenantId);
+ assert.equal(kept.dump.tenantData.sms_settings[0].enabled,false);
+ assert.deepEqual(kept.dump.tenantData.sms_messages.map(m=>[m.status,m.reason]),[['skipped','restored']]);
+ assert.equal((await w.messages())[0].status,'queued','the live workspace is untouched');
+ await restoresEqual(kept);
+});
+
+test('The timeline pages through a page that ends on a text',async t=>{
+ const f=await mergeFixture(t),w=await workspace(f);
+ await w.save();
+ const ada=await w.agreed('Ada Lee','+15550100001');
+ await w.send({contactId:ada.contactId});await w.send({contactId:ada.contactId,body:'Second'});
+ const items=[];let cursor=null;
+ do{
+  const page=await w.run(()=>f.repository.listTimeline({tenantId:w.tenantId,subjectId:ada.partyId,limit:1,cursor}));
+  items.push(...page.items);cursor=page.nextCursor;
+ }while(cursor);
+ assert.equal(items.filter(item=>item.kind==='text').length,2);
 });

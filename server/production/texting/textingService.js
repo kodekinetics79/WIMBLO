@@ -8,7 +8,7 @@ import {currentAudience} from '../marketingDefinitions.js';
 import {resolveParty} from '../partyGroup.js';
 import {OPTED_OUT_CODE} from './smsProvider.js';
 import {
- attemptedSince,blockReason,BLOCKED,contactsWithNumber,DEFAULT_SETTINGS,iso,messageView,missing,recordConsent,refuse,settingsOf,timeZoneOf
+ attemptedSince,blockReason,BLOCKED,contactsWithNumber,DEFAULT_SETTINGS,iso,messageView,missing,recordConsent,refuse,settingsOf,stoppedByThem,timeZoneOf
 } from './textingRepository.js';
 
 const BATCH=25,BATCH_MS=20_000,MAX_RECIPIENTS=5000,PAGE=25;
@@ -29,8 +29,13 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
   if(!smsProvider||!secrets||!settings.enabled)refuse('Texting is turned off. An owner or administrator can set it up in Texting settings.');
   return settings;
  }
- const zoneRefusal=async(ctx,settings)=>quietAt(new Date(ctx.at),await timeZoneOf(ctx),{start:settings.quiet_start,end:settings.quiet_end})
-  ?`It is quiet hours in your workspace. Texts can be sent after ${clock12(settings.quiet_end)}.`:null;
+ const NO_ZONE='Set your workspace time zone in Workspace settings before turning texting on. Quiet hours follow it.';
+ async function zoneRefusal(ctx,settings){
+  const zone=await timeZoneOf(ctx);
+  if(!zone)return NO_ZONE;
+  return quietAt(new Date(ctx.at),zone,{start:settings.quiet_start,end:settings.quiet_end})
+   ?`It is quiet hours in your workspace. Texts can be sent after ${clock12(settings.quiet_end)}.`:null;
+ }
  const credentials=(tenantId,settings)=>({accountSid:settings.account_sid,authToken:secrets.open(tenantId,settings.token_cipher),
   from:settings.from_number,messagingServiceSid:settings.messaging_service_sid});
 
@@ -55,14 +60,20 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
   if(body.fromNumber&&!from)invalid('Enter the sending number with its country code, like +15550101234.');
   const accountSid=body.accountSid||null,service=body.messagingServiceSid||null;
   if(body.enabled&&!(accountSid&&token&&(from||service)))refuse('Add the account SID, auth token and a sending number or messaging service first.');
+  if(body.enabled&&!await timeZoneOf(ctx))refuse(NO_ZONE);
+  // Keep the account being replaced, so a STOP it signs is still believed.
+  const replaced=row.account_sid&&row.token_cipher&&(accountSid!==row.account_sid||body.authToken&&body.authToken!==secrets.open(tenantId,row.token_cipher));
+  const prior=replaced?[row.account_sid,row.token_cipher]:[row.prior_account_sid??null,row.prior_token_cipher??null];
   const version=row.version+1;
   const values=[tenantId,body.enabled,accountSid,token,from,service,body.countryCode,body.quietStart,body.quietEnd,body.dailyLimit,
    body.priceMicros,body.helpReply||null,version,actor,at];
+  if(row!==DEFAULT_SETTINGS)values.push(...prior);
   await db.query(row===DEFAULT_SETTINGS?
    `/*sms:settings-new*/ INSERT INTO sms_settings(tenant_id,enabled,account_sid,token_cipher,from_number,messaging_service_sid,country_code,quiet_start,
      quiet_end,daily_limit,price_micros,help_reply,version,actor_identity_id,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::timestamptz)`:
    `/*sms:settings-save*/ UPDATE sms_settings SET enabled=$2,account_sid=$3,token_cipher=$4,from_number=$5,messaging_service_sid=$6,country_code=$7,
-     quiet_start=$8,quiet_end=$9,daily_limit=$10,price_micros=$11,help_reply=$12,version=$13,actor_identity_id=$14,updated_at=$15::timestamptz WHERE tenant_id=$1`,values);
+     quiet_start=$8,quiet_end=$9,daily_limit=$10,price_micros=$11,help_reply=$12,version=$13,actor_identity_id=$14,updated_at=$15::timestamptz,
+     prior_account_sid=$16,prior_token_cipher=$17 WHERE tenant_id=$1`,values);
   // Which settings changed, never their values.
   await ctx.audit(randomUUID(),'texting.settings_saved','texting_settings',tenantId,{version,enabled:body.enabled,tokenChanged:Boolean(body.authToken)});
   return readSettings(ctx,auth.membership.role);
@@ -77,7 +88,8 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
   for(const row of rows){
    const phone=toE164(row.normalized_value,countryCode);
    const reason=phone?await blockReason(ctx,phone,row.party_id,row.contact_id):'no_phone';
-   numbers.push({contactId:row.contact_id,partyId:row.party_id,display:row.display_value,phone,allowed:!reason,...(reason?{reason}:{})});
+   const stopped=Boolean(reason&&phone&&await stoppedByThem(ctx,phone));
+   numbers.push({contactId:row.contact_id,partyId:row.party_id,display:row.display_value,phone,allowed:!reason,...(reason?{reason}:{}),...(stopped?{stopped}:{})});
   }
   return numbers;
  }
@@ -104,6 +116,7 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
   if(action==='grant'){
    const block=await blockReason(ctx,phone,contact.party_id,contact.contact_id);
    if(block==='held'||block==='inactive')refuse(BLOCKED[block]);
+   if(await stoppedByThem(ctx,phone))refuse('They sent STOP. Only they can turn texts back on, by texting START to your number.');
   }
   await recordConsent(ctx,{phone,action,source:'staff',reason,partyId:contact.party_id,contactId,actor,at});
   await ctx.audit(randomUUID(),`texting.consent_${action==='grant'?'granted':'withdrawn'}`,'party',contact.party_id,{contactId});
@@ -137,6 +150,19 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
  }
  const readMessage=async(ctx,messageId)=>messageView((await ctx.db.query('/*sms:message*/ SELECT * FROM sms_messages WHERE tenant_id=$1 AND message_id=$2',[ctx.tenantId,messageId])).rows[0]);
 
+ // Who a reply to this number would reach: the person last in the conversation, only while they still hold it.
+ async function replyTarget(ctx,phone,countryCode){
+  const {db,tenantId}=ctx;
+  const {rows:[last]}=await db.query(`/*sms:last*/ SELECT party_id FROM sms_messages WHERE tenant_id=$1 AND phone=$2 AND status NOT IN ('queued','skipped')
+    ORDER BY created_at DESC,message_id LIMIT 1`,[tenantId,phone]);
+  if(!last)missing();
+  if(!last.party_id)return {phone,partyId:null,contactId:null};
+  // After a merge the reply belongs to the record the person is now.
+  const {survivorId}=await resolveParty(db,tenantId,last.party_id);
+  const holders=(await contactsWithNumber(ctx,phone,countryCode)).filter(c=>c.status==='active'&&c.survivor_id===survivorId);
+  return {phone,partyId:survivorId,contactId:holders.find(c=>c.party_id===survivorId)?.contact_id??null,moved:!holders.length};
+ }
+
  // To a person's number (contactId), or a reply to a number that wrote in (phone). requestId makes a repeat harmless.
  async function send({auth,body:{requestId,contactId=null,phone=null,body}}){
   const step=await core(auth,true,async ctx=>{
@@ -156,12 +182,8 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
     target={phone:toE164(contact.normalized_value,row.country_code),partyId:contact.party_id,contactId:contact.contact_id};
     if(!target.phone)refuse('This number cannot receive texts. Add it with its country code.');
    }else{
-    const {rows:[last]}=await db.query(`/*sms:last*/ SELECT party_id,contact_id FROM sms_messages WHERE tenant_id=$1 AND phone=$2
-     ORDER BY created_at DESC,message_id LIMIT 1`,[tenantId,phone]);
-    if(!last)missing();
-    const party=last.party_id?await resolveParty(db,tenantId,last.party_id):null;
-    // After a merge the reply belongs to the record the person is now.
-    target={phone,partyId:party?.survivorId??null,contactId:party&&!party.merged?last.contact_id:null};
+    target=await replyTarget(ctx,phone,row.country_code);
+    if(target.moved)refuse(BLOCKED.moved);
    }
    const quiet=await zoneRefusal(ctx,row);
    if(quiet)refuse(quiet);
@@ -201,9 +223,8 @@ export function createTextingService({smsProvider=null,secrets=null,appOrigin,lo
    ORDER BY created_at DESC,message_id LIMIT 100`,[tenantId,phone]);
   if(!rows.length)missing();
   await db.query(`/*sms:read*/ UPDATE sms_messages SET read_at=$3::timestamptz WHERE tenant_id=$1 AND phone=$2 AND direction='in' AND read_at IS NULL`,[tenantId,phone,at]);
-  const written=rows.find(row=>row.party_id)?.party_id??null;
-  const partyId=written?(await resolveParty(db,tenantId,written)).survivorId:null;
-  const reason=await blockReason(ctx,phone,partyId,null);
+  const target=await replyTarget(ctx,phone,(await settingsOf(ctx)).country_code),partyId=target.partyId;
+  const reason=target.moved?'moved':await blockReason(ctx,phone,partyId,target.contactId);
   return {phone,partyId,allowed:!reason,...(reason?{reason}:{}),messages:rows.map(messageView).reverse()};
  },'staff');
 

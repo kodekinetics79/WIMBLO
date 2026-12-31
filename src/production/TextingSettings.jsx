@@ -42,7 +42,8 @@ export default function TextingSettings({client,canWrite}){
    {field('Country code for numbers typed without one','countryCode',{inputMode:'numeric'})}
    {field('Quiet hours start','quietStart',{type:'time',required:true})}
    {field('Quiet hours end','quietEnd',{type:'time',required:true})}
-   <p className="texting-note">No texts are sent between these times ({data.timeZone}). Set both the same for none.</p>
+   <p className="texting-note">{data.timeZone?`No texts are sent between these times in your workspace's time zone, ${data.timeZone}, wherever the recipient is. Set both the same for none.`
+    :'Set your workspace time zone in Workspace settings before turning texting on. Quiet hours follow it.'}</p>
    {field('Most texts in 24 hours','dailyLimit',{type:'number',min:1,max:100000,required:true})}
    {field('Cost of one text part, in US dollars','price',{type:'number',min:0,max:10,step:'0.0001',required:true})}
    <label>Reply to HELP<textarea value={draft.helpReply} maxLength={320} disabled={!canWrite} onChange={event=>change({helpReply:event.target.value})}/></label>

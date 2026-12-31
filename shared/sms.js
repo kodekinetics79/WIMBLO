@@ -40,7 +40,7 @@ export function keywordOf(body){
  const word=String(body??'').trim().replace(/[.!]+$/,'').trim().toLowerCase();
  return Object.keys(WORDS).find(kind=>WORDS[kind].includes(word))??null;
 }
-export const withStopNotice=body=>/\bSTOP\b/.test(body)?body:`${body}\nReply STOP to opt out.`;
+export const withStopNotice=body=>/\b(reply|text)\s+STOP\b/i.test(body)?body:`${body}\nReply STOP to opt out.`;
 
 // start and end are minutes after midnight in the workspace time zone. The end is the first minute that is allowed.
 export function quietAt(at,timeZone,{start,end}){

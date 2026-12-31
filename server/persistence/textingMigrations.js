@@ -29,6 +29,9 @@ const TABLES=[
     price_micros integer NOT NULL DEFAULT 8300 CHECK (price_micros BETWEEN 0 AND 10000000),
     help_reply text CHECK (char_length(help_reply) BETWEEN 1 AND 320),
     version integer NOT NULL DEFAULT 1 CHECK (version>=1),
+    -- The account and token just replaced or disconnected. They can still prove an incoming STOP.
+    prior_account_sid text CHECK (prior_account_sid ~ '^AC[0-9a-fA-F]{32}$'),
+    prior_token_cipher text CHECK (char_length(prior_token_cipher)<=1000),
     actor_identity_id uuid NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(updated_at)),
     PRIMARY KEY (tenant_id),
@@ -81,7 +84,7 @@ const TABLES=[
     body text NOT NULL CHECK (char_length(body)<=1600),
     segments integer NOT NULL CHECK (segments>=0),
     status text NOT NULL CHECK (status IN ('queued','attempted','sent','delivered','undelivered','failed','not_sent','unconfirmed','skipped','received')),
-    reason text CHECK (reason IN ('held','inactive','withdrawn','unknown')),
+    reason text CHECK (reason IN ('held','inactive','withdrawn','unknown','restored')),
     provider_sid text CHECK (provider_sid ~ '^[A-Za-z0-9]{1,64}$'),
     error_code integer,
     actor_identity_id uuid,
@@ -116,9 +119,10 @@ const secure=name=>[
 ];
 
 // Why this number may not be texted, or NULL when it may. The one place that answers, for the app and the trigger.
-// A contact must be an active phone number of a current, living, not held person.
+// A contact must be an active phone number of a current, living, not held person. With no person named (a number
+// nobody had when it wrote in), nobody who holds the number now may be held, inactive or deceased.
 const block=`CREATE FUNCTION public.wimblo_crm_sms_block(p_phone text,p_party uuid,p_contact uuid) RETURNS text LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $fn$
- DECLARE tenant uuid:=public.wimblo_current_tenant(); refused integer;
+ DECLARE tenant uuid:=public.wimblo_current_tenant(); refused integer; digits text; code text; national text; holder uuid;
  BEGIN
   IF p_party IS NOT NULL THEN
    IF (public.wimblo_crm_party_group(p_party))[1] IN (SELECT public.wimblo_crm_held_parties()) THEN RETURN 'held'; END IF;
@@ -126,6 +130,18 @@ const block=`CREATE FUNCTION public.wimblo_crm_sms_block(p_phone text,p_party uu
      WHERE p.tenant_id=tenant AND p.party_id=(public.wimblo_crm_party_group(p_party))[1] AND p.status='active' AND p.import_retired_at IS NULL AND person.is_deceased IS NOT TRUE) THEN
     RETURN 'inactive';
    END IF;
+  ELSE
+   digits:=substr(p_phone,2);
+   code:=coalesce((SELECT s.country_code FROM public.sms_settings s WHERE s.tenant_id=tenant),'1');
+   national:=CASE WHEN left(digits,length(code))=code THEN substr(digits,length(code)+1) ELSE digits END;
+   FOR holder IN SELECT (public.wimblo_crm_party_group(c.party_id))[1] FROM public.contact_points c WHERE c.tenant_id=tenant AND c.type='phone'
+     AND c.status='active' AND c.import_retired_at IS NULL AND regexp_replace(c.normalized_value,'[^0-9]','','g')=ANY(ARRAY[digits,national,'0'||national,'00'||digits]) LOOP
+    IF holder IN (SELECT public.wimblo_crm_held_parties()) THEN RETURN 'held'; END IF;
+    IF NOT EXISTS(SELECT 1 FROM public.parties p LEFT JOIN public.people person ON person.tenant_id=p.tenant_id AND person.party_id=p.party_id
+      WHERE p.tenant_id=tenant AND p.party_id=holder AND p.status='active' AND p.import_retired_at IS NULL AND person.is_deceased IS NOT TRUE) THEN
+     RETURN 'inactive';
+    END IF;
+   END LOOP;
   END IF;
   IF p_contact IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.contact_points c WHERE c.tenant_id=tenant AND c.contact_id=p_contact
     AND c.party_id=p_party AND c.type='phone' AND c.status='active' AND c.import_retired_at IS NULL) THEN RETURN 'inactive'; END IF;
@@ -165,6 +181,13 @@ const guard=`CREATE FUNCTION public.wimblo_crm_sms_guard() RETURNS trigger LANGU
    -- A message from the person may answer without a signed-in member. A member records only their own entry.
    IF NEW.source='staff' AND (NEW.actor_identity_id IS DISTINCT FROM actor OR role NOT IN ('owner','admin','staff')) THEN
     RAISE EXCEPTION 'Recording consent requires active access' USING ERRCODE='42501';
+   END IF;
+   -- After the person's own STOP (or the provider's opt-out) only their START brings texts back.
+   IF NEW.source='staff' AND NEW.action='grant' AND EXISTS(SELECT 1 FROM public.sms_consent_events w
+     WHERE w.tenant_id=NEW.tenant_id AND w.phone=NEW.phone AND w.action='withdraw' AND w.source<>'staff'
+      AND NOT EXISTS(SELECT 1 FROM public.sms_consent_events s WHERE s.tenant_id=w.tenant_id AND s.phone=w.phone
+       AND s.action='grant' AND s.source='keyword' AND s.version>w.version)) THEN
+    RAISE EXCEPTION 'Only the person can opt back in' USING ERRCODE='23514',CONSTRAINT='sms_stopped';
    END IF;
    RETURN NEW;
   END IF;

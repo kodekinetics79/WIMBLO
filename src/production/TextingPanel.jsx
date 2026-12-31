@@ -28,7 +28,8 @@ export default function TextingPanel({client,partyId,timeZone,writable}){
   {number?<p>{number.display}: {number.allowed?'May be texted':REASONS[number.reason]??'May not be texted'}</p>:<p className="texting-note">Add a phone number to text this person.</p>}
   {number&&writable&&data.enabled?<>
    {number.allowed?<Compose key={number.contactId} client={client} target={{contactId:number.contactId}} priceMicros={data.priceMicros} onSent={reload}/>:null}
-   {number.phone&&!['held','inactive'].includes(number.reason)?<div className="texting-row">
+   {number.stopped?<p className="texting-note">They asked to stop by text. Only they can turn texts back on, by texting START to your number.</p>:null}
+   {number.phone&&!number.stopped&&!['held','inactive'].includes(number.reason)?<div className="texting-row">
     <label>{number.allowed?'They asked to stop. How do you know?':'They agreed to get texts. How do you know?'}<input value={reason} maxLength={300} onChange={event=>setReason(event.target.value)}/></label>
     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>answer(number.allowed?'withdraw':'grant')}>{number.allowed?'Record that they said no':'Record their consent'}</button>
    </div>:null}

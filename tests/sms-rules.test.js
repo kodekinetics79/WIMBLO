@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {alsoNeeded,functionFor} from '../server/production/functionCatalog.js';
 import {estimate,keywordOf,quietAt,segments,toE164,withStopNotice} from '../shared/sms.js';
 
 test('Phone numbers become E.164 or nothing',()=>{
@@ -46,4 +47,11 @@ test('Quiet hours use the workspace time zone and may cross midnight',()=>{
 test('A campaign message always says how to opt out',()=>{
  assert.equal(withStopNotice('Gala tonight'),'Gala tonight\nReply STOP to opt out.');
  assert.equal(withStopNotice('Text STOP to end these.'),'Text STOP to end these.');
+ assert.equal(withStopNotice('Reply stop to end these.'),'Reply stop to end these.');
+ assert.equal(withStopNotice('Meet at the bus STOP'),'Meet at the bus STOP\nReply STOP to opt out.','the word alone is not the notice');
+});
+
+test('Turning texting off stops campaigns too',()=>{
+ assert.deepEqual(alsoNeeded('/api/texting/campaigns/x/continue'),['core.texting']);
+ assert.equal(functionFor('/api/texting/campaigns').key,'marketing.texting');
 });

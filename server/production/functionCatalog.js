@@ -73,6 +73,7 @@ const ALSO=[
  [`service/cases/${P}/task`,'core.tasks'],[`events/${P}/registrations/${P}/follow-up`,'core.tasks'],
  [`membership/enrollments/${P}/follow-up`,'core.tasks'],
  [`volunteer/applications/${P}/approve`,'core.records'],
+ ['texting/campaigns','core.texting'],
  ['crm/directory/bulk','core.records'],['crm/imports','core.records'],['crm/merges','core.records']
 ].map(([route,key])=>[new RegExp(`^/api/${route}(?:/|$)`),key]);
 
