@@ -233,6 +233,7 @@ async function staleContact(page,staff,mobile,previous){
  await staff.reload();
  await navigate(staff,mobile,'People & organizations');
  await staff.locator('.party-list').getByRole('button').filter({hasText:party.displayName}).press('Enter');
+ await staff.locator('[data-action="edit"]').click();
  const editor=staff.getByRole('form',{name:'Edit relationship',exact:true});
  const revisedName='Riley Morgan revised';
  await editor.getByLabel('Display name',{exact:true}).fill(revisedName);

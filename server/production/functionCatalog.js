@@ -16,6 +16,7 @@ export const FUNCTIONS=Object.freeze([
  fn('core.settings','Workspace settings and custom fields','crm/settings','crm/fields'),
  fn('core.connections','Outside connections','crm/connection','v1'),
  fn('core.assistant','AI help','ai'),
+ fn('core.sso','Single sign-on','crm/sso'),
  fn('core.automations','Automations','automation'),
  fn('core.team','Team members, invitations and roles','auth/members','auth/invitations','auth/teams'),
  fn('sales.quotes','Quote drafts',`crm/opportunities/${P}/quote-drafts`),

@@ -8,6 +8,7 @@ import React from 'react';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {declined,saysNotSent} from './declined-support.js';
 
 const flush=()=>new Promise(done=>setImmediate(done));
 const pipeline={pipelineId:'p',name:'Sales',stages:[
@@ -593,6 +594,17 @@ test('an unconfirmed pipeline setup met by an old sign-in says to check before t
   const h=harness('PipelineSetup',{additional,client:{request:async()=>{if(++writes===1)throw new Error('Offline');throw staleSignIn();}},onVerify:async()=>{}});
   change(h.input('Pipeline name'),'Renewals');await h.submit();await h.submit();
   assert.match(h.html(),/Setup is still unconfirmed\./,'additional '+additional);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
-  assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+  assert.match(h.html(),/After confirming, check whether it was saved before trying again\./);
+ }
+});
+test('a cancelled confirmation leaves the opportunity, the new pipeline and the edited pipeline as they were',async()=>{
+ const h=await live(async()=>declined());
+ await h.button('Move opportunity').props.onClick();await flush();
+ saysNotSent(h.html());assert.doesNotMatch(h.html(),/could not confirm/i);assert.ok(h.button('Move opportunity'));
+ for(const props of [{},{pipeline:existing}]){
+  const setup=harness('PipelineSetup',{...props,client:{request:async()=>declined()}});
+  change(setup.input('Pipeline name'),'Spring');
+  await setup.submit();
+  saysNotSent(setup.html());assert.doesNotMatch(setup.html(),/could not confirm|Retry with the same settings|Reload the pipeline/i);
  }
 });

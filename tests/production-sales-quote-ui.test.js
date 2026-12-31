@@ -276,5 +276,5 @@ test('an unconfirmed quote save met by an old sign-in says to check before tryin
  const h=harness({respond:async(url,{method})=>{if(method!=='POST')return;if(++attempts===1)throw failure(503);throw staleSignIn();}});
  await start(h);h.change('quoteQuantity','17');await h.click('Save draft');await h.click('Retry save');
  assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));
- assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+ assert.match(h.html(),/After confirming, check whether it was saved before trying again\./);
 });

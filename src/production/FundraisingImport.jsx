@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 import FundraisingReceiptCheck from './FundraisingReceiptCheck.jsx';
 import FundraisingImportHistory from './FundraisingImportHistory.jsx';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
@@ -284,7 +284,10 @@ export default function FundraisingImport({client,access,currency,reference,refe
    setPending(false);invalidate();
   }catch(e){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(e.status)){
+   // Refused for an old sign-in: a first posting was not sent, and a retry leaves the earlier one unknown.
+   const refused=notSent(e,pending);
+   if(refused){setError(refused);}
+   else if([400,401,403,404,409].includes(e.status)){
     invalidate();setPending(false);setError(issue(e));
    }else{
     setPending(true);setError('Posting is unconfirmed. Retry the same batch or review the identical file after reloading. Do not change its references.');
@@ -294,7 +297,7 @@ export default function FundraisingImport({client,access,currency,reference,refe
  if(saved)return <section className="gift-import" aria-label="Import confirmation">
   <h2 ref={heading} tabIndex={-1}>{saved.replayed?'Import already posted':`${terms.gift.plural} posted`}</h2>
   <ImportSteps step={2}/>
-  {saved.replayed?<p className="fr-note">Original posting snapshot. Pledge balances and tax receipt status reflect that posting. Check {terms.gift.plural} and Pledges for current records.</p>:null}
+  {saved.replayed?<p className="fr-note">These are the figures from when this file was first posted. Pledge balances and tax receipt status reflect that posting. Check {terms.gift.plural} and Pledges for current records.</p>:null}
   <p>Batch ID <code>{saved.batchId}</code></p>
   <Summary result={saved}/>
   <FundraisingImportHistory client={client} access={access} currency={currency}/>

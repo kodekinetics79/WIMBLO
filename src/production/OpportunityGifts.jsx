@@ -4,7 +4,7 @@ import {createOpportunityGiftsApi,linkCommand,unlinkCommand} from './Opportunity
 import {formatMoney} from './fundraisingMoney.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {SIGN_IN_AGAIN,unconfirmedSignIn} from '../../shared/signInAgain.js';
+import {SIGN_IN_AGAIN,notSent} from '../../shared/signInAgain.js';
 
 const gone=status=>status===401||status===403||status===404;
 const ACCESS='Check your sign-in and access to Sales and Fundraising.';
@@ -65,7 +65,7 @@ export function GiftsPanel({client,opportunity,admin,readOnly,locale}){
    if([400,401,403,404,409].includes(err?.status)&&!(pending&&err.code===SIGN_IN_AGAIN)){
     setPending(null);setForm(null);reload();
     setError(['CONFLICT_REFUSED',SIGN_IN_AGAIN,'PARTY_MERGED',...SWITCHED].includes(err.code)?err.message:gone(err.status)?ACCESS:`Check the ${one} or pledge and try again.`);
-   }else{setPending(command);setError(unconfirmedSignIn(err)||'Save unconfirmed. Retry this exact request to check the change.');}
+   }else{const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry this exact request to check the change.');}
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
  }
  function submit(event){

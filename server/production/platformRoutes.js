@@ -26,7 +26,7 @@ const OUTCOMES={
  refused:[401,'SIGNED_OUT','Sign in again.']
 };
 
-export function installPlatformRoutes(app,{passwordResetService=null,controlPool,identityService,mfaService,appOrigin,securityEvent=()=>{},refusedEvent=()=>{},clock=Date.now}){
+export function installPlatformRoutes(app,{passwordResetService=null,controlPool,identityService,mfaService,sso=null,appOrigin,securityEvent=()=>{},refusedEvent=()=>{},clock=Date.now}){
  const query=(sql,values)=>controlPool.withAdminSession(async session=>(await session.query(sql,values)).rows);
  const now=()=>new Date(typeof clock==='function'?clock():Date.now());
  const record=(action,identityId,actorIdentityId)=>query(
@@ -83,6 +83,8 @@ export function installPlatformRoutes(app,{passwordResetService=null,controlPool
 
  app.post('/api/platform/verify',async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
+  // A challenge single sign-on issued, cancelled or not, never stands in for the operator's password.
+  if(await sso?.challengeBinding(req.body?.challengeToken))return badCredentials(req,res,'mfa_failed');
   const verified=await mfaService.verifyChallenge(req.body?.challengeToken,req.body?.code)
    .catch(async error=>{
     securityEvent(req,res,error);

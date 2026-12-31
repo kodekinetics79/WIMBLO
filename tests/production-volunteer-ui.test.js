@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createVolunteerApi,volunteerCommand,volunteerAccess,verifyVolunteerSave} from '../src/production/VolunteerApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='VolunteerWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -265,4 +266,10 @@ test('a plain refresh after a verified save does not repeat its notice',async()=
  find(h.tree(),n=>n.type.name==='OpportunityDetail').props.refresh();await tick();
  assert.ok(find(h.tree(),n=>n.type.name==='OpportunityDetail'));
  assert.equal(notice(),undefined);
+});
+test('a volunteer change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=reply=>setup('VolunteerDialog',reply,{...props,action:'close',onSaved(){}},'VolunteerDialog');
+ const h=open(declined);await h.submit();saysNotSent(h.html());
+ const lost=open((path,options,n)=>n===1?fail(0):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

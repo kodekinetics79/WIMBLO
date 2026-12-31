@@ -1,8 +1,8 @@
-// AI help (110): whether a workspace's owner turned it on, and a count of each use. No request or answer text is stored.
+// AI help (112): whether a workspace's owner turned it on, and a count of each use. No request or answer text is stored.
 // To renumber: change VERSION here and the version-pinned tests.
 import {driftCheck,repin} from './partyMergeMigrations.js';
 
-const VERSION=110;
+const VERSION=112;
 const TABLES=['ai_settings','ai_usage'];
 
 const settings=`CREATE TABLE ai_settings(

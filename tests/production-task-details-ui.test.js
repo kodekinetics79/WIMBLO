@@ -69,7 +69,8 @@ test('a linked follow-up can only be reassigned to an active CRM writer', async 
 test('saved fields, labelled controls, local zone and exact subminute dates render without fetching', () => {
   const client = api(), h = harness(client);
   assert.match(markup(h), /America\/New_York/);
-  assert.match(markup(h), /Saved version 3/);
+  assert.match(markup(h), /data-version="3"/);
+  assert.doesNotMatch(markup(h), /Saved version/);
   assert.ok(markup(h).includes('Reminders appear in this record’s timeline.'));
   for (const name of ['title', 'details', 'status', 'ownerIdentityId', 'dueAt', 'reminderAt']) assert.ok(field(h, name), name);
   assert.equal(field(h, 'dueAt').props.type, 'datetime-local');

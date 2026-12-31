@@ -169,7 +169,11 @@ export default function WorkspaceConnection({client,role,timeZone,locale}) {
           update(token,{connection:result.connection,...page,notice:done[action],focus:'message'});
         }
       }
-    }catch(cause){update(token,{...initial,error:failure(cause,true),focus:'message'});}
+    }catch(cause){
+      // Refused for an old sign-in: nothing was changed, so the connection and the review stay.
+      if(signInAgain(cause))update(token,{review,error:signInAgain(cause),focus:'message'});
+      else update(token,{...initial,error:failure(cause,true),focus:'message'});
+    }
   }
   function control(action,row) {
     const key=row?.eventId||action;

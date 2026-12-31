@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {definitionCommand,createDefinitionsApi} from '../src/production/MarketingDefinitionsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='MarketingWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -194,4 +195,11 @@ test('a preview can name who is left out and why, without their address, and rej
  assert.equal(h.calls.at(-1).path,'/marketing/audiences/'+audience.audienceId+'/excluded?version=1&page=1');
  assert.match(h.html(),/No email address · 1, Said no · 1/);assert.match(h.html(),/Cy/);assert.match(h.html(),/Di/);
  assert.doesNotMatch((await open({...left,reasons:[left.reasons[0]]})).html(),/Cy/);
+});
+test('a definition change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=async()=>{const h=definitions(()=>listing([template],'templates'),{kind:'templates'});await h.mount();h.click('Approve template');return h;};
+ const f=dialog(await open(),declined);await f.submit();saysNotSent(f.html());
+ let tries=0;
+ const lost=dialog(await open(),()=>++tries===1?fail(503):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

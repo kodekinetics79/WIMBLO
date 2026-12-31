@@ -1,4 +1,4 @@
-// AI help (migration 110) against real PostgreSQL: the owner's setting and its audit, a monthly limit that parallel requests
+// AI help (migration 112) against real PostgreSQL: the owner's setting and its audit, a monthly limit that parallel requests
 // cannot pass, two tenants, what the application role may not change, and backup and restore.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,7 +53,7 @@ test('the setting, the monthly limit and the usage records stay inside their own
  await restoresEqual(await backup(f,a.tenantId));
 });
 
-test('migration 110 asks for no grant on what already exists, and drafting obeys holds and deceased as the person asking',async t=>{
+test('migration 112 asks for no grant on what already exists, and drafting obeys holds and deceased as the person asking',async t=>{
  const f=await mergeFixture(t);
  const admin=(sql,values=[])=>f.owner.withAdminSession(s=>s.query(sql,values)).then(result=>result.rows);
  // Between the migration committing and the grant step, the application role has nothing on the new tables.

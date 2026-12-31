@@ -26,6 +26,9 @@ try{
  }else if(process.argv.includes('--password-reset')){
   const {runPasswordReset}=await import('../tests/e2e/password-reset.mjs');
   console.log('PASSWORD_RESET_RESULT '+JSON.stringify(await runPasswordReset({root,chrome})));
+ }else if(process.argv.includes('--phone-app')){
+  const {runPhoneApp}=await import('../tests/e2e/phone-app.mjs');
+  console.log('PHONE_APP_RESULT '+JSON.stringify(await runPhoneApp({root,chrome})));
  }else if(process.argv.includes('--workspace-guide')){
   const {runWorkspaceGuide}=await import('../tests/e2e/workspace-guide.mjs');
   console.log('WORKSPACE_GUIDE_RESULT '+JSON.stringify(await runWorkspaceGuide({root,chrome})));
@@ -209,6 +212,9 @@ try{
  }else if(process.argv.includes('--ai-help')){
   const {runAiHelp}=await import('../tests/e2e/ai-help.mjs');
   console.log(`AI_HELP_RESULT ${JSON.stringify(await runAiHelp({root,chrome}))}`);
+ }else if(process.argv.includes('--single-sign-on')){
+  const {runSingleSignOn}=await import('../tests/e2e/single-sign-on.mjs');
+  console.log(`SINGLE_SIGN_ON_RESULT ${JSON.stringify(await runSingleSignOn({root,chrome}))}`);
  }else if(process.argv.includes('--household')){
   const {runHousehold}=await import('../tests/e2e/household.mjs');
   console.log(`HOUSEHOLD_RESULT ${JSON.stringify(await runHousehold({root,chrome}))}`);

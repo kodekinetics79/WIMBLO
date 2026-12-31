@@ -7,6 +7,7 @@ import React from 'react';
 import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createMembershipApi,memberCommand,nextDay,renewable,accessFor} from '../src/production/MembershipApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='MembershipWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -319,4 +320,13 @@ test('when Payments is off the unpaid view says status is unknown and claims not
  await h.mount();await h.click('Attention');await h.click('Unpaid dues');
  assert.match(h.html(),/cannot tell which dues are unpaid/);assert.doesNotMatch(h.html(),/No enrollments need attention|Dues unpaid since/);
  await assert.rejects(createMembershipApi({request:async()=>({view:'overdue',asOf,page:1,hasMore:false,enrollments:[]})}).attention('overdue',1));
+});
+test('a membership change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=async reply=>{const h=session(path=>data(path,term));await h.mount();await h.click('Open enrollment');h.click('Renew membership');
+  const f=dialog(h,(path,opts)=>opts.method==='POST'?reply():plans(plan));await f.mount();
+  input(f,'endsOn',renewed.endsOn);input(f,'reason',reason);await f.submit();return f;};
+ saysNotSent((await open(declined)).html());
+ let tries=0;
+ const lost=await open(()=>++tries===1?fail(503):declined());
+ await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

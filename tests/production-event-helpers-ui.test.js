@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createHelperApi,accessCommand,scanCommand} from '../src/production/EventHelperApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,page){
  const entry=fileURLToPath(new URL('../src/production/EventHelpers.jsx',import.meta.url));
@@ -236,4 +237,22 @@ test('a populated assignment list quietly rechecks locations and drops revoked e
   assert.doesNotMatch(h.html(),/Town hall|Library weekend/);
   assert.match(h.html(),timeout?/Could not verify event access/:/No assigned events/);
  }
+});
+
+test('a check-in not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const h=setup('HelperDialog',declined,{event,attendee:person,onDone(){}});await h.submit();saysNotSent(h.html());
+ const lost=setup('HelperDialog',n=>n===1?fail(0):declined(),{event,attendee:person,onDone(){}});
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
+});
+// A request waiting for the person to confirm their sign-in has not failed: hide the names, keep waiting.
+const held=reply=>{let release,calls=0;const signals=[],client={awaitingSignIn:()=>Boolean(release),
+ request:(path,options)=>{signals.push(options?.signal);const value=reply(++calls,path,options);
+  return value===undefined?new Promise(done=>{release=answer=>{release=undefined;done(answer);};}):Promise.resolve(value);}};
+ return {client,signals,release:value=>release(value)};};
+test('a roster check waiting for the sign-in confirmation hides names and loads when it is confirmed',async()=>{
+ const page=visibility(),wait=held(n=>n===1?{events:[event]}:n===2?roster:undefined);
+ const h=setup('HelperSession',()=>{},{client:wait.client},page);await h.mount();await h.click('Open '+event.name);
+ page.run(30000);page.run(8000);await tick();
+ assert.equal(wait.signals[2].aborted,false);assert.doesNotMatch(h.html(),/Avery Blake|Could not verify/);
+ wait.release(roster);await tick();assert.match(h.html(),/Avery Blake/);
 });

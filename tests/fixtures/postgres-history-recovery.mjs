@@ -12,7 +12,9 @@ const SEPARATE_TABLES=new Set(['tenants','records','users','settings','audit_ent
  'wimblo_platform.core_roles','wimblo_platform.core_teams','wimblo_platform.core_team_members',
  'wimblo_platform.memberships','wimblo_platform.invitations','wimblo_platform.opaque_sessions','wimblo_platform.control_audit',
  // Operator-held controls, like suspension: a workspace's own role cannot read them, so its backup does not carry them.
- 'wimblo_platform.tenant_function_controls']);
+ 'wimblo_platform.tenant_function_controls',
+ // Sign-in set-up belongs to the control plane, like memberships: a workspace backup never carries provider secrets or domain claims.
+ 'wimblo_platform.sso_connections','wimblo_platform.sso_domains','wimblo_platform.sso_identity_links','wimblo_platform.sso_sign_ins','wimblo_platform.sso_challenges']);
 const KEY='d'.repeat(64);
 const HISTORY=['fundraising_gift_adjustments','wimblo_platform.sensitive_audit'];
 async function rowsOf(pool,table,tenantId){

@@ -1,0 +1,38 @@
+/* Phone and touch fixes that cut across screens. Layout for one module belongs in that module's stylesheet. */
+@media (pointer:coarse) and (max-width:900px){
+ /* iOS zooms the whole page on focusing a field with smaller text, and does not zoom back. */
+ input:not([type=checkbox],[type=radio]),select,textarea{font-size:16px!important}
+ summary{min-height:44px;padding-block:12px}
+ /* Tick boxes are tapped through their label or cell. */
+ label:has(>input[type=checkbox],>input[type=radio]){min-height:44px!important;min-width:44px!important}
+ .directory-row-title button.directory-name,button.perf-link,.constituent-import-template>a{display:inline-flex;align-items:center;min-height:44px!important;min-width:44px}
+}
+@media screen and (max-width:700px){
+ .production-main{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+ .production-shell .prod-rail{padding-left:calc(12px + env(safe-area-inset-left));padding-bottom:env(safe-area-inset-bottom)}
+ /* Fundraising has ten sections: wrap them so none is hidden off the side. */
+ .production-main .fr-workspace .fr-tabs{flex-wrap:wrap;overflow:visible}
+ .production-main .fr-workspace .fr-tabs button{min-width:44px}
+ /* Wide tables become one card per row; phoneTables.js names each cell.
+    The empty alt text keeps the printed column name out of the cell's spoken name; the hidden header already says it. */
+ .production-main table[data-cards],.production-main table[data-cards]>:is(caption,tbody,tfoot){display:block;width:100%;min-width:0}
+ .production-main table[data-cards]>thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr{display:block;margin-bottom:12px;padding:4px 12px;border:1px solid var(--line);border-radius:6px}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;width:100%;padding:8px 0;border:0;text-align:right;white-space:normal;overflow-wrap:anywhere}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td)>*{grid-column:2;justify-self:end}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr>:is(th,td)::before{content:attr(data-label);content:attr(data-label) / '';text-align:left;font-size:.75rem;font-weight:500;color:var(--muted)}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr>[data-label='']{display:block;text-align:left}
+ .production-main table[data-cards]>:is(tbody,tfoot)>tr>[data-label='']::before{content:none}
+ /* The gift, pledge and grant cards: without this the table's title is squeezed into the first column. */
+ .production-main :is(.fr-gifts,.fr-pledges) .fr-table>caption{display:block;width:100%}
+ .fr-dialog{max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+ /* The grant cards share the gift list's card layout, which labels cells by position: name the grant columns. */
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>th::before{content:'Grant'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(2)::before{content:'Funder'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(3)::before{content:'Stage'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(4)::before{content:'Requested'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(5)::before{content:'Awarded'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(6)::before{content:'Deadline'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(7)::before{content:'Next milestone'}
+ .fr-gifts.gr-pipeline .fr-table:not(.fr-nested)>tbody>tr>td:nth-child(8)::before{content:none}
+}

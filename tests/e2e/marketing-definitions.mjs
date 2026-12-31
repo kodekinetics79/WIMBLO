@@ -21,6 +21,7 @@ async function read(pending,status=200){
 
 async function contact(page,name,value){
  const person=await createParty(page,'person',name);
+ await page.locator('[data-action="contact"]').click();
  const form=page.getByRole('form',{name:'Add contact',exact:true});
  await form.getByLabel('Contact value',{exact:true}).fill(value);
  await form.getByLabel('Primary contact',{exact:true}).check();

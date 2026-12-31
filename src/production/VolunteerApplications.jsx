@@ -124,7 +124,7 @@ export function VolunteerApplications({client,write,admin,locale,timeZone}){
    {manage&&data.page?<details><summary>Page settings</summary><div className="ev-stack">
     <form className="ev-actions" onSubmit={event=>{event.preventDefault();return setPage({dailyLimit:Number(limit??data.page.dailyLimit)},'Saved the daily limit.');}}>
      <label>Waiting applications to accept in a day
-      <input type="number" min="1" max="10000" required value={limit??data.page.dailyLimit??''} onChange={event=>setLimit(event.target.value)}/></label>
+      <input type="number" inputMode="numeric" min="1" max="10000" required value={limit??data.page.dailyLimit??''} onChange={event=>setLimit(event.target.value)}/></label>
      <button type="submit" className="prod-secondary" disabled={busy}>Save limit</button>
     </form>
     {choice?.id==='address'?<div className="ev-info" role="group" aria-label="Get a new address">

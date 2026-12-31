@@ -16,6 +16,9 @@
 .party-workspace .party-list button.active .party-avatar{background:var(--paper)}
 .party-workspace .constituent-directory-detail{gap:0;min-width:0}
 .party-workspace .constituent-party-id{margin:0 0 1rem;color:var(--muted);font-size:.8125rem}
+.party-workspace .copy-record-id{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem}
+.party-workspace .copy-record-id button.prod-quiet{background:transparent;border-color:transparent;color:var(--river)}
+.party-workspace .copy-record-id button.prod-quiet:enabled:hover{background:var(--selected-context);border-color:transparent}
 .party-workspace .prod-empty{min-height:0;border:0;border-top:1px solid var(--line);background:transparent;padding:1.5rem 0;place-content:start}
 @container (max-width:850px){
  .party-workspace .party-layout{grid-template-columns:minmax(0,1fr);gap:1.5rem}

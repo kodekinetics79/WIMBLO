@@ -13,7 +13,7 @@ Set these on the **web** service only. The worker never calls the provider.
 | `AI_MODEL` | Optional. A Claude model ID. The default is `claude-opus-5-6`. |
 | `AI_MONTHLY_CEILING` | Optional. The most requests any one workspace can make in a calendar month (UTC). Default 1000, 1 to 100000. |
 
-`render.yaml` does not set any of them; add them to the web service by hand. Schema 110 must be in place first.
+`render.yaml` does not set any of them; add them to the web service by hand. Schema 112 must be in place first.
 
 Before setting the key:
 

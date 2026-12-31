@@ -133,6 +133,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       update(token, {busy: '', views: [view, ...token.state.views], viewName: '', notice: 'Private view saved.', focus: 'notice'});
     } catch (cause) {
       if (!current(token)) return;
+      // Refused for an old sign-in: nothing was saved, so there is nothing to check.
+      if (signInAgain(cause)) return fail(signInAgain(cause));
       fail(cause?.status === 409 ? 'This view could not be saved. Check for a duplicate name or the 50-view limit.'
         : 'We couldn’t confirm the save. Check your private views before trying again.');
       await fetchViews(token);
@@ -149,8 +151,9 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       if (result?.removed !== true) throw new Error();
       update(token, {busy: '', views: token.state.views.filter(row => row !== view), removing: null,
         notice: 'Private view removed.', focus: 'notice'});
-    } catch {
+    } catch (cause) {
       if (!current(token)) return;
+      if (signInAgain(cause)) return fail(signInAgain(cause));
       fail('Removal could not be confirmed. Check the refreshed list of private views.', {removing: null});
       await fetchViews(token);
     }
@@ -186,7 +189,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       }
       update(token, {busy: '', review: {preview, body}, focus: 'review'});
     } catch (cause) {
-      if (forbidden(cause)) return invalidate(signInAgain(cause) || 'Check your access and sign in again before previewing changes.');
+      if (signInAgain(cause)) return fail(signInAgain(cause));
+      if (forbidden(cause)) return invalidate('Check your access and sign in again before previewing changes.');
       if (cause?.status === 409 || cause?.status === 404)
         return invalidate('The records or your access changed. Reload the results and review a new selection.');
       fail('We couldn’t preview these changes. Check the selection and try again.');
@@ -204,7 +208,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
       await fetchRows(token, token.state.applied, 0,
         'Changes saved. ' + result.changedCount + ' changed, ' + result.unchangedCount + ' unchanged.', 'notice');
     } catch (cause) {
-      if (forbidden(cause)) return invalidate(signInAgain(cause) || 'Check your access and sign in again. Reload the results before trying again.');
+      if (signInAgain(cause)) return fail(signInAgain(cause));
+      if (forbidden(cause)) return invalidate('Check your access and sign in again. Reload the results before trying again.');
       invalidate(cause?.status === 409 ? 'The review expired or the records changed. Reload the results and preview again.'
         : 'We couldn’t confirm the changes. Reload the results and check the records before trying again.');
     }

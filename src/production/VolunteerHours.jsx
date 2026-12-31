@@ -8,7 +8,7 @@ import {timeField,utcWall,zoneOf} from './workspaceTime.js';
 import './VolunteerHours.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 function Interval({row,locale,timeZone}){
  return <span><time dateTime={row.startsAt}>{volunteerTime(row.startsAt,locale,timeZone)}</time> – <time dateTime={row.endsAt}>{volunteerTime(row.endsAt,locale,timeZone)}</time></span>;
@@ -64,7 +64,7 @@ export function HourDialog(props){
    if(signal.aborted)return;
    if([401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    if(err?.status===400){setPending(null);setError('Check the service dates, whole minutes and reason before submitting again.');}
-   else{setPending(request);setError('Save unconfirmed. Retry this exact request to verify the result.');}
+   else{const held=notSent(err,pending);if(!held)setPending(request);setError(held||'Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved(request.command,result);
  }
@@ -146,7 +146,7 @@ export function HourCard({signup,shift,record,identityId,access,locale,timeZone,
 }
 
 function message(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access. Only a different owner or administrator can review a submission.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access. Only a different owner or administrator can review a submission.';
  if(status===409)return 'Check that the service has ended and falls within the shift. Refresh the opportunity to verify the latest signup and review status.';
  return 'Could not verify service hours. Refresh the opportunity to check the latest signups.';
 }

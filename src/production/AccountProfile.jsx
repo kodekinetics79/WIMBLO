@@ -1,11 +1,12 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {zonedTime} from './workspaceTime.js';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const roles={owner:'Owner',admin:'Administrator',staff:'Member',viewer:'Viewer',helper:'Event helper'};
 const nameProblem=name=>!name?'Enter a display name.':name.length>200?'Use 200 characters or fewer.':/\p{Cc}/u.test(name)?'Remove line breaks, tabs and other control characters.':'';
 const refusal=status=>status===400?'Check the display name.'
  :status===429?'Too many attempts. Wait up to 15 minutes before trying again.'
- :status===403?'Sign out and sign in again, then retry. A recent sign-in is required.'
+ :status===403?'This request was refused. Reload the page and try again.'
  :'The change could not be confirmed. Reload the page to check before retrying.';
 
 // The signed-in person's own profile and sessions. Children sit under the session list, beside what they act on.
@@ -32,7 +33,7 @@ export default function AccountProfile({client,workspaceName,onProfileSaved,refr
   try{
    const result=await client.request('/auth/account/profile',{method:'POST',body:{displayName}});
    setName(result.displayName);setMessage('Name saved.');setSaves(value=>value+1);onProfileSaved?.(result.displayName);
-  }catch(error){setFailure(refusal(error?.status));setAttempt(value=>value+1);}
+  }catch(error){setFailure(signInAgain(error)||refusal(error?.status));setAttempt(value=>value+1);}
   finally{setBusy(false);}
  }
  return <>

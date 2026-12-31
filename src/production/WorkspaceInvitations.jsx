@@ -133,7 +133,9 @@ export default function WorkspaceInvitations({client, role, timeZone, locale}) {
         ...(!row && {email: '', role: 'viewer'}), notice: row ? 'Invitation revoked.' : 'Invitation created.'});
     } catch (cause) {
       if (!current(token)) return;
-      if (refused(cause)) return update(token, {...empty, error: signInAgain(cause) || denied, focus: 'message'});
+      // Refused for an old sign-in, so nothing was sent: the address and the history stay.
+      if (signInAgain(cause)) return update(token, {busy: '', review: null, error: signInAgain(cause), focus: 'message'});
+      if (refused(cause)) return update(token, {...empty, error: denied, focus: 'message'});
       const warning = row ? 'Revocation was not confirmed. Check the invitation status before trying again.'
         : cause?.status === 429 ? 'Invitation limit reached. Nothing was sent. Try again later.'
         : 'We couldn’t confirm this invitation. Check the history and revoke any pending invitation for this address before sending another.';

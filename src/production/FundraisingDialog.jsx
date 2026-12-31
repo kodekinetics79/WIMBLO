@@ -4,7 +4,7 @@ import {readLink,survivorLink} from './recordLink.js';
 
 // Accessible modal built on the native <dialog>: showModal() makes the rest of the page inert (focus is trapped),
 // Escape raises `cancel` which we route to onClose, and focus returns to whatever opened it. No blocking browser prompts.
-export default function FundraisingDialog({title,description,onClose,children,idPrefix='fr-dialog'}){
+export default function FundraisingDialog({title,description,onClose,children,idPrefix='fr-dialog',closable=true,onKeyDown}){
   const ref=useRef(null),titleId=`${idPrefix}-dialog-title`,descriptionId=`${idPrefix}-dialog-description`;
   // A save refused for a merged person: offer the survivor in a new tab, so what was typed here stays.
   const [survivor,setSurvivor]=useState(null);
@@ -23,8 +23,8 @@ export default function FundraisingDialog({title,description,onClose,children,id
     };
   },[]);
   return <dialog ref={ref} className="fr-dialog" aria-labelledby={titleId} aria-describedby={description?descriptionId:undefined}
-    onSubmitCapture={()=>setSurvivor(null)} onCancel={event=>{event.preventDefault();onClose?.();}}>
-    <header className="fr-dialog-head"><h2 id={titleId}>{title}</h2><button type="button" className="fr-close" aria-label="Close dialog" onClick={()=>onClose?.()}>Close</button></header>
+    onSubmitCapture={()=>setSurvivor(null)} onKeyDown={onKeyDown} onCancel={event=>{event.preventDefault();onClose?.();}}>
+    <header className="fr-dialog-head"><h2 id={titleId}>{title}</h2>{closable?<button type="button" className="fr-close" aria-label="Close dialog" onClick={()=>onClose?.()}>Close</button>:null}</header>
     {description?<p id={descriptionId}>{description}</p>:null}
     {children}
     {survivorLink(survivor)}
