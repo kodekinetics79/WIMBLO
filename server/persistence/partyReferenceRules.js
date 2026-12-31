@@ -104,6 +104,7 @@ export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
   giving_accounts.provider_account_id online_donations.provider_account_id online_donations.session_id online_donations.reported_id
   online_donation_events.object_id online_donation_events.provider_account_id online_donation_events.provider_event_id
   online_monthly_gifts.provider_account_id online_monthly_gifts.subscription_id
+  giving_paypal_apps.provider_account_id giving_paypal_apps.client_id giving_paypal_apps.webhook_id
   event_online_registrations.provider_account_id event_online_registrations.session_id
   event_online_events.object_id event_online_events.provider_account_id event_online_events.provider_event_id`),
  ...holdsNone('the old record store, whose IDs are not party IDs',`

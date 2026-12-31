@@ -24,9 +24,28 @@ export const unavailablePage=()=>shell('This giving page is not available','<p>C
 export const manageDownPage=()=>shell('Monthly gifts cannot be opened just now','<p>Nothing about your gift has changed. Please try again in a few minutes, or ask the organization to stop it for you.</p>');
 const manage=slug=>`<a href="/give/${escape(encodeURIComponent(slug))}/manage">Manage or stop a monthly gift</a>`;
 // With a slug for someone who chose to give every month.
-export const thanksPage=(slug=null)=>shell('Thank you',`<p>If you finished paying, your gift is on its way to the organization.</p>
+export const thanksPage=(slug=null,provider='stripe')=>shell('Thank you',`<p>If you finished paying, your gift is on its way to the organization.</p>
 <p>This page does not confirm the payment. Your bank or card statement shows it.</p>`+(slug===null?'':`
-<p>The same amount is taken every month until you stop it. You can do that at any time: ${manage(slug)}. Stripe emails you a link to sign in.</p>`));
+<p>The same amount is taken every month until you stop it. You can do that at any time: ${manage(slug)}. ${provider==='paypal'?'You sign in to your PayPal account there.':'Stripe emails you a link to sign in.'}</p>`));
+
+export const unfinishedPage=slug=>shell('Your gift is not finished',`<p>PayPal did not confirm the payment. Check your PayPal account before you try again.</p>
+<p><a href="/give/${escape(encodeURIComponent(slug))}">Back to the giving page</a></p>`);
+export const manageChoicePage=slug=>{
+ const address=`/give/${escape(encodeURIComponent(slug))}/manage`;
+ return shell('Manage a monthly gift',`<p>How did you give?</p>
+<p><a href="${address}?with=card">By card</a></p>
+<p><a href="${address}?with=paypal">With PayPal</a></p>`);
+};
+
+const payWith=`<fieldset class="field">
+<legend>Pay with</legend>
+<label class="choice"><input type="radio" name="payWith" value="card" checked> Card or another method (Stripe)</label>
+<label class="choice"><input type="radio" name="payWith" value="paypal"> PayPal</label>
+</fieldset>
+`;
+const intro={stripe:'Give by card or another method on Stripe’s secure payment page. Wimblo never sees your card details.',
+ paypal:'Give with PayPal on PayPal’s own page. Wimblo never sees your payment details.',
+ both:'Give by card or with PayPal on a secure payment page. Wimblo never sees your payment details.'};
 
 const often=`<fieldset class="field">
 <legend>How often</legend>
@@ -36,8 +55,9 @@ const often=`<fieldset class="field">
 </fieldset>
 `;
 
-export function givingPage({slug,title,currency,minimumMinor,maximumMinor,offerMonthly}){
- return shell(title,`<p>Give by card or another method on Stripe’s secure payment page. Wimblo never sees your card details.</p>
+export function givingPage({slug,title,currency,minimumMinor,maximumMinor,offerMonthly,providers=['stripe']}){
+ const both=providers.length>1;
+ return shell(title,`<p>${intro[both?'both':providers[0]]}</p>
 <noscript><p class="error">This page needs JavaScript to take you to the payment page. Turn it on and reload.</p></noscript>
 <form id="give" novalidate data-slug="${escape(slug)}" data-minimum="${minimumMinor}" data-maximum="${maximumMinor}">
 <p id="problem" class="error" role="alert"></p>
@@ -47,7 +67,7 @@ export function givingPage({slug,title,currency,minimumMinor,maximumMinor,offerM
 <input id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" required aria-describedby="amount-hint amount-error">
 <p class="error" id="amount-error"></p>
 </div>
-${offerMonthly?often:''}<div class="field">
+${offerMonthly?often:''}${both?payWith:''}<div class="field">
 <label for="donorName">Your name</label>
 <input id="donorName" name="donorName" type="text" autocomplete="name" maxlength="200" required aria-describedby="donorName-error">
 <p class="error" id="donorName-error"></p>

@@ -1,4 +1,4 @@
-// Migration 112: a free place can wait for the link emailed to the registrant. The hold keeps only the hash of the link's
+// Migration 113: a free place can wait for the link emailed to the registrant. The hold keeps only the hash of the link's
 // secret, lasts 30 minutes and then frees its place like any hold without a payment page. A free place without a hash is
 // still confirmed at once: that is how it works while email is not set up, and what the running release does during a deploy.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
@@ -6,7 +6,7 @@ import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 const guard='public.wimblo_crm_event_online_guard()';
 
 export const eventRegistrationConfirmationMigrations=migration=>[
- migration(112,'event-registration-email-confirmation',[
+ migration(113,'event-registration-email-confirmation',[
   driftCheck('free place confirmation'),
   // _check1 tied the hold to a price and _check2 allowed a hold only on a priced ticket.
   `ALTER TABLE event_online_registrations
@@ -25,6 +25,6 @@ export const eventRegistrationConfirmationMigrations=migration=>[
    `,`OR (CASE WHEN NEW.amount_minor>0 THEN NEW.provider_reference IS NULL
       ELSE (OLD.status,NEW.status)<>('held','confirmed') OR OLD.held_until<=transaction_timestamp() END) THEN
    `),
-  repin(112)
+  repin(113)
  ])
 ];

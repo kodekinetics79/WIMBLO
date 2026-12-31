@@ -226,13 +226,13 @@ export function createDonorPortalService({tenantPool,moduleService,auditService,
  async function cancelMonthly(found,session,id){
   if(!UUID.test(String(id))||!stopMonthly)return false;
   const gift=await withSession(found,session,async ctx=>{
-   const {rows:[row]}=await ctx.db.query(`/*donor:stop*/ SELECT provider_account_id,subscription_id,state FROM online_monthly_gifts
+   const {rows:[row]}=await ctx.db.query(`/*donor:stop*/ SELECT provider,provider_account_id,subscription_id,state FROM online_monthly_gifts
      WHERE tenant_id=$1 AND monthly_id=$2 AND lower(donor_email)=$3 AND state<>'started'`,[ctx.tenantId,id,ctx.email]);
    if(row&&row.state!=='stopped')await recordAction(ctx,'monthly_stop',id);
    return row??false;
   });
   if(!gift)return gift;
-  if(gift.state!=='stopped')await stopMonthly({tenantId:found.tenantId,monthlyId:id,account:gift.provider_account_id,subscriptionId:gift.subscription_id});
+  if(gift.state!=='stopped')await stopMonthly({tenantId:found.tenantId,monthlyId:id,provider:gift.provider,account:gift.provider_account_id,subscriptionId:gift.subscription_id});
   return true;
  }
 

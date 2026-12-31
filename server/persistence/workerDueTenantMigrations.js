@@ -1,4 +1,4 @@
-// Migration 110: the active workspaces that have something for the worker to do now, so an idle one costs it nothing.
+// Migration 111: the active workspaces that have something for the worker to do now, so an idle one costs it nothing.
 // It must know every kind of work the worker does for a workspace. Work added there without a line here is never reached:
 //  1. jobs of a kind this worker runs (reminders are jobs), due or left behind by a worker that died;
 //  2. a job whose last attempt died, of any kind: claiming moves it to the dead letters;
@@ -9,7 +9,7 @@
 import {driftCheck,repin} from './partyMergeMigrations.js';
 
 export const workerDueTenantMigrations=migration=>[
- migration(110,'worker-due-tenant-boundary',[
+ migration(111,'worker-due-tenant-boundary',[
   driftCheck('worker scheduling'),
   `CREATE FUNCTION wimblo_platform.due_tenant_ids(p_kinds text[],p_notices boolean,p_backups boolean) RETURNS TABLE(tenant_id uuid)
    LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $fn$
@@ -25,6 +25,6 @@ export const workerDueTenantMigrations=migration=>[
     ORDER BY t.tenant_id
    $fn$`,
   `REVOKE ALL ON FUNCTION wimblo_platform.due_tenant_ids(text[],boolean,boolean) FROM PUBLIC`,
-  repin(110)
+  repin(111)
  ])
 ];
