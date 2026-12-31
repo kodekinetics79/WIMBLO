@@ -283,6 +283,7 @@ button.brief-row:hover{background:var(--surface-subtle)}
 .prod-auth button.prod-text:enabled:hover{background:var(--surface-subtle);border-color:transparent}
 .recovery-codes{columns:2;column-gap:40px;list-style:none;padding:0;font-size:1rem}
 .recovery-codes li{padding:7px 0;break-inside:avoid;border-bottom:1px solid var(--line)}
+.recovery-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:0 0 1rem}
 .prod-boot{min-height:100vh;min-height:100dvh;place-content:center;border:0;border-radius:0;background:var(--mineral);color:var(--muted);font-size:.8125rem}
 @media (max-width:1180px){
  .prod-topbar{flex-wrap:wrap}

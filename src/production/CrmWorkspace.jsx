@@ -322,7 +322,9 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  ]);
  const applySettings=useMemo(()=>settings=>setApplied({settings,client,membershipId}),[client,membershipId]);
  const config=applied&&applied.client===client&&applied.membershipId===membershipId&&!(core?.version>applied.settings.version)?applied.settings:core?.config;
- const brandingName=typeof config?.brandingName==='string'&&config.brandingName.trim();
+ // Nothing saved on the module yet: the settings read still has the organisation's registered name.
+ const {brandingName:settingsName}=useWording();
+ const brandingName=[config?.brandingName,settingsName].map(value=>typeof value==='string'?value.trim():'').find(Boolean)||'';
  const labels=organizationLabels(memberships,membershipId,brandingName);
  const organizationName=labels[memberships.findIndex(item=>item.membershipId===membershipId)]||'Current workspace';
  const writable=navigation.find(item=>item.key===route)?.writable;

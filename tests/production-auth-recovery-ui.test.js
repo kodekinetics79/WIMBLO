@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {recoveryCodesModule} from './load-recovery-codes.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
@@ -13,7 +14,7 @@ function harness({ackFailure=false,confirmLocked=false,deferReset=false}={}){
  const mock={...React,useState(initial){const i=index++;if(!(i in state))state[i]=typeof initial==='function'?initial():initial;return[state[i],value=>state[i]=typeof value==='function'?value(state[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn){index++;effects.push(fn);},useMemo(fn){index++;return fn();},lazy(){return()=>null;}};
  const client={synthetic:false,restore:async()=>{throw Object.assign(new Error('signed out'),{status:401});},clear(){},subscribeSession:()=>()=>{},setCsrf(){},async request(path){calls.push(path);if(path==='/auth/login')return {mfaEnrollmentRequired:true,csrfToken:'csrf'};if(path==='/auth/mfa/enroll')return {secret:'ABCDEFGHIJKLMNOP234567',otpauthUrl:'otpauth://setup'};if(path==='/auth/mfa/confirm'){if(confirmLocked)throw Object.assign(new Error('Reproof is required to reset recovery delivery.'),{status:429});return {recoveryCodes:['RECOVERY-CODE-ONE'],recoveryAcknowledgementRequired:true};}if(path==='/auth/mfa/recovery/reset')return resetPending||resetResult;if(path==='/auth/mfa/recovery/ack'){if(ackFailure)throw new Error('Cleanup unavailable');return {ok:true,sessionCleanupConfirmed:true};}throw new Error(path);}};
  const module={exports:{}},source=readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./productionApi.js'?{__esModule:true,productionApi:client}:{__esModule:true,default:()=>null};
+ const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./RecoveryCodes.jsx'?recoveryCodesModule:id==='./productionApi.js'?{__esModule:true,productionApi:client}:{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  const outer=()=>{index=0;effects=[];return module.exports.default({client});};
  const screen=()=>{const shell=outer();return shell.type(shell.props);};

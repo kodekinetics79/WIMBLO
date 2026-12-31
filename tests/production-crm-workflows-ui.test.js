@@ -199,3 +199,27 @@ test('a name or contact save refused because the record was merged offers the cu
   merged=false;markup=await submit();assert.doesNotMatch(markup,/Open the current record/,label);assert.match(markup,/typed draft/,label);
  }
 });
+
+test('on a phone the record starts with its forms and reference sections folded; wider screens show them',t=>{
+ const saved=globalThis.matchMedia;t.after(()=>{globalThis.matchMedia=saved;});
+ const render=phone=>{
+  globalThis.matchMedia=query=>({matches:phone&&query==='(max-width: 700px)'});
+  return html(harness('src/production/RelationshipWorkspace.jsx').render(ready({client:{request:async()=>({})},writable:true})));
+ };
+ const phone=render(true),wide=render(false);
+ const folds=markup=>[...markup.matchAll(/<details class="record-fold"( open="")?(?: id="[^"]+")?><summary>([^<]+)<\/summary>/g)];
+ assert.deepEqual(folds(phone).map(match=>match[2]),['Edit relationship','Add contact','Record activity','Create task','Write note','Change owner','Household, profile, documents and merging']);
+ assert.ok(folds(phone).every(match=>!match[1]),'all closed on a phone');
+ assert.ok(folds(wide).length===7&&folds(wide).every(match=>match[1]),'all open on a wider screen');
+ assert.doesNotMatch(phone.slice(0,phone.indexOf('record-fold')),/record-fold/);
+});
+
+test('the add-a-task button opens the task form and puts the cursor in its title',t=>{
+ const saved=globalThis.document;t.after(()=>{globalThis.document=saved;});
+ const done=[],fold={open:false,scrollIntoView:()=>done.push('scroll'),querySelector:selector=>({focus:()=>done.push(selector)})};
+ globalThis.document={getElementById:id=>id==='record-create-task'?fold:null};
+ const tree=harness('src/production/RelationshipWorkspace.jsx').render(ready({client:{request:async()=>({})},writable:true}));
+ find(tree,node=>node.props?.className==='record-jump').props.onClick();
+ assert.equal(fold.open,true);
+ assert.deepEqual(done,['scroll','input[name=taskTitle]']);
+});

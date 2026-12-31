@@ -5,6 +5,7 @@ import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {recoveryCodesModule} from './load-recovery-codes.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createProductionApp} from '../server/production/app.js';
 import {resolveSaasRuntimeConfig} from '../server/production/runtimeConfig.js';
@@ -21,7 +22,7 @@ function signInHarness({loginResult={mfaEnrollmentRequired:true,csrfToken:'csrf'
   request:async path=>path==='/auth/login'?loginResult:path==='/auth/mfa/enroll'?enrollment:path==='/auth/mfa/confirm'?{enabled:true,recoveryCodes:['RECOVERY-CODE-ONE']} : Promise.reject(new Error(path))
  };
  const module={exports:{}},source=readFileSync(new URL('../src/production/ProductionApp.jsx',import.meta.url),'utf8'),code=transformSync(source,{loader:'jsx',format:'cjs'}).code;
- const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./productionApi.js'?{__esModule:true,productionApi:client}:{__esModule:true,default:()=>null};
+ const require=id=>id==='react'?mock:id.endsWith('.css')?{}:id==='./RecoveryCodes.jsx'?recoveryCodesModule:id==='./productionApi.js'?{__esModule:true,productionApi:client}:{__esModule:true,default:()=>null};
  new Function('require','module','exports',code)(require,module,module.exports);
  const outer=()=>{index=0;effects=[];return module.exports.default({client});};
  const signIn=()=>{const shell=outer();return shell.type(shell.props);};

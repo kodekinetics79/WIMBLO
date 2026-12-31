@@ -15,6 +15,8 @@ const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const defaultMappingJson=JSON.stringify(DEFAULT_PEOPLE_MAPPING);
 const FIELD_LIMITS=Object.freeze({external_key:300,display_name:200,first_name:120,last_name:160});
+// Header names can come from the file, so the message shows a few short ones.
+const headerList=names=>names.slice(0,5).map(name=>name.slice(0,40)||'(blank)').join(', ')+(names.length>5?` and ${names.length-5} more`:'');
 const compareKeys=(left,right)=>left<right?-1:left>right?1:0;
 
 // Decode the original bytes once. Only selected columns reach the entity transform.
@@ -28,9 +30,11 @@ export function parseCsv(csv,{entityType='people',required,fieldLimits,mapping:t
  if(matrix.length===1)fail('CSV must contain at least one data row.');
  if(matrix.length-1>rowLimit(entityType))fail('CSV row limit was exceeded.');
  const selected=strictHeaders?required:Object.values(mapping);
- for(const name of selected)if(!headers.includes(name))fail('CSV required header is missing.');
- const ignoredColumnCount=headers.filter(name=>!selected.includes(name)&&!optional.includes(name)).length;
- if(strictHeaders&&ignoredColumnCount)fail('CSV contains an unsupported header.');
+ const absent=selected.filter(name=>!headers.includes(name));
+ if(absent.length)fail(`CSV required header is missing: ${headerList(absent)}.`);
+ const ignored=headers.filter(name=>!selected.includes(name)&&!optional.includes(name));
+ const ignoredColumnCount=ignored.length;
+ if(strictHeaders&&ignoredColumnCount)fail(`CSV contains an unsupported header: ${headerList(ignored)}.`);
  const explicitLinks=optional.includes('existing_party_id')&&headers.includes('existing_party_id');
  const mappingJson=JSON.stringify(mapping);
  // Legacy organization templates hash the optional link field even when absent.
