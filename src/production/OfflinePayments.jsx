@@ -4,7 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {formatDues} from './MembershipDuesApi.js';
 import {ACTIONS,METHODS,createOfflinePaymentsApi,paymentCommand,referenceLabel} from './OfflinePaymentsApi.js';
 import {paymentStatusWords} from '../../shared/paymentStatus.js';
-import {SIGN_IN_AGAIN,unconfirmedSignIn} from '../../shared/signInAgain.js';
+import {SIGN_IN_AGAIN,notSent} from '../../shared/signInAgain.js';
 import {zonedTime} from './workspaceTime.js';
 
 const money=(currency,minor)=>currency+' '+formatDues(minor,currency);
@@ -123,8 +123,10 @@ export default function OfflinePayments({client,access,source,about,onBack,onRec
       err.status===400?'Check the payment details before trying again.':'This payment changed. Go back and check it before continuing.'});
     }
    }else{
-    setWarning('');setPending({dialog,command});
-    setError({text:unconfirmedSignIn(err)||'Save unconfirmed. Retry the original request to verify the result.'});
+    // A first request refused for an old sign-in was not sent: the form is simply kept.
+    const held=notSent(err,retrying);
+    setWarning('');if(held&&!retrying)onRecovery(false);else setPending({dialog,command});
+    setError({text:held||'Save unconfirmed. Retry the original request to verify the result.'});
    }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;

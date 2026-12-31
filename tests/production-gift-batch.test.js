@@ -125,7 +125,7 @@ test('a session refusal stops the run and leaves the rest unsent and editable',a
   await batch.post(options);
   assert.equal(s.calls.length,1);
   assert.deepEqual(statuses(batch),['failed','draft']);
-  assert.match(batch.get().rows[0].message,/sign in again/i);
+  assert.match(batch.get().rows[0].message,/confirm it’s you/i);
 });
 
 test('the batch says when there is unposted work, and a finished batch can be cleared',async()=>{
@@ -363,7 +363,7 @@ test('an expired session keeps the batch, and so does signing out to sign in aga
   assert.equal(has('stale|org'),1);
 });
 
-test('dismissing the sign in again banner makes the next sign-out an ordinary one',async()=>{
+test('cancelling the sign-in confirmation makes the next sign-out an ordinary one',async()=>{
   const app=await shell({identityId:'dismissed'});
   kept('dismissed|org',server().api);
   app.emit({type:'sign-in-again'});app.dismiss();

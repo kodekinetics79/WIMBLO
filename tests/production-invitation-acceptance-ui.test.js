@@ -25,7 +25,7 @@ function harness(name,props,imports={}){
   const code=transformSync(source(name),{format:'cjs',loader:'jsx'}).code,module={exports:{}};
   new Function('require','module','exports',code)(key=>key==='react'?mock:key==='./giftBatchStore.js'?{holdGiftBatches:()=>({risk:null,release(){},clear(){}})}:wordingModules[key]||{__esModule:true,default:imports[key]??(()=>null)},module,module.exports);
   let outerSlots=0;
-  const render=(component=module.exports.default,p=props,element)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(element)tree.props.ref.current=element;if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
+  const render=(component=module.exports.default,p=props,element)=>{i=component===module.exports.default?0:outerSlots;effects=[];const tree=component(p);if(element)find(tree,node=>node.props?.ref).props.ref.current=element;if(component===module.exports.default)outerSlots=i;effects.forEach(fn=>fn());return tree;};
   return {props,render,html:()=>renderToStaticMarkup(render()),unmount:()=>cleanup.forEach(fn=>fn?.())};
 }
 const email='recipient@example.test',password='  passphrase of length  ',token='opaque-invitation';
@@ -128,7 +128,7 @@ test('signed-out acceptance enters existing MFA setup without login or tenant en
   const h=harness('ProductionApp',{client},{'./InvitationAcceptance.jsx':Invite});
   h.render();await flush();const signIn=h.render();
   const screen=()=>h.render(signIn.type,signIn.props);
-  const open=find(screen(),node=>node.type==='button'&&node.props.children==='Accept invitation');assert.ok(open);
+  const open=find(screen(),node=>node.type==='button'&&node.props.children==='Accept your invitation');assert.ok(open);
   open.props.onClick();const panel=find(screen(),node=>node.type===Invite);assert.ok(panel);
   await panel.props.onAccepted(newReceipt.csrfToken);
   assert.match(renderToStaticMarkup(screen()),/Begin secure setup/);assert.deepEqual(csrf,['pending-verification']);assert.deepEqual(calls,[]);
@@ -203,10 +203,10 @@ test('first owner entry is separate from member invitations, unavailable in synt
   const h=harness('ProductionApp',{client},{'./InvitationAcceptance.jsx':Invite});
   h.render();await flush();const signIn=h.render();
   const screen=()=>h.render(signIn.type,signIn.props),button=label=>find(screen(),node=>node.type==='button'&&node.props.children===label);
-  client.synthetic=true;assert.equal(button('Set up first owner'),null);client.synthetic=false;
-  button('Set up first owner').props.onClick();const owner=find(screen(),node=>node.type===Invite);assert.equal(owner.props.firstOwner,true);
-  owner.props.onBack();button('Accept invitation').props.onClick();const member=find(screen(),node=>node.type===Invite);assert.equal(member.props.firstOwner,false);
-  member.props.onBack();button('Set up first owner').props.onClick();await find(screen(),node=>node.type===Invite).props.onAccepted(newReceipt.csrfToken);
+  client.synthetic=true;assert.equal(button('Create the first owner'),null);client.synthetic=false;
+  button('Create the first owner').props.onClick();const owner=find(screen(),node=>node.type===Invite);assert.equal(owner.props.firstOwner,true);
+  owner.props.onBack();button('Accept your invitation').props.onClick();const member=find(screen(),node=>node.type===Invite);assert.equal(member.props.firstOwner,false);
+  member.props.onBack();button('Create the first owner').props.onClick();await find(screen(),node=>node.type===Invite).props.onAccepted(newReceipt.csrfToken);
   assert.match(renderToStaticMarkup(screen()),/Begin secure setup/);assert.deepEqual(csrf,[newReceipt.csrfToken]);assert.deepEqual(calls,[]);
 });
 
@@ -257,7 +257,7 @@ test('the link fragment leaves the address bar before the first request and open
     // Someone with an account signs in first; the code is still held for them.
     panel.props.onBack();assert.match(renderToStaticMarkup(screen()),/sign in first.*invitation/i);
     assert.doesNotMatch(renderToStaticMarkup(screen()),/c2lnbmF0dXJl/);
-    find(screen(),node=>node.type==='button'&&node.props.children==='Accept invitation').props.onClick();
+    find(screen(),node=>node.type==='button'&&node.props.children==='Accept your invitation').props.onClick();
     const again=find(screen(),node=>node.type===Invite);assert.equal(again.props.code,linkCode);
     await again.props.onAccepted('csrf');
     assert.equal(events.at(-1),'replace /');
@@ -275,7 +275,7 @@ test('joining with an existing account drops the used code, keeps the confirmati
     assert.equal(h.render().props.invitation,'');assert.equal(events.at(-1),'replace /');
     assert.ok(panel(),'the confirmation stays');
     panel().props.onBack();signIn=h.render();
-    assert.match(renderToStaticMarkup(screen()),/Enter workspace/);
+    assert.match(renderToStaticMarkup(screen()),/<h2>Sign in to Wimblo<\/h2>/);
   });
 });
 
@@ -306,14 +306,14 @@ test('the workspace hands the code to the acceptance screen only',()=>{
 const refusedWith=(status,code='REQUEST_REFUSED')=>()=>{throw Object.assign(new Error('Request was refused.'),{status,code});};
 const alertText=h=>renderToStaticMarkup(find(h.render(),node=>node.props?.role==='alert'));
 
-test('a signed-in person whose sign-in is too old is told to sign out, sign in and open the link again',async()=>{
+test('a signed-in person whose sign-in is too old is told to confirm it, then accept again',async()=>{
   const h=recipient({signedIn:true,reply:refusedWith(403,'SIGN_IN_AGAIN')});h.props.code=linkCode;delete h.fields.token;
   h.fields.email.value=email;await h.submit();
-  assert.match(alertText(h),/Sign out, sign in again, then open the invitation link again\./);
+  assert.match(alertText(h),/Confirm it’s you, then accept the invitation again\./);
   assert.doesNotMatch(h.html(),/name="token"/,'another code would not help');
-  // A code typed by hand has no link to open again.
+  // The same holds for a code typed by hand.
   const typed=recipient({signedIn:true,reply:refusedWith(403,'SIGN_IN_AGAIN')});typed.fields.email.value=email;await typed.submit();
-  assert.match(alertText(typed),/Sign out, sign in again, then accept the invitation again\./);
+  assert.match(alertText(typed),/Confirm it’s you, then accept the invitation again\./);
   for(const [status,signedIn] of [[403,true],[409,true],[403,false]]){
     const other=recipient({signedIn,reply:refusedWith(status)});other.fields.email.value=email;await other.submit();
     assert.match(alertText(other),/couldn’t accept this invitation/,String(status));
@@ -377,7 +377,7 @@ test('signing out forgets the invitation code, whether or not the server still h
   }
 });
 
-test('a stale sign-in shows a banner over the open workspace without replacing it, until signing in again',async()=>{
+test('a stale sign-in shows a banner over the open workspace without replacing it, until it is confirmed',async()=>{
   const workspace=()=>null,active={membershipId:'current',tenantId:'org',identityId:'recipient',status:'active'};let notify,signedOut=0;
   const client={restore:async()=>({identity:{identityId:'recipient'},membership:active}),clear(){},subscribeSession:listener=>{notify=listener;},
     request:async path=>{if(path==='/auth/logout')signedOut++;return path==='/modules'?{modules:[]}:{memberships:[active]};}};
@@ -391,10 +391,10 @@ test('a stale sign-in shows a banner over the open workspace without replacing i
   assert.equal(h.render().key,before);
   const text=renderToStaticMarkup(h.render(banner.type,banner.props));
   assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),text);
-  assert.match(text,/Signing out clears anything not saved, so copy it first\./);
-  assert.match(text,/check any unconfirmed save before trying again/);
-  assert.match(text,/<button[^>]*>Dismiss<\/button>/);
-  banner.props.onDismiss();assert.equal(shell().props.banner,null);
+  assert.match(text,/What you typed stays on this page\./);
+  assert.match(text,/<button[^>]*>Confirm it’s you<\/button>/);
+  assert.doesNotMatch(text,/Sign out|Signing out|Dismiss/);
+  banner.props.onConfirmed();assert.equal(shell().props.banner,null);
   notify({type:'sign-in-again'});assert.ok(shell().props.banner,'a later stale reply shows it again');
   await shell().props.onSignOut();assert.equal(signedOut,1);
   const signIn=h.render();assert.equal(typeof signIn.props.onReady,'function');
@@ -428,7 +428,7 @@ test('a size report that arrives after the banner has left the page is harmless'
     const shown=h.render(banner.type,banner.props,{closest:()=>null,offsetHeight:40,contains:()=>false});
     assert.equal(root.style.scrollPaddingTop,'48px');
     // React clears the ref before it runs the effect's cleanup, and the observer can report in between.
-    shown.props.ref.current=null;
+    find(shown,node=>node.props?.ref).props.ref.current=null;
     assert.doesNotThrow(()=>report());
     h.unmount();assert.equal(root.style.scrollPaddingTop,'');
   }finally{Object.assign(globalThis,saved);}
@@ -440,9 +440,70 @@ test('setting up an authenticator with a stale sign-in returns to the password f
   const h=harness('ProductionApp',{client});
   h.render();await flush();const signIn=h.render();
   const screen=()=>h.render(signIn.type,signIn.props);
+  // Empty fields are named on the page and never sent, so the form is filled in first.
+  find(screen(),node=>node.props?.id==='signin-email').props.onChange({target:{value:'a@b.test'}});
+  find(screen(),node=>node.props?.id==='signin-password').props.onChange({target:{value:'a password'}});
   await find(screen(),node=>node.type==='form').props.onSubmit({preventDefault(){}});
   const begin=find(screen(),node=>node.type==='button'&&node.props.children==='Begin secure setup');assert.ok(begin);
   await begin.props.onClick();
   const html=renderToStaticMarkup(screen());
   assert.ok(html.includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(html,/Begin secure setup/);assert.match(html,/type="password"/);
+});
+
+// The banner on its own, with the dialog stubbed, to see when it opens.
+async function shownBanner(active,events){
+  const Workspace=()=>null,Confirm=()=>null,place={membershipId:'current',tenantId:'org',identityId:'recipient',status:'active'};let notify;
+  let declined=0;
+  const client={restore:async()=>({identity:person,membership:place}),clear(){},subscribeSession:listener=>{notify=listener;},declined:()=>declined++,
+    request:async path=>path==='/modules'?{modules:[]}:{memberships:[place]}};
+  const h=harness('ProductionApp',{client},{'./CrmWorkspace.jsx':Workspace,'./ConfirmSignIn.jsx':Confirm});
+  h.render();await flush();
+  const saved=globalThis.document;
+  globalThis.document={documentElement:null,querySelectorAll:()=>[],querySelector:()=>null,activeElement:active,body:{}};
+  const banner=()=>find(h.render(),node=>node.type===Workspace)?.props.banner;
+  // Twice: the first pass runs the banner's effects, the second shows what they set.
+  const view=()=>{const element=banner();h.render(element.type,element.props);return h.render(element.type,element.props);};
+  const dialog=()=>find(view(),node=>node.type===Confirm);
+  try{for(const event of events){notify(event);view();}}catch(error){globalThis.document=saved;throw error;}
+  // The banner's delayed announcement is cancelled before the fake page goes away.
+  return {h,banner,view,dialog,notify,declined:()=>declined,done:async()=>{await flush();h.unmount();globalThis.document=saved;}};
+}
+const read={type:'sign-in-again',write:false},write={type:'sign-in-again',write:true};
+const typingIn=value=>({value,matches:()=>true,textContent:''});
+
+test('a refused save opens the confirmation, even while the person is in a field, and cancelling declines it',async()=>{
+  const b=await shownBanner(typingIn('half a sentence'),[write]);
+  try{
+    assert.ok(b.dialog(),'opened');assert.equal(b.dialog().props.saving,true);
+    assert.equal(b.dialog().props.session.identity.normalizedEmail,email);
+    b.dialog().props.onCancel();assert.equal(b.dialog(),null);
+    assert.equal(b.declined(),1,'the waiting save is told it will not be sent');
+    b.notify(write);b.view();assert.ok(b.dialog(),'the next refused save opens it again');assert.equal(b.dialog().props.saving,true);
+  }finally{await b.done();}
+});
+
+test('a refused read opens the confirmation without taking the keyboard from typing or coming back after cancel',async()=>{
+  const typing=await shownBanner(typingIn('Harb'),[read]);
+  try{
+    assert.equal(typing.dialog(),null);
+    find(typing.view(),node=>node.type==='button'&&node.props.children==='Confirm it’s you').props.onClick();
+    assert.ok(typing.dialog(),'the banner button opens it');assert.equal(typing.dialog().props.saving,false);
+  }finally{await typing.done();}
+  const idle=await shownBanner(null,[read]);
+  try{
+    assert.ok(idle.dialog(),'opened');
+    idle.dialog().props.onCancel();idle.notify(read);idle.view();
+    assert.equal(idle.dialog(),null,'put away stays away');
+  }finally{await idle.done();}
+});
+
+test('confirming removes the banner; a confirmation that cannot be used goes to the sign-in screen',async()=>{
+  const b=await shownBanner(null,[read]);
+  try{
+    b.dialog().props.onConfirmed();assert.equal(b.banner(),null);
+    b.notify(read);b.view();
+    b.dialog().props.onSignedOut();
+    const screen=b.h.render();
+    assert.equal(typeof screen.props.onReady,'function');assert.equal(screen.props.message,'Sign in again to continue.');
+  }finally{await b.done();}
 });

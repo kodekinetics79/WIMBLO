@@ -652,5 +652,5 @@ test('an unconfirmed lead met by an old sign-in says to check before trying agai
  const h=harness({respond:async(path,options)=>{if(options.method!=='POST')return;if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw staleSignIn();}});
  await prepare(h);await h.click('Create lead');await h.flush();await h.click('Retry create lead');await h.flush();
  assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));
- assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+ assert.match(h.html(),/After confirming, check whether it was saved before trying again\./);
 });

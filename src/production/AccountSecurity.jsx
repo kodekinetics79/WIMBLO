@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import AccountProfile from './AccountProfile.jsx';
 import './WorkspaceSystem.css';
+import {signInAgain} from '../../shared/signInAgain.js';
 
 const currentPassword=['currentPassword','Current password','password','current-password'];
 const code=['code','Authenticator code','text','one-time-code'];
@@ -23,7 +24,7 @@ function validate(fields,values){
 }
 const refusal=status=>status===400?'Check your current password and authenticator code.'
  :status===429?'Too many attempts. Wait up to 15 minutes before trying again.'
- :status===403?'Sign out and sign in again, then retry. A recent sign-in is required.'
+ :status===403?'This request was refused. Reload the page and try again.'
  :status===409?'Another attempt is in progress. Try again.'
  :'The change could not be confirmed. Sign in again to check before retrying.';
 
@@ -39,7 +40,7 @@ function ProofForm({id,title,hint,fields,submitLabel,onSubmit,refused=refusal}){
   if(Object.keys(problems).length){setAttempt(value=>value+1);return;}
   setBusy(true);
   try{await onSubmit(values);setValues({});}
-  catch(error){setFailure(refused(error?.status));setValues(current=>({...current,code:''}));setAttempt(value=>value+1);}
+  catch(error){setFailure(signInAgain(error)||refused(error?.status));setValues(current=>({...current,code:''}));setAttempt(value=>value+1);}
   finally{setBusy(false);}
  }
  const invalid=Object.entries(errors).filter(([,message])=>message);
@@ -112,14 +113,14 @@ export default function AccountSecurity({client,workspaceName,onProfileSaved,onR
   if(busy)return;
   setBusy(true);setMessage('');setFailure('');
   try{const result=await client.request('/auth/account/sessions/revoke-others',{method:'POST',body:{}});setConfirming(false);setSessionsRevision(value=>value+1);setMessage(`Other sessions signed out: ${result.revoked}.`);}
-  catch(cause){setConfirming(false);setFailure(refusal(cause?.status));}
+  catch(cause){setConfirming(false);setFailure(signInAgain(cause)||refusal(cause?.status));}
   finally{setBusy(false);}
  }
  async function acknowledge(){
   if(busy)return;
   setBusy(true);setFailure('');
   try{await client.request('/auth/mfa/recovery/ack',{method:'POST',body:{}});onRecoverySaved?.();}
-  catch{setFailure('Your new codes already work, but saving them could not be confirmed. Keep them, then sign out and sign in again.');setBusy(false);}
+  catch(cause){setFailure(signInAgain(cause)||'Your new codes already work, but saving them could not be confirmed. Keep them, then sign out and sign in again.');setBusy(false);}
  }
 
  if(codes)return <section className="workspace-settings" aria-labelledby="account-codes-title">

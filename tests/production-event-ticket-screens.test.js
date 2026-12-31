@@ -7,6 +7,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createEventsApi,eventAccess,eventCommand} from '../src/production/EventsApi.js';
 import {createOfflinePaymentsApi,paymentCommand} from '../src/production/OfflinePaymentsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 const bundles=new Map();
 function load(source,react){
@@ -323,4 +324,13 @@ test('a saved or reversed credit makes the payments panel read the amount owed a
  await h.click('Reverse');await h.type('reason','Given in error');await h.submit();
  assert.notEqual(panel().key,after);
 
+});
+test('a credit not sent because confirmation was cancelled keeps the form and is not called unconfirmed',async()=>{
+ const give=async reply=>{
+  const h=charges((path,{method})=>paymentsOff(path)??(method!=='POST'?credits():reply()));
+  await h.mount();await h.click('Give a credit');await h.type('amount','2');await h.type('reason','Scholarship');await h.submit();return h;};
+ const h=await give(declined);saysNotSent(h.html());assert.ok(!h.button('Retry save'));assert.ok(!h.button('Keep for retry'));
+ let tries=0;
+ const lost=await give(()=>++tries===1?fail(503):declined());await lost.submit();
+ saysStillUnconfirmed(lost.html());assert.ok(lost.button('Retry save'));
 });

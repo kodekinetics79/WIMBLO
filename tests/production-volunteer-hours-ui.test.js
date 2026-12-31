@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createHourApi,hourCommand,hourDuration,verifyHourSave} from '../src/production/VolunteerHourApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='VolunteerHours'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -246,4 +247,10 @@ test('a plain refresh after a verified save does not repeat its notice',async()=
  assert.ok(notice());
  await h.click('Refresh hours');await tick();
  assert.equal(notice(),undefined);
+});
+test('an hour decision not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=reply=>setup('HourDialog',reply,{record:pending,action:'approve',onSaved(){},onRefused(){}});
+ const h=open(declined);await h.submit();saysNotSent(h.html());
+ const lost=open((path,options,n)=>n===1?fail(0):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

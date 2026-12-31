@@ -509,7 +509,7 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
   const shown=preview&&preview.key===key?preview:null,stale=preview?.status==='stale';
   let validImportMapping=false;try{if(review.current){normalizePeopleMapping(review.current.mapping,review.current.headers);validImportMapping=true;}}catch{}
   return <section className="reports-workspace" aria-labelledby="reports-title">
-    <header className="prod-page-head"><div><span className="prod-eyebrow">Governed insight</span><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
+    <header className="prod-page-head"><div><h1 id="reports-title">Reports &amp; data exchange</h1></div></header>
     {error?<p className="prod-inline-error" role="alert">{error}</p>:null}{saved?<p role="status">{saved}</p>:null}
     <div className="report-layout">
       <article><h2>{spec.pulse}</h2><p className="report-hint">Year to date</p>
@@ -561,9 +561,9 @@ export default function ReportsWorkspace({client,modules=[],role='viewer',member
         {shown?.status==='error'?<p className="prod-inline-error" role="alert">{shown.message}</p>:null}
         {stale?<p role="status">The definition changed. Run the preview again to see matching rows.</p>:null}
         {previewTable({spec,shown,display,fullExport:canExport&&!managerWorkExport})}</form>
-      <article><h2>{managerWorkExport?'Export Core work':'Complete export or refuse'}</h2>
+      <article><h2>{managerWorkExport?'Export Core work':'Export the full report'}</h2>
         {managerWorkExport?<p id="report-export-scope">Your CSV includes only work linked to {people} and {organizations}. The preview may also show Sales work linked to leads and {lower(terms.opportunity.plural)}.</p>:null}
-        <p>Exports never silently truncate rows. Wimblo refuses the download when the complete file exceeds its governed limit.</p>
+        <p>An export is never cut short. If the file would be too large, Wimblo does not download it.</p>
         <button disabled={!canExport} aria-describedby={managerWorkExport?'report-export-scope':undefined} onClick={exportCsv}>{managerWorkExport?'Export Core CSV':'Export complete CSV'}</button></article>
       <form aria-label="Save report definition" onSubmit={saveReport}><h2>Save this report</h2>
         {spec.savable===false?<p className="report-hint">This report cannot be saved yet.</p>:null}

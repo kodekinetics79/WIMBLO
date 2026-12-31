@@ -23,7 +23,7 @@ export default function ForgottenPassword({client}){
   }
   // Not a form, no required field and no type="email": this sits inside the sign-in form, and the browser
   // would block "Sign in" over a half-typed address here. Read-only and aria-disabled keep the focus while sending.
-  return <details className="auth-forgot" onToggle={toggle}><summary>Forgotten password?</summary>
+  return <details className="auth-forgot" onToggle={toggle}><summary>Forgotten password?</summary><div className="auth-forgot-help">
     {available===true?<>
       <p>We can email you a link that sets a new password. It works once, for 30 minutes.</p>
       <label>Email address<input type="text" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={address} readOnly={busy}
@@ -36,5 +36,5 @@ export default function ForgottenPassword({client}){
     :available===false?<p>Wimblo does not send reset emails. Ask your workspace owner to contact the person who runs your Wimblo service. After checking who you are, they can give you a link that works once.</p>
     :unchecked?<p role="status">Wimblo could not check whether it can email a link. Close this and open it again.</p>
     :null}
-  </details>;
+  </div></details>;
 }

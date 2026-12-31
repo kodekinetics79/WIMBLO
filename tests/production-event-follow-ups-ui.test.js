@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createFollowUpApi,followUpCommand} from '../src/production/EventFollowUpApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React){
  const entry=fileURLToPath(new URL('../src/production/EventFollowUps.jsx',import.meta.url));
@@ -185,4 +186,10 @@ test('a conflict clears stale actions and one fresh read recovers an existing ta
   assert.match(h.html(),linked?/Review registration notes/:/Follow-up unavailable/);
   assert.doesNotMatch(h.html(),/Create follow-up|role="alert"/);
  }
+});
+
+test('a follow-up not sent because confirmation was cancelled keeps the form; a cancelled retry stays unconfirmed',async()=>{
+ const h=setup('FollowUpDialog',declined,{person});fill(h);await h.submit();saysNotSent(h.html());
+ const lost=setup('FollowUpDialog',(path,options,n)=>n===1?fail(0):declined(),{person});
+ fill(lost);await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

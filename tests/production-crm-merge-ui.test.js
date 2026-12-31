@@ -7,6 +7,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as workspaceTime from '../src/production/workspaceTime.js';
+import {declined} from './declined-support.js';
 
 const source = {partyId:'20000000-0000-4000-8000-000000000001',partyType:'person',displayName:'Élodie 王',status:'active',version:2};
 const target = {...source,partyId:'20000000-0000-4000-8000-000000000002',displayName:'Élodie 王',version:5};
@@ -366,7 +367,7 @@ test('an old sign-in is not reported as refused access, and an unconfirmed merge
  let posts=0;const client=api(path=>{if(path==='/crm/merges'){if(++posts===1)throw failure(503);throw staleSignIn();}}),h=await ready(client);
  await review(h);approve(h);await click(h,'Commit merge');await click(h,'Check or retry this merge');
  assert.match(markup(h),/The merge is still unconfirmed\./);assert.ok(markup(h).includes(SIGN_IN_AGAIN_MESSAGE));
- assert.match(markup(h),/After signing in, check whether it was saved before trying again\./);assert.ok(button(h,'Check or retry this merge'));
+ assert.match(markup(h),/After confirming, check whether it was saved before trying again\./);assert.ok(button(h,'Check or retry this merge'));
 });
 
 const EARLIER_SENTENCE='Links to other people and organizations, contact details, timeline entries, tasks, notes and documents from before the merge are kept there.';
@@ -408,4 +409,12 @@ test('loading, a failed or malformed read and a failed open say so, and never lo
   const h=await ready(api(path=>{if(path===earlierPath)return earlierList([row]);if(path===`/crm/parties/${row.partyId}`)throw failure(503);}),{writable:false,onOpenParty:(...args)=>opened.push(args)});
   await find(h.render(),node=>node.type==='button'&&node.props['data-party']===row.partyId).props.onClick();
   assert.deepEqual(opened,[]);assert.match(markup(h),/That record could not be opened\. Try again\./);h.unmount();
+});
+test('a cancelled confirmation merges nothing and keeps the reviewed pair ready to commit again',async()=>{
+  let stale=true;const client=api(path=>{if(path==='/crm/merges'&&stale)declined();}),h=await ready(client);
+  await review(h);approve(h);await click(h,'Commit merge');
+  assert.ok(markup(h).includes(SIGN_IN_AGAIN_MESSAGE),markup(h));assert.doesNotMatch(markup(h),/still unconfirmed|could not confirm/i);
+  assert.equal(field(h,'reason').props.value,reason);assert.equal(field(h,'confirmed').props.checked,true);
+  assert.ok(button(h,'Commit merge'));assert.equal(button(h,'Check or retry this merge'),null);
+  stale=false;await click(h,'Commit merge');assert.match(markup(h),/Merge confirmed/);
 });

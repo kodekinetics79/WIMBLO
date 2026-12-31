@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {draftCommand,approvalCommand,createCampaignApi} from '../src/production/MarketingCampaignsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='MarketingWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -212,4 +213,11 @@ test('results controls are left out when the test run panel reports that no emai
  assert.ok(!part('MarketingResults'));assert.ok(part('MarketingRuns'));
  part('MarketingRuns').props.onUnavailable(false);
  assert.ok(part('MarketingResults'));
+});
+test('a campaign change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=async()=>{const h=workspace(path=>route(path));await h.mount();await h.click('Open campaign');await h.click('Preview recipients');h.click('Approve campaign');return h;};
+ const f=dialog(await open(),declined);await f.submit();saysNotSent(f.html());
+ let tries=0;
+ const lost=dialog(await open(),()=>++tries===1?fail(503):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

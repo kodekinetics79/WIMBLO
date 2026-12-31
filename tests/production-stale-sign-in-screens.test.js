@@ -10,6 +10,8 @@ import {SIGN_IN_AGAIN,SIGN_IN_AGAIN_MESSAGE} from '../shared/signInAgain.js';
 
 // A screen refused only because the sign-in is old must pass on the server's sentence. Any other refusal keeps its own.
 const stale=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403,code:SIGN_IN_AGAIN});
+// A write whose confirmation the person cancelled: nothing was done, and the screen must still say why.
+const cancelled=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:440,code:SIGN_IN_AGAIN});
 const refused=()=>Object.assign(new Error('Request was refused.'),{status:403,code:'REQUEST_REFUSED'});
 
 const bundles=new Map();
@@ -78,6 +80,7 @@ test('each screen shows the server’s sentence for a stale sign-in, and its own
  for(const [label,source,name,props,own] of loads)await t.test(label,async()=>{
   const old=screen(source,name,props,async()=>{throw stale();});await old.mount();
   says(old.html(),SIGN_IN_AGAIN_MESSAGE);assert.doesNotMatch(old.html(),/check your access|check your Payments access|Access needs to be checked|check with an organizer|Check access to the source/i);
+  const left=screen(source,name,props,async()=>{throw cancelled();});await left.mount();says(left.html(),SIGN_IN_AGAIN_MESSAGE);
   const other=screen(source,name,props,async()=>{throw refused();});await other.mount();
   says(other.html(),own);assert.ok(!other.html().includes(SIGN_IN_AGAIN_MESSAGE));
  });
@@ -106,6 +109,11 @@ test('a refusal handed up by a dialog keeps the stale sign-in sentence',async t=
   else find(view.tree(),n=>n.type==='button'&&/payout|settlement/i.test(n.props.children)).props.onClick();
   find(view.tree(),n=>typeof n.props[prop]==='function').props[prop](...args(stale()));
   says(view.html(),SIGN_IN_AGAIN_MESSAGE);
+  const again=screen(source,name,props,async path=>reply(path));await again.mount();
+  if(button)again.click(button);
+  else find(again.tree(),n=>n.type==='button'&&/payout|settlement/i.test(n.props.children)).props.onClick();
+  find(again.tree(),n=>typeof n.props[prop]==='function').props[prop](...args(cancelled()).map(value=>value===403?440:value));
+  says(again.html(),SIGN_IN_AGAIN_MESSAGE);
  });
 });
 

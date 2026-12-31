@@ -125,3 +125,11 @@ test('a stale sign-in on members is not reported as a role problem',async()=>{
   await save.click('Suspend access');await save.click('Confirm change');
   assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE));
 });
+
+test('cancelling the sign-in confirmation keeps the members and the chosen role',async()=>{
+  const h=await harness((url,{body})=>{if(body)throw Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:440,code:SIGN_IN_AGAIN});return page();});
+  h.select('viewer');await h.click('Change role');await h.click('Confirm change');await flush();
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.match(h.html(),/Avery Chen/);
+  assert.equal(find(h.render(),node=>node.type==='select').props.value,'viewer');
+  assert.equal(h.button('Confirm change'),null);assert.ok(h.button('Change role'));assert.equal(h.calls.length,2);
+});

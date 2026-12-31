@@ -47,8 +47,7 @@ async function approve(page) {
 async function committed(page, receipt) {
   await panel(page).getByText(/Retained original:/).waitFor();
   await panel(page).getByRole('button', {name: 'Open survivor', exact: true}).waitFor();
-  assert.equal(await page.getByRole('form', {name: 'Edit relationship', exact: true}).count(), 0);
-  assert.equal(await page.getByRole('form', {name: 'Create task', exact: true}).count(), 0);
+  assert.equal(await page.locator('#relationship-actions').count(), 0, 'a merged record offers no actions');
   assert.equal(await panel(page).getByRole('button', {name: 'Commit merge', exact: true}).count(), 0);
   assert.equal(receipt.source.status, 'merged'); assert.equal(receipt.target.status, 'active');
 }
@@ -190,6 +189,7 @@ export async function runCoreMerge({root, chrome}) {
         const staleSource = await createParty(page, type, `Manual source ${suffix}`), staleTarget = await createParty(page, type, `Manual survivor ${suffix}`);
         await selectParty(page, staleSource); const stalePreview = await review(page, staleTarget, true); assert.equal(stalePreview.eligible, true); await approve(page);
         const second = await context.newPage(); await second.goto(harness.origin); await openPeople(second, mobile); await selectParty(second, staleTarget);
+        await second.locator('[data-action="edit"]').click();
         const edit = second.getByRole('form', {name: 'Edit relationship', exact: true});
         await edit.getByLabel('Display name', {exact: true}).fill(`${staleTarget.displayName} revised`);
         const changing = responseFor(second, `/api/crm/parties/${staleTarget.partyId}`, 'PATCH');
@@ -235,8 +235,9 @@ export async function runCoreMerge({root, chrome}) {
         await relate(harness, account.tenantId, blockedSource.partyId, blockedTarget.partyId);
         await selectParty(page, blockedSource);
         const noting = responseFor(page, `/api/crm/subjects/${blockedSource.partyId}/activities`, 'POST');
+        await page.locator('[data-action="activity"]').click();
         const activity = page.getByRole('form', {name: 'Record activity', exact: true});
-        await activity.getByLabel('Confirmed summary', {exact: true}).fill(`Earlier visit ${suffix}`);
+        await activity.getByLabel('What happened?', {exact: true}).fill(`Earlier visit ${suffix}`);
         await activity.getByRole('button', {name: 'Record activity', exact: true}).click(); await result(noting, 201);
         await selectParty(page, blockedSource);
         const blockedBefore = await snapshot(harness, account.tenantId, [blockedSource.partyId, blockedTarget.partyId]);

@@ -74,10 +74,12 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
     onReady(saved,editing?'Pipeline updated.':'Pipeline created.');
    }else onReady(saved,saved.pipelineId===body.pipelineId?'Pipeline created.':'An existing pipeline was found. Your settings did not replace it.');
   }catch(e){
-   if(editing&&![400,422].includes(e.status)){
+   // A first save refused for an old sign-in was not sent: the form is simply kept.
+   if(!retry&&signInAgain(e))setError(signInAgain(e));
+   else if(editing&&![400,422].includes(e.status)){
     setReload(true);
     if(e.status===409)setError('The pipeline changed or a stage has recorded history. Reload the pipeline. Stages with history keep their original names.');
-    else if([401,403].includes(e.status))setError(signInAgain(e)||'You no longer have permission to edit this pipeline. Reload to check your access.');
+    else if([401,403].includes(e.status))setError('You no longer have permission to edit this pipeline. Reload to check your access.');
     else setError('We could not confirm the changes. Reload the pipeline to check the saved settings.');
    }else if(additional&&retry&&[400,401,403,409,422].includes(e.status)){
     // A concurrent edit may prevent replay even though the initial create succeeded.
@@ -85,7 +87,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
     setError(unconfirmedSignIn(e,'Setup is still unconfirmed.')||'The first request may have succeeded. Check for the saved pipeline before creating another.');
    }else if(additional&&e.status===409){
     setError('Use a unique pipeline name. If the problem continues, reload and check your default pipeline.');
-   }else if(!retry&&[400,403,422].includes(e.status))setError(signInAgain(e)||(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.'));
+   }else if(!retry&&[400,403,422].includes(e.status))setError(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.');
    else{
     setRetry(body);
     setError(unconfirmedSignIn(e,'Setup is still unconfirmed.')||'We could not confirm setup. Retry with the same settings to open the saved pipeline or finish creating it.');

@@ -152,9 +152,10 @@ test('dues rows carry the test-only and entered-by-staff wording and never say p
 test('sign-in needed is said before anything is sent',async()=>{
   const s=screen({lists:[listing([item('members_giving',{signInNeeded:true})])]});
   const tree=await s.load();
-  assert.match(said(tree,'status'),/Sign in again to run this report/);
-  assert.equal(button(tree,'Run report').props.disabled,true);
-  assert.equal(button(tree,'Export CSV').props.disabled,true);
+  assert.match(said(tree,'status'),/asked to confirm it’s you when you run it/);
+  // Pressing Run is what asks for the confirmation, so it must be offered.
+  assert.equal(button(tree,'Run report').props.disabled,false);
+  assert.equal(button(tree,'Export CSV').props.disabled,false);
 });
 
 test('a refusal reads the list again: closed, or a sign-in that has aged',async()=>{
@@ -165,7 +166,7 @@ test('a refusal reads the list again: closed, or a sign-in that has aged',async(
   assert.equal(find(tree,node=>node.type==='table'),null);
   const aged=screen({lists:[listing(),listing([item('members_giving',{signInNeeded:true})])],answer:refused});await aged.load();
   tree=await aged.run();
-  assert.match(said(tree,'status')+said(tree,'alert'),/Sign in again to run this report/);
+  assert.match(said(tree,'status')+said(tree,'alert'),/asked to confirm it’s you when you run it/);
   assert.doesNotMatch(textOf(tree),/can't open/);
   const exported=screen({answer:refused});await exported.load();
   assert.match(said(await exported.press('Export CSV'),'alert'),/Sign in again to export this report/);

@@ -340,7 +340,7 @@ test('pipeline, timeline and reports expose accessible non-drag workflows and ex
  const timeline=renderToStaticMarkup(React.createElement(RecordTimeline,{client:{request:async()=>({})},subjectId:'p1',name:'Avery',initialData:{items:[{kind:'activity',sourceId:'a1',summary:'Met & reviewed',occurredAt:'2026-11-11T10:00:00Z'}],nextCursor:'next'}}));
  assert.match(timeline,/<h2[^>]*>History for Avery<\/h2>/);assert.doesNotMatch(timeline,/<h1/);assert.match(timeline,/Load more/);assert.match(timeline,/Met &amp; reviewed/);
  const reports=renderToStaticMarkup(React.createElement(ReportsWorkspace,{client:{request:async()=>({})},writable:true,initialDashboard:{total:0}}));
- assert.match(reports,/Preview people import/);assert.match(reports,/Commit import/);assert.match(reports,/Complete export or refuse/);
+ assert.match(reports,/Preview people import/);assert.match(reports,/Commit import/);assert.match(reports,/Export the full report/);
 });
 
 test('an import review pins one idempotency key to the exact in-memory CSV',()=>{

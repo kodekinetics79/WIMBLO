@@ -48,7 +48,7 @@ export default function InvitationAcceptance({client,signedIn=false,firstOwner=f
         session.locked=false;setStatus('idle');
         const stale=signedIn&&error?.code==='SIGN_IN_AGAIN';
         if(!firstOwner&&!stale)setRefused(true);
-        setError(stale?'Your sign-in is too old to accept an invitation. Sign out, sign in again, then '+(code?'open the invitation link again.':'accept the invitation again.')
+        setError(stale?'Your sign-in is more than 15 minutes old. Confirm it’s you, then accept the invitation again.'
           :existing?accountRefusal:!firstOwner?refusal:error?.status===429?'Too many attempts. Wait a few minutes before trying again.'
           :'We couldn’t confirm owner setup. If setup was saved, sign in with the email and password you chose to finish multi-factor authentication. Otherwise, check the owner email and setup code.');
       }
