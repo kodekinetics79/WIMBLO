@@ -8,18 +8,18 @@ import {salesScale} from '../../../shared/salesMoney.js';
 import {createPaymentAccess,insertPayment} from '../paymentRepository.js';
 import {refuse} from '../fundraisingRules.js';
 
-const PROVIDER='stripe';
+// Each repository works with the donations of one provider. What staff see covers them all.
+const ACCOUNTS={stripe:/^acct_[A-Za-z0-9]{1,64}$/,paypal:/^pp_[0-9a-f]{32}$/};
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
 export const line=(min,max)=>z.string().refine(value=>value.isWellFormed()).regex(/^[^\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]*$/u)
  .trim().refine(value=>[...value].length>=min&&[...value].length<=max);
 export const donorEmail=line(3,254).refine(value=>/^[^\s@]+@[^\s@]+$/.test(value));
 const slug=z.string().min(3).max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
 const minor=z.number().int().min(100).max(99999999);
-const account=z.string().regex(/^acct_[A-Za-z0-9]{1,64}$/);
-const providerId=z.string().regex(/^\w{1,255}$/);
+const providerId=z.string().regex(/^[\w-]{1,255}$/);
 const pageFields={title:line(1,120),designationId:uuid.nullable(),minimumMinor:minor,maximumMinor:minor,dailyLimit:z.number().int().min(1).max(10000),status:z.enum(['open','closed'])};
 const ordered=body=>body.minimumMinor<=body.maximumMinor;
-const schemas={
+const schemasFor=account=>({
  account:z.object({account}).strict(),
  create:z.object({slug,...pageFields}).strict().refine(ordered),
  update:z.object({expectedVersion:z.number().int().min(1).max(2147483646),...pageFields}).strict().refine(ordered),
@@ -33,7 +33,8 @@ const schemas={
  event:z.object({tenantId:uuid,event:z.object({eventId:providerId,type:z.string().regex(/^[a-z0-9_.]{1,100}$/),account,objectId:providerId}).strict(),
   body:z.union([z.string().min(1),z.instanceof(Uint8Array).refine(value=>value.length>0)]),outcome:z.enum(['paid','review']),reference:providerId.nullable(),paidAt:z.number().int().positive().nullable()}).strict()
   .refine(input=>(input.outcome==='paid')===(input.reference!==null)&&(input.reference===null)===(input.paidAt===null))
-};
+});
+const paypalSchema=z.object({account:z.string().regex(ACCOUNTS.paypal),clientId:z.string().min(10).max(200).regex(/^[\w-]+$/),sealed:z.string().max(1000),webhookId:providerId}).strict();
 function parse(schema,value){
  const result=schema.safeParse(value);
  if(!result.success)persistenceFail(C.INVALID,'Check the giving details.');
@@ -45,7 +46,7 @@ const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currenc
 // The gift of an online donation is the one keyed by its checkout session, so no column links the two and the unique key
 // of fundraising_gifts stops a second one. The pay date is when the provider took the money, in the workspace's zone.
 const QUEUE=`SELECT d.donation_id,d.session_id,d.status,d.donor_name,d.donor_email,d.amount_minor,d.currency,d.provider_reference,d.reserved_at,d.monthly_id,
-  d.reported_by,d.reported_id,d.reported_method,p.title,p.designation_id,g.gift_id,g.status AS gift_status,
+  d.reported_by,d.reported_id,d.reported_method,d.provider,p.title,p.designation_id,g.gift_id,g.status AS gift_status,
   (SELECT min(e.provider_paid_at) FROM online_donation_events e WHERE e.tenant_id=d.tenant_id AND e.donation_id=d.donation_id AND e.outcome IN ('paid','reported')) AS paid_at
  FROM online_donations d LEFT JOIN giving_pages p ON p.tenant_id=d.tenant_id AND p.page_id=d.page_id
  LEFT JOIN fundraising_gifts g ON g.tenant_id=d.tenant_id AND g.idempotency_key='online:'||d.session_id
@@ -57,13 +58,14 @@ const dayIn=(zone,at)=>{
 };
 const queued=(row,zone)=>({donationId:row.donation_id,sessionId:row.session_id,status:row.status,donorName:row.donor_name,donorEmail:row.donor_email,
  amountCents:Number(row.amount_minor),currency:row.currency,reference:row.provider_reference,pageTitle:row.title,designationId:row.designation_id??null,
- paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null,monthly:row.monthly_id!==null,
+ paidOn:row.paid_at?dayIn(zone,row.paid_at):null,giftId:row.gift_id??null,giftStatus:row.gift_status??null,monthly:row.monthly_id!==null,provider:row.provider,
  reportedBy:row.reported_by,reportedId:row.reported_id,paymentMethod:row.reported_method});
 const donation=row=>row?{donationId:row.donation_id,sessionId:row.session_id,account:row.provider_account_id,amountMinor:Number(row.amount_minor),
  currency:row.currency,status:row.status,reference:row.provider_reference}:null;
-const monthlyGift=row=>row?{monthlyId:row.monthly_id,account:row.provider_account_id,subscriptionId:row.subscription_id,state:row.state,version:row.version,currency:row.currency}:null;
+const monthlyGift=row=>row?{monthlyId:row.monthly_id,account:row.provider_account_id,subscriptionId:row.subscription_id,state:row.state,version:row.version,currency:row.currency,provider:row.provider}:null;
 
-export function createGivingRepository({tenantPool,moduleService,auditService}){
+export function createGivingRepository({tenantPool,moduleService,auditService,provider:PROVIDER='stripe'}){
+ const account=z.string().regex(ACCOUNTS[PROVIDER]),schemas=schemasFor(account);
  const access=createPaymentAccess({tenantPool,moduleService,auditService});
  const lookup=async(db,value)=>page((await db.query('/*giving:page*/ SELECT * FROM public.wimblo_crm_giving_page($1)',[value])).rows[0]);
  // The donation an event is about, by its session, its own ID at the provider or, once paid, its charge. Another account's donation is not found.
@@ -171,7 +173,7 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
  async function listMonthly(auth,after){
   const [state,at,id]=after===undefined?[null,null,null]:parse(schemas.after,after);
   return access(auth,'read',async ctx=>{
-   const zone=await zoneOf(ctx),{rows}=await ctx.db.query(`/*giving:monthly*/ SELECT m.monthly_id,m.donor_name,m.donor_email,m.amount_minor,m.currency,m.state,m.state_at,p.title,o.at
+   const zone=await zoneOf(ctx),{rows}=await ctx.db.query(`/*giving:monthly*/ SELECT m.monthly_id,m.donor_name,m.donor_email,m.amount_minor,m.currency,m.state,m.state_at,m.provider,p.title,o.at
      FROM online_monthly_gifts m JOIN giving_pages p ON p.tenant_id=m.tenant_id AND p.page_id=m.page_id
      CROSS JOIN LATERAL (SELECT array_position(ARRAY['failing','active','stopped'],m.state) AS place,(extract(epoch FROM m.state_at)*1000000)::bigint AS at) o
      WHERE m.tenant_id=$1 AND m.state<>'started'
@@ -179,7 +181,7 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
      ORDER BY o.place,-o.at,m.monthly_id LIMIT ${QUEUE_LIMIT+1}`,[ctx.tenantId,state,at,id]);
    const last=rows.length>QUEUE_LIMIT?rows[QUEUE_LIMIT-1]:null;
    return {items:rows.slice(0,QUEUE_LIMIT).map(row=>({monthlyId:row.monthly_id,donorName:row.donor_name,donorEmail:row.donor_email,amountCents:Number(row.amount_minor),
-     currency:row.currency,pageTitle:row.title,state:row.state,since:dayIn(zone,row.state_at)})),next:last&&[last.state,last.at,last.monthly_id].join('.')};
+     currency:row.currency,provider:row.provider,pageTitle:row.title,state:row.state,since:dayIn(zone,row.state_at)})),next:last&&[last.state,last.at,last.monthly_id].join('.')};
   });
  }
  // The request to stop is audited here; whether it worked is the provider's to say. Read access is enough: the provider goes
@@ -261,7 +263,36 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
  }
  // The account a supporter's monthly gift is on, also when the page no longer takes money.
  async function manageAccount(value){
-  return slug.safeParse(value).success?tenantPool.withAdminSession(async db=>(await db.query('/*giving:manage*/ SELECT public.wimblo_crm_giving_page_account($1) AS id',[value])).rows[0].id):null;
+  const lookupOf=PROVIDER==='paypal'?'wimblo_crm_giving_page_paypal':'wimblo_crm_giving_page_account';
+  return slug.safeParse(value).success?tenantPool.withAdminSession(async db=>(await db.query(`/*giving:manage*/ SELECT public.${lookupOf}($1) AS id`,[value])).rows[0].id):null;
+ }
+ // Which providers a workspace has connected, for its public page.
+ const connectedProviders=tenantId=>tenantPool.withTransaction(parse(uuid,tenantId),async db=>(await db.query(`/*giving:providers*/ SELECT a.provider FROM giving_accounts a WHERE a.tenant_id=$1
+   AND (a.provider<>'paypal' OR EXISTS(SELECT 1 FROM giving_paypal_apps p WHERE p.tenant_id=a.tenant_id AND p.client_secret_sealed IS NOT NULL))`,[tenantId])).rows.map(row=>row.provider));
+
+ // The PayPal app of a workspace. The secret is sealed before it gets here.
+ const appRow=async(db,tenantId)=>(await db.query('/*giving:paypal-app*/ SELECT client_id,client_secret_sealed,webhook_id,version FROM giving_paypal_apps WHERE tenant_id=$1',[tenantId])).rows[0]??null;
+ const paypalApp=auth=>access(auth,'read',ctx=>appRow(ctx.db,ctx.tenantId));
+ const paypalCredentials=tenantId=>tenantPool.withTransaction(parse(uuid,tenantId),db=>appRow(db,tenantId));
+ // Only after PayPal has accepted the keys. The account is fixed by the workspace.
+ async function savePayPalApp(auth,value){
+  const input=parse(paypalSchema,value);
+  return access(auth,'write',async ctx=>{
+   const current=await appRow(ctx.db,ctx.tenantId);
+   try{
+    if(!current){
+     await ctx.db.query("/*giving:paypal-account*/ INSERT INTO giving_accounts(tenant_id,provider,provider_account_id,actor_identity_id) VALUES($1,'paypal',$2,$3) ON CONFLICT (tenant_id,provider) DO NOTHING",[ctx.tenantId,input.account,ctx.actor]);
+     await insertPayment(ctx.db,`/*giving:paypal-save*/ INSERT INTO giving_paypal_apps(tenant_id,provider_account_id,client_id,client_secret_sealed,webhook_id,actor_identity_id) VALUES($1,$2,$3,$4,$5,$6)`,
+      [ctx.tenantId,input.account,input.clientId,input.sealed,input.webhookId,ctx.actor]);
+    }else await insertPayment(ctx.db,`/*giving:paypal-replace*/ UPDATE giving_paypal_apps SET client_id=$2,client_secret_sealed=$3,webhook_id=$4,version=version+1,actor_identity_id=$5,updated_at=now() WHERE tenant_id=$1 AND version=$6`,
+     [ctx.tenantId,input.clientId,input.sealed,input.webhookId,ctx.actor,current.version]);
+   }catch(error){
+    if(error.constraint==='giving_paypal_apps_client_id_key')conflict('These PayPal keys are already used by another workspace.');
+    if(error.constraint==='online_giving_conflict')conflict('The PayPal app cannot be replaced once someone has given through it. Enter the secret of the same app.');
+    throw error;
+   }
+   await ctx.audit(randomUUID(),'giving.paypal.connect','giving_account',input.account,{provider:'paypal',clientId:input.clientId});
+  });
  }
  async function recordEvent(value){
   const {tenantId,event,body,outcome,reference,paidAt}=parse(schemas.event,value),digest=createHash('sha256').update(body).digest('hex');
@@ -284,5 +315,6 @@ export function createGivingRepository({tenantPool,moduleService,auditService}){
   });
  }
  return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,dismissDonation,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
-  reserveMonthly,findMonthly,saveMonthlyState,reserveCharge,listMonthly,monthlyToStop,manageAccount});
+  reserveMonthly,findMonthly,saveMonthlyState,reserveCharge,listMonthly,monthlyToStop,manageAccount,
+  connectedProviders,paypalApp,paypalCredentials,savePayPalApp});
 }

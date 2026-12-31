@@ -228,6 +228,16 @@ test('online giving is off without its keys and refuses anything but Stripe test
  assert.equal(read({...keys,PROCESS_ROLE:'worker'}).giving,null);
 });
 
+test('PayPal giving is off unless switched on, and the sandbox is the only value',()=>{
+ const read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
+ for(const PAYPAL_GIVING of [undefined,'','off'])assert.equal(read({PAYPAL_GIVING}).paypalGiving,null);
+ assert.deepEqual(read({PAYPAL_GIVING:'sandbox'}).paypalGiving,{monthly:false});
+ assert.deepEqual(read({PAYPAL_GIVING:'sandbox',GIVING_MONTHLY:'on'}).paypalGiving,{monthly:true});
+ for(const over of [{PAYPAL_GIVING:'live'},{PAYPAL_GIVING:'on'},{PAYPAL_GIVING:'sandbox',GIVING_MONTHLY:'yes'}])
+  assert.throws(()=>read(over),error=>error.configuration===true);
+ assert.equal(read({PAYPAL_GIVING:'sandbox',PROCESS_ROLE:'worker'}).paypalGiving,null);
+});
+
 test('campaign email is off unless set in full, and never uses the transactional stream',()=>{
  const read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
  const on={CAMPAIGN_EMAIL_DELIVERY:'email',POSTMARK_SERVER_TOKEN:'synthetic-postmark-token',CAMPAIGN_EMAIL_FROM:'news@wimblo.example',CAMPAIGN_EMAIL_STREAM:'broadcast'};

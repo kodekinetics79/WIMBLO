@@ -64,6 +64,8 @@ export function createGivingService({repository,connector,appOrigin,offerMonthly
   if(monthly&&!offerMonthly)persistenceFail(C.INVALID,'Monthly gifts are not offered here now. You have not been charged. Reload the page to give once.',{field:'frequency'});
   const page=await repository.publicPage(slug);
   if(!page||!await open(page.tenantId))missing();
+  // PayPal takes fewer currencies than a giving page can have.
+  if(connector.takes&&!connector.takes(page.currency))persistenceFail(C.INVALID,'This way of paying does not take the currency of this page.',{field:'payWith'});
   let started;
   // The page may close, or a module go off, after the lookup.
   try{started=await repository[monthly?'reserveMonthly':'reserve']({...input,tenantId:page.tenantId,slug});}
@@ -73,13 +75,24 @@ export function createGivingService({repository,connector,appOrigin,offerMonthly
    // Nobody can begin a monthly gift that they could not stop.
    await connector.portalLogin(started);
    // The session is not stored: every charge names its monthly gift.
-   const {url}=await connector.createMonthlyCheckout({...started,donorEmail:input.donorEmail.trim(),successUrl:address+'?done=monthly',cancelUrl:address});
+   const {url}=await connector.createMonthlyCheckout({...started,donorEmail:input.donorEmail.trim(),successUrl:address+'?done=monthly'+(connector.id==='paypal'?'&with=paypal':''),cancelUrl:address});
    return {url};
   }
-  const {sessionId,url}=await connector.createCheckout({...started,successUrl:address+'?done=1',cancelUrl:address});
+  const {sessionId,url}=await connector.createCheckout({...started,successUrl:address+'?done=1',cancelUrl:address,returnUrl:address+'/paypal/return'});
   // Nobody is sent to pay for a session that is not stored.
   await repository.recordSession({tenantId:page.tenantId,donationId:started.donationId,sessionId});
   return {url};
+ }
+
+ // Where a provider takes the money only when asked (PayPal): the supporter has approved and come back. This marks nothing
+ // as paid; only the provider's event does.
+ async function capture({tenantId,account,objectId}){
+  const donation=await repository.findDonation({tenantId,account,objectId});
+  if(donation?.status==='reserved'&&await open(tenantId))await connector.capture(donation);
+ }
+ async function complete(slug,orderId){
+  const account=await repository.manageAccount(slug),tenantId=account&&await repository.accountTenant(account);
+  if(tenantId)await capture({tenantId,account,objectId:orderId});
  }
 
  // Brings the state of a monthly gift up to date with the provider. An event only says that it is time to look, so its age
@@ -133,17 +146,20 @@ export function createGivingService({repository,connector,appOrigin,offerMonthly
  // Returning normally tells the provider that it is done with this event. What is returned is for the log.
  async function handle(rawBody,signature,organization){
   let event;
-  try{event=connector.verifyEvent(rawBody,signature);}
+  try{event=await connector.verifyEvent(rawBody,signature);}
   catch{persistenceFail(C.INVALID,'The provider event was refused.');}
   const {pending,monthlyId,invoiceId:first,registrationId,...facts}=event,paid=PAID.includes(event.type),changed=MONTHLY.includes(event.type),{account}=event;
   // A closed dispute matters only to a ticket: a donation under review stays with staff.
   const closed=event.type==='charge.dispute.closed';
-  if(pending||!paid&&!changed&&!closed&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
+  // For a supporter who approved and never came back to the page.
+  const approved=event.type==='checkout.order.approved'&&Boolean(connector.capture);
+  if(pending||!paid&&!changed&&!closed&&!approved&&event.type!=='invoice.paid'&&!REVIEW.includes(event.type))return;
   const tenantId=await repository.accountTenant(account);
   if(!tenantId)return;
   organization(tenantId);
   // Ticket money is not a gift.
   if(await registrations?.receive({tenantId,event,rawBody})||registrationId||closed)return;
+  if(approved)return void await capture({tenantId,account,objectId:event.objectId});
   // pending_webhooks counts deliveries still to be made, so it differs between copies of one event.
   const save=(outcome,payment={reference:null,paidAt:null})=>{
    const {pending_webhooks,...content}=JSON.parse(rawBody);
@@ -204,5 +220,5 @@ export function createGivingService({repository,connector,appOrigin,offerMonthly
  }
  const {createPage,updatePage}=repository;
  return Object.freeze({startOnboarding,accountStatus,createPage,updatePage,listPages,publicPage,checkout,receive,
-  listMonthly:repository.listMonthly,stopMonthly,stopMonthlyFor,manageLink});
+  listMonthly:repository.listMonthly,stopMonthly,stopMonthlyFor,manageLink,complete});
 }

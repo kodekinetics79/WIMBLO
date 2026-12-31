@@ -12,8 +12,9 @@ import {signInAgain} from '../../shared/signInAgain.js';
 import './WorkspaceSystem.css';
 import './Payments.css';
 
-// Online giving for owners and administrators: the Stripe account, the public giving pages and the donations that
-// still need to be recorded as gifts. Without Stripe on the server, only what other systems reported is left to show.
+// Online giving for owners and administrators: the Stripe account, the organization's PayPal app, the public giving pages
+// and the donations that still need to be recorded as gifts. Without either on the server, only what other systems
+// reported is left to show.
 
 const STRIPE='https://connect.stripe.com/';
 const STRIPE_LINES={
@@ -26,6 +27,7 @@ const STRIPE_LINES={
 const MONTHLY_STATES={failing:'Payment failing since',active:'Active since',stopped:'Stopped'};
 const METHODS={credit_card:'Card',ach:'Bank transfer (ACH)',check:'Check',cash:'Cash'};
 const goTo=url=>window.location.assign(url);
+const providerName=provider=>provider==='paypal'?'PayPal':'Stripe';
 
 function failure(error){
  if(error?.status===403)return signInAgain(error)||'You do not have access to online giving.';
@@ -72,7 +74,7 @@ function donationList({title,note,list,empty,detail}){
     {item.reportedBy?<><small>Reported by {item.reportedBy}, not checked by Wimblo</small><small>Their ID <code>{item.reportedId}</code></small><small>{METHODS[item.paymentMethod]}</small></>:null}
     {item.monthly?<small>Monthly gift</small>:null}
     {item.paidOn?<small>{item.reportedBy?'Dated':'Paid'} <time dateTime={item.paidOn}>{item.paidOn}</time></small>:null}
-    {item.reference?<small>Stripe reference <code>{item.reference}</code></small>:null}</div>
+    {item.reference?<small>{providerName(item.provider)} reference <code>{item.reference}</code></small>:null}</div>
    {detail(item)}
   </li>)}</ul>:<p>{empty}</p>}
   {list.more?<p>Only the first {list.items.length} are shown.</p>:null}
@@ -83,7 +85,7 @@ function donationList({title,note,list,empty,detail}){
 export default function OnlineGiving({client,access,canStop,assign=goTo}){
  const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write),stoppable=canStop??writable;
  const [view,setView]=useState(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const [editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[dismissing,setDismissing]=useState(null),[arrived,setArrived]=useState(null);
+ const [keys,setKeys]=useState(null),[editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[dismissing,setDismissing]=useState(null),[arrived,setArrived]=useState(null);
  const [refusals,setRefusals]=useState(0),pageForm=useRef(null);
  const flight=useRef(false),latest=useRef(0),said=useRef(null);
  useFocusFirstError(pageForm,refusals);
@@ -96,7 +98,9 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
    const fundraising=createFundraisingApi(client);
    const [{pages},monthly,settings,designations]=await Promise.all([account?client.request('/giving/pages'):{pages:[]},account?client.request('/giving/monthly'):{items:[],next:null},
     fundraising.getSettings().catch(()=>null),fundraising.listAllDesignations().catch(()=>[])]);
-   if(turn===latest.current)setView({account,pages,donations,monthly,settings,designations});
+   // Null when this server does not offer PayPal.
+   const paypal=account?await ifOffered(client.request('/giving/paypal')):null;
+   if(turn===latest.current)setView({account,paypal,pages,donations,monthly,settings,designations});
   }catch(error){
    if(turn===latest.current)setView({error:failure(error)});
   }
@@ -114,20 +118,21 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   flight.current=true;setBusy(true);setProblem('');setNotice('');
   try{
    await work();
-   setEditor(null);setRecording(null);setStopping(null);setDismissing(null);setNotice(done);
+   setKeys(null);setEditor(null);setRecording(null);setStopping(null);setDismissing(null);setNotice(done);
    await load();
   }catch(error){refused(failure(error),error);}
   finally{flight.current=false;setBusy(false);}
  }
 
  if(!permitted||!view||view.off)return null;
- const head=<header className="pay-line"><h2>Online giving</h2>{view.account?<small>Stripe is in test mode: no real money is taken.</small>:null}</header>;
+ const head=<header className="pay-line"><h2>Online giving</h2>{view.account?<small>{view.paypal?'Payments are in test mode: no real money is taken.':'Stripe is in test mode: no real money is taken.'}</small>:null}</header>;
  if(view.error)return <section className="pay-workspace pay-panel pay-stack" aria-label="Online giving">{head}
   <div role="alert" className="prod-inline-error">{view.error}</div>
   <div><button type="button" onClick={()=>{setView(null);return load();}}>Reload online giving</button></div>
  </section>;
 
- const {account,pages,donations,monthly,settings,designations}=view;
+ const {account,paypal,pages,donations,monthly,settings,designations}=view;
+ const cards=account?.available!==false,providers=paypal?'Stripe or PayPal':'Stripe';
  const [line,connectLabel]=STRIPE_LINES[account?.connected?account.onboarding:'none']||STRIPE_LINES.unknown;
 
  function connect(){
@@ -138,6 +143,15 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
    assign(url);
   }).catch(error=>setProblem(failure(error))).finally(()=>{flight.current=false;setBusy(false);});
  }
+ function saveKeys(event){
+  event.preventDefault();
+  const clientId=keys.clientId.trim(),clientSecret=keys.clientSecret.trim();
+  if(!clientId||!clientSecret)return setKeys({...keys,problem:'Enter the client ID and the secret.'});
+  setKeys({...keys,problem:''});
+  return save(()=>client.request('/giving/paypal',{method:'PUT',body:{clientId,clientSecret}}),'PayPal is connected.',
+   (message,error)=>setKeys(current=>current&&{...current,problem:error?.status===503?'PayPal did not answer. Nothing was saved. Try again.':message}));
+ }
+ const typedKey=event=>{const {name,value}=event.target;setKeys(current=>({...current,[name]:value}));};
  const toggle=page=>save(()=>client.request(`/giving/pages/${page.pageId}`,{method:'PUT',body:{...settingsOf(page),expectedVersion:page.version,status:page.status==='open'?'closed':'open'}}),
   page.status==='open'?`${page.title} is closed.`:`${page.title} is open.`,
   (message,error)=>setProblem(error?.status===409&&error.code!=='CONFLICT_REFUSED'?'The page changed. Reload online giving and try again.':message));
@@ -193,7 +207,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   const {gift}=stopping;
   setStopping({gift});
   return save(()=>client.request(`/giving/monthly/${gift.monthlyId}/stop`,{method:'POST',body:{}}),`The monthly gift from ${gift.donorName} is stopped.`,
-   (message,error)=>setStopping({gift,problem:error?.status>=500||!error?.status?'Stripe did not confirm this. The gift may already have stopped: try again, or check Stripe.':message}));
+   (message,error)=>setStopping({gift,problem:error?.status>=500||!error?.status?`${providerName(gift.provider)} did not confirm this. The gift may already have stopped: try again, or check ${providerName(gift.provider)}.`:message}));
  }
 
  const designationSelect=(prefix,value,onChange,extra)=>selectField({prefix,name:'designationId',label:'Designation',value,onChange,
@@ -206,17 +220,25 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   {head}
   {problem?<div role="alert" className="prod-inline-error">{problem}</div>:null}
   {notice?<p role="status" className="pay-saved" ref={said} tabIndex={-1}>{notice}</p>:null}
-  {account?<><div className="pay-line">
+  {account?<>{cards?<div className="pay-line">
    <p>{line}</p>
    {connectLabel&&writable?<button type="button" disabled={busy} onClick={connect}>{connectLabel}</button>:null}
-  </div>
+  </div>:null}
+
+  {paypal?<section className="pay-stack" aria-label="PayPal">
+   <div className="pay-line">
+    <p>{paypal.ready?`PayPal is connected with the app whose client ID ends in ${paypal.clientIdEnding}.`:
+     paypal.connected?'Enter your PayPal keys again to take gifts with PayPal.':'Connect your organization’s own PayPal app to take gifts with PayPal.'}</p>
+    {writable?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>setKeys({clientId:'',clientSecret:''})}>{paypal.connected?'Change PayPal keys':'Connect PayPal'}</button>:null}
+   </div>
+  </section>:null}
 
   <section className="pay-stack" aria-label="Giving pages">
    <div className="pay-line"><h3>Giving pages</h3>
     {writable&&settings?.configured?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>setEditor({page:null,draft:draftOf(null)})}>New giving page</button>:null}
    </div>
    {!settings?.configured?<p>Set up Fundraising before opening a giving page.</p>:null}
-   {!account.connected&&pages.length?<p>Pages are not public until Stripe is connected.</p>:null}
+   {!account.connected&&!paypal?.ready&&pages.length?<p>Pages are not public until {providers} is connected.</p>:null}
    {pages.length?<ul className="pay-list">{pages.map(page=><li key={page.pageId} className="pay-stack">
     <div className="pay-headline"><strong id={'og-'+page.pageId}>{page.title}</strong><span>{page.status==='open'?'Open':'Closed'}</span></div>
     <a href={page.url} target="_blank" rel="noreferrer">{page.url}</a>
@@ -236,7 +258,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
    note:'Another system sent these through the workspace connection. Wimblo has not checked that any money arrived: find the payment in that system or at your bank before you record it. Dismiss one that is a test or a mistake.',
    detail:recordButton})}
   {account||donations.review.items.length?donationList({title:'Needing review',list:donations.review,empty:'Nothing needs review.',
-   note:'Stripe reported a refund or dispute. Wimblo changes no gift for it: check Stripe, then correct the gift under Fundraising if one was recorded.',
+   note:`${providers} reported a refund or dispute. Wimblo changes no gift for it: check ${providers}, then correct the gift under Fundraising if one was recorded.`,
    detail:item=><p>{item.giftId?`Recorded as a gift (${item.giftStatus}).`:'Not recorded as a gift.'}</p>}):null}
   {donationList({title:'Recorded',list:donations.recorded,empty:'No online donations have been recorded.',detail:item=><p>Gift {item.giftStatus}.</p>})}
   {donations.dismissed.items.length?donationList({title:'Dismissed',list:donations.dismissed,detail:()=>null,
@@ -244,10 +266,11 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
 
   {account?<section className="pay-stack" aria-label="Monthly gifts">
    <h3>Monthly gifts</h3>
-   <p className="pay-guidance">Stripe takes these every month. Each payment waits above to be recorded. If a payment fails, Stripe may try again by the settings of your Stripe account.</p>
+   <p className="pay-guidance">{paypal?'Stripe or PayPal takes these every month. Each payment waits above to be recorded. If a payment fails, the provider may try again.':
+    'Stripe takes these every month. Each payment waits above to be recorded. If a payment fails, Stripe may try again by the settings of your Stripe account.'}</p>
    {monthly.items.length?<ul className="pay-list">{monthly.items.map(gift=><li key={gift.monthlyId} className="pay-stack">
     <div className="pay-headline"><strong id={'og-'+gift.monthlyId} tabIndex={-1}>{gift.donorName}</strong><strong>{formatMoney(gift.amountCents,gift.currency)} a month</strong></div>
-    <div className="pay-meta"><small>{gift.donorEmail}</small><small>{gift.pageTitle}</small>
+    <div className="pay-meta"><small>{gift.donorEmail}</small><small>{gift.pageTitle}</small>{paypal?<small>{providerName(gift.provider)}</small>:null}
      <small>{MONTHLY_STATES[gift.state]} <time dateTime={gift.since}>{gift.since}</time></small></div>
     {stoppable&&gift.state!=='stopped'?<div><button type="button" className="prod-secondary" disabled={busy} aria-describedby={'og-'+gift.monthlyId} onClick={()=>setStopping({gift})}>Stop monthly gift</button></div>:null}
    </li>)}</ul>:<p>No monthly gifts yet.</p>}
@@ -256,7 +279,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   </section>:null}
 
   {stopping?<FundraisingDialog title="Stop this monthly gift?" idPrefix="og-stop" onClose={()=>{if(!busy)setStopping(null);}}
-    description={`${formatMoney(stopping.gift.amountCents,stopping.gift.currency)} a month from ${stopping.gift.donorName} (${stopping.gift.donorEmail}). Stripe takes no more payments. Past payments are not refunded, and it cannot be started again: the supporter would give again on the giving page.`}>
+    description={`${formatMoney(stopping.gift.amountCents,stopping.gift.currency)} a month from ${stopping.gift.donorName} (${stopping.gift.donorEmail}). ${providerName(stopping.gift.provider)} takes no more payments. Past payments are not refunded, and it cannot be started again: the supporter would give again on the giving page.`}>
    <form className="fr-form" onSubmit={stopMonthly}>
     {stopping.problem?<div role="alert" className="prod-inline-error">{stopping.problem}</div>:null}
     <div className="fr-actions">
@@ -273,6 +296,19 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
     <div className="fr-actions">
      <button type="submit" className="prod-danger" disabled={busy}>{busy?'Dismissing…':'Dismiss the report'}</button>
      <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setDismissing(null)}>Keep it waiting</button>
+    </div>
+   </form>
+  </FundraisingDialog>:null}
+
+  {keys?<FundraisingDialog title="PayPal keys" idPrefix="og-paypal" onClose={()=>{if(!busy)setKeys(null);}}
+    description={`Sign in at developer.paypal.com with the organization’s account, create a sandbox REST API app with subscriptions turned on, and copy its client ID and secret here. Wimblo keeps the secret encrypted, never shows it again, and asks PayPal to report to ${paypal.webhookUrl}. The app cannot be exchanged for another once someone has given through it.`}>
+   <form className="fr-form" noValidate onSubmit={saveKeys}>
+    {keys.problem?<div role="alert" className="prod-inline-error">{keys.problem}</div>:null}
+    {textField({prefix:'og-paypal',name:'clientId',label:'Client ID',value:keys.clientId,onChange:typedKey,required:true,maxLength:200,autoComplete:'off'})}
+    {textField({prefix:'og-paypal',name:'clientSecret',label:'Secret',type:'password',value:keys.clientSecret,onChange:typedKey,required:true,maxLength:200,autoComplete:'off'})}
+    <div className="fr-actions">
+     <button type="submit" disabled={busy}>{busy?'Checking with PayPal…':'Save keys'}</button>
+     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setKeys(null)}>Cancel</button>
     </div>
    </form>
   </FundraisingDialog>:null}
