@@ -47,7 +47,7 @@ export const FUNCTIONS=Object.freeze([
  fn('fundraising.import','Import gift history','fundraising/gift-imports','fundraising/pledge-imports'),
  fn('fundraising.receipts','Receipts and giving statements','fundraising/receipt-profile','fundraising/receipt-policy',
   'fundraising/receipts','fundraising/annual-receipts','fundraising/statements'),
- fn('fundraising.accounting','Accounting and reconciliation exports','fundraising/accounting-export','fundraising/reconciliation-export'),
+ fn('fundraising.accounting','Accounting and reconciliation exports','fundraising/accounting-export','fundraising/reconciliation-export','fundraising/quickbooks'),
  fn('fundraising.online','Online giving','giving'),
  fn('fundraising.portal','Donor portal','donor-portal'),
  fn('fundraising.setup','Campaigns, funds and giving settings','fundraising/settings','fundraising/campaigns','fundraising/designations'),

@@ -64,6 +64,10 @@ import {installFundraisingRoutes} from './fundraisingRoutes.js';
 import {createFundraisingSummary} from './fundraisingSummary.js';
 import {createFundraisingRetention} from './fundraisingRetention.js';
 import {createAccountingExport} from './accountingExport.js';
+import {parseBackupKey} from '../backup.js';
+import {createQuickBooksClient} from './quickbooks/quickbooksClient.js';
+import {createQuickBooksSync} from './quickbooks/quickbooksService.js';
+import {installQuickBooksRoutes} from './quickbooks/quickbooksRoutes.js';
 import {createFundraisingReceiptService} from './fundraisingReceipts.js';
 import {installFundraisingReceiptRoutes} from './fundraisingReceiptRoutes.js';
 import {createAnnualReceiptService} from './fundraisingAnnualReceipts.js';
@@ -195,7 +199,7 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
  };
 }
 
-function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,paypalFetch,smsProvider}){
+function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,paypalFetch,smsProvider,quickbooksFetch}){
  const smsSecrets=createSmsSecrets(config.mfaEncryptionKey);
  const repository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
@@ -227,7 +231,12 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paypal:createPayPalGiving({...givingOptions,tenantPool,moduleService,auditService,secretKey:config.mfaEncryptionKey,offerMonthly,accepting:Boolean(config.paypalGiving),fetch:paypalFetch}),
   appOrigin:config.appOrigin,offerMonthly,open:givingOptions.open}):stripeGiving;
  const crmConnectionService=createCrmConnectionService({open:async(tenantId,reading)=>{const mode=await functionControls.mode(tenantId,'core.connections');return mode==='on'||(reading&&mode==='read_only');},tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
+ // Without the three QuickBooks settings the screen says so; disconnecting and the history still work.
+ const quickbooksSync=createQuickBooksSync({tenantPool,moduleService,appOrigin:config.appOrigin,clock:()=>new Date(nowMs(clock)),
+  client:config.quickbooks?createQuickBooksClient({clientId:config.quickbooks.clientId,clientSecret:config.quickbooks.clientSecret,...(quickbooksFetch?{fetchImpl:quickbooksFetch}:{})}):null,
+  tokenKey:config.quickbooks?parseBackupKey(config.quickbooks.tokenKey):null});
  return {
+  quickbooksSync,
   controlRepository,functionControls,crmRepository,
   apiKeys:createApiKeys({tenantPool,auditService,secret:derivedSecret(config.sessionSecret,'api-key'),clock:()=>new Date(nowMs(clock))}),
   apiWebhooks:createWebhooks({tenantPool,auditService,secret:derivedSecret(config.sessionSecret,'webhook-signing'),sender:createWebhookSender(),open:open('core.connections'),clock:()=>new Date(nowMs(clock))}),
@@ -307,14 +316,14 @@ const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
 const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/accounting-export','/api/fundraising/accounting-export/:batchId/download','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/fundraising/receipts/:receiptId/email','/api/fundraising/annual-receipts/:annualReceiptId/email','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/cross-reports/:key/run','/api/crm/cross-reports/:key/export','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,ssoNetwork=productionSsoNetwork,log=stderrSink,metrics=null,paypalFetch=undefined,aiModel=null,smsProvider=createTwilioProvider(),buildCommit=process.env.RENDER_GIT_COMMIT}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,ssoNetwork=productionSsoNetwork,log=stderrSink,metrics=null,paypalFetch=undefined,aiModel=null,smsProvider=createTwilioProvider(),quickbooksFetch=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
  if(!renderProxy&&(!Array.isArray(config.network?.trustedProxyCidrs)||!config.network.trustedProxyCidrs.length))throw new TypeError('Production application requires an explicit trusted proxy allowlist.');
  // One live check of the scanner gates both CRM documents and grant evidence.
  const scanner=createScannerHealth(scanDocument,{log:line=>log({...line,timestamp:new Date(nowMs(clock)).toISOString()})});
- const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,paypalFetch,smsProvider});
+ const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,paypalFetch,smsProvider,quickbooksFetch});
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
@@ -464,6 +473,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.post(BULK_PATHS,auth.requireTenantSession,bulkIdentityLimit);
  app.locals.moduleService=resolved.moduleService;if(resolved.auditService)installOperatorAuditRoutes(app,{auditService:resolved.auditService,requireTenantSession:auth.requireTenantSession,requireRecentAuthentication:auth.requireRecentAuthentication});installModuleRoutes(app,{moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.fundraisingService)installFundraisingRoutes(app,{fundraisingService:resolved.fundraisingService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule,receiptInstaller:resolved.fundraisingReceiptInstaller??null});
+ if(resolved.quickbooksSync)installQuickBooksRoutes(app,{service:resolved.quickbooksSync,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule});
  if(resolved.grantsService)installGrantsRoutes(app,{grantsService:resolved.grantsService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,requireModule});
  if(resolved.crmDocumentService)installCrmDocumentRoutes(app,{documentService:resolved.crmDocumentService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmMergeService)installCrmMergeRoutes(app,{mergeService:resolved.crmMergeService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
@@ -544,6 +554,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(typeof config.root==='string'){
   // The console is the same built page at its own address; there is no general page fallback.
   app.get('/platform',(req,res,next)=>res.sendFile('index.html',{root:join(config.root,'dist')},error=>{if(error)next();}));
+  // Intuit sends the browser back here; the signed-in page finishes the connection itself.
+  app.get('/quickbooks/callback',(req,res,next)=>res.sendFile('index.html',{root:join(config.root,'dist'),headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}},error=>{if(error)next();}));
   app.use(express.static(join(config.root,'dist'),{dotfiles:'deny',fallthrough:true,index:'index.html'}));
  }
  app.use((req,res)=>res.status(404).json({error:'Not found.',code:'NOT_FOUND'}));

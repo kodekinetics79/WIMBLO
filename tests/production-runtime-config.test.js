@@ -260,3 +260,13 @@ test('AI help stays off without a key, reads only web service settings, and neve
  for(const extra of [{ANTHROPIC_API_KEY:'has space'},{AI_MODEL:'other-model'},{AI_MONTHLY_CEILING:'0'}])
   assert.throws(()=>read({ANTHROPIC_API_KEY:'sk-test-not-real',...extra}),error=>error.configuration===true);
 });
+
+test('QuickBooks sandbox settings are all or none, with a key of their own, on the web process only',()=>{
+ const set={QUICKBOOKS_SANDBOX_CLIENT_ID:'client-id',QUICKBOOKS_SANDBOX_CLIENT_SECRET:'client-secret',QUICKBOOKS_TOKEN_KEY:'c'.repeat(64)};
+ assert.equal(resolveSaasRuntimeConfig(validEnv(),'/srv/wimblo').quickbooks,null);
+ assert.deepEqual(resolveSaasRuntimeConfig({...validEnv(),...set},'/srv/wimblo').quickbooks,{clientId:'client-id',clientSecret:'client-secret',tokenKey:'c'.repeat(64)});
+ assert.equal(resolveSaasRuntimeConfig({...validEnv(),...set,PROCESS_ROLE:'worker'},'/srv/wimblo').quickbooks,null);
+ for(const changes of [{QUICKBOOKS_TOKEN_KEY:undefined},{QUICKBOOKS_SANDBOX_CLIENT_SECRET:undefined},{QUICKBOOKS_TOKEN_KEY:'short'}])
+  assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...set,...changes},'/srv/wimblo'),/QuickBooks requires/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...set,QUICKBOOKS_TOKEN_KEY:'b'.repeat(64)},'/srv/wimblo'),/separate from the other encryption keys/);
+});

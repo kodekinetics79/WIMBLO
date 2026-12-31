@@ -18,7 +18,7 @@ export const PARTY_REFERENCE_RULES=Object.freeze([
  map('fundraising_annual_receipts',['party_id']),map('fundraising_giving_statements',['party_id']),map('fundraising_recognition_events',['party_id']),
  map('grant_applications',['funder_party_id']),
  map('event_registrations',['party_id']),map('event_sponsorships',['party_id']),
- map('volunteer_signups',['party_id']),map('volunteer_applications',['party_id']),map('sms_messages',['party_id']),map('sms_consent_events',['party_id']),map('volunteer_self_access',['party_id']),
+ map('volunteer_signups',['party_id']),map('volunteer_applications',['party_id']),map('sms_messages',['party_id']),map('sms_consent_events',['party_id']),map('quickbooks_customers',['party_id']),map('volunteer_self_access',['party_id']),
  map('membership_terms',['party_id']),map('service_cases',['party_id']),map('payment_intents',['party_id']),
  map('marketing_recipients',['party_id']),map('marketing_contact_events',['contact_id']),
  map('party_contact_holds',['party_id']),
@@ -72,7 +72,8 @@ export const WITHOUT_PARTY_IDS=Object.freeze([
 const holdsNone=(reason,names)=>names.trim().split(/\s+/).map(column=>{const parts=column.split('.'),name=parts.pop(),table=parts.pop();return without(reason,table,name,parts[0]);});
 export const COLUMNS_WITHOUT_PARTY_IDS=Object.freeze([
  ...holdsNone('the ID of this row, or of another row of the same module',`
-  accounting_export_batches.batch_id ai_usage.usage_id crm_activities.activity_id crm_attachment_links.link_id crm_directory_views.view_id crm_document_scans.scan_id crm_field_definitions.field_id
+  accounting_export_batches.batch_id ai_usage.usage_id quickbooks_account_maps.account_id quickbooks_account_maps.realm_id quickbooks_connections.deposit_account_id quickbooks_connections.realm_id
+  quickbooks_customers.customer_id quickbooks_customers.realm_id quickbooks_postings.deposit_account_id quickbooks_postings.fund_account_id quickbooks_postings.qbo_id quickbooks_postings.realm_id crm_activities.activity_id crm_attachment_links.link_id crm_directory_views.view_id crm_document_scans.scan_id crm_field_definitions.field_id
   crm_household_members.membership_id crm_households.household_id
   crm_import_batches.batch_id crm_notes.note_id crm_notices.event_id crm_ownership_events.event_id crm_party_merges.merge_id
   crm_report_schedules.schedule_id crm_report_schedules.series_id crm_saved_reports.report_id crm_task_events.event_id crm_tasks.task_id

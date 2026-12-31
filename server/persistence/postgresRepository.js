@@ -128,6 +128,10 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   if(table==='crm_webhook_deliveries'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   if(table==='giving_paypal_apps')return {...row,client_secret_sealed:null,webhook_id:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
+  if(table==='quickbooks_connections')return {...row,status:'disconnected',token_cipher:null,access_expires_at:null,refresh_expires_at:null,
+   state_hash:null,state_identity_id:null,state_expires_at:null,sending_until:null};
+  // An entry not yet marked as sent may have reached QuickBooks after the backup, so it is looked up before it is sent.
+  if(table==='quickbooks_postings'&&!['posted','manual'].includes(row.status))return {...row,attempts:Math.max(Number(row.attempts),1),rejected:false};
   // A restored copy must not text anyone: it may not know who has said STOP since the backup.
   if(table==='sms_settings')return {...row,enabled:false};
   if(table==='sms_messages'&&['queued','not_sent'].includes(row.status))return {...row,status:'skipped',reason:'restored'};
@@ -178,6 +182,8 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
     if((table==='crm_api_keys'&&row.key_hash!==null)||(table==='crm_webhooks'&&row.enabled!==false)||(table==='crm_webhook_deliveries'&&row.status==='pending'))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires API keys without credentials and webhooks turned off.');
+    if(table==='quickbooks_connections'&&(row.status!=='disconnected'||row.token_cipher!==null))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a disconnected QuickBooks connection without tokens.');
     if(table==='giving_paypal_apps'&&(row.client_secret_sealed!==null||row.webhook_id!==null))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a PayPal connection without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))

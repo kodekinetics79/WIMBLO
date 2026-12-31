@@ -7,6 +7,7 @@ import {saveBlob} from './FundraisingPdfDownload.jsx';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {zonedTime} from './workspaceTime.js';
+import QuickBooksSync from './QuickBooksSync.jsx';
 
 // Accounting export (/fundraising/accounting-export): the server decides what is waiting and writes the file; this screen
 // keeps the two choices, starts an export and hands over files.
@@ -50,6 +51,8 @@ export default function FundraisingAccountingExport({client,locale,timeZone,seed
     return <>
       {unmappedFunds.length?<p className="prod-notice">Add an account code to these funds on the Designations tab, then come back: {unmappedFunds.join(', ')}</p>:null}
       <p role="status">{pending.entries?`Ready to export: ${count(pending.gifts,gift,gifts)} in ${count(pending.entries,'entry','entries')}, ${money(pending.totalCents)}.`:'Nothing new to export.'}</p>
+      {data.heldForQuickBooks?<p className="fr-help">Changes to {count(data.heldForQuickBooks,gift,gifts)} sent to QuickBooks are not in this file. Send them from the QuickBooks section below.</p>:null}
+      {data.fromQuickBooks?<p className="prod-notice">This file includes changes to {count(data.fromQuickBooks,gift,gifts)} sent to QuickBooks, because QuickBooks is disconnected. Their lines say so in the Description column. Once in a file they are not sent to QuickBooks again, so book them there from this file.</p>:null}
       <form ref={formRef} className="fr-filters" aria-label="Create an export file" noValidate onSubmit={create}>
         {textField({prefix:'fr-accounting',name:'account',label:'Deposit account code',value:cash,onChange:event=>setAccount(event.target.value),maxLength:100,error:error||undefined,
           help:'The bank or clearing account in your accounting package.'})}
@@ -63,7 +66,7 @@ export default function FundraisingAccountingExport({client,locale,timeZone,seed
           <caption>Newest first</caption>
           <thead><tr><th scope="col">Batch</th><th scope="col">Created</th><th scope="col">By</th><th scope="col" className="fr-num">Entries</th><th scope="col" className="fr-num">Total</th><th scope="col">File</th></tr></thead>
           <tbody>{batches.map(batch=><tr key={batch.batchId}><th scope="row">{batch.batchNumber}</th>
-            <td>{zonedTime(batch.createdAt,timeZone,locale)}</td><td>{batch.createdByName}</td>
+            <td>{zonedTime(batch.createdAt,timeZone,locale)}</td><td>{batch.createdByName}{batch.sentToQuickBooks?' (sent to QuickBooks, do not import)':''}</td>
             <td className="fr-num">{batch.entryCount}</td><td className="fr-num">{money(batch.totalCents,batch.currency)}</td>
             <td><button type="button" className="prod-secondary" aria-disabled={action.busy}
               onClick={()=>run(()=>api.downloadAccountingExport(batch.batchId),()=>`Batch ${batch.batchNumber} downloaded.`)}>Download again<span className="sr-only"> batch {batch.batchNumber}</span></button></td></tr>)}</tbody>
@@ -76,5 +79,6 @@ export default function FundraisingAccountingExport({client,locale,timeZone,seed
     <p role="status">{action.message}</p>
     {inlineError(action.error)}
     {gate||<>{resource.status==='error'?inlineError(resource.error,{onReload:resource.reload}):null}{data?view():null}</>}
+    <QuickBooksSync client={client} locale={locale} timeZone={timeZone} seed={seed} onSent={resource.reload}/>
   </section>;
 }

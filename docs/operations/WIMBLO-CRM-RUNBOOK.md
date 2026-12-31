@@ -279,6 +279,10 @@ Not yet done against PayPal's real sandbox; only a stand-in has been used.
 4. Give monthly, then stop it from Wimblo and, with a second gift, from PayPal.
 5. Resend a webhook from the developer dashboard. Nothing is counted twice.
 
+## QuickBooks connection (sandbox only)
+
+Off unless the web process has `QUICKBOOKS_SANDBOX_CLIENT_ID`, `QUICKBOOKS_SANDBOX_CLIENT_SECRET` and a 32-byte `QUICKBOOKS_TOKEN_KEY`, all three. The key must differ from the other encryption keys and be kept outside the host. Setup, what is booked and what to do after a restore: [quickbooks.md](quickbooks.md).
+
 ## Campaign email
 
 Off unless the web process has `CAMPAIGN_EMAIL_DELIVERY=email`. It then also needs all three of these, or the web does not start:

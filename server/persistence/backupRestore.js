@@ -64,6 +64,7 @@ const MEMBERSHIP_REFERENCES=Object.freeze({
  fundraising_gift_imports:['actor_identity_id'],fundraising_receipt_policies:['approved_by_identity_id'],
  fundraising_giving_statements:['issued_by_identity_id','voided_by_identity_id'],fundraising_document_files:['created_by_identity_id'],
  accounting_export_batches:['created_by_identity_id'],
+ quickbooks_connections:['state_identity_id','connected_by_identity_id'],
  sales_team_targets:['actor_identity_id'],sales_products:['created_by'],sales_quote_drafts:['created_by'],
  leads:['owner_identity_id'],opportunities:['owner_identity_id'],opportunity_stage_events:['actor_identity_id'],
  crm_automation_rules:['assignee_identity_id','actor_identity_id'],

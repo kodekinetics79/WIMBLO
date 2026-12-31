@@ -1,11 +1,11 @@
-// The public API (114): API keys, a short log of what each key asked for, outgoing webhooks and their delivery log.
+// The public API (115): API keys, a short log of what each key asked for, outgoing webhooks and their delivery log.
 // Webhook events are queued by triggers on the records themselves, so a change made on screen, by import or by the API
 // is reported the same way, and only when an enabled webhook asks for it. A queued event holds IDs, never personal data.
 // To renumber: change VERSION here and the version-pinned tests.
 import {line} from './onlineGivingMigrations.js';
 import {driftCheck,repin} from './partyMergeMigrations.js';
 
-const VERSION=114;
+const VERSION=115;
 const member=column=>`FOREIGN KEY (tenant_id,${column}) REFERENCES wimblo_platform.memberships(tenant_id,identity_id) ON DELETE RESTRICT`;
 const at=column=>`${column} timestamptz CHECK (isfinite(${column}))`;
 
