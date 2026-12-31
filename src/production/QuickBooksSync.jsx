@@ -87,7 +87,10 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
         <option value="">{empty}</option>{options.map(account=><option key={account.id} value={account.id}>{accountLabel(account)}</option>)}
       </select></label>;
     const blocked=busy||!preview||!preview.entries||preview.unmappedFunds.length>0||!depositAccount;
-    const send=()=>{if(blocked)return;run('Recording what will be sent…',async()=>{await api.quickbooksAction('sync',{previewHash:preview.hash});return drain();});};
+    const send=()=>{if(blocked)return;run('Recording what will be sent…',async()=>{
+      const {byHand}=await api.quickbooksAction('sync',{previewHash:preview.hash});
+      return [await drain(),byHand?`${entries(byHand)} to enter by hand: see the history below.`:''].filter(Boolean).join(' ');
+    });};
     return <>
       {connected?<p>Connected to <strong>{connection.companyName}</strong>{connection.homeCurrency?` (${connection.homeCurrency})`:''}.</p>
         :<p>{connection.status==='reauthorize'?'QuickBooks no longer accepts the connection. Connect again to keep sending.':connection.companyName?`Disconnected. Last connected to ${connection.companyName}.`:'Not connected.'}</p>}
@@ -116,7 +119,7 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
         {preview.rows.length?<div className="fr-table-wrap" tabIndex={0} role="region" aria-label="Entries ready to send"><table className="fr-table">
           <caption>{preview.entries>preview.rows.length?`First ${preview.rows.length} of ${preview.entries}`:'What will be sent'}</caption>
           <thead><tr><th scope="col">Date</th><th scope="col">{terms.donor?.singular??'Donor'}</th><th scope="col">Fund</th><th scope="col">Kind</th><th scope="col" className="fr-num">Amount</th></tr></thead>
-          <tbody>{preview.rows.map((row,index)=><tr key={index}><td>{row.date}</td><td>{row.donor}</td><td>{row.fund}</td><td>{TYPES[row.type]}</td><td className="fr-num">{money(row.cents)}</td></tr>)}</tbody>
+          <tbody>{preview.rows.map((row,index)=><tr key={index}><td>{row.date}</td><td>{row.donor}</td><td>{row.fund}</td><td>{TYPES[row.type]}{row.byHand?' (to enter by hand)':''}</td><td className="fr-num">{money(row.cents)}</td></tr>)}</tbody>
         </table></div>:null}
         <p className="fr-help">Entries sent here count as exported, so the export file above will not contain them.</p>
         <div className="fr-actions">
@@ -143,7 +146,7 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
           <thead><tr><th scope="col">Number</th><th scope="col">{terms.donor?.singular??'Donor'}</th><th scope="col">Fund</th><th scope="col" className="fr-num">Amount</th><th scope="col">Result</th><th scope="col">When</th></tr></thead>
           <tbody>{log.map(item=><tr key={`${item.batchId}:${item.entryNumber}`}><th scope="row">{item.number}</th><td>{item.donor}</td><td>{item.fund}</td><td className="fr-num">{money(item.cents)}</td>
             <td>{STATUS[item.status]}{item.error?<span className="fr-help"> {item.error}</span>:null}
-              {item.status==='failed'?<button type="button" className="prod-secondary" aria-disabled={busy} onClick={()=>!busy&&run('Saving…',async()=>{await api.quickbooksManual(item.batchId,item.entryNumber);return `${item.number} marked as entered by hand.`;})}>I entered it by hand<span className="sr-only"> for {item.number}</span></button>:null}</td>
+              {['failed','queued','sending'].includes(item.status)?<button type="button" className="prod-secondary" aria-disabled={busy} onClick={()=>!busy&&run('Saving…',async()=>{const {found}=await api.quickbooksManual(item.batchId,item.entryNumber);return found?`QuickBooks already has ${item.number}, so it is marked as sent. Do not enter it again.`:`${item.number} marked as entered by hand.`;})}>I entered it by hand<span className="sr-only"> for {item.number}</span></button>:null}</td>
             <td>{zonedTime(item.updatedAt,timeZone,locale)}</td></tr>)}</tbody>
         </table></div>
       </>:null}

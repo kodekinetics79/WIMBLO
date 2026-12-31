@@ -44,9 +44,9 @@ async function fixture(t){
  const crm=createCrmRepository({tenantPool,auditService}),statements=[];
  const fundraising=createFundraisingService({repository:createFundraisingRepository({tenantPool}),moduleService:allow});
  const exporter=createAccountingExport({tenantPool,moduleService:allow,clock:()=>new Date()});
- const intuit=createFakeQuickBooks(),clock={offset:0};
+ const intuit=createFakeQuickBooks(),clock={offset:0},hooks={};
  const quickbooks=createQuickBooksSync({tenantPool,moduleService:allow,appOrigin:'https://crm.example.test',tokenKey:randomBytes(32),
-  client:createQuickBooksClient({...FAKE_CLIENT,fetchImpl:intuit.fetch}),clock:()=>new Date(Date.now()+clock.offset)});
+  client:createQuickBooksClient({...FAKE_CLIENT,fetchImpl:async(url,options)=>{await hooks.before?.(String(url),options);return intuit.fetch(url,options);}}),clock:()=>new Date(Date.now()+clock.offset)});
  const world=async()=>{
   const T=randomUUID(),A=randomUUID(),des=randomUUID(),building=randomUUID();
   const context={tenantId:T,identityId:A,tenant:{status:'active'},membership:{status:'active',role:'owner',version:1}};
@@ -72,7 +72,7 @@ async function fixture(t){
    await q('SELECT public.wimblo_crm_merge_commit_v2($1,$2::jsonb,$3,$4,$5,$6)',[randomUUID(),JSON.stringify(r),'Reviewed these accidental duplicate records and confirmed the survivor',randomUUID(),'a'.repeat(64),'b'.repeat(64)]);};
   return {T,A,des,building,input,run,q,person,gift,merge};
  };
- return {fundraising,exporter,quickbooks,intuit,clock,world,owner,tenantPool};
+ return {fundraising,exporter,quickbooks,intuit,clock,hooks,world,owner,tenantPool};
 }
 
 
@@ -239,4 +239,129 @@ test('a backup carries the history but no QuickBooks tokens, and marks unsent en
  assert.equal(connection.company_name,'Sandbox Company_US_1');
  assert.deepEqual(dump.tenantData.quickbooks_postings.map(row=>[row.status,row.attempts]),[['queued',1]]);
  assert.equal((await c.qb.status(c.actor)).connection.status,'connected','the live connection is untouched');
+});
+
+// A gift's later changes follow the channel and the company of its original.
+const COMPANY_B='9130000000000002';
+const refund=(f,w,giftId,expectedVersion,amountCents,left)=>w.run(()=>f.fundraising.refundGift({...w.input,giftId,expectedVersion,reason:'Part returned',refundDate:'2025-04-10',
+ requestId:randomUUID(),amountCents,allocations:[{designationId:w.des,amountCents:left}]}));
+const voidGift=(f,w,giftId,expectedVersion=1)=>w.run(()=>f.fundraising.voidGift({...w.input,giftId,expectedVersion,reason:'Entered twice'}));
+const exportFile=(f,w)=>w.run(()=>f.exporter.createBatch({...w.input,cashAccountCode:'1000',actorName:'Pat'}));
+const email=(w,party,address)=>w.q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value,status,is_primary) VALUES($1,$2,$3,'email',$4,$4,'active',true)",[w.T,randomUUID(),party,address]);
+const refused=pattern=>error=>pattern.test(error.detail?.refusal??error.message);
+
+test('a change to a gift that went to QuickBooks never leaves in an export file',async t=>{
+ const f=await fixture(t),w=await f.world();
+ const gift=await w.gift(await w.person('X Donor'),'2025-03-01',10000);
+ const c=await connect(f,w,{fromDate:'2025-01-01'});await c.sync();
+ await voidGift(f,w,gift);
+ let file=await f.exporter.status(w.input);
+ assert.equal(file.pending.entries,0);assert.equal(file.heldForQuickBooks,1);
+ await assert.rejects(exportFile(f,w),refused(/QuickBooks section/));
+ // A gift that never went to QuickBooks is exported alone.
+ await w.gift(await w.person('Y Donor'),'2025-03-02',500);
+ const made=await exportFile(f,w);assert.equal(made.batch.entryCount,1);assert.equal(made.batch.totalCents,500);
+ assert.equal((await c.sync()).posted,1);assert.deepEqual(f.intuit.balances(),{35:0,79:0});
+ balanced((await c.qb.status(c.actor)).totals);
+});
+
+test('a change to a gift that was exported as a file is left for a person, not posted to QuickBooks',async t=>{
+ const f=await fixture(t),w=await f.world();
+ const gift=await w.gift(await w.person('X Donor'),'2024-03-01',10000);
+ await exportFile(f,w);
+ const c=await connect(f,w,{fromDate:'2025-01-01'});
+ await voidGift(f,w,gift);
+ assert.equal((await c.sync()).posted,0);assert.equal(f.intuit.state.journals.length,0);
+ const view=await c.qb.status(c.actor);
+ assert.equal(view.log[0].status,'manual');assert.match(view.log[0].error,/exported as a file.*by hand/i);
+ assert.equal(balanced(view.totals).manual,-10000);
+ assert.equal((await f.exporter.status(w.input)).pending.entries,0);
+});
+
+test('every later change to a gift follows the company of its original, even to another fund',async t=>{
+ const f=await fixture(t),w=await f.world();
+ const gift=await w.gift(await w.person('X Donor'),'2025-03-01',10000),moved=await w.gift(await w.person('Y Donor'),'2025-03-01',700);
+ let c=await connect(f,w,{fromDate:'2025-01-01'});await c.sync();
+ await c.qb.disconnect(c.actor);f.intuit.state.realmId=COMPANY_B;
+ // The fund the gift moves to has no account in the new company; a change entered by hand needs none.
+ c=await connect(f,w,{fromDate:'2025-01-01',funds:[{designationId:w.des,accountId:'79'}]});
+ await refund(f,w,gift,1,3000,7000);await c.sync();
+ await refund(f,w,gift,2,2000,5000);await c.sync();
+ await w.run(()=>f.fundraising.correctGift({...w.input,giftId:moved,expectedVersion:1,reason:'Wrong fund',allocations:[{designationId:w.building,amountCents:700}]}));
+ await c.sync();
+ assert.equal(f.intuit.state.journals.length,2,'nothing reached the new company');
+ const view=await c.qb.status(c.actor);
+ assert.ok(view.log.filter(item=>item.status!=='posted').every(item=>item.status==='manual'&&/another QuickBooks company/.test(item.error)));
+ assert.equal(balanced(view.totals).waiting,0);
+});
+
+test('another company cannot be connected while entries wait for the first one',async t=>{
+ const f=await fixture(t),w=await f.world();
+ await w.gift(await w.person('X Donor'),'2025-03-01',10000);
+ let c=await connect(f,w,{fromDate:'2025-01-01'});
+ await c.qb.sync({...c.actor,previewHash:(await c.qb.status(c.actor)).preview.hash});
+ await c.qb.disconnect(c.actor);f.intuit.state.realmId=COMPANY_B;
+ await assert.rejects(connect(f,w,{fromDate:'2025-01-01'}),refused(/still waiting for Sandbox Company_US_1/));
+ let view=await c.qb.status(c.actor);assert.equal(view.connection.status,'disconnected');assert.equal(view.log[0].status,'queued');
+ // It was never tried, so QuickBooks cannot have it.
+ const [entry]=view.log;
+ assert.deepEqual(await c.qb.markManual({...c.actor,batchId:entry.batchId,entryNumber:entry.entryNumber}),{marked:true});
+ c=await connect(f,w,{fromDate:'2025-01-01'});
+ assert.equal(balanced((await c.qb.status(c.actor)).totals).manual,10000);
+});
+
+test('an entry QuickBooks may already have is looked up before it is marked as entered by hand',async t=>{
+ const f=await fixture(t),w=await f.world();
+ await w.gift(await w.person('X Donor'),'2025-03-01',10000);
+ const c=await connect(f,w,{fromDate:'2025-01-01'});
+ const journals=call=>call.path.endsWith('/journalentry'),lookups=()=>f.intuit.state.calls.filter(call=>/JournalEntry/.test(call.query.query??'')).length;
+ const mark=async()=>{const [entry]=(await c.qb.status(c.actor)).log;return c.qb.markManual({...c.actor,batchId:entry.batchId,entryNumber:entry.entryNumber});};
+ f.intuit.fail(journals,{network:true,after:true});await c.sync();
+ assert.deepEqual(await mark(),{marked:false,found:true});
+ let view=await c.qb.status(c.actor);assert.equal(view.log[0].status,'posted');assert.equal(f.intuit.state.journals.length,1);
+ // Never arrived: looked up, not found, marked.
+ await w.gift(await w.person('Y Donor'),'2025-03-02',500);
+ f.intuit.fail(journals,{network:true});await c.sync();
+ await c.qb.disconnect(c.actor);
+ await assert.rejects(mark(),refused(/Connect Sandbox Company_US_1/));
+ await connect(f,w,{fromDate:'2025-01-01'});
+ let before=lookups();assert.deepEqual(await mark(),{marked:true});assert.equal(lookups(),before+1);
+ // A definite refusal needs no lookup.
+ await w.gift(await w.person('Z Donor'),'2025-03-03',300);
+ f.intuit.fail(journals,{status:400,code:'6200',message:'Account period closed'});await c.sync();
+ before=lookups();assert.deepEqual(await mark(),{marked:true});assert.equal(lookups(),before);
+});
+
+test('a late answer does not overwrite an entry that is no longer being sent',async t=>{
+ const f=await fixture(t),w=await f.world();
+ await w.gift(await w.person('X Donor'),'2025-03-01',10000);
+ const c=await connect(f,w,{fromDate:'2025-01-01'});
+ f.hooks.before=async url=>{if(url.includes('/journalentry'))await w.q("UPDATE quickbooks_postings SET status='manual'");};
+ await c.sync();
+ assert.equal(f.intuit.state.journals.length,1);assert.equal((await c.qb.status(c.actor)).log[0].status,'manual');
+});
+
+test('a QuickBooks customer is reused only when both email addresses are there and equal',async t=>{
+ const f=await fixture(t),w=await f.world();
+ f.intuit.state.customers.push({Id:'7',DisplayName:'No Email There',Active:true},{Id:'8',DisplayName:'No Email Here',PrimaryEmailAddr:{Address:'b@example.invalid'},Active:true},
+  {Id:'9',DisplayName:'Same Person',PrimaryEmailAddr:{Address:'Same@Example.invalid'},Active:true});
+ const there=await w.person('No Email There'),here=await w.person('No Email Here'),same=await w.person('Same Person');
+ await email(w,there,'a@example.invalid');await email(w,same,'same@example.invalid');
+ for(const [party,day] of [[there,'2025-03-01'],[here,'2025-03-02'],[same,'2025-03-03']])await w.gift(party,day,100);
+ const c=await connect(f,w,{fromDate:'2025-01-01'});await c.sync();
+ const used=f.intuit.state.journals.map(row=>f.intuit.state.customers.find(customer=>customer.Id===row.Line[0].JournalEntryLineDetail.Entity.EntityRef.value).DisplayName);
+ assert.deepEqual(used,[`No Email There (${there.slice(0,8)})`,`No Email Here (${here.slice(0,8)})`,'Same Person']);
+});
+
+test('a journal number already used by another Wimblo export stops the first send',async t=>{
+ // What a restored workspace meets: the same journal number, a batch it no longer knows.
+ const f=await fixture(t),earlier=await f.world(),restored=await f.world();
+ await earlier.gift(await earlier.person('X Donor'),'2025-03-01',10000);
+ await (await connect(f,earlier,{fromDate:'2025-01-01'})).sync();
+ await restored.gift(await restored.person('X Donor'),'2025-03-01',10000);
+ const c=await connect(f,restored,{fromDate:'2025-01-01'});
+ assert.equal((await c.sync()).posted,0);assert.equal(f.intuit.state.journals.length,1);
+ const [entry]=(await c.qb.status(c.actor)).log;
+ assert.equal(entry.status,'failed');assert.match(entry.error,/already has journal W1-1/);
+ await c.qb.retry(c.actor);assert.equal((await c.drain()).posted,0);assert.equal(f.intuit.state.journals.length,1);
 });

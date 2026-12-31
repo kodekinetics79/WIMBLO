@@ -24,7 +24,8 @@ const isDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
 
 // What earlier batches have sent for each gift, fund and gift date, against what the gift says today. Only posted money
 // counts: voided, refunded and in-kind gifts want nothing. $2 keeps gifts from before the start date out, unless they
-// were already sent, in which case their changes must still follow.
+// were already sent, in which case their changes must still follow. home_realm is the QuickBooks company the gift's first
+// entry went to, or null when it went into a file: every later change follows that original.
 const PENDING_SQL=`/*accounting:pending*/ WITH sent AS (
   SELECT gift_id,designation_id,gift_date,SUM(amount_cents) AS cents FROM accounting_export_entries WHERE tenant_id=$1 GROUP BY 1,2,3
  ), exported AS (SELECT DISTINCT gift_id FROM sent
@@ -36,7 +37,7 @@ const PENDING_SQL=`/*accounting:pending*/ WITH sent AS (
  )
  SELECT gift_id,designation_id,coalesce(s.gift_date,w.gift_date)::text AS gift_date,coalesce(s.cents,0)::text AS sent,coalesce(w.cents,0)::text AS wanted,
    (x.gift_id IS NOT NULL) AS exported,g.currency,g.payment_method,g.external_ref,d.name AS fund,d.account_code,
-   last.fund_account_code AS sent_fund_code,last.cash_account_code AS sent_cash_code,changed.on_date::text AS changed_on
+   last.fund_account_code AS sent_fund_code,last.cash_account_code AS sent_cash_code,changed.on_date::text AS changed_on,home.realm_id AS home_realm
  FROM sent s FULL JOIN wanted w USING (gift_id,designation_id,gift_date)
  JOIN fundraising_gifts g USING (gift_id) JOIN fundraising_designations d USING (designation_id)
  LEFT JOIN exported x USING (gift_id)
@@ -44,6 +45,10 @@ const PENDING_SQL=`/*accounting:pending*/ WITH sent AS (
    JOIN accounting_export_batches b ON b.tenant_id=e.tenant_id AND b.batch_id=e.batch_id
    WHERE e.tenant_id=$1 AND e.gift_id=g.gift_id AND e.designation_id=d.designation_id AND e.amount_cents>0
    ORDER BY b.batch_number DESC,e.entry_number DESC LIMIT 1) last ON true
+ LEFT JOIN LATERAL (SELECT q.realm_id FROM accounting_export_entries e
+   JOIN accounting_export_batches b ON b.tenant_id=e.tenant_id AND b.batch_id=e.batch_id
+   LEFT JOIN quickbooks_postings q ON q.tenant_id=e.tenant_id AND q.batch_id=e.batch_id AND q.entry_number=e.entry_number
+   WHERE e.tenant_id=$1 AND e.gift_id=g.gift_id ORDER BY b.batch_number,e.entry_number LIMIT 1) home ON x.gift_id IS NOT NULL
  LEFT JOIN LATERAL (SELECT CASE WHEN j.kind='refund' THEN j.effective_date ELSE (j.created_at AT TIME ZONE $3)::date END AS on_date
    FROM fundraising_gift_adjustments j WHERE j.tenant_id=$1 AND j.gift_id=g.gift_id
     AND (j.kind<>'correction' OR (j.before_facts->'giftDate',j.before_facts->'allocations',j.before_facts->'giftType')
@@ -57,7 +62,7 @@ function plan(rows,{cashAccountCode,today}){
  for(const row of rows){
   const sent=safe(row.sent),wanted=safe(row.wanted),date=row.exported?row.changed_on??today:row.gift_date;
   const base={giftId:row.gift_id,designationId:row.designation_id,giftDate:row.gift_date,date,currency:row.currency,paymentMethod:row.payment_method,
-   reference:row.external_ref??row.gift_id,fund:row.fund};
+   reference:row.external_ref??row.gift_id,fund:row.fund,homeRealm:row.home_realm??null};
   const found=gifts.get(row.gift_id)??[];
   if(sent)found.push({...base,type:'reversal',cents:-sent,fundCode:row.sent_fund_code,cashCode:row.sent_cash_code});
   if(wanted){
@@ -93,13 +98,14 @@ const batchOf=row=>({batchId:row.batch_id,batchNumber:Number(row.batch_number),c
 export const lockAccountingLedger=(session,tenantId)=>session.query(`SELECT pg_advisory_xact_lock(hashtextextended('accounting-export:'||$1::text,0))`,[tenantId]);
 
 // What has not been sent yet. `adjust` may rewrite a row's fund code before it is planned: the QuickBooks sync uses it
-// to treat a fund as mapped when it has a QuickBooks account.
-export async function pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock,adjust=row=>row}){
+// to treat a fund as mapped when it has a QuickBooks account. `keep` leaves rows to the other channel.
+export async function pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock,adjust=row=>row,keep=()=>true}){
  const {rows:[core]}=await session.query(`SELECT config->>'displayTimezone' AS zone FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'`,[tenantId]);
  const zone=core?.zone||'UTC';
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(clock()));
  const {rows}=await session.query(PENDING_SQL,[tenantId,fromDate,zone]);
- return plan(rows.map(adjust),{cashAccountCode,today});
+ const held=new Set(rows.filter(row=>!keep(row)).map(row=>row.gift_id)).size;
+ return {...plan(rows.filter(keep).map(adjust),{cashAccountCode,today}),held};
 }
 
 // Writes the next batch of the ledger, with its file, from planned groups. The caller holds the ledger lock.
@@ -152,19 +158,19 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
   if(value!==null&&!isDate(value))fail('The start date must be a date.');
   return value;
  };
- const pending=(session,tenantId,fromDate,cashAccountCode)=>pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock});
+ const pending=(session,tenantId,fromDate,cashAccountCode)=>pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock,keep:row=>!row.home_realm});
 
  async function status(input){
   await gate(input);
   const {tenantId}=input;
   return tenantPool.withTransaction(tenantId,async session=>{
    const last=await lastBatch(session,tenantId),fromDate=startDate(input.fromDate,last);
-   const {groups,unmappedFunds}=await pending(session,tenantId,fromDate,last?.cash_account_code??null);
+   const {groups,unmappedFunds,held}=await pending(session,tenantId,fromDate,last?.cash_account_code??null);
    const {rows}=await session.query(`SELECT ${BATCH_FIELDS},${VIA_QUICKBOOKS} AS quickbooks FROM accounting_export_batches WHERE tenant_id=$1 ORDER BY batch_number DESC LIMIT 100`,[tenantId]);
    // The account offered next is the one last used for a file, not the name of a QuickBooks account.
    const {rows:[file]}=await session.query(`SELECT cash_account_code FROM accounting_export_batches WHERE tenant_id=$1 AND NOT ${VIA_QUICKBOOKS} ORDER BY batch_number DESC LIMIT 1`,[tenantId]);
    const {rows:[settings]}=await session.query('SELECT base_currency FROM fundraising_settings WHERE tenant_id=$1',[tenantId]);
-   return {currency:settings?.base_currency??null,fromDate,cashAccountCode:file?.cash_account_code??'',pending:totals(groups.flat()),unmappedFunds,batches:rows.map(batchOf)};
+   return {currency:settings?.base_currency??null,fromDate,cashAccountCode:file?.cash_account_code??'',pending:totals(groups.flat()),heldForQuickBooks:held,unmappedFunds,batches:rows.map(batchOf)};
   },{readOnlySnapshot:true});
  }
 
@@ -177,9 +183,9 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
    await lockAccountingLedger(session,tenantId);
    await requireMember(session,tenantId,actor);
    const last=await lastBatch(session,tenantId),fromDate=startDate(input.fromDate,last);
-   const {groups,unmappedFunds}=await pending(session,tenantId,fromDate,cashAccountCode);
+   const {groups,unmappedFunds,held}=await pending(session,tenantId,fromDate,cashAccountCode);
    if(unmappedFunds.length)refuse(`Give these funds an account code before exporting: ${unmappedFunds.join(', ')}.`);
-   if(!groups.length)refuse('There is nothing new to export.');
+   if(!groups.length)refuse(`There is nothing new to export.${held?' Changes to gifts sent to QuickBooks are sent from the QuickBooks section.':''}`);
    const {batch,batchId,batchNumber,currency,summary,csv,remaining}=await writeBatch(session,{tenantId,actor,name,cashAccountCode,fromDate,groups,clock});
    await record(session,tenantId,actor,batchId,'accounting_export.created',
     {batchNumber,giftCount:summary.gifts,entryCount:summary.entries,totalCents:summary.totalCents,currency,fromDate,csvSha256:batch.sha256});

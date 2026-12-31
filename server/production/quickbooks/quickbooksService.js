@@ -13,6 +13,9 @@ const DEPOSIT_TYPES=new Set(['Bank','Other Current Asset']);
 const FUND_TYPES=new Set(['Income','Other Income','Other Current Liability','Long Term Liability','Equity']);
 const LEASE_MS=90_000,SEND_LIMIT=10,SEND_BUDGET_MS=15_000,STATE_MS=600_000,PREVIEW_ROWS=100;
 const LABELS={gift:'Gift',reversal:'Reversal',adjustment:'Adjusted gift'};
+const OPEN=['queued','sending','failed'];
+const BY_FILE='The original gift was exported as a file, so this change was not sent to QuickBooks. Enter it by hand where that file was imported.';
+const OTHER_COMPANY='The original was sent to another QuickBooks company. Enter this change there by hand.';
 const fail=message=>persistenceFail(PERSISTENCE_CODES.INVALID,message);
 const short=(value,max)=>String(value??'').replace(/[\p{Cc}]+/gu,' ').trim().slice(0,max);
 
@@ -42,10 +45,14 @@ export function journalEntry(job,customerId){
  const description=short(`${LABELS[job.entry_type]} - ${job.fund}`,4000);
  const line=(account,debit)=>({DetailType:'JournalEntryLineDetail',Amount:amount,Description:description,JournalEntryLineDetail:{PostingType:debit?'Debit':'Credit',
   AccountRef:{value:account},Entity:{Type:'Customer',EntityRef:{value:customerId}}}});
- return {DocNumber:`W${job.batch_number}-${job.entry_number}`,TxnDate:job.entry_date,
-  PrivateNote:short(`Wimblo ${job.batch_id}#${job.entry_number}: ${description} - ${job.external_ref??job.gift_id}`,4000),
+ return {DocNumber:journalNumber(job),TxnDate:job.entry_date,
+  PrivateNote:short(`${marker(job)} ${description} - ${job.external_ref??job.gift_id}`,4000),
   Line:[line(job.deposit_account_id,!reversed),line(job.fund_account_id,reversed)]};
 }
+
+const journalNumber=job=>`W${job.batch_number}-${job.entry_number}`;
+const marker=job=>`Wimblo ${job.batch_id}#${job.entry_number}:`;
+const ourJournal=(found,job)=>found.find(entry=>String(entry.PrivateNote??'').startsWith(marker(job)));
 
 export function createQuickBooksSync({tenantPool,moduleService,client=null,tokenKey=null,appOrigin,clock=()=>new Date()}={}){
  if(!tenantPool||typeof tenantPool.withTransaction!=='function'||!moduleService||typeof moduleService.authorize!=='function')fail('QuickBooks dependencies are required.');
@@ -134,8 +141,13 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
    const api=client.company({realmId,accessToken:tokens.accessToken});
    name=short(await api.name(),200)||'QuickBooks company';currency=await api.homeCurrency();
   }catch(error){if(error instanceof QuickBooksError)refuse(error.kind==='grant'?'QuickBooks did not accept this sign-in. Choose Connect again.':error.message);throw error;}
-  await transaction(tenantId,async session=>{
+  const blocked=await transaction(tenantId,async session=>{
    const row=await connectionOf(session,tenantId,true),sameCompany=row.realm_id===realmId;
+   // Entries waiting for the connected company would be stranded by another one.
+   if(row.realm_id&&!sameCompany){
+    const {rows:[{count}]}=await session.query('SELECT count(*)::int AS count FROM quickbooks_postings WHERE tenant_id=$1 AND realm_id<>$2 AND status=ANY($3::text[])',[tenantId,realmId,OPEN]);
+    if(count)return `${count===1?'1 entry is':`${count} entries are`} still waiting for ${row.company_name}. Connect that company and send them, or mark them as entered by hand, before connecting another company.`;
+   }
    await session.query(
     `UPDATE quickbooks_connections SET status='connected',realm_id=$2,company_name=$3,home_currency=$4,token_cipher=$5,access_expires_at=$6,refresh_expires_at=$7,
       connected_by_identity_id=$8,connected_at=$9,updated_at=$9,sending_until=NULL,
@@ -144,7 +156,9 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
     [tenantId,realmId,name,/^[A-Z]{3}$/.test(currency??'')?currency:null,protector.seal({access:tokens.accessToken,refresh:tokens.refreshToken},tenantId,realmId),
      iso(tokens.expiresIn*1000),iso(tokens.refreshExpiresIn*1000),actor,iso(),sameCompany]);
    await record(session,tenantId,actor,tenantId,'connected',{realmId,companyName:name});
+   return null;
   });
+  if(blocked){await client.revoke(tokens.refreshToken).catch(()=>false);refuse(blocked);}
   return {connected:true,companyName:name};
  }
 
@@ -216,10 +230,16 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
  async function plan(session,tenantId,row){
   const list=await funds(session,tenantId,row.realm_id),mapped=new Map(list.filter(fund=>fund.accountId).map(fund=>[fund.designationId,fund]));
   const {groups,unmappedFunds}=await pendingPlan(session,{tenantId,fromDate:row.from_day,cashAccountCode:row.deposit_account_name,clock,
-   adjust:pending=>({...pending,account_code:mapped.has(pending.designation_id)?pending.account_code??mapped.get(pending.designation_id).accountName:null})});
+   adjust:pending=>{
+    const account=mapped.get(pending.designation_id)?.accountName;
+    // A change that will be entered by hand needs no QuickBooks account.
+    if(pending.exported&&pending.home_realm!==row.realm_id)return {...pending,account_code:pending.account_code??account??pending.sent_fund_code??'not mapped'};
+    return {...pending,account_code:account?pending.account_code??account:null};
+   }});
   const entries=groups.flat();
   const hash=sha256(JSON.stringify([row.realm_id,row.deposit_account_id,entries.map(entry=>[entry.giftId,entry.designationId,entry.cents,entry.date,entry.type,mapped.get(entry.designationId)?.accountId??null])]));
-  return {groups,entries,unmappedFunds,hash,funds:list};
+  const byHand=entry=>entry.type!=='gift'&&entry.homeRealm!==row.realm_id;
+  return {groups,entries,unmappedFunds,hash,funds:list,byHand};
  }
  const donors=async(session,tenantId,giftIds)=>new Map((await session.query(
   `SELECT g.gift_id,p.display_name FROM fundraising_gifts g JOIN parties p ON p.tenant_id=g.tenant_id AND p.party_id=(public.wimblo_crm_party_group(g.party_id))[1]
@@ -266,7 +286,7 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
    const logged=await donors(session,tenantId,log.map(item=>item.gift_id));
    return {...base,funds:next.funds,
     preview:{...totals(next.entries),unmappedFunds:next.unmappedFunds,hash:next.hash,
-     rows:shown.map(entry=>({date:entry.date,type:entry.type,donor:names.get(entry.giftId)??'',fund:entry.fund,cents:entry.cents}))},
+     rows:shown.map(entry=>({date:entry.date,type:entry.type,donor:names.get(entry.giftId)??'',fund:entry.fund,cents:entry.cents,byHand:next.byHand(entry)}))},
     totals:await reconciliation(session,tenantId,row,next.entries),
     log:log.map(item=>({batchId:item.batch_id,entryNumber:item.entry_number,number:`W${item.batch_number}-${item.entry_number}`,status:item.status,type:item.entry_type,
      cents:Number(item.cents),giftDate:item.gift_date,donor:logged.get(item.gift_id)??'',fund:item.fund,quickbooksId:item.qbo_id,error:item.error,updatedAt:stamp(item.updated_at)}))};
@@ -288,28 +308,24 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
    if(next.unmappedFunds.length)refuse(`Choose a QuickBooks account for these funds first: ${next.unmappedFunds.join(', ')}.`);
    if(!next.entries.length)refuse('There is nothing new to send.');
    if(next.hash!==previewHash)refuse('Gifts or accounts changed since this preview. Check the new preview and send again.');
-   // A change to a gift that another company holds cannot be booked in this one.
-   const {rows:elsewhere}=await session.query(
-    `SELECT DISTINCT ON (e.gift_id,e.designation_id) e.gift_id,e.designation_id,q.realm_id FROM quickbooks_postings q
-     JOIN accounting_export_entries e ON e.tenant_id=q.tenant_id AND e.batch_id=q.batch_id AND e.entry_number=q.entry_number
-     JOIN accounting_export_batches b ON b.tenant_id=q.tenant_id AND b.batch_id=q.batch_id
-     WHERE q.tenant_id=$1 AND e.amount_cents>0 ORDER BY e.gift_id,e.designation_id,b.batch_number DESC`,[tenantId]);
-   const other=new Set(elsewhere.filter(item=>item.realm_id!==row.realm_id).map(item=>`${item.gift_id} ${item.designation_id}`));
    const written=await writeBatch(session,{tenantId,actor,name,cashAccountCode:row.deposit_account_name,fromDate:row.from_day,groups:next.groups,clock});
-   const queued=written.entries.map((entry,index)=>({n:index+1,manual:entry.type!=='gift'&&other.has(`${entry.giftId} ${entry.designationId}`)}));
+   // A change follows its original: one that went into a file, or to another company, is left for a person.
+   const queued=written.entries.map((entry,index)=>({n:index+1,note:next.byHand(entry)?entry.homeRealm?OTHER_COMPANY:BY_FILE:null}));
    await session.query(
     `INSERT INTO quickbooks_postings(tenant_id,batch_id,entry_number,realm_id,status,error,updated_at)
-     SELECT $1,$2,item.n,$3,CASE WHEN item.manual THEN 'manual' ELSE 'queued' END,CASE WHEN item.manual THEN 'The original was sent to another QuickBooks company. Enter this change there by hand.' END,$5
-     FROM jsonb_to_recordset($4::jsonb) AS item(n int,manual boolean)`,[tenantId,written.batchId,row.realm_id,JSON.stringify(queued),iso()]);
+     SELECT $1,$2,item.n,$3,CASE WHEN item.note IS NULL THEN 'queued' ELSE 'manual' END,item.note,$5
+     FROM jsonb_to_recordset($4::jsonb) AS item(n int,note text)`,[tenantId,written.batchId,row.realm_id,JSON.stringify(queued),iso()]);
    await record(session,tenantId,actor,written.batchId,'synced',{batchNumber:written.batchNumber,entryCount:written.summary.entries,totalCents:written.summary.totalCents,previewHash});
-   return {batchNumber:written.batchNumber,queued:written.summary.entries,remaining:written.remaining.entries};
+   const byHand=queued.filter(item=>item.note).length;
+   return {batchNumber:written.batchNumber,queued:written.summary.entries-byHand,byHand,remaining:written.remaining.entries};
   });
  }
 
- const mark=(session,tenantId,job,status,{qboId=null,error=null,rejected=false}={})=>session.query(
+ // Only an entry still in the state the caller left it is changed, so a late answer cannot overwrite a person's decision.
+ const mark=(session,tenantId,job,status,{qboId=null,error=null,rejected=false,from=['sending']}={})=>session.query(
   `UPDATE quickbooks_postings SET status=$4::text,qbo_id=$5,error=$6,posted_at=CASE WHEN $4::text='posted' THEN $7::timestamptz END,updated_at=$7::timestamptz,
-     revision=revision+CASE WHEN $8::boolean THEN 1 ELSE 0 END,fund_account_id=CASE WHEN $8::boolean THEN NULL ELSE fund_account_id END,deposit_account_id=CASE WHEN $8::boolean THEN NULL ELSE deposit_account_id END
-   WHERE tenant_id=$1 AND batch_id=$2 AND entry_number=$3`,[tenantId,job.batch_id,job.entry_number,status,qboId,error&&error.slice(0,600),iso(),rejected]);
+     rejected=rejected OR $8::boolean,revision=revision+CASE WHEN $8::boolean THEN 1 ELSE 0 END,fund_account_id=CASE WHEN $8::boolean THEN NULL ELSE fund_account_id END,deposit_account_id=CASE WHEN $8::boolean THEN NULL ELSE deposit_account_id END
+   WHERE tenant_id=$1 AND batch_id=$2 AND entry_number=$3 AND status=ANY($9::text[])`,[tenantId,job.batch_id,job.entry_number,status,qboId,error&&error.slice(0,600),iso(),rejected,from]);
 
  // The next entry that may be sent: an entry waits until earlier entries for the same gift and fund are in QuickBooks.
  async function claim(tenantId,realmId,tried){
@@ -349,13 +365,13 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
      if(map&&row.deposit_account_id)chosen={fund_account_id:map.account_id,deposit_account_id:row.deposit_account_id};
     }
     if(!chosen){
-     await mark(session,tenantId,job,'failed',{error:`Choose a QuickBooks account for the fund ${job.fund}, then retry.`});
+     await mark(session,tenantId,job,'failed',{error:`Choose a QuickBooks account for the fund ${job.fund}, then retry.`,from:['queued','sending']});
      return {skipped:true,job};
     }
     Object.assign(job,chosen);
    }
    await session.query(
-    `UPDATE quickbooks_postings SET status='sending',attempts=attempts+1,fund_account_id=$4,deposit_account_id=$5,updated_at=$6 WHERE tenant_id=$1 AND batch_id=$2 AND entry_number=$3`,
+    `UPDATE quickbooks_postings SET status='sending',rejected=false,attempts=attempts+1,fund_account_id=$4,deposit_account_id=$5,updated_at=$6 WHERE tenant_id=$1 AND batch_id=$2 AND entry_number=$3`,
     [tenantId,job.batch_id,job.entry_number,job.fund_account_id,job.deposit_account_id,iso()]);
    await session.query('UPDATE quickbooks_connections SET sending_until=$2 WHERE tenant_id=$1',[tenantId,iso(LEASE_MS)]);
    const {rows:[donor]}=await session.query(
@@ -380,10 +396,11 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
   for(const name of [base,`${base.slice(0,89).trim()} (${donor.party_id.slice(0,8)})`]){
    const [found]=await api.customersNamed(name);
    if(found){
-    const email=String(found.PrimaryEmailAddr?.Address??'').trim().toLowerCase();
-    // Two different addresses are two different people who happen to share a name.
-    if(email&&donor.email&&email!==donor.email.toLowerCase())continue;
-    if(await link(found))return String(found.Id);
+    const theirs=String(found.PrimaryEmailAddr?.Address??'').trim().toLowerCase(),ours=String(donor.email??'').toLowerCase();
+    // A shared name proves nothing: an existing customer needs the same email. The suffixed name carries the donor's
+    // ID, so that one is Wimblo's own unless the addresses differ.
+    const match=theirs&&ours?theirs===ours:name!==base;
+    if(match&&await link(found))return String(found.Id);
     continue;
    }
    try{
@@ -397,12 +414,15 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
 
  const deliver=(tenantId,realmId,{job,donor})=>withCompany(tenantId,async(api,current)=>{
   if(current!==realmId)throw new QuickBooksError('auth',RECONNECT_MESSAGE,{definitive:true});
-  const marker=`Wimblo ${job.batch_id}#${job.entry_number}:`;
-  // An earlier try may have reached QuickBooks without the answer reaching us.
-  if(job.attempts>0){
-   const found=(await api.journalsNumbered(`W${job.batch_number}-${job.entry_number}`)).find(entry=>String(entry.PrivateNote??'').startsWith(marker));
-   if(found)return String(found.Id);
-  }
+  // Looked up before every send: an earlier try may have arrived unanswered, or come before a restore.
+  let found;
+  try{found=await api.journalsNumbered(journalNumber(job));}
+  // A failed lookup says nothing about whether QuickBooks has the entry.
+  catch(error){if(error instanceof QuickBooksError&&error.kind==='rejected')error.definitive=false;throw error;}
+  const sent=ourJournal(found,job);
+  if(sent)return String(sent.Id);
+  if(found.some(entry=>String(entry.PrivateNote??'').startsWith('Wimblo ')))
+   throw new QuickBooksError('rejected',`QuickBooks already has journal ${journalNumber(job)} from an earlier Wimblo export, for example from before a restore. Check it there; if it covers this entry, mark this one as entered by hand.`,{definitive:true});
   const customerId=await customerFor(tenantId,realmId,api,donor,job);
   const made=await api.createJournal(journalEntry(job,customerId),`${job.batch_id}-${job.entry_number}-${job.revision}`);
   return String(made.Id);
@@ -465,19 +485,42 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
   });
  }
 
- // For an entry QuickBooks will not take, for example in a closed period: a person books it there themselves.
+ // For an entry QuickBooks will not take, for example in a closed period: a person books it there themselves. Unless
+ // it was never tried or was refused, QuickBooks is asked first whether it already has it.
  async function markManual(input){
   await gate(input);
   const {tenantId,actorIdentityId:actor,batchId,entryNumber}=input;
   if(!UUID.test(batchId??'')||!Number.isSafeInteger(entryNumber))fail('Choose an entry.');
-  return transaction(tenantId,async session=>{
-   await requireMember(session,tenantId,actor);
-   const {rowCount}=await session.query(
-    `UPDATE quickbooks_postings SET status='manual',updated_at=$4 WHERE tenant_id=$1 AND batch_id=$2 AND entry_number=$3 AND status='failed'`,[tenantId,batchId,entryNumber,iso()]);
-   if(!rowCount)refuse('Only an entry that failed can be marked as entered by hand.');
+  const byHand=async(session,job)=>{
+   await mark(session,tenantId,job,'manual',{error:job.error,from:OPEN});
    await record(session,tenantId,actor,batchId,'marked_manual',{entryNumber});
    return {marked:true};
+  };
+  const first=await transaction(tenantId,async session=>{
+   await requireMember(session,tenantId,actor);
+   const row=await connectionOf(session,tenantId,true);
+   const {rows:[job]}=await session.query(
+    `SELECT q.batch_id,q.entry_number,q.status,q.attempts,q.rejected,q.error,q.realm_id,b.batch_number FROM quickbooks_postings q
+     JOIN accounting_export_batches b ON b.tenant_id=q.tenant_id AND b.batch_id=q.batch_id WHERE q.tenant_id=$1 AND q.batch_id=$2 AND q.entry_number=$3`,[tenantId,batchId,entryNumber]);
+   if(!job||!OPEN.includes(job.status))refuse('Only an entry that failed or is waiting can be marked as entered by hand.');
+   if(row.sending_until&&new Date(row.sending_until)>now())refuse('Entries are being sent. Wait a minute, then try again.');
+   if(job.rejected||job.attempts===0)return byHand(session,job);
+   if(!configured||row.status!=='connected'||row.realm_id!==job.realm_id)refuse(`Connect ${row.company_name} first, so Wimblo can check whether QuickBooks already has this entry.`);
+   await session.query('UPDATE quickbooks_connections SET sending_until=$2 WHERE tenant_id=$1',[tenantId,iso(LEASE_MS)]);
+   return {job};
   });
+  if(!first.job)return first;
+  const {job}=first;
+  try{
+   const sent=ourJournal(await spoken(()=>withCompany(tenantId,api=>api.journalsNumbered(journalNumber(job)))),job);
+   return await transaction(tenantId,async session=>{
+    if(!sent)return byHand(session,job);
+    await mark(session,tenantId,job,'posted',{qboId:String(sent.Id),from:OPEN});
+    return {marked:false,found:true};
+   });
+  }finally{
+   await transaction(tenantId,session=>session.query('UPDATE quickbooks_connections SET sending_until=NULL WHERE tenant_id=$1',[tenantId]));
+  }
  }
 
  return Object.freeze({status,connect,complete,disconnect,accounts,saveMappings,sync,send,retry,markManual});

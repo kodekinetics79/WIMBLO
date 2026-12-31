@@ -53,14 +53,23 @@ numbered `W<batch>-<entry>`, with `Wimblo <batch id>#<entry>` in its private not
 
 ## Donors and customers
 
-Each donor is linked to one QuickBooks customer and reused. A customer with the same name is used only when the two
-email addresses do not differ; otherwise a second customer is made with part of the donor's ID after the name.
+Each donor is linked to one QuickBooks customer and reused. An existing customer with the same name is used only when
+both have an email address and the two are equal; otherwise a second customer is made with part of the donor's ID
+after the name.
 
 ## Never twice
 
-Every write carries an Intuit request ID, and before repeating a send Wimblo looks for the journal number with its
-own note. Accounts are fixed at the first try. One send runs at a time. If a gift was sent to one company and you
-connect another, later changes to it are marked for entry by hand.
+Every write carries an Intuit request ID, and before every send Wimblo looks for the journal number. With its own note
+the entry is taken as sent; with a Wimblo note from another batch the entry stops and says so. Use one QuickBooks
+company per workspace, since each workspace numbers its batches from 1. Accounts are fixed at the first try. One send
+runs at a time.
+
+A later change follows its original. A change to a gift that was exported as a file, or sent to another company, is
+listed as an entry to make by hand. Changes to a gift sent to QuickBooks are left out of export files.
+
+Another company cannot be connected while entries are waiting or failed for the current one. "I entered it by hand"
+is taken at once for an entry never tried or refused by QuickBooks; otherwise Wimblo first asks that company whether it
+has the entry, and marks it as sent if it does.
 
 **Deleting or editing a Wimblo entry inside QuickBooks is not detected.** Totals on this screen compare Wimblo with
 what Wimblo sent; reconcile the accounts in QuickBooks against them.
@@ -75,10 +84,12 @@ what Wimblo sent; reconcile the accounts in QuickBooks against them.
 
 ## Backup and restore
 
-Archives carry the history and account choices but no tokens: a restored workspace is disconnected. Entries not
-yet marked sent are looked up in QuickBooks before being sent again. **Entries first recorded after the backup are
-unknown to the restored workspace and would be booked again.** Before sending after a restore, compare the
-`W…` journals in QuickBooks with the history, and set "dated from" or remove the duplicates.
+Archives carry the history and account choices but no tokens: a restored workspace is disconnected. Entries are
+looked up in QuickBooks before being sent. An entry whose journal number was already used after the backup stops
+instead of being booked twice. **A gift recorded after the backup and sent under a number the restored workspace has
+not reached is not detected until that number is reused, and a different entry order can put it under another
+number.** Before sending after a restore, compare the `W…` journals in QuickBooks with the preview, and set "dated
+from" or remove duplicates.
 
 ## Changing the token key
 

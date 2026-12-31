@@ -125,7 +125,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   if(table==='quickbooks_connections')return {...row,status:'disconnected',token_cipher:null,access_expires_at:null,refresh_expires_at:null,
    state_hash:null,state_identity_id:null,state_expires_at:null,sending_until:null};
   // An entry not yet marked as sent may have reached QuickBooks after the backup, so it is looked up before it is sent.
-  if(table==='quickbooks_postings'&&!['posted','manual'].includes(row.status))return {...row,attempts:Math.max(Number(row.attempts),1)};
+  if(table==='quickbooks_postings'&&!['posted','manual'].includes(row.status))return {...row,attempts:Math.max(Number(row.attempts),1),rejected:false};
   return row;
  }
 

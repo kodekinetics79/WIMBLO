@@ -52,7 +52,8 @@ const customers=`CREATE TABLE quickbooks_customers(
   UNIQUE (tenant_id,realm_id,customer_id),
   FOREIGN KEY (tenant_id,party_id) REFERENCES parties(tenant_id,party_id) ON DELETE RESTRICT
  )`;
-// Delivery of one ledger entry. 'sending' covers the moment between calling QuickBooks and recording its answer.
+// Delivery of one ledger entry. 'sending' covers the moment between calling QuickBooks and recording its answer;
+// 'rejected' means QuickBooks refused the last try, so it does not have the entry.
 const postings=`CREATE TABLE quickbooks_postings(
   tenant_id uuid NOT NULL,
   batch_id uuid NOT NULL,
@@ -61,6 +62,7 @@ const postings=`CREATE TABLE quickbooks_postings(
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sending','posted','failed','manual')),
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts>=0),
   revision integer NOT NULL DEFAULT 0 CHECK (revision>=0),
+  rejected boolean NOT NULL DEFAULT false,
   fund_account_id text ${short('fund_account_id',30)},
   deposit_account_id text ${short('deposit_account_id',30)},
   qbo_id text ${short('qbo_id',30)},
