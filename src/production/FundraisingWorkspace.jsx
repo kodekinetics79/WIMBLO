@@ -10,6 +10,7 @@ import FundraisingPledges from './FundraisingPledges.jsx';
 import FundraisingReconciliation from './FundraisingReconciliation.jsx';
 import FundraisingReceipts from './FundraisingReceipts.jsx';
 import FundraisingRetention from './FundraisingRetention.jsx';
+import {quickbooksReturn} from './quickbooksReturn.js';
 import FundraisingAccountingExport from './FundraisingAccountingExport.jsx';
 import FundraisingSettings from './FundraisingSettings.jsx';
 import DonorPortalSettings from './DonorPortalSettings.jsx';
@@ -44,7 +45,7 @@ function FundraisingSession({client,access,synthetic=false,seed=null,initialTab=
   const settings=useResource(signal=>api.getSettings({signal}),[client],seed?.settings);
   const configured=settings.data?.configured===true;
   const reference=useResource(async signal=>configured?{campaigns:await api.listAllCampaigns(null,{signal}),designations:await api.listAllDesignations(null,{signal})}:NO_REFERENCE,[client,configured],seed?.reference);
-  const [tab,setTab]=useState(initialTab||'overview');
+  const [tab,setTab]=useState(initialTab||(quickbooksReturn()?'accounting':'overview'));
   const {terms}=useWording();
   const tabWords={gifts:terms.gift.plural,import:`Import ${lower(terms.gift.plural)}`};
   const canImport=access.canAdmin&&!synthetic&&!client.synthetic;
