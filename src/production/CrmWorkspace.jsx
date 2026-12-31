@@ -21,6 +21,8 @@ const WorkspaceConnection=lazy(()=>import('./WorkspaceConnection.jsx'));
 const WorkspaceSettings=lazy(()=>import('./WorkspaceSettings.jsx'));
 const WorkspaceModules=lazy(()=>import('./WorkspaceModules.jsx'));
 const AutomationSettings=lazy(()=>import('./AutomationSettings.jsx'));
+const TextingSettings=lazy(()=>import('./TextingSettings.jsx'));
+const TextingWorkspace=lazy(()=>import('./TextingWorkspace.jsx'));
 const AccountSecurity=lazy(()=>import('./AccountSecurity.jsx'));
 const AuditWorkspace=lazy(()=>import('./AuditWorkspace.jsx'));
 const SalesTargets=lazy(()=>import('./SalesTargets.jsx'));
@@ -105,7 +107,7 @@ export function navigationForModules(modules,role,terms=resolveTerms()){
 
 // Group the already-admitted navigation, never grant or synthesize routes here.
 const navigationSections=[
- ['Workspace',['home','people','directory','work']],
+ ['Workspace',['home','people','directory','texts','work']],
  ['Giving & growth',['sales','fundraising','grants','marketing']],
  ['Community',['membership','events','volunteer']],
  ['Operations',['service','payments','intelligence']],
@@ -218,6 +220,7 @@ function renderWorkspaceRoute({route,navigation,modules,session,client,membershi
  if(route==='payments'&&admitted('payments'))return <><PaymentsWorkspace key={membershipId} client={client} recoveryRef={paymentRecovery} sources={paymentSources} access={access}/><ScreenSuspense fallback={null}><OnlineGiving key={'giving-'+membershipId} client={client} access={access} canStop={navigation.some(item=>item.key==='people'&&item.writable)}/></ScreenSuspense></>;
  if(route==='intelligence'&&admitted('intelligence'))return <IntelligenceWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='membership'&&admitted('membership'))return <MembershipWorkspace key={membershipId} client={client} access={access}/>;
+ if(route==='texts'&&admitted('texts'))return <TextingWorkspace key={membershipId} client={client} timeZone={access.timeZone} admin={access.admin} writable={access.writable} campaigns={admitted('marketing')}/>;
  if(route==='marketing'&&admitted('marketing'))return <MarketingWorkspace key={membershipId} client={client} access={access}/>;
  if(route==='volunteer'&&admitted('volunteer'))return <VolunteerWorkspace timeZone={config?.displayTimezone} key={membershipId} client={client} session={session} locale={config?.locale} readOnly={!writable}/>;
  if(route==='events'&&admitted('events'))return <EventsWorkspace timeZone={config?.displayTimezone} key={membershipId} fundraisingEnabled={navigation.find(item=>item.key==='events')?.fundraisingEnabled===true} client={client} session={session} locale={config?.locale} readOnly={!writable}/>;
@@ -272,6 +275,9 @@ function workspaceNavigation(modules,role,synthetic,terms){
  if(['owner','admin'].includes(role)&&core?.state!=='disabled'&&moduleAllows(core,'read')){
   items.push({key:'audit',label:'Audit log',writable:false});
   items.push({key:'settings',label:'Workspace settings',writable:core.state==='enabled'&&moduleAllows(core,'write')});
+ }
+ if(!synthetic&&['owner','admin','staff'].includes(role)&&core?.state==='enabled'&&moduleAllows(core,'read')){
+  items.splice(items.findIndex(item=>item.key==='work'),0,{key:'texts',label:'Texts',writable:moduleAllows(core,'write')});
  }
  if(!synthetic)items.push({key:'security',label:'Account security',writable:false});
  items.push({key:'accept-invitation',label:'Accept invitation',writable:false});
@@ -512,6 +518,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
  <WorkspaceSettings key={membershipId} client={client} writable={Boolean(writable)} onApplied={applySettings}/>
  {!synthetic?<WorkspaceModules key={'modules-'+membershipId} client={client} onChanged={onModulesChanged}/>:null}
  {!synthetic&&['owner','admin'].includes(session.membership.role)?<AutomationSettings key={'automation-'+membershipId} client={client} canWrite={Boolean(writable)}/>:null}
+ {!synthetic&&['owner','admin'].includes(session.membership.role)?<TextingSettings key={'texting-'+membershipId} client={client} canWrite={Boolean(writable)}/>:null}
  {session.membership.role==='owner'?<WorkspaceInvitations key={'invitations-'+membershipId} client={client} role={session.membership.role} timeZone={config?.displayTimezone} locale={config?.locale}/>:null}
  {session.membership.role==='owner'?<WorkspaceAccess key={'access-'+membershipId} client={client} role={session.membership.role} identityId={session.identity.identityId}/>:null}
  {session.membership.role==='owner'?<WorkspaceTeams key={'teams-'+membershipId} client={client} role={session.membership.role}/>:null}

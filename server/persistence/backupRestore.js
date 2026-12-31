@@ -36,6 +36,7 @@ const MEMBERSHIP_REFERENCES=Object.freeze({
  marketing_requests:['actor_identity_id'],marketing_contact_events:['actor_identity_id'],
  marketing_audiences:['actor_identity_id'],marketing_templates:['actor_identity_id'],marketing_campaigns:['actor_identity_id'],
  marketing_test_runs:['actor_identity_id'],marketing_sends:['actor_identity_id'],
+ sms_settings:['actor_identity_id'],sms_consent_events:['actor_identity_id'],sms_campaigns:['actor_identity_id'],sms_messages:['actor_identity_id'],
  membership_requests:['actor_identity_id'],membership_plans:['actor_identity_id'],membership_terms:['actor_identity_id'],
  membership_access_events:['identity_id','actor_identity_id'],membership_renewal_requests:['identity_id'],
  membership_dues:['actor_identity_id'],

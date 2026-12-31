@@ -16,6 +16,8 @@ export const FUNCTIONS=Object.freeze([
  fn('core.settings','Workspace settings and custom fields','crm/settings','crm/fields'),
  fn('core.connections','Outside connections','crm/connection','v1'),
  fn('core.automations','Automations','automation'),
+ fn('marketing.texting','Text campaigns','texting/campaigns'),
+ fn('core.texting','Text messaging','texting'),
  fn('core.team','Team members, invitations and roles','auth/members','auth/invitations','auth/teams'),
  fn('sales.quotes','Quote drafts',`crm/opportunities/${P}/quote-drafts`),
  fn('sales.catalog','Products and prices','crm/products'),
@@ -81,7 +83,7 @@ const SHOWS=['fundraising.gifts','fundraising.pledges'].map(key=>[new RegExp(`^/
 // and public endpoints that carry money already paid (their sign-up pages are checked in their services).
 export const NOT_SWITCHABLE=Object.freeze([
  `auth/(?!(?:members|teams)(?:/|$)|invitations(?:$|/(?!accept)))`,'platform','function-controls','modules','operator/audit','crm/audit','crm/dashboard','home/totals','payment-status',
- `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','give/','register/','volunteer-apply/'
+ `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','texting/consent','give/','register/','volunteer-apply/'
 ].map(route=>new RegExp(`^/api/${route}`)));
 
 // POSTs that only read, so read-only still allows them.

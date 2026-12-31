@@ -18,15 +18,17 @@ const entry=(code,name,dependencies=[],evidence=implementation.unavailable('Oper
 };
 export const CAPABILITY_CATALOG=Object.freeze([
  entry('core','CRM Core',[],implementation.available({
-  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86','97'],
-  routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships'],
+  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86','97','110'],
+  routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships',
+   '/api/texting/settings','/api/texting/people/:partyId','/api/texting/consent','/api/texting/messages','/api/texting/inbox','/api/texting/threads'],
   tables:['parties','people','organizations','contact_points','relationships','crm_*','marketing_contact_events','party_contact_holds',
-   'wimblo_platform.core_teams','wimblo_platform.core_team_members','wimblo_platform.core_roles'],
+   'wimblo_platform.core_teams','wimblo_platform.core_team_members','wimblo_platform.core_roles',
+   'sms_settings','sms_consent_events','sms_messages'],
   ui:['src/production/CrmWorkspace.jsx','src/production/RelationshipWorkspace.jsx','src/production/RelationshipLinks.jsx','src/production/RelationshipDocuments.jsx','src/production/RelationshipMerge.jsx','src/production/RelationshipDetails.jsx','src/production/ContactControls.jsx','src/production/ContactPermissions.jsx','src/production/Household.jsx',
    'src/production/RelationshipProfile.jsx','src/production/DirectoryWorkspace.jsx','src/production/ReportsWorkspace.jsx','src/production/ReportSchedules.jsx',
    'src/production/AuditWorkspace.jsx','src/production/WorkspaceSettings.jsx','src/production/WorkspaceModules.jsx','src/production/WorkspaceAccess.jsx',
    'src/production/ConstituentImport.jsx','src/production/InvitationAcceptance.jsx','src/production/WorkspaceConnection.jsx',
-   'src/production/WorkspaceInvitations.jsx','src/production/WorkspaceTeams.jsx'],e2e:'tests/e2e/product.spec.mjs'
+   'src/production/WorkspaceInvitations.jsx','src/production/WorkspaceTeams.jsx','src/production/TextingSettings.jsx','src/production/TextingPanel.jsx','src/production/TextingWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('sales','Sales',['core'],implementation.available({
   migrations:['14','42','43','44','45','46','107'],routes:['/api/crm/opportunities/:opportunityId/gifts','/api/crm/opportunities/:opportunityId/gifts/eligible','/api/crm/opportunities/:opportunityId/gifts/:recordId/unlink','/api/crm/sales-targets','/api/crm/subjects/:subjectId/owner','/api/crm/opportunities/:opportunityId/quote-drafts','/api/crm/products','/api/crm/pipelines','/api/crm/leads','/api/crm/opportunities'],tables:['sales_team_targets','sales_quote_drafts','sales_products','pipelines','pipeline_stages','leads','opportunities','opportunity_stage_events','opportunity_gift_links'],
@@ -34,14 +36,15 @@ export const CAPABILITY_CATALOG=Object.freeze([
    'src/production/SalesForecast.jsx','src/production/StageHistory.jsx','src/production/OpportunityGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('marketing','Marketing',['core'],implementation.available({
-  migrations:['59','60','61','62','98'],routes:[
+  migrations:['59','60','61','62','98','110'],routes:[
+   '/api/texting/campaigns','/api/texting/campaigns/preview','/api/texting/campaigns/:campaignId/continue',
    '/api/marketing/campaigns/:campaignId/send','/api/marketing/campaigns/:campaignId/send/continue','/api/marketing/audiences/:audienceId/excluded',
    '/api/marketing/campaigns/:campaignId/test-run','/api/marketing/campaigns/:campaignId/results',
    '/api/marketing/campaigns','/api/marketing/campaigns/:campaignId','/api/marketing/campaigns/:campaignId/approve',
    '/api/marketing/audiences','/api/marketing/audiences/:audienceId','/api/marketing/audiences/:audienceId/preview',
    '/api/marketing/templates','/api/marketing/templates/:templateId','/api/marketing/templates/:templateId/approve',
    '/api/marketing/contacts','/api/marketing/contacts/:contactId','/api/marketing/contacts/:contactId/decisions'],
-  tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events','marketing_sends','marketing_deliveries'],ui:['src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingSend.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['marketing_requests','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events','marketing_sends','marketing_deliveries','sms_campaigns'],ui:['src/production/TextingCampaigns.jsx','src/production/MarketingWorkspace.jsx','src/production/MarketingDefinitions.jsx','src/production/MarketingCampaigns.jsx','src/production/MarketingRuns.jsx','src/production/MarketingSend.jsx','src/production/MarketingResults.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('service','Service',['core'],implementation.available({
   migrations:['66','67','68','91'],routes:[
    '/api/service/cases/:caseId/task',

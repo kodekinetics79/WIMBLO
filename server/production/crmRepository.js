@@ -1291,6 +1291,7 @@ export function createCrmRepository({tenantPool,jobRepository=null,auditService=
         UNION ALL SELECT 'note',3,note_id::text,revision,occurred_at,recorded_at,'Note revised' FROM crm_note_revisions WHERE tenant_id=$1 AND subject_id=$2
         UNION ALL SELECT 'attachment',2,link_id::text,object_revision,occurred_at,recorded_at,'Attachment: ' || file_name FROM crm_attachment_links WHERE tenant_id=$1 AND subject_id=$2
         UNION ALL SELECT 'ownership',1,event_id::text,1,occurred_at,recorded_at,'Owner changed' FROM crm_ownership_events WHERE tenant_id=$1 AND subject_id=$2
+        UNION ALL SELECT 'text',6,message_id::text,1,created_at,created_at,CASE direction WHEN 'in' THEN 'Text received: ' ELSE 'Text sent: ' END || left(body,160) FROM sms_messages WHERE tenant_id=$1 AND party_id=ANY(public.wimblo_crm_party_group($2)) AND status IN ('received','sent','delivered','undelivered','unconfirmed','attempted')
        ) SELECT source_kind,source_rank,source_key,source_version,occurred_at,summary FROM timeline
        WHERE recorded_at <= $3::timestamptz AND occurred_at <= $3::timestamptz AND ($4::timestamptz IS NULL OR (occurred_at,source_rank,source_key,source_version) < ($4::timestamptz,$5::integer,$6::text,$7::integer))
        ORDER BY occurred_at DESC,source_rank DESC,source_key DESC,source_version DESC LIMIT $8`,[tenant,subject,asOf,decoded?.lastAt??null,decoded?.lastRank??null,decoded?.lastKey??null,decoded?.lastVersion??null,take+1]);
