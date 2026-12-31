@@ -238,3 +238,13 @@ test('campaign email is off unless set in full, and never uses the transactional
   {CAMPAIGN_EMAIL_STREAM:''},{CAMPAIGN_EMAIL_STREAM:'outbound'},{CAMPAIGN_EMAIL_STREAM:'a b'}])
   assert.throws(()=>read({...on,...bad}),/broadcast stream, not outbound/);
 });
+
+test('QuickBooks sandbox settings are all or none, with a key of their own, on the web process only',()=>{
+ const set={QUICKBOOKS_SANDBOX_CLIENT_ID:'client-id',QUICKBOOKS_SANDBOX_CLIENT_SECRET:'client-secret',QUICKBOOKS_TOKEN_KEY:'c'.repeat(64)};
+ assert.equal(resolveSaasRuntimeConfig(validEnv(),'/srv/wimblo').quickbooks,null);
+ assert.deepEqual(resolveSaasRuntimeConfig({...validEnv(),...set},'/srv/wimblo').quickbooks,{clientId:'client-id',clientSecret:'client-secret',tokenKey:'c'.repeat(64)});
+ assert.equal(resolveSaasRuntimeConfig({...validEnv(),...set,PROCESS_ROLE:'worker'},'/srv/wimblo').quickbooks,null);
+ for(const changes of [{QUICKBOOKS_TOKEN_KEY:undefined},{QUICKBOOKS_SANDBOX_CLIENT_SECRET:undefined},{QUICKBOOKS_TOKEN_KEY:'short'}])
+  assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...set,...changes},'/srv/wimblo'),/QuickBooks requires/);
+ assert.throws(()=>resolveSaasRuntimeConfig({...validEnv(),...set,QUICKBOOKS_TOKEN_KEY:'b'.repeat(64)},'/srv/wimblo'),/separate from the other encryption keys/);
+});

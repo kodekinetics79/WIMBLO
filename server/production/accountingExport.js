@@ -71,7 +71,7 @@ function plan(rows,{cashAccountCode,today}){
  for(const group of groups)group.sort((a,b)=>(a.type==='reversal'?0:1)-(b.type==='reversal'?0:1)||(a.designationId<b.designationId?-1:1));
  return {groups,unmappedFunds:[...unmapped].sort()};
 }
-const totals=entries=>({gifts:new Set(entries.map(entry=>entry.giftId)).size,entries:entries.length,totalCents:safe(entries.reduce((sum,entry)=>sum+Math.abs(entry.cents),0))});
+export const totals=entries=>({gifts:new Set(entries.map(entry=>entry.giftId)).size,entries:entries.length,totalCents:safe(entries.reduce((sum,entry)=>sum+Math.abs(entry.cents),0))});
 
 // Each entry is two lines that balance: a gift debits the deposit account and credits the fund; a reversal swaps them.
 function lines(batchNumber,entries){
@@ -87,7 +87,43 @@ function lines(batchNumber,entries){
 const BATCH_FIELDS=`batch_id,batch_number,created_at,created_by_name,from_date::text AS from_date,cash_account_code,currency,gift_count,entry_count,total_cents::text AS total_cents,csv_sha256`;
 const batchOf=row=>({batchId:row.batch_id,batchNumber:Number(row.batch_number),createdAt:new Date(row.created_at).toISOString(),createdByName:row.created_by_name,
  fromDate:row.from_date,cashAccountCode:row.cash_account_code,currency:row.currency,giftCount:Number(row.gift_count),entryCount:Number(row.entry_count),
- totalCents:safe(row.total_cents),sha256:row.csv_sha256});
+ totalCents:safe(row.total_cents),sha256:row.csv_sha256,...(row.quickbooks?{sentToQuickBooks:true}:{})});
+
+// One export or sync at a time per organization. Read committed, so the next one sees this batch once it has the lock.
+export const lockAccountingLedger=(session,tenantId)=>session.query(`SELECT pg_advisory_xact_lock(hashtextextended('accounting-export:'||$1::text,0))`,[tenantId]);
+
+// What has not been sent yet. `adjust` may rewrite a row's fund code before it is planned: the QuickBooks sync uses it
+// to treat a fund as mapped when it has a QuickBooks account.
+export async function pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock,adjust=row=>row}){
+ const {rows:[core]}=await session.query(`SELECT config->>'displayTimezone' AS zone FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'`,[tenantId]);
+ const zone=core?.zone||'UTC';
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(clock()));
+ const {rows}=await session.query(PENDING_SQL,[tenantId,fromDate,zone]);
+ return plan(rows.map(adjust),{cashAccountCode,today});
+}
+
+// Writes the next batch of the ledger, with its file, from planned groups. The caller holds the ledger lock.
+export async function writeBatch(session,{tenantId,actor,name,cashAccountCode,fromDate,groups,clock}){
+ const entries=[];
+ for(const group of groups){
+  if(entries.length&&entries.length+group.length>MAX_ENTRIES)break;
+  entries.push(...group);
+ }
+ const {rows:[previous]}=await session.query('SELECT coalesce(max(batch_number),0)::int AS number FROM accounting_export_batches WHERE tenant_id=$1',[tenantId]);
+ const summary=totals(entries),batchId=randomUUID(),batchNumber=previous.number+1,currency=entries[0].currency;
+ const {csv}=csvFromRows(lines(batchNumber,entries),COLUMNS,{maxRows:MAX_ENTRIES*2});
+ const {rows:[row]}=await session.query(
+  `INSERT INTO accounting_export_batches(tenant_id,batch_id,batch_number,cash_account_code,from_date,currency,gift_count,entry_count,total_cents,csv,csv_sha256,created_by_identity_id,created_by_name,created_at)
+   VALUES($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,$12,$13,$14::timestamptz) RETURNING ${BATCH_FIELDS}`,
+  [tenantId,batchId,batchNumber,cashAccountCode,fromDate,currency,summary.gifts,summary.entries,summary.totalCents,csv,sha256(csv),actor,name,new Date(clock()).toISOString()]);
+ await session.query(
+  `INSERT INTO accounting_export_entries(tenant_id,batch_id,entry_number,entry_type,gift_id,designation_id,gift_date,entry_date,amount_cents,fund_account_code,cash_account_code)
+   SELECT $1,$2,item.n,e.type,e."giftId",e."designationId",e."giftDate",e.date,e.cents,e."fundCode",e."cashCode"
+   FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS item(value,n),
+    LATERAL jsonb_to_record(item.value) AS e(type text,"giftId" uuid,"designationId" uuid,"giftDate" date,date date,cents bigint,"fundCode" text,"cashCode" text)`,
+  [tenantId,batchId,JSON.stringify(entries)]);
+ return {batch:batchOf(row),batchId,batchNumber,currency,summary,entries,csv,remaining:totals(groups.flat().slice(entries.length))};
+}
 
 export function createAccountingExport({tenantPool,moduleService,clock=()=>new Date()}={}){
  if(!tenantPool||typeof tenantPool.withTransaction!=='function'||!moduleService||typeof moduleService.authorize!=='function')fail('Accounting export dependencies are required.');
@@ -107,6 +143,7 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
  const record=(session,tenantId,actor,batchId,action,details)=>session.query(
   `INSERT INTO fundraising_events(tenant_id,event_id,target_type,target_id,action,actor_identity_id,details,at) VALUES($1,$2,'accounting_export',$3,$4,$5,$6::jsonb,$7::timestamptz)`,
   [tenantId,randomUUID(),batchId,action,actor,JSON.stringify(details),new Date(clock()).toISOString()]);
+ const VIA_QUICKBOOKS=`EXISTS(SELECT 1 FROM quickbooks_postings q WHERE q.tenant_id=$1 AND q.batch_id=accounting_export_batches.batch_id)`;
  const lastBatch=async(session,tenantId)=>(await session.query(
   `SELECT ${BATCH_FIELDS} FROM accounting_export_batches WHERE tenant_id=$1 ORDER BY batch_number DESC LIMIT 1`,[tenantId])).rows[0]??null;
  // Undefined keeps the start date of the last export; null means every gift.
@@ -115,13 +152,7 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
   if(value!==null&&!isDate(value))fail('The start date must be a date.');
   return value;
  };
- async function pending(session,tenantId,fromDate,cashAccountCode){
-  const {rows:[core]}=await session.query(`SELECT config->>'displayTimezone' AS zone FROM wimblo_platform.tenant_modules WHERE tenant_id=$1 AND module_key='core'`,[tenantId]);
-  const zone=core?.zone||'UTC';
-  const today=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(clock()));
-  const {rows}=await session.query(PENDING_SQL,[tenantId,fromDate,zone]);
-  return plan(rows,{cashAccountCode,today});
- }
+ const pending=(session,tenantId,fromDate,cashAccountCode)=>pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock});
 
  async function status(input){
   await gate(input);
@@ -129,9 +160,11 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
   return tenantPool.withTransaction(tenantId,async session=>{
    const last=await lastBatch(session,tenantId),fromDate=startDate(input.fromDate,last);
    const {groups,unmappedFunds}=await pending(session,tenantId,fromDate,last?.cash_account_code??null);
-   const {rows}=await session.query(`SELECT ${BATCH_FIELDS} FROM accounting_export_batches WHERE tenant_id=$1 ORDER BY batch_number DESC LIMIT 100`,[tenantId]);
+   const {rows}=await session.query(`SELECT ${BATCH_FIELDS},${VIA_QUICKBOOKS} AS quickbooks FROM accounting_export_batches WHERE tenant_id=$1 ORDER BY batch_number DESC LIMIT 100`,[tenantId]);
+   // The account offered next is the one last used for a file, not the name of a QuickBooks account.
+   const {rows:[file]}=await session.query(`SELECT cash_account_code FROM accounting_export_batches WHERE tenant_id=$1 AND NOT ${VIA_QUICKBOOKS} ORDER BY batch_number DESC LIMIT 1`,[tenantId]);
    const {rows:[settings]}=await session.query('SELECT base_currency FROM fundraising_settings WHERE tenant_id=$1',[tenantId]);
-   return {currency:settings?.base_currency??null,fromDate,cashAccountCode:last?.cash_account_code??'',pending:totals(groups.flat()),unmappedFunds,batches:rows.map(batchOf)};
+   return {currency:settings?.base_currency??null,fromDate,cashAccountCode:file?.cash_account_code??'',pending:totals(groups.flat()),unmappedFunds,batches:rows.map(batchOf)};
   },{readOnlySnapshot:true});
  }
 
@@ -141,33 +174,16 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
   if(!cashAccountCode||cashAccountCode.length>100||/\p{Cc}/u.test(cashAccountCode))fail('Enter the account code the gifts are deposited to (1 to 100 characters).');
   const name=String(input.actorName??'').trim().slice(0,200)||'Unnamed user';
   return tenantPool.withTransaction(tenantId,async session=>{
-   // One export at a time per organization. Read committed, so the next one sees this batch once it has the lock.
-   await session.query(`SELECT pg_advisory_xact_lock(hashtextextended('accounting-export:'||$1::text,0))`,[tenantId]);
+   await lockAccountingLedger(session,tenantId);
    await requireMember(session,tenantId,actor);
    const last=await lastBatch(session,tenantId),fromDate=startDate(input.fromDate,last);
    const {groups,unmappedFunds}=await pending(session,tenantId,fromDate,cashAccountCode);
    if(unmappedFunds.length)refuse(`Give these funds an account code before exporting: ${unmappedFunds.join(', ')}.`);
    if(!groups.length)refuse('There is nothing new to export.');
-   const entries=[];
-   for(const group of groups){
-    if(entries.length&&entries.length+group.length>MAX_ENTRIES)break;
-    entries.push(...group);
-   }
-   const summary=totals(entries),batchId=randomUUID(),batchNumber=(last?Number(last.batch_number):0)+1,currency=entries[0].currency;
-   const {csv}=csvFromRows(lines(batchNumber,entries),COLUMNS,{maxRows:MAX_ENTRIES*2});
-   const {rows:[row]}=await session.query(
-    `INSERT INTO accounting_export_batches(tenant_id,batch_id,batch_number,cash_account_code,from_date,currency,gift_count,entry_count,total_cents,csv,csv_sha256,created_by_identity_id,created_by_name,created_at)
-     VALUES($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,$12,$13,$14::timestamptz) RETURNING ${BATCH_FIELDS}`,
-    [tenantId,batchId,batchNumber,cashAccountCode,fromDate,currency,summary.gifts,summary.entries,summary.totalCents,csv,sha256(csv),actor,name,new Date(clock()).toISOString()]);
-   await session.query(
-    `INSERT INTO accounting_export_entries(tenant_id,batch_id,entry_number,entry_type,gift_id,designation_id,gift_date,entry_date,amount_cents,fund_account_code,cash_account_code)
-     SELECT $1,$2,item.n,e.type,e."giftId",e."designationId",e."giftDate",e.date,e.cents,e."fundCode",e."cashCode"
-     FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS item(value,n),
-      LATERAL jsonb_to_record(item.value) AS e(type text,"giftId" uuid,"designationId" uuid,"giftDate" date,date date,cents bigint,"fundCode" text,"cashCode" text)`,
-    [tenantId,batchId,JSON.stringify(entries)]);
+   const {batch,batchId,batchNumber,currency,summary,csv,remaining}=await writeBatch(session,{tenantId,actor,name,cashAccountCode,fromDate,groups,clock});
    await record(session,tenantId,actor,batchId,'accounting_export.created',
-    {batchNumber,giftCount:summary.gifts,entryCount:summary.entries,totalCents:summary.totalCents,currency,fromDate,csvSha256:row.csv_sha256});
-   return {batch:batchOf(row),csv,filename:filename(batchNumber),remaining:totals(groups.flat().slice(entries.length))};
+    {batchNumber,giftCount:summary.gifts,entryCount:summary.entries,totalCents:summary.totalCents,currency,fromDate,csvSha256:batch.sha256});
+   return {batch,csv,filename:filename(batchNumber),remaining};
   });
  }
 

@@ -119,6 +119,15 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
   giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET,monthly:env.GIVING_MONTHLY==='on'});
  }
+ // QuickBooks is off unless all three are set, and the client talks to Intuit's sandbox only.
+ let quickbooks=null;
+ const quickbooksValues=[env.QUICKBOOKS_SANDBOX_CLIENT_ID,env.QUICKBOOKS_SANDBOX_CLIENT_SECRET,env.QUICKBOOKS_TOKEN_KEY];
+ if(env.PROCESS_ROLE==='web'&&quickbooksValues.some(Boolean)){
+  if(!quickbooksValues.every(value=>/^[\x21-\x7e]+$/.test(value??''))||!key32(env.QUICKBOOKS_TOKEN_KEY))fail('SaaS production QuickBooks requires QUICKBOOKS_SANDBOX_CLIENT_ID, QUICKBOOKS_SANDBOX_CLIENT_SECRET and a 32-byte QUICKBOOKS_TOKEN_KEY together, or none.');
+  const bytes=value=>Buffer.from(value,/^[a-f0-9]{64}$/i.test(value)?'hex':'base64');
+  if([env.MFA_ENCRYPTION_KEY,env.BACKUP_ENCRYPTION_KEY,env.DOCUMENT_ENCRYPTION_KEY].some(value=>value&&key32(value)&&bytes(value).equals(bytes(env.QUICKBOOKS_TOKEN_KEY))))fail('SaaS production QUICKBOOKS_TOKEN_KEY must be separate from the other encryption keys.');
+  quickbooks=Object.freeze({clientId:env.QUICKBOOKS_SANDBOX_CLIENT_ID,clientSecret:env.QUICKBOOKS_SANDBOX_CLIENT_SECRET,tokenKey:env.QUICKBOOKS_TOKEN_KEY});
+ }
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');
  const tenantUrl=databaseUrl(env.DATABASE_URL),controlUrl=databaseUrl(env.CONTROL_DATABASE_URL);
  if(!tenantUrl||!controlUrl)fail('SaaS production database URLs must authenticate certificates and hostnames with sslmode=verify-full and cannot override authority host or port.');
@@ -187,7 +196,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  }
  const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze(documentsOff?{provider:'none'}:{provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
-  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,cookieName,
+  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,quickbooks,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',tenantBackup,
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,

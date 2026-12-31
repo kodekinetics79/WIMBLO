@@ -1,7 +1,8 @@
 # Accounting export
 
 Fundraising > Accounting export. Owners and admins only. It creates a CSV file of journal entries for your accounting
-package. It does not connect to or write into that package.
+package. The file does not connect to or write into that package; [QuickBooks Online](quickbooks.md) can be connected to
+receive the same entries directly.
 
 ## Before the first export
 

@@ -241,6 +241,10 @@ Not yet done against a real Stripe test account. Do it before `GIVING_MONTHLY=on
 7. On the charity's account, add a subscription that is not from Wimblo to the same Stripe customer. Confirm what the portal shows of it.
 8. Suspend Payments, then stop a gift as an administrator.
 
+## QuickBooks connection (sandbox only)
+
+Off unless the web process has `QUICKBOOKS_SANDBOX_CLIENT_ID`, `QUICKBOOKS_SANDBOX_CLIENT_SECRET` and a 32-byte `QUICKBOOKS_TOKEN_KEY`, all three. The key must differ from the other encryption keys and be kept outside the host. Setup, what is booked and what to do after a restore: [quickbooks.md](quickbooks.md).
+
 ## Campaign email
 
 Off unless the web process has `CAMPAIGN_EMAIL_DELIVERY=email`. It then also needs all three of these, or the web does not start:

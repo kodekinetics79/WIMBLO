@@ -68,11 +68,11 @@ async function createParty(page, type, displayName) {
   await page.getByRole('heading', {name: party.displayName, exact: true}).waitFor();
   return party;
 }
-export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,invitationDelivery=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,failOnConsoleError=false,configureDocuments=null,viewports=['desktop','mobile']}={}){
+export async function runWorkspace({root,chrome},workspace,{deliverInvitation=null,invitationDelivery=null,crossTenantViewer=false,includeStaff=false,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeStaffPage=false,includeHelper=false,grantWorker=false,failOnConsoleError=false,configureDocuments=null,viewports=['desktop','mobile'],quickbooks=null,quickbooksFetch,answeredOrigins=[]}={}){
  let browser,cleanup,schemaVersion;
  const journeys=[];
  try{
-  const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{deliverInvitation,invitationDelivery,includeStaff,localInbox,includeSales,includeFundraising,includeGrants,includeEvents,includePayments,paymentsTestOnly,includeIntelligence,includeMembership,includeService,includeMarketing,marketingTestOnly,includeVolunteer,includeHelper,configureDocuments});
+  const harness=await createProductionHarness(root,fn=>{cleanup=fn;},{deliverInvitation,invitationDelivery,includeStaff,localInbox,includeSales,includeFundraising,includeGrants,includeEvents,includePayments,paymentsTestOnly,includeIntelligence,includeMembership,includeService,includeMarketing,marketingTestOnly,includeVolunteer,includeHelper,configureDocuments,quickbooks,quickbooksFetch});
   schemaVersion=harness.schemaVersion;
   browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--ignore-certificate-errors','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   for(const viewport of viewports){
@@ -85,7 +85,7 @@ export async function runWorkspace({root,chrome},workspace,{deliverInvitation=nu
     page.on('pageerror',err=>errors.push(err.message));
     // The signed-out probe of /api/auth/me answers 401 before every sign-in.
     if(failOnConsoleError)page.on('console',message=>{if(message.type()==='error'&&!(message.location().url.endsWith('/api/auth/me')&&message.text().includes('401')))errors.push(`${message.text()} ${message.location().url}`);});
-    page.on('request',req=>{if(new URL(req.url()).origin!==harness.origin)errors.push('nonlocal request');});
+    page.on('request',req=>{const {origin}=new URL(req.url());if(origin!==harness.origin&&!answeredOrigins.includes(origin))errors.push('nonlocal request');});
     page.on('response',res=>{if(res.status()>=500)errors.push('server error');});
     await login(page,harness.origin,role==='viewer'?recipient.viewer:account[role],role);
     return page;

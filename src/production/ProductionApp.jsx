@@ -1,4 +1,6 @@
 import React,{lazy,useEffect,useRef,useState} from 'react';
+// Takes Intuit's answer out of the address bar as the app loads.
+import './quickbooksReturn.js';
 import {holdGiftBatches} from './giftBatchStore.js';
 import {productionApi} from './productionApi.js';
 import {MemberSelfWorkspace} from './MemberSelf.jsx';
