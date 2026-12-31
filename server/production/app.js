@@ -170,15 +170,15 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
   if(bucket?.resetAt<=time){buckets.delete(key);bucket=null;}
   if(!bucket){for(const [candidate,value] of buckets)if(value.resetAt<=time)buckets.delete(candidate);if(buckets.size>=maxKeys){if(rejectAtCapacity){if(time>=capacityReportedUntil){capacityReportedUntil=time+windowMs;onRefuse(req,res);}res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining','0');res.setHeader('RateLimit-Reset',String(Math.ceil((time+windowMs)/1000)));res.setHeader('Retry-After',String(Math.max(1,Math.ceil(windowMs/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}buckets.delete(buckets.keys().next().value);}bucket={count:0,resetAt:time+windowMs};buckets.set(key,bucket);}
   bucket.count++;
-  // A request that is refused after all gives its place back.
-  if(onlyAccepted)res.once('finish',()=>{if(res.statusCode>=300&&!--bucket.count&&buckets.get(key)===bucket)buckets.delete(key);});
+  // A request that is refused after all, or that its route leaves out, gives its place back.
+  if(onlyAccepted)res.once('finish',()=>{if((res.statusCode>=300||res.locals.uncounted)&&!--bucket.count&&buckets.get(key)===bucket)buckets.delete(key);});
   res.setHeader('RateLimit-Limit',String(limit));res.setHeader('RateLimit-Remaining',String(Math.max(0,limit-bucket.count)));res.setHeader('RateLimit-Reset',String(Math.ceil(bucket.resetAt/1000)));
   if(bucket.count>limit){if(!bucket.reported){bucket.reported=true;onRefuse(req,res);}res.setHeader('Retry-After',String(Math.max(1,Math.ceil((bucket.resetAt-time)/1000))));return res.status(429).json({error:'Too many requests. Please try again shortly.',code:'RATE_LIMITED'});}
   next();
  };
 }
 
-function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver}){
+function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,deliverRegistrationLink,noticeReceiver}){
  const repository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
@@ -198,7 +198,7 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   accountingExport:createAccountingExport({tenantPool,moduleService,clock:()=>new Date(nowMs(clock))})});
  const functionControls=createFunctionControls({controlPool}),open=key=>tenantId=>functionControls.on(tenantId,key);
  const automationService=createAutomationService({open:async tenantId=>await open('core.automations')(tenantId)&&open('core.tasks')(tenantId),tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
- const registrationService=createRegistrationService({open:open('events.online'),repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
+ const registrationService=createRegistrationService({open:open('events.online'),repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,deliverLink:deliverRegistrationLink,appOrigin:config.appOrigin});
  const givingRepository=createGivingRepository({tenantPool,moduleService,auditService});
  const givingService=config.giving?createGivingService({open:open('fundraising.online'),onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin}):null;
  const crmConnectionService=createCrmConnectionService({open:async(tenantId,reading)=>{const mode=await functionControls.mode(tenantId,'core.connections');return mode==='on'||(reading&&mode==='read_only');},tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
@@ -277,14 +277,14 @@ const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
 const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/accounting-export','/api/fundraising/accounting-export/:batchId/download','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/fundraising/receipts/:receiptId/email','/api/fundraising/annual-receipts/:annualReceiptId/email','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/cross-reports/:key/run','/api/crm/cross-reports/:key/export','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,log=stderrSink,metrics=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,deliverRegistrationLink=null,noticeReceiver=null,log=stderrSink,metrics=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
  if(!renderProxy&&(!Array.isArray(config.network?.trustedProxyCidrs)||!config.network.trustedProxyCidrs.length))throw new TypeError('Production application requires an explicit trusted proxy allowlist.');
  // One live check of the scanner gates both CRM documents and grant evidence.
  const scanner=createScannerHealth(scanDocument,{log:line=>log({...line,timestamp:new Date(nowMs(clock)).toISOString()})});
- const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver});
+ const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,deliverRegistrationLink,noticeReceiver});
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
@@ -358,7 +358,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  // Event registration. Free tickets work without a payment provider, so the page is always there.
  if(resolved.registrationService)installRegistrationRoutes(app,{service:resolved.registrationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),
   // Higher than giving: one household or office often registers several people.
-  checkoutLimit:rateLimit({limit:20})});
+  checkoutLimit:rateLimit({limit:20}),confirmLimit:rateLimit({limit:20}),
+  // Free places cost nothing to take, so one email address and one network get only so many at an event in a day.
+  addressLimit:rateLimit({limit:10,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>`register:${req.params.slug}:${String(req.body?.email??'').trim().toLowerCase().slice(0,254)}`}),
+  dayLimit:rateLimit({limit:60,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>ipKey(req)+'|'+req.params.slug})});
  if(resolved.volunteerApplicationService)installVolunteerApplicationPublicRoutes(app,{service:resolved.volunteerApplicationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:10}),dayLimit:rateLimit({limit:30,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>ipKey(req)+'|'+req.params.slug})});
  // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
  if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:600})});

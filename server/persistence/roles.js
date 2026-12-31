@@ -393,7 +393,7 @@ export async function assertRowLevelSecurityEffective(session){
   ...['tenant_id','created_at'].map(column_name=>({target:'volunteer_application_pages',column_name,privilege:'UPDATE'})),
   ...['tenant_id','application_id','created_at','consented_at'].map(column_name=>({target:'volunteer_applications',column_name,privilege:'UPDATE'})),
   ...['tenant_id','event_id','public_slug','created_at'].map(column_name=>({target:'event_public_pages',column_name,privilege:'UPDATE'})),
-  ...['tenant_id','online_id','event_id','ticket_type_id','name','email','amount_minor','currency','held_until','request_key','provider_account_id','created_at'].map(column_name=>({target:'event_online_registrations',column_name,privilege:'UPDATE'})),
+  ...['tenant_id','online_id','event_id','ticket_type_id','name','email','amount_minor','currency','held_until','confirmation_sha256','request_key','provider_account_id','created_at'].map(column_name=>({target:'event_online_registrations',column_name,privilege:'UPDATE'})),
   ...['tenant_id','public_slug','created_at'].map(column_name=>({target:'donor_portals',column_name,privilege:'UPDATE'})),
   ...['tenant_id','link_id','email','token_sha256','created_at','expires_at'].map(column_name=>({target:'donor_sign_ins',column_name,privilege:'UPDATE'})),
   ...['tenant_id','session_id','link_id','email','token_sha256','created_at','expires_at'].map(column_name=>({target:'donor_sessions',column_name,privilege:'UPDATE'})),

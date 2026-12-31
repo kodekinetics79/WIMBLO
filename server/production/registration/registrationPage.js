@@ -12,7 +12,17 @@ export const unavailableRegistrationPage=()=>page('Registration is not open','<p
 export const registeredPage=()=>page('Thank you',`<p>If you finished paying, your registration is on its way to the organization.</p>
 <p>This page does not confirm the payment. Your bank or card statement shows it.</p>`);
 
-export function registrationPage({slug,name,location,startsAt,endsAt,tickets}){
+export const confirmPlacePage=({slug})=>page('Confirm your place',`<noscript><p class="error">This page needs JavaScript to confirm your place. Turn it on and open the link in your email again.</p></noscript>
+<p id="lead">Open the link in the email we sent you to confirm your place.</p>
+<form id="confirm" data-slug="${escape(slug)}" hidden>
+<p>Press the button to keep your place at the event.</p>
+<button type="submit">Confirm my place</button>
+</form>
+<p id="problem" class="error" role="alert"></p>
+<p id="done" role="status"></p>
+<p><a href="/register/${escape(slug)}">Go to the event page</a></p>`,'<script src="/register/assets/confirm.js" defer></script>\n');
+
+export function registrationPage({slug,name,location,startsAt,endsAt,tickets,confirmsByEmail=false}){
  const open=tickets.some(ticket=>ticket.available>0);
  return page(name,`<p>${escape(when(startsAt))} to ${escape(when(endsAt))}${location?'<br>'+escape(location):''}</p>
 ${open?'':'<p>This event is sold out.</p>\n'}<noscript><p class="error">This page needs JavaScript to register you. Turn it on and reload.</p></noscript>
@@ -35,6 +45,6 @@ ${tickets.map(choice).join('\n')}
 <p class="error" id="email-error"></p>
 </div>
 <p class="hint">The organization holding the event receives your name and email address. Paid tickets are paid on Stripe’s secure page; Wimblo never sees your card details.</p>
-<button type="submit"${open?'':' disabled'}>Register</button>
+${confirmsByEmail&&tickets.some(ticket=>ticket.priceMinor===0)?'<p class="hint">For a free ticket we email you a link. Your place is confirmed when you use it.</p>\n':''}<button type="submit"${open?'':' disabled'}>Register</button>
 </form>`,'<script src="/register/assets/register.js" defer></script>\n');
 }

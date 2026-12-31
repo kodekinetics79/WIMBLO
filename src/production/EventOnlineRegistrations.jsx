@@ -25,7 +25,7 @@ export function EventOnlineRegistrations({detail,write,admin,act}){
     const rowId='ev-online-'+row.onlineId;
     return <li key={row.onlineId} className="ev-line">
      <div className="ev-info" id={rowId}>
-      <div className="ev-title"><strong>{row.name}</strong><span className="ev-badge">{row.added&&row.status==='confirmed'?'Attendee cancelled':onlineLabels[row.status]}</span>
+      <div className="ev-title"><strong>{row.name}</strong><span className="ev-badge">{row.added&&row.status==='confirmed'?'Attendee cancelled':row.status==='held'&&row.amountMinor===0?'Waiting for email confirmation':onlineLabels[row.status]}</span>
        {row.disputed?<span className="ev-badge">Disputed</span>:null}</div>
       {row.email?<span>{row.email}</span>:null}
       <span>{tickets.get(row.ticketTypeId)} · {paidWords(row)}</span>

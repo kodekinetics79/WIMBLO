@@ -143,6 +143,16 @@ async function main(){
     return 'active=2, tenant-role=refused';
   });
 
+  await runStep('control role lists only the workspaces with work due',async()=>{
+    const due=backups=>['SELECT tenant_id::text AS tenant_id FROM wimblo_platform.due_tenant_ids($1::text[],true,$2) ORDER BY tenant_id',[['foundation.verify'],backups]];
+    const idle=await controlPool.withAdminSession(session=>session.query(...due(false)));
+    const backup=await controlPool.withAdminSession(session=>session.query(...due(true)));
+    assert(idle.rowCount===0,'an idle workspace was listed as having work');
+    assert(backup.rowCount===2,'a workspace without its backup of the day was not listed');
+    await expectFailure(()=>tenantPool.withAdminSession(session=>session.query(...due(true))),PERSISTENCE_CODES.ISOLATION,'tenant-role due work enumeration');
+    return 'idle=0, backup-due=2, tenant-role=refused';
+  });
+
   await runStep('control role reads only the global dead-letter aggregate',async()=>{
     const result=await controlPool.withAdminSession(session=>session.query('SELECT wimblo_platform.dead_letter_count()::int AS count'));
     assert(result.rows[0]?.count===0,'fresh foundation unexpectedly contains dead letters');

@@ -492,3 +492,17 @@ To correct an accepted result, an owner or admin withdraws it with a reason and 
 Viewers see accepted results only. Staff and viewers see "restricted" in place of a file that only owners and admins can open.
 
 These records do not post to Fundraising, payments or the accounting export.
+
+## Unpaid checkouts and the giving page's daily limit
+
+Schema 111. Run the migration and the role grants together (the normal migrate command does both). No new setting, table or grant. "Gifts allowed in 24 hours" on a giving page counts gifts that were paid, and unpaid ones, one-time or monthly, only for the first hour. So checkouts that nobody finishes can hold a page back for an hour, not a day. A payment that arrives late is always recorded.
+
+## Free event places and the confirmation email
+
+Schema 112. Run the migration and the role grants together (the normal migrate command does both). No new setting or service. The running version keeps working between the migration and the deploy.
+
+With `INVITATION_DELIVERY=email`, someone who registers for a free ticket gets an email with a link. The place is held for 30 minutes and confirmed when they press the button on the linked page. After 30 minutes the place is free again and the link stops working. Staff see the waiting place as "Waiting for email confirmation". Paid tickets are not affected: the payment confirms them.
+
+**Without email (the setting `render.yaml` ships with), a free place is confirmed at once and the address is not checked.** Someone can then still take places with made-up addresses. What slows them down is the limit of ten free places for each email address and sixty for each network, at each event, in 24 hours, and the event's own daily limit. Staff can release such places. Before publishing a free event with few places, set up email.
+
+The network limit also applies to real people who share one connection, such as a school or an office. Staff can add the people it turns away. These counters are kept in the web process, so a restart clears them. With email set up, someone can still hold places for 30 minutes at a time within the same limits.
