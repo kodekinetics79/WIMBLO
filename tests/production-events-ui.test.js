@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createEventsApi,eventAccess,eventCommand,saveMessage} from '../src/production/EventsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(name,react=React){
  const entry=fileURLToPath(new URL('../src/production/'+name+'.jsx',import.meta.url));
@@ -231,4 +232,13 @@ test('choosing or changing a person moves keyboard focus to the control that rep
  picker.click('Change person');
  find(picker.render(),node=>node.type==='input').props.ref.current=target('search');picker.effects[1]();
  assert.deepEqual(focused,['change','search']);
+});
+
+test('an event change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const dialog=reply=>harness('EventsDialog','default',{client:{request:async()=>reply()},action:'check-in',detail,registration:first,
+  access:owner,onSaved(){},onClose(){},onReload(){}});
+ const h=dialog(declined);await h.submit();saysNotSent(h.html());
+ let tries=0;
+ const lost=dialog(()=>++tries===1?fail(503):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

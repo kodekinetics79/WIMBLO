@@ -39,7 +39,7 @@ export function localDatabaseUrl(value=process.env.WIMBLO_FOUNDATION_VERIFY_PG_U
 }
 
 // Only identities, memberships and requested module entitlements are provisioned. All business records start empty.
-export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,deliverCampaign=null,deliverPasswordReset=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false,clock=null,ssoNetwork=null}={}){
+export async function createProductionHarness(root,onCleanupReady=()=>{},{configureDocuments=null,enrollOwnersInBrowser=false,deliverInvitation=null,deliverCampaign=null,deliverPasswordReset=null,invitationDelivery=null,includeStaff=false,noticeReceiver=null,localInbox=false,includeSales=false,includeFundraising=false,includeGrants=false,includeEvents=false,includePayments=false,paymentsTestOnly=false,includeIntelligence=false,includeMembership=false,includeService=false,includeMarketing=false,marketingTestOnly=false,includeVolunteer=false,includeHelper=false,paypalFetch=null,clock=null,ssoNetwork=null}={}){
  const base=localDatabaseUrl();
  const stamp=`${process.pid}_${randomBytes(8).toString('hex')}`;
  const database=`wimblo_browser_${stamp}`,tenantRole=`wimblo_browser_t_${stamp}`,controlRole=`wimblo_browser_c_${stamp}`;
@@ -131,7 +131,7 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin=`https://127.0.0.1:${server.address().port}`;
   const config={processRole:'web',root:directory,appOrigin:origin,invitationDelivery,cookieName:'wimblo_session',mfaEncryptionKey:mfaKey,
-   sessionSecret:randomBytes(48).toString('hex'),network:{trustedProxyCidrs:['127.0.0.1/32']},
+   sessionSecret:randomBytes(48).toString('hex'),...(paypalFetch?{paypalGiving:{monthly:true}}:{}),network:{trustedProxyCidrs:['127.0.0.1/32']},
    limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000},http:{host:'127.0.0.1',port:server.address().port}};
   const securityEvents=[];
   const inbox=localInbox?createLocalReceiver(createHmac('sha256',config.sessionSecret)
@@ -163,7 +163,7 @@ export async function createProductionHarness(root,onCleanupReady=()=>{},{config
   }
   // Reopen the same loopback origin with newly constructed services and pools.
   // Fixtures retain their own database handles for independent assertions.
-  const attach=(target,controlPool,tenantPool,adapter=paymentProvider)=>target.on('request',createProductionApp({...(clock?{clock}:{}),...(ssoNetwork?{ssoNetwork}:{}),paymentProvider:adapter,marketingProvider,config,controlPool,tenantPool,deliverInvitation,deliverPasswordReset,deliverCampaign,noticeReceiver:inbox?.receive??noticeReceiver,objectStoreForTenant:documents.objectStoreForTenant,scanDocument:documents.scanDocument,log:event=>securityEvents.push(event)}));
+  const attach=(target,controlPool,tenantPool,adapter=paymentProvider)=>target.on('request',createProductionApp({...(clock?{clock}:{}),...(paypalFetch?{paypalFetch}:{}),...(ssoNetwork?{ssoNetwork}:{}),paymentProvider:adapter,marketingProvider,config,controlPool,tenantPool,deliverInvitation,deliverPasswordReset,deliverCampaign,noticeReceiver:inbox?.receive??noticeReceiver,objectStoreForTenant:documents.objectStoreForTenant,scanDocument:documents.scanDocument,log:event=>securityEvents.push(event)}));
   attach(server,controlPool,tenantPool);
   async function restartWeb({disablePayments=false}={}){
    assert.equal(typeof disablePayments,'boolean');

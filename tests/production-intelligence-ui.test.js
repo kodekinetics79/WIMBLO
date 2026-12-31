@@ -9,6 +9,7 @@ import {readFileSync} from 'node:fs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {intelligenceApi,intelligenceAccess} from '../src/production/IntelligenceApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,document,source='IntelligenceWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -172,4 +173,21 @@ test('deadline dates and times follow the workspace locale',()=>{
  assert.match(label('en-US'),/>Mar 9, 2027, 3:05 PM UTC</);
  assert.match(label('de-DE'),/>09\.03\.2027, 15:05 UTC</);
  assert.match(label('en-US','Asia/Riyadh'),/title="2027-03-09 18:05 Asia\/Riyadh">Mar 9, 2027, 6:05 PM Asia\/Riyadh</);
+});
+test('a read waiting for the sign-in confirmation is not given up on',async()=>{
+ let release;const signals=[];
+ const h=session(()=>{},{client:{awaitingSignIn:()=>true,request:(path,options)=>{signals.push(options.signal);return new Promise(done=>{release=done;});}}});
+ await h.mount();h.doc.expire();await tick();
+ assert.equal(signals[0].aborted,false);assert.match(h.html(),/role="status"/);
+ release(off);await tick();assert.match(h.html(),/Priorities off/);
+});
+test('a cancelled confirmation says the setting change was not sent, and keeps a retry only for an earlier save',async()=>{
+ let save=declined;
+ const h=session((p,o)=>o.method==='PUT'||o.method==='POST'?save():off);
+ await h.mount();h.click('Turn on priorities');await h.submit();await tick();
+ saysNotSent(h.html());assert.doesNotMatch(h.html(),/Confirm enable/);
+ const again=session((p,o,n)=>n===1?off:n===2?fail(503):declined());
+ await again.mount();again.click('Turn on priorities');await again.submit();assert.match(again.html(),/Save unconfirmed/);
+ await again.click('Retry save');await tick();
+ saysStillUnconfirmed(again.html());assert.match(again.html(),/Retry save/);
 });

@@ -43,5 +43,5 @@ export default function SsoSignIn({client,step,email,onChallenge,onEnroll,onErro
   setBusy(false);
  }
  if(step!=='password')return null;
- return <button type="button" className="prod-secondary" disabled={busy} onClick={begin}>{busy?'Opening your provider…':'Sign in with single sign-on'}</button>;
+ return <button type="button" className="prod-secondary signin-sso" disabled={busy} onClick={begin}>{busy?'Opening your provider…':'Sign in with single sign-on'}</button>;
 }

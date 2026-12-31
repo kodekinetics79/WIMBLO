@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createSelfApi,grantCommand,selfCommand,verifySelfSave} from '../src/production/VolunteerSelfApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,page){
  const entry=fileURLToPath(new URL('../src/production/VolunteerSelf.jsx',import.meta.url));
@@ -243,4 +244,24 @@ test('the check-in desk stays locked during failed and outstanding rechecks of a
  assert.ok(desk().props.disabled);page.run(30000);await tick();assert.match(h.html(),/Recheck access/);
  assert.ok(desk().props.disabled);const loading=h.click('Recheck access');assert.ok(desk().props.disabled);
  finish(detail);await loading;assert.ok(desk().props.disabled);assert.match(h.html(),/Resume save/);
+});
+// A request waiting for the person to confirm their sign-in has not failed: hide the names, keep waiting.
+const held=reply=>{let release,calls=0;const signals=[],client={awaitingSignIn:()=>Boolean(release),
+ request:(path,options)=>{signals.push(options?.signal);const value=reply(++calls,path,options);
+  return value===undefined?new Promise(done=>{release=answer=>{release=undefined;done(answer);};}):Promise.resolve(value);}};
+ return {client,signals,release:value=>release(value)};};
+test('a shift check waiting for the sign-in confirmation hides them and loads when it is confirmed',async()=>{
+ const page=visibility(),wait=held(n=>n===1?opportunities:undefined);
+ const h=setup('SelfSession',()=>{},{client:wait.client},page);await h.mount();
+ page.run(30000);page.run(8000);await tick();
+ assert.equal(wait.signals[1].aborted,false);assert.doesNotMatch(h.html(),/Town hall|Could not verify/);
+ wait.release(opportunities);await tick();assert.match(h.html(),/Town hall/);
+});
+test('a signup change not sent because confirmation was cancelled is released and is not called unconfirmed',async()=>{
+ const pendingWrite={current:null};
+ const open=reply=>{const h=setup('SelfDialog',reply,{opportunity,shift:assigned,pendingWrite,onSaved(){}});
+  find(h.tree(),n=>n.props.name==='reason').props.onChange({target:{value:'Plans changed'}});return h;};
+ const h=open(declined);await h.submit();saysNotSent(h.html());assert.equal(pendingWrite.current,null);
+ const lost=open(n=>n===1?fail(0):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.ok(pendingWrite.current);
 });

@@ -119,6 +119,14 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
   giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET,monthly:env.GIVING_MONTHLY==='on'});
  }
+ // PayPal uses each charity's own app keys, entered in the workspace, so there is no key here: only the switch. Sandbox is
+ // the one value, and the only PayPal address the code knows.
+ let paypalGiving=null;
+ if(env.PROCESS_ROLE==='web'&&!['','off'].includes(env.PAYPAL_GIVING??'')){
+  if(env.PAYPAL_GIVING!=='sandbox')fail('SaaS production PAYPAL_GIVING must be sandbox or off.');
+  if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
+  paypalGiving=Object.freeze({monthly:env.GIVING_MONTHLY==='on'});
+ }
  if(!env.DATABASE_URL||!env.CONTROL_DATABASE_URL)fail('SaaS production requires DATABASE_URL and CONTROL_DATABASE_URL.');
  const tenantUrl=databaseUrl(env.DATABASE_URL),controlUrl=databaseUrl(env.CONTROL_DATABASE_URL);
  if(!tenantUrl||!controlUrl)fail('SaaS production database URLs must authenticate certificates and hostnames with sslmode=verify-full and cannot override authority host or port.');
@@ -187,7 +195,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  }
  const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze(documentsOff?{provider:'none'}:{provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
-  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,cookieName,
+  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,paypalGiving,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',tenantBackup,
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,

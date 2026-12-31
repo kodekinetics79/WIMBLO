@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {useLoadFocus} from './loadFocus.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 import FundraisingDonorPicker from './FundraisingDonorPicker.jsx';
 import {createFundraisingApi} from './fundraisingApi.js';
 import './FundraisingRecognition.css';
@@ -140,7 +140,10 @@ export function GiftRecognition({client,access,gift,onReload}){
    await load({body,result});
   }catch(e){
    if(signal.aborted)return;
-   if([400,401,403,404,409].includes(e.status)){
+   // Refused for an old sign-in: a first request was not sent, and a retry leaves the earlier one unknown.
+   const refused=notSent(e,Boolean(pending));
+   if(refused){setError(refused);}
+   else if([400,401,403,404,409].includes(e.status)){
     setPending(null);setLedger(null);reset();
     setError(denied(e)||(e.code==='CONFLICT_REFUSED'?e.message:
       e.status===409?'Recognition or eligibility changed. Reload recognition and check the latest entries.':`Check the ${giftWord} and recipient. Reload recognition before trying again.`));

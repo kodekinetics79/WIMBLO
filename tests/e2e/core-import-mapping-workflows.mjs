@@ -94,10 +94,12 @@ async function savedPeople(page,mobile,rows){
   const name=row[mapping.displayName];
   await page.locator('.party-list').getByRole('button').filter({hasText:name}).click();
   await page.getByRole('heading',{name,exact:true}).waitFor();
+  await page.locator('[data-action="edit"]').click();
   assert.equal(await page.getByRole('form',{name:'Edit relationship',exact:true}).getByLabel('Display name',{exact:true}).inputValue(),name);
  }
 }
 async function editTarget(page,partyId,name){
+ await page.locator('[data-action="edit"]').click();
  const form=page.getByRole('form',{name:'Edit relationship',exact:true});
  await form.getByLabel('Display name',{exact:true}).fill(name);
  const pending=responseFor(page,`/api/crm/parties/${partyId}`,'PATCH');

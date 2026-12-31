@@ -39,7 +39,7 @@ function Member({row}){
  </div>;
 }
 function failure(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Membership.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access to Membership.';
  if(status===404)return 'This record is unavailable. Check the latest list.';
  if(status===409)return 'The records changed, the term overlaps existing coverage or the plan name is already in use. Reload and check the selected records and dates.';
  return 'Could not verify membership data. Reload and check the current record.';

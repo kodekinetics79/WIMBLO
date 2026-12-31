@@ -63,6 +63,7 @@ export async function runContactPermissions({root,chrome}){
     const {party}=await(await created).json();
     const panel=page.getByRole('region',{name:'Contact permissions',exact:true});
     await panel.getByText('There is no email, phone or address yet.',{exact:true}).waitFor();
+    await page.locator('[data-action="contact"]').click();
     const contactForm=page.getByRole('form',{name:'Add contact',exact:true});
     await contactForm.getByLabel('Contact value',{exact:true}).fill(email);await contactForm.getByLabel('Primary contact').check();
     await contactForm.getByRole('button',{name:'Add contact',exact:true}).click();

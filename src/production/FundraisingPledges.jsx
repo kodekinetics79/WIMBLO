@@ -130,11 +130,11 @@ export default function FundraisingPledges({client,access,currency,reference,don
        </label>
        <label>Original pledge name<input name="name" aria-label="Original pledge name" value={historical.name} maxLength={250} disabled={historicalBusy} onChange={historicalChange} required /></label>
        <label>Original pledged amount
-       <input name="amount" aria-label="Original pledged amount" type="number" min="1" max="1000000000000" step="1" value={historical.amount}
+       <input name="amount" aria-label="Original pledged amount" type="number" inputMode="numeric" min="1" max="1000000000000" step="1" value={historical.amount}
        disabled={historicalBusy} onChange={historicalChange} required /><small>Whole cents</small>
        </label>
        <label>First installment due<input name="startDate" aria-label="First installment due" type="date" value={historical.startDate} disabled={historicalBusy} onChange={historicalChange} required /></label>
-       <label>Installments<input name="installments" aria-label="Installments" type="number" min="1" max="120" value={historical.installments} disabled={historicalBusy} onChange={historicalChange} required /></label>
+       <label>Installments<input name="installments" aria-label="Installments" type="number" inputMode="numeric" min="1" max="120" value={historical.installments} disabled={historicalBusy} onChange={historicalChange} required /></label>
        <label>Frequency<select name="frequency" aria-label="Frequency" value={historical.frequency} disabled={historicalBusy} onChange={historicalChange}>
        <option value="monthly">Monthly</option>
        <option value="quarterly">Quarterly</option>
@@ -152,7 +152,7 @@ export default function FundraisingPledges({client,access,currency,reference,don
        <label>Original source reference
        <input name="externalRef" aria-label="Original source reference" value={historical.externalRef} maxLength={200} disabled={historicalBusy}
        onChange={historicalChange} placeholder="Stable reference from the source system" required />
-       <small>One per pledge, retained for exact replay. Several pledges can share one source file.</small>
+       <small>One per pledge. Several pledges can share one source file.</small>
        </label>
        <label>Source SHA-256
        <input name="importSourceSha256" aria-label="Source SHA-256" value={historical.importSourceSha256} maxLength={64}

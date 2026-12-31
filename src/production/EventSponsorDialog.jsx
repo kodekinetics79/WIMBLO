@@ -3,6 +3,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {amount,available,createSponsorApi,sponsorCommand} from './EventSponsorApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 export function SponsorOrganization({client,org,select}){
  const {terms}=useWording();
@@ -141,7 +142,7 @@ export function SponsorDialog(props){
    else if(err?.status===400){
     setPending(null);setError('Check the agreement details and amounts before trying again.');
    }else{
-    setPending(request);setError('Save unconfirmed. Retry this exact request to verify the change.');
+    const held=notSent(err,pending);if(!held)setPending(request);setError(held||'Save unconfirmed. Retry this exact request to verify the change.');
    }
   }finally{
    if(!signal.aborted){flight.current=null;setBusy(false);}

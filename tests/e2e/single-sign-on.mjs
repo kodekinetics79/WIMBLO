@@ -96,7 +96,7 @@ export async function runSingleSignOn({root,chrome}){
     await staff.goto(harness.origin);
     await staff.getByLabel('Email address',{exact:true}).fill(accounts.staff.email);
     await staff.getByLabel('Password',{exact:true}).fill(accounts.staff.password);
-    await staff.getByRole('button',{name:'Enter workspace',exact:true}).click();
+    await staff.getByRole('button',{name:'Sign in',exact:true}).click();
     await staff.getByRole('alert').filter({hasText:'requires single sign-on'}).waitFor();
     await noOverflow(staff);
     if(process.env.SSO_SHOTS)await staff.screenshot({path:`${process.env.SSO_SHOTS}/sso-sign-in-${viewport.name}.png`});

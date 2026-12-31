@@ -6,7 +6,7 @@ import {volunteerTime} from './VolunteerApi.js';
 import {createSelfApi,grantCommand,selfCommand} from './VolunteerSelfApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recovery,onClose,onSaved,onRefused}){
  const {terms}=useWording(),one=lower(terms.person.singular);
@@ -46,7 +46,8 @@ export function SelfDialog({client,helper,opportunity,shift,pendingWrite,recover
     if(pendingWrite)pendingWrite.current=null;
     setPending(null);setError('Check your selection and reason, then try again.');
    }else{
-    setPending(request);setError('Save unconfirmed. Retry this exact request to verify the result.');
+    const held=notSent(err,pending);if(!held)setPending(request);else if(!pending&&pendingWrite)pendingWrite.current=null;
+    setError(held||'Save unconfirmed. Retry this exact request to verify the result.');
    }
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved(request.command,result);
@@ -95,7 +96,7 @@ export function ResumeSave({onClick,feedback}){
 }
 
 export function signIn(status,cause){
- return status===401||status===403?signInAgain(cause)||'Sign out and sign in again. If access is still unavailable, check with an organizer.':'';
+ return status===401||status===403||signInAgain(cause)?signInAgain(cause)||'Sign out and sign in again. If access is still unavailable, check with an organizer.':'';
 }
 
 export function VolunteerSelfAccess({client,access,opportunity,onRecovery}){

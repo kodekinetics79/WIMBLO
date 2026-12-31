@@ -24,7 +24,7 @@ async function selectTask(page, party, taskId) {
   const read = responseFor(page, `/api/crm/tasks/${taskId}`, 'GET');
   await page.getByRole('combobox', {name: 'Saved task', exact: true}).selectOption(taskId);
   const response = await result(read, 200);
-  await panel(page).getByText(`Saved version ${response.task.version}.`, {exact: false}).waitFor();
+  await panel(page).locator(`p[data-version="${response.task.version}"]`).waitFor();
   return response.task;
 }
 async function save(page, taskId, expected = 200) {
@@ -33,7 +33,7 @@ async function save(page, taskId, expected = 200) {
   const body = await result(pending, expected);
   if (expected === 200) {
     await panel(page).getByRole('status').filter({hasText: 'Task saved.'}).waitFor();
-    await panel(page).getByText(`Saved version ${body.task.version}.`, {exact: false}).waitFor();
+    await panel(page).locator(`p[data-version="${body.task.version}"]`).waitFor();
   }
   return body.task;
 }
@@ -130,6 +130,7 @@ export async function runCoreTasks({root, chrome}) {
         const {party} = await result(creating, 201);
         await page.getByRole('heading', {name: displayName, exact: true}).waitFor();
         const title = `Task ${viewport.name} ${randomUUID()}`, taskForm = form(page, 'Create task');
+        await page.locator('[data-action="task"]').click();
         await taskForm.getByLabel('Task title', {exact: true}).fill(title);
         await taskForm.getByRole('combobox', {name: 'Task owner', exact: true}).selectOption(account.owner.identityId);
         const creatingTask = responseFor(page, `/api/crm/subjects/${party.partyId}/tasks`, 'POST');

@@ -18,7 +18,7 @@ export async function enrollAndRecover(page,harness,{email,password,identityId,t
  }
  async function signIn(){
   await fill('Email address',email);await fill('Password',password);
-  return (await post('login','Enter workspace')).json();
+  return (await post('login','Sign in')).json();
  }
  if(!fromInvitation){
   await page.goto(harness.origin);
@@ -68,7 +68,7 @@ async function acceptOwner(page,harness,account,mobile){
  const {tenantId,ownerInvitation}=await harness.provisionOwner({email,actorIdentityId:account.owner.identityId});
  assert.ok(tenantId!==account.tenantId&&ownerInvitation?.token);
  await page.goto(harness.origin);
- await page.getByRole('button',{name:'Set up first owner',exact:true}).click();
+ await page.getByRole('button',{name:'Create the first owner',exact:true}).click();
  const form=page.getByRole('form',{name:'Set up first owner',exact:true});
  for(const [name,value] of [['Owner email',email],['Full name','Anita Silva'],['New password',password],['Owner setup code',ownerInvitation.token]]){
   await form.getByLabel(name,{exact:true}).fill(value);

@@ -1,11 +1,11 @@
-// Single sign-on (110): each workspace's OpenID Connect provider, the email domains it has proven it owns, which provider
+// Single sign-on (111): each workspace's OpenID Connect provider, the email domains it has proven it owns, which provider
 // account is which member, and the short-lived state of a sign-in in progress. These are identity records, so they sit with
 // memberships in the control plane and the application's tenant role cannot read them. A session made by single sign-on is
 // tied to the one workspace whose provider vouched for it.
 // To renumber: change VERSION here and the version-pinned tests.
 import {driftCheck,repin} from './partyMergeMigrations.js';
 
-const VERSION=110;
+const VERSION=111;
 export const SSO_TABLES=Object.freeze(['sso_connections','sso_domains','sso_identity_links','sso_sign_ins','sso_challenges']);
 const hex=column=>`char(64) NOT NULL CHECK (${column} ~ '^[a-f0-9]{64}$')`;
 

@@ -26,6 +26,9 @@ try{
  }else if(process.argv.includes('--password-reset')){
   const {runPasswordReset}=await import('../tests/e2e/password-reset.mjs');
   console.log('PASSWORD_RESET_RESULT '+JSON.stringify(await runPasswordReset({root,chrome})));
+ }else if(process.argv.includes('--phone-app')){
+  const {runPhoneApp}=await import('../tests/e2e/phone-app.mjs');
+  console.log('PHONE_APP_RESULT '+JSON.stringify(await runPhoneApp({root,chrome})));
  }else if(process.argv.includes('--workspace-guide')){
   const {runWorkspaceGuide}=await import('../tests/e2e/workspace-guide.mjs');
   console.log('WORKSPACE_GUIDE_RESULT '+JSON.stringify(await runWorkspaceGuide({root,chrome})));

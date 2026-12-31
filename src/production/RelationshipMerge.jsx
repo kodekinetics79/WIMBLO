@@ -223,8 +223,12 @@ export default function RelationshipMerge({client, party, writable = false, admi
       update({receipt: result, attempt: null, preview: null, confirmed: false}); saved = result;
     } catch (error) {
       if (!current(token)) return;
+      // A first request refused for an old sign-in was not sent: the reviewed pair stays, ready to commit again.
+      if (!recovering && signInAgain(error)) {
+        update({attempt: null, error: signInAgain(error)});
+      }
       // While recovering, only a refusal the server marks as "nothing was merged" unlocks; anything else stays unconfirmed.
-      if (recovering ? error.status === 409 && error.code === 'MERGE_NOT_SAVED' : [400, 401, 403, 404, 409, 422].includes(error.status)) {
+      else if (recovering ? error.status === 409 && error.code === 'MERGE_NOT_SAVED' : [400, 401, 403, 404, 409, 422].includes(error.status)) {
         pendingFocus.current = previewButton;
         update({attempt: null, preview: null, confirmed: false, error: error.status === 409
           ? 'The saved records or review changed. Your reason is preserved. A new review and confirmation are required.'
@@ -321,7 +325,7 @@ export default function RelationshipMerge({client, party, writable = false, admi
         {state.preview?.eligible ? <label><input name="confirmed" type="checkbox" checked={state.confirmed} onChange={change}/>I reviewed both records and confirm that the selected survivor should remain active and the source should become read-only.</label> : null}
       </fieldset> : null}
       {state.preview?.eligible && !state.attempt && !success ? <button type="button" disabled={locked || !state.confirmed || !validReason(state.reason)} onClick={commit}>Commit merge</button> : null}
-      {state.attempt ? <div><p>Recovery reference: <code style={{overflowWrap: 'anywhere'}}>{state.attempt.key}</code>. Keep this record open; this request is retained only in this view.</p><button type="button" ref={retryButton} disabled={Boolean(state.busy)} onClick={recover}>Check or retry this merge</button></div> : null}
+      {state.attempt ? <div><p>Keep this record open until the merge is confirmed. If you leave it, you can no longer check or retry this merge from here.</p><button type="button" ref={retryButton} disabled={Boolean(state.busy)} onClick={recover}>Check or retry this merge</button></div> : null}
       {success ? <div><p ref={resultMessage} tabIndex={-1} role="status">Merge confirmed. {success.source.displayName} remains as the retained original; {success.target.displayName} is the survivor.</p>{onOpenParty ? <button type="button" onClick={openSurvivor}>Open survivor</button> : null}</div> : null}
       {state.busy ? <p role="status">{state.busy === 'commit' ? 'Confirming the merge…' : state.busy === 'preview' ? 'Reading current records and reviewing this pair…' : 'Reading suggestions…'}</p> : null}
     </>}

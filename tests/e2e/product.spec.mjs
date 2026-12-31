@@ -824,3 +824,12 @@ test('Operator password reset by one-time link at desktop and mobile',async()=>{
  assert.deepEqual(proof.viewports,[1440,320]);
  for(const key of ['reset','sessionsEnded','secondFactor','reuseRefused','codesGuarded','otherSessionNamed','keyboard','axe'])assert.equal(proof[key],true,key);
 });
+
+test('Phone app installs, fits 320px and 390px screens, and keeps nothing personal offline',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--phone-app'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PHONE_APP_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);assert.equal(proof.nothingPersonalKept,true);assert.equal(proof.offlinePage,true);
+ assert.deepEqual(proof.journeys.map(row=>row.width),[320,390]);
+ for(const row of proof.journeys)for(const key of ['installable','hintDismissed','tablesAsCards','layout','updateNotice'])assert.equal(row[key],true,`${row.width}: ${key}`);
+});

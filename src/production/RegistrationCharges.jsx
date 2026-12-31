@@ -5,7 +5,7 @@ import OfflinePayments from './OfflinePayments.jsx';
 import {createOfflinePaymentsApi} from './OfflinePaymentsApi.js';
 import {createChargesApi,creditCommand} from './RegistrationChargesApi.js';
 import {money,registrationLabels} from './EventsApi.js';
-import {SIGN_IN_AGAIN,unconfirmedSignIn} from '../../shared/signInAgain.js';
+import {SIGN_IN_AGAIN,notSent} from '../../shared/signInAgain.js';
 import {zonedTime} from './workspaceTime.js';
 import './Membership.css';
 
@@ -89,8 +89,10 @@ export function RegistrationCharges({client,access,eventId,registration,ticketNa
     setError(err.code==='CONFLICT_REFUSED'||err.code===SIGN_IN_AGAIN?err.message:
      err.status===400?'Check the credit details before trying again.':'The credits changed. Go back and check them before trying again.');
    }else{
-    setPending({dialog,command});
-    setError(unconfirmedSignIn(err)||'Save unconfirmed. Retry the original request to verify the result.');
+    // A first request refused for an old sign-in was not sent: the form is simply kept.
+    const held=notSent(err,retrying);
+    if(!held||retrying)setPending({dialog,command});
+    setError(held||'Save unconfirmed. Retry the original request to verify the result.');
    }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;

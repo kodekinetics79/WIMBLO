@@ -215,14 +215,14 @@ test('the application role receives only the grants it needs, and its name is va
  const volunteers=['volunteer_opportunities','volunteer_shifts','volunteer_signups','volunteer_activities','volunteer_requests','volunteer_hour_events','volunteer_self_access','volunteer_reminder_rules','volunteer_reminder_preferences'];
  const intelligence=['intelligence_requests','intelligence_policy_events'];
  const payments=['payment_requests','payment_intents','payment_events','payment_settlements','payment_postings','payment_source_events','payment_offline_events'];
- const giving=['giving_accounts','giving_pages','online_monthly_gifts','online_donations','online_donation_events'];
+ const giving=['giving_accounts','giving_paypal_apps','giving_pages','online_monthly_gifts','online_donations','online_donation_events'];
  const registration=['event_public_pages','event_online_registrations','event_online_events'];
  const donor=['donor_portals','donor_sign_ins','donor_sessions','donor_portal_events'];
  const service=['service_requests','service_queues','service_cases','service_case_tasks'];
  const membership=['membership_requests','membership_plans','membership_terms','membership_access_events','membership_renewal_requests','membership_dues'];
  const marketing=['marketing_requests','marketing_contact_events','marketing_audiences','marketing_templates','marketing_campaigns','marketing_recipients','marketing_test_runs','marketing_test_events','marketing_sends'];
- // Events and Volunteer grant column updates on two tables each, online giving on three. Online giving also has three lookups, campaign email two. Marketing records are append-only.
- assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+22+20+events.length+volunteers.length+marketing.length+membership.length+service.length+payments.length+giving.length+intelligence.length+18
+ // Events and Volunteer grant column updates on two tables each, online giving on four. Online giving also has three lookups, campaign email two. Marketing records are append-only.
+ assert.equal(grants.length,TENANT_TABLES.length+TENANT_FOUNDATION_TABLES.length+24+20+events.length+volunteers.length+marketing.length+membership.length+service.length+payments.length+giving.length+intelligence.length+18
   // Public registration: three narrowed tables, column updates on two of them and three functions.
   +registration.length+2+3
   // Donor portal: four narrowed tables, column updates on three of them and four functions.

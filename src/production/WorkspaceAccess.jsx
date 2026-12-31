@@ -80,9 +80,11 @@ export default function WorkspaceAccess({client,role,identityId}){
         notice:field==='role'?`${member.displayName} now has the ${roles[value]} role.`:`Access ${value==='active'?'reactivated':'suspended'} for ${member.displayName}.`});
     }catch(e){
       if(!current(token))return;
+      // Refused for an old sign-in, so nothing changed: the members and the choice stay.
+      if(signInAgain(e))return update(token,{busy:'',review:null,error:signInAgain(e)});
       update(token,{...initial});
       if(e?.status===409)return load(null,'Member access changed. Review the latest members before making another change.');
-      update(token,{error:signInAgain(e)||([401,403].includes(e?.status)?denied:'We could not confirm the change. Refresh members to check current access.')});
+      update(token,{error:[401,403].includes(e?.status)?denied:'We could not confirm the change. Refresh members to check current access.'});
     }
   }
   if(!allowed)return null;
