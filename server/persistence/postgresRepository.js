@@ -121,11 +121,15 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
  // is untouched, and verification still checks the restored rows without masking them.
  function offlineRow(table,row){
   if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,donations_enabled:false,key_hash:null};
+  if(table==='giving_paypal_apps')return {...row,client_secret_sealed:null,webhook_id:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   if(table==='quickbooks_connections')return {...row,status:'disconnected',token_cipher:null,access_expires_at:null,refresh_expires_at:null,
    state_hash:null,state_identity_id:null,state_expires_at:null,sending_until:null};
   // An entry not yet marked as sent may have reached QuickBooks after the backup, so it is looked up before it is sent.
   if(table==='quickbooks_postings'&&!['posted','manual'].includes(row.status))return {...row,attempts:Math.max(Number(row.attempts),1),rejected:false};
+  // A restored copy must not text anyone: it may not know who has said STOP since the backup.
+  if(table==='sms_settings')return {...row,enabled:false};
+  if(table==='sms_messages'&&['queued','not_sent'].includes(row.status))return {...row,status:'skipped',reason:'restored'};
   return row;
  }
 
@@ -173,8 +177,12 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
     if(table==='quickbooks_connections'&&(row.status!=='disconnected'||row.token_cipher!==null))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a disconnected QuickBooks connection without tokens.');
+    if(table==='giving_paypal_apps'&&(row.client_secret_sealed!==null||row.webhook_id!==null))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a PayPal connection without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
+    if(table==='sms_settings'&&row.enabled!==false||table==='sms_messages'&&['queued','not_sent'].includes(row.status))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot send texts.');
     const insertRow=table==='leads'&&row.status==='converted'&&row.converted_opportunity_id
      ? {...row,status:'qualified',converted_opportunity_id:null}
      : row;

@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createSponsorApi,sponsorCommand,verifySponsorSave} from '../src/production/EventSponsorApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='EventSponsorships'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -220,4 +221,11 @@ test('the sponsorship section reports a saved change to the screen around it',as
  await h.mount();assert.equal(changed,0);h.click('New sponsorship');
  const command=create();await find(h.tree(),n=>n.type.name==='SponsorDialog').props.onSaved(command,receipt(command.body));
  assert.equal(changed,1);
+});
+
+test('a benefit change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const props={action:'benefit',sponsor,index:0,onSaved(){}};
+ const h=setup('SponsorDialog',declined,props);await h.submit();saysNotSent(h.html());
+ const lost=setup('SponsorDialog',(path,options,n)=>n===1?fail(0):declined(),props);
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

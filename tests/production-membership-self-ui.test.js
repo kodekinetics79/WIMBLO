@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createMemberSelfApi,requestCommand,accessCommand} from '../src/production/MemberSelfApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='MemberSelf',page){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -181,4 +182,34 @@ test('after a 409 a manual refresh shows only the new term, with no stale reques
  await h.mount();h.click('Withdraw request');await h.submit();
  assert.match(h.html(),/changed/);assert.doesNotMatch(h.html(),/Supporters|Renewal requested|private message/);
  await h.click('Refresh memberships');assert.match(h.html(),/Request renewal/);
+});
+// A request waiting for the person to confirm their sign-in has not failed: hide the names, keep waiting.
+const held=reply=>{let release,calls=0;const signals=[],client={awaitingSignIn:()=>Boolean(release),
+ request:(path,options)=>{signals.push(options?.signal);const value=reply(++calls,path,options);
+  return value===undefined?new Promise(done=>{release=answer=>{release=undefined;done(answer);};}):Promise.resolve(value);}};
+ return {client,signals,release:value=>release(value)};};
+test('a membership check or request waiting for the sign-in confirmation is not given up on',async()=>{
+ const page=visibility(),wait=held(n=>n===1?list(row):undefined);
+ const h=setup('MemberSession',()=>{},{client:wait.client},page);await h.mount();
+ page.fire(30000);page.fire(8000);await tick();
+ assert.equal(wait.signals[1].aborted,false);assert.doesNotMatch(h.html(),/Supporters|Could not verify|Refresh memberships to recover/);
+ wait.release(list(row));await tick();assert.match(h.html(),/Supporters/);
+ h.click('Request renewal');const saving=h.submit();page.fire(8000);await tick();
+ assert.equal(wait.signals[2].aborted,false);assert.doesNotMatch(h.html(),/Could not verify/);
+ wait.release(list(row));await tick();
+});
+test('a renewal request not sent because confirmation was cancelled is not kept as unconfirmed',async()=>{
+ const h=shell((path,o,n)=>n===1?list(row):declined());
+ await h.mount();h.click('Request renewal');await h.submit();saysNotSent(h.html());
+ const lost=shell((path,o,n)=>n===1?list(row):n===2?fail(503):declined());
+ await lost.mount();lost.click('Request renewal');await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());
+});
+test('a grant not sent because confirmation was cancelled releases the enrollment and is not called unconfirmed',async()=>{
+ const locks=[];
+ const open=async reply=>{const h=accessView((path,o,n)=>n===1?{canAssign:true,helpers:[helper]}:reply(n),{onRecovery:flag=>locks.push(flag)});
+  await h.mount();h.click('Grant access');find(h.tree(),n=>n.props.name==='reason').props.onChange({target:{value:'Verified account'}});
+  await h.submit();return h;};
+ saysNotSent((await open(declined)).html());assert.equal(locks.at(-1),false);
+ const lost=await open(n=>n===2?fail(503):declined());await lost.submit();
+ saysStillUnconfirmed(lost.html());assert.equal(locks.at(-1),true);
 });

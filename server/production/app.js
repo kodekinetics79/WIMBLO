@@ -39,6 +39,10 @@ import {installGiftImportRoutes} from './fundraisingImport.js';
 import {installSalesTargetRoutes} from './salesTargets.js';
 import {installSalesCatalogRoutes} from './salesCatalog.js';
 import {installCrmRoutes} from './crmRoutes.js';
+import {installAiRoutes} from './ai/aiRoutes.js';
+import {createAiService} from './ai/aiService.js';
+import {createAiRepository} from './ai/aiRepository.js';
+import {createAiModelClient} from './ai/modelClient.js';
 import {installCrmCrossReportRoutes} from './crmCrossReportRoutes.js';
 import {installHomeTotalsRoutes} from './homeTotals.js';
 import {installProductionAuthRoutes} from './authRoutes.js';
@@ -46,6 +50,9 @@ import {createPasswordResets,derivePasswordResetSecret} from './passwordReset.js
 import {installPlatformRoutes} from './platformRoutes.js';
 import {installModuleRoutes} from './moduleRoutes.js';
 import {createFunctionControls} from './functionControls.js';
+import {createSsoRepository} from './ssoRepository.js';
+import {createSsoService} from './ssoService.js';
+import {productionSsoNetwork} from './ssoNetwork.js';
 import {FUNCTIONS} from './functionCatalog.js';
 import {createFundraisingRepository} from './fundraisingRepository.js';
 import {createFundraisingService} from './fundraisingService.js';
@@ -75,6 +82,7 @@ import {installPaymentStatusRoutes} from './paymentStatusRoutes.js';
 import {createGivingRepository} from './giving/givingRepository.js';
 import {createDonationQueue,createGivingService} from './giving/givingService.js';
 import {createStripeConnector} from './giving/stripeConnector.js';
+import {createOnlineGiving,createPayPalGiving} from './giving/onlineGiving.js';
 import {installDonationQueueRoutes,installGivingPublicRoutes,installGivingRoutes,installReportedDonationRoute} from './giving/givingRoutes.js';
 import {createReportedDonationService} from './giving/reportedDonations.js';
 import {createVolunteerApplicationRepository} from './volunteerApplications/applicationRepository.js';
@@ -103,6 +111,11 @@ import {installMarketingResultsRoutes} from './marketingResultsRoutes.js';
 import {createMarketingRunService} from './marketingRuns.js';
 import {createMarketingSendService} from './marketingSends.js';
 import {installMarketingSendRoutes} from './marketingSendRoutes.js';
+import {createTwilioProvider} from './texting/smsProvider.js';
+import {createSmsSecrets} from './texting/smsSecrets.js';
+import {createTextingService} from './texting/textingService.js';
+import {createTextingWebhooks} from './texting/textingWebhooks.js';
+import {installTextingRoutes,installTextingWebhookRoutes} from './texting/textingRoutes.js';
 import {createCampaignUnsubscribeService,installCampaignUnsubscribeRoutes} from './campaignUnsubscribe.js';
 import {createDonorPortalService} from './donorPortal/donorPortalService.js';
 import {createAutomationService} from './automationService.js';
@@ -182,7 +195,8 @@ function createRateLimit({clock,limit=10,windowMs=5*60_000,maxKeys=10_000,keyFor
  };
 }
 
-function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,quickbooksFetch}){
+function defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,paypalFetch,smsProvider,quickbooksFetch}){
+ const smsSecrets=createSmsSecrets(config.mfaEncryptionKey);
  const repository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const controlRepository=createControlRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))});
  const auditService=createSensitiveAuditService({tenantPool,clock:()=>new Date(nowMs(clock))});
@@ -204,7 +218,14 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const automationService=createAutomationService({open:async tenantId=>await open('core.automations')(tenantId)&&open('core.tasks')(tenantId),tenantPool,moduleService,auditService,crmRepository,controlRepository,clock:()=>new Date(nowMs(clock))});
  const registrationService=createRegistrationService({open:open('events.online'),repository:createRegistrationRepository({tenantPool}),connector:config.giving?createStripeConnector(config.giving):null,appOrigin:config.appOrigin});
  const givingRepository=createGivingRepository({tenantPool,moduleService,auditService});
- const givingService=config.giving?createGivingService({open:open('fundraising.online'),onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly,appOrigin:config.appOrigin}):null;
+ const givingOptions={open:open('fundraising.online'),onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),appOrigin:config.appOrigin};
+ const stripeGiving=config.giving?createGivingService({...givingOptions,registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly}):null;
+ // PayPal is wired whether or not it takes new gifts (PAYPAL_GIVING): monthly gifts already running must be stoppable
+ // and PayPal's events about money already given must arrive.
+ const offerMonthly=Boolean(config.giving?.monthly||config.paypalGiving?.monthly);
+ const givingService=config.mfaEncryptionKey?createOnlineGiving({records:givingRepository,stripe:stripeGiving&&{service:stripeGiving,repository:givingRepository},
+  paypal:createPayPalGiving({...givingOptions,tenantPool,moduleService,auditService,secretKey:config.mfaEncryptionKey,offerMonthly,accepting:Boolean(config.paypalGiving),fetch:paypalFetch}),
+  appOrigin:config.appOrigin,offerMonthly,open:givingOptions.open}):stripeGiving;
  const crmConnectionService=createCrmConnectionService({open:async(tenantId,reading)=>{const mode=await functionControls.mode(tenantId,'core.connections');return mode==='on'||(reading&&mode==='read_only');},tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
  // Without the three QuickBooks settings the screen says so; disconnecting and the history still work.
  const quickbooksSync=createQuickBooksSync({tenantPool,moduleService,appOrigin:config.appOrigin,clock:()=>new Date(nowMs(clock)),
@@ -243,6 +264,8 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
   paymentService:createPaymentService({tenantPool,moduleService,auditService,provider:paymentProvider,clock:()=>new Date(nowMs(clock))}),
   marketingRunService:createMarketingRunService({tenantPool,moduleService,auditService,provider:marketingProvider,clock:()=>new Date(nowMs(clock))}),
   marketingSendService:createMarketingSendService({tenantPool,moduleService,auditService,deliverCampaign,clock:()=>new Date(nowMs(clock))}),
+  textingService:createTextingService({tenantPool,moduleService,auditService,smsProvider,secrets:smsSecrets,appOrigin:config.appOrigin,clock:()=>new Date(nowMs(clock))}),
+  textingWebhooks:createTextingWebhooks({tenantPool,smsProvider,secrets:smsSecrets,appOrigin:config.appOrigin,clock:()=>new Date(nowMs(clock))}),
   campaignUnsubscribeService:createCampaignUnsubscribeService({tenantPool,clock:()=>new Date(nowMs(clock))}),
   marketingResultsService:createMarketingResultsService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
   marketingCampaignService:createMarketingCampaignService({tenantPool,moduleService,auditService,clock:()=>new Date(nowMs(clock))}),
@@ -286,14 +309,14 @@ const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
 const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/accounting-export','/api/fundraising/accounting-export/:batchId/download','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/fundraising/receipts/:receiptId/email','/api/fundraising/annual-receipts/:annualReceiptId/email','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/cross-reports/:key/run','/api/crm/cross-reports/:key/export','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,quickbooksFetch=null,log=stderrSink,metrics=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,ssoNetwork=productionSsoNetwork,log=stderrSink,metrics=null,paypalFetch=undefined,aiModel=null,smsProvider=createTwilioProvider(),quickbooksFetch=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
  if(!renderProxy&&(!Array.isArray(config.network?.trustedProxyCidrs)||!config.network.trustedProxyCidrs.length))throw new TypeError('Production application requires an explicit trusted proxy allowlist.');
  // One live check of the scanner gates both CRM documents and grant evidence.
  const scanner=createScannerHealth(scanDocument,{log:line=>log({...line,timestamp:new Date(nowMs(clock)).toISOString()})});
- const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,quickbooksFetch});
+ const app=express(),resolved=services||defaultServices({paymentProvider,marketingProvider,config,controlPool,tenantPool,clock,objectStoreForTenant,scanDocument,scanner,deliverInvitation,deliverPasswordReset,deliverReceipt,deliverCampaign,deliverDonorLink,noticeReceiver,paypalFetch,smsProvider,quickbooksFetch});
  app.disable('x-powered-by');app.set('trust proxy',renderProxy?1:config.network.trustedProxyCidrs);
  // Render shortcut: trust exactly the one platform hop, so req.ip is the address that hop appended, never a client-supplied leftmost value.
  app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],baseUri:["'none'"],frameAncestors:["'none'"],objectSrc:["'none'"],scriptSrc:["'self'"],styleSrc:["'self'"],imgSrc:["'self'",'data:'],connectSrc:["'self'"]}},crossOriginEmbedderPolicy:{policy:'require-corp'}}));
@@ -361,6 +384,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.use('/api/giving',integerCommand);
  // Before the general parser: the provider signs the raw bytes, and a public request needs far less room.
  if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({}),manageLimit:rateLimit({}),
+  // Before PayPal is asked whether it sent the event. PayPal sends one again after a 429.
+  webhookLimit:rateLimit({limit:300,keyFor:req=>ipKey(req)+'|'+req.params.account}),
   onRejected:(req,res,rejected)=>emit(req,res,'giving_invoice_rejected',200,'INVOICE_REJECTED',rejected),
   onManageFailure:(req,res,error)=>emit(req,res,'server_error',503,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR')});
  if(resolved.reportedDonationService)installReportedDonationRoute(app,{service:resolved.reportedDonationService,rateLimit:rateLimit({limit:120,rejectAtCapacity:true,keyFor:ipKey})});
@@ -369,6 +394,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
   // Higher than giving: one household or office often registers several people.
   checkoutLimit:rateLimit({limit:20})});
  if(resolved.volunteerApplicationService)installVolunteerApplicationPublicRoutes(app,{service:resolved.volunteerApplicationService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:10}),dayLimit:rateLimit({limit:30,windowMs:24*60*60_000,onlyAccepted:true,keyFor:req=>ipKey(req)+'|'+req.params.slug})});
+ // The text provider posts a signed form. Many workspaces' reports arrive from the same few addresses.
+ if(resolved.textingWebhooks)installTextingWebhookRoutes(app,{webhooks:resolved.textingWebhooks,statusLimit:rateLimit({limit:1200}),
+  // A STOP must never wait behind delivery reports, or behind another workspace's messages.
+  inboundLimits:[rateLimit({limit:12000}),rateLimit({limit:1200,keyFor:req=>ipKey(req)+'|'+req.params.tenantId})]});
  // Mail providers post one-click opt-outs for many recipients from a few addresses, so posting has far more room than the page.
  if(resolved.campaignUnsubscribeService)installCampaignUnsubscribeRoutes(app,{service:resolved.campaignUnsubscribeService,pageLimit:rateLimit({limit:60}),submitLimit:rateLimit({limit:600})});
  if(resolved.donorPortalService)installDonorPortalPublicRoutes(app,{service:resolved.donorPortalService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),linkLimit:rateLimit({limit:20,rejectAtCapacity:true}),
@@ -387,7 +416,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  };
  app.get('/ready',async(req,res)=>(await probeReady())?res.json({status:'ready'}):res.status(503).json({status:'unavailable'}));
  const signInAddressLimit=rateLimit({}),signInAccountLimit=rateLimit({rejectAtCapacity:true,keyFor:accountKey});
- app.use(['/api/auth/login','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],signInAddressLimit);
+ app.use(['/api/auth/login','/api/auth/sso/start','/api/auth/mfa/verify','/api/platform/login','/api/platform/verify'],signInAddressLimit);
+ app.use('/api/auth/sso/callback',rateLimit({limit:30}));
  app.use(['/api/auth/login','/api/platform/login'],signInAccountLimit);
  app.use(['/api/auth/mfa/verify','/api/platform/verify'],rateLimit({rejectAtCapacity:true,keyFor:challengeKey}));
  for(const path of ['/api/auth/invitations/accept','/api/auth/first-owner/accept']){
@@ -411,8 +441,10 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  // Needs no proof beyond the session, so the limit only stops a loop; an owner does this once or twice.
  const sessionRevokeRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
  const profileRateLimit=rateLimit({limit:30,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`});
- const account=installProductionAuthRoutes(app,{functionGate:resolved.functionControls?.gate,profileRateLimit,passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
- if(controlPool)installPlatformRoutes(app,{controlPool,passwordResetService:resets,identityService:resolved.identityService,mfaService:resolved.mfaService,appOrigin:config.appOrigin,securityEvent,refusedEvent:(req,res,event,status,code)=>emit(req,res,event,status,code,{account:accountPseudonym(req)}),clock});
+ const sso=controlPool&&config.mfaEncryptionKey&&resolved.controlRepository&&resolved.functionControls?createSsoService({repository:createSsoRepository({pool:controlPool,clock:()=>new Date(nowMs(clock))}),
+  controlRepository:resolved.controlRepository,key:config.mfaEncryptionKey,appOrigin:config.appOrigin,network:ssoNetwork,mode:tenantId=>resolved.functionControls.mode(tenantId,'core.sso'),clock:()=>new Date(nowMs(clock))}):null;
+ const account=installProductionAuthRoutes(app,{sso,functionGate:resolved.functionControls?.gate,profileRateLimit,passwordReset:resets,securityEvent,sessionRevokeRateLimit,accountProofRateLimit,identityService:resolved.identityService,mfaService:resolved.mfaService,sessionService:resolved.sessionService,appOrigin:config.appOrigin,mfaConfirmationRateLimit,invitationIssueLimit});
+ if(controlPool)installPlatformRoutes(app,{controlPool,passwordResetService:resets,identityService:resolved.identityService,mfaService:resolved.mfaService,sso,appOrigin:config.appOrigin,securityEvent,refusedEvent:(req,res,event,status,code)=>emit(req,res,event,status,code,{account:accountPseudonym(req)}),clock});
  if(resolved.memberSelfService)installMemberSelfRoutes(app,{...account,service:resolved.memberSelfService});
  if(resolved.volunteerReminderService&&resolved.volunteerSelfService)installVolunteerReminderRoutes(app,{
   ...account,service:resolved.volunteerReminderService,selfService:resolved.volunteerSelfService
@@ -439,6 +471,14 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.crmDocumentService)installCrmDocumentRoutes(app,{documentService:resolved.crmDocumentService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmMergeService)installCrmMergeRoutes(app,{mergeService:resolved.crmMergeService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmService&&resolved.moduleService)installPersonSectionRoutes(app,{tenantPool,moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession});
+ if(tenantPool&&resolved.crmService&&resolved.moduleService&&resolved.auditService){
+  const currentTime=()=>new Date(nowMs(clock));
+  const service=createAiService({repository:createAiRepository({tenantPool,auditService:resolved.auditService,clock:currentTime}),
+   model:aiModel??(config.ai?createAiModelClient({apiKey:config.ai.apiKey,...(config.ai.model?{model:config.ai.model}:{})}):null),ceiling:config.ai?.monthlyCeiling,
+   moduleService:resolved.moduleService,functionMode:resolved.functionControls?.mode,crmService:resolved.crmService,fundraisingService:resolved.fundraisingService,contactPermissionService:resolved.contactPermissionService,clock:currentTime});
+  installAiRoutes(app,{service,log:line=>log({...line,timestamp:new Date(nowMs(clock)).toISOString()}),requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,
+   limit:rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`})});
+ }
  if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmCustomizationService)installCrmCustomizationRoutes(app,{customizationService:resolved.crmCustomizationService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};
@@ -463,6 +503,7 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.paymentService)installPaymentRoutes(app,{...connectionGuards,service:resolved.paymentService,requireModule});
  if(resolved.marketingRunService)installMarketingRunRoutes(app,{...connectionGuards,service:resolved.marketingRunService,requireModule});
  if(resolved.marketingSendService)installMarketingSendRoutes(app,{...connectionGuards,service:resolved.marketingSendService,requireModule});
+ if(resolved.textingService)installTextingRoutes(app,{...connectionGuards,service:resolved.textingService,requireModule});
  if(resolved.marketingResultsService)installMarketingResultsRoutes(app,{...connectionGuards,service:resolved.marketingResultsService,requireModule});
  if(resolved.marketingCampaignService)installMarketingCampaignRoutes(app,{...connectionGuards,service:resolved.marketingCampaignService,requireModule});
  if(resolved.marketingDefinitionService)installMarketingDefinitionRoutes(app,{...connectionGuards,service:resolved.marketingDefinitionService,requireModule});

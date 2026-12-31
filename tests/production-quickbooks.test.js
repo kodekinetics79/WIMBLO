@@ -55,6 +55,9 @@ test('tokens are encrypted and bound to the organization and company',()=>{
   assert.ok(!sealed.includes('very-secret-refresh'));assert.deepEqual(protector.open(sealed,tenantId,'123'),{refresh:'very-secret-refresh'});
   for(const open of [()=>protector.open(sealed,randomUUID(),'123'),()=>protector.open(sealed,tenantId,'124'),
     ()=>createTokenProtector(randomBytes(32)).open(sealed,tenantId,'123'),()=>protector.open('v2.a.b.c',tenantId,'123')])assert.throws(open);
+  // Node 24 accepts a shortened GCM tag unless the expected length is stated.
+  const parts=sealed.split('.');parts[2]=Buffer.from(parts[2],'base64').subarray(0,4).toString('base64');
+  assert.throws(()=>protector.open(parts.join('.'),tenantId,'123'));
 });
 
 test('an entry is a balanced journal and a reversal swaps the sides',()=>{

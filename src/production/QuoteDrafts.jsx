@@ -230,7 +230,7 @@ export default function QuoteDrafts({client,opportunity,readOnly=false,setPendin
       <h3>Selected items · {rows.length} of 25</h3>
       <ul className="quote-lines">{rows.map((row,index)=><li key={row.productId}>
        <div id={id+'-item-'+row.productId}><strong>{row.name}</strong><p>{row.sku} · version {row.productVersion} · {money(row.unitPriceCents)} each</p></div>
-       <label>Quantity<input type="number" name="quoteQuantity" min="1" max="10000" step="1" required value={row.quantity} disabled={locked}
+       <label>Quantity<input type="number" inputMode="numeric" name="quoteQuantity" min="1" max="10000" step="1" required value={row.quantity} disabled={locked}
         aria-describedby={id+'-item-'+row.productId} onChange={e=>{if(canChange())edit(rows.map(value=>value===row?{...row,quantity:e.target.value}:value));}}/></label>
        {totals.lines?<strong>{money(totals.lines[index].lineTotalCents)}</strong>:null}
        <button type="button" className="quote-secondary" disabled={locked} aria-describedby={id+'-item-'+row.productId}

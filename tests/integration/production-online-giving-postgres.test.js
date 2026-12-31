@@ -185,7 +185,7 @@ test('the database refuses a status without its event, and any rewrite of histor
  await a.record(a.event(sessionId));
  await assert.rejects(a.raw("UPDATE online_donations SET status='reserved'"),refused);
  for(const sql of ['DELETE FROM online_donations','DELETE FROM giving_pages','DELETE FROM giving_accounts','DELETE FROM online_donation_events',
-  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_pages,online_monthly_gifts,online_donations,online_donation_events,event_online_registrations,event_online_events'])
+  'UPDATE online_donation_events SET outcome=outcome','UPDATE online_donations SET amount_minor=1','TRUNCATE giving_accounts,giving_paypal_apps,giving_pages,online_monthly_gifts,online_donations,online_donation_events,event_online_registrations,event_online_events'])
   await assert.rejects(f.owner.withTransaction(a.tenantId,s=>s.query(sql)),code('42501'),sql);
  // Staff who are not administrators see no supporter.
  const seen=actor=>f.tenantPool.withTransaction(a.tenantId,async s=>{await s.query("SELECT set_config('wimblo.actor_identity_id',$1,true)",[actor]);return (await s.query('SELECT donation_id FROM online_donations')).rows.length;});
@@ -255,7 +255,7 @@ test('a monthly gift starts on an open page, and its state moves by version unti
  const {giving,charity}=await setup(t),a=await charity(),b=await charity();
  await a.connect();await b.connect();
  const {slug}=await a.page(),m=await monthly(giving,a,slug);
- assert.deepEqual(await m.find(),{monthlyId:m.monthlyId,account:a.account,subscriptionId:null,state:'started',version:1,currency:'USD'});
+ assert.deepEqual(await m.find(),{monthlyId:m.monthlyId,account:a.account,subscriptionId:null,state:'started',version:1,currency:'USD',provider:'stripe'});
  assert.equal(await giving.findMonthly({tenantId:a.tenantId,account:b.account,monthlyId:m.monthlyId}),null);
  assert.equal(await giving.findMonthly({tenantId:b.tenantId,account:b.account,monthlyId:m.monthlyId}),null);
  const bySubscription=(w,subscriptionId=m.subscriptionId)=>giving.findMonthly({tenantId:w.tenantId,account:w.account,subscriptionId});
@@ -327,7 +327,7 @@ test('staff see monthly gifts and stop them, months are recurring gifts, and a b
  const list=w=>w.run(auth=>service.listMonthly(auth)),stop=(w,id)=>w.run(auth=>service.stopMonthly(auth,id));
  const seen=await list(a);
  assert.deepEqual(seen.items.map(row=>[row.monthlyId,row.state]),[[failing.monthlyId,'failing'],[active.monthlyId,'active']]);
- assert.deepEqual(Object.keys(seen.items[0]).sort(),['amountCents','currency','donorEmail','donorName','monthlyId','pageTitle','since','state']);
+ assert.deepEqual(Object.keys(seen.items[0]).sort(),['amountCents','currency','donorEmail','donorName','monthlyId','pageTitle','provider','since','state']);
  assert.deepEqual((await list(b)).items,[]);await assert.rejects(giving.listMonthly(a.helperAuth),isolated);
  await assert.rejects(giving.monthlyToStop(a.helperAuth,active.monthlyId),isolated);
  for(const [w,id] of [[b,active.monthlyId],[a,started.monthlyId],[a,randomUUID()]])await assert.rejects(stop(w,id),missing);

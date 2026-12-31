@@ -193,3 +193,13 @@ test('the panel loads a second copy of a credit whether the gift was voided or w
  }
 });
 import {readRecognition} from '../server/production/fundraisingRecognition.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
+test('a cancelled confirmation records no recognition, or keeps an earlier unconfirmed request',async()=>{
+ const h=setup(n=>n===1?blank:declined());
+ await h.open();h.select();await h.submit();
+ saysNotSent(h.html());assert.doesNotMatch(h.html(),/Retry recognition/);
+ const again=setup(n=>n===1?blank:n===2?fail(0):declined());
+ await again.open();again.select();await again.submit();
+ await again.click('Retry recognition');
+ saysStillUnconfirmed(again.html());assert.match(again.html(),/Retry recognition/);
+});

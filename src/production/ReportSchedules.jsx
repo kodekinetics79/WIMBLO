@@ -109,7 +109,9 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
       if(scope.current===session)accept(data);
     }catch(e){
       if(scope.current!==session)return;
-      if(e?.status===403||e?.status===401){setPage(null);setError(signInAgain(e)||(options.method==='POST'
+      // A change refused for an old sign-in did nothing: the form and the list stay as they are.
+      if(signInAgain(e)&&options.method==='POST')setError(signInAgain(e));
+      else if(e?.status===403||e?.status===401){setPage(null);setError(signInAgain(e)||(options.method==='POST'
         ?'This change was refused. Sign in again, then check your access and refresh schedules before retrying.'
         :'Access to scheduled reports changed. Refresh schedules to check your access.'));}
       else if(e?.status===409){setError('The report or schedule changed. Refresh schedules and check the saved version.');setChoice(null);refreshReports();}
@@ -231,7 +233,7 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
             {Object.entries(frequencies).map(([value,label])=><option key={value} value={value}>{label}</option>)}
           </select></div>
         {repeating?<div className="report-field"><label htmlFor="schedule-count">Number of runs</label>
-          <input id="schedule-count" name="runCount" ref={countInput} type="number" min="2" max="12" required value={runCount}
+          <input id="schedule-count" name="runCount" ref={countInput} type="number" inputMode="numeric" min="2" max="12" required value={runCount}
             aria-invalid={!!error&&!validCount||undefined} aria-describedby={error&&!validCount?'schedule-count-hint schedule-error':'schedule-count-hint'}
             disabled={!!busy||!list||!writable.length} onChange={event=>{edit();setRunCount(event.target.value);}}/>
         </div>:null}

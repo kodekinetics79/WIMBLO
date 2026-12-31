@@ -3,6 +3,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {createMembershipApi,memberCommand,nextDay,actionTitles,renewable} from './MembershipApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 const confirm={create:'Save plan',edit:'Save plan',retire:'Confirm retirement',reopen:'Confirm reopening',
  enroll:'Confirm enrollment',renew:'Confirm renewal',cancel:'Confirm cancellation'};
@@ -108,7 +109,7 @@ export function MembershipDialog({client,access,action,row,recovery,onClose,onRe
    else if([401,403,404,409].includes(err?.status)){onRefused(err.status,'',err);return;}
    else if(err?.status===400&&!pending)setError('Check the fields and dates before saving again.');
    else if(err?.status===400){onRefused(400);return;}
-   else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
+   else{const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
  }

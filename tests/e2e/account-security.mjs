@@ -28,7 +28,7 @@ async function signIn(harness,page,user,password,heading=/^Welcome/){
  await page.goto(harness.origin);
  await field(page,'Email address').fill(user.email);
  await field(page,'Password').fill(password);
- await button(page,'Enter workspace').press('Enter');
+ await button(page,'Sign in').press('Enter');
  await field(page,'Authenticator or recovery code').fill(totp(user.secret));
  await button(page,'Verify and continue').press('Enter');
  await page.getByRole('heading',{name:heading,exact:true}).waitFor();

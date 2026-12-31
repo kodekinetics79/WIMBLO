@@ -1,0 +1,17 @@
+.ai-help{display:grid;gap:1rem;min-width:0;justify-items:start}
+.ai-help :is(section,form,.ai-result){display:grid;gap:.75rem;min-width:0;justify-items:start;justify-self:stretch}
+.ai-help>.prod-page-head{justify-self:stretch}
+.ai-help :is(h2,h3,p,ul){margin:0}
+.ai-help ul{padding-left:1.25rem;line-height:1.5}
+.ai-help label{display:grid;gap:.25rem;justify-self:stretch;min-width:0;max-width:40rem}
+.ai-help input:not([type=checkbox]),.ai-help textarea{width:100%;min-width:0}
+.ai-help label.ai-check{display:flex;align-items:flex-start;gap:.5rem}
+.ai-help .ai-actions{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem}
+.ai-help .ai-actions label{flex:1 1 16rem}
+.ai-hint{color:var(--muted);font-size:.8125rem}
+.ai-answer{max-width:40rem;white-space:pre-wrap;line-height:1.5;overflow-wrap:anywhere}
+.ai-table{justify-self:stretch;overflow-x:auto}
+.ai-table table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+.ai-table caption{text-align:left;color:var(--secondary-ink);padding-bottom:.5rem}
+.ai-table :is(th,td){text-align:left;padding:.5rem .75rem;border-bottom:1px solid var(--line)}
+.ai-person{padding-top:1rem;border-top:1px solid var(--line)}

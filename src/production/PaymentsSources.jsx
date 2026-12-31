@@ -6,7 +6,7 @@ import {sourceApi,sourceCommand,verifySourceResult} from './PaymentsSourcesApi.j
 import {stillHeld} from './PaymentsSettlementApi.js';
 import {useWording} from './wording.jsx';
 import {isBuiltIn,lower,withArticle as an} from '../../shared/organizationWording.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 
 function Reference({item}){
@@ -18,7 +18,7 @@ function Reference({item}){
  </div>;
 }
 function message(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Check your access to Membership or Fundraising, then sign in again before retrying.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Check your access to Membership or Fundraising, then sign in again before retrying.';
  if(status===409||status===404)return 'The record or comparison changed. Refresh before reviewing again.';
  return 'Unable to check this comparison. Refresh the payout to try again.';
 }
@@ -26,7 +26,7 @@ function message(status,cause){
 const untouched={refundedMinor:0,lostMinor:0,disputedMinor:0};
 
 export default function PaymentsSources({client,access,provider,sources={},row,after=untouched,partyName,recordedName,recoveryRef,onGuard}){
- const [view,setView]=useState({loading:true}),[review,setReview]=useState(null),[busy,setBusy]=useState(false);
+ const [view,setView]=useState({loading:true}),[review,setReview]=useState(null),[busy,setBusy]=useState(false),[unsent,setUnsent]=useState('');
  const [pending,setPending]=useState(()=>{
   const recovery=recoveryRef?.current;
   return recovery?.kind==='source'&&recovery.command.settlementId===row.settlementId?recovery.command:null;
@@ -70,7 +70,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,a
  function select(item,linked){
   if(!writable||flight.current)return;
   const command=sourceCommand(row,sources,state,item,linked,after);
-  setReview({item,command});onGuard(true);
+  setReview({item,command});setUnsent('');onGuard(true);
  }
  function close(){
   if(flight.current)return;
@@ -84,11 +84,14 @@ export default function PaymentsSources({client,access,provider,sources={},row,a
   const controller=new AbortController(),{signal}=controller;
   flight.current=controller;setBusy(true);onGuard(true);
   if(recoveryRef)recoveryRef.current={kind:'source',command};
-  let result,denied;
+  let result,denied,refused='';
   try{result=await api.save(command,signal);}
-  catch(err){if([400,401,403,404,409].includes(err?.status))denied=err;}
+  catch(err){refused=notSent(err,pending);if(!refused&&[400,401,403,404,409].includes(err?.status))denied=err;}
   if(signal.aborted)return;
-  flight.current=null;setBusy(false);setReview(null);
+  flight.current=null;setBusy(false);setUnsent(refused);
+  // A first request refused for an old sign-in was not sent: the review stays, ready to send again.
+  if(refused&&!pending){if(recoveryRef?.current?.command===command)recoveryRef.current=null;return;}
+  setReview(null);
   if(!result&&!denied){setPending(command);return;}
   if(recoveryRef?.current?.command===command)recoveryRef.current=null;
   onGuard(false);setPending(null);
@@ -116,6 +119,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,a
    view.error?<p role="alert" ref={focus} tabIndex={-1}>{view.error}</p>:
    pending?<div role="alert" ref={focus} tabIndex={-1} className="pay-stack">
     <p>Save unconfirmed. Verify the original {pending.body.linked?'comparison':'removal'} before making another change.</p>
+    {unsent?<p>{unsent}</p>:null}
     {canRecover&&(!pending.body.linked||sources[pending.body.kind])?<div><button type="button" disabled={busy} onClick={save}>{busy?'Checking…':'Retry save'}</button></div>:
      <p>Check your access to Membership or Fundraising before retrying.</p>}
    </div>:<>
@@ -168,6 +172,7 @@ export default function PaymentsSources({client,access,provider,sources={},row,a
     <Reference item={review.item}/>
     {review.command.body.linked?<div className="pay-line"><span>Record amount</span><strong>{formatMoney(review.item)}</strong></div>:
      <p>Remove only this comparison. The original record and the final payout stay the same.</p>}
+    {unsent?<p className="prod-inline-error" role="alert">{unsent}</p>:null}
     <div className="fr-actions"><button disabled={busy} type="submit">{busy?'Saving…':review.command.body.linked?'Confirm comparison':'Confirm removal'}</button>
      <button type="button" className="prod-secondary" disabled={busy} onClick={close}>Go back</button>
     </div>

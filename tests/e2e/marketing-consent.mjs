@@ -26,6 +26,7 @@ async function createContacts(page,mobile){
  const party=await createParty(page,'person','Riley Morgan');
  const form=page.getByRole('form',{name:'Add contact',exact:true});
  async function save(value,primary){
+  await page.locator('[data-action="contact"]').click();
   await form.getByLabel('Contact value',{exact:true}).fill(value);
   await form.getByLabel('Primary contact',{exact:true}).setChecked(primary);
   const pending=responseFor(page,'/api/crm/parties/'+party.partyId+'/contacts','POST');

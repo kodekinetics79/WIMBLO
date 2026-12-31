@@ -31,7 +31,7 @@ export function createTokenProtector(key){
   open(value,tenantId,realmId){
    const [version,iv,tag,data]=String(value).split('.');
    if(version!=='v1')throw new Error('Unknown token format.');
-   const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64'));decipher.setAAD(aad(tenantId,realmId));decipher.setAuthTag(Buffer.from(tag,'base64'));
+   const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64'),{authTagLength:16});decipher.setAAD(aad(tenantId,realmId));decipher.setAuthTag(Buffer.from(tag,'base64'));
    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(data,'base64')),decipher.final()]).toString('utf8'));
   }
  });

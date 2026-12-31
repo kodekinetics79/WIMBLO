@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(name,react=React){
  const entry=fileURLToPath(new URL('../src/production/'+name+'.jsx',import.meta.url));
@@ -105,7 +106,7 @@ test('CSV template and inline ID lookup expose active designations only',()=>{
 
 test('recovered confirmation distinguishes original balances from current records',async()=>{
  const h=setup(()=>saved);await h.review();
- assert.match(h.html(),/Original posting snapshot/);
+ assert.match(h.html(),/figures from when this file was first posted/);
 });
 
 test('server 400 gives local correction guidance for header, count and cents mismatches only after checking with the server',async()=>{
@@ -237,4 +238,13 @@ test('a marked business refusal shows its reason instead of the generic stale-re
  const h=setup(()=>{throw Object.assign(new Error(reason),{status:409,code:'CONFLICT_REFUSED'});});
  await h.review();
  assert.match(h.html(),/The gifts exceed the remaining pledge balance\./);assert.doesNotMatch(h.html(),/records or review changed/);
+});
+test('a cancelled confirmation leaves a gift import unposted, or keeps an earlier unconfirmed posting',async()=>{
+ const h=setup(n=>n===1?preview:declined());
+ await h.review();h.approve();await h.button('Post gifts').props.onClick();
+ saysNotSent(h.html());assert.ok(h.button('Post gifts'));assert.equal(h.button('Retry posting'),undefined);
+ const again=setup(n=>{if(n===2)throw new Error('network');return n===1?preview:declined();});
+ await again.review();again.approve();await again.button('Post gifts').props.onClick();
+ await again.button('Retry posting').props.onClick();
+ saysStillUnconfirmed(again.html());assert.ok(again.button('Retry posting'));
 });

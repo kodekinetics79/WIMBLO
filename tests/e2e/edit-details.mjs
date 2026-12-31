@@ -64,6 +64,7 @@ export async function runEditDetails({root,chrome}){
     const created=responseFor(page,'/api/crm/people','POST');
     await add.getByRole('button',{name:'Create relationship',exact:true}).click();
     const {party}=await(await created).json();
+    await page.locator('[data-action="contact"]').click();
     const contactForm=page.getByRole('form',{name:'Add contact',exact:true});
     await contactForm.getByLabel('Contact value',{exact:true}).fill(email);
     const contacts=page.getByRole('list',{name:'Saved contacts',exact:true});

@@ -190,6 +190,9 @@ function fixtures(w){
   // The retained row stays as it was written; the merged person cannot get a second place.
   'crm_household_members.party_id':{key:'membership_id',refusal:refused('23514','crm_household_conflict'),
    add:async p=>{const id=uid();await member(id,await household(),p);return id;},prepare:async p=>{const home=await household();return ()=>member(uid(),home,p);}},
+  // Texts and consent stay as they were written and are read through the merged group.
+  'sms_consent_events.party_id':{key:'phone',add:async p=>{const phone=`+1555${String(Math.floor(Math.random()*1e7)).padStart(7,'0')}`;await raw("INSERT INTO sms_consent_events(tenant_id,phone,version,action,source,reason,party_id) VALUES($1,$2,1,'grant','keyword','Replied START',$3)",[T,phone,p]);return phone;}},
+  'sms_messages.party_id':{key:'message_id',add:async p=>{const id=uid();await raw("INSERT INTO sms_messages(tenant_id,message_id,direction,phone,party_id,body,segments,status) VALUES($1,$2,'in','+15550100009',$3,'Thank you',1,'received')",[T,id,p]);return id;}},
   'contact_points.party_id':simple('contact_id',async p=>{const id=uid();await q("INSERT INTO contact_points(tenant_id,contact_id,party_id,type,normalized_value,display_value) VALUES($1,$2,$3,'email',$4,$4)",[T,id,p,`${id}@example.invalid`]);return id;}),
   'relationships.from_party_id':simple('relationship_id',async p=>relationship(p,await w.party())),
   'relationships.to_party_id':simple('relationship_id',async p=>relationship(await w.party(),p)),

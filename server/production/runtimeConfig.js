@@ -119,6 +119,20 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
   if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
   giving=Object.freeze({secretKey:env.STRIPE_TEST_SECRET_KEY,webhookSecret:env.STRIPE_TEST_WEBHOOK_SECRET,monthly:env.GIVING_MONTHLY==='on'});
  }
+ // PayPal uses each charity's own app keys, entered in the workspace, so there is no key here: only the switch. Sandbox is
+ // the one value, and the only PayPal address the code knows.
+ let paypalGiving=null;
+ if(env.PROCESS_ROLE==='web'&&!['','off'].includes(env.PAYPAL_GIVING??'')){
+  if(env.PAYPAL_GIVING!=='sandbox')fail('SaaS production PAYPAL_GIVING must be sandbox or off.');
+  if(!['','on','off'].includes(env.GIVING_MONTHLY??''))fail('SaaS production GIVING_MONTHLY must be on or off.');
+  paypalGiving=Object.freeze({monthly:env.GIVING_MONTHLY==='on'});
+ }
+ // AI help is off unless this service has its own Anthropic key. Only the web process calls the provider.
+ let ai=null;
+ if(env.PROCESS_ROLE==='web'&&env.ANTHROPIC_API_KEY){
+  if(!/^[\x21-\x7e]+$/.test(env.ANTHROPIC_API_KEY)||env.AI_MODEL&&!/^claude-[a-z0-9-]{1,60}$/.test(env.AI_MODEL))fail('SaaS production AI help requires a single-line ANTHROPIC_API_KEY and, if set, a Claude AI_MODEL.');
+  ai=Object.freeze({apiKey:env.ANTHROPIC_API_KEY,model:env.AI_MODEL||null,monthlyCeiling:integer(env,'AI_MONTHLY_CEILING',{min:1,max:100000,defaultValue:1000})});
+  }
  // QuickBooks is off unless all three are set, and the client talks to Intuit's sandbox only.
  let quickbooks=null;
  const quickbooksValues=[env.QUICKBOOKS_SANDBOX_CLIENT_ID,env.QUICKBOOKS_SANDBOX_CLIENT_SECRET,env.QUICKBOOKS_TOKEN_KEY];
@@ -196,7 +210,7 @@ export function resolveSaasRuntimeConfig(env=process.env,root=process.cwd()){
  }
  const publicMetadata=()=>Object.freeze({mode:'saas',processRole:env.PROCESS_ROLE,appOrigin,cookieName,objectStorage:Object.freeze(documentsOff?{provider:'none'}:{provider:storageProvider,region:env.AWS_REGION,privateConfirmed:true}),http,limits});
  return Object.freeze({
-  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,quickbooks,cookieName,
+  mode:'saas',root:resolve(root),processRole:env.PROCESS_ROLE,appOrigin,invitationDelivery,mail,campaignMail,giving,quickbooks,paypalGiving,ai,cookieName,
   tenantDatabaseUrl:env.DATABASE_URL,controlDatabaseUrl:env.CONTROL_DATABASE_URL,
   documentScanner,documentEncryptionKey:env.DOCUMENT_ENCRYPTION_KEY||null,documentResidencyConfirmed:env.DATA_RESIDENCY_CONFIRMED==='true',tenantBackup,
   mfaEncryptionKey:env.MFA_ENCRYPTION_KEY,sessionSecret:env.SESSION_SECRET,backupEncryptionKey:env.BACKUP_ENCRYPTION_KEY,

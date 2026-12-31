@@ -1,9 +1,9 @@
-// QuickBooks Online sync (110). The accounting export ledger stays the one record of what has left Wimblo; these tables
+// QuickBooks Online sync (114). The accounting export ledger stays the one record of what has left Wimblo; these tables
 // hold the connection, the account mapping, the donor-to-customer links and the delivery of each ledger entry.
 // To renumber: change VERSION here and the version-pinned tests.
 import {driftCheck,repin} from './partyMergeMigrations.js';
 
-const VERSION=110;
+const VERSION=114;
 const short=(column,max=100)=>`CHECK (char_length(${column}) BETWEEN 1 AND ${max})`;
 
 // One row per organization. Tokens are encrypted by the application; a disconnected row keeps only the company it was

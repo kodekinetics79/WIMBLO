@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {declined} from './declined-support.js';
 
 function component(name,react=React){
  const entry=fileURLToPath(new URL('../src/production/'+name+'.jsx',import.meta.url));
@@ -183,7 +184,12 @@ test('a stale sign-in on download or on an upload retry shows the shared sentenc
  assert.ok(download.html().includes(SIGN_IN_AGAIN_MESSAGE),download.html());assert.doesNotMatch(download.html(),/with permission/);
  const h=setup(n=>{if(n===1)fail(503);throw staleSignIn();});await h.submit();const held=h.pending();await h.submit();
  assert.match(h.html(),/The upload is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
- assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);assert.doesNotMatch(h.html(),/with permission/);
+ assert.match(h.html(),/After confirming, check whether it was saved before trying again\./);assert.doesNotMatch(h.html(),/with permission/);
  assert.ok(h.pending());assert.equal(h.pending().requestId??h.pending().query.requestId,held.requestId??held.query.requestId);
  assert.equal(h.calls[1].query.requestId,h.calls[0].query.requestId);
+});
+test('a cancelled confirmation uploads nothing and keeps no request to recover',async()=>{
+ const h=setup(declined);await h.submit();
+ assert.equal(h.pending(),null);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+ assert.doesNotMatch(h.html(),/unconfirmed|Retry upload/);
 });

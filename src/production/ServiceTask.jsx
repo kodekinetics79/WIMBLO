@@ -6,6 +6,7 @@ import {timeField,utcWall,zoneOf,zonedStamp} from './workspaceTime.js';
 import {createServiceTaskApi,taskCommand,taskStates,canCreateTask} from './ServiceTaskApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 const empty={title:'',ownerIdentityId:'',dueAt:''};
 const conflict=err=>[401,403,404,409].includes(err?.status);
@@ -86,7 +87,8 @@ export function ServiceTask({client,access,row,onRecovery,onRefused}){
    if(err?.status===400){
     setPending(null);setError('Check the title, owner and due date before trying again.');onRecovery(false);
    }else{
-    setPending(command);setError('Save unconfirmed. Retry the original request to verify the link without creating a duplicate task.');
+    const held=notSent(err,pending);if(!held)setPending(command);else if(!pending)onRecovery(false);
+    setError(held||'Save unconfirmed. Retry the original request to verify the link without creating a duplicate task.');
    }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;

@@ -223,6 +223,8 @@ export default function WorkspaceTeams({client, role}) {
           roleDraft: saved.coreRoleId && roleDraft.roleId === saved.coreRoleId ? newRole : roleDraft});
       }
     } catch (cause) {
+      // Refused for an old sign-in: nothing was saved, so the draft and its review stay.
+      if (signInAgain(cause)) return update(token, {busy: '', error: signInAgain(cause), focus: 'message'});
       update(token, {...empty, error: failure(cause, true), focus: 'message'});
     }
   }
