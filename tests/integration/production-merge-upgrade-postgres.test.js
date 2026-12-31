@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {MIGRATIONS} from '../../server/persistence/index.js';
 import {createMembershipService} from '../../server/production/membershipService.js';
 import {oldSchemaMembership} from './membershipSeed.js';
 import {createServiceDesk} from '../../server/production/serviceDesk.js';

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {MIGRATIONS} from '../../server/persistence/index.js';
 import {mergeFixture,code,pgCode} from './partyMergeFixture.js';
 import {offlineWorkspace,date,reason as duesReason} from './paymentOfflineFixture.js';
 import {ticketTools,member,insertInto,STATUS,DUE,COLUMNS,today} from './eventTicketFixture.js';
