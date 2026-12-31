@@ -1,7 +1,7 @@
 // The only way Wimblo calls an address a customer typed. The name is resolved here, every answer must be public, and the
 // connection is made to the checked address, so a second lookup cannot send it somewhere private. Redirects are not followed.
 import {createHmac} from 'node:crypto';
-import {lookup} from 'node:dns/promises';
+import {Resolver} from 'node:dns/promises';
 import {request as httpsRequest} from 'node:https';
 import {BlockList,isIP} from 'node:net';
 
@@ -52,15 +52,25 @@ const httpsTransport=({url,address,family,body,headers})=>new Promise((resolve,r
  request.end(body);
 });
 
-export function createWebhookSender({resolve=host=>lookup(host,{all:true,verbatim:true}),transport=httpsTransport}={}){
+// Asks the DNS servers directly. dns.lookup would use libuv's few shared threads and cannot be cancelled, so one slow
+// nameserver could hold up other work in the process. A family with no records is empty; any other failure refuses.
+export function publicNames({Resolver:Client=Resolver,deadlineMs=TIMEOUT}={}){
+ return async host=>{
+  const client=new Client({timeout:3000,tries:2});
+  const timer=setTimeout(()=>client.cancel(),deadlineMs);
+  const answers=(query,family)=>client[query](host).then(list=>list.map(address=>({address,family})),
+   error=>{if(error.code==='ENODATA'||error.code==='ENOTFOUND')return [];throw error;});
+  try{return (await Promise.all([answers('resolve4',4),answers('resolve6',6)])).flat();}
+  finally{clearTimeout(timer);client.cancel();}
+ };
+}
+
+export function createWebhookSender({resolve=publicNames(),transport=httpsTransport}={}){
  return async({url,body,headers})=>{
   const failed=(code,status=null)=>({ok:false,status,code});
   let target,addresses;
   try{target=webhookUrl(url);}catch{return failed('BLOCKED_ADDRESS');}
-  try{
-   addresses=await Promise.race([resolve(target.hostname),
-    new Promise((_,reject)=>setTimeout(()=>reject(new Error('timeout')),TIMEOUT).unref())]);
-  }catch{return failed('DNS');}
+  try{addresses=await resolve(target.hostname);}catch{return failed('DNS');}
   if(!addresses.length)return failed('DNS');
   if(addresses.some(entry=>privateAddress(entry.address)))return failed('BLOCKED_ADDRESS');
   try{

@@ -63,8 +63,7 @@ export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>t
   const row=await locked(db,tenantId,webhookId),{action}=body;
   if(action==='test'){
    if(!row.enabled)refuse('Turn the webhook on before sending a test.');
-   const {rows:[{waiting}]}=await db.query("/*hook:pings*/ SELECT count(*)::int AS waiting FROM crm_webhook_deliveries WHERE tenant_id=$1 AND webhook_id=$2 AND event_type='ping' AND status='pending'",[tenantId,webhookId]);
-   if(waiting>=PINGS)refuse('Test messages are already waiting to be sent. Check the delivery log before sending more.');
+   if(await pings(db,tenantId,webhookId)>=PINGS)tooMany();
    await db.query(`/*hook:ping*/ INSERT INTO crm_webhook_deliveries(tenant_id,delivery_id,webhook_id,event_type,subject_id) VALUES($1,$2,$3,'ping',$3)`,[tenantId,randomUUID(),webhookId]);
    await audit('api.webhook_test','webhook',webhookId,{host:new URL(row.url).hostname});
    return {webhook:view(row)};
@@ -82,6 +81,8 @@ export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>t
   return {webhook:view(saved),...(action==='rotate'?{secret:secretFor(tenantId,webhookId,saved.secret_version)}:{})};
  });
 
+ const pings=async(db,tenantId,webhookId)=>(await db.query("/*hook:pings*/ SELECT count(*)::int AS waiting FROM crm_webhook_deliveries WHERE tenant_id=$1 AND webhook_id=$2 AND event_type='ping' AND status='pending'",[tenantId,webhookId])).rows[0].waiting;
+ const tooMany=()=>refuse('Test messages are already waiting to be sent. Check the delivery log before sending more.');
  const deliveries=({auth,webhookId})=>access(auth,async({db,tenantId})=>{
   await locked(db,tenantId,webhookId);
   const {rows}=await db.query('/*hook:deliveries*/ SELECT * FROM crm_webhook_deliveries WHERE tenant_id=$1 AND webhook_id=$2 ORDER BY created_at DESC,delivery_id LIMIT 50',[tenantId,webhookId]);
@@ -94,6 +95,8 @@ export function createWebhooks({tenantPool,auditService,secret,sender,open=()=>t
   const {rows:[row]}=await db.query(`/*hook:retry*/ UPDATE crm_webhook_deliveries SET status='pending',next_at=now(),finished_at=NULL,attempts=0
    WHERE tenant_id=$1 AND webhook_id=$2 AND delivery_id=$3 AND status IN ('failed','cancelled','delivered') RETURNING *`,[tenantId,webhookId,deliveryId]);
   if(!row)refuse('That delivery is already waiting to be sent.');
+  // An old test sent again waits like a new one. Refusing here undoes the update above.
+  if(row.event_type==='ping'&&await pings(db,tenantId,webhookId)>PINGS)tooMany();
   await audit('api.webhook_resent','webhook',webhookId,{deliveryId});
   return {delivery:delivery(row)};
  });

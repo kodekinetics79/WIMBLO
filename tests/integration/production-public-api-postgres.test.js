@@ -348,6 +348,10 @@ test('webhooks are queued with the change, signed, retried, paused, and controll
  for(let n=0;n<3;n++)await change('test');
  await assert.rejects(async()=>change('test'),{code:C.CONFLICT});
  assert.equal((await queued()).filter(r=>r.event_type==='ping'&&r.status==='pending').length,3);
+ // Sending an old test again counts towards the same limit.
+ const old=(await queued()).find(r=>r.event_type==='ping'&&r.status==='failed');
+ await assert.rejects(async()=>a.run(auth=>hooks.retry({auth,webhookId:id,deliveryId:old.delivery_id})),{code:C.CONFLICT});
+ assert.equal((await queued()).filter(r=>r.event_type==='ping'&&r.status==='pending').length,3);
  assert.ok((await admin("SELECT count(*)::int n FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action='api.webhook_test'",[a.tenantId]))[0].n>=4);
  // Old log lines are cleared even while outside connections are switched off.
  await a.q("UPDATE crm_webhook_deliveries SET created_at=now()-interval '40 days' WHERE status<>'pending'");
@@ -409,6 +413,11 @@ test('a key cannot give an existing record a new way to sign in',async t=>{
  assert.equal((await a.q("SELECT public.wimblo_crm_donor_party('attacker@example.invalid') AS party"))[0].party,null);
  // Turning an address off is still allowed, and so is a new record with its own email.
  ok(await patch('dana.old@example.invalid',{action:'retire'}));
+ // A retired email or phone still belongs to its record, so a new one cannot take it and open a blank record at sign-in.
+ // The database keeps the value unique; the API also says why.
+ await a.q("UPDATE contact_points SET status='retired',is_primary=false WHERE normalized_value='+442079460001'");
+ for(const contact of [{email:'dana.old@example.invalid'},{email:'gone@example.invalid'},{phone:'+44 20 7946 0001'}])
+  assert.match(refused(await a.post(key,'/api/v1/people',{firstName:'Mal',lastName:'Lory',...contact}),409,'CONFLICT_REFUSED').error,/already on another record/,JSON.stringify(contact));
  ok(await a.post(key,'/api/v1/people',{firstName:'New',lastName:'Person',email:'new@example.invalid'}),201);
 });
 

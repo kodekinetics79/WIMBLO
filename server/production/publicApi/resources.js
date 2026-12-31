@@ -54,10 +54,11 @@ async function allowed({moduleService},tenantId,codes,action){
  for(const code of codes)if(!(await moduleService.authorize({tenantId,code,action}))?.allowed)persistenceFail(C.ISOLATION,'That part of the workspace is not available.');
 }
 // Another record's name is never given away to someone who only tried its address.
+// A retired email or phone is still its record's (the database keeps the value unique), so it counts as taken too.
 async function contactFree(db,tenantId,type,value,partyId){
  if(type!=='email'&&type!=='phone')return;
  const {rows:[found]}=await db.query(`/*api:contact-duplicate*/ SELECT 1 FROM contact_points WHERE tenant_id=$1 AND type=$2 AND normalized_value=$3
-  AND status<>'retired' AND import_retired_at IS NULL AND party_id IS DISTINCT FROM $4 LIMIT 1`,[tenantId,type,normalizeContact(type,value),partyId]);
+  AND party_id IS DISTINCT FROM $4 LIMIT 1`,[tenantId,type,normalizeContact(type,value),partyId]);
  if(found)conflict(`That ${taken[type]} is already on another record.`);
 }
 

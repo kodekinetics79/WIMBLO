@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {createWebhookSender,privateAddress,signatureFor,webhookUrl} from '../server/production/publicApi/outbound.js';
+import {createWebhookSender,privateAddress,publicNames,signatureFor,webhookUrl} from '../server/production/publicApi/outbound.js';
 
 test('only public https addresses without credentials are accepted',()=>{
  assert.equal(webhookUrl('https://hooks.example.org/wimblo?x=1').hostname,'hooks.example.org');
@@ -45,4 +45,30 @@ test('the request goes to the address that was checked, and every outcome is rep
 test('the signature covers the time and the exact body',()=>{
  assert.equal(signatureFor('s3cret','{"a":1}',1700000000),
   't=1700000000,v1='+createHmac('sha256','s3cret').update('1700000000.{"a":1}').digest('hex'));
+});
+
+// dns.lookup runs on four shared threads and cannot be stopped, so a slow nameserver would hold up other work.
+const names=(four,six,seen={cancelled:0})=>publicNames({deadlineMs:20,Resolver:class{
+ constructor(){this.waiting=[];}
+ resolve4(){return four(this);}
+ resolve6(){return six(this);}
+ cancel(){seen.cancelled++;for(const stop of this.waiting.splice(0))stop(Object.assign(new Error('cancelled'),{code:'ECANCELLED'}));}
+}});
+const answer=(...list)=>async()=>list,fails=code=>async()=>{throw Object.assign(new Error(code),{code});};
+const silent=client=>new Promise((_,reject)=>client.waiting.push(reject));
+
+test('a name is looked up without the shared threads, keeping both address families',async()=>{
+ assert.deepEqual(await names(answer('93.184.216.34'),answer('2606:4700:4700::1111'))('hooks.example.org'),
+  [{address:'93.184.216.34',family:4},{address:'2606:4700:4700::1111',family:6}]);
+ for(const none of ['ENODATA','ENOTFOUND'])assert.deepEqual(await names(answer('93.184.216.34'),fails(none))('hooks.example.org'),[{address:'93.184.216.34',family:4}]);
+ // A family that cannot be checked refuses the name.
+ await assert.rejects(names(answer('93.184.216.34'),fails('ESERVFAIL'))('hooks.example.org'),{code:'ESERVFAIL'});
+ const send=createWebhookSender({resolve:names(answer('93.184.216.34'),answer('fd12::9')),transport:async()=>assert.fail('connected')});
+ assert.equal((await send({url:'https://hooks.example.org/x',body:'{}',headers:{}})).code,'BLOCKED_ADDRESS');
+});
+
+test('a lookup that gets no answer is cancelled',async()=>{
+ const seen={cancelled:0};
+ await assert.rejects(names(silent,silent,seen)('hooks.example.org'),{code:'ECANCELLED'});
+ assert.ok(seen.cancelled>0);
 });
