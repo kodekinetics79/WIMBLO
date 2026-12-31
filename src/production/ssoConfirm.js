@@ -14,6 +14,7 @@ export const SSO_MESSAGES=Object.freeze({
  stale:'Your provider used an earlier sign-in instead of asking you again, so this cannot confirm it’s you. Sign out at your provider, then try again.',
  use_password:'Your provider did not say when you signed in, so it cannot confirm it’s you. Confirm with your password in your other Wimblo tab instead.',
  sign_in_again:'Your provider did not say when you signed in, so it cannot confirm it’s you. Copy anything you have typed, then sign out and sign in again with single sign-on. You will be asked to set up two-step verification, and after that your authenticator code confirms it’s you.',
+ setup_two_step:'Two-step verification has to be set up before this can be confirmed. Copy anything you have typed, then sign out and sign in again with single sign-on.',
  other_account:'That sign-in belongs to a different account, so it cannot confirm it’s you. Choose your own account at your provider.',
  session_ended:'The Wimblo session you were confirming has ended. Sign in again.',
  unavailable:'Single sign-on cannot confirm this session. Confirm with your password in your other Wimblo tab.',

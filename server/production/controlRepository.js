@@ -866,13 +866,14 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   });
  }
 
- // The person proved who they are again: the session stays as it is and counts as recent from that moment.
+ // The person proved who they are again: the session stays as it is and counts as recent from that moment. The second
+ // step is recorded as done now, as a sign-in records it, because owner actions ask for both.
  async function refreshRecentAuthentication({token,identityId,tenantId,at}){
   const tokenHash=digest(text(token,'Current session token',4096)),identity=uuid(identityId,'Identity ID'),tenant=uuid(tenantId,'Tenant ID'),now=currentTime();
   return transaction(async session=>{
    const result=await session.query(
-    `UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=GREATEST(recent_authenticated_at,$4::timestamptz)
-     WHERE token_hash=$1 AND identity_id=$2 AND tenant_id=$3 AND revoked_at IS NULL`,[tokenHash,identity,tenant,date(at,'Sign-in time')]);
+    `UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=GREATEST(recent_authenticated_at,$4::timestamptz),mfa_verified_at=GREATEST(mfa_verified_at,$5::timestamptz)
+     WHERE token_hash=$1 AND identity_id=$2 AND tenant_id=$3 AND revoked_at IS NULL`,[tokenHash,identity,tenant,date(at,'Sign-in time'),now]);
    if(result.rowCount)await appendAuditWith(session,{tenantId:tenant,identityId:identity,action:'session.confirmed',targetType:'identity',targetId:identity,at:now});
    return result.rowCount===1;
   });

@@ -440,6 +440,34 @@ test('single sign-on: confirming a sign-in that is already open',async t=>{
   assert.equal(await recent(headers),true);
  });
 
+ const ageBoth=user=>f.rows("UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=recent_authenticated_at-interval '16 minutes',mfa_verified_at=mfa_verified_at-interval '16 minutes' WHERE identity_id=$1",[user.identityId]);
+
+ await t.test('after confirming with the code, the owner actions that ask for a recent second step work again',async()=>{
+  const headers=await signIn(owner,{auth_time:now()});
+  const routes=['/api/auth/members','/api/auth/invitations','/api/auth/teams'];
+  const statuses=()=>Promise.all(routes.map(async path=>(await f.call('GET',path,headers)).status));
+  assert.deepEqual(await statuses(),[200,200,200]);
+  await ageBoth(owner);
+  assert.deepEqual(await statuses(),[403,403,403]);
+  assert.equal((await code(headers,owner,challengeIn(await confirm(headers,owner,{auth_time:now()})))).status,200);
+  assert.deepEqual(await statuses(),[200,200,200]);
+ });
+
+ await t.test('a confirmation with no code counts only where signing in would not ask for two-step set-up',async()=>{
+  const back=await f.sso(viewer,f.claimsFor(viewer,{auth_time:now()}));
+  const headers=f.session(back,(await f.me({Cookie:'wimblo_session='+back.cookies.wimblo_session})).data.csrfToken);
+  const ages=async()=>(await f.rows("SELECT now()-mfa_verified_at<interval '1 minute' AS mfa,now()-recent_authenticated_at<interval '1 minute' AS recent FROM wimblo_platform.opaque_sessions WHERE identity_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",[viewer.identityId]))[0];
+  await ageBoth(viewer);
+  assert.equal((await confirm(headers,viewer,{auth_time:now()})).location,'/#sso-confirmed=1');
+  assert.deepEqual(await ages(),{mfa:true,recent:true},'as a fresh sign-in records it');
+  // An administrator elsewhere must have two-step verification: signing in would send them to set it up.
+  await f.rows("INSERT INTO wimblo_platform.memberships(membership_id,tenant_id,identity_id,role,status) VALUES($1,$2,$3,'admin','active')",
+   [randomUUID(),f.harness.accounts.mobile.tenantId,viewer.identityId]);
+  await ageBoth(viewer);
+  assert.equal((await confirm(headers,viewer,{auth_time:now()})).location,'/#sso-error=setup_two_step');
+  assert.deepEqual(await ages(),{mfa:false,recent:false});
+ });
+
  await t.test('a password session stays one; with other workspaces it confirms with the password',async()=>{
   const headers=await f.passwordLogin(staff);
   await f.harness.ageSignIns(staff.identityId);

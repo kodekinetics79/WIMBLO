@@ -445,6 +445,6 @@ test('every other page load is the ordinary app',()=>{
 });
 
 test('every reason a confirmation is refused has words for it',()=>{
- for(const code of ['stale','use_password','sign_in_again','other_account','session_ended','unfinished','unavailable'])
+ for(const code of ['stale','use_password','sign_in_again','setup_two_step','other_account','session_ended','unfinished','unavailable'])
   assert.ok(ssoConfirm.SSO_MESSAGES[code],code);
 });

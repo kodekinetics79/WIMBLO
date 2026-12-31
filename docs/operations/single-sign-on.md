@@ -42,7 +42,7 @@ Some providers do not send `auth_time`: **Google never does, and Microsoft Entra
 
 So with Google, people who have a password are asked for it at the first protected action after signing in.
 
-The dialog offers single sign-on in a new tab, so what was typed stays where it is; where the workspace requires single sign-on, that is the only way offered. Wimblo asks the provider for a fresh sign-in (`max_age`), and the person enters their authenticator code, if they have one, back on the first page. A confirmation never replaces the open session: it only marks it recent, and when it cannot succeed the reason is shown and the session is unchanged. A password session that also opens other workspaces is not offered single sign-on, because one workspace's provider does not speak for the others.
+The dialog offers single sign-on in a new tab, so what was typed stays where it is; where the workspace requires single sign-on, that is the only way offered. Wimblo asks the provider for a fresh sign-in (`max_age`), and the person enters their authenticator code, if they have one, back on the first page. A confirmation never replaces the open session: it only marks the sign-in and the second step as just done, as a new sign-in would (owner actions check both). Without a code it succeeds only for someone who turned two-step verification off and holds no role that requires it. When it cannot succeed the reason is shown and the session is unchanged. A password session that also opens other workspaces is not offered single sign-on, because one workspace's provider does not speak for the others.
 
 ## Requiring it, and break-glass
 

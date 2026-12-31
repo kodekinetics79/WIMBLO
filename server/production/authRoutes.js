@@ -68,6 +68,8 @@ export function installProductionAuthRoutes(app,{functionGate=guard=>guard,ident
    await sso.rememberChallenge({challengeToken:challenge.challengeToken,tenantId,identityId:account.identityId,expiresAt:challenge.expiresAt,authenticatedAt,confirming:true});
    return {challengeToken:challenge.challengeToken};
   }
+  // With no code, only where a fresh sign-in would not send them to set two-step verification up.
+  if(!factor.turnedOff||requiresTwoStep(await identityService.listActiveMemberships(account.identityId)))return {error:'setup_two_step'};
   return await sessionService.confirm(token,session,authenticatedAt)?{}:{error:'session_ended'};
  };
  app.post('/api/auth/login',async(req,res)=>{
