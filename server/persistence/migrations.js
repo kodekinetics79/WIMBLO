@@ -42,6 +42,7 @@ import {volunteerApplicationMigrations} from './volunteerApplicationMigrations.j
 import {paypalGivingMigrations} from './paypalGivingMigrations.js';
 import {ssoMigrations} from './ssoMigrations.js';
 import {aiAssistantMigrations} from './aiAssistantMigrations.js';
+import {textingMigrations} from './textingMigrations.js';
 import {opportunityGiftMigrations} from './opportunityGiftMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
 import {functionControlMigrations} from './functionControlMigrations.js';
@@ -6404,7 +6405,8 @@ export const MIGRATIONS=Object.freeze([
   ...volunteerApplicationMigrations(migration),
  ...paypalGivingMigrations(migration),
   ...ssoMigrations(migration),
-  ...aiAssistantMigrations(migration)
+  ...aiAssistantMigrations(migration),
+  ...textingMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

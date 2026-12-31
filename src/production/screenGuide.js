@@ -35,6 +35,7 @@ export function screenGuide(terms){
   ]},
   directory:{short:'Saved lists of people',about:'Lists and saved searches, so you can find the same group of people again.',tasks:[]},
   work:{short:'What is due, and past work',about:'Tasks that are overdue or due in the next 30 days, and the history of one person or organization.',tasks:[]},
+  texts:{short:'Replies and text campaigns',about:'Text messages people sent back, and texts to a saved audience of people who agreed to receive them.',tasks:[]},
   sales:{short:'Leads and possible deals',about:'Possible income you are following up, from first contact to a decision.',tasks:[
    task('add-lead','Record a new lead',[press('Create lead','LeadDesk.jsx',{then:'after filling in the form'})])
   ]},

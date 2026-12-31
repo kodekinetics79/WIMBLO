@@ -123,6 +123,9 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,donations_enabled:false,key_hash:null};
   if(table==='giving_paypal_apps')return {...row,client_secret_sealed:null,webhook_id:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
+  // A restored copy must not text anyone: it may not know who has said STOP since the backup.
+  if(table==='sms_settings')return {...row,enabled:false};
+  if(table==='sms_messages'&&['queued','not_sent'].includes(row.status))return {...row,status:'skipped',reason:'restored'};
   return row;
  }
 
@@ -172,6 +175,8 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a PayPal connection without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
+    if(table==='sms_settings'&&row.enabled!==false||table==='sms_messages'&&['queued','not_sent'].includes(row.status))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot send texts.');
     const insertRow=table==='leads'&&row.status==='converted'&&row.converted_opportunity_id
      ? {...row,status:'qualified',converted_opportunity_id:null}
      : row;

@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {zonedTime} from './workspaceTime.js';
 import './RecordTimeline.css';
 
-const label=kind=>({activity:'Activity',task:'Task update',note:'Note revised',attachment:'Attachment linked',ownership:'Owner changed'}[kind]||'Record update');
+const label=kind=>({activity:'Activity',task:'Task update',note:'Note revised',attachment:'Attachment linked',ownership:'Owner changed',text:'Text message'}[kind]||'Record update');
 
 export default function RecordTimeline({client,subjectId,name,initialData=null,timeZone,locale}){
  const [page,setPage]=useState(initialData),[items,setItems]=useState(initialData?.items||[]),[status,setStatus]=useState(initialData?'ready':'loading'),[error,setError]=useState('');
