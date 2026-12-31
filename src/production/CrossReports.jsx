@@ -148,7 +148,7 @@ export default function CrossReports({client,modules=[],timeZone,locale}){
             {list.events.map(item=><option key={item.eventId} value={item.eventId}>{`${item.name} (${dayOf(item.startsAt,timeZone)})`}</option>)}
           </select></div>:null}
         {withEvent?<div className="report-field"><label htmlFor="cross-days">Days after the event (1 to 366)</label>
-          <input id="cross-days" name="cross-days" type="number" min="1" max="366" value={values.days} onChange={change('days')} {...invalid('days')}/></div>:null}
+          <input id="cross-days" name="cross-days" type="number" inputMode="numeric" min="1" max="366" value={values.days} onChange={change('days')} {...invalid('days')}/></div>:null}
       </div>
       <p className="report-hint">Choose dates up to 366 days apart.</p>
       {withEvent&&!list.events.length?<p role="status">No events are recorded yet.</p>:null}

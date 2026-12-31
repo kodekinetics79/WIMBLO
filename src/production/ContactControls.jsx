@@ -75,7 +75,7 @@ export default function ContactControls({client,partyId,contact,writable=false,o
         <legend className="sr-only">{actions[open.action][1]}</legend>
         {open.action==='correct'?<div className="details-field">
           <label htmlFor={id+'-value'}>New value</label>
-          <input id={id+'-value'} name="value" value={value} maxLength={500} onChange={change} aria-invalid={Boolean(errors.value)||undefined} aria-describedby={contact.type==='email'?id+'-value-hint':undefined}/>
+          <input id={id+'-value'} name="value" inputMode={{email:'email',phone:'tel',website:'url'}[contact.type]} autoCapitalize={/^(email|website)$/.test(contact.type)?'none':undefined} value={value} maxLength={500} onChange={change} aria-invalid={Boolean(errors.value)||undefined} aria-describedby={contact.type==='email'?id+'-value-hint':undefined}/>
           {contact.type==='email'?<p id={id+'-value-hint'}>If they agreed to emails at the old address, ask again for the new one.</p>:null}
         </div>:null}
         {reasonField({id:id+'-reason',value:reason,invalid:Boolean(errors.reason),onChange:change})}

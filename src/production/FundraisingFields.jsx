@@ -20,8 +20,9 @@ export function field({prefix,name,label,error,help,required,className,control})
   </div>;
 }
 
-export const textField=({value,onChange,type='text',inputMode,maxLength,min,max,disabled,readOnly,autoComplete,...rest})=>field({
-  ...rest,control:props=><input {...props} type={type} value={value} onChange={onChange} inputMode={inputMode} maxLength={maxLength} min={min} max={max} disabled={disabled} readOnly={readOnly} autoComplete={autoComplete}/>
+export const textField=({value,onChange,type='text',inputMode,maxLength,min,max,disabled,readOnly,autoComplete,autoCapitalize,...rest})=>field({
+  ...rest,control:props=><input {...props} type={type} value={value} onChange={onChange} inputMode={inputMode} maxLength={maxLength} min={min} max={max} disabled={disabled}
+    readOnly={readOnly} autoComplete={autoComplete} autoCapitalize={autoCapitalize}/>
 });
 
 export const areaField=({value,onChange,rows=3,maxLength,disabled,...rest})=>field({

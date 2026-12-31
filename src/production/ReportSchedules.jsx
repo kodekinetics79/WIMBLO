@@ -231,7 +231,7 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
             {Object.entries(frequencies).map(([value,label])=><option key={value} value={value}>{label}</option>)}
           </select></div>
         {repeating?<div className="report-field"><label htmlFor="schedule-count">Number of runs</label>
-          <input id="schedule-count" name="runCount" ref={countInput} type="number" min="2" max="12" required value={runCount}
+          <input id="schedule-count" name="runCount" ref={countInput} type="number" inputMode="numeric" min="2" max="12" required value={runCount}
             aria-invalid={!!error&&!validCount||undefined} aria-describedby={error&&!validCount?'schedule-count-hint schedule-error':'schedule-count-hint'}
             disabled={!!busy||!list||!writable.length} onChange={event=>{edit();setRunCount(event.target.value);}}/>
         </div>:null}

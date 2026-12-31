@@ -59,7 +59,7 @@ export default function AutomationSettings({client,canWrite}){
       {data.members.map(member=><option key={member.identityId} value={member.identityId}>{member.displayName}</option>)}
      </select>
     </label>
-    {field?<label>{field.label}<input type="number" required min={field.min} max={field.max} step={field.step} value={draft.amount} disabled={!canWrite} onChange={event=>change(rule.rule,{amount:event.target.value})}/></label>:null}
+    {field?<label>{field.label}<input type="number" inputMode="decimal" required min={field.min} max={field.max} step={field.step} value={draft.amount} disabled={!canWrite} onChange={event=>change(rule.rule,{amount:event.target.value})}/></label>:null}
     {canWrite?<button type="submit" disabled={Boolean(busy)}>Save</button>:null}
     <p role="status">{saved===rule.rule?'Saved.':''}</p>
    </form>;
