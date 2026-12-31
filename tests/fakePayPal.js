@@ -4,19 +4,22 @@ const SITE='https://www.sandbox.paypal.com';
 
 export function createFakePayPal({apps={'client-id-of-the-charity-0001':'secret-of-the-charity-0001'}}={}){
  const calls=[],orders=new Map(),captures=new Map(),sales=new Map(),subscriptions=new Map(),plans=new Map(),products=new Set(),webhooks=[];
- let next=0,verification='SUCCESS';
+ let next=0,verification='SUCCESS',generation=1,outage=null;
+ const refunds=new Map(),answered=new Map(),declines=new Set();
  const id=prefix=>`${prefix}${String(++next).padStart(6,'0')}`;
  const reply=(status,body)=>({status,ok:status<300,json:async()=>body,text:async()=>body===undefined?'':JSON.stringify(body)});
  const missing=()=>reply(404,{name:'RESOURCE_NOT_FOUND'});
  async function fetch(url,{method='GET',headers={},body}={}){
   if(!url.startsWith(PAYPAL+'/'))throw new Error('Only the sandbox may be called: '+url);
   const path=url.slice(PAYPAL.length),requestId=headers['PayPal-Request-Id']??null;
+  if(outage==='network')throw new TypeError('fetch failed');
+  if(outage)return reply(outage,{name:'INTERNAL_SERVER_ERROR'});
   if(path==='/v1/oauth2/token'){
    const [clientId,secret]=Buffer.from(headers.Authorization.slice(6),'base64').toString().split(':');
    calls.push({method,path,requestId,body});
-   return apps[clientId]===secret?reply(200,{access_token:'token-'+clientId,expires_in:3600}):reply(401,{error:'invalid_client'});
+   return apps[clientId]===secret?reply(200,{access_token:`token-${generation}-${clientId}`,expires_in:3600}):reply(401,{error:'invalid_client'});
   }
-  if(!String(headers.Authorization).startsWith('Bearer token-'))return reply(401,{name:'AUTHENTICATION_FAILURE'});
+  if(!String(headers.Authorization).startsWith(`Bearer token-${generation}-`))return reply(401,{name:'AUTHENTICATION_FAILURE'});
   const data=body?JSON.parse(body):undefined;
   calls.push({method,path,requestId,body:data,raw:body});
   if(path==='/v1/notifications/webhooks'&&method==='POST'){
@@ -34,12 +37,17 @@ export function createFakePayPal({apps={'client-id-of-the-charity-0001':'secret-
   if((match=/^\/v2\/checkout\/orders\/([\w-]+)\/capture$/.exec(path))){
    const order=orders.get(match[1]);
    if(!order)return missing();
+   // PayPal answers a repeated request ID with what it answered the first time.
+   if(answered.has(requestId))return answered.get(requestId);
+   const answer=found=>{if(requestId)answered.set(requestId,found);return found;};
+   if(order.status==='APPROVED'&&declines.delete(order.id))return answer(reply(422,{name:'UNPROCESSABLE_ENTITY',details:[{issue:'INSTRUMENT_DECLINED'}]}));
    if(order.status!=='APPROVED')return reply(422,{name:'UNPROCESSABLE_ENTITY',details:[{issue:order.status==='COMPLETED'?'ORDER_ALREADY_CAPTURED':'ORDER_NOT_APPROVED'}]});
-   capture(order.id);return reply(201,order);
+   capture(order.id);return answer(reply(201,order));
   }
   if((match=/^\/v2\/checkout\/orders\/([\w-]+)$/.exec(path)))return orders.has(match[1])?reply(200,orders.get(match[1])):missing();
   if((match=/^\/v2\/payments\/captures\/([\w-]+)$/.exec(path)))return captures.has(match[1])?reply(200,captures.get(match[1])):missing();
   if((match=/^\/v1\/payments\/sale\/([\w-]+)$/.exec(path)))return sales.has(match[1])?reply(200,sales.get(match[1])):missing();
+  if((match=/^\/v1\/payments\/refund\/([\w-]+)$/.exec(path)))return refunds.has(match[1])?reply(200,refunds.get(match[1])):missing();
   if(path==='/v1/catalogs/products'){
    if(products.has(data.id))return reply(422,{name:'UNPROCESSABLE_ENTITY',details:[{issue:'DUPLICATE_RESOURCE_IDENTIFIER'}]});
    products.add(data.id);return reply(201,data);
@@ -71,7 +79,8 @@ export function createFakePayPal({apps={'client-id-of-the-charity-0001':'secret-
   sales.set(saleId,sale);subscriptions.get(subscriptionId).status='ACTIVE';
   return sale;
  }
- return {fetch,calls,orders,captures,sales,subscriptions,plans,products,webhooks,approve,capture,charge,refuseSignatures:()=>{verification='FAILURE';},acceptSignatures:()=>{verification='SUCCESS';}};
+ return {fetch,calls,orders,captures,sales,subscriptions,plans,products,webhooks,refunds,approve,capture,charge,
+  declineOnce:orderId=>declines.add(orderId),forgetTokens:()=>{generation++;},fail:status=>{outage=status;},refuseSignatures:()=>{verification='FAILURE';},acceptSignatures:()=>{verification='SUCCESS';}};
 }
 
 export const signed=(extra={})=>({'paypal-auth-algo':'SHA256withRSA','paypal-cert-url':'https://api.sandbox.paypal.com/v1/notifications/certs/CERT-1',

@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPayPalConnector,paypalAccount,sealSecret,openSecret} from '../server/production/giving/paypalConnector.js';
 import {createFakePayPal,event,signed} from './fakePayPal.js';
+import {once} from 'node:events';
+import {createGivingService} from '../server/production/giving/givingService.js';
+import {createOnlineGiving} from '../server/production/giving/onlineGiving.js';
+import {createProductionApp} from '../server/production/app.js';
 
 const tenantId='11111111-1111-4111-8111-111111111111',account=paypalAccount(tenantId);
 const donationId='22222222-2222-4222-8222-222222222222',monthlyId='33333333-3333-4333-8333-333333333333';
@@ -39,12 +43,12 @@ test('an order is captured once, only after approval and only for its own donati
  const {paypal,connector}=setup();
  const {sessionId}=await connector.createCheckout(order);
  const donation={sessionId,donationId,account,amountMinor:2550,currency:'USD'};
- assert.equal(await connector.capture(donation),false,'not approved yet');
+ assert.deepEqual(await connector.capture(donation),{taken:false},'not approved yet');
  assert.deepEqual(await connector.readPayment(donation),{paid:false,reference:null,paidAt:null});
  paypal.approve(sessionId);
- assert.equal(await connector.capture({...donation,amountMinor:100}),false,'another amount is never captured');
- assert.equal(await connector.capture(donation),true);
- assert.equal(await connector.capture(donation),true,'a second try finds it done');
+ assert.deepEqual(await connector.capture({...donation,amountMinor:100}),{taken:false},'another amount is never captured');
+ assert.deepEqual(await connector.capture(donation),{taken:true});
+ assert.deepEqual(await connector.capture(donation),{taken:true},'a second try finds it done');
  assert.equal(paypal.captures.size,1);
  const [capture]=paypal.captures.keys();
  assert.deepEqual(await connector.readPayment(donation),{paid:true,reference:capture,paidAt:Date.parse('2026-12-30T10:00:00Z')/1000});
@@ -138,4 +142,145 @@ test('the public page offers only the ways of paying that the workspace has',asy
  for(const only of [['stripe'],['paypal']])assert.doesNotMatch(page(only),/name="payWith"/);
  assert.match(page(['paypal']),/PayPal/);
  assert.equal(page(['stripe','paypal']).match(/name="payWith"/g).length,2);
+});
+
+test('a declined payment sends the supporter back to PayPal, and the next approval is a new attempt',async()=>{
+ const {paypal,connector}=setup();
+ const {sessionId}=await connector.createCheckout(order);
+ const donation={sessionId,donationId,account,amountMinor:2550,currency:'USD'};
+ paypal.approve(sessionId);paypal.declineOnce(sessionId);
+ assert.deepEqual(await connector.capture(donation),{taken:false,retry:'https://www.sandbox.paypal.com/checkoutnow?token='+sessionId});
+ assert.equal(paypal.captures.size,0);
+ paypal.approve(sessionId);
+ assert.deepEqual(await connector.capture(donation),{taken:true},'the earlier decline is not replayed');
+ assert.equal(paypal.captures.size,1);
+});
+
+test('a failure at PayPal is “unavailable” and never becomes the status Wimblo answers with',async()=>{
+ const {paypal,connector}=setup();
+ for(const status of [401,403,422,500,'network']){
+  paypal.fail(status);
+  await assert.rejects(connector.createCheckout(order),error=>{
+   assert.equal(error.code,'PERSISTENCE_UNAVAILABLE',String(status));assert.equal(error.status,503);
+   assert.equal(error.providerStatus,status==='network'?undefined:status);
+   return true;
+  });
+ }
+});
+
+test('a token PayPal stops taking is fetched again once, and new keys are always tried fresh',async()=>{
+ const {paypal,connector}=setup();
+ const tokens=()=>paypal.calls.filter(call=>call.path==='/v1/oauth2/token').length;
+ await connector.createCheckout(order);await connector.createCheckout(order);
+ assert.equal(tokens(),1);
+ paypal.forgetTokens();
+ await connector.createCheckout(order);
+ assert.equal(tokens(),2);
+ await connector.register({clientId:app.clientId,clientSecret:app.clientSecret,url:'https://crm.example.org/api/give/paypal/webhook/'+account});
+ assert.equal(tokens(),3,'register does not use the cached token');
+});
+
+test('a reversed sale is found by its link or its refund, and every disputed transaction is named',async()=>{
+ const {paypal,connector}=setup();
+ const read=(type,resource)=>connector.verifyEvent(event('WH-3',type,resource),{account,headers:signed()});
+ const linked=await read('PAYMENT.SALE.REVERSED',{id:'REV1',links:[{rel:'sale',href:'https://api-m.sandbox.paypal.com/v1/payments/sale/SALE1'}]});
+ assert.deepEqual([linked.type,linked.objectId],['charge.refunded','SALE1']);
+ const {url}=await connector.createMonthlyCheckout({monthlyId,account,amountMinor:1000,currency:'USD',title:'Autumn appeal',donorEmail:'donor@example.org',successUrl:'https://crm.example.org/a',cancelUrl:'https://crm.example.org/b'});
+ const sale=paypal.charge(new URL(url).searchParams.get('ba_token'),{total:'10.00'});
+ paypal.refunds.set('REV2',{id:'REV2',sale_id:sale.id});
+ assert.equal(await connector.invoiceOf({account,chargeId:'REV2'}),sale.id);
+ const disputed=await read('CUSTOMER.DISPUTE.CREATED',{dispute_id:'PP-D-1',disputed_transactions:[{seller_transaction_id:'CAP1'},{seller_transaction_id:'CAP2'},{seller_transaction_id:'CAP1'}]});
+ assert.deepEqual([disputed.objectId,disputed.also],['CAP1',['CAP2']]);
+ const unnamed=await read('CUSTOMER.DISPUTE.CREATED',{dispute_id:'PP-D-2',disputed_transactions:[]});
+ assert.deepEqual([unnamed.type,unnamed.objectId],['charge.dispute.created','PP-D-2']);
+});
+
+// The service with a stand-in for its records: which donation an event is about is its own decision.
+function serviceSetup({donations=[],accepting=true}={}){
+ const {paypal,connector}=setup(),recorded=[];
+ const repository={
+  accountTenant:async()=>tenantId,
+  manageAccount:async()=>account,
+  findDonation:async({objectId,donationId:id})=>donations.find(found=>objectId!==undefined?found.sessionId===objectId||found.reference===objectId:found.donationId===id)??null,
+  recordEvent:async({event:facts,outcome})=>{recorded.push([facts.eventId,facts.objectId,outcome]);}
+ };
+ return {paypal,connector,recorded,service:createGivingService({repository,connector,appOrigin:'https://crm.example.org',accepting})};
+}
+const paidDonation=(n,reference)=>({donationId:`${n}`.repeat(8)+'-2222-4222-8222-222222222222',sessionId:'ORDER'+n,account,amountMinor:2550,currency:'USD',status:'paid',reference});
+const send=(service,id,type,resource)=>service.receive(event(id,type,resource),{account,headers:signed()});
+
+test('a dispute over several payments marks each, and a refund or dispute of nothing known is logged',async()=>{
+ const {service,recorded}=serviceSetup({donations:[paidDonation(1,'CAP1'),paidDonation(2,'CAP2')]});
+ const dispute={dispute_id:'PP-D-1',disputed_transactions:[{seller_transaction_id:'CAP1'},{seller_transaction_id:'CAP2'},{seller_transaction_id:'CAP9'}]};
+ assert.deepEqual(await send(service,'WH-5','CUSTOMER.DISPUTE.CREATED',dispute),{tenantId,invoiceId:'CAP9',reason:'unmatched_dispute'});
+ assert.deepEqual(recorded,[['WH-5','CAP1','review'],['WH-5_2','CAP2','review']]);
+ assert.deepEqual(await send(service,'WH-6','PAYMENT.SALE.REFUNDED',{id:'R1',sale_id:'SALE9'}),{tenantId,invoiceId:'SALE9',reason:'unmatched_refund'});
+});
+
+test('the return from PayPal says what happened, and takes nothing once new gifts are switched off',async()=>{
+ for(const accepting of [true,false]){
+  const reserved={donationId,account,amountMinor:2550,currency:'USD',status:'reserved'};
+  const {paypal,connector,service}=serviceSetup({donations:[reserved],accepting});
+  reserved.sessionId=(await connector.createCheckout(order)).sessionId;
+  paypal.approve(reserved.sessionId);
+  assert.deepEqual(await service.complete('autumn',reserved.sessionId),{taken:accepting});
+  assert.equal(paypal.captures.size,accepting?1:0);
+  assert.deepEqual(await service.complete('autumn','UNKNOWN1'),{taken:false});
+  reserved.status='paid';
+  assert.deepEqual(await service.complete('autumn',reserved.sessionId),{taken:true});
+ }
+});
+
+test('with PayPal switched off new gifts stop, while monthly gifts can still be managed and stopped',async()=>{
+ const stopped=[];
+ const records={publicPage:async()=>({tenantId,title:'Appeal',currency:'USD',minimumMinor:500,maximumMinor:100000}),
+  connectedProviders:async()=>['paypal'],monthlyToStop:async()=>({provider:'paypal',state:'active'})};
+ let saved=null;
+ const paypal={accepting:false,connector:{takes:()=>true},repository:{paypalApp:async()=>saved,manageAccount:async()=>account},
+  service:{manageLink:async()=>'https://www.sandbox.paypal.com/myaccount/autopay/',stopMonthlyFor:async gift=>{stopped.push(gift);return {state:'stopped'};}}};
+ const service=createOnlineGiving({records,paypal,appOrigin:'https://crm.example.org'}),auth={tenantId};
+ assert.equal(await service.publicPage('autumn'),null);
+ await assert.rejects(service.checkout('autumn',{}),{code:'PERSISTENCE_NOT_FOUND'});
+ assert.deepEqual(await service.manageProviders('autumn'),['paypal']);
+ assert.deepEqual(await service.stopMonthly(auth,monthlyId),{state:'stopped'});
+ assert.equal(stopped.length,1);
+ // A workspace that never used it is shown nothing of it, and cannot begin to.
+ for(const hidden of [service.accountStatus(auth),service.paypalStatus(auth)])await assert.rejects(hidden,{code:'PERSISTENCE_NOT_FOUND'});
+ await assert.rejects(service.connectPayPal(auth,{clientId:app.clientId,clientSecret:app.clientSecret}),{code:'PERSISTENCE_INVALID'});
+ saved={client_id:app.clientId,client_secret_sealed:'sealed'};
+ assert.equal((await service.paypalStatus(auth)).accepting,false);
+ assert.equal((await service.accountStatus(auth)).available,false);
+});
+
+async function serveApp(t,services,over={}){
+ const config={processRole:'web',appOrigin:'https://crm.example.org',cookieName:'wimblo_session',mfaEncryptionKey:'11'.repeat(32),sessionSecret:'s'.repeat(40),
+  network:{trustedProxyCidrs:['127.0.0.1/32']},limits:{dbPoolMax:4,jobConcurrency:2,jobLeaseMs:30_000},publicMetadata:()=>({}),...over};
+ const fail=async()=>{throw new Error('no database');},pool={healthy:fail,withAdminSession:fail,withTenantSession:fail,withTransaction:fail,end:fail};
+ const app=createProductionApp({config,controlPool:pool,tenantPool:pool,log:()=>{},...(services?{services:{identityService:{},mfaService:{},
+  sessionService:{cookieName:'wimblo_session',authenticate:async()=>null},moduleService:{},...services}}:{})});
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
+ return async(path,options={})=>{
+  const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{redirect:'manual',...options,headers:{'X-Forwarded-Proto':'https',...options.headers}});
+  return {status:response.status,location:response.headers.get('location'),text:await response.text()};
+ };
+}
+
+test('the return page thanks only for money taken, and the webhook is limited for each account and address',async t=>{
+ const retry='https://www.sandbox.paypal.com/checkoutnow?token=ORDER1';
+ const answers={ORDER0:{taken:true},ORDER1:{taken:false,retry},ORDER2:{taken:false}};let received=0;
+ const get=await serveApp(t,{givingService:{completePayPal:async(slug,id)=>answers[id],receivePayPal:async()=>{received++;}}});
+ const back=id=>get('/give/autumn/paypal/return?token='+id);
+ assert.deepEqual([(await back('ORDER0')).location,(await back('ORDER1')).location],['/give/autumn?done=1',retry]);
+ const unfinished=await back('ORDER2');
+ assert.equal(unfinished.location,null);assert.match(unfinished.text,/not finished/);assert.doesNotMatch(unfinished.text,/Thank you/);
+ const post=to=>get('/api/give/paypal/webhook/'+to,{method:'POST',body:'{}'});
+ for(let n=0;n<300;n++)assert.equal((await post(account)).status,200);
+ assert.equal((await post(account)).status,429);
+ assert.equal(received,300,'refused before PayPal is asked');
+ assert.equal((await post(paypalAccount(monthlyId))).status,200,'another charity is not held up');
+});
+
+test('switching PayPal off keeps its webhook and monthly pages running',async t=>{
+ const get=await serveApp(t,null);
+ assert.equal((await get('/api/give/paypal/webhook/'+account,{method:'POST',body:'{}'})).status,400,'the event is checked, not turned away');
 });

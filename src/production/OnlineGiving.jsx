@@ -85,7 +85,7 @@ function donationList({title,note,list,empty,detail}){
 export default function OnlineGiving({client,access,canStop,assign=goTo}){
  const permitted=!client.synthetic&&accessFor(access).read,writable=Boolean(accessFor(access).write),stoppable=canStop??writable;
  const [view,setView]=useState(null),[problem,setProblem]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const [keys,setKeys]=useState(null),[editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[dismissing,setDismissing]=useState(null),[arrived,setArrived]=useState(null);
+ const [leaving,setLeaving]=useState(null),[keys,setKeys]=useState(null),[editor,setEditor]=useState(null),[recording,setRecording]=useState(null),[stopping,setStopping]=useState(null),[dismissing,setDismissing]=useState(null),[arrived,setArrived]=useState(null);
  const [refusals,setRefusals]=useState(0),pageForm=useRef(null);
  const flight=useRef(false),latest=useRef(0),said=useRef(null);
  useFocusFirstError(pageForm,refusals);
@@ -118,7 +118,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   flight.current=true;setBusy(true);setProblem('');setNotice('');
   try{
    await work();
-   setKeys(null);setEditor(null);setRecording(null);setStopping(null);setDismissing(null);setNotice(done);
+   setLeaving(null);setKeys(null);setEditor(null);setRecording(null);setStopping(null);setDismissing(null);setNotice(done);
    await load();
   }catch(error){refused(failure(error),error);}
   finally{flight.current=false;setBusy(false);}
@@ -132,7 +132,7 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
  </section>;
 
  const {account,paypal,pages,donations,monthly,settings,designations}=view;
- const cards=account?.available!==false,providers=paypal?'Stripe or PayPal':'Stripe';
+ const cards=account?.available!==false,providers=paypal?cards?'Stripe or PayPal':'PayPal':'Stripe';
  const [line,connectLabel]=STRIPE_LINES[account?.connected?account.onboarding:'none']||STRIPE_LINES.unknown;
 
  function connect(){
@@ -150,6 +150,11 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   setKeys({...keys,problem:''});
   return save(()=>client.request('/giving/paypal',{method:'PUT',body:{clientId,clientSecret}}),'PayPal is connected.',
    (message,error)=>setKeys(current=>current&&{...current,problem:error?.status===503?'PayPal did not answer. Nothing was saved. Try again.':message}));
+ }
+ function disconnect(event){
+  event.preventDefault();
+  setLeaving({});
+  return save(()=>client.request('/giving/paypal/disconnect',{method:'POST',body:{}}),'PayPal is disconnected.',message=>setLeaving({problem:message}));
  }
  const typedKey=event=>{const {name,value}=event.target;setKeys(current=>({...current,[name]:value}));};
  const toggle=page=>save(()=>client.request(`/giving/pages/${page.pageId}`,{method:'PUT',body:{...settingsOf(page),expectedVersion:page.version,status:page.status==='open'?'closed':'open'}}),
@@ -228,9 +233,11 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
   {paypal?<section className="pay-stack" aria-label="PayPal">
    <div className="pay-line">
     <p>{paypal.ready?`PayPal is connected with the app whose client ID ends in ${paypal.clientIdEnding}.`:
-     paypal.connected?'Enter your PayPal keys again to take gifts with PayPal.':'Connect your organization’s own PayPal app to take gifts with PayPal.'}</p>
-    {writable?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>setKeys({clientId:'',clientSecret:''})}>{paypal.connected?'Change PayPal keys':'Connect PayPal'}</button>:null}
+     paypal.connected?'PayPal is not connected. Enter your PayPal keys again to use it.':'Connect your organization’s own PayPal app to take gifts with PayPal.'}</p>
+    {writable?<div className="fr-actions"><button type="button" className="prod-secondary" disabled={busy} onClick={()=>setKeys({clientId:'',clientSecret:''})}>{paypal.connected?'Change PayPal keys':'Connect PayPal'}</button>
+     {paypal.ready?<button type="button" className="prod-secondary" disabled={busy} onClick={()=>setLeaving({})}>Disconnect PayPal</button>:null}</div>:null}
    </div>
+   {paypal.accepting===false?<p className="pay-guidance">PayPal is switched off for new gifts. Monthly gifts already running go on and can be stopped.</p>:null}
   </section>:null}
 
   <section className="pay-stack" aria-label="Giving pages">
@@ -300,8 +307,19 @@ export default function OnlineGiving({client,access,canStop,assign=goTo}){
    </form>
   </FundraisingDialog>:null}
 
+  {leaving?<FundraisingDialog title="Disconnect PayPal?" idPrefix="og-leave" onClose={()=>{if(!busy)setLeaving(null);}}
+    description="Wimblo forgets the secret. Giving pages stop offering PayPal, and Wimblo no longer hears of refunds or disputes for gifts already made: check PayPal for those. Monthly gifts paid through PayPal must be stopped first.">
+   <form className="fr-form" onSubmit={disconnect}>
+    {leaving.problem?<div role="alert" className="prod-inline-error">{leaving.problem}</div>:null}
+    <div className="fr-actions">
+     <button type="submit" className="prod-danger" disabled={busy}>{busy?'Disconnecting…':'Disconnect'}</button>
+     <button type="button" className="prod-secondary" disabled={busy} onClick={()=>setLeaving(null)}>Keep it</button>
+    </div>
+   </form>
+  </FundraisingDialog>:null}
+
   {keys?<FundraisingDialog title="PayPal keys" idPrefix="og-paypal" onClose={()=>{if(!busy)setKeys(null);}}
-    description={`Sign in at developer.paypal.com with the organization’s account, create a sandbox REST API app with subscriptions turned on, and copy its client ID and secret here. Wimblo keeps the secret encrypted, never shows it again, and asks PayPal to report to ${paypal.webhookUrl}. The app cannot be exchanged for another once someone has given through it.`}>
+    description={`Sign in at developer.paypal.com with the organization’s account, create a sandbox REST API app with subscriptions turned on, and copy its client ID and secret here. Wimblo keeps the secret encrypted, never shows it again, and asks PayPal to report to ${paypal.webhookUrl}. The app cannot be exchanged for another once money has been taken through it.`}>
    <form className="fr-form" noValidate onSubmit={saveKeys}>
     {keys.problem?<div role="alert" className="prod-inline-error">{keys.problem}</div>:null}
     {textField({prefix:'og-paypal',name:'clientId',label:'Client ID',value:keys.clientId,onChange:typedKey,required:true,maxLength:200,autoComplete:'off'})}

@@ -203,10 +203,12 @@ function defaultServices({paymentProvider,marketingProvider,config,controlPool,t
  const givingRepository=createGivingRepository({tenantPool,moduleService,auditService});
  const givingOptions={open:open('fundraising.online'),onEvent:tenantId=>automationService.nudge(tenantId,{force:true}),appOrigin:config.appOrigin};
  const stripeGiving=config.giving?createGivingService({...givingOptions,registrations:registrationService,repository:givingRepository,connector:createStripeConnector(config.giving),offerMonthly:config.giving.monthly}):null;
- // With PayPal off, giving is the Stripe service alone, as before.
- const givingService=config.paypalGiving?createOnlineGiving({records:givingRepository,stripe:stripeGiving&&{service:stripeGiving,repository:givingRepository},
-  paypal:createPayPalGiving({...givingOptions,tenantPool,moduleService,auditService,secretKey:config.mfaEncryptionKey,offerMonthly:config.paypalGiving.monthly,fetch:paypalFetch}),
-  appOrigin:config.appOrigin,offerMonthly:config.paypalGiving.monthly,open:givingOptions.open}):stripeGiving;
+ // PayPal is wired whether or not it takes new gifts (PAYPAL_GIVING): monthly gifts already running must be stoppable
+ // and PayPal's events about money already given must arrive.
+ const offerMonthly=Boolean(config.giving?.monthly||config.paypalGiving?.monthly);
+ const givingService=config.mfaEncryptionKey?createOnlineGiving({records:givingRepository,stripe:stripeGiving&&{service:stripeGiving,repository:givingRepository},
+  paypal:createPayPalGiving({...givingOptions,tenantPool,moduleService,auditService,secretKey:config.mfaEncryptionKey,offerMonthly,accepting:Boolean(config.paypalGiving),fetch:paypalFetch}),
+  appOrigin:config.appOrigin,offerMonthly,open:givingOptions.open}):stripeGiving;
  const crmConnectionService=createCrmConnectionService({open:async(tenantId,reading)=>{const mode=await functionControls.mode(tenantId,'core.connections');return mode==='on'||(reading&&mode==='read_only');},tenantPool,clock,auditService,secret:derivedSecret(config.sessionSecret,'crm-connection'),receiver:noticeReceiver});
  return {
   controlRepository,functionControls,
@@ -358,6 +360,8 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  app.use('/api/giving',integerCommand);
  // Before the general parser: the provider signs the raw bytes, and a public request needs far less room.
  if(resolved.givingService)installGivingPublicRoutes(app,{service:resolved.givingService,appOrigin:config.appOrigin,pageLimit:rateLimit({limit:60}),checkoutLimit:rateLimit({}),manageLimit:rateLimit({}),
+  // Before PayPal is asked whether it sent the event. PayPal sends one again after a 429.
+  webhookLimit:rateLimit({limit:300,keyFor:req=>ipKey(req)+'|'+req.params.account}),
   onRejected:(req,res,rejected)=>emit(req,res,'giving_invoice_rejected',200,'INVOICE_REJECTED',rejected),
   onManageFailure:(req,res,error)=>emit(req,res,'server_error',503,SAFE_CODE.test(error?.code)?error.code:'INTERNAL_ERROR')});
  if(resolved.reportedDonationService)installReportedDonationRoute(app,{service:resolved.reportedDonationService,rateLimit:rateLimit({limit:120,rejectAtCapacity:true,keyFor:ipKey})});

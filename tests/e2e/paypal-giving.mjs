@@ -95,6 +95,13 @@ export async function runPayPalGiving({root,chrome}){
     await panel.getByText('Sam Lee').first().waitFor();
     await checked(staff,panel);
     if(process.env.PAYPAL_SHOTS){await panel.screenshot({path:`${process.env.PAYPAL_SHOTS}/paypal-settings-${viewport.name}.png`});await page.screenshot({path:`${process.env.PAYPAL_SHOTS}/paypal-thanks-${viewport.name}.png`});}
+    await panel.getByRole('button',{name:'Disconnect PayPal',exact:true}).click();
+    const leaving=staff.getByRole('dialog',{name:'Disconnect PayPal?'});
+    await checked(staff,leaving);
+    await leaving.getByRole('button',{name:'Disconnect',exact:true}).click();
+    await panel.getByText('PayPal is disconnected.').waitFor();
+    await panel.getByText(/Enter your PayPal keys again/).waitFor();
+    await checked(staff,panel);
     assert.deepEqual(errors,[]);journeys.push({viewport:viewport.name,width:viewport.width});
    }finally{for(const context of contexts)await context.close();}
   }

@@ -44,12 +44,12 @@ test('an owner connects the charity’s own PayPal app; the secret is sealed and
  assert.equal((await admin('SELECT count(*)::int n FROM giving_paypal_apps'))[0].n,0,'refused keys save nothing');
  await assert.rejects(service.connectPayPal(a.helperAuth,{clientId,clientSecret:secret}),{code:C.ISOLATION});
  const status=await a.connect();
- assert.deepEqual(status,{connected:true,ready:true,clientIdEnding:clientId.slice(-6),webhookUrl:`${appOrigin}/api/give/paypal/webhook/${a.account}`});
+ assert.deepEqual(status,{accepting:true,connected:true,ready:true,clientIdEnding:clientId.slice(-6),webhookUrl:`${appOrigin}/api/give/paypal/webhook/${a.account}`});
  assert.equal(paypal.webhooks.length,1);
  const [row]=await admin('SELECT * FROM giving_paypal_apps');
  assert.equal(row.tenant_id,a.tenantId);assert.ok(!row.client_secret_sealed.includes(secret));assert.equal(row.webhook_id,paypal.webhooks[0].id);
  assert.ok(!JSON.stringify(status).includes(secret));
- await assert.rejects(b.connect(clientId),{code:C.CONFLICT},'one app for one charity');
+ await assert.rejects(b.connect(clientId),error=>error.code===C.CONFLICT&&/already used/.test(error.detail.refusal),'one app for one charity');
  assert.equal((await b.connect(otherId)).ready,true);
  // Entering the keys again is how a secret is changed.
  assert.equal((await a.connect()).ready,true);
@@ -122,7 +122,7 @@ test('a disputed gift and an approval without a return are both handled',async t
  await a.send('WH-C','CUSTOMER.DISPUTE.CREATED',{dispute_id:'PP-D-1',disputed_transactions:[{seller_transaction_id:made.id}]});
  assert.equal((await a.donations())[0].status,'review');
  await a.send('WH-D','PAYMENT.CAPTURE.DENIED',{id:'X1'});
- await assert.rejects(a.connect(otherId),{code:C.CONFLICT},'the app stays once someone has given through it');
+ await assert.rejects(a.connect(otherId),error=>error.code===C.CONFLICT&&/money has been taken/.test(error.detail.refusal),'the app stays once money has been taken through it');
  assert.equal((await a.connect()).ready,true,'the same app may be entered again');
 });
 
@@ -168,4 +168,54 @@ test('a backup holds no PayPal secret, restores, and refuses one that carries it
  assert.ok(!JSON.stringify(saved.dump).includes(secret));
  await refusesDamaged(saved,data=>{data.giving_paypal_apps[0].client_secret_sealed='a.b.c';data.giving_paypal_apps[0].webhook_id='HOOK1';},/PayPal|secret|credential/i);
  await restoresEqual(saved);
+});
+
+test('an abandoned checkout does not hold the app, and disconnecting waits for running monthly gifts',async t=>{
+ const {f,records,paypal,side,service,admin,charity}=await setup(t),a=await charity();
+ await a.connect();
+ const {slug}=await a.page();
+ await service.checkout(slug,{...donor,amountMinor:1000});
+ await service.checkout(slug,{...donor,amountMinor:2500,frequency:'monthly',payWith:'paypal'});
+ assert.equal((await a.connect(otherId)).clientIdEnding,otherId.slice(-6),'nothing was taken, so another app may be used');
+ const started=subscriptionId((await service.checkout(slug,{...donor,amountMinor:2500,frequency:'monthly',payWith:'paypal'})).url);
+ await a.send('WH-1','PAYMENT.SALE.COMPLETED',paypal.charge(started,{total:'25.00'}));
+ await assert.rejects(a.connect(clientId),{code:C.CONFLICT});
+ const disconnect=()=>a.run(auth=>service.disconnectPayPal(auth));
+ await assert.rejects(service.disconnectPayPal(a.helperAuth),{code:C.ISOLATION});
+ await assert.rejects(disconnect(),error=>error.code===C.CONFLICT&&/Stop the monthly gifts/.test(error.detail.refusal));
+
+ // The operator switches PayPal off: no new gifts, but the running one can still be stopped.
+ const off=createOnlineGiving({records,paypal:{...side,accepting:false},appOrigin});
+ assert.equal(await off.publicPage(slug),null);
+ const [gift]=(await a.run(auth=>off.listMonthly(auth))).items.filter(x=>x.state==='active');
+ assert.deepEqual(await a.run(auth=>off.stopMonthly(auth,gift.monthlyId)),{state:'stopped'});
+
+ const status=await disconnect();
+ assert.deepEqual([status.connected,status.ready],[true,false]);
+ const [row]=await admin('SELECT client_id,client_secret_sealed,webhook_id FROM giving_paypal_apps');
+ assert.deepEqual(row,{client_id:otherId,client_secret_sealed:null,webhook_id:null});
+ assert.deepEqual((await service.publicPage(slug))?.providers??[],[]);
+ assert.equal((await disconnect()).ready,false,'disconnecting again changes nothing');
+ await assert.rejects(a.connect(clientId),{code:C.CONFLICT},'money was taken through the other app');
+ assert.equal((await a.connect(otherId)).ready,true);
+ const audits=await a.q("SELECT count(*)::int n FROM wimblo_platform.sensitive_audit WHERE action='giving.paypal.disconnect'");
+ assert.equal(audits[0].n,1);
+ await f.tenantPool.withAdminSession(s=>assertRowLevelSecurityEffective(s));
+});
+
+test('a dispute over two payments sends both to staff, once, and a refund of nothing known is reported',async t=>{
+ const {paypal,service,admin,charity}=await setup(t),a=await charity();
+ await a.connect();
+ const {slug}=await a.page(),made=[];
+ for(const amountMinor of [1000,2000]){
+  const id=orderId((await service.checkout(slug,{...donor,amountMinor})).url);
+  paypal.approve(id);await service.completePayPal(slug,id);
+  const capture=[...paypal.captures.values()].at(-1);
+  await a.send('WH-'+amountMinor,'PAYMENT.CAPTURE.COMPLETED',capture);made.push(capture);
+ }
+ const dispute={dispute_id:'PP-D-2',disputed_transactions:made.map(x=>({seller_transaction_id:x.id}))};
+ await a.send('WH-D','CUSTOMER.DISPUTE.CREATED',dispute);await a.send('WH-D','CUSTOMER.DISPUTE.CREATED',dispute);
+ assert.deepEqual((await a.donations()).map(x=>x.status),['review','review']);
+ assert.equal((await admin('SELECT count(*)::int n FROM online_donation_events'))[0].n,4);
+ assert.equal((await a.send('WH-X','PAYMENT.CAPTURE.REFUNDED',{id:'R1',links:[{rel:'up',href:'https://api-m.sandbox.paypal.com/v2/payments/captures/NOTOURS'}]}))?.reason,'unmatched_refund');
 });

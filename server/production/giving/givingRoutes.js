@@ -69,13 +69,17 @@ export function installGivingRoutes(app,{service,...guards}){
     res.status(400).json({error:error.message,code:'FIELD_REFUSED',field:error.detail.field});
    }
   });
+  app.post('/api/giving/paypal/disconnect',...write,async(req,res)=>{
+   if(!z.object({}).strict().safeParse(req.body).success)persistenceFail(C.INVALID,'Unexpected details.');
+   res.json(await service.disconnectPayPal(req.productionSession));
+  });
  }
  app.post('/api/giving/pages',...write,async(req,res)=>res.json(await service.createPage(req.productionSession,req.body)));
  app.put('/api/giving/pages/:pageId',...write,async(req,res)=>res.json(await service.updatePage(req.productionSession,req.params.pageId,req.body)));
 }
 
 // No session is read here: a supporter is nobody Wimblo knows, and an event is trusted for its signature.
-export function installGivingPublicRoutes(app,{service,appOrigin,pageLimit,checkoutLimit,manageLimit,onRejected,onManageFailure}){
+export function installGivingPublicRoutes(app,{service,appOrigin,pageLimit,checkoutLimit,manageLimit,webhookLimit,onRejected,onManageFailure}){
  // Browsers always name their origin on a POST, so a request without one is refused too.
  const sameOrigin=(req,res,next)=>req.get('Origin')===appOrigin?next():res.status(403).json({error:'Origin is not allowed.',code:'ORIGIN_REFUSED'});
  app.use('/give/assets',express.static(assets,{index:false,dotfiles:'deny'}));
@@ -117,11 +121,15 @@ export function installGivingPublicRoutes(app,{service,appOrigin,pageLimit,check
   app.get('/give/:slug/paypal/return',checkoutLimit,async(req,res)=>{
    const order=z.string().regex(/^[A-Za-z0-9-]{1,64}$/).safeParse(req.query.token),slug=z.string().regex(/^[a-z0-9-]{3,80}$/).safeParse(req.params.slug);
    if(!order.success||!slug.success)return res.status(404).send(unavailablePage());
-   try{await service.completePayPal(slug.data,order.data);}
+   let result;
+   try{result=await service.completePayPal(slug.data,order.data);}
    catch(error){onManageFailure(req,res,error);return res.status(503).send(unfinishedPage(slug.data));}
+   // A declined payment goes back to PayPal to be paid another way.
+   if(result?.retry)return res.redirect(303,result.retry);
+   if(!result?.taken)return res.send(unfinishedPage(slug.data));
    res.redirect(303,`/give/${slug.data}?done=1`);
   });
-  app.post('/api/give/paypal/webhook/:account',express.raw({limit:'256kb',type:()=>true}),async(req,res)=>{
+  app.post('/api/give/paypal/webhook/:account',webhookLimit,express.raw({limit:'256kb',type:()=>true}),async(req,res)=>{
    const rejected=await service.receivePayPal(req.body,req.params.account,req.headers);
    if(rejected)onRejected(req,res,rejected);
    res.json({received:true});

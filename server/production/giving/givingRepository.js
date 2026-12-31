@@ -7,6 +7,7 @@ import {PERSISTENCE_CODES as C,persistenceFail} from '../../persistence/contract
 import {salesScale} from '../../../shared/salesMoney.js';
 import {createPaymentAccess,insertPayment} from '../paymentRepository.js';
 import {refuse} from '../fundraisingRules.js';
+import {paypalAccount as paypalAccountOf} from './paypalConnector.js';
 
 // Each repository works with the donations of one provider. What staff see covers them all.
 const ACCOUNTS={stripe:/^acct_[A-Za-z0-9]{1,64}$/,paypal:/^pp_[0-9a-f]{32}$/};
@@ -42,6 +43,8 @@ function parse(schema,value){
 }
 const missing=what=>persistenceFail(C.NOT_FOUND,`The ${what} was not found.`);
 const conflict=message=>persistenceFail(C.CONFLICT,message);
+// A conflict whose words are for the person who caused it.
+const refusal=message=>persistenceFail(C.CONFLICT,message,{refusal:message});
 const page=row=>row?{tenantId:row.tenant_id,title:row.title,currency:row.currency,minimumMinor:Number(row.minimum_minor),maximumMinor:Number(row.maximum_minor)}:null;
 // The gift of an online donation is the one keyed by its checkout session, so no column links the two and the unique key
 // of fundraising_gifts stops a second one. The pay date is when the provider took the money, in the workspace's zone.
@@ -287,11 +290,25 @@ export function createGivingRepository({tenantPool,moduleService,auditService,pr
     }else await insertPayment(ctx.db,`/*giving:paypal-replace*/ UPDATE giving_paypal_apps SET client_id=$2,client_secret_sealed=$3,webhook_id=$4,version=version+1,actor_identity_id=$5,updated_at=now() WHERE tenant_id=$1 AND version=$6`,
      [ctx.tenantId,input.clientId,input.sealed,input.webhookId,ctx.actor,current.version]);
    }catch(error){
-    if(error.constraint==='giving_paypal_apps_client_id_key')conflict('These PayPal keys are already used by another workspace.');
-    if(error.constraint==='online_giving_conflict')conflict('The PayPal app cannot be replaced once someone has given through it. Enter the secret of the same app.');
+    if(error.detail?.constraint==='giving_paypal_apps_client_id_key')refusal('These PayPal keys are already used by another workspace.');
+    if(error.detail?.constraint==='online_giving_conflict')refusal('The PayPal app cannot be replaced once money has been taken through it. Enter the keys of the same app.');
     throw error;
    }
    await ctx.audit(randomUUID(),'giving.paypal.connect','giving_account',input.account,{provider:'paypal',clientId:input.clientId});
+  });
+ }
+ // Forgets the secret and the webhook. The client ID stays, as what money already taken belongs to.
+ async function disconnectPayPal(auth){
+  return access(auth,'write',async ctx=>{
+   const current=await appRow(ctx.db,ctx.tenantId);
+   if(!current?.client_secret_sealed)return;
+   try{await insertPayment(ctx.db,`/*giving:paypal-disconnect*/ UPDATE giving_paypal_apps SET client_secret_sealed=NULL,webhook_id=NULL,version=version+1,actor_identity_id=$2,updated_at=now() WHERE tenant_id=$1 AND version=$3`,
+    [ctx.tenantId,ctx.actor,current.version]);}
+   catch(error){
+    if(error.detail?.constraint==='giving_paypal_running')refusal('Stop the monthly gifts paid through PayPal before disconnecting it.');
+    throw error;
+   }
+   await ctx.audit(randomUUID(),'giving.paypal.disconnect','giving_account',paypalAccountOf(ctx.tenantId),{provider:'paypal'});
   });
  }
  async function recordEvent(value){
@@ -316,5 +333,5 @@ export function createGivingRepository({tenantPool,moduleService,auditService,pr
  }
  return Object.freeze({connectedAccount,connectAccount,createPage,updatePage,listPages,listDonations,donationToRecord,dismissDonation,publicPage,reserve,recordSession,accountTenant,findDonation,recordEvent,
   reserveMonthly,findMonthly,saveMonthlyState,reserveCharge,listMonthly,monthlyToStop,manageAccount,
-  connectedProviders,paypalApp,paypalCredentials,savePayPalApp});
+  connectedProviders,paypalApp,paypalCredentials,savePayPalApp,disconnectPayPal});
 }

@@ -42,21 +42,26 @@ const guard=`CREATE FUNCTION public.wimblo_crm_paypal_app_guard() RETURNS trigge
     OR NOT ${moduleOn('fundraising')} THEN
    RAISE EXCEPTION 'Online giving setup requires administrator and module access' USING ERRCODE='42501';
   END IF;
-  IF NEW.client_secret_sealed IS NULL THEN
-   RAISE EXCEPTION 'A PayPal connection requires its secret' USING ERRCODE='23514',CONSTRAINT='online_giving_conflict';
-  END IF;
   IF TG_OP='INSERT' THEN
-   IF NEW.version<>1 THEN RAISE EXCEPTION 'A new PayPal connection starts at version 1' USING ERRCODE='23514',CONSTRAINT='online_giving_conflict'; END IF;
+   IF NEW.client_secret_sealed IS NULL OR NEW.version<>1 THEN
+    RAISE EXCEPTION 'A new PayPal connection has its secret and starts at version 1' USING ERRCODE='23514',CONSTRAINT='online_giving_conflict';
+   END IF;
    RETURN NEW;
   END IF;
   IF (NEW.tenant_id,NEW.provider,NEW.provider_account_id) IS DISTINCT FROM (OLD.tenant_id,OLD.provider,OLD.provider_account_id)
-    OR NEW.version<>OLD.version+1 THEN
+    OR NEW.version<>OLD.version+1 OR (NEW.client_secret_sealed IS NULL AND NEW.client_id<>OLD.client_id) THEN
    RAISE EXCEPTION 'The PayPal connection has changed' USING ERRCODE='23514',CONSTRAINT='online_giving_conflict';
   END IF;
-  -- Refunds and monthly gifts are read with the app that took them, so it stays once anyone has given through it.
-  IF NEW.client_id<>OLD.client_id AND (EXISTS(SELECT 1 FROM public.online_donations d WHERE d.tenant_id=NEW.tenant_id AND d.provider='paypal')
-    OR EXISTS(SELECT 1 FROM public.online_monthly_gifts m WHERE m.tenant_id=NEW.tenant_id AND m.provider='paypal')) THEN
-   RAISE EXCEPTION 'The PayPal app cannot be replaced once someone has given through it' USING ERRCODE='23514',CONSTRAINT='online_giving_conflict';
+  -- Disconnecting would leave monthly gifts that nobody here could stop.
+  IF NEW.client_secret_sealed IS NULL AND EXISTS(SELECT 1 FROM public.online_monthly_gifts m
+     WHERE m.tenant_id=NEW.tenant_id AND m.provider='paypal' AND m.state IN ('active','failing')) THEN
+   RAISE EXCEPTION 'Monthly gifts are still running' USING ERRCODE='23514',CONSTRAINT='giving_paypal_running';
+  END IF;
+  -- Refunds and monthly gifts are read with the app that took them, so it stays once money has been taken through it. A
+  -- checkout that nobody finished holds nothing.
+  IF NEW.client_id<>OLD.client_id AND (EXISTS(SELECT 1 FROM public.online_donations d WHERE d.tenant_id=NEW.tenant_id AND d.provider='paypal' AND d.status IN ('paid','review'))
+    OR EXISTS(SELECT 1 FROM public.online_monthly_gifts m WHERE m.tenant_id=NEW.tenant_id AND m.provider='paypal' AND m.state<>'started')) THEN
+   RAISE EXCEPTION 'The PayPal app cannot be replaced once money has been taken through it' USING ERRCODE='23514',CONSTRAINT='online_giving_conflict';
   END IF;
   RETURN NEW;
  END $fn$`;

@@ -2,7 +2,7 @@
 // its own account and Wimblo never holds it. Sandbox only: the address below is the only one that is ever called.
 // PayPal's events are translated into the ones givingService already follows.
 import {createCipheriv,createDecipheriv,createHash,createHmac,randomBytes} from 'node:crypto';
-import {PERSISTENCE_CODES as C,persistenceFail} from '../../persistence/contract.js';
+import {PERSISTENCE_CODES as C,PersistenceError,persistenceFail} from '../../persistence/contract.js';
 
 const API='https://api-m.sandbox.paypal.com';
 const SITE='https://www.sandbox.paypal.com/';
@@ -24,6 +24,8 @@ const minorOf=value=>{
  return match?Number(match[1])*100+Number((match[2]??'').padEnd(2,'0')):null;
 };
 const matches=(amount,value,currency,field='value')=>minorOf(amount?.[field])===value&&(amount.currency_code??amount.currency)===currency;
+// A failure at PayPal is one Wimblo reports as unavailable: PayPal's own status must never become Wimblo's answer.
+const unavailable=(message,more)=>Object.assign(new PersistenceError(C.UNAVAILABLE,message),more);
 const seconds=at=>{const value=Math.floor(Date.parse(at)/1000);return Number.isInteger(value)&&value>0?value:null;};
 
 // One PayPal account of a workspace. It is fixed by the workspace, so a webhook address can be made before anything is saved.
@@ -52,17 +54,20 @@ export function openSecret(key,tenantId,value){
 export function createPayPalConnector({credentials,fetch:send=globalThis.fetch}){
  const tokens=new Map();
  async function request(url,options){
-  const response=await send(API+url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
-  const text=await response.text();
+  let response,text;
+  try{
+   response=await send(API+url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
+   text=await response.text();
+  }catch(cause){throw unavailable('PayPal did not answer.',{cause});}
   let body=null;
   try{body=text?JSON.parse(text):null;}catch{/* Kept null: the status says what happened. */}
   return {status:response.status,ok:response.ok,body};
  }
- const refused=(url,{status,body})=>Object.assign(new Error(`PayPal refused ${url.split('?')[0]} with ${status}`),{status,
-  issue:body?.details?.[0]?.issue??body?.name??null});
- async function tokenFor(clientId,clientSecret){
+ const issueOf=body=>body?.details?.[0]?.issue??body?.name??null;
+ const refused=(url,{status,body})=>unavailable(`PayPal refused ${url.split('?')[0]} with ${status}`,{providerStatus:status,issue:issueOf(body)});
+ async function tokenFor(clientId,clientSecret,fresh=false){
   const key=createHash('sha256').update(clientId+':'+clientSecret).digest('hex'),held=tokens.get(key);
-  if(held&&held.until>Date.now())return held.token;
+  if(!fresh&&held&&held.until>Date.now())return held.token;
   const url='/v1/oauth2/token',found=await request(url,{method:'POST',body:'grant_type=client_credentials',
    headers:{Authorization:'Basic '+Buffer.from(clientId+':'+clientSecret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'}});
   if(!found.ok||!found.body?.access_token)throw refused(url,found);
@@ -76,8 +81,11 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
  }
  // A call as one charity. allow lists the statuses that are an answer rather than a failure.
  async function as(app,url,{method='GET',body,raw,requestId,allow=[]}={}){
-  const found=await request(url,{method,headers:{Authorization:'Bearer '+await tokenFor(app.clientId,app.clientSecret),'Content-Type':'application/json',
+  const attempt=async fresh=>request(url,{method,headers:{Authorization:'Bearer '+await tokenFor(app.clientId,app.clientSecret,fresh),'Content-Type':'application/json',
    Prefer:'return=representation',...(requestId?{'PayPal-Request-Id':requestId}:{})},body:raw??(body===undefined?undefined:JSON.stringify(body))});
+  let found=await attempt(false);
+  // PayPal can stop taking a token before it runs out, after keys or permissions change.
+  if(found.status===401||found.status===403)found=await attempt(true);
   if(!found.ok&&!allow.includes(found.status))throw refused(url,found);
   return found;
  }
@@ -88,7 +96,7 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
  const subscriptionPath=id=>{if(!idOf(id))throw new Error('Unexpected PayPal reference');return '/v1/billing/subscriptions/'+id;};
  const approval=(body,rel)=>{
   const url=body?.links?.find(link=>link.rel===rel)?.href;
-  if(!String(url).startsWith(SITE))throw new Error('Unexpected PayPal approval address');
+  if(!String(url).startsWith(SITE))throw unavailable('Unexpected PayPal approval address');
   return url;
  };
 
@@ -102,15 +110,18 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
  // Which of PayPal's events this is, in the words givingService knows. Anything unknown is left alone.
  function translate(type,resource){
   const up=()=>idOf(resource.links?.find(link=>link.rel==='up')?.href?.split('/').pop());
+  // A reversed sale does not always name it in sale_id. A link may; otherwise the ID is the sale or its refund (invoiceOf).
+  const sale=()=>idOf(resource.sale_id)??idOf(resource.links?.map(link=>/\/v1\/payments\/sale\/([\w-]+)$/.exec(link.href??'')?.[1]).find(Boolean))??idOf(resource.id);
+  const disputed=type==='CUSTOMER.DISPUTE.CREATED'?[...new Set((resource.disputed_transactions??[]).map(found=>idOf(found?.seller_transaction_id)).filter(Boolean))]:[];
   const [name,objectId]=type==='PAYMENT.CAPTURE.COMPLETED'?['checkout.session.completed',idOf(resource.supplementary_data?.related_ids?.order_id)]
    :type==='CHECKOUT.ORDER.APPROVED'?['checkout.order.approved',idOf(resource.id)]
    :type==='PAYMENT.CAPTURE.REFUNDED'||type==='PAYMENT.CAPTURE.REVERSED'?['charge.refunded',up()??idOf(resource.id)]
    :type==='PAYMENT.SALE.COMPLETED'?['invoice.paid',resource.billing_agreement_id?idOf(resource.id):null]
-   :type==='PAYMENT.SALE.REFUNDED'||type==='PAYMENT.SALE.REVERSED'?['charge.refunded',idOf(resource.sale_id??resource.id)]
-   :type==='CUSTOMER.DISPUTE.CREATED'?['charge.dispute.created',idOf(resource.disputed_transactions?.[0]?.seller_transaction_id)]
+   :type==='PAYMENT.SALE.REFUNDED'||type==='PAYMENT.SALE.REVERSED'?['charge.refunded',sale()]
+   :type==='CUSTOMER.DISPUTE.CREATED'?['charge.dispute.created',disputed[0]??idOf(resource.dispute_id)]
    :type.startsWith('BILLING.SUBSCRIPTION.')?['customer.subscription.updated',idOf(resource.id)]
    :[null,null];
-  return objectId?{type:name,objectId}:{type:'paypal.ignored',objectId:idOf(resource.id)??'none'};
+  return objectId?{type:name,objectId,...(disputed.length>1?{also:disputed.slice(1)}:{})}:{type:'paypal.ignored',objectId:idOf(resource.id)??'none'};
  }
 
  return Object.freeze({
@@ -119,9 +130,9 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
   // Proves the keys and makes sure PayPal reports to this address. Used before anything is saved.
   async register({clientId,clientSecret,url}){
    const app={clientId,clientSecret};
-   try{await tokenFor(clientId,clientSecret);}
+   try{await tokenFor(clientId,clientSecret,true);}
    catch(error){
-    if(error.status!==401&&error.status!==400)throw error;
+    if(error.providerStatus!==401&&error.providerStatus!==400)throw error;
     persistenceFail(C.INVALID,'PayPal did not accept this client ID and secret. Use the sandbox keys of the organization’s own app.',{field:'clientSecret'});
    }
    const event_types=EVENTS.map(name=>({name}));
@@ -140,15 +151,21 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
    const {body}=await call(account,'/v2/checkout/orders',{method:'POST',requestId:'give:'+donationId,body:{intent:'CAPTURE',
     purchase_units:[{custom_id:donationId,description:title.slice(0,127),amount:{currency_code:currency,value:decimal(amountMinor)}}],
     payment_source:{paypal:{experience_context:{return_url:returnUrl,cancel_url:cancelUrl,user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}}}});
-   if(!idOf(body?.id))throw new Error('Unexpected PayPal order');
+   if(!idOf(body?.id))throw unavailable('Unexpected PayPal order');
    return {sessionId:body.id,url:approval(body,'payer-action')};
   },
-  // Takes the money of an order the supporter approved. True when it has been taken, now or before.
+  // Takes the money of an order the supporter approved: taken now or before, or not. retry is where a supporter whose
+  // payment was declined chooses another way to pay.
   async capture(donation){
+   const taken=found=>({taken:found?.status==='COMPLETED'&&!['DECLINED','FAILED'].includes(found.capture?.status)});
    const found=await orderOf(donation);
-   if(!found||found.status!=='APPROVED')return found?.status==='COMPLETED';
-   const done=await call(donation.account,orderPath(donation.sessionId)+'/capture',{method:'POST',requestId:'capture:'+donation.donationId,body:{},allow:[422]});
-   return done.ok?done.body?.status==='COMPLETED':(await orderOf(donation))?.status==='COMPLETED';
+   if(!found||found.status!=='APPROVED')return taken(found);
+   // An order can be captured only once, so each attempt has its own request ID: PayPal answers a repeated one with what it
+   // said the first time, which after a second approval would be the old decline.
+   const done=await call(donation.account,orderPath(donation.sessionId)+'/capture',{method:'POST',requestId:`capture:${donation.donationId}:${randomBytes(8).toString('hex')}`,body:{},allow:[422]});
+   if(done.ok)return taken({status:done.body?.status,capture:done.body?.purchase_units?.[0]?.payments?.captures?.[0]});
+   if(issueOf(done.body)==='INSTRUMENT_DECLINED')return {taken:false,retry:SITE+'checkoutnow?token='+donation.sessionId};
+   return taken(await orderOf(donation));
   },
   async readPayment(donation){
    const found=await orderOf(donation),made=found?.capture,paidAt=seconds(made?.create_time);
@@ -163,7 +180,12 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
   },
   // A monthly payment is a sale, and stands for its own invoice.
   async invoiceOf({account,chargeId}){
-   return (await find(account,salePath(chargeId)))?.billing_agreement_id?chargeId:null;
+   if(!idOf(chargeId))return null;
+   const monthly=async id=>(await find(account,salePath(id)))?.billing_agreement_id?id:null;
+   const found=await monthly(chargeId);
+   if(found)return found;
+   const saleId=idOf((await find(account,'/v1/payments/refund/'+chargeId))?.sale_id);
+   return saleId?monthly(saleId):null;
   },
   async readInvoice({account,invoiceId}){
    const sale=await find(account,salePath(invoiceId));
@@ -195,7 +217,7 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
     billing_cycles:[{frequency:{interval_unit:'MONTH',interval_count:1},tenure_type:'REGULAR',sequence:1,total_cycles:0,
      pricing_scheme:{fixed_price:{value:decimal(amountMinor),currency_code:currency}}}],
     payment_preferences:{auto_bill_outstanding:true,payment_failure_threshold:3}}});
-   if(!idOf(plan.body?.id))throw new Error('Unexpected PayPal plan');
+   if(!idOf(plan.body?.id))throw unavailable('Unexpected PayPal plan');
    const {body}=await as(app,'/v1/billing/subscriptions',{method:'POST',requestId:'subscribe:'+monthlyId,body:{plan_id:plan.body.id,custom_id:monthlyId,
     subscriber:{email_address:donorEmail},application_context:{user_action:'SUBSCRIBE_NOW',shipping_preference:'NO_SHIPPING',return_url:successUrl,cancel_url:cancelUrl}}});
    return {url:approval(body,'approve')};
@@ -213,7 +235,7 @@ export function createPayPalConnector({credentials,fetch:send=globalThis.fetch})
    const resource=parsed.resource??{},found=translate(String(parsed.event_type),resource);
    const monthlyId=found.type==='customer.subscription.updated'?uuidOf(resource.custom_id):null;
    if(!idOf(parsed.id))throw new Error('Unexpected PayPal event');
-   return {eventId:parsed.id,type:found.type,account,objectId:found.objectId,...(monthlyId?{monthlyId}:{})};
+   return {eventId:parsed.id,type:found.type,account,objectId:found.objectId,...(found.also?{also:found.also}:{}),...(monthlyId?{monthlyId}:{})};
   }
  });
 }
