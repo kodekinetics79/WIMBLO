@@ -11,7 +11,11 @@ if(!['production','synthetic-evaluation','legacy'].includes(mode))throw new Erro
 async function loadEntry(){
  // The operator console is its own entry: it shares no session, navigation or data with a workspace.
  if(mode==='production'&&/^\/platform\/?$/.test(location.pathname)){const {default:PlatformConsole}=await import('./production/PlatformConsole.jsx');return <PlatformConsole/>;}
- if(mode==='production'){const {default:ProductionApp}=await import('./production/ProductionApp.jsx');return <ProductionApp mode="production"/>;}
+ if(mode==='production'){
+  const [{default:ProductionApp},{default:AppUpdate}]=await Promise.all([import('./production/ProductionApp.jsx'),import('./production/AppUpdate.jsx')]);
+  import('./production/phoneTables.js').then(({watchTables})=>watchTables()).catch(()=>{});
+  return <><ProductionApp mode="production"/>{import.meta.env.PROD?<AppUpdate/>:null}</>;
+ }
  if(mode==='synthetic-evaluation'){
   const [{default:ProductionApp},{createSyntheticEvaluationClient}]=await Promise.all([import('./production/ProductionApp.jsx'),import('./production/syntheticEvaluationClient.js')]);
   return <ProductionApp mode="synthetic-evaluation" client={createSyntheticEvaluationClient()}/>;

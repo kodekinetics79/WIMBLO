@@ -108,7 +108,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
      <legend>{label} · {s.kind}</legend>
      <div className="pipeline-stage-fields">
       <label>Name<input aria-label={label+' name'} value={s.name} maxLength={160} required disabled={locked} onChange={e=>patch(i,{name:e.target.value})}/></label>
-      <label>Probability<input aria-label={label+' probability'} type="number" min="0" max="100" required readOnly={!open} disabled={locked} value={s.probability} onChange={e=>patch(i,{probability:e.target.value})}/></label>
+      <label>Probability<input aria-label={label+' probability'} type="number" inputMode="numeric" min="0" max="100" required readOnly={!open} disabled={locked} value={s.probability} onChange={e=>patch(i,{probability:e.target.value})}/></label>
       {open&&stages.length>3?<div className="pipeline-stage-actions">
        <button type="button" aria-label={'Move stage '+(i+1)+' up'} disabled={locked||stages[i-1]?.kind!=='open'} onClick={event=>moveStage(i,-1,event)}>Up</button>
        <button type="button" aria-label={'Move stage '+(i+1)+' down'} disabled={locked||stages[i+1]?.kind!=='open'} onClick={event=>moveStage(i,1,event)}>Down</button>

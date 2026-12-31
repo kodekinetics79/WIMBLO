@@ -189,7 +189,7 @@ export default function SalesCatalog({client,readOnly=false}){
        </select></label></>:null}
       <label>Name<input name="productName" required maxLength={160} disabled={disabled} value={draft.name} onChange={e=>change('name',e.target.value)}/></label>
       <label>Unit price<input name="productPrice" required inputMode={priceScale===0?'numeric':'decimal'} placeholder={priceScale===0?'0':priceScale===3?'0.000':'0.00'} maxLength={20} value={draft.price} disabled={disabled} onChange={e=>change('price',e.target.value)}/></label>
-      {!draft.original?<><label>Currency<input name="productCurrency" aria-describedby="catalog-currency-help" required maxLength={3} value={draft.currency} disabled={disabled} onChange={e=>change('currency',e.target.value)}/></label>
+      {!draft.original?<><label>Currency<input name="productCurrency" autoCapitalize="characters" autoCorrect="off" aria-describedby="catalog-currency-help" required maxLength={3} value={draft.currency} disabled={disabled} onChange={e=>change('currency',e.target.value)}/></label>
        <small id="catalog-currency-help">{priceScale===null?'Enter a supported code, such as USD, JPY or KWD.':priceScale===0?'Enter whole units only.':'Use up to '+priceScale+' decimal places.'}</small></>:null}
      </div>}
      <div className="catalog-actions"><button type="submit" disabled={disabled}>{submitLabel}</button>
