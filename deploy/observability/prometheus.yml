@@ -9,7 +9,7 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  # Multi-workspace platform process (npm start, server/index.js).
+  # Multi-workspace platform process (npm run start:legacy, server/index.js).
   - job_name: wimblo-platform
     metrics_path: /metrics
     scheme: http
