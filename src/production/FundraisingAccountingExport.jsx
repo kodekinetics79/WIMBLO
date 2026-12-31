@@ -52,6 +52,7 @@ export default function FundraisingAccountingExport({client,locale,timeZone,seed
       {unmappedFunds.length?<p className="prod-notice">Add an account code to these funds on the Designations tab, then come back: {unmappedFunds.join(', ')}</p>:null}
       <p role="status">{pending.entries?`Ready to export: ${count(pending.gifts,gift,gifts)} in ${count(pending.entries,'entry','entries')}, ${money(pending.totalCents)}.`:'Nothing new to export.'}</p>
       {data.heldForQuickBooks?<p className="fr-help">Changes to {count(data.heldForQuickBooks,gift,gifts)} sent to QuickBooks are not in this file. Send them from the QuickBooks section below.</p>:null}
+      {data.fromQuickBooks?<p className="prod-notice">This file includes changes to {count(data.fromQuickBooks,gift,gifts)} sent to QuickBooks, because QuickBooks is disconnected. Their lines say so in the Description column. Once in a file they are not sent to QuickBooks again, so book them there from this file.</p>:null}
       <form ref={formRef} className="fr-filters" aria-label="Create an export file" noValidate onSubmit={create}>
         {textField({prefix:'fr-accounting',name:'account',label:'Deposit account code',value:cash,onChange:event=>setAccount(event.target.value),maxLength:100,error:error||undefined,
           help:'The bank or clearing account in your accounting package.'})}

@@ -34,6 +34,8 @@ and journal numbers identify duplicates.
 - A gift refunded or voided before it was ever exported is not sent. A partly refunded one is sent at the remaining
   amount.
 - In-kind gifts are never sent. Record them in your accounts by hand.
+- Later changes to a gift that was sent to [QuickBooks](quickbooks.md) follow it there and are left out of the file.
+  After a disconnect the file includes them, with "changes a gift sent to QuickBooks" in the description.
 - Changing a fund's account code or name, a payment method or a reference does not resend entries. Move balances
   inside your accounting package.
 

@@ -106,9 +106,10 @@ test('the routes take the tenant and actor from the session and validate the res
     assert.equal(done.calls[0][1].actorIdentityId,identityId);assert.equal(done.headers.get('cache-control'),'no-store');
   }
   assert.equal((await call(`/entries/${batchId}/2/manual`,{method:'POST',body:{}})).calls[0][1].entryNumber,2);
+  assert.equal((await call(`/entries/${batchId}/2/manual`,{method:'POST',body:{anyway:true}})).calls[0][1].anyway,true);
   for(const [path,method,body] of [[`?tenantId=${randomUUID()}`],['/connect','POST',{realmId:'1'}],['/complete','POST',{...complete,tenantId}],
     ['/complete','POST',{...complete,realmId:'1/2'}],['/mappings','PUT',{...mappings,depositAccountId:"35' or 1"}],['/mappings','PUT',{...mappings,fromDate:'2026-13-01'}],
-    ['/sync','POST',{}],['/entries/not-a-uuid/1/manual','POST',{}],[`/entries/${batchId}/0/manual`,'POST',{}]]){
+    ['/sync','POST',{}],['/entries/not-a-uuid/1/manual','POST',{}],[`/entries/${batchId}/2/manual`,'POST',{anyway:'yes'}],[`/entries/${batchId}/2/manual`,'POST',{checked:true}],[`/entries/${batchId}/0/manual`,'POST',{}]]){
     const refused=await call(path,{method:method??'GET',body});assert.equal(refused.status,400,path);assert.equal(refused.calls.length,0);
   }
   for(const role of ['staff','viewer'])assert.equal((await call('/send',{method:'POST',body:{},role})).status,403,role);
@@ -118,9 +119,9 @@ test('the routes take the tenant and actor from the session and validate the res
 test('the client calls the QuickBooks routes',async()=>{
   const seen=[],api=createFundraisingApi({request:async(path,options={})=>{seen.push([options.method??'GET',path,options.body]);return {quickbooks:{ok:true}};}});
   assert.deepEqual(await api.quickbooks(),{ok:true});await api.quickbooksAccounts();await api.quickbooksAction('send');
-  await api.quickbooksMappings(mappings);await api.quickbooksManual(batchId,4);
+  await api.quickbooksMappings(mappings);await api.quickbooksManual(batchId,4);await api.quickbooksManual(batchId,4,{anyway:true});
   assert.deepEqual(seen,[['GET','/fundraising/quickbooks',undefined],['GET','/fundraising/quickbooks/accounts',undefined],['POST','/fundraising/quickbooks/send',{}],
-    ['PUT','/fundraising/quickbooks/mappings',mappings],['POST',`/fundraising/quickbooks/entries/${batchId}/4/manual`,{}]]);
+    ['PUT','/fundraising/quickbooks/mappings',mappings],['POST',`/fundraising/quickbooks/entries/${batchId}/4/manual`,{}],['POST',`/fundraising/quickbooks/entries/${batchId}/4/manual`,{anyway:true}]]);
 });
 
 test('the answer from Intuit is taken out of the address at once',()=>{
@@ -165,4 +166,12 @@ test('a server without QuickBooks and an organization without a connection say s
   const off=html({...view,connection:{status:'disconnected'},preview:null,totals:null,log:[]});
   assert.match(off,/Connect QuickBooks<\/button>/);assert.doesNotMatch(off,/Send to QuickBooks/);
   assert.match(html(),/role="status"/);
+});
+
+test('the export screen says when its file carries changes to gifts sent to QuickBooks',()=>{
+  const exportScreen=load('src/production/FundraisingAccountingExport.jsx');
+  const render=fromQuickBooks=>renderToStaticMarkup(React.createElement(exportScreen.default,{client:{request:async()=>({})},locale:'en-US',timeZone:'UTC',
+    seed:{accountingExport:{currency:'USD',fromDate:null,cashAccountCode:'1000',pending:{gifts:1,entries:1,totalCents:100},heldForQuickBooks:0,fromQuickBooks,unmappedFunds:[],batches:[]}}}));
+  assert.match(render(1),/changes to (<!-- -->)?1 gift(<!-- -->)? sent to QuickBooks, because QuickBooks is disconnected/);
+  assert.doesNotMatch(render(0),/because QuickBooks is disconnected/);
 });

@@ -121,7 +121,7 @@ export function createFundraisingApi(client){
     quickbooksAccounts:async options=>(await get('/quickbooks/accounts',null,options)).quickbooks,
     quickbooksAction:async(action,body={},options)=>(await send('POST',`/quickbooks/${action}`,body,options)).quickbooks,
     quickbooksMappings:async(body,options)=>(await send('PUT','/quickbooks/mappings',body,options)).quickbooks,
-    quickbooksManual:async(batchId,entryNumber,options)=>(await send('POST',`/quickbooks/entries/${encodeURIComponent(batchId)}/${entryNumber}/manual`,{},options)).quickbooks,
+    quickbooksManual:async(batchId,entryNumber,body={},options)=>(await send('POST',`/quickbooks/entries/${encodeURIComponent(batchId)}/${entryNumber}/manual`,body,options)).quickbooks,
 
     getReceiptProfile:async options=>(await get('/receipt-profile',null,options)).profile??null,
     approveReceiptProfile:async(body,options)=>(await send('POST','/receipt-profile',body,options)).profile,

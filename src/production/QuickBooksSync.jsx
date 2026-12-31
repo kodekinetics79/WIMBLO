@@ -21,6 +21,8 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
   const resource=useResource(signal=>api.quickbooks({signal}),[client],seed?.quickbooks);
   const [action,setAction]=useState({busy:false,message:'',error:null}),busyRef=useRef(false);
   const [accounts,setAccounts]=useState(seed?.quickbooksAccounts??null),[choices,setChoices]=useState({}),[confirming,setConfirming]=useState(false);
+  // The history entry Wimblo could not check, waiting for a person to say they did.
+  const [unchecked,setUnchecked]=useState(null);
   const {terms}=useWording();
   const data=resource.data,gate=resourceGate(resource,{loading:'Checking QuickBooks…'});
 
@@ -52,14 +54,14 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
 
   // Sends a few entries at a time until nothing more can move.
   async function drain(){
-    let posted=0,failed=0,result;
+    let posted=0,failed=0,check=0,result;
     do{
       result=await api.quickbooksAction('send');
-      posted+=result.posted;failed+=result.failed;
+      posted+=result.posted;failed+=result.failed;check+=result.check??0;
       setAction({busy:true,message:`Sent ${entries(posted)} to QuickBooks…`,error:null});
     }while(result.more);
     onSent?.();
-    return [`${entries(posted)} sent to QuickBooks.`,failed?`${entries(failed)} failed: see the history below.`:'',result.stopped??''].filter(Boolean).join(' ');
+    return [`${entries(posted)} sent to QuickBooks.`,check?`${entries(check)} reached QuickBooks after being marked as entered by hand: check the history below so nothing is booked twice.`:'',failed?`${entries(failed)} failed: see the history below.`:'',result.stopped??''].filter(Boolean).join(' ');
   }
 
   const view=()=>{
@@ -91,6 +93,13 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
       const {byHand}=await api.quickbooksAction('sync',{previewHash:preview.hash});
       return [await drain(),byHand?`${entries(byHand)} to enter by hand: see the history below.`:''].filter(Boolean).join(' ');
     });};
+    const byHand=(item,body)=>run('Saving…',async()=>{
+      let result;
+      try{result=await api.quickbooksManual(item.batchId,item.entryNumber,body);}
+      catch(failure){if(item.unconfirmed)setUnchecked(item);throw failure;}
+      setUnchecked(null);
+      return result.found?`QuickBooks already has ${item.number}, so it is marked as sent. Do not enter it again.`:`${item.number} marked as entered by hand.`;
+    });
     return <>
       {connected?<p>Connected to <strong>{connection.companyName}</strong>{connection.homeCurrency?` (${connection.homeCurrency})`:''}.</p>
         :<p>{connection.status==='reauthorize'?'QuickBooks no longer accepts the connection. Connect again to keep sending.':connection.companyName?`Disconnected. Last connected to ${connection.companyName}.`:'Not connected.'}</p>}
@@ -141,12 +150,17 @@ export default function QuickBooksSync({client,locale,timeZone,seed,onSent,leave
       </>:null}
       {log.length?<>
         <h3>Sync history</h3>
+        {unchecked&&log.some(item=>item.batchId===unchecked.batchId&&item.entryNumber===unchecked.entryNumber&&item.unconfirmed)?<div className="prod-notice" role="group" aria-label={`Mark ${unchecked.number} without a check`}>
+          <p>Wimblo could not check QuickBooks for {unchecked.number}, and it may already be there. Search the journal entries in QuickBooks for {unchecked.number} first. If it is there and you also enter it by hand, it is booked twice.</p>
+          <div className="fr-actions"><button type="button" aria-disabled={busy} onClick={()=>!busy&&byHand(unchecked,{anyway:true})}>I checked QuickBooks, mark it anyway</button>
+            <button type="button" className="prod-secondary" onClick={()=>setUnchecked(null)}>Cancel</button></div>
+        </div>:null}
         <div className="fr-table-wrap" tabIndex={0} role="region" aria-label="Sync history table"><table className="fr-table">
-          <caption>Failed entries first, then newest</caption>
+          <caption>Failed entries first, then ones to check, then newest</caption>
           <thead><tr><th scope="col">Number</th><th scope="col">{terms.donor?.singular??'Donor'}</th><th scope="col">Fund</th><th scope="col" className="fr-num">Amount</th><th scope="col">Result</th><th scope="col">When</th></tr></thead>
           <tbody>{log.map(item=><tr key={`${item.batchId}:${item.entryNumber}`}><th scope="row">{item.number}</th><td>{item.donor}</td><td>{item.fund}</td><td className="fr-num">{money(item.cents)}</td>
             <td>{STATUS[item.status]}{item.error?<span className="fr-help"> {item.error}</span>:null}
-              {['failed','queued','sending'].includes(item.status)?<button type="button" className="prod-secondary" aria-disabled={busy} onClick={()=>!busy&&run('Saving…',async()=>{const {found}=await api.quickbooksManual(item.batchId,item.entryNumber);return found?`QuickBooks already has ${item.number}, so it is marked as sent. Do not enter it again.`:`${item.number} marked as entered by hand.`;})}>I entered it by hand<span className="sr-only"> for {item.number}</span></button>:null}</td>
+              {['failed','queued','sending'].includes(item.status)?<button type="button" className="prod-secondary" aria-disabled={busy} onClick={()=>!busy&&byHand(item)}>I entered it by hand<span className="sr-only"> for {item.number}</span></button>:null}</td>
             <td>{zonedTime(item.updatedAt,timeZone,locale)}</td></tr>)}</tbody>
         </table></div>
       </>:null}

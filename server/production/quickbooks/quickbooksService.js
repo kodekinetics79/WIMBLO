@@ -54,6 +54,11 @@ const journalNumber=job=>`W${job.batch_number}-${job.entry_number}`;
 const marker=job=>`Wimblo ${job.batch_id}#${job.entry_number}:`;
 const ourJournal=(found,job)=>found.find(entry=>String(entry.PrivateNote??'').startsWith(marker(job)));
 
+// Tried, and never refused or answered: QuickBooks may have it.
+const unconfirmed=item=>OPEN.includes(item.status)&&item.attempts>0&&!item.rejected;
+const SENT_AFTER_MARKED='QuickBooks has this entry. It was also marked as entered by hand while it was being sent: check QuickBooks and remove your own entry if it is there twice.';
+const UNCHECKED='Marked as entered by hand. Wimblo did not check QuickBooks.';
+
 export function createQuickBooksSync({tenantPool,moduleService,client=null,tokenKey=null,appOrigin,clock=()=>new Date()}={}){
  if(!tenantPool||typeof tenantPool.withTransaction!=='function'||!moduleService||typeof moduleService.authorize!=='function')fail('QuickBooks dependencies are required.');
  const configured=Boolean(client&&tokenKey),protector=tokenKey?createTokenProtector(tokenKey):null,redirectUri=`${appOrigin}/quickbooks/callback`;
@@ -79,7 +84,7 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
   `SELECT *,from_date::text AS from_day FROM quickbooks_connections WHERE tenant_id=$1${lock?' FOR UPDATE':''}`,[tenantId])).rows[0]??null;
  const connected=row=>{if(row?.status!=='connected')refuse(row?.status==='reauthorize'?RECONNECT_MESSAGE:'QuickBooks is not connected.');return row;};
  const forget=(session,tenantId,status)=>session.query(
-  `UPDATE quickbooks_connections SET status=$2,token_cipher=NULL,access_expires_at=NULL,refresh_expires_at=NULL,state_hash=NULL,state_identity_id=NULL,state_expires_at=NULL,sending_until=NULL,updated_at=$3 WHERE tenant_id=$1`,
+  `UPDATE quickbooks_connections SET status=$2,token_cipher=NULL,access_expires_at=NULL,refresh_expires_at=NULL,state_hash=NULL,state_identity_id=NULL,state_expires_at=NULL,updated_at=$3 WHERE tenant_id=$1`,
   [tenantId,status,iso()]);
 
  // Holds the row lock while refreshing: Intuit rotates the refresh token, so two refreshes at once would lose it.
@@ -150,7 +155,7 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
    }
    await session.query(
     `UPDATE quickbooks_connections SET status='connected',realm_id=$2,company_name=$3,home_currency=$4,token_cipher=$5,access_expires_at=$6,refresh_expires_at=$7,
-      connected_by_identity_id=$8,connected_at=$9,updated_at=$9,sending_until=NULL,
+      connected_by_identity_id=$8,connected_at=$9,updated_at=$9,
       deposit_account_id=CASE WHEN $10::boolean THEN deposit_account_id END,deposit_account_name=CASE WHEN $10::boolean THEN deposit_account_name END
      WHERE tenant_id=$1`,
     [tenantId,realmId,name,/^[A-Z]{3}$/.test(currency??'')?currency:null,protector.seal({access:tokens.accessToken,refresh:tokens.refreshToken},tenantId,realmId),
@@ -278,18 +283,21 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
    if(!row?.realm_id)return {...base,funds:[],preview:null,totals:null,log:[]};
    const next=await plan(session,tenantId,row),shown=next.entries.slice(0,PREVIEW_ROWS),names=await donors(session,tenantId,shown.map(entry=>entry.giftId));
    const {rows:log}=await session.query(
-    `SELECT q.batch_id,q.entry_number,q.status,q.qbo_id,q.error,q.updated_at,b.batch_number,e.entry_type,e.amount_cents::text AS cents,e.gift_date::text AS gift_date,e.gift_id,d.name AS fund
+    `SELECT q.batch_id,q.entry_number,q.status,q.attempts,q.rejected,q.qbo_id,q.error,q.updated_at,b.batch_number,e.entry_type,e.amount_cents::text AS cents,e.gift_date::text AS gift_date,e.gift_id,d.name AS fund
      FROM quickbooks_postings q JOIN accounting_export_entries e ON e.tenant_id=q.tenant_id AND e.batch_id=q.batch_id AND e.entry_number=q.entry_number
      JOIN accounting_export_batches b ON b.tenant_id=q.tenant_id AND b.batch_id=q.batch_id
      JOIN fundraising_designations d ON d.tenant_id=e.tenant_id AND d.designation_id=e.designation_id
-     WHERE q.tenant_id=$1 ORDER BY (q.status='failed') DESC,b.batch_number DESC,q.entry_number LIMIT 100`,[tenantId]);
+     WHERE q.tenant_id=$1 AND ((q.status IN ('manual','posted') AND q.error IS NOT NULL) OR (q.batch_id,q.entry_number) IN
+       (SELECT q2.batch_id,q2.entry_number FROM quickbooks_postings q2 JOIN accounting_export_batches b2 ON b2.tenant_id=q2.tenant_id AND b2.batch_id=q2.batch_id
+        WHERE q2.tenant_id=$1 ORDER BY (q2.status='failed') DESC,b2.batch_number DESC,q2.entry_number LIMIT 100))
+     ORDER BY (q.status='failed') DESC,(q.status IN ('manual','posted') AND q.error IS NOT NULL) DESC,b.batch_number DESC,q.entry_number`,[tenantId]);
    const logged=await donors(session,tenantId,log.map(item=>item.gift_id));
    return {...base,funds:next.funds,
     preview:{...totals(next.entries),unmappedFunds:next.unmappedFunds,hash:next.hash,
      rows:shown.map(entry=>({date:entry.date,type:entry.type,donor:names.get(entry.giftId)??'',fund:entry.fund,cents:entry.cents,byHand:next.byHand(entry)}))},
     totals:await reconciliation(session,tenantId,row,next.entries),
     log:log.map(item=>({batchId:item.batch_id,entryNumber:item.entry_number,number:`W${item.batch_number}-${item.entry_number}`,status:item.status,type:item.entry_type,
-     cents:Number(item.cents),giftDate:item.gift_date,donor:logged.get(item.gift_id)??'',fund:item.fund,quickbooksId:item.qbo_id,error:item.error,updatedAt:stamp(item.updated_at)}))};
+     cents:Number(item.cents),giftDate:item.gift_date,donor:logged.get(item.gift_id)??'',fund:item.fund,quickbooksId:item.qbo_id,error:item.error,unconfirmed:unconfirmed(item),updatedAt:stamp(item.updated_at)}))};
   },{readOnlySnapshot:true});
  }
 
@@ -439,7 +447,7 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
    await session.query('UPDATE quickbooks_connections SET sending_until=$2 WHERE tenant_id=$1',[tenantId,iso(LEASE_MS)]);
    return row.realm_id;
   });
-  const started=Date.now(),tried=[];let posted=0,failed=0,stopped=null;
+  const started=Date.now(),tried=[];let posted=0,failed=0,check=0,stopped=null;
   try{
    while(tried.length<SEND_LIMIT&&Date.now()-started<SEND_BUDGET_MS){
     const next=await claim(tenantId,realmId,tried);
@@ -448,7 +456,13 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
     if(next.skipped){failed++;continue;}
     try{
      const qboId=await deliver(tenantId,realmId,next);
-     await transaction(tenantId,session=>mark(session,tenantId,job,'posted',{qboId}));posted++;
+     const flagged=await transaction(tenantId,async session=>{
+      if((await mark(session,tenantId,job,'posted',{qboId,from:OPEN})).rowCount)return false;
+      if(!(await mark(session,tenantId,job,'posted',{qboId,error:SENT_AFTER_MARKED,from:['manual']})).rowCount)return false;
+      await record(session,tenantId,actor,job.batch_id,'sent_after_marked',{entryNumber:job.entry_number,quickbooksId:qboId,realmId});
+      return true;
+     });
+     if(flagged)check++;else posted++;
     }catch(error){
      if(!(error instanceof QuickBooksError))throw error;
      // Nothing is wrong with the entry itself when the connection or the rate limit stops us.
@@ -470,7 +484,7 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
   const waiting=await transaction(tenantId,async session=>(await session.query(
    `SELECT count(*)::int AS count FROM quickbooks_postings WHERE tenant_id=$1 AND realm_id=$2 AND status IN ('queued','sending')`,[tenantId,realmId])).rows[0].count);
   // Entries waiting behind a failed one cannot move until it is dealt with, so "more" also needs progress.
-  return {posted,failed,waiting,more:!stopped&&tried.length>0&&waiting>0,stopped};
+  return {posted,failed,check,waiting,more:!stopped&&tried.length>0&&waiting>0,stopped};
  }
 
  async function retry(input){
@@ -486,14 +500,16 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
  }
 
  // For an entry QuickBooks will not take, for example in a closed period: a person books it there themselves. Unless
- // it was never tried or was refused, QuickBooks is asked first whether it already has it.
+ // it was never tried or was refused, QuickBooks is asked first whether it already has it. When it cannot be asked
+ // (the company is gone, or the connection is), a person who looked there may mark it anyway; that is on the record.
  async function markManual(input){
   await gate(input);
-  const {tenantId,actorIdentityId:actor,batchId,entryNumber}=input;
+  const {tenantId,actorIdentityId:actor,batchId,entryNumber,anyway=false}=input;
   if(!UUID.test(batchId??'')||!Number.isSafeInteger(entryNumber))fail('Choose an entry.');
-  const byHand=async(session,job)=>{
-   await mark(session,tenantId,job,'manual',{error:job.error,from:OPEN});
-   await record(session,tenantId,actor,batchId,'marked_manual',{entryNumber});
+  const byHand=async(session,job,unchecked=false)=>{
+   const {rowCount}=await mark(session,tenantId,job,'manual',{error:unchecked?UNCHECKED:job.error,from:OPEN});
+   if(!rowCount)refuse('This entry changed while it was being checked. Look at the history again.');
+   await record(session,tenantId,actor,batchId,unchecked?'marked_manual_unchecked':'marked_manual',{entryNumber,...(unchecked?{realmId:job.realm_id,lastError:job.error}:{})});
    return {marked:true};
   };
   const first=await transaction(tenantId,async session=>{
@@ -504,7 +520,8 @@ export function createQuickBooksSync({tenantPool,moduleService,client=null,token
      JOIN accounting_export_batches b ON b.tenant_id=q.tenant_id AND b.batch_id=q.batch_id WHERE q.tenant_id=$1 AND q.batch_id=$2 AND q.entry_number=$3`,[tenantId,batchId,entryNumber]);
    if(!job||!OPEN.includes(job.status))refuse('Only an entry that failed or is waiting can be marked as entered by hand.');
    if(row.sending_until&&new Date(row.sending_until)>now())refuse('Entries are being sent. Wait a minute, then try again.');
-   if(job.rejected||job.attempts===0)return byHand(session,job);
+   if(!unconfirmed(job))return byHand(session,job);
+   if(anyway===true)return byHand(session,job,true);
    if(!configured||row.status!=='connected'||row.realm_id!==job.realm_id)refuse(`Connect ${row.company_name} first, so Wimblo can check whether QuickBooks already has this entry.`);
    await session.query('UPDATE quickbooks_connections SET sending_until=$2 WHERE tenant_id=$1',[tenantId,iso(LEASE_MS)]);
    return {job};

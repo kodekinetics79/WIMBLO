@@ -9,7 +9,7 @@ const fundraising='/api/fundraising',api=fundraising+'/quickbooks';
 const enter=(scope,label)=>button(scope,label).press('Enter');
 const intuit=createFakeQuickBooks();
 
-// Connect, map, preview, send with one refusal, retry, and disconnect. Intuit's sign-in page is answered by the browser
+// Connect, map, preview, send with one refusal, retry, disconnect, and mark an entry that can no longer be checked. Intuit's sign-in page is answered by the browser
 // itself and its API by the fake inside the server, so nothing leaves this machine.
 async function exercise(page,viewer,account,mobile){
  const shots=process.env.WIMBLO_E2E_SCREENSHOTS;
@@ -85,16 +85,46 @@ async function exercise(page,viewer,account,mobile){
  await section.getByText('Nothing new to send.',{exact:true}).waitFor();
  assert.equal(intuit.state.journals.length,1);
  await check('5-sent');
+
+ // A second gift whose send goes unanswered, then the connection is gone: it can only be marked on purpose.
+ await page.getByRole('tab',{name:'Gifts',exact:true}).press('Enter');
+ await enter(page,'Record gift');
+ await form.getByLabel(/^Donor/).fill('Harbor');
+ await form.getByRole('list',{name:'Matching donors'}).getByRole('button',{name:/Harbor Arts/}).press('Enter');
+ await form.getByLabel(/Gift date/).fill('2025-03-02');
+ await form.getByLabel(/Gift amount/).fill('40');
+ await form.getByLabel(/Designation 1/).selectOption({label:'Arts wing'});
+ await enter(form,'Fill remainder 1');
+ await send(fundraising+'/gifts',button(form,'Record gift'),201);
+ await enter(page,'Done');
+ await page.getByRole('tab',{name:'Accounting export',exact:true}).press('Enter');
+ await section.getByText('Ready to send: 1 entry, $40.00.',{exact:true}).waitFor();
+ intuit.fail(request=>request.path.endsWith('/journalentry'),{network:true});
+ await send(api+'/sync',button(section,'Send to QuickBooks'));
+ await section.getByText(/1 entry failed/).waitFor();
  await enter(section,'Disconnect');
  await send(api+'/disconnect',button(section,'Yes, disconnect'));
  await section.getByText(/Disconnected\. Last connected to/).waitFor();
  await check('6-disconnected');
+ const refused=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/manual'));
+ await section.getByRole('button',{name:/I entered it by hand for W2-1/}).press('Enter');
+ assert.equal((await refused).status(),409);
+ const confirm=section.getByRole('group',{name:'Mark W2-1 without a check'});
+ await confirm.getByText(/booked twice/).waitFor();
+ await check('7-mark-anyway');
+ const marked=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/manual'));
+ await button(confirm,'I checked QuickBooks, mark it anyway').press('Enter');
+ assert.equal((await marked).status(),200);
+ await section.getByText('W2-1 marked as entered by hand.',{exact:true}).waitFor();
+ await section.getByText(/Wimblo did not check QuickBooks/).waitFor();
+ assert.equal(await confirm.count(),0);
+ await check('8-marked');
 
  await navigate(viewer,mobile,'Fundraising Read-only').catch(()=>navigate(viewer,mobile,'Fundraising'));
  assert.equal(await viewer.getByRole('tab',{name:'Accounting export',exact:true}).count(),0);
  await noOverflow(viewer);
  intuit.state.journals.length=0;intuit.state.customers.length=0;
- return {connected:true,mapped:true,sent:true,retried:true,disconnected:true,viewerHidden:true,noOverflow:true};
+ return {connected:true,mapped:true,sent:true,retried:true,disconnected:true,markedAnyway:true,viewerHidden:true,noOverflow:true};
 }
 
 export function runQuickBooks(options){

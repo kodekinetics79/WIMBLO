@@ -62,7 +62,7 @@ function plan(rows,{cashAccountCode,today}){
  for(const row of rows){
   const sent=safe(row.sent),wanted=safe(row.wanted),date=row.exported?row.changed_on??today:row.gift_date;
   const base={giftId:row.gift_id,designationId:row.designation_id,giftDate:row.gift_date,date,currency:row.currency,paymentMethod:row.payment_method,
-   reference:row.external_ref??row.gift_id,fund:row.fund,homeRealm:row.home_realm??null};
+   reference:row.external_ref??row.gift_id,fund:row.fund,homeRealm:row.home_realm??null,fromQuickBooks:row.fromQuickBooks===true};
   const found=gifts.get(row.gift_id)??[];
   if(sent)found.push({...base,type:'reversal',cents:-sent,fundCode:row.sent_fund_code,cashCode:row.sent_cash_code});
   if(wanted){
@@ -83,7 +83,7 @@ function lines(batchNumber,entries){
  return entries.flatMap((entry,index)=>{
   const amount=decimal(Math.abs(entry.cents)),reversed=entry.cents<0;
   const line=(account,debit)=>({Batch:batchNumber,'Journal no':`${batchNumber}-${index+1}`,Date:entry.date,Account:account,Debit:debit?amount:'',Credit:debit?'':amount,
-   Currency:entry.currency,Description:`${DESCRIPTIONS[entry.type]} - ${entry.fund}`,Reference:entry.reference,'Entry type':entry.type,'Payment method':entry.paymentMethod,
+   Currency:entry.currency,Description:`${DESCRIPTIONS[entry.type]} - ${entry.fund}${entry.fromQuickBooks?' (changes a gift sent to QuickBooks)':''}`,Reference:entry.reference,'Entry type':entry.type,'Payment method':entry.paymentMethod,
    'Gift date':entry.giftDate,Fund:entry.fund,'Gift ID':entry.giftId});
   return [line(entry.cashCode,!reversed),line(entry.fundCode,reversed)];
  });
@@ -158,7 +158,14 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
   if(value!==null&&!isDate(value))fail('The start date must be a date.');
   return value;
  };
- const pending=(session,tenantId,fromDate,cashAccountCode)=>pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock,keep:row=>!row.home_realm});
+ // Changes to gifts sent to QuickBooks follow them there. While it is disconnected nothing can send them, so the file
+ // takes them, with their lines marked.
+ const pending=async(session,tenantId,fromDate,cashAccountCode)=>{
+  const {rows:[link]}=await session.query('SELECT status FROM quickbooks_connections WHERE tenant_id=$1',[tenantId]);
+  const gone=!link||link.status==='disconnected';
+  return pendingPlan(session,{tenantId,fromDate,cashAccountCode,clock,keep:row=>gone||!row.home_realm,
+   adjust:row=>row.home_realm?{...row,fromQuickBooks:true}:row});
+ };
 
  async function status(input){
   await gate(input);
@@ -170,7 +177,8 @@ export function createAccountingExport({tenantPool,moduleService,clock=()=>new D
    // The account offered next is the one last used for a file, not the name of a QuickBooks account.
    const {rows:[file]}=await session.query(`SELECT cash_account_code FROM accounting_export_batches WHERE tenant_id=$1 AND NOT ${VIA_QUICKBOOKS} ORDER BY batch_number DESC LIMIT 1`,[tenantId]);
    const {rows:[settings]}=await session.query('SELECT base_currency FROM fundraising_settings WHERE tenant_id=$1',[tenantId]);
-   return {currency:settings?.base_currency??null,fromDate,cashAccountCode:file?.cash_account_code??'',pending:totals(groups.flat()),heldForQuickBooks:held,unmappedFunds,batches:rows.map(batchOf)};
+   return {currency:settings?.base_currency??null,fromDate,cashAccountCode:file?.cash_account_code??'',pending:totals(groups.flat()),heldForQuickBooks:held,
+    fromQuickBooks:new Set(groups.flat().filter(entry=>entry.fromQuickBooks).map(entry=>entry.giftId)).size,unmappedFunds,batches:rows.map(batchOf)};
   },{readOnlySnapshot:true});
  }
 

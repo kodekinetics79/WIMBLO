@@ -33,7 +33,8 @@ feature follows the "Accounting and reconciliation exports" function switch.
 3. **Preview** shows what will be sent. **Send** records it in the same ledger as the export file and sends it a few
    entries at a time. There is no background sync: send again when there are new gifts.
 4. **History** shows each entry. Fix the cause of a failure and choose "Retry failed entries". An entry QuickBooks
-   will not take (a closed period, say) can be entered there by hand and marked "I entered it by hand".
+   will not take (a closed period, say) can be entered there by hand and marked "I entered it by hand". Entries left for
+   a person stay in the history, just below the failed ones, however much is sent after them.
 
 ## What is booked
 
@@ -65,11 +66,21 @@ company per workspace, since each workspace numbers its batches from 1. Accounts
 runs at a time.
 
 A later change follows its original. A change to a gift that was exported as a file, or sent to another company, is
-listed as an entry to make by hand. Changes to a gift sent to QuickBooks are left out of export files.
+listed as an entry to make by hand. Changes to a gift sent to QuickBooks are left out of export files while QuickBooks
+is connected (or waiting to be connected again). After a disconnect, including in a restored workspace, the export file
+takes them: their description says "changes a gift sent to QuickBooks", the screen says so before the file is made, and
+they are not sent to QuickBooks later. Book them there from the file.
 
 Another company cannot be connected while entries are waiting or failed for the current one. "I entered it by hand"
 is taken at once for an entry never tried or refused by QuickBooks; otherwise Wimblo first asks that company whether it
 has the entry, and marks it as sent if it does.
+
+If that company cannot be asked (it is gone, the connection cannot be made again, or the lookup keeps failing), the
+screen offers "I checked QuickBooks, mark it anyway". Use it only after searching the journal entries for the number.
+It is recorded in the fundraising history with the person's name, and the entry says Wimblo did not check.
+
+Disconnecting does not stop a send that is already on its way. If an entry is marked by hand and QuickBooks then
+accepts it, it shows as "In QuickBooks" with a warning to check for a second, hand-made entry, and the sender is told.
 
 **Deleting or editing a Wimblo entry inside QuickBooks is not detected.** Totals on this screen compare Wimblo with
 what Wimblo sent; reconcile the accounts in QuickBooks against them.

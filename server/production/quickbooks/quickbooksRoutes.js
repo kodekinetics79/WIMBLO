@@ -13,6 +13,7 @@ const completeSchema=z.object({code:z.string().min(1).max(1000),state:z.string()
 const mappingsSchema=z.object({depositAccountId:accountId,fromDate:date.nullable(),
  fundAccounts:z.array(z.object({designationId:uuid,accountId:accountId.nullable()}).strict()).max(1000)}).strict();
 const syncSchema=z.object({previewHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+const manualSchema=z.object({anyway:z.literal(true).optional()}).strict();
 const entrySchema=z.object({batchId:uuid,entryNumber:z.coerce.number().int().positive()}).strict();
 const parse=(schema,value)=>{const result=schema.safeParse(value??{});if(!result.success)persistenceFail(PERSISTENCE_CODES.INVALID,'Request is invalid.');return result.data;};
 
@@ -30,6 +31,6 @@ export function installQuickBooksRoutes(app,{service,requireTenantSession,requir
  router.post('/sync',...change,async(req,res)=>answer(res,await service.sync({...parse(syncSchema,req.body),...context(req)})));
  router.post('/send',...change,async(req,res)=>{parse(none,req.body);answer(res,await service.send(context(req)));});
  router.post('/retry',...change,async(req,res)=>{parse(none,req.body);answer(res,await service.retry(context(req)));});
- router.post('/entries/:batchId/:entryNumber/manual',...change,async(req,res)=>{parse(none,req.body);answer(res,await service.markManual({...parse(entrySchema,req.params),...context(req)}));});
+ router.post('/entries/:batchId/:entryNumber/manual',...change,async(req,res)=>answer(res,await service.markManual({...parse(manualSchema,req.body),...parse(entrySchema,req.params),...context(req)})));
  app.use('/api/fundraising/quickbooks',router);
 }
