@@ -109,7 +109,9 @@ export default function ReportSchedules({client,savedReports,options,canWrite,di
       if(scope.current===session)accept(data);
     }catch(e){
       if(scope.current!==session)return;
-      if(e?.status===403||e?.status===401){setPage(null);setError(signInAgain(e)||(options.method==='POST'
+      // A change refused for an old sign-in did nothing: the form and the list stay as they are.
+      if(signInAgain(e)&&options.method==='POST')setError(signInAgain(e));
+      else if(e?.status===403||e?.status===401){setPage(null);setError(signInAgain(e)||(options.method==='POST'
         ?'This change was refused. Sign in again, then check your access and refresh schedules before retrying.'
         :'Access to scheduled reports changed. Refresh schedules to check your access.'));}
       else if(e?.status===409){setError('The report or schedule changed. Refresh schedules and check the saved version.');setChoice(null);refreshReports();}

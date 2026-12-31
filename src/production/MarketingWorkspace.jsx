@@ -7,7 +7,7 @@ import MarketingCampaigns from './MarketingCampaigns.jsx';
 import {zonedTime} from './workspaceTime.js';
 import './Marketing.css';
 import './WorkspaceSystem.css';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 const labels={
  grant:['Record consent','Confirm consent','Consent recorded'],
@@ -72,7 +72,7 @@ export function DecisionDialog({client,contact,access,action,recovery,onClose,on
    else if(err?.status===400){
     setPending(null);setError('Check your reason before submitting this decision again.');
    }else{
-    setPending(command);setError('Save unconfirmed. Retry the original decision to verify the result.');
+    const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry the original decision to verify the result.');
    }
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved(command,result);
@@ -108,7 +108,7 @@ function permissionsNote(row){
  return 'No explicit permission has been recorded for this address.';
 }
 function failure(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
  if(status===409)return 'The contact or its permission has changed. Reload to check the current address and decision history before continuing.';
  if(status===404)return 'This email contact is unavailable. Return to contacts to check the current record.';
  return 'Could not verify email permissions. Reload to try again.';

@@ -7,6 +7,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createPaymentsApi,paymentCommand,actionsFor,verifySaved,accessFor} from '../src/production/PaymentsApi.js';
 import {NO_PAYMENT_PROVIDER} from '../shared/providerNotices.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 const notice=/Not available yet: no payment provider is connected\./g;
 
@@ -498,4 +499,29 @@ test('planned payment and payout times are shown in the workspace zone, named',a
  const payouts=setup('default',()=>({settlements:[settlement],page:1,hasMore:false}),{access:zoned,provider:'test',onGuard(){}},'PaymentsSettlements');
  await payouts.mount();
  assert.match(payouts.html(),shown);assert.doesNotMatch(payouts.html(),/ UTC/);
+});
+test('a payment change not sent because confirmation was cancelled is not kept for recovery until it is a retry',async()=>{
+ const open=async()=>{const recoveryRef={current:null};
+  const h=session((p,o,n)=>n===1?list(prepared):detail(),{recoveryRef});
+  await h.mount();await h.click('Open planned payment');h.click('Record practice payment');return {h,recoveryRef};};
+ const first=await open(),f=dialog(first.h,declined);await f.submit();saysNotSent(f.html());assert.equal(first.recoveryRef.current,null);
+ let tries=0;
+ const again=await open(),lost=dialog(again.h,()=>++tries===1?fail(503):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);assert.ok(again.recoveryRef.current);
+});
+test('a payout not sent because confirmation was cancelled is not kept for recovery until it is a retry',async()=>{
+ const open=async reply=>{const recoveryRef={current:null};
+  const h=session(()=>list(),{recoveryRef});await h.mount();h.click('Payouts');
+  const {client,...panelProps}=find(h.tree(),n=>n.type.name==='PaymentsSettlements').props;
+  const panel=setup('default',()=>({settlements:[],page:1,hasMore:false}),panelProps,'PaymentsSettlements');await panel.mount();panel.click('New practice payout');
+  const {client:ignored,...props}=find(panel.tree(),n=>n.type.name==='SettlementDialog').props;
+  const draft=setup('SettlementDialog',reply,props,'PaymentsSettlements');
+  const edit=find(draft.tree(),n=>n.type.name==='PayoutFields');
+  for(const [key,value] of Object.entries({currency:'KWD',gross:'12.346',fee:'0.123',refund:'2.001',loss:'0',net:'10.222'}))
+   find(draft.tree(),n=>n.type===edit.type).props.update(key,value);
+  await draft.submit();await draft.submit();return {draft,recoveryRef};};
+ const first=await open(declined);saysNotSent(first.draft.html());assert.equal(first.recoveryRef.current,null);
+ let tries=0;
+ const lost=await open(()=>++tries===1?fail(503):declined());
+ await lost.draft.submit();saysStillUnconfirmed(lost.draft.html());assert.ok(lost.recoveryRef.current);
 });

@@ -258,5 +258,5 @@ test('an unconfirmed catalog item met by an old sign-in says to check before try
  const h=harness({respond:async(path,{method})=>{if(method!=='POST')return;if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw staleSignIn();}});
  await createDraft(h);await h.click('Create item');await h.click('Retry create');
  assert.match(h.html(),/Creation is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
- assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+ assert.match(h.html(),/After confirming, check whether it was saved before trying again\./);
 });

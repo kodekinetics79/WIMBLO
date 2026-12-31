@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {paymentCommand,createOfflinePaymentsApi} from '../src/production/OfflinePaymentsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 const bundles=new Map();
 function load(source,react){
@@ -396,4 +397,10 @@ test('a fee payment gift points dues to the membership',async()=>{
  const help=/For membership dues or event tickets, record the payment on the membership or the registration instead\./;
  const h=screen('GiftEntryForm','default',{settings:{baseCurrency:'USD'}},()=>[]);
  assert.doesNotMatch(h.html(),help);await h.type('giftType','fee_payment');assert.match(h.html(),help);
+});
+test('a payment not sent because confirmation was cancelled releases the form and is not called unconfirmed',async()=>{
+ const h=panel((path,{method})=>method!=='POST'?listing():declined());
+ await recordCash(h);saysNotSent(h.html());assert.equal(h.events.recovery.at(-1),false);assert.ok(submitButton(h));
+ const lost=lostThen(declined);await recordCash(lost);await lost.submit();
+ saysStillUnconfirmed(lost.html());assert.equal(lost.events.recovery.at(-1),true);assert.ok(lost.button('Retry save'));
 });

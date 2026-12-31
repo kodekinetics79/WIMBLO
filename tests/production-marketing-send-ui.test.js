@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {definitionCommand,givingFrom} from '../src/production/MarketingDefinitionsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 const source=buildSync({entryPoints:[fileURLToPath(new URL('../src/production/MarketingSend.jsx',import.meta.url))],write:false,platform:'node',bundle:true,format:'cjs',loader:{'.css':'empty'},external:['react']}).outputFiles[0].text;
 const tick=()=>new Promise(done=>setImmediate(done));
@@ -92,4 +93,17 @@ test('a giving filter is typed as money and a date, and removing it is a change'
  assert.throws(()=>definitionCommand('audiences',access,row,row),/Change at least one/);
  assert.equal('giving' in definitionCommand('audiences',access,row,{...row,giving:null}).body,false);
  assert.deepEqual(definitionCommand('audiences',access,{...row,giving:undefined},row).body.giving,row.giving);
+});
+test('a send not sent because confirmation was cancelled releases the campaign and is not called unconfirmed',async()=>{
+ const h=setup((url,options,n)=>n===1?before:declined());
+ await h.mount();h.click('Send campaign');fill(h);await h.submit();
+ saysNotSent(h.html());assert.equal(h.locks.at(-1),false);
+ const lost=setup((url,options,n)=>n===1?before:n===2?fail(503):declined());
+ await lost.mount();lost.click('Send campaign');fill(lost);await lost.submit();await lost.submit();
+ saysStillUnconfirmed(lost.html());assert.equal(lost.locks.at(-1),true);
+ // A batch that was never asked for says why, instead of blaming the connection.
+ const paused=setup((url,options,n)=>n===1?before:n===2?{requestId:options.body.requestId,campaignId:campaign.campaignId,version:2,sendId,recipientCount:3,replayed:false}:
+  n===3?declined():after({remaining:3}));
+ await paused.mount();paused.click('Send campaign');fill(paused);await paused.submit();await tick();
+ assert.match(paused.html(),/15 minutes old\. Confirm it/);assert.doesNotMatch(paused.html(),/connection was lost/);
 });

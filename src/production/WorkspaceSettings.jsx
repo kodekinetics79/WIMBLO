@@ -154,7 +154,7 @@ export default function WorkspaceSettings({client, writable = false, onApplied})
         : status === 403 || status === 401 ? denied
         : status === 400 ? 'The settings weren’t accepted. Check the name, locale, currency, time zone and words.'
         : 'We couldn’t confirm whether the changes were saved.';
-      setState({...state, status: status === 400 ? 'rejected' : 'reload', error});
+      setState({...state, status: status === 400 || signInAgain(cause) ? 'rejected' : 'reload', error});
     } finally { token.saving = false; }
   }
 

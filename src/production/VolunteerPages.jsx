@@ -15,7 +15,7 @@ export function usePages(fetchPage,keyOf){
  return {...state,more,reload,stop};
 }
 
-const explainLoad=noun=>(status,cause)=>status===401||status===403?signInAgain(cause)||
+const explainLoad=noun=>(status,cause)=>status===401||status===403||signInAgain(cause)?signInAgain(cause)||
  'Sign out and sign in again, then check your access to Volunteer.':'Could not load '+noun+'.';
 
 // The button stays in the page after the last page, so keyboard focus is never

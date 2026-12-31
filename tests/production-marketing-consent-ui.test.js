@@ -7,6 +7,7 @@ import React from 'react';
 import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createMarketingApi,decisionCommand,decisionsFor,verifyDecision} from '../src/production/MarketingApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='MarketingWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -249,4 +250,11 @@ test('decision history shows a donor’s or recipient’s own choice, not the me
   await h.mount();await h.click('Review permission');
   const html=h.html();assert.match(html,shown);assert.ok(!html.includes(actorIdentityId));
  }
+});
+test('a decision not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=reply=>{const h=setup('DecisionDialog',reply,{contact:granted,action:'suppress',onSaved(){}});
+  find(h.tree(),n=>n.props.name==='reason').props.onChange({target:{value:reason}});return h;};
+ const h=open(declined);await h.submit();saysNotSent(h.html());
+ const lost=open((path,options,n)=>n===1?fail(0):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

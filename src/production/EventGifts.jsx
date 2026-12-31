@@ -6,7 +6,7 @@ import {createSponsorApi} from './EventSponsorApi.js';
 import {money} from './EventsApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {SIGN_IN_AGAIN,unconfirmedSignIn} from '../../shared/signInAgain.js';
+import {SIGN_IN_AGAIN,notSent} from '../../shared/signInAgain.js';
 
 const gone=status=>status===401||status===403||status===404;
 const ACCESS='Check your sign-in and access to Events and Fundraising.';
@@ -61,7 +61,7 @@ export function GiftDialog({client,event,action,gift,recovery,onSaved,onClose,on
    if([400,403,409].includes(err?.status)&&!(pending&&err.code===SIGN_IN_AGAIN)){
     setPending(null);
     setError(['CONFLICT_REFUSED',SIGN_IN_AGAIN,'PARTY_MERGED'].includes(err.code)?err.message:`Check the ${one} and try again.`);
-   }else{setPending(command);setError(unconfirmedSignIn(err)||'Save unconfirmed. Retry this exact request to verify the change.');}
+   }else{const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry this exact request to verify the change.');}
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(saved&&!signal.aborted)onSaved(command,saved);
  }

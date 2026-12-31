@@ -168,8 +168,10 @@ export default function PipelineBoard({client,readOnly=false,canConfigure=false,
    setNotice((leavesFilter?terms.opportunity.singular:saved.name)+' moved to '+target.name+'.');
   }catch(e){
    if(current!==generation.current)return;
-   if([401,403].includes(e.status)){
-    queuedFilter.current=null;setData(null);setStatus('error');setError(signInAgain(e)||`You no longer have permission to move ${many}.`);
+   // Refused for an old sign-in: the move was not sent, so the board stays.
+   if(signInAgain(e))setError(signInAgain(e));
+   else if([401,403].includes(e.status)){
+    queuedFilter.current=null;setData(null);setStatus('error');setError(`You no longer have permission to move ${many}.`);
    }else{
     setUncertain(true);
     setError(e.status===409?`The ${one} or pipeline changed. Reload the latest settings before moving it.`:'We could not confirm the move. Reload the pipeline to check its current stage.');

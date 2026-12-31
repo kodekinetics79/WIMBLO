@@ -4,6 +4,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {createServiceApi,serviceCommand,actionTitle} from './ServiceApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 const confirm=item=>({newQueue:'Save queue',editQueue:'Save queue',retireQueue:'Confirm retirement',reopenQueue:'Confirm reopening',
  create:`Create ${item}`,assign:'Confirm assignment',move:'Confirm move',wait:'Confirm waiting',resume:'Confirm resume',
@@ -124,7 +125,7 @@ export function ServiceDialog({client,access,action,row,recovery,onClose,onRefus
    else if([401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
    else if(err?.status===400&&!pending)setError('Check the fields before saving again.');
    else if(err?.status===400){onRefused(400);return;}
-   else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
+   else{const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry this exact request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
  }

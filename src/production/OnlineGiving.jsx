@@ -28,7 +28,7 @@ const METHODS={credit_card:'Card',ach:'Bank transfer (ACH)',check:'Check',cash:'
 const goTo=url=>window.location.assign(url);
 
 function failure(error){
- if(error?.status===403)return signInAgain(error)||'You do not have access to online giving.';
+ if(error?.status===403||signInAgain(error))return signInAgain(error)||'You do not have access to online giving.';
  // The server writes these refusals for the person reading them.
  if(error?.status===400||error?.code==='CONFLICT_REFUSED')return error.message;
  if(error?.status===404)return 'That record is no longer available. Reload online giving.';

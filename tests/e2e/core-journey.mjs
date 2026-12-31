@@ -71,7 +71,7 @@ async function login(page,origin,account,role){
  await page.getByLabel('Email address',{exact:true}).fill(account.email);
  await page.getByLabel('Password',{exact:true}).fill(account.password);
  const passwordResponse=responseFor(page,'/api/auth/login','POST');
- await page.getByRole('button',{name:'Enter workspace',exact:true}).click();
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
  const password=await passwordResponse;
  assert.equal(password.status(),200);
  assert.equal((await password.json()).mfaRequired,true);

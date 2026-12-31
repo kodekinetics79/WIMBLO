@@ -867,6 +867,20 @@ test('a schedule mutation denied after sign-in expiry explains how to regain acc
   }
 });
 
+test('cancelling the sign-in confirmation keeps the chosen report, the time and the schedules on screen',async()=>{
+  const declined=Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:440,code:SIGN_IN_AGAIN});
+  const client=clientFor({['GET '+schedulesPath]:fixtureList(schedule),['POST '+schedulesPath]:declined,
+    ['POST '+schedulesPath+'/'+schedule.scheduleId+'/cancel']:declined});
+  const h=await scheduleHarness(client);
+  h.change('scheduledReport',scheduledReport.reportId);h.change('prepareAt','2099-03-07T12:34');await h.submit();
+  assert.equal(textOf(find(h.render(),node=>node.props?.role==='alert')),SIGN_IN_AGAIN_MESSAGE);
+  assert.equal(named(h.render(),'scheduledReport').props.value,scheduledReport.reportId);
+  assert.equal(named(h.render(),'prepareAt').props.value,'2099-03-07T12:34');
+  assert.ok(buttonLabelled(h.render(),'Cancel preparation'));
+  await h.click('Cancel preparation');
+  assert.ok(buttonLabelled(h.render(),'Cancel preparation'));h.unmount();
+});
+
 test('prepared work identifies the original scope instead of inferring it from current Sales access',async()=>{
   for(const [workScope,label] of [['party','People and organizations only'],['sales','People, organizations, leads and opportunities'],['unknown','Original work scope unavailable']]){
     const client=clientFor({[schedulesPath]:fixtureList(prepared),

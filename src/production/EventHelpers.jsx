@@ -5,6 +5,7 @@ import {accessCommand,createHelperApi,scanCommand} from './EventHelperApi.js';
 import {repeatOffset,zoneOf} from './workspaceTime.js';
 import './Events.css';
 import './EventHelpers.css';
+import {notSent} from '../../shared/signInAgain.js';
 
 function reasonFor(status){
  if(status===404)return 'Access to this event ended. Refresh your assigned events.';
@@ -53,7 +54,7 @@ export function HelperDialog({client,event,helper,attendee,recovery,onDone,onDen
     onDenied(err.status);return;
    }
    if(err?.status===400){setPending(null);setError('Check the reason and try again.');}
-   else{setPending(command);setError('Save unconfirmed. Retry the original request to verify the result.');}
+   else{const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry the original request to verify the result.');}
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(saved&&!signal.aborted)onDone(saved);
  }
@@ -222,7 +223,8 @@ export function HelperSession({client,session,memberships,onSwitchTenant,onSignO
   else clear({loading:true},Boolean(event&&!saved));
   const request=new AbortController(),{signal}=request;
   flight.current=request;
-  const timeout=timers?.setTimeout(()=>{if(!signal.aborted)deny();},8000);
+  // Waiting for the person to confirm their sign-in is not a failed check: hide the names and keep waiting.
+  const timeout=timers?.setTimeout(()=>{if(signal.aborted)return;if(client.awaitingSignIn?.())setView({loading:true});else deny();},8000);
   signal.addEventListener('abort',()=>timers?.clearTimeout(timeout),{once:true});
   try{
    const api=createHelperApi(client);

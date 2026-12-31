@@ -8,6 +8,7 @@ import React from 'react';
 import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServiceApi,serviceCommand,caseActions,accessFor,verifySaved} from '../src/production/ServiceApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='ServiceWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -351,4 +352,13 @@ test('the case view says a deadline came from the queue target only when history
  const manual={...created,version:2,dueAt:'2027-01-01T00:00:00.000Z'};
  html=await view(manual,[event(manual,'deadline'),event(created,'create')]);
  assert.doesNotMatch(html,/Set from the queue response target/);
+});
+test('a case change not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const open=async reply=>{const h=session(path=>data(path,record));await h.mount();await h.click('Open case');h.click('Assign owner');
+  const f=dialog(h,(path,opts)=>opts.method==='POST'?reply():{members:[owner]});await f.mount();
+  input(f,'ownerIdentityId',owner.identityId);input(f,'reason',reason);await f.submit();return f;};
+ saysNotSent((await open(declined)).html());
+ let tries=0;
+ const lost=await open(()=>++tries===1?fail(503):declined());
+ await lost.submit();saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

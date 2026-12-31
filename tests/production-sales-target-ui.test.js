@@ -176,6 +176,23 @@ test('a stale sign-in on sales targets asks for a new sign-in, on load and on sa
  assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(save.html(),/Access changed|Verify your access/);
 });
 
+test('cancelling the sign-in confirmation keeps the report and the typed target, and Save can be pressed again',async()=>{
+ const h=harness({respond:async(path,{method})=>{if(method==='POST')throw Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:440,code:SIGN_IN_AGAIN});return report(path);}});
+ await edit(h);await h.click('Save target');
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/Could not save|Access changed|unconfirmed/);
+ assert.equal(h.field('targetAmount').props.value,'4.35');
+ await h.click('Save target');assert.equal(h.writes().length,2);
+});
+
+test('cancelling the sign-in confirmation on a retry keeps the same request ready to retry',async()=>{
+ let posts=0;
+ const h=harness({respond:async(path,{method})=>{if(method!=='POST')return report(path);if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:440,code:SIGN_IN_AGAIN});}});
+ await edit(h);await h.click('Save target');await h.click('Retry save');
+ assert.match(h.html(),/The save is still unconfirmed\./);
+ await h.click('Retry save');
+ assert.equal(h.writes().length,3);assert.equal(h.writes()[2].body.requestId,h.writes()[0].body.requestId);
+});
+
 test('sales targets start in the workspace default currency and follow it until the person chooses another',()=>{
  const settings={defaultCurrency:undefined},h=harness({settings,respond:async path=>report(path)});
  h.click('Team targets');
@@ -207,7 +224,7 @@ test('an unconfirmed target met by an old sign-in says to check before trying ag
  const h=harness({respond:async(path,{method})=>{if(method!=='POST')return report(path);if(++posts===1)throw Object.assign(new Error('Offline'),{status:503});throw staleSignIn();}});
  await edit(h);await h.click('Save target');await h.click('Retry save');
  assert.match(h.html(),/The save is still unconfirmed\./);assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
- assert.match(h.html(),/After signing in, check whether it was saved before trying again\./);
+ assert.match(h.html(),/After confirming, check whether it was saved before trying again\./);
 });
 
 test('the two section toggles on Sales are headings with an open or closed mark, not primary buttons',()=>{

@@ -223,8 +223,12 @@ export default function RelationshipMerge({client, party, writable = false, admi
       update({receipt: result, attempt: null, preview: null, confirmed: false}); saved = result;
     } catch (error) {
       if (!current(token)) return;
+      // A first request refused for an old sign-in was not sent: the reviewed pair stays, ready to commit again.
+      if (!recovering && signInAgain(error)) {
+        update({attempt: null, error: signInAgain(error)});
+      }
       // While recovering, only a refusal the server marks as "nothing was merged" unlocks; anything else stays unconfirmed.
-      if (recovering ? error.status === 409 && error.code === 'MERGE_NOT_SAVED' : [400, 401, 403, 404, 409, 422].includes(error.status)) {
+      else if (recovering ? error.status === 409 && error.code === 'MERGE_NOT_SAVED' : [400, 401, 403, 404, 409, 422].includes(error.status)) {
         pendingFocus.current = previewButton;
         update({attempt: null, preview: null, confirmed: false, error: error.status === 409
           ? 'The saved records or review changed. Your reason is preserved. A new review and confirmation are required.'

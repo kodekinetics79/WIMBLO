@@ -6,7 +6,7 @@ import {LoadMore,usePages} from './VolunteerPages.jsx';
 import {createReminderApi,preferenceCommand,ruleCommand,verifyReminder} from './VolunteerReminderApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 function interval(minutes){
  return minutes+(minutes===1?' minute':' minutes')+' before start';
@@ -44,7 +44,10 @@ export function ReminderDialog(props){
    if(signal.aborted)return;
    if([401,403,404,409].includes(err?.status)||err?.status===400&&(preference||disable)){onRefused(err.status,err);return;}
    if(err?.status===400){setPending(null);setError('Check the advance notice interval before saving again.');}
-   else{setPending(request);setError('Save unconfirmed. Retry this exact request to verify your change.');}
+   else{
+    const held=notSent(err,pending);if(!held)setPending(request);else if(!pending&&pendingWrite)pendingWrite.current=null;
+    setError(held||'Save unconfirmed. Retry this exact request to verify your change.');
+   }
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(!signal.aborted&&result)onSaved(request.command,result);
  }
@@ -75,7 +78,7 @@ export function ReminderDialog(props){
 }
 
 function explanation(status,terms,cause){
- if(status===401||status===403)return signInAgain(cause)||`Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||`Sign out and sign in again, then check your access to ${terms.volunteer.singular}.`;
  if(status===409||status===404)return 'The shift may have started or the schedule changed. Refresh the opportunity to verify the current rules.';
  return 'Could not verify the shift reminders. Refresh the opportunity for the latest schedule.';
 }
