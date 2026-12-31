@@ -53,6 +53,7 @@ export const FUNCTIONS=Object.freeze([
  fn('volunteer.selfservice','Volunteer self-service','volunteer-self'),
  fn('volunteer.hours','Volunteer hours',`volunteer/opportunities/${P}/hours`),
  fn('volunteer.reminders','Volunteer reminders',`volunteer/opportunities/${P}/reminders`,`volunteer/opportunities/${P}/shifts/${P}/reminders`),
+ fn('volunteer.applications','Volunteer applications and their public page','volunteer/applications'),
  fn('volunteer.opportunities','Volunteer opportunities and sign-ups','volunteer'),
  fn('grants.documents','Grant documents and evidence',`grants/${P}/(?:evidence|documents)`,'grants/documents'),
  fn('grants.pipeline','Grants, milestones and awards','grants'),
@@ -69,6 +70,7 @@ const ALSO=[
  ['fundraising/pledge-imports','fundraising.pledges'],
  [`service/cases/${P}/task`,'core.tasks'],[`events/${P}/registrations/${P}/follow-up`,'core.tasks'],
  [`membership/enrollments/${P}/follow-up`,'core.tasks'],
+ [`volunteer/applications/${P}/approve`,'core.records'],
  ['crm/directory/bulk','core.records'],['crm/imports','core.records'],['crm/merges','core.records']
 ].map(([route,key])=>[new RegExp(`^/api/${route}(?:/|$)`),key]);
 
@@ -79,7 +81,7 @@ const SHOWS=['fundraising.gifts','fundraising.pledges'].map(key=>[new RegExp(`^/
 // and public endpoints that carry money already paid (their sign-up pages are checked in their services).
 export const NOT_SWITCHABLE=Object.freeze([
  `auth/(?!(?:members|teams)(?:/|$)|invitations(?:$|/(?!accept)))`,'platform','function-controls','modules','operator/audit','crm/audit','crm/dashboard','home/totals','payment-status',
- `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','give/','register/'
+ `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','give/','register/','volunteer-apply/'
 ].map(route=>new RegExp(`^/api/${route}`)));
 
 // POSTs that only read, so read-only still allows them.

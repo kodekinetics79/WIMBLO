@@ -204,6 +204,15 @@ button.prod-primary:disabled,button.prod-secondary:disabled,button.prod-quiet:di
 /* A phone shows every other month; count from the end so that this month is always named. */
 @media (max-width:600px){.home-glance .perf-month:nth-child(odd) .perf-month-label{visibility:hidden}.home-glance .perf-month:nth-child(even) .perf-month-label{visibility:visible}}
 .home-glance-grid>*{align-content:start}
+.home-glance-grid>.perf-wide{grid-column:1/-1}
+/* Three across where there is room, with shorter charts, so the whole organization reads in one look. */
+.home-glance-grid .perf-rows{gap:8px;margin-top:8px}
+.home-glance-grid .perf-track{margin-top:4px}
+.home-glance-grid :is(.perf-bars,.perf-axis){height:8rem}
+.home-glance-grid .perf-plot{margin-top:12px}
+.home-glance-grid :is(.perf-takeaway,.perf-legend,.perf-views){margin-top:4px}
+@media (min-width:1200px){.home-glance-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.home-glance-grid>.perf-wide{grid-column:span 2}}
+@media (prefers-reduced-motion:reduce){.brief-panels *{transition:none}}
 .brief-block{display:grid;gap:4px;min-width:0}
 .brief-list{list-style:none;margin:0;padding:0}
 .brief-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 16px;width:100%;min-height:48px;padding:8px 6px 8px 0;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);text-align:start;overflow-wrap:anywhere}

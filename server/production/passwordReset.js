@@ -64,10 +64,10 @@ export function createPasswordResets({repository,secret,linkOrigin=null,password
  }
 
  // Only an account with two-step verification is emailed: there, reading the mailbox is not enough to sign in.
- async function prepare(address){
+ async function prepare(address,by={actorIdentityId:null,operator:'self-service'}){
   const identity=await repository.findIdentityByEmail(address.toLowerCase());
   if(identity?.status!=='active'||(await repository.getMfaState(identity.identityId))?.state!=='active')return null;
-  const {token,expiresAt,recorded}=await record(identity,{withoutTwoStep:false,actorIdentityId:null,operator:'self-service',dailyLimit:EMAILED_RESETS_PER_DAY});
+  const {token,expiresAt,recorded}=await record(identity,{withoutTwoStep:false,...by,dailyLimit:EMAILED_RESETS_PER_DAY});
   return recorded?{email:identity.normalizedEmail,token,expiresAt}:null;
  }
  // Sending is outside the queue: a slow provider must not hold up the next person.
@@ -77,6 +77,13 @@ export function createPasswordResets({repository,secret,linkOrigin=null,password
  }
 
  const emailEnabled=Boolean(deliver&&linkOrigin);
+ // From the platform console: the same email to the same address. Says only whether one went out; the link is never returned.
+ async function sendForOperator({email,actorIdentityId}){
+  if(!emailEnabled)refuse('Email delivery is not set up.');
+  const message=await queued(()=>prepare(email,{actorIdentityId,operator:'platform-console'}));
+  if(message)await deliver(message);
+  return {sent:Boolean(message)};
+ }
  // Refuses a malformed request at once. The rest runs after the caller has answered, so neither the reply
  // nor its timing says whether the address has an account.
  function request(input){
@@ -101,5 +108,5 @@ export function createPasswordResets({repository,secret,linkOrigin=null,password
   return {ok:true};
  }
 
- return Object.freeze({issue,cancel,complete,request,emailEnabled,resetIdOf:token=>claimsOf(token)?.resetId??null});
+ return Object.freeze({issue,cancel,complete,request,sendForOperator,emailEnabled,resetIdOf:token=>claimsOf(token)?.resetId??null});
 }

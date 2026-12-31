@@ -34,7 +34,8 @@
 .platform-change{display:grid;gap:10px;max-width:640px}
 .platform-change p{margin:0}
 .platform-change-row td{background:var(--surface-subtle)}
-.platform-change.platform-functions{max-width:none}
+.platform-change.platform-functions,.platform-change.platform-users{max-width:none}
+.platform-users>label{max-width:640px}
 .platform-functions fieldset{border:0;border-top:1px solid var(--field-border);margin:8px 0 0;padding:8px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:4px 24px}
 .platform-functions legend{font-weight:600;font-size:.875rem;padding:0 8px 0 0}
 .platform-functions fieldset label{display:grid;grid-template-columns:minmax(0,1fr) 128px;align-items:center;gap:10px;font-weight:400}

@@ -50,6 +50,7 @@ const MEMBERSHIP_REFERENCES=Object.freeze({
  volunteer_activities:['actor_identity_id'],volunteer_requests:['actor_identity_id'],volunteer_hour_events:['actor_identity_id'],
  volunteer_self_access:['identity_id','actor_identity_id'],
  volunteer_reminder_rules:['actor_identity_id'],volunteer_reminder_preferences:['identity_id'],
+ volunteer_application_pages:['actor_identity_id'],volunteer_applications:['decided_by_identity_id'],
  event_sessions:['created_by_identity_id'],event_activities:['actor_identity_id'],event_requests:['actor_identity_id'],
  event_helper_access:['identity_id','actor_identity_id'],event_follow_ups:['actor_identity_id'],
  event_sponsorships:['actor_identity_id'],event_sponsorship_actions:['actor_identity_id'],

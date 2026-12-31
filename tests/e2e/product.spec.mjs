@@ -506,6 +506,17 @@ test('Marketing consent history requires explicit permission after suppression i
  }
 });
 
+test('A public volunteer application is approved, matched and declined at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-applications'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='VOLUNTEER_APPLICATIONS_RESULT ';
+ const proof=JSON.parse(stdout.split('\n').find(line=>line.startsWith(prefix)).slice(prefix.length));
+ assert.equal(proof.cleanup,true);
+ assert.deepEqual(proof.journeys.map(row=>row.viewport),['desktop','mobile']);
+ for(const row of proof.journeys){
+  for(const key of ['turnedOn','applied','sameReply','approved','matched','declined','viewerDenied','keyboard','noOverflow'])assert.equal(row[key],true,key);
+ }
+});
+
 test('Volunteer pages keep loaded rows and focus through paging and a failed load at desktop and mobile',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--volunteer-pages'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='VOLUNTEER_PAGES_RESULT ';

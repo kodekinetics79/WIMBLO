@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fiscalWindow,monthlySeries,paceChange,campaignProgress,pipelineStages,niceCeiling,loadGiving,loadCampaigns} from '../src/production/performanceData.js';
+import {fiscalWindow,monthlySeries,paceChange,campaignProgress,pipelineStages,niceCeiling,loadGiving,loadCampaigns,running,loadFunds} from '../src/production/performanceData.js';
 import {createFundraisingApi} from '../src/production/fundraisingApi.js';
 import {createSyntheticEvaluationClient} from '../src/production/syntheticEvaluationClient.js';
 
@@ -99,4 +99,20 @@ test('campaign goals load from the offline demo with raised cash against the goa
   assert.equal(campaigns[0].goalCents,5000000);
   assert.ok(campaigns[0].raisedCents>0);
   assert.equal(campaigns[0].remainingCents,5000000-campaigns[0].raisedCents);
+});
+
+test('a running total adds each month to the ones before and stops where the year has not reached', () => {
+  assert.deepEqual(running([{key:'a',current:100,prior:50},{key:'b',current:200,prior:0},{key:'c',current:null,prior:25}]),
+    [{key:'a',current:100,prior:50},{key:'b',current:300,prior:50},{key:'c',current:null,prior:75}]);
+});
+
+test('gifts by fund cover this fiscal year, largest first, with the small funds added together', async () => {
+  const asked=[];
+  const api={getSettings:async()=>({configured:true,fiscalYearStartMonth:7,currency:'USD'}),
+    givingSummary:async query=>{asked.push(query);return {currency:'USD',rows:[1,2,3,4,5,6,7].map(n=>({key:'f'+n,label:'Fund '+n,cashCents:n*100})).concat({key:'z',label:'Empty',cashCents:0})};}};
+  const result=await loadFunds(api,'2026-09-15',{});
+  assert.deepEqual(asked,[{groupBy:'designation',from:'2026-07-01',to:'2026-09-15'}]);
+  assert.deepEqual(result.funds.map(row=>[row.name,row.cashCents]),[['Fund 7',700],['Fund 6',600],['Fund 5',500],['Fund 4',400],['Fund 3',300],['2 other funds',300]]);
+  assert.equal(result.currency,'USD');
+  assert.deepEqual((await loadFunds({getSettings:async()=>({configured:false})},'2026-09-15',{})).funds,[]);
 });

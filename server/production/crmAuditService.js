@@ -24,11 +24,25 @@ export function createCrmAuditService({tenantPool,auditCursorSecret}={}){
  const signature=(tenantId,identityId,after)=>createHmac('sha256',auditCursorSecret)
   .update(`crm-audit/v1/${tenantId}/${identityId}/${after}`).digest('base64url');
 
- async function list(session,query={}){
+ const administrator=session=>{
   const {tenantId,identityId,membership,tenant}=session??{};
   if(!uuid.safeParse(tenantId).success||!uuid.safeParse(identityId).success||
     tenant?.status!=='active'||tenant.tenantId!==tenantId||membership?.status!=='active'||
     membership.tenantId!==tenantId||membership.identityId!==identityId||!['owner','admin'].includes(membership.role))denied();
+  return {tenantId,identityId,membership};
+ };
+
+ // What Wimblo's operators did to this workspace's members. Unlike the list below it names the member and gives the reason.
+ async function listPlatformActions(session){
+  const {tenantId}=administrator(session);
+  return tenantPool.withTransaction(tenantId,async db=>{
+   const {rows}=await db.query('SELECT audit_id::text AS id,at,action,member,reason FROM wimblo_platform.workspace_operator_actions()');
+   return {actions:rows.map(row=>({id:row.id,at:new Date(row.at).toISOString(),action:row.action,member:row.member,reason:row.reason}))};
+  },{readOnlySnapshot:true});
+ }
+
+ async function list(session,query={}){
+  const {tenantId,identityId,membership}=administrator(session);
   const parsed=controls.safeParse(query);
   if(!parsed.success)invalid();
   const limit=Number(parsed.data.limit??25),cursor=parsed.data.cursor;
@@ -57,5 +71,5 @@ export function createCrmAuditService({tenantPool,auditCursorSecret}={}){
    return {events,hasMore,nextCursor:hasMore?`${last}.${signature(tenantId,identityId,last)}`:null};
   },{readOnlySnapshot:true});
  }
- return Object.freeze({list});
+ return Object.freeze({list,listPlatformActions});
 }

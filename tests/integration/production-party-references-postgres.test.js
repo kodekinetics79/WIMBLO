@@ -176,6 +176,13 @@ function fixtures(w){
   control:control&&(p=>assert.rejects(()=>tx(async s=>{await s.query(...row(uid(),p));throw new Error('rolled back');}),/rolled back/))});
  const grant=(contact,party)=>["INSERT INTO marketing_contact_events(tenant_id,contact_id,party_id,version,contact_version,party_version,action,consent,suppressed,reason,actor_identity_id,request_id) VALUES($1,$2,$3,(SELECT coalesce(max(version),0)+1 FROM marketing_contact_events WHERE tenant_id=$1 AND contact_id=$2),1,1,'grant','granted',false,'Consent for a test',$4,$5)",[T,contact,party,A,uid()]];
  const hold=(request,party)=>["INSERT INTO party_contact_holds(tenant_id,party_id,version,held,reason,actor_identity_id,request_id,request_sha256) VALUES($1,$2,(SELECT coalesce(max(version),0)+1 FROM party_contact_holds WHERE tenant_id=$1 AND party_id=$2),true,'Asked us to stop',$3,$4,$5)",[T,party,A,request,H]];
+ // Written with triggers off: a page and a waiting application, so that the decision is the guarded write under test.
+ const applied=async(id=uid())=>{
+  await raw("INSERT INTO volunteer_application_pages(tenant_id,public_slug,status,actor_identity_id) VALUES($1,'apply-party-test','open',$2) ON CONFLICT DO NOTHING",[T,A]);
+  await raw("INSERT INTO volunteer_applications(tenant_id,application_id,status,first_name,last_name,email) VALUES($1,$2,'new','Ada','Lee',$3)",[T,id,`${id}@example.invalid`]);
+  return id;
+ };
+ const approve=(id,p)=>["UPDATE volunteer_applications SET status='approved',party_id=$3,decided_by_identity_id=$4,decided_at=now() WHERE tenant_id=$1 AND application_id=$2",[T,id,p,A]];
  return {
   // A new hold belongs on the current record; the retained one keeps its history.
   'party_contact_holds.party_id':{key:'request_id',refusal:refused('23514','party_contact_hold_conflict'),
@@ -202,6 +209,9 @@ function fixtures(w){
   'event_sponsorships.party_id':later('sponsorship_id',(id,p)=>["INSERT INTO event_sponsorships(tenant_id,event_id,sponsorship_id,party_id,title,amount_cents,currency,benefits,actor_identity_id,request_id) VALUES($1,$2,$3,$4,$6,100,'USD','[\"Logo\"]',$5,$3)",[T,event,id,p,A,`Gold ${id}`]],/Sponsor organization is unavailable/,'organization'),
   'volunteer_signups.party_id':later('signup_id',(id,p)=>["INSERT INTO volunteer_signups(tenant_id,opportunity_id,shift_id,signup_id,party_id,status,queue_number,created_by_identity_id) VALUES($1,$2,$3,$4,$5,'confirmed',(SELECT coalesce(max(queue_number),0)+1 FROM volunteer_signups WHERE tenant_id=$1 AND shift_id=$3),$6)",[T,opportunity,shift,id,p,A]],/Volunteer or opportunity is unavailable/),
   'volunteer_self_access.party_id':later('request_id',(id,p,assigned=false)=>["INSERT INTO volunteer_self_access(tenant_id,opportunity_id,identity_id,party_id,version,membership_version,assigned,reason,actor_identity_id,request_id) VALUES($1,$2,$3,$4,(SELECT coalesce(max(version),0)+1 FROM volunteer_self_access WHERE tenant_id=$1 AND opportunity_id=$2 AND identity_id=$3),1,$7,'Access for a test',$5,$6)",[T,opportunity,helper,p,A,id,assigned]],/Person is unavailable/),
+  'volunteer_applications.party_id':{key:'application_id',refusal:error=>error.detail?.pgCode==='23514'&&/Approval requires an active person/.test(error.message),
+   add:async p=>{const id=await applied();await raw(...approve(id,p));return id;},prepare:async p=>{const id=await applied();return ()=>q(...approve(id,p));},
+   control:async p=>{const id=await applied();await assert.rejects(()=>tx(async s=>{await s.query(...approve(id,p));throw new Error('rolled back');}),/rolled back/);}},
   'membership_terms.party_id':added('enrollment_id',(id,p)=>["INSERT INTO membership_terms(tenant_id,enrollment_id,version,action,plan_id,plan_version,party_id,party_version,starts_on,ends_on,reason,actor_identity_id,request_id) VALUES($1,$2,1,'enroll',$3,1,$4,1,'2025-01-01','2025-12-31','Enrolled for a test',$5,$6)",[T,id,plan,p,A,uid()]],
    /Membership requires its eligible party and plan revision/,true),
   'service_cases.party_id':added('case_id',(id,p)=>["INSERT INTO service_cases(tenant_id,case_id,version,action,queue_id,queue_version,party_id,party_version,subject,status,reason,actor_identity_id,request_id) VALUES($1,$2,1,'create',$3,1,$4,1,'Help','open','Opened for a test',$5,$6)",[T,id,queue,p,A,uid()]],

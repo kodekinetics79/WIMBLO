@@ -10,7 +10,7 @@ const share=(part,whole)=>whole>0?Math.min(100,part/whole*100):0;
 export function bars(rows){
  const longest=Math.max(0,...rows.map(row=>row.amount));
  return <ul className="perf-rows">{rows.map(row=><li key={row.key}>
-  <div className="perf-row-head"><strong>{row.name}</strong><span>{row.value}</span></div>
+  <div className="perf-row-head"><strong>{row.open?<button type="button" className="perf-link" onClick={row.open}>{row.name}</button>:row.name}</strong><span>{row.value}</span></div>
   <div className="perf-track" aria-hidden="true"><span className="perf-fill" style={{width:`${share(row.amount,row.of??longest)}%`}}/></div>
   {row.detail?<p>{row.detail}</p>:null}
  </li>)}</ul>;
