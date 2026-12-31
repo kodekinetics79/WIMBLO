@@ -28,8 +28,11 @@ const findSchema=z.object({understood:z.boolean(),type:z.enum(['person','organiz
 // addresses and "password: ...". Anything else typed there is sent, which the owner is told.
 const DATE=/(?<!\p{Nd}[-/.]?)(?:(?:19|20)\d\d([-/.])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-/.])(?:0?[1-9]|[12]\d|3[01])\2(?:19|20)\d\d)(?![-/.]?\p{Nd})/gu;
 const IBAN=/\b[A-Z]{2}\p{Nd}{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/gu;
-const LONG_NUMBER=/\p{Nd}(?:[\s.()[\]\p{Pd}/\\_|*\u00b7\u2022\u2219\u2212]{0,3}\p{Nd}){8,}/gu;
-const numbers=part=>part.replace(IBAN,'[number removed]').replace(LONG_NUMBER,'[number removed]');
+const LONG_NUMBER=/\p{Nd}(?:[\s.()[\]\p{Pd}/\\_|*\u00b7\u2022\u2219\u2212]{0,3}\p{Nd}){7,}/gu;
+// Card numbers typed with commas or colons: groups of 4-4-4-n, or 4-6-5. A list of years is left alone.
+const CARD=/(?<!\p{Nd})\p{Nd}{4}([,:]\s?)(?:\p{Nd}{4}\1\p{Nd}{4}\1\p{Nd}{1,7}|\p{Nd}{6}\1\p{Nd}{5})(?!\p{Nd})/gu;
+const card=found=>found.split(/[,:]\s?/).every(part=>/^(19|20)\d\d$/.test(part))?found:'[number removed]';
+const numbers=part=>part.replace(CARD,card).replace(IBAN,'[number removed]').replace(LONG_NUMBER,'[number removed]');
 export const redact=text=>{
  // One form for full-width and similar characters, and no invisible ones to hide a number behind.
  const clean=String(text??'').normalize('NFKC').replace(/\p{Cf}/gu,'');
@@ -38,7 +41,8 @@ export const redact=text=>{
  for(const date of clean.matchAll(DATE)){out+=numbers(clean.slice(at,date.index))+date[0];at=date.index+date[0].length;}
  return (out+numbers(clean.slice(at)))
   .replace(/[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/g,'[email removed]')
-  .replace(/\b(password|passcode|pin|cvv|cvc|secret)\b\s*(?:is|:|=)\s*\S+/gi,'$1 [removed]')
+  // With no "is", ":", "=" or dash, only a word holding a digit or symbol is taken, so "password reset" stays.
+  .replace(/\b(password|passcode|pin|cvv|cvc|secret)\b(?:\s*(?:is\b|:|=)\s*|\s+\p{Pd}\s+|\s+(?=\S*[\p{Nd}!@#$%^&*]))\S+/giu,'$1 [removed]')
   .slice(0,500);
 };
 const block=value=>`<records>\n${JSON.stringify(value).replace(/</g,'\\u003c').replace(/>/g,'\\u003e')}\n</records>`;

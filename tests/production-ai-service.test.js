@@ -92,6 +92,14 @@ test('numbers written in other digits and with other separators are removed, and
  assert.equal(redact('2026-01-02 415 555 0123 2026-03-04'),'2026-01-02 [number removed] 2026-03-04');
  assert.equal(redact('Write to ann\uff20example.org'),'Write to [email removed]');
 });
+test('short account numbers, punctuated card numbers and loosely written passwords are removed',()=>{
+ assert.equal(redact('Account 12345678 closed'),'Account [number removed] closed');
+ assert.equal(redact('Card 4111,1111,1111,1111 and 4111: 1111: 1111: 1111'),'Card [number removed] and [number removed]');
+ assert.equal(redact('Amex 3782,822463,10005'),'Amex [number removed]');
+ assert.equal(redact('Gave in 2019, 2020, 2021, 2022'),'Gave in 2019, 2020, 2021, 2022');
+ assert.equal(redact('password hunter2 and password - hunter2'),'password [removed] and password [removed]');
+ assert.equal(redact('A password reset was requested'),'A password reset was requested');
+});
 test('gifts, tasks and history are left out when the reader could not open them',async()=>{
  const noModule=setup({modules:['core']});
  await noModule.service.summarise({...ctx(),partyId:PARTY});
