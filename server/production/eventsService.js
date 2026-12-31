@@ -15,7 +15,7 @@ const ticket=z.object({name:label(80),capacity,priceMinor:z.number().int().min(0
   priceMinor===0?currency===null&&currencyScale===null:currencyScale!=null&&salesScale(currency)===currencyScale);
 const oneCurrency=tickets=>new Set(tickets.filter(t=>t.priceMinor>0).map(t=>t.currency)).size<=1;
 const update=z.object({requestId:id,expectedVersion:z.number().int().positive().max(2147483646)}).strict();
-const actions={
+export const actions={
  create:z.object({requestId:id,name:label(160),location:label(200),startsAt:instant,endsAt:instant,capacity,
   ticketTypes:z.array(ticket).min(1).max(10).refine(oneCurrency)}).strict().refine(draft=>
   draft.startsAt<draft.endsAt&&draft.ticketTypes.every(ticket=>ticket.capacity<=draft.capacity)&&

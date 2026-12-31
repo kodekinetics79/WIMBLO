@@ -161,6 +161,9 @@ try{
  }else if(process.argv.includes('--core-connection')){
   const {runCoreConnection}=await import('../tests/e2e/core-connection-workflows.mjs');
   console.log('CORE_CONNECTION_RESULT '+JSON.stringify(await runCoreConnection({root,chrome})));
+ }else if(process.argv.includes('--developer-access')){
+  const {runDeveloperAccess}=await import('../tests/e2e/developer-access.mjs');
+  console.log('DEVELOPER_ACCESS_RESULT '+JSON.stringify(await runDeveloperAccess({root,chrome})));
  }else if(process.argv.includes('--core-modules')){
   const {runCoreModules}=await import('../tests/e2e/core-module-workflows.mjs');
   console.log('CORE_MODULES_RESULT '+JSON.stringify(await runCoreModules({root,chrome})));

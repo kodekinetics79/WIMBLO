@@ -14,7 +14,7 @@ export const FUNCTIONS=Object.freeze([
  fn('core.reports','Reports','crm/reports','crm/report-schedules','crm/cross-reports'),
  fn('core.directory','Directory views and bulk changes','crm/directory'),
  fn('core.settings','Workspace settings and custom fields','crm/settings','crm/fields'),
- fn('core.connections','Outside connections','crm/connection','v1'),
+ fn('core.connections','Outside connections','crm/connection','crm/api-keys','crm/webhooks','v1'),
  fn('core.automations','Automations','automation'),
  fn('core.team','Team members, invitations and roles','auth/members','auth/invitations','auth/teams'),
  fn('sales.quotes','Quote drafts',`crm/opportunities/${P}/quote-drafts`),

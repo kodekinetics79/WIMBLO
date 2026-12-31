@@ -38,6 +38,7 @@ import {automationMigrations} from './automationMigrations.js';
 import {customConnectionMigrations} from './customConnectionMigrations.js';
 import {eventWaitlistCapacityMigrations} from './eventWaitlistCapacityMigrations.js';
 import {grantSpendingMigrations} from './grantSpendingMigrations.js';
+import {publicApiMigrations} from './publicApiMigrations.js';
 import {volunteerApplicationMigrations} from './volunteerApplicationMigrations.js';
 import {opportunityGiftMigrations} from './opportunityGiftMigrations.js';
 import {platformMigrations} from './platformMigrations.js';
@@ -6398,7 +6399,8 @@ export const MIGRATIONS=Object.freeze([
   ...functionControlMigrations(migration),
   ...opportunityGiftMigrations(migration),
   ...platformMemberMigrations(migration),
-  ...volunteerApplicationMigrations(migration)
+  ...volunteerApplicationMigrations(migration),
+ ...publicApiMigrations(migration)
 ]);
 export const SCHEMA_VERSION=MIGRATIONS[MIGRATIONS.length-1].version;
 

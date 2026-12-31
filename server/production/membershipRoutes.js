@@ -17,9 +17,9 @@ const plan=z.object({requestId:id,expectedVersion:version,name:singleLine.min(1)
 const createPlan=plan.extend({expectedVersion:z.literal(0),active:z.literal(true)});
 const attention=paging.extend({view:z.enum(ATTENTION_VIEWS)});
 const followUp=z.object({expectedVersion:version}).strict();
-const cancel=z.object({requestId:id,expectedVersion:version,reason}).strict();
-const renew=cancel.extend({planVersion:version,partyVersion:version,endsOn:date});
-const enroll=renew.omit({expectedVersion:true}).extend({planId:id,partyId:id,startsOn:date}).refine(row=>row.startsOn<=row.endsOn);
+export const cancel=z.object({requestId:id,expectedVersion:version,reason}).strict();
+export const renew=cancel.extend({planVersion:version,partyVersion:version,endsOn:date});
+export const enroll=renew.omit({expectedVersion:true}).extend({planId:id,partyId:id,startsOn:date}).refine(row=>row.startsOn<=row.endsOn);
 
 function parse(schema,input){
  const result=schema.safeParse(input);

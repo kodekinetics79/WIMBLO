@@ -4,10 +4,10 @@ import {id,version} from './marketingRoutePolicy.js';
 import {roleCheck} from './recentSignIn.js';
 
 const words=z.string().refine(value=>value.isWellFormed()).regex(/^[^<>\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]*$/u).trim().min(1).max(200);
-const creation=z.object({householdId:id,name:words,salutation:words}).strict();
-const change=z.object({name:words,salutation:words,expectedVersion:version}).strict();
-const addition=z.object({partyId:id,expectedVersion:version}).strict();
-const removal=z.object({expectedVersion:version}).strict();
+export const creation=z.object({householdId:id,name:words,salutation:words}).strict();
+export const change=z.object({name:words,salutation:words,expectedVersion:version}).strict();
+export const addition=z.object({partyId:id,expectedVersion:version}).strict();
+export const removal=z.object({expectedVersion:version}).strict();
 
 function parse(schema,input){
  const result=schema.safeParse(input);

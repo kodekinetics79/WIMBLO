@@ -38,6 +38,7 @@ const LEGACY_DUMP_TABLES=new Set(['tenants','records','users','settings','audit_
 // Merge lineage loads before the records whose guards compare people through it.
 const TENANT_DATA_TABLES=Object.freeze([...TENANT_TABLES.filter(table=>!LEGACY_DUMP_TABLES.has(table)&&table!=='crm_party_merges').flatMap(table=>table==='organizations'?[table,'crm_party_merges']:[table]),...TENANT_FOUNDATION_TABLES,...SENSITIVE_AUDIT_TABLES]);
 const TENANT_JSONB_COLUMNS=Object.freeze({
+ crm_webhook_deliveries:['data'],
  intelligence_requests:['result'],payment_requests:['result'],service_requests:['result'],membership_requests:['result'],marketing_requests:['result'],volunteer_requests:['result'],event_requests:['result'],event_sponsorships:['benefits'],
  'wimblo_platform.tenant_modules':['config'],
  'wimblo_platform.module_events':['details'],
@@ -121,6 +122,10 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
  // is untouched, and verification still checks the restored rows without masking them.
  function offlineRow(table,row){
   if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,donations_enabled:false,key_hash:null};
+  // A restored workspace sends nothing until an owner turns a webhook on again, and no old key works.
+  if(table==='crm_api_keys')return {...row,key_hash:null};
+  if(table==='crm_webhooks')return {...row,enabled:false};
+  if(table==='crm_webhook_deliveries'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   return row;
  }
@@ -167,6 +172,8 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
     if(!row||typeof row!=='object'||row.tenant_id!==tenant_id)persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" contains a row outside the selected tenant.`);
     if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||![false,undefined].includes(row.donations_enabled)||row.key_hash!==null))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
+    if((table==='crm_api_keys'&&row.key_hash!==null)||(table==='crm_webhooks'&&row.enabled!==false)||(table==='crm_webhook_deliveries'&&row.status==='pending'))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires API keys without credentials and webhooks turned off.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
     const insertRow=table==='leads'&&row.status==='converted'&&row.converted_opportunity_id
