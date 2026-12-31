@@ -39,6 +39,10 @@ import {installGiftImportRoutes} from './fundraisingImport.js';
 import {installSalesTargetRoutes} from './salesTargets.js';
 import {installSalesCatalogRoutes} from './salesCatalog.js';
 import {installCrmRoutes} from './crmRoutes.js';
+import {installAiRoutes} from './ai/aiRoutes.js';
+import {createAiService} from './ai/aiService.js';
+import {createAiRepository} from './ai/aiRepository.js';
+import {createAiModelClient} from './ai/modelClient.js';
 import {installCrmCrossReportRoutes} from './crmCrossReportRoutes.js';
 import {installHomeTotalsRoutes} from './homeTotals.js';
 import {installProductionAuthRoutes} from './authRoutes.js';
@@ -277,7 +281,7 @@ const stderrSink=line=>process.stderr.write(`${JSON.stringify(line)}\n`);
 const GIFT_IMPORT_PATHS=['/api/fundraising/gift-imports/receipt-check','/api/fundraising/gift-imports/preview','/api/fundraising/gift-imports/commit'];
 const BULK_PATHS=[...GIFT_IMPORT_PATHS,'/api/fundraising/reconciliation-export','/api/fundraising/accounting-export','/api/fundraising/accounting-export/:batchId/download','/api/fundraising/receipts/:receiptId/pdf','/api/fundraising/annual-receipts/:annualReceiptId/pdf','/api/fundraising/statements/:statementId/pdf','/api/fundraising/receipts/:receiptId/email','/api/fundraising/annual-receipts/:annualReceiptId/email','/api/grants/:grantId/evidence','/api/crm/subjects/:subjectId/documents','/api/crm/subjects/:subjectId/documents/:documentId/revisions','/api/crm/exports','/api/crm/reports/execute','/api/crm/cross-reports/:key/run','/api/crm/cross-reports/:key/export','/api/crm/report-schedules','/api/crm/directory/bulk/preview','/api/crm/directory/bulk/confirm','/api/crm/imports','/api/crm/imports/*path','/api/crm/merges','/api/crm/merges/preview'];
 
-export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,log=stderrSink,metrics=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
+export function createProductionApp({paymentProvider=disabledPaymentProvider,marketingProvider=disabledMarketingProvider,config,controlPool,tenantPool,clock=()=>new Date(),services=null,objectStoreForTenant=null,scanDocument=null,deliverInvitation=null,deliverPasswordReset=null,deliverReceipt=null,deliverCampaign=null,deliverDonorLink=null,noticeReceiver=null,aiModel=null,log=stderrSink,metrics=null,buildCommit=process.env.RENDER_GIT_COMMIT}={}){
  if(!config||config.processRole!=='web')throw new TypeError('Production application requires the web process role.');
  if(!controlPool||typeof controlPool.healthy!=='function'||!tenantPool||typeof tenantPool.healthy!=='function')throw new TypeError('Production application requires isolated control and tenant pools.');
  const renderProxy=config.network?.trustedProxyProvider==='render';
@@ -429,6 +433,14 @@ export function createProductionApp({paymentProvider=disabledPaymentProvider,mar
  if(resolved.crmDocumentService)installCrmDocumentRoutes(app,{documentService:resolved.crmDocumentService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmMergeService)installCrmMergeRoutes(app,{mergeService:resolved.crmMergeService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmService&&resolved.moduleService)installPersonSectionRoutes(app,{tenantPool,moduleService:resolved.moduleService,requireTenantSession:auth.requireTenantSession});
+ if(tenantPool&&resolved.crmService&&resolved.moduleService&&resolved.auditService){
+  const currentTime=()=>new Date(nowMs(clock));
+  const service=createAiService({repository:createAiRepository({tenantPool,auditService:resolved.auditService,clock:currentTime}),
+   model:aiModel??(config.ai?createAiModelClient({apiKey:config.ai.apiKey,...(config.ai.model?{model:config.ai.model}:{})}):null),ceiling:config.ai?.monthlyCeiling,
+   moduleService:resolved.moduleService,functionMode:resolved.functionControls?.mode,crmService:resolved.crmService,fundraisingService:resolved.fundraisingService,clock:currentTime});
+  installAiRoutes(app,{service,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication,
+   limit:rateLimit({limit:20,rejectAtCapacity:true,keyFor:req=>`identity:${req.productionSession.identityId}`})});
+ }
  if(resolved.crmDirectoryService)installCrmDirectoryRoutes(app,{directoryService:resolved.crmDirectoryService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  if(resolved.crmCustomizationService)installCrmCustomizationRoutes(app,{customizationService:resolved.crmCustomizationService,requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication});
  const connectionGuards={requireTenantSession:auth.requireTenantSession,requireCsrf:auth.requireCsrf,requireRecentAuthentication:auth.requireRecentAuthentication};

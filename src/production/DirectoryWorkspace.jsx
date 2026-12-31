@@ -5,6 +5,7 @@ import {signInAgain} from '../../shared/signInAgain.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {zonedTime} from './workspaceTime.js';
+import AiFind from './AiFind.jsx';
 import './DirectoryWorkspace.css';
 
 const PAGE = 50;
@@ -224,6 +225,8 @@ export default function DirectoryWorkspace({client, role, membership, writable =
         <p>Filter {lower(terms.person.plural)} and {lower(terms.organization.plural)}, keep private views of those filters, and change tags or lists for a whole page at once.</p>
       </div>
     </header>
+    <AiFind client={client} disabled={locked} onApply={filters => editable() && fetchRows(token, filters)}
+      labels={{type: 'Relationship type', search: 'Name', tag: 'Tag', list: 'List', person: terms.person.singular, organization: terms.organization.singular}}/>
     <form aria-label="Directory filters" onSubmit={apply}>
       <fieldset disabled={locked}>
         <legend className="sr-only">Filter relationships</legend>

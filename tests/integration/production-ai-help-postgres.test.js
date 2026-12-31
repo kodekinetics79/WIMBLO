@@ -1,0 +1,52 @@
+// AI help (migration 110) against real PostgreSQL: the owner's setting and its audit, a monthly limit that parallel requests
+// cannot pass, two tenants, what the application role may not change, and backup and restore.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createAiRepository} from '../../server/production/ai/aiRepository.js';
+import {PERSISTENCE_CODES as C} from '../../server/persistence/contract.js';
+import {mergeFixture,backup,restoresEqual,pgCode} from './partyMergeFixture.js';
+
+const since='2000-01-01T00:00:00.000Z';
+const refused=(codes,label)=>error=>codes.includes(pgCode(error))||assert.fail(`${label}: ${pgCode(error)} ${error.message}`);
+
+test('the setting, the monthly limit and the usage records stay inside their own workspace',async t=>{
+ const f=await mergeFixture(t),a=await f.world({modules:['core']}),b=await f.world({modules:['core']});
+ const repository=createAiRepository(f.deps);
+ const admin=(sql,values=[])=>f.owner.withAdminSession(s=>s.query(sql,values)).then(result=>result.rows);
+ const save=(w,over={})=>w.run(auth=>repository.saveSettings({tenantId:w.tenantId,actorIdentityId:w.identityId,auditSession:auth,enabled:true,monthlyLimit:3,expectedVersion:0,noticeVersion:1,...over}));
+ const reserve=(w,over={})=>repository.reserve(w.tenantId,{actorIdentityId:w.identityId,feature:'help',ceiling:1000,since,...over});
+
+ assert.deepEqual(await repository.settings(a.tenantId),{enabled:false,monthlyLimit:200,version:0});
+ assert.deepEqual(await reserve(a),{refused:'off'});
+ assert.deepEqual(await save(a),{enabled:true,monthlyLimit:3,version:1});
+ await assert.rejects(save(a),{code:C.CONFLICT});
+ assert.deepEqual(await repository.settings(b.tenantId),{enabled:false,monthlyLimit:200,version:0},'another workspace is unchanged');
+ const [event]=await admin("SELECT details FROM wimblo_platform.sensitive_audit WHERE tenant_id=$1 AND action='ai.settings.changed'",[a.tenantId]);
+ assert.deepEqual(event.details,{enabled:true,monthlyLimit:3,noticeVersion:1});
+
+ const taken=await Promise.all(Array.from({length:10},()=>reserve(a)));
+ assert.equal(taken.filter(row=>row.usageId).length,3,'parallel requests cannot pass the limit');
+ assert.equal(taken.filter(row=>row.refused==='limit').length,7);
+ const [first]=taken.filter(row=>row.usageId);
+ await repository.finish(a.tenantId,first.usageId,{status:'failed',inputTokens:0,outputTokens:0});
+ assert.equal(await repository.used(a.tenantId,since),2,'a failed request is not counted');
+ const {usageId}=await reserve(a);
+ await repository.finish(a.tenantId,usageId,{status:'done',inputTokens:40,outputTokens:7});
+ assert.deepEqual(await reserve(a),{refused:'limit'});
+ assert.deepEqual(await reserve(a,{ceiling:1}),{refused:'limit'},'the service ceiling also applies');
+ const usage=await repository.usage(a.tenantId);
+ assert.deepEqual([usage.months[0].requests,usage.months[0].inputUnits,usage.months[0].outputUnits],[3,40,7]);
+ assert.deepEqual(usage.members,[{identityId:a.identityId,feature:'help',requests:3}]);
+ assert.deepEqual(await repository.usage(b.tenantId),{months:[],members:[]});
+
+ for(const table of ['ai_settings','ai_usage'])assert.deepEqual(await b.q(`SELECT * FROM ${table}`),[],table+' is hidden from another workspace');
+ await assert.rejects(b.q("INSERT INTO ai_usage(tenant_id,usage_id,actor_identity_id,feature,status,created_at) VALUES($1,$2,$3,'help','started',now())",
+  [a.tenantId,randomUUID(),a.identityId]),refused(['42501'],'writing into another workspace'));
+ for(const sql of ["UPDATE ai_usage SET feature='email'",'UPDATE ai_usage SET created_at=now()','DELETE FROM ai_usage','DELETE FROM ai_settings'])
+  await assert.rejects(a.q(sql),refused(['42501'],sql));
+ const columns=(await admin("SELECT column_name FROM information_schema.columns WHERE table_name IN ('ai_usage','ai_settings') AND data_type IN ('text','jsonb','character varying') ORDER BY 1")).map(row=>row.column_name);
+ assert.deepEqual(columns,['feature','status'],'no place to keep what was asked or answered');
+
+ await restoresEqual(await backup(f,a.tenantId));
+});

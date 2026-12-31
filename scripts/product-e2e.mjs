@@ -206,6 +206,9 @@ try{
  }else if(process.argv.includes('--contact-permissions')){
   const {runContactPermissions}=await import('../tests/e2e/contact-permissions.mjs');
   console.log(`CONTACT_PERMISSIONS_RESULT ${JSON.stringify(await runContactPermissions({root,chrome}))}`);
+ }else if(process.argv.includes('--ai-help')){
+  const {runAiHelp}=await import('../tests/e2e/ai-help.mjs');
+  console.log(`AI_HELP_RESULT ${JSON.stringify(await runAiHelp({root,chrome}))}`);
  }else if(process.argv.includes('--household')){
   const {runHousehold}=await import('../tests/e2e/household.mjs');
   console.log(`HOUSEHOLD_RESULT ${JSON.stringify(await runHousehold({root,chrome}))}`);

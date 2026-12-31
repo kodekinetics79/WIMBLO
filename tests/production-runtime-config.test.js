@@ -238,3 +238,15 @@ test('campaign email is off unless set in full, and never uses the transactional
   {CAMPAIGN_EMAIL_STREAM:''},{CAMPAIGN_EMAIL_STREAM:'outbound'},{CAMPAIGN_EMAIL_STREAM:'a b'}])
   assert.throws(()=>read({...on,...bad}),/broadcast stream, not outbound/);
 });
+
+test('AI help stays off without a key, reads only web service settings, and never publishes the key',()=>{
+ const read=extra=>resolveSaasRuntimeConfig({...validEnv(),...extra},'/srv/wimblo');
+ assert.equal(read({}).ai,null);
+ assert.equal(read({PROCESS_ROLE:'worker',ANTHROPIC_API_KEY:'sk-test-not-real'}).ai,null);
+ const config=read({ANTHROPIC_API_KEY:'sk-test-not-real'});
+ assert.deepEqual(config.ai,{apiKey:'sk-test-not-real',model:null,monthlyCeiling:1000});
+ assert.equal(JSON.stringify(config.publicMetadata()).includes('sk-test'),false);
+ assert.equal(read({ANTHROPIC_API_KEY:'sk-test-not-real',AI_MODEL:'claude-sonnet-5-6',AI_MONTHLY_CEILING:'50'}).ai.monthlyCeiling,50);
+ for(const extra of [{ANTHROPIC_API_KEY:'has space'},{AI_MODEL:'other-model'},{AI_MONTHLY_CEILING:'0'}])
+  assert.throws(()=>read({ANTHROPIC_API_KEY:'sk-test-not-real',...extra}),error=>error.configuration===true);
+});
