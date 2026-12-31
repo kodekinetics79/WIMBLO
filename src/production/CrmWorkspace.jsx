@@ -11,6 +11,7 @@ import {useWording} from './wording.jsx';
 import {lower,resolveTerms} from '../../shared/organizationWording.js';
 import ScreenGuide from './ScreenGuide.jsx';
 import MenuHint from './MenuHint.jsx';
+import InstallHint from './InstallHint.jsx';
 
 const ConstituentImport=lazy(()=>import('./ConstituentImport.jsx'));
 const DirectoryWorkspace=lazy(()=>import('./DirectoryWorkspace.jsx'));
@@ -199,7 +200,7 @@ function WorkspaceTopbar({drawer,menuRef,closeDrawer,setDrawer,query,setQuery,se
    onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))clearSearch();}}
    onKeyDown={event=>{if(event.key!=='Escape')return;event.preventDefault();clearSearch();event.currentTarget.querySelector('input')?.focus();}}>
    <WorkspaceIcon name="search" size={18}/>
-   <input ref={searchRef} aria-label={`Search ${both}`} aria-keyshortcuts="Control+K Meta+K" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder={`Search ${both}`}/>
+   <input ref={searchRef} enterKeyHint="search" aria-label={`Search ${both}`} aria-keyshortcuts="Control+K Meta+K" value={query} maxLength={100} onChange={event=>setQuery(event.target.value)} placeholder={`Search ${both}`}/>
    {searchState==='loading'?<small role="status">Searching…</small>:query?null:<kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(globalThis.navigator?.platform||'')?'⌘K':'Ctrl K'}</kbd>}
    {query.trim().length>=2&&searchState==='ready'?<div className="prod-search-results">
     {!searchResults.length?<p>No matching {lower(terms.person.plural)} or {lower(terms.organization.plural)}.</p>:searchResults.map(result=><button key={result.partyId} onMouseDown={event=>event.preventDefault()} onClick={()=>{selectParty(result);navigate('people');}}><strong>{result.displayName}</strong><small>{partyKindLabel(result,terms)}</small></button>)}
@@ -502,6 +503,7 @@ export default function CrmWorkspace({client,session,memberships=[],modules=[],o
    <button className="brief-primary" onClick={()=>{navigate('people');setCreating(true);}}><WorkspaceIcon name="add"/>Add relationship</button>
   </div>:null}
  </header>
+ <InstallHint/>
  <OperatingBrief key={membershipId} client={client} navigation={labelled} role={session.membership.role} timeZone={config?.displayTimezone} locale={config?.locale}
   parties={parties} partyStatus={partyStatus} onRetryParties={loadParties} canImport={canImport} navigate={navigate} openRecord={openRecord}
   onAddRelationship={()=>{navigate('people');setCreating(true);}} onImport={()=>openImportReview('')}/>

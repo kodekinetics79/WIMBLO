@@ -7,6 +7,7 @@ import {VolunteerSelfWorkspace} from './VolunteerSelf.jsx';
 import {HelperWorkspace} from './EventHelpers.jsx';
 import CrmWorkspace from './CrmWorkspace.jsx';
 import './production.css';
+import './phone.css';
 import ScreenSuspense from './ScreenBoundary.jsx';
 import {SIGN_IN_AGAIN_MESSAGE,signInAgain} from '../../shared/signInAgain.js';
 import {WordingProvider} from './wording.jsx';
