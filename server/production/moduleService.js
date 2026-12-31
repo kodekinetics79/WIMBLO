@@ -18,7 +18,7 @@ const entry=(code,name,dependencies=[],evidence=implementation.unavailable('Oper
 };
 export const CAPABILITY_CATALOG=Object.freeze([
  entry('core','CRM Core',[],implementation.available({
-  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86','97','110'],
+  migrations:['1-22','29','30','31','32','33','34','35','36','37','38','39','40','41','86','97','113'],
   routes:['/api/crm/*','/api/auth/*','/api/modules/*','/api/v1/relationships',
    '/api/texting/settings','/api/texting/people/:partyId','/api/texting/consent','/api/texting/messages','/api/texting/inbox','/api/texting/threads'],
   tables:['parties','people','organizations','contact_points','relationships','crm_*','marketing_contact_events','party_contact_holds',
@@ -36,7 +36,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    'src/production/SalesForecast.jsx','src/production/StageHistory.jsx','src/production/OpportunityGifts.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),
  entry('marketing','Marketing',['core'],implementation.available({
-  migrations:['59','60','61','62','98','110'],routes:[
+  migrations:['59','60','61','62','98','113'],routes:[
    '/api/texting/campaigns','/api/texting/campaigns/preview','/api/texting/campaigns/:campaignId/continue',
    '/api/marketing/campaigns/:campaignId/send','/api/marketing/campaigns/:campaignId/send/continue','/api/marketing/audiences/:audienceId/excluded',
    '/api/marketing/campaigns/:campaignId/test-run','/api/marketing/campaigns/:campaignId/results',
@@ -109,7 +109,7 @@ export const CAPABILITY_CATALOG=Object.freeze([
    '/api/payments/intents/:intentId/refund','/api/payments/intents/:intentId/dispute',
    '/api/payments/intents/:intentId/release','/api/payments/intents/:intentId/loss','/api/payments/intents','/api/payments/intents/:intentId',
    '/api/payments/intents/:intentId/cancel','/api/payments/intents/:intentId/simulate'],
-  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events','payment_offline_events','giving_accounts','giving_pages','online_monthly_gifts','online_donations','online_donation_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
+  tables:['payment_intents','payment_events','payment_requests','payment_settlements','payment_postings','payment_source_events','payment_offline_events','giving_accounts','giving_paypal_apps','giving_pages','online_monthly_gifts','online_donations','online_donation_events'],ui:['src/production/PaymentsWorkspace.jsx','src/production/PaymentsSettlements.jsx','src/production/PaymentsSources.jsx','src/production/OfflinePayments.jsx'],e2e:'tests/e2e/product.spec.mjs'
  })),entry('intelligence','Intelligence',['core'],implementation.available({
   migrations:['73'],routes:['/api/intelligence/policy','/api/intelligence/priorities','/api/intelligence/priorities/:taskId'],
   tables:['intelligence_policy_events','intelligence_requests'],ui:['src/production/IntelligenceWorkspace.jsx'],e2e:'tests/e2e/product.spec.mjs'

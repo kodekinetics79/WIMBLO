@@ -7,6 +7,7 @@ import {transformSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {loadFocusModule} from './load-focus-module.js';
+import {declined} from './declined-support.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React){
@@ -235,4 +236,10 @@ const staleSignIn=()=>Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:403
 test('a stale sign-in on teams shows the shared sentence, not an owner or access warning',async()=>{
   const h=await ready(()=>{throw staleSignIn();});
   assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Only owners|Check your access/);
+});
+test('a cancelled confirmation keeps the team draft and its review',async()=>{
+  const h=await ready((path,options)=>{if(options.method)declined();return page();});
+  draft(h);await h.click('Save team');
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+  assert.ok(h.field('Save team'));assert.equal(h.field('name').props.value,' Outreach ');
 });

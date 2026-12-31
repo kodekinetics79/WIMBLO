@@ -107,7 +107,9 @@ export function createContactPermissionService(options){
    return {contactId:row.contact_id,partyId:row.party_id,type:row.type,value:row.display_value,primary:row.is_primary,
     contactVersion:row.contact_version,partyVersion:row.party_version,version:row.version??0,state,at:iso(at),
     canAllow:grantable&&!saidYes(row),...(grantable&&saidYes(row)&&row.earlier_at?{noThenYes:true}:{}),
-    canRefuse:row.consent!=='withdrawn'};
+    canRefuse:row.consent!=='withdrawn',
+    // `state` reads 'inactive' for an invalid or retired contact; a no or a block given for it still counts.
+    refused:row.suppressed===true||row.consent==='withdrawn'};
   });
   const {rows:history}=await db.query(`/*permission:history*/ SELECT * FROM (
     SELECT e.at,e.action,e.contact_id,c.display_value AS value,e.reason,e.actor_identity_id

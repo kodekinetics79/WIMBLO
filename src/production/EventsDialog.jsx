@@ -6,6 +6,7 @@ import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {currencies} from './MembershipDuesApi.js';
 import {salesScale} from '../../shared/salesMoney.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 const labels={
  create:['New event','Create event'],register:['Register attendee','Register'],cancel:['Cancel registration','Confirm cancellation'],
@@ -200,7 +201,7 @@ export default function EventsDialog({action,client,detail,registration,access,r
     else if(err.status===409)setError('This event changed or the attendee is already registered. Reload and review the roster.');
     else setError('This action is unavailable. Check your access and reload.');
    }else{
-    setPending(command);setError('Save unconfirmed. Retry the same request to check whether it was recorded.');
+    const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry the same request to check whether it was recorded.');
    }
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved(command,result);

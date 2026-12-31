@@ -1,10 +1,10 @@
-// Text messaging (110): each workspace's own provider settings, an append-only record of who agreed to be texted,
+// Text messaging (113): each workspace's own provider settings, an append-only record of who agreed to be texted,
 // text campaigns, and one row per message. The database asks the consent and daily-limit questions again at the moment
 // a message is claimed for sending, so no code path can send without them.
 // To renumber: change VERSION here and the version-pinned tests.
 import {driftCheck,patchFunction,repin} from './partyMergeMigrations.js';
 
-const VERSION=110;
+const VERSION=113;
 const PAYMENT_CHECK='OR public.wimblo_crm_import_payment_dependency(requested_party)';
 export const TEXTING_PATCHES=Object.freeze([['public.wimblo_crm_import_assert_party_reversible(uuid,uuid)',PAYMENT_CHECK,`${PAYMENT_CHECK}
       OR EXISTS (SELECT 1 FROM public.sms_messages WHERE tenant_id=requested_tenant AND party_id=requested_party)

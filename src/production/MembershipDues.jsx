@@ -11,6 +11,7 @@ import './MembershipDues.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import {zonedTime} from './workspaceTime.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 const amount=row=>row.currency+' '+formatDues(row.amountMinor,row.currency);
 const denied=err=>[401,403,404].includes(err?.status);
@@ -112,7 +113,8 @@ export function MembershipDues({client,access,enrollment,onRecovery,onRefused}){
     setView({page:view.page,manual:true,error:err.status===409?
      'The enrollment or assessment changed. Refresh enrollment and check the latest decisions.':'Check the amount, currency and reason before trying again.'});
    }else{
-    setPending({term:chosen,command});setError('Save unconfirmed. Retry the original request to verify the result.');
+    const held=notSent(err,pending);if(!held)setPending({term:chosen,command});else if(!pending)onRecovery(false);
+    setError(held||'Save unconfirmed. Retry the original request to verify the result.');
    }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;

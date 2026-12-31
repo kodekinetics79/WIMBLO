@@ -86,7 +86,7 @@ export function VolunteerSession({client,locale,timeZone,access,identityId}){
   }catch(err){
    if(signal.aborted)return;
    hold.settle();
-   const reason=[401,403].includes(err?.status)?signInAgain(err)||'Sign out and sign in again, then check your access to '+volunteer+'.':
+   const reason=[401,403].includes(err?.status)||signInAgain(err)?signInAgain(err)||'Sign out and sign in again, then check your access to '+volunteer+'.':
     err?.status===404?'This opportunity is unavailable.':`Could not verify the ${lower(volunteer)} schedule. Reload to try again.`;
    setView({key,saved,error:(saved?'Change accepted. Reload to verify the latest schedule. ':'')+reason});
   }finally{if(flight.current===controller)flight.current=null;}

@@ -7,6 +7,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {eventAccess} from '../src/production/EventsApi.js';
 import {createEventGiftsApi} from '../src/production/EventGiftsApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 const bundles=new Map();
 function load(source,react){
@@ -213,4 +214,13 @@ test('a later page that became empty goes back a page, and the totals say they i
  emptied=true;await h.click('Refresh gifts');
  assert.match(h.calls.filter(c=>!c.path.includes('/sponsorships')).at(-1).path,/page=1$/);
  assert.match(h.html(),/Ada Giver/);assert.doesNotMatch(h.html(),/No gifts linked/);
+});
+
+test('a gift link not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const choose=async h=>{await h.mount();await h.type('search','Ada');await h.click('Search');await h.click('Ada GiverRecord ID '+partyId);
+  await h.choose(offered.giftId);await h.submit();};
+ const {h}=giftDialog({action:'link'},answers(declined));await choose(h);saysNotSent(h.html());
+ let tries=0;
+ const lost=giftDialog({action:'link'},answers(()=>++tries===1?fail(503):declined()));
+ await choose(lost.h);await lost.h.submit();saysStillUnconfirmed(lost.h.html());assert.match(lost.h.html(),/Retry save/);
 });

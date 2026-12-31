@@ -266,8 +266,8 @@ export default function LeadDesk({client,pipeline,onConverted,onDraftStateChange
      {!stageAvailable?<option value="" disabled>Choose an open stage</option>:null}
      {stages.map(s=><option key={s.stageId} value={s.stageId}>{s.name}</option>)}</select></label>
     <label>Expected value<input name="leadAmount" inputMode="decimal" required maxLength={20} placeholder={salesScale(draft.currency.trim().toUpperCase())===null?undefined:formatSalesAmount(0,draft.currency.trim().toUpperCase())} disabled={locked} value={draft.amount} onChange={e=>update({amount:e.target.value})}/></label>
-    <label>Currency<input name="leadCurrency" aria-describedby="lead-currency-help" required maxLength={3} disabled={locked} value={draft.currency} onChange={e=>update({currency:e.target.value})}/></label>
-    <label>Probability (%)<input name="leadProbability" type="number" min="0" max="100" step="1" required disabled={locked} value={draft.probability} onChange={e=>update({probability:e.target.value})}/></label>
+    <label>Currency<input name="leadCurrency" autoCapitalize="characters" autoCorrect="off" aria-describedby="lead-currency-help" required maxLength={3} disabled={locked} value={draft.currency} onChange={e=>update({currency:e.target.value})}/></label>
+    <label>Probability (%)<input name="leadProbability" type="number" inputMode="numeric" min="0" max="100" step="1" required disabled={locked} value={draft.probability} onChange={e=>update({probability:e.target.value})}/></label>
     <label>Expected close date<input name="leadCloseDate" type="date" required disabled={locked} value={draft.closeDate} onChange={e=>update({closeDate:e.target.value})}/></label>
     <button type="submit" disabled={listLocked||stale||needsPipelineRefresh||!party||!stageAvailable}>Create lead</button>
     {hasDraft?<button type="button" className="lead-secondary" disabled={locked} onClick={clearDraft}>Discard lead draft</button>:null}

@@ -64,6 +64,7 @@ function visibility(){
 
 
 import {createReminderApi,ruleCommand,preferenceCommand,verifyReminder} from '../src/production/VolunteerReminderApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 const rule={shiftId,version:0,enabled:false,leadMinutes:null};
 const enabled={shiftId,version:1,enabled:true,leadMinutes:4320};
@@ -245,4 +246,10 @@ test('the start-time timer also covers the just-saved rule that is not on the lo
  finally{globalThis.setTimeout=timeout;delete globalThis.window;}
  assert.equal(delays.length,1);
  assert.ok(delays[0]<=24*60*60000,String(delays[0]));
+});
+test('a reminder change not sent because confirmation was cancelled is released and is not called unconfirmed',async()=>{
+ const pendingWrite={current:null},open=reply=>setup('ReminderDialog',reply,{opportunity,preference,pendingWrite,onSaved(){}});
+ const h=open(declined);await h.submit();saysNotSent(h.html());assert.equal(pendingWrite.current,null);
+ const lost=open(n=>n===1?fail(0):declined());
+ await lost.submit();await lost.submit();saysStillUnconfirmed(lost.html());assert.ok(pendingWrite.current);
 });

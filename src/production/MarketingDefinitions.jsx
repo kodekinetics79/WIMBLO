@@ -8,7 +8,7 @@ import {centsToDecimal,formatMoney} from './fundraisingMoney.js';
 import './MarketingDefinitions.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 const partyNames=({person,organization})=>({all:`${person.plural} and ${lower(organization.plural)}`,person:person.plural,organization:organization.plural});
 const criteria='Only active CRM records matching every filter are included. Enter exact tag and list names without commas. A name that does not exist matches no one. Leave all filters open to include every eligible record.';
@@ -67,7 +67,7 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
    if(err?.status===400){
     setPending(null);setError('Check the fields before submitting again.');
    }else{
-    setPending(command);setError('Save unconfirmed. Retry the original request to verify the result.');
+    const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry the original request to verify the result.');
    }
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
@@ -112,7 +112,7 @@ export function DefinitionDialog({client,access,kind,row,approve,recovery,onSave
 }
 
 function failure(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
  if(status===404)return 'This record is unavailable. Reload the list to review current records.';
  if(status===409)return 'This record changed or conflicts with another revision. Reload the latest list before continuing.';
  return 'Could not verify Marketing data. Reload to try again.';

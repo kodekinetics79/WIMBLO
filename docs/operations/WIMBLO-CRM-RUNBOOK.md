@@ -241,6 +241,44 @@ Not yet done against a real Stripe test account. Do it before `GIVING_MONTHLY=on
 7. On the charity's account, add a subscription that is not from Wimblo to the same Stripe customer. Confirm what the portal shows of it.
 8. Suspend Payments, then stop a gift as an administrator.
 
+## Online giving with PayPal (sandbox only)
+
+No new PayPal gifts unless the web process has `PAYPAL_GIVING=sandbox`. Empty or `off` switches new gifts off; any other value stops the web from starting. Wimblo calls only PayPal's sandbox. Schema 110 must be in place first, and `APP_ORIGIN` must be a public https address, because PayPal reports to it. It works with or without the Stripe settings; monthly gifts also need `GIVING_MONTHLY=on`.
+
+Switching it off stops new gifts only: giving pages stop offering PayPal and an approved order is not captured. PayPal's webhook keeps being accepted (while `MFA_ENCRYPTION_KEY` is set), monthly gifts already running can still be stopped, and a workspace that connected PayPal keeps its settings.
+
+Each charity uses its own PayPal REST app, so the money is taken on its own account. PayPal's platform (partner) onboarding is not used: it needs PayPal's approval of Wimblo first.
+
+### Setting up a workspace
+
+1. In the PayPal developer dashboard, the charity makes a sandbox REST app for its business account. For monthly gifts the account needs subscriptions.
+2. A giving page's currency must be one PayPal takes with two decimals (not HUF, TWD or JPY), or PayPal is not offered on that page.
+3. An owner or administrator opens Payments, Online giving, PayPal, enters the client ID and secret, and saves. Wimblo tries them with PayPal and registers `<APP_ORIGIN>/api/give/paypal/webhook/<account>` itself; nothing is saved if either fails.
+
+The secret is stored encrypted with a key derived from `MFA_ENCRYPTION_KEY` and is never shown again. Enter the keys again to change the secret. The app (client ID) cannot be replaced once money has been taken through it; a checkout nobody finished does not count, but for six hours after a supporter starts paying the app can be neither replaced nor disconnected. A backup holds neither the secret nor the webhook ID: after a restore, or after changing `MFA_ENCRYPTION_KEY`, enter the keys again before supporters pay.
+
+**Disconnect PayPal** (same screen) forgets the secret and the webhook ID. It is refused while a monthly PayPal gift is active or failing: stop those first. Afterwards Wimblo no longer learns of refunds or disputes for gifts already made, so check PayPal for them. The webhook registered at PayPal is not deleted there; the charity can remove it in the developer dashboard.
+
+### How it behaves
+
+- The server creates every order and checks the amount and currency PayPal reports. Coming back from PayPal takes the money; only PayPal's verified webhook marks a donation as paid. The approval webhook also takes it for a supporter who never came back.
+- Paid donations wait under "Waiting to be recorded" like card gifts, and staff record each one. PayPal gifts are recorded with payment method "credit card".
+- A refund, reversal or dispute moves the donation to "Needing review". Wimblo changes no gift by itself; staff correct it under Fundraising. A dispute over several payments moves each of them.
+- A refund or dispute that matches no donation is logged as `giving_invoice_rejected` with reason `unmatched_refund` or `unmatched_dispute`. Look it up in PayPal.
+- A declined payment sends the supporter back to PayPal to pay another way. The "Thank you" page appears only once PayPal has taken the money.
+- A failure at PayPal answers as "unavailable"; PayPal sends its webhooks again. Each account takes 300 webhooks in 5 minutes from one address, and answers 429 beyond that.
+- Staff stop a monthly gift as for Stripe. A supporter stops it in PayPal (`/give/<page>/manage` leads to PayPal's automatic payments page), or from the donor portal.
+
+### Sandbox checklist
+
+Not yet done against PayPal's real sandbox; only a stand-in has been used.
+
+1. Save the keys and give once with a sandbox buyer. One donation appears.
+2. Close the browser right after approving at PayPal. The donation still appears.
+3. Refund it in PayPal. It moves to "Needing review".
+4. Give monthly, then stop it from Wimblo and, with a second gift, from PayPal.
+5. Resend a webhook from the developer dashboard. Nothing is counted twice.
+
 ## Campaign email
 
 Off unless the web process has `CAMPAIGN_EMAIL_DELIVERY=email`. It then also needs all three of these, or the web does not start:

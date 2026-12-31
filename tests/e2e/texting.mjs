@@ -78,6 +78,7 @@ export async function runTexting({root,chrome}){
    const created=responseFor(page,'/api/crm/people','POST');
    await add.getByRole('button',{name:'Create relationship',exact:true}).click();
    await created;
+   await page.locator('[data-action="contact"]').click();
    const contactForm=page.getByRole('form',{name:'Add contact',exact:true});
    await contactForm.getByLabel('Contact type',{exact:false}).selectOption('phone');
    await contactForm.getByLabel('Contact value',{exact:true}).fill(PHONE);await contactForm.getByLabel('Primary contact').check();

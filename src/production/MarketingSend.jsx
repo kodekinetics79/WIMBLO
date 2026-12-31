@@ -4,9 +4,10 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {OUTCOMES,SKIP_REASONS,canContinue,canSend,createSendApi,sendCommand} from './MarketingSendApi.js';
 import {NO_EMAIL_PROVIDER} from '../../shared/providerNotices.js';
 import {zonedTime} from './workspaceTime.js';
+import {notSent,signInAgain} from '../../shared/signInAgain.js';
 
 const denied=err=>[401,403,404].includes(err?.status);
-const refusal=(err,otherwise)=>err?.code==='CONFLICT_REFUSED'?err.message:otherwise;
+const refusal=(err,otherwise)=>err?.code==='CONFLICT_REFUSED'?err.message:signInAgain(err)||otherwise;
 const STOPPED={
  notSent:'The email provider refused a message, so sending stopped. That message can be tried again. If this keeps happening, ask your administrator to check the email settings.',
  unconfirmed:'The email provider did not answer, so sending stopped. That message may have arrived, so it is never sent again.'
@@ -74,7 +75,8 @@ export default function MarketingSend({client,access,campaign,current,onRecovery
     if(denied(err)){setFields(null);onRefused(err.status,err);return;}
     setError(refusal(err,'Check the fields, or reload the campaign, before sending.'));return;
    }
-   setPending(command);setError('Not confirmed. Retry to check: the same request cannot send twice.');return;
+   const held=notSent(err,pending);if(!held)setPending(command);else if(!pending)onRecovery(false);
+   setError(held||'Not confirmed. Retry to check: the same request cannot send twice.');return;
   }
   if(signal.aborted)return;
   setBusy(false);setPending(null);setFields(null);return run(started.sendId);

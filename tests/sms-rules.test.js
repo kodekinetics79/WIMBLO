@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {alsoNeeded,functionFor} from '../server/production/functionCatalog.js';
+import {textingMigrations} from '../server/persistence/textingMigrations.js';
+import {CAPABILITY_CATALOG} from '../server/production/moduleService.js';
 import {estimate,keywordOf,quietAt,segments,toE164,withStopNotice} from '../shared/sms.js';
 
 test('Phone numbers become E.164 or nothing',()=>{
@@ -54,4 +56,9 @@ test('A campaign message always says how to opt out',()=>{
 test('Turning texting off stops campaigns too',()=>{
  assert.deepEqual(alsoNeeded('/api/texting/campaigns/x/continue'),['core.texting']);
  assert.equal(functionFor('/api/texting/campaigns').key,'marketing.texting');
+});
+
+test('The capability catalog names the migration that adds texting',()=>{
+ const [{version}]=textingMigrations((version,name,statements)=>({version,name,statements}));
+ for(const code of ['core','marketing'])assert.ok(CAPABILITY_CATALOG.find(item=>item.code===code).implementation.migrations.includes(String(version)),code);
 });

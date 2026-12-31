@@ -8,6 +8,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {loadFocusModule} from './load-focus-module.js';
 import * as workspaceTime from '../src/production/workspaceTime.js';
+import {declined} from './declined-support.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React){
@@ -277,4 +278,10 @@ test('a reply that changes more than the donation permission is not believed, an
   const missing=await ready(api({...active,donationsEnabled:undefined}));assert.match(missing.html(),/role="alert"/);
   const old=await ready(api({...active,expiresAt:'2020-01-01T00:00:00.000Z'}));assert.equal(old.field('Allow donations').props.disabled,true);
   for(const connection of [null,{...active,enabled:false}])assert.equal((await ready(api(connection))).field('Allow donations'),null);
+});
+test('a cancelled confirmation leaves the connection and the reviewed change on screen',async()=>{
+  const h=await ready(api(active,{write:declined}));
+  await confirm(h,'Rotate credential');
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+  assert.ok(h.field('Confirm change'));assert.ok(h.field('Rotate credential'));
 });

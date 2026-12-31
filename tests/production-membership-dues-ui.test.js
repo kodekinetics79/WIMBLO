@@ -7,6 +7,7 @@ import React from 'react';
 import {zonedTime} from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {duesCommand,createDuesApi,formatDues} from '../src/production/MembershipDuesApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='MembershipWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -210,4 +211,12 @@ test('dues times follow the workspace zone and language while term days stay as 
   assert.ok(html.includes(zonedTime(at,timeZone,locale)),timeZone);assert.doesNotMatch(html,/ UTC/);
   assert.ok(html.includes(term.startsOn+' through '+term.endsOn+' inclusive'),timeZone);
  }
+});
+test('a dues change not sent because confirmation was cancelled releases the enrollment and is not called unconfirmed',async()=>{
+ const locks=[];
+ const h=panel((path,o,n)=>n===1?dues():declined(),{onRecovery:v=>locks.push(v)});
+ await h.mount();h.click('Assess dues');fill(h);await h.submit();saysNotSent(h.html());assert.equal(locks.at(-1),false);
+ const lost=panel((path,o,n)=>n===1?dues():n===2?fail(503):declined(),{onRecovery:v=>locks.push(v)});
+ await lost.mount();lost.click('Assess dues');fill(lost);await lost.submit();await lost.submit();
+ saysStillUnconfirmed(lost.html());assert.equal(locks.at(-1),true);assert.match(lost.html(),/Retry save/);
 });

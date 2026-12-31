@@ -34,10 +34,10 @@ form.addEventListener('submit',async event=>{
  let message='The payment page could not be opened. You have not been charged. Please try again.';
  try{
   const response=await fetch('/api/give/'+form.dataset.slug+'/checkout',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({donorName,donorEmail,amountMinor,frequency:form.frequency?.value})});
+   body:JSON.stringify({donorName,donorEmail,amountMinor,frequency:form.frequency?.value,payWith:form.elements?.payWith?.value})});
   if(response.ok){
    const {url}=await response.json();
-   if(String(url).startsWith('https://checkout.stripe.com/'))return location.assign(url);
+   if(['https://checkout.stripe.com/','https://www.sandbox.paypal.com/'].some(site=>String(url).startsWith(site)))return location.assign(url);
   }
   message=failures[response.status]??message;
   if(response.status===400){

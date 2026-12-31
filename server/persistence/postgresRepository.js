@@ -121,6 +121,7 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
  // is untouched, and verification still checks the restored rows without masking them.
  function offlineRow(table,row){
   if(table==='crm_connections')return {...row,enabled:false,notices_enabled:false,donations_enabled:false,key_hash:null};
+  if(table==='giving_paypal_apps')return {...row,client_secret_sealed:null,webhook_id:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
   // A restored copy must not text anyone: it may not know who has said STOP since the backup.
   if(table==='sms_settings')return {...row,enabled:false};
@@ -170,6 +171,8 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
     if(!row||typeof row!=='object'||row.tenant_id!==tenant_id)persistenceFail(PERSISTENCE_CODES.INVALID,`Tenant backup table "${table}" contains a row outside the selected tenant.`);
     if(table==='crm_connections'&&(row.enabled!==false||row.notices_enabled!==false||![false,undefined].includes(row.donations_enabled)||row.key_hash!==null))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
+    if(table==='giving_paypal_apps'&&(row.client_secret_sealed!==null||row.webhook_id!==null))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a PayPal connection without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
     if(table==='sms_settings'&&row.enabled!==false||table==='sms_messages'&&['queued','not_sent'].includes(row.status))

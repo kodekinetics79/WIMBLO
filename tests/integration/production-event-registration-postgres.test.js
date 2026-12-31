@@ -188,7 +188,7 @@ test('an upgrade from 103 frees the places and keeps who may run the public func
   WHERE proname IN ('wimblo_crm_event_page','wimblo_crm_event_online_guard') ORDER BY proname`);
  const before=await guards();
  assert.deepEqual(await available(repository,page.slug),[0,4]);
- assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[104,105,106,107,108,109,110]);
+ assert.deepEqual((await f.migrate()).applied.map(entry=>entry.version),[104,105,106,107,108,109,110,111,112,113]);
  assert.deepEqual(await guards(),before);
  assert.deepEqual(await available(repository,page.slug),[0,8]);
  assert.equal((await ask()).status,'confirmed');

@@ -15,6 +15,8 @@ export const FUNCTIONS=Object.freeze([
  fn('core.directory','Directory views and bulk changes','crm/directory'),
  fn('core.settings','Workspace settings and custom fields','crm/settings','crm/fields'),
  fn('core.connections','Outside connections','crm/connection','v1'),
+ fn('core.assistant','AI help','ai'),
+ fn('core.sso','Single sign-on','crm/sso'),
  fn('core.automations','Automations','automation'),
  fn('marketing.texting','Text campaigns','texting/campaigns'),
  fn('core.texting','Text messaging','texting'),

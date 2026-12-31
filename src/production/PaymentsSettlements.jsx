@@ -5,7 +5,7 @@ import FundraisingDialog from './FundraisingDialog.jsx';
 import {accessFor,createPaymentsApi,currencies,formatMoney} from './PaymentsApi.js';
 import {amountLabels,checkMatch,createSettlementsApi,settlementCommand,verifyReceipt} from './PaymentsSettlementApi.js';
 import {salesScale} from '../../shared/salesMoney.js';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 import {zonedTime} from './workspaceTime.js';
 
 const titles={create:'New practice payout',match:'Match a payment',unmatch:'Remove match',post:'Mark payout final'};
@@ -15,7 +15,7 @@ const changes={create:'Recorded',match:'Matched',unmatch:'Match removed',post:'M
 const money=(row,key)=>formatMoney({...row,amountMinor:row[key+'Minor']});
 const date=(stamp,access)=><time dateTime={stamp}>{zonedTime(stamp,access.timeZone,access.locale)}</time>;
 function failure(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
  if(status===409||status===404)return 'The payout, payment setup or practice payment changed. Reload and review the latest records.';
  return 'Unable to check practice payout details. Reload to try again.';
 }
@@ -152,7 +152,10 @@ export function SettlementDialog({action,client,access,provider,row,source,recov
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
     return onDenied(err.status,err);
    }
-   setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');
+   // A first request refused for an old sign-in was not sent, so there is nothing to recover.
+   const held=notSent(err,pending);
+   if(!held)setPending(command);else if(!pending&&recoveryRef?.current?.command===command)recoveryRef.current=null;
+   setError(held||'Save unconfirmed. Retry this exact request to verify the result.');
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
  }
  const back=<button type="button" className="prod-secondary" onClick={close}>{busy||pending?'Keep for retry':'Go back'}</button>;

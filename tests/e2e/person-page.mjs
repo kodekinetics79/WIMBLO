@@ -54,11 +54,13 @@ export async function runPersonPage({root,chrome}){
     const activity=page.getByRole('form',{name:'Record activity',exact:true});
     for(let number=1;number<=6;number++){
      const saved=responseFor(page,`/api/crm/subjects/${party.partyId}/activities`,'POST');
-     await activity.getByLabel('Confirmed summary').fill(`Visit ${number}`);await activity.getByRole('button',{name:'Record activity',exact:true}).click();
+     await page.locator('[data-action="activity"]').click();
+     await activity.getByLabel('What happened?').fill(`Visit ${number}`);await activity.getByRole('button',{name:'Record activity',exact:true}).click();
      assert.equal((await saved).status(),201);
      await section('Timeline').getByRole('listitem').filter({hasText:`Visit ${number}`}).first().waitFor();
      // A second kind of entry in the middle, so rows of one kind are not simply matched by position.
      if(number===3){
+      await page.locator('[data-action="note"]').click();
       const note=page.getByRole('form',{name:'Write note',exact:true}),noted=responseFor(page,`/api/crm/subjects/${party.partyId}/notes`,'POST');
       await note.getByLabel('Note title').fill('Follow-up');await note.getByLabel('Note body').fill('Call back.');await note.getByRole('button',{name:'Save note',exact:true}).click();
       assert.equal((await noted).status(),201);

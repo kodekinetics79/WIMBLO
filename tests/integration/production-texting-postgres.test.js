@@ -1,4 +1,4 @@
-// Text messaging (migration 110): consent asked at send time, STOP/START/HELP, signed webhooks, quiet hours, the daily
+// Text messaging (migration 113): consent asked at send time, STOP/START/HELP, signed webhooks, quiet hours, the daily
 // limit, no second send, campaigns, merge, import reversal and backup. The provider is always a fake.
 import test from 'node:test';
 import assert from 'node:assert/strict';

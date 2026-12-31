@@ -228,6 +228,16 @@ test('online giving is off without its keys and refuses anything but Stripe test
  assert.equal(read({...keys,PROCESS_ROLE:'worker'}).giving,null);
 });
 
+test('PayPal giving is off unless switched on, and the sandbox is the only value',()=>{
+ const read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
+ for(const PAYPAL_GIVING of [undefined,'','off'])assert.equal(read({PAYPAL_GIVING}).paypalGiving,null);
+ assert.deepEqual(read({PAYPAL_GIVING:'sandbox'}).paypalGiving,{monthly:false});
+ assert.deepEqual(read({PAYPAL_GIVING:'sandbox',GIVING_MONTHLY:'on'}).paypalGiving,{monthly:true});
+ for(const over of [{PAYPAL_GIVING:'live'},{PAYPAL_GIVING:'on'},{PAYPAL_GIVING:'sandbox',GIVING_MONTHLY:'yes'}])
+  assert.throws(()=>read(over),error=>error.configuration===true);
+ assert.equal(read({PAYPAL_GIVING:'sandbox',PROCESS_ROLE:'worker'}).paypalGiving,null);
+});
+
 test('campaign email is off unless set in full, and never uses the transactional stream',()=>{
  const read=over=>resolveSaasRuntimeConfig({...validEnv(),...over},'/srv/wimblo');
  const on={CAMPAIGN_EMAIL_DELIVERY:'email',POSTMARK_SERVER_TOKEN:'synthetic-postmark-token',CAMPAIGN_EMAIL_FROM:'news@wimblo.example',CAMPAIGN_EMAIL_STREAM:'broadcast'};
@@ -237,4 +247,16 @@ test('campaign email is off unless set in full, and never uses the transactional
  for(const bad of [{POSTMARK_SERVER_TOKEN:''},{POSTMARK_SERVER_TOKEN:'POSTMARK_API_TEST'},{CAMPAIGN_EMAIL_FROM:''},{CAMPAIGN_EMAIL_FROM:'a@b.example\r\nBcc: x@y.example'},
   {CAMPAIGN_EMAIL_STREAM:''},{CAMPAIGN_EMAIL_STREAM:'outbound'},{CAMPAIGN_EMAIL_STREAM:'a b'}])
   assert.throws(()=>read({...on,...bad}),/broadcast stream, not outbound/);
+});
+
+test('AI help stays off without a key, reads only web service settings, and never publishes the key',()=>{
+ const read=extra=>resolveSaasRuntimeConfig({...validEnv(),...extra},'/srv/wimblo');
+ assert.equal(read({}).ai,null);
+ assert.equal(read({PROCESS_ROLE:'worker',ANTHROPIC_API_KEY:'sk-test-not-real'}).ai,null);
+ const config=read({ANTHROPIC_API_KEY:'sk-test-not-real'});
+ assert.deepEqual(config.ai,{apiKey:'sk-test-not-real',model:null,monthlyCeiling:1000});
+ assert.equal(JSON.stringify(config.publicMetadata()).includes('sk-test'),false);
+ assert.equal(read({ANTHROPIC_API_KEY:'sk-test-not-real',AI_MODEL:'claude-sonnet-5-6',AI_MONTHLY_CEILING:'50'}).ai.monthlyCeiling,50);
+ for(const extra of [{ANTHROPIC_API_KEY:'has space'},{AI_MODEL:'other-model'},{AI_MONTHLY_CEILING:'0'}])
+  assert.throws(()=>read({ANTHROPIC_API_KEY:'sk-test-not-real',...extra}),error=>error.configuration===true);
 });

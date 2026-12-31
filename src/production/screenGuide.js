@@ -85,6 +85,7 @@ export function screenGuide(terms){
     press('Review invitation','WorkspaceInvitations.jsx',{then:'after typing their email address'}),
     say('Check the details, then confirm with “Send invitation” (or “Create link”).')],{roles:['owner']})
   ]},
+  'ai-help':{short:'Drafts and answers',about:'AI help that drafts notes and answers questions about Wimblo, once the owner turns it on.',tasks:[]},
   security:{short:'Your password and sign-in',about:'Your own name, password and sign-in protection.',tasks:[]},
   'accept-invitation':{short:'Join another workspace',about:'Use an invitation to join another organization’s workspace.',tasks:[]}
  };
