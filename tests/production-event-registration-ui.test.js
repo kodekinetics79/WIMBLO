@@ -76,6 +76,12 @@ test('a closed event still lets staff add and release the people who registered'
  assert.match(close,/3 public registrations are not yet added/);
 });
 
+test('a free place whose email link was not opened yet says so, and staff can only release it',()=>{
+ const waiting=online({name:'Jo Park',status:'held',paid:false,amountMinor:0,currency:null,currencyScale:null});
+ const text=html('staff',{online:[waiting]});
+ assert.match(text,/Waiting for email confirmation/);assert.doesNotMatch(text,/Payment not finished|>Add to event</);assert.match(text,/>Release place</);
+});
+
 test('the daily limit is shown and can be changed',()=>{
  assert.match(html('owner'),/Change daily limit/);
  const command=eventCommand('public-page',detail,{status:'open'},{dailyLimit:'500'});

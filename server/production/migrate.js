@@ -66,7 +66,7 @@ export async function assertRuntimeRoleHardening(session,{tenant,control}){
    'wimblo_platform.membership_role(uuid,uuid)',
    'wimblo_platform.object_lifecycle_update(uuid,text,integer,text,text,boolean,date,timestamp with time zone)'
   ],
-  [roles[1]]:['wimblo_platform.function_controls(uuid)','wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)','wimblo_platform.platform_workspace_members(uuid,uuid,text)','wimblo_platform.platform_member_action(uuid,text,uuid,uuid,text,text)','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']
+  [roles[1]]:['wimblo_platform.function_controls(uuid)','wimblo_platform.platform_set_function_control(uuid,uuid,text,text,text)','wimblo_platform.platform_workspace_members(uuid,uuid,text)','wimblo_platform.platform_member_action(uuid,text,uuid,uuid,text,text)','wimblo_platform.tenant_state(uuid)','wimblo_platform.runnable_tenant_ids()','wimblo_platform.due_tenant_ids(text[],boolean,boolean)','wimblo_platform.dead_letter_count()','wimblo_platform.lock_first_owner_workspace(uuid)','wimblo_platform.platform_workspaces(uuid)','wimblo_platform.platform_set_workspace_status(uuid,uuid,integer,text,text)']
  };
  const {rows:functions}=await session.query(`SELECT requested.role_name,n.nspname||'.'||p.proname||'('||replace(oidvectortypes(p.proargtypes),', ', ',')||')' AS signature
    FROM unnest($1::text[]) requested(role_name)

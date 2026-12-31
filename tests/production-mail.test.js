@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor,createReceiptMailer,receiptDeliveryFor,campaignDeliveryFor,createDonorLinkMailer,donorLinkDeliveryFor} from '../server/production/mail.js';
+import {createInvitationMailer,invitationDeliveryFor,createPasswordResetMailer,passwordResetDeliveryFor,createReceiptMailer,receiptDeliveryFor,campaignDeliveryFor,createDonorLinkMailer,donorLinkDeliveryFor,createRegistrationLinkMailer,registrationLinkDeliveryFor} from '../server/production/mail.js';
 
 const invite={email:'new@example.test',token:'abc.def~1',expiresAt:'2026-12-30T10:00:00.000Z'};
 const mailer=(fetch,log=()=>{})=>createInvitationMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',fetch,log});
@@ -122,4 +122,16 @@ test('a donor sign-in email names the organization and carries the link in the f
  assert.ok(body.TextBody.includes('ends after 15 minutes'));
  assert.deepEqual([body.TrackOpens,body.TrackLinks],[false,'None']);
  assert.equal(donorLinkDeliveryFor({}),null);
+});
+
+test('a registration email names the event, carries the link in the fragment and repeats nothing the registrant typed',async()=>{
+ const calls=[],send=createRegistrationLinkMailer({apiToken:'server-token',from:'no-reply@wimblo.example',linkOrigin:'https://app.wimblo.example',
+  fetch:async(url,init)=>{calls.push(JSON.parse(init.body));return {ok:true,json:async()=>({ErrorCode:0})};},log:()=>{}});
+ await send({email:'sam@example.test',token:'T'.repeat(43),eventName:'Spring\r\nGala',slug:'gala-0123456789ab',name:'Buy now http://spam.example'});
+ const [body]=calls;
+ assert.equal(body.To,'sam@example.test');assert.equal(body.Subject,'Confirm your place: Spring Gala');
+ assert.ok(body.TextBody.includes(`https://app.wimblo.example/register/gala-0123456789ab/confirm#confirm=${'T'.repeat(43)}\n`));
+ assert.match(body.TextBody,/30 minutes/);assert.ok(!JSON.stringify(body).includes('spam'));
+ assert.deepEqual([body.TrackOpens,body.TrackLinks],[false,'None']);
+ assert.equal(registrationLinkDeliveryFor({}),null);
 });

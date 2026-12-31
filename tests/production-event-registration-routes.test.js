@@ -1,8 +1,10 @@
 // Public event registration over HTTP: the real application, routes, services and connector, with stand-in records and Stripe.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
 import {once} from 'node:events';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import Stripe from 'stripe';
 import {createProductionApp} from '../server/production/app.js';
 import {createGivingService} from '../server/production/giving/givingService.js';
@@ -26,15 +28,23 @@ function records(){
   async publicPage(slug){calls.push(['publicPage',slug]);return slug==='gala'?structuredClone(page):null;},
   async reserve(input){
    calls.push(['reserve',input]);
-   assert.deepEqual(Object.keys(input).sort(),['email','name','requestKey','slug','tenantId','ticketTypeId']);
+   const {confirmationSha256=null,...rest}=input;
+   assert.deepEqual(Object.keys(rest).sort(),['email','name','requestKey','slug','tenantId','ticketTypeId']);
    if(state.full)throw Object.assign(new Error('secret detail'),{code:C.CONFLICT,status:409,detail:{constraint:'event_online_full'}});
    const prior=[...rows.values()].find(row=>row.requestKey===input.requestKey);
    if(prior)return {...prior,replayed:true};
    const ticket=tickets.find(t=>t.ticketTypeId===input.ticketTypeId);
    if(!ticket)persistenceFail(C.NOT_FOUND,'missing');
-   const row={onlineId:randomUUID(),requestKey:input.requestKey,status:ticket.priceMinor?'held':'confirmed',amountMinor:ticket.priceMinor,currency:ticket.currency,
-    account:ticket.priceMinor?page.account:null,title:page.name,ticketName:ticket.name,email:input.email,heldUntil:ticket.priceMinor?new Date(Date.now()+45*60_000).toISOString():null,replayed:false,sessionId:null,reference:null};
+   const waits=!ticket.priceMinor&&confirmationSha256!==null;
+   const row={onlineId:randomUUID(),requestKey:input.requestKey,confirmationSha256:waits?confirmationSha256:null,status:ticket.priceMinor||waits?'held':'confirmed',amountMinor:ticket.priceMinor,currency:ticket.currency,
+    account:ticket.priceMinor?page.account:null,title:page.name,ticketName:ticket.name,email:input.email,heldUntil:ticket.priceMinor||waits?new Date(Date.now()+(waits?30:45)*60_000).toISOString():null,replayed:false,sessionId:null,reference:null};
    rows.set(row.onlineId,row);return {...row};
+  },
+  async confirm({tenantId:tenant,slug,confirmationSha256}){
+   calls.push(['confirm',confirmationSha256]);assert.equal(tenant,tenantId);assert.equal(slug,'gala');
+   const row=[...rows.values()].find(r=>r.confirmationSha256===confirmationSha256);
+   if(row?.status==='held'&&Date.parse(row.heldUntil)>Date.now())row.status='confirmed';
+   return {confirmed:row?.status==='confirmed'};
   },
   async recordSession({onlineId,sessionId}){calls.push(['recordSession',sessionId]);rows.get(onlineId).sessionId=sessionId;},
   async find({account,objectId=null,onlineId=null}){
@@ -65,15 +75,16 @@ function stripe(){
   charges:{retrieve:async id=>{calls.push(['charge',id]);return charges.get(id)??{id,metadata:{}};}},
   disputes:{list:async({charge})=>({data:[disputes.get(charge)??[]].flat().map(d=>typeof d==='string'?{status:d,amount:charges.get(charge).amount}:d)})}}};
 }
-async function setup(t,{keys=true}={}){
+async function setup(t,{keys=true,mail=null}={}){
  const store=records(),pay=stripe(),donations=[];
  const connector=keys?createStripeConnector({secretKey:'sk_test_abc123',webhookSecret,client:pay.client}):null;
- const registrations=createRegistrationService({repository:store.repository,connector,appOrigin:origin});
+ const registrations=createRegistrationService({repository:store.repository,connector,appOrigin:origin,deliverLink:mail});
  const giving=keys?createGivingService({connector,appOrigin:origin,registrations,repository:{
   accountTenant:async account=>account==='acct_Charity1'?tenantId:null,
   recordEvent:async()=>assert.fail('no donation event'),
   findDonation:async input=>{donations.push(input);return null;}}}):null;
- const app=createProductionApp({config,controlPool:pool(),tenantPool:pool(),log:()=>{},services:{identityService:{},mfaService:{},
+ const clock={now:()=>Date.now()};
+ const app=createProductionApp({config,clock:()=>new Date(clock.now()),controlPool:pool(),tenantPool:pool(),log:()=>{},services:{identityService:{},mfaService:{},
   sessionService:{cookieName:'wimblo_session',authenticate:async()=>null},moduleService:{},registrationService:registrations,...(giving?{givingService:giving}:{})}});
  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));
  const send=async(path,{method='GET',body,headers={}}={})=>{
@@ -86,7 +97,8 @@ async function setup(t,{keys=true}={}){
  let sent=0;
  const event=(type,object)=>({id:'evt_'+(++sent),object:'event',type,account:'acct_Charity1',livemode:false,pending_webhooks:1,data:{object}});
  const hook=value=>{const body=JSON.stringify(value);return send('/api/give/webhook',{method:'POST',body,headers:{'Stripe-Signature':signer.generateTestHeaderString({payload:body,secret:webhookSecret})}});};
- return {store,pay,donations,send,person,register,event,hook};
+ const confirm=(body,headers={Origin:origin},slug='gala')=>send(`/api/register/${slug}/confirm`,{method:'POST',body,headers});
+ return {store,pay,donations,clock,send,person,register,confirm,event,hook};
 }
 
 test('the page lists tickets with server prices, escaped, labelled and with sold out tickets disabled',async t=>{
@@ -116,6 +128,63 @@ test('a free ticket is confirmed without payment, and the browser never names a 
  for(const headers of [{},{Origin:'https://evil.example.test'}])assert.equal((await f.register(f.person(),headers)).status,403);
  assert.equal((await f.register(f.person(),{Origin:origin},'other')).status,404);
  assert.equal(f.store.rows.size,1);
+});
+
+const sha256=value=>createHash('sha256').update(value).digest('hex');
+
+test('with email set up, a free place waits for the emailed link, and only its button confirms it',async t=>{
+ const sent=[],f=await setup(t,{mail:async message=>{sent.push(message);}}),body=f.person({ticketTypeId:freeTicket});
+ assert.match((await f.send('/register/gala')).text,/we email you a link/i);
+ const asked=await f.register(body);
+ assert.deepEqual([asked.status,asked.json],[200,{status:'check_email'}]);
+ const [row]=f.store.rows.values(),[{email,token,slug,eventName}]=sent;
+ assert.deepEqual([row.status,email,slug,eventName],['held','sam@example.test','gala','Spring <gala>']);
+ assert.match(token,/^[A-Za-z0-9_-]{43}$/);
+ // Only the hash is kept, and the answer to the browser never holds the secret.
+ assert.equal(row.confirmationSha256,sha256(token));
+ assert.ok(!JSON.stringify([...f.store.rows.values(),f.store.calls,asked.text]).includes(token));
+ // A repeated request holds one place and sends nothing more.
+ assert.deepEqual((await f.register(body)).json,{status:'check_email'});assert.equal(sent.length,1);assert.equal(f.store.rows.size,1);
+ // A mail scanner opens the link. Nothing is confirmed by that.
+ const opened=await f.send('/register/gala/confirm');
+ assert.equal(opened.status,200);assert.match(opened.text,/<h1>Confirm your place<\/h1>/);assert.match(opened.text,/<script src="\/register\/assets\/confirm\.js" defer>/);
+ assert.equal(row.status,'held');assert.equal((await f.send('/api/register/gala/confirm')).status,404);
+ for(const headers of [{},{Origin:'https://evil.example.test'}])assert.equal((await f.confirm({token},headers)).status,403);
+ // Every link that does not work gets the same answer.
+ const refusals=[await f.confirm({token:'A'.repeat(43)}),await f.confirm({token:'x'}),await f.confirm({}),await f.confirm({token},{Origin:origin},'other')];
+ for(const refused of refusals)assert.deepEqual([refused.status,refused.text],[409,refusals[0].text]);
+ assert.equal(refusals[0].json.code,'LINK_ENDED');assert.equal(row.status,'held');
+ assert.deepEqual((await f.confirm({token})).json,{status:'confirmed'});assert.equal(row.status,'confirmed');
+ assert.deepEqual((await f.confirm({token})).json,{status:'confirmed'},'pressed twice');
+ // Paid places are confirmed by the payment, so they need no link.
+ assert.match((await f.register()).json.url,/^https:\/\/checkout/);assert.equal(sent.length,1);
+});
+
+test('a place whose email could not be sent is given back, and an ended hold is not offered again',async t=>{
+ let refuse=true;const f=await setup(t,{mail:async()=>{if(refuse)throw new Error('secret detail');}}),body=f.person({ticketTypeId:freeTicket});
+ const failed=await f.register(body);
+ assert.deepEqual([failed.status,failed.json.code],[400,'NOT_STARTED']);assert.match(failed.json.error,/email/);assert.ok(!failed.text.includes('secret'));
+ assert.deepEqual([...f.store.rows.values()].map(r=>r.status),['released']);
+ refuse=false;const again=f.person({ticketTypeId:freeTicket});await f.register(again);
+ [...f.store.rows.values()].at(-1).heldUntil=new Date(Date.now()-1000).toISOString();
+ const late=await f.register(again);
+ assert.deepEqual([late.status,late.json.code],[400,'NOT_STARTED'],'the browser starts a new registration');
+});
+
+test('one address and one network take only so many places at an event in a day, and paying is not limited by it',async t=>{
+ const f=await setup(t);let time=Date.now();
+ f.clock.now=()=>time;
+ const free=email=>f.register(f.person({ticketTypeId:freeTicket,email}));
+ const next=()=>{time+=6*60_000;};
+ for(let i=0;i<10;i++)assert.equal((await free(i%2?'Sam@Example.test':'sam@example.test')).status,200);
+ next();assert.equal((await free(' SAM@example.test ')).status,429,'the same address however it is written');
+ // Paid and refused requests use nothing up.
+ for(let i=0;i<12;i++)assert.equal((await f.register(f.person({email:'buyer@example.test'}))).status,200);
+ next();for(let i=0;i<12;i++)assert.equal((await f.register(f.person({email:'nobody'}))).status,400);
+ let taken=10;
+ for(;taken<60;taken++){if(taken%10===0)next();assert.equal((await free(`guest${taken}@example.test`)).status,200,String(taken));}
+ next();assert.equal((await free('one-more@example.test')).status,429);
+ time+=24*60*60_000;assert.equal((await free('one-more@example.test')).status,200);
 });
 
 test('a priced ticket goes to Stripe at the server price, and a retry gets the same payment page',async t=>{
@@ -244,4 +313,39 @@ test('a slow or failing provider does not hold up the page, and is left alone fo
  assert.equal(asked,1,'the first failure ends the round');
  await quick.publicPage('gala');assert.equal(asked,1);
  time+=61_000;await quick.publicPage('gala');assert.equal(asked,2);
+});
+
+// Runs one of the page's own scripts against a stand-in page.
+function browser(file,{hash='',answer}){
+ const element=(more={})=>({hidden:false,disabled:false,textContent:'',value:'',dataset:{slug:'gala'},listeners:{},focus(){},setAttribute(){},removeAttribute(){},addEventListener(name,fn){this.listeners[name]=fn;},...more});
+ const button=element({textContent:'Register'}),radio=element({value:freeTicket}),posts=[];
+ const form=element({hidden:file==='confirm.js',elements:{name:element({value:'Sam Lee'})},email:element({value:'sam@example.test'}),reset(){this.email.value='';},querySelector:selector=>selector==='button'?button:radio});
+ const parts={register:form,confirm:form},history=[];
+ const context={document:{getElementById:id=>parts[id]??=element()},location:{hash,pathname:'/register/gala/confirm'},history:{replaceState:(...args)=>history.push(args[2])},crypto:{randomUUID},addEventListener(){},
+  fetch:async(url,init)=>{posts.push([url,init.method,JSON.parse(init.body)]);return answer();}};
+ vm.runInNewContext(readFileSync(new URL('../server/production/registration/assets/'+file,import.meta.url),'utf8'),context);
+ return {form,button,parts,posts,history,submit:()=>form.listeners.submit({preventDefault(){}})};
+}
+const reply=(status,body)=>()=>({ok:status<300,status,json:async()=>body});
+
+test('the confirm page posts only when its button is pressed, and says what became of the link',async()=>{
+ const token='T'.repeat(43),open=answer=>browser('confirm.js',{hash:'#confirm='+token,answer});
+ const page=open(reply(200,{status:'confirmed'}));
+ assert.equal(page.form.hidden,false);assert.deepEqual(page.history,['/register/gala/confirm'],'the secret leaves the address bar');assert.equal(page.posts.length,0);
+ await page.submit();
+ assert.deepEqual(page.posts,[['/api/register/gala/confirm','POST',{token}]]);
+ assert.match(page.parts.done.textContent,/confirmed/);assert.equal(page.form.hidden,true);
+ const ended=open(reply(409,{code:'LINK_ENDED'}));await ended.submit();
+ assert.match(ended.parts.problem.textContent,/no longer works/);assert.equal(ended.form.hidden,true);
+ const down=open(()=>{throw new Error('offline');});await down.submit();
+ assert.match(down.parts.problem.textContent,/try again/);assert.deepEqual([down.form.hidden,down.button.disabled],[false,false]);
+ for(const hash of ['','#confirm=short'])assert.equal(browser('confirm.js',{hash,answer:reply(200,{})}).form.hidden,true);
+});
+
+test('a registrant is told to look for the email, and registering again is a new request',async()=>{
+ const page=browser('register.js',{answer:reply(200,{status:'check_email'})});
+ await page.submit();
+ assert.match(page.parts.done.textContent,/sent a link to sam@example\.test.*30 minutes/);assert.equal(page.button.disabled,false);
+ page.form.email.value='sam@example.test';await page.submit();
+ assert.notEqual(page.posts[0][2].requestKey,page.posts[1][2].requestKey);
 });

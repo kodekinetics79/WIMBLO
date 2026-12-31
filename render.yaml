@@ -88,7 +88,7 @@ services:
       - fromGroup: wimblo-saas-production
       - key: PROCESS_ROLE
         value: web
-      # Owner invitations. Unset keeps them off; `link` shows each link once to the owner; `email` sends it through Postmark and also turns on password reset by email.
+      # Owner invitations. Unset keeps them off; `link` shows each link once to the owner; `email` sends it through Postmark and also turns on password reset by email and the link that confirms a free event place.
       - key: INVITATION_DELIVERY
         sync: false
       - key: POSTMARK_SERVER_TOKEN
