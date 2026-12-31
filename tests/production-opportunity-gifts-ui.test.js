@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createRequire} from 'node:module';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 let bundle;
 function load(react){
@@ -175,4 +176,13 @@ test('a switched-off or read-only function says so, not that the member lacks ac
  await locked.type('reason','Wrong one');
  await locked.submit();
  assert.match(locked.html(),/read-only for your workspace/);
+});
+
+test('a link not sent because confirmation was cancelled is not called unconfirmed until it is a retry',async()=>{
+ const link=async save=>{const h=screen({},(path,options)=>options.method==='POST'?save():reads(path));
+  await h.mount();await h.click('Link a gift or pledge');await h.choose(offer.giftId);await h.submit();return h;};
+ saysNotSent((await link(declined)).html());
+ let tries=0;
+ const lost=await link(()=>++tries===1?fail(500):declined());await lost.click('Retry save');
+ saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);
 });

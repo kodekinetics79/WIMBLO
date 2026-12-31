@@ -15,6 +15,7 @@ async function noOverflow(page){
 async function relationshipLayout(page){
  const original=page.viewportSize(),measurements=[];
  try{
+  for(const key of ['edit','contact','activity','task','note','owner'])await page.locator(`[data-action="${key}"]`).click();
   for(const width of [320,390,701,768,900,1024,1440]){
    await page.setViewportSize({width,height:900});
    await noOverflow(page);
@@ -22,7 +23,7 @@ async function relationshipLayout(page){
     const rect=form.getBoundingClientRect();
     return {name:form.getAttribute('aria-label'),width:rect.width,controlsFit:[...form.querySelectorAll('input,select,textarea,button')].every(control=>{const bounds=control.getBoundingClientRect();return bounds.left>=rect.left&&bounds.right<=rect.right+1;})};
    }));
-   assert.equal(cards.length,6,'All relationship action forms remain rendered; private documents have their own workspace');
+   assert.equal(cards.length,6,'All six relationship action forms render once opened; private documents have their own workspace');
    for(const card of cards){
     assert.ok(card.width>=240,`${width}px: ${card.name} collapsed to ${card.width}px`);
     assert.equal(card.controlsFit,true,`${width}px: controls escape ${card.name}`);
@@ -71,7 +72,7 @@ async function login(page,origin,account,role){
  await page.getByLabel('Email address',{exact:true}).fill(account.email);
  await page.getByLabel('Password',{exact:true}).fill(account.password);
  const passwordResponse=responseFor(page,'/api/auth/login','POST');
- await page.getByRole('button',{name:'Enter workspace',exact:true}).click();
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
  const password=await passwordResponse;
  assert.equal(password.status(),200);
  assert.equal((await password.json()).mfaRequired,true);
@@ -181,6 +182,7 @@ export async function runCoreJourney({root,chrome}){
     await page.waitForFunction(name=>document.activeElement.tagName==='H2'&&document.activeElement.textContent===name,displayName);
     await page.getByRole('status').filter({hasText:`Relationship created: ${displayName}`}).waitFor();
     // Editing a field must not retrigger the creation focus effect on an ordinary rerender.
+    await page.locator('[data-action="edit"]').click();
     const editName=page.getByRole('form',{name:'Edit relationship',exact:true}).getByLabel('Display name',{exact:true});
     await editName.fill(displayName+' draft');
     assert.equal(await editName.evaluate(element=>element===document.activeElement),true);
@@ -194,6 +196,7 @@ export async function runCoreJourney({root,chrome}){
     assert.equal(reloadResponse.status(),200);
     assert.ok((await reloadResponse.json()).parties.some(item=>item.partyId===party.partyId&&item.displayName===displayName));
     await page.getByRole('heading',{name:displayName,exact:true}).waitFor();
+    await page.locator('[data-action="edit"]').click();
     assert.equal(await page.getByRole('form',{name:'Edit relationship',exact:true}).getByLabel('Display name',{exact:true}).inputValue(),displayName);
     await noOverflow(page);
     await historyNavigation(page,harness.origin,mobile);

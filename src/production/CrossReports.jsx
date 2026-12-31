@@ -33,7 +33,7 @@ function questionsFor({person,member,gift,volunteer},timeZone,locale){
         ['dueText','Owed',true],['heldText','Held',true],['recordType','Record type']]}
   };
 }
-const SIGN_IN_RUN='Sign in again to run this report. It uses records that need a recent sign-in.';
+const SIGN_IN_RUN='This report uses records that need a recent sign-in. You may be asked to confirm it’s you when you run it.';
 const CLOSED="You can't open one of the records this report uses.";
 const RANGE='Choose dates no more than 366 days apart.';
 const BUSY='Too many requests. Try again shortly; it may take up to five minutes.';
@@ -157,8 +157,8 @@ export default function CrossReports({client,modules=[],timeZone,locale}){
       {paused.map(name=><p key={name} role="status">{name} is paused. These figures include only what was recorded before the pause.</p>)}
       {report.signInNeeded?<p role="status">{SIGN_IN_RUN}</p>:null}
       <div className="prod-actions">
-        <button type="submit" disabled={report.signInNeeded||busy!==''}>{busy==='run'?'Running…':'Run report'}</button>
-        {report.canExport?<button type="button" className="prod-secondary" disabled={report.signInNeeded||busy!==''} onClick={exportCsv}>{busy==='export'?'Exporting…':'Export CSV'}</button>:null}
+        <button type="submit" disabled={busy!==''}>{busy==='run'?'Running…':'Run report'}</button>
+        {report.canExport?<button type="button" className="prod-secondary" disabled={busy!==''} onClick={exportCsv}>{busy==='export'?'Exporting…':'Export CSV'}</button>:null}
       </div>
       <p role="status">{announcement}</p>
       {shown?.rows.length?<>

@@ -6,6 +6,8 @@ import React from 'react';
 import {recoveryCodesModule} from './load-recovery-codes.js';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as workspaceTime from '../src/production/workspaceTime.js';
+import * as staleSignIn from '../shared/signInAgain.js';
+import {declined,saysNotSent} from './declined-support.js';
 
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const all=(node,predicate,found=[])=>{if(!node||typeof node!=='object')return found;if(predicate(node))found.push(node);for(const child of React.Children.toArray(node.props?.children))all(child,predicate,found);return found;};
@@ -15,7 +17,7 @@ const account={email:'sam@example.test',displayName:'Sam Ortiz',role:'admin',ses
 
 function compile(path,modules){
  const module={exports:{}},code=transformSync(readFileSync(new URL('../src/production/'+path,import.meta.url),'utf8'),{loader:'jsx',format:'cjs'}).code;
- new Function('require','module','exports',code)(id=>id.endsWith('.css')?{}:id==='./workspaceTime.js'?workspaceTime:modules[id]??(id==='./RecoveryCodes.jsx'?recoveryCodesModule:{__esModule:true,default:()=>null}),module,module.exports);
+ new Function('require','module','exports',code)(id=>id.endsWith('.css')?{}:id==='./workspaceTime.js'?workspaceTime:id==='../../shared/signInAgain.js'?staleSignIn:modules[id]??(id==='./RecoveryCodes.jsx'?recoveryCodesModule:{__esModule:true,default:()=>null}),module,module.exports);
  return module.exports;
 }
 function harness({load=async()=>account,save=async body=>({displayName:body.displayName.trim()}),props={}}={}){
@@ -75,7 +77,7 @@ test('a refused save keeps what was typed and says why',async()=>{
  h.input('displayName').props.onChange({target:{value:'Sam Q'}});
  await h.submit();
  assert.equal(h.input('displayName').props.value,'Sam Q');
- assert.match(h.html(),/A recent sign-in is required\./);
+ assert.match(h.html(),/This request was refused\./);assert.doesNotMatch(h.html(),/sign out/i);
  assert.deepEqual(h.saved,[]);
 });
 
@@ -139,11 +141,12 @@ test('the shell passes the workspace name through and renames the signed-in pers
  assert.match(app,/function profileSaved\(displayName\)\{setSession\(current=>current&&\{\.\.\.current,identity:\{\.\.\.current\.identity,displayName\}\}\);\}/);
 });
 
-async function security(twoStep){
+async function security(twoStep,refuse){
  let index=0,state=[],effects=[];const calls=[],ran=[];
  const mock={...React,useState(initial){const i=index++,mine=state;if(!(i in mine))mine[i]=initial;return[mine[i],value=>mine[i]=typeof value==='function'?value(mine[i]):value];},useRef(initial){const i=index++;return state[i]??=({current:initial});},useEffect(fn,deps){effects.push({i:index++,fn,deps});}};
  const Security=compile('AccountSecurity.jsx',{react:mock,'./AccountProfile.jsx':{__esModule:true,default:()=>null}}).default;
  const client={async request(path,options={}){calls.push([path,options.body]);
+  if(refuse&&options.method==='POST')refuse();
   if(path==='/auth/account/mfa')return {...twoStep};
   if(path==='/auth/account/mfa/disable'){twoStep.enabled=false;return {ok:true};}
   if(path==='/auth/account/mfa/enable')return {secret:'SYNTHETICKEY',otpauthUrl:'otpauth://totp/x'};
@@ -210,4 +213,15 @@ test('a password change with two-step verification off sends no code',async()=>{
  const h=await security({enabled:false,required:false});
  await h.forms()['account-password'].onSubmit({currentPassword:'synthetic',newPassword:'another-synthetic-password'});
  assert.deepEqual(h.calls.find(call=>call[0]==='/auth/account/password')[1],{currentPassword:'synthetic',newPassword:'another-synthetic-password'});
+});
+test('a cancelled confirmation is reported as not sent on the profile and on the security forms',async()=>{
+ const h=harness({save:async()=>declined()});await h.loaded();
+ h.input('displayName').props.onChange({target:{value:'Sam Q'}});await h.submit();
+ assert.equal(h.input('displayName').props.value,'Sam Q');saysNotSent(h.html());
+ const s=await security({enabled:true,required:false},declined);
+ for(const [id,fill] of [['account-password',[['currentPassword','x'.repeat(15)],['newPassword','y'.repeat(15)],['confirmPassword','y'.repeat(15)],['code','123456']]],
+   ['account-recovery',[['currentPassword','x'.repeat(15)],['code','123456']]]]){
+  const form=s.open(id);for(const [name,value] of fill)form.type(name,value);
+  await form.submit();saysNotSent(form.html());assert.doesNotMatch(form.html(),/sign out and sign in/i);
+ }
 });

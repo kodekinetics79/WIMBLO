@@ -214,8 +214,11 @@ test('a pasted reset link also asks before it replaces the recovery codes shown 
     const signIn=h.render();
     const screen=()=>h.render(signIn.type,signIn.props);
     const submit=async()=>{await find(screen(),node=>node.type==='form').props.onSubmit({preventDefault(){}});};
+    const type=(id,value)=>find(screen(),node=>node.props?.id===id).props.onChange({target:{value}});
+    type('signin-email','a@b.test');type('signin-password','a password');
     await submit();
     await find(screen(),node=>node.type==='button').props.onClick();
+    type('signin-code','123456');
     await submit();
     assert.deepEqual(find(screen(),node=>node.type===recoveryCodesModule.default)?.props.codes,['ONE-CODE'],'the codes are on screen');
     window.location.hash='#reset='+code;listeners.hashchange();

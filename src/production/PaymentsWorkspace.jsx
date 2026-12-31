@@ -65,7 +65,7 @@ function EventHistory({events,page,hasMore,onPage,focus,access}){
  </section>;
 }
 function failure(status,action,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your Payments access.';
  if(status===404)return 'This record is unavailable. Reload to see current planned payments.';
  if((status===409||status===400)&&['refund','dispute','release','loss'].includes(action))
   return 'This practice step could not be recorded. Reload and check the latest practice totals.';

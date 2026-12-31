@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {totp} from '../../server/mfa.js';
 import {openPeople,noOverflow,responseFor} from './core-journey.mjs';
 import {button,navigate,checkPanel,createParty,runWorkspace} from './core-workspace-browser.mjs';
 
@@ -133,26 +134,55 @@ async function exercise(page,viewer,account,mobile,recipient,inbox,cycle,helper,
  assert.equal(await button(viewer,'Team targets').count(),0);
  assert.equal(await button(viewer,'Save target').count(),0);
  await noOverflow(viewer);
- // A sign-in older than 15 minutes: the write is refused and the person is told to sign in again, not that access changed.
- await select.selectOption(team.teamId);
- await amount.fill('990.00');
- await harness.ageSignIns(account.owner.identityId);
- const refused=await write(page,path,button(panel,'Save target'),403);
- assert.equal(refused.code,'SIGN_IN_AGAIN');
+ // A sign-in older than 15 minutes: the save waits while the person confirms it in place, and nothing typed is lost.
+ const dialog=page.getByRole('dialog',{name:'Confirm it’s you',exact:true});
  const banner=page.locator('.prod-sign-in-again');
- await banner.waitFor();
- assert.ok((await banner.innerText()).includes(refused.error));
- assert.match(await banner.innerText(),/Signing out clears anything not saved, so copy it first\./);
- await panel.getByRole('alert').filter({hasText:refused.error}).waitFor();
+ async function confirm(){
+  await field(dialog,'Password').fill(account.owner.password);
+  await button(dialog,'Continue').click();
+  await harness.rewindAuthenticator(account.owner.identityId);
+  await field(dialog,'Authenticator or recovery code').fill(totp(account.owner.secret,Date.now()));
+  await button(dialog,'Confirm').click();
+  await dialog.waitFor({state:'detached'});
+  await banner.waitFor({state:'detached'});
+ }
+ async function staleSave(value){
+  await select.selectOption(team.teamId);
+  await amount.fill(value);
+  await harness.ageSignIns(account.owner.identityId);
+  const refused=await write(page,path,button(panel,'Save target'),403);
+  assert.equal(refused.code,'SIGN_IN_AGAIN');
+  await dialog.waitFor();
+  return refused;
+ }
+ // Each confirmation is another sign-in from the one test address, and two widths of them pass the ten in five
+ // minutes allowed. A fresh server starts a fresh count, as waiting out the window would.
+ await harness.restartWeb();
+ const refused=await staleSave('990.00');
+ assert.equal(await field(dialog,'Email address').inputValue(),account.owner.email);
+ assert.equal(await field(dialog,'Email address').getAttribute('readonly'),'');
  await noOverflow(page);
- // Only the message beside the action announces it; the banner stays silent.
- await page.waitForTimeout(600);
- const announced=()=>page.getByRole('alert').filter({hasText:refused.error}).count();
- assert.equal(await announced(),1);
- assert.equal(await banner.getByRole('alert').innerText(),'');
- // Dismiss removes it, and the next refusal brings it back.
- await button(banner,'Dismiss').click();
- await banner.waitFor({state:'detached'});
+ // Cancel: the save is not sent, the form keeps what was typed and says why, and the banner stays.
+ await button(dialog,'Cancel').click();
+ await dialog.waitFor({state:'detached'});
+ await panel.getByRole('alert').filter({hasText:refused.error}).waitFor();
+ assert.equal(await amount.inputValue(),'990.00');
+ assert.ok((await banner.innerText()).includes(refused.error));
+ assert.match(await banner.innerText(),/What you typed stays on this page\./);
+ await noOverflow(page);
+ // Confirm from the banner, then save: it is recorded once.
+ await button(banner,'Confirm it’s you').click();
+ await confirm();
+ assert.equal(await amount.inputValue(),'990.00');
+ assert.equal((await write(page,path,button(panel,'Save target'))).version,3);
+ // Confirming while a save is waiting sends it again by itself.
+ await staleSave('991.00');
+ const resent=responseFor(page,path,'POST');
+ await confirm();
+ const saved991=await resent;
+ assert.equal(saved991.status(),201);
+ assert.equal((await saved991.json()).version,4);
+ await report.locator('[data-target-total="target"]').filter({hasText:'991.00'}).waitFor();
  // A refusal whose own message does not say it, as on a screen with no message of its own: the banner announces.
  await navigate(page,mobile,'Home');
  await page.route('**/api/crm/parties?*',route=>route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({...refused,error:'Search refused.'})}),{times:1});

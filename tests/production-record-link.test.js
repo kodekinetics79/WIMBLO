@@ -160,10 +160,10 @@ test('an old link to an area that is off says it is unavailable instead of silen
  const app=await open('/?view=events',directory);
  try{
   assert.equal(app.page.current(),'/');
-  assert.match(app.html(),/role="alert">This capability is unavailable for this organization\./);
+  assert.match(app.html(),/role="alert">This area is not switched on for your organization\./);
  }finally{app.close();}
  const home=await open('/',directory);
- try{assert.doesNotMatch(home.html(),/capability is unavailable|not available to you/);}finally{home.close();}
+ try{assert.doesNotMatch(home.html(),/not switched on|not available to you/);}finally{home.close();}
 });
 
 test('an unknown address or a link your role cannot open says the area is not available to you',async()=>{
@@ -172,7 +172,7 @@ test('an unknown address or a link your role cannot open says the area is not av
   try{
    assert.equal(app.page.current(),'/',path);
    assert.match(app.html(),/role="alert">This area is not available to you\./,path);
-   assert.doesNotMatch(app.html(),/capability is unavailable/,path);
+   assert.doesNotMatch(app.html(),/not switched on/,path);
   }finally{app.close();}
  }
 });

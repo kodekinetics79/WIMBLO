@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import React from 'react';
+import {openForms} from './person-forms-test-support.js';
 import * as taskDates from '../src/production/taskDateTime.js';
 import * as workspaceTime from '../src/production/workspaceTime.js';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -35,7 +36,7 @@ test('merged source stays read-only even when the member can otherwise edit rela
 
 test('captured relationship write handlers refuse after the current party becomes merged',async()=>{
  const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async(...args)=>{calls.push(args);return {};}},writable:true});
- const tree=h.render(props),edit=find(tree,node=>node.props?.['aria-label']==='Edit relationship'),activity=find(tree,node=>node.props?.['aria-label']==='Record activity');
+ openForms(h.render(props));const tree=h.render(props),edit=find(tree,node=>node.props?.['aria-label']==='Edit relationship'),activity=find(tree,node=>node.props?.['aria-label']==='Record activity');
  h.render({...props,party:{...party,status:'merged',version:4}});
  await edit.props.onSubmit({preventDefault(){}});await activity.props.onSubmit({preventDefault(){}});assert.deepEqual(calls,[]);
 });
@@ -46,8 +47,10 @@ test('ordinary status editing never offers an unaudited merged status shortcut',
 });
 
 test('staff relationship detail exposes complete labelled core and work workflows',()=>{
- const h=harness('src/production/RelationshipWorkspace.jsx'),tree=h.render(ready({client:{request:async()=>({})},writable:true})),markup=html(tree);
- for(const label of ['Edit relationship','Add contact','Record activity','Create task','Write note','Change owner'])assert.match(markup,new RegExp(label));
+ const h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async()=>({})},writable:true});const closed=h.render(props);
+ assert.equal(find(closed,node=>node.type==='form'&&node.props['data-form']),null,'no action form is open until its button is pressed');
+ for(const label of ['Edit relationship','Add contact','Record activity','Create task','Write note','Change owner'])assert.match(html(closed),new RegExp(label));
+ openForms(closed);const tree=h.render(props),markup=html(tree);
  assert.equal(find(tree,node=>node.props?.subjectId===party.partyId&&node.props?.writable===true)!==null,true,'private-document workspace receives the current subject and write authority');
  assert.doesNotMatch(markup,/Object ID|Link attachment/);assert.doesNotMatch(markup,/expected saved version|expected subject version/i);assert.match(markup,/<h2[^>]*>Avery &amp; Co<\/h2>/);assert.match(markup,/class="record-meta"/);assert.doesNotMatch(markup,/dangerouslySetInnerHTML/);
  assert.equal(find(tree,node=>node.props?.name==='taskOwner').props.value,signedInId);assert.equal(find(tree,node=>node.props?.name==='ownerId').props.value,signedInId);
@@ -55,13 +58,13 @@ test('staff relationship detail exposes complete labelled core and work workflow
 
 test('optimistic party conflict preserves the typed input and requires explicit reload',async()=>{
  const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async(path,options)=>{calls.push([path,options]);throw Object.assign(new Error('changed'),{status:409});}},writable:true});
- let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship'),input=find(form,node=>node.type==='input'&&node.props.name==='displayName');
+ openForms(h.render(props));let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship'),input=find(form,node=>node.type==='input'&&node.props.name==='displayName');
  input.props.onChange({target:{value:'Avery typed draft'}});tree=h.render(props);form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship');await form.props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);
  assert.match(html(tree),/Avery typed draft/);assert.match(html(tree),/Reload current record/);assert.equal(calls.length,1);assert.equal(calls[0][1].body.expectedVersion,3);
 });
 
 test('staff party update uses the saved optimistic version and replaces it with the server result',async()=>{
- const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async(path,options)=>{calls.push([path,options]);return {party:{...party,displayName:'Avery saved',version:4}};}},writable:true});let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship');await form.props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);assert.match(html(tree),/Avery saved/);assert.match(html(tree),/Relationship updated/);assert.equal(calls[0][1].body.expectedVersion,3);
+ const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async(path,options)=>{calls.push([path,options]);return {party:{...party,displayName:'Avery saved',version:4}};}},writable:true});openForms(h.render(props));let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship');await form.props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);assert.match(html(tree),/Avery saved/);assert.match(html(tree),/Relationship updated/);assert.equal(calls[0][1].body.expectedVersion,3);
 });
 
 test('task owner select sends the chosen member and lifecycle uses each returned optimistic version',async()=>{
@@ -71,6 +74,7 @@ test('task owner select sends the chosen member and lifecycle uses each returned
   if(path.endsWith('/tasks')&&options.method==='POST'){taskId=options.body.taskId;return {task:{...options.body,subjectId:party.partyId,status:'open',version:1}};}
   return {task:{taskId,title:'Call back',status:options.body.status,ownerIdentityId:secondId,version:options.body.expectedVersion+1}};
  }},props=ready({client,writable:true});
+ openForms(h.render(props),'task');
  const taskForm=()=>find(h.render(props),node=>node.type==='form'&&node.props['aria-label']==='Create task');
  find(taskForm(),node=>node.props?.name==='taskTitle').props.onChange({target:{name:'taskTitle',value:'Call back'}});
  find(taskForm(),node=>node.props?.name==='taskOwner').props.onChange({target:{name:'taskOwner',value:secondId}});
@@ -82,17 +86,17 @@ test('task owner select sends the chosen member and lifecycle uses each returned
 });
 
 test('two sequential owner changes send selected member IDs and returned subject versions',async()=>{
- const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),client={request:async(path,options)=>{calls.push([path,options]);return {subject:{...subject,ownerIdentityId:options.body.newOwnerIdentityId,version:options.body.expectedVersion+1}};}},props=ready({client,writable:true});let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner'),select=find(form,node=>node.props?.name==='ownerId');select.props.onChange({target:{name:'ownerId',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);select=find(find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner'),node=>node.props?.name==='ownerId');select.props.onChange({target:{name:'ownerId',value:signedInId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});
+ const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),client={request:async(path,options)=>{calls.push([path,options]);return {subject:{...subject,ownerIdentityId:options.body.newOwnerIdentityId,version:options.body.expectedVersion+1}};}},props=ready({client,writable:true});openForms(h.render(props),'owner');let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner'),select=find(form,node=>node.props?.name==='ownerId');select.props.onChange({target:{name:'ownerId',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});await flush();assert.equal(find(h.render(props),node=>node.type==='form'&&node.props['aria-label']==='Change owner'),null,'a saved change closes its form');openForms(h.render(props),'owner');tree=h.render(props);select=find(find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner'),node=>node.props?.name==='ownerId');select.props.onChange({target:{name:'ownerId',value:signedInId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});
  assert.deepEqual(calls.map(([,options])=>options.body),[{newOwnerIdentityId:secondId,expectedVersion:4},{newOwnerIdentityId:signedInId,expectedVersion:5}]);
 });
 
 test('owner conflict reloads authoritative subject version before explicit successful retry',async()=>{
- let ownerAttempts=0;const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),client={request:async(path,options={})=>{calls.push([path,options]);if(path.endsWith('/owner')){ownerAttempts++;if(ownerAttempts===1)throw Object.assign(new Error('changed'),{status:409});return {subject:{...subject,ownerIdentityId:secondId,version:10}};}if(path===`/crm/parties/${party.partyId}`)return {party};if(path.includes('/contacts'))return {contacts:[]};if(path===`/crm/subjects/${party.partyId}`)return {subject:{...subject,version:9}};if(path==='/crm/members')return {members};if(path.endsWith('/tasks?limit=50'))return {tasks:[]};if(path.endsWith('/notes?limit=50'))return {notes:[]};throw Error(path);}},props=ready({client,writable:true});let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner');find(form,node=>node.props?.name==='ownerId').props.onChange({target:{name:'ownerId',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);assert.match(html(tree),/Reload current record/);await find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes('Reload current record')).props.onClick();await flush();tree=h.render(props);find(find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner'),node=>node.props?.name==='ownerId').props.onChange({target:{name:'ownerId',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});
+ let ownerAttempts=0;const calls=[],h=harness('src/production/RelationshipWorkspace.jsx'),client={request:async(path,options={})=>{calls.push([path,options]);if(path.endsWith('/owner')){ownerAttempts++;if(ownerAttempts===1)throw Object.assign(new Error('changed'),{status:409});return {subject:{...subject,ownerIdentityId:secondId,version:10}};}if(path===`/crm/parties/${party.partyId}`)return {party};if(path.includes('/contacts'))return {contacts:[]};if(path===`/crm/subjects/${party.partyId}`)return {subject:{...subject,version:9}};if(path==='/crm/members')return {members};if(path.endsWith('/tasks?limit=50'))return {tasks:[]};if(path.endsWith('/notes?limit=50'))return {notes:[]};throw Error(path);}},props=ready({client,writable:true});openForms(h.render(props),'owner');let tree=h.render(props),form=find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner');find(form,node=>node.props?.name==='ownerId').props.onChange({target:{name:'ownerId',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});await flush();tree=h.render(props);assert.match(html(tree),/Reload current record/);await find(tree,node=>node.type==='button'&&React.Children.toArray(node.props.children).includes('Reload current record')).props.onClick();await flush();tree=h.render(props);find(find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner'),node=>node.props?.name==='ownerId').props.onChange({target:{name:'ownerId',value:secondId}});tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Change owner').props.onSubmit({preventDefault(){}});
  const changes=calls.filter(([path])=>path.endsWith('/owner'));assert.equal(changes.length,2);assert.equal(changes[1][1].body.expectedVersion,9);
 });
 
 test('empty active-member catalog disables assignment workflows with an explicit state',()=>{
- const h=harness('src/production/RelationshipWorkspace.jsx'),tree=h.render(ready({client:{request:async()=>({})},writable:true,initialMembers:[]})),markup=html(tree);assert.match(markup,/No active members are available for assignment/);const taskOwner=find(tree,node=>node.props?.name==='taskOwner'),owner=find(tree,node=>node.props?.name==='ownerId');assert.equal(taskOwner.props.disabled,true);assert.equal(owner.props.disabled,true);
+ const h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client:{request:async()=>({})},writable:true,initialMembers:[]});openForms(h.render(props));const tree=h.render(props),markup=html(tree);assert.match(markup,/No active members are available for assignment/);const taskOwner=find(tree,node=>node.props?.name==='taskOwner'),owner=find(tree,node=>node.props?.name==='ownerId');assert.equal(taskOwner.props.disabled,true);assert.equal(owner.props.disabled,true);
 });
 
 test('relationship creation sends the correct person or organization contract and reports errors',async()=>{
@@ -143,7 +147,7 @@ test('relationship timeline rows of one kind have their own keys, which stay whe
 
 test('party save retry clears the prior failure on confirmed success',async()=>{
  let attempts=0;const h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({writable:true,client:{request:async()=>{if(++attempts===1)throw Error('Temporary write failure');return {party:{...party,version:4}};}}});
- let tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship').props.onSubmit({preventDefault(){}});
+ openForms(h.render(props),'edit');let tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship').props.onSubmit({preventDefault(){}});
  assert.match(html(h.render(props)),/Temporary write failure/);
  tree=h.render(props);await find(tree,node=>node.type==='form'&&node.props['aria-label']==='Edit relationship').props.onSubmit({preventDefault(){}});
  const markup=html(h.render(props));assert.match(markup,/Relationship updated/);assert.doesNotMatch(markup,/Temporary write failure/);
@@ -190,6 +194,7 @@ test('a name or contact save refused because the record was merged offers the cu
  const client={request:async()=>{throw merged?Object.assign(new Error('This record was merged into another one.'),{status:409,code:'PARTY_MERGED',survivorPartyId:survivorId}):Object.assign(new Error('down'),{status:503});}};
  for(const label of ['Edit relationship','Add contact']){
   const h=harness('src/production/RelationshipWorkspace.jsx'),props=ready({client,writable:true});
+  openForms(h.render(props));
   const form=()=>find(h.render(props),node=>node.type==='form'&&node.props['aria-label']===label);
   const submit=async()=>{await form().props.onSubmit({preventDefault(){}});await flush();return html(h.render(props));};
   find(form(),node=>node.type==='input'&&(label==='Add contact'?node.props.required:node.props.name==='displayName')).props.onChange({target:{value:'typed draft'}});
@@ -198,28 +203,4 @@ test('a name or contact save refused because the record was merged offers the cu
   assert.match(markup,/typed draft/,label);assert.doesNotMatch(markup,/Reload current record|changed elsewhere/,label);
   merged=false;markup=await submit();assert.doesNotMatch(markup,/Open the current record/,label);assert.match(markup,/typed draft/,label);
  }
-});
-
-test('on a phone the record starts with its forms and reference sections folded; wider screens show them',t=>{
- const saved=globalThis.matchMedia;t.after(()=>{globalThis.matchMedia=saved;});
- const render=phone=>{
-  globalThis.matchMedia=query=>({matches:phone&&query==='(max-width: 700px)'});
-  return html(harness('src/production/RelationshipWorkspace.jsx').render(ready({client:{request:async()=>({})},writable:true})));
- };
- const phone=render(true),wide=render(false);
- const folds=markup=>[...markup.matchAll(/<details class="record-fold"( open="")?(?: id="[^"]+")?><summary>([^<]+)<\/summary>/g)];
- assert.deepEqual(folds(phone).map(match=>match[2]),['Edit relationship','Add contact','Record activity','Create task','Write note','Change owner','Household, profile, documents and merging']);
- assert.ok(folds(phone).every(match=>!match[1]),'all closed on a phone');
- assert.ok(folds(wide).length===7&&folds(wide).every(match=>match[1]),'all open on a wider screen');
- assert.doesNotMatch(phone.slice(0,phone.indexOf('record-fold')),/record-fold/);
-});
-
-test('the add-a-task button opens the task form and puts the cursor in its title',t=>{
- const saved=globalThis.document;t.after(()=>{globalThis.document=saved;});
- const done=[],fold={open:false,scrollIntoView:()=>done.push('scroll'),querySelector:selector=>({focus:()=>done.push(selector)})};
- globalThis.document={getElementById:id=>id==='record-create-task'?fold:null};
- const tree=harness('src/production/RelationshipWorkspace.jsx').render(ready({client:{request:async()=>({})},writable:true}));
- find(tree,node=>node.props?.className==='record-jump').props.onClick();
- assert.equal(fold.open,true);
- assert.deepEqual(done,['scroll','input[name=taskTitle]']);
 });

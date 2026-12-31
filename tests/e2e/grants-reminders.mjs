@@ -76,7 +76,7 @@ async function verifyTask(page,funder,milestone){
  await picker.waitFor();
  const choices=await picker.evaluate(select=>Array.from(select.options).filter(option=>option.value).map(option=>({id:option.value,label:option.textContent})));
  assert.equal(choices.length,1,'The new funder must have exactly one reminder task');
- assert.equal(choices[0].label,title+' · open');
+ assert.equal(choices[0].label,title+' · Open');
  const taskId=choices[0].id;
  const pending=responseFor(page,'/api/crm/tasks/'+taskId,'GET');
  await picker.selectOption(taskId);
@@ -92,7 +92,7 @@ async function verifyTask(page,funder,milestone){
  assert.equal(task.dueAt,null);
  assert.equal(task.reminderAt,null);
  const editor=page.getByRole('region',{name:'Task details editor',exact:true});
- await editor.getByText('Saved version 1.',{exact:false}).waitFor();
+ await editor.locator('p[data-version="1"]').waitFor();
  assert.equal(await editor.getByLabel('Task title',{exact:true}).inputValue(),title);
  assert.equal(await editor.getByRole('combobox',{name:'Task owner',exact:true}).inputValue(),milestone.ownerIdentityId);
  assert.equal(await editor.getByRole('combobox',{name:'Task status',exact:true}).inputValue(),'open');

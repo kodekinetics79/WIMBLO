@@ -90,7 +90,7 @@ export function EvidenceUploadDialog({client,access,grant,today,pending,onPendin
     onPending(null);
     if(pending)setFile(null);
     setError(signInAgain(e)||refusal(e.status));
-   }else if(!pending&&[401,403].includes(e.status))setError(signInAgain(e)||refusal(e.status));
+   }else if(!pending&&(signInAgain(e)||[401,403].includes(e.status)))setError(signInAgain(e)||refusal(e.status));
    else{
     onPending(attempt);
     setError(unconfirmedSignIn(e,'The upload is still unconfirmed.')||(refusal(e.status)||'Upload unconfirmed.')+' Retry with the same file before leaving this grant.');

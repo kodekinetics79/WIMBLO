@@ -8,7 +8,7 @@ import MarketingSend from './MarketingSend.jsx';
 import MarketingRuns from './MarketingRuns.jsx';
 import MarketingResults from './MarketingResults.jsx';
 import './MarketingCampaigns.css';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 function Message({template}){
  return <div className="mk-identity">
@@ -18,7 +18,7 @@ function Message({template}){
 }
 function Digest({value}){return <small>Source digest <code>{value}</code></small>;}
 function failure(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access to Marketing.';
  if(status===404)return 'This campaign or a selected record is unavailable. Check the latest list.';
  if(status===409)return 'Review required. The campaign, audience, template or permissions may have changed. Reload and check the current draft. If a source changed, edit the campaign to select its latest version.';
  return 'Could not verify campaign data. Reload to try again.';
@@ -76,7 +76,7 @@ export function CampaignDialog({client,access,detail,preview,approve,recovery,on
   }catch(err){
    if(signal.aborted)return;
    if([400,401,403,404,409].includes(err?.status)){onRefused(err.status,err);return;}
-   setPending(command);setError('Save unconfirmed. Retry the original request to verify the result.');
+   const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry the original request to verify the result.');
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted)onSaved({command,result});
  }

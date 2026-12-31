@@ -17,6 +17,7 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
   return body;
  }
  async function edit(target,name){
+  await target.locator('[data-action="edit"]').click();
   const editor=target.getByRole('form',{name:'Edit relationship',exact:true});
   await editor.getByLabel('Display name',{exact:true}).fill(name);
   const result=await submit(target,`/api/crm/parties/${id}`,'PATCH',editor.getByRole('button',{name:'Save relationship',exact:true}),200);
@@ -29,10 +30,12 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
  assert.equal(updated.version,party.version+1);
  await page.reload();
  await page.getByRole('heading',{name:editedName,exact:true}).waitFor();
+ await page.locator('[data-action="edit"]').click();
  assert.equal(await form('Edit relationship').getByLabel('Display name',{exact:true}).inputValue(),editedName);
  assert.deepEqual(await rows('SELECT display_name,version FROM parties WHERE party_id=$1',[id]),[{display_name:editedName,version:updated.version}]);
 
  const contactValue=`core-${randomUUID()}@example.test`;
+ await page.locator('[data-action="contact"]').click();
  await form('Add contact').getByLabel('Contact value',{exact:true}).fill(contactValue);
  await form('Add contact').getByLabel('Primary contact',{exact:true}).check();
  const {contact}=await submit(page,`/api/crm/parties/${id}/contacts`,'POST',form('Add contact').getByRole('button',{name:'Add contact',exact:true}));
@@ -42,22 +45,25 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
  assert.deepEqual(await rows('SELECT action,actor_identity_id FROM party_events WHERE target_id=$1',[contact.contactId]),[{action:'contact.created',actor_identity_id:actor}]);
 
  const summary=`Confirmed conversation ${randomUUID()}`;
- await form('Record activity').getByLabel('Confirmed summary',{exact:true}).fill(summary);
+ await page.locator('[data-action="activity"]').click();
+ await form('Record activity').getByLabel('What happened?',{exact:true}).fill(summary);
  const {activity}=await submit(page,`/api/crm/subjects/${id}/activities`,'POST',form('Record activity').getByRole('button',{name:'Record activity',exact:true}));
  await saved('Activity recorded.');
  assert.deepEqual(await rows('SELECT subject_id,summary,actor_identity_id FROM crm_activities WHERE activity_id=$1',[activity.activityId]),[{subject_id:id,summary,actor_identity_id:actor}]);
 
  const title=`Follow up ${randomUUID()}`;
+ await page.locator('[data-action="task"]').click();
  await form('Create task').getByLabel('Task title',{exact:true}).fill(title);
  await form('Create task').getByRole('combobox',{name:/^Task owner/}).selectOption(assignee);
  const {task}=await submit(page,`/api/crm/subjects/${id}/tasks`,'POST',form('Create task').getByRole('button',{name:'Create task',exact:true}));
  assert.equal(task.ownerIdentityId,assignee);
  await saved('Task created.');
  let currentTask=task;
- for(const [button,status] of [['Start task','in_progress'],['Complete task','completed']]){
-  const result=await submit(page,`/api/crm/tasks/${task.taskId}`,'PATCH',form('Create task').getByRole('button',{name:button,exact:true}),200);
+ const savedWork=page.getByRole('region',{name:'Saved work',exact:true});
+ for(const [button,status,shown] of [['Start task','in_progress','In progress'],['Complete task','completed','Completed']]){
+  const result=await submit(page,`/api/crm/tasks/${task.taskId}`,'PATCH',savedWork.getByRole('button',{name:button,exact:true}),200);
   assert.equal(result.task.status,status);assert.equal(result.task.version,currentTask.version+1);currentTask=result.task;
-  await form('Create task').getByText(`${title} · ${status}`,{exact:true}).waitFor();
+  await savedWork.locator('article strong').filter({hasText:`${title} · ${shown}`}).waitFor();
  }
  const taskFacts=await rows('SELECT subject_id,title,status,owner_identity_id,version,completed_at FROM crm_tasks WHERE task_id=$1',[task.taskId]);
  assert.equal(taskFacts.length,1);assert.ok(taskFacts[0].completed_at);
@@ -66,20 +72,23 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
  assert.deepEqual(taskEvents.map(event=>[event.action,event.actor_identity_id,event.details.status]),[['created',actor,'open'],['updated',actor,'in_progress'],['completed',actor,'completed']]);
 
  const noteTitle=`Meeting note ${randomUUID()}`,originalBody='Original confirmed details.',revisedBody='Revised confirmed details; original retained.';
+ await page.locator('[data-action="note"]').click();
  await form('Write note').getByLabel('Note title',{exact:true}).fill(noteTitle);
  await form('Write note').getByRole('textbox',{name:/^Note body/}).fill(originalBody);
  const {note}=await submit(page,`/api/crm/subjects/${id}/notes`,'POST',form('Write note').getByRole('button',{name:'Save note',exact:true}));
  await saved('Note saved.');
+ await page.locator('[data-action="note"]').click();
  await form('Revise note').getByRole('textbox',{name:/^Note body/}).fill(revisedBody);
- const revision=await submit(page,`/api/crm/notes/${note.noteId}/revisions`,'POST',form('Revise note').getByRole('button',{name:'Save note revision',exact:true}));
+ const revision=await submit(page,`/api/crm/notes/${note.noteId}/revisions`,'POST',form('Revise note').getByRole('button',{name:'Save note changes',exact:true}));
  assert.equal(revision.note.currentRevision,note.currentRevision+1);assert.equal(revision.note.version,note.version+1);
- await saved('Note revision saved.');
+ await saved('Note changes saved.');
  const noteRevisions=await rows('SELECT revision,body,actor_identity_id FROM crm_note_revisions WHERE note_id=$1 ORDER BY revision',[note.noteId]);
  assert.deepEqual(noteRevisions,[{revision:note.currentRevision,body:originalBody,actor_identity_id:actor},{revision:revision.note.currentRevision,body:revisedBody,actor_identity_id:actor}]);
 
  const [previousSubject]=await rows('SELECT owner_identity_id,version FROM crm_subjects WHERE subject_id=$1',[id]);
  const newOwner=previousSubject.owner_identity_id===assignee?actor:assignee;
  const previousOwnerEvents=await rows('SELECT event_id FROM crm_ownership_events WHERE subject_id=$1',[id]);
+ await page.locator('[data-action="owner"]').click();
  await form('Change owner').getByRole('combobox',{name:/^Relationship owner/}).selectOption(newOwner);
  const {subject}=await submit(page,`/api/crm/subjects/${id}/owner`,'PATCH',form('Change owner').getByRole('button',{name:'Change owner',exact:true}),200);
  await saved('Owner changed.');
@@ -96,6 +105,7 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
   await stale.goto(`${harness.origin}/?view=people`);
   await stale.getByRole('heading',{name:editedName,exact:true}).waitFor();
   const staleEditor=stale.getByRole('form',{name:'Edit relationship',exact:true});
+  await stale.locator('[data-action="edit"]').click();
   await staleEditor.getByLabel('Display name',{exact:true}).fill(displayName);
   updated=await edit(page,`${displayName} concurrent`);
   const eventsBeforeConflict=await rows('SELECT event_id FROM party_events WHERE target_id=$1 AND action=$2 ORDER BY event_id',[id,'party.updated']);
@@ -115,10 +125,12 @@ export async function runCoreWorkflows({page,harness,account,mobile,party,displa
  await page.getByRole('heading',{name:displayName,exact:true}).waitFor();
  await page.getByRole('list',{name:'Saved contacts'}).getByText(contactValue,{exact:true}).waitFor();
  await page.getByRole('combobox',{name:/^Saved task/}).selectOption(task.taskId);
- await form('Create task').getByText(`${title} · completed`,{exact:true}).waitFor();
+ await page.getByRole('region',{name:'Saved work',exact:true}).locator('article strong').filter({hasText:`${title} · Completed`}).waitFor();
  await page.getByRole('combobox',{name:/^Saved note/}).selectOption(note.noteId);
+ await page.locator('[data-action="note"]').click();
  await form('Revise note').waitFor();
  assert.equal(await form('Revise note').getByRole('textbox',{name:/^Note body/}).inputValue(),revisedBody);
+ await page.locator('[data-action="owner"]').click();
  assert.equal(await form('Change owner').getByRole('combobox',{name:/^Relationship owner/}).inputValue(),newOwner);
  await noOverflow(page);
 

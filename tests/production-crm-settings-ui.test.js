@@ -9,6 +9,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as organizationWording from '../shared/organizationWording.js';
 import {loadFocusModule} from './load-focus-module.js';
+import {declined} from './declined-support.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React,dependencies={}){
@@ -200,4 +201,12 @@ test('a stale sign-in on workspace settings, loading or saving, is not reported 
  const save=await ready(({method})=>{if(method!=='PUT')return {settings};throw staleSignIn();});
  save.change('brandingName','Draft');await save.save();
  assert.ok(save.html().includes(SIGN_IN_AGAIN_MESSAGE),save.html());assert.doesNotMatch(save.html(),/administrator or owner/);save.unmount();
+});
+test('a cancelled confirmation keeps the edited settings ready to save again',async()=>{
+ let stale=true;
+ const h=await ready(({method})=>{if(method!=='PUT')return {settings};if(stale)declined();return {settings:applied};});
+ for(const [key,value] of Object.entries({brandingName:'Food Bank',defaultCurrency:'CAD',locale:'fr-CA',displayTimezone:'America/Toronto'}))h.change(key,value);
+ await h.save();
+ assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/Reload saved settings|couldn’t confirm/);
+ stale=false;await h.save();assert.match(h.html(),/Workspace settings saved\./);h.unmount();
 });

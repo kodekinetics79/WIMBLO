@@ -512,7 +512,7 @@ test('an unconfirmed apply that then meets an old sign-in says to check the impo
  await h.preview();h.confirm();await click(h.render(),'Apply reviewed import');await click(h.render(),'Retry apply');
  const text=markup(h.render());
  assert.match(text,/Could not confirm the import outcome\./);assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),text);
- assert.match(text,/After signing in, check the import history to see whether it was saved before trying again\./);
+ assert.match(text,/After confirming, check the import history to see whether it was saved before trying again\./);
  assert.doesNotMatch(text,/Retry apply with the same reviewed file/);
 });
 

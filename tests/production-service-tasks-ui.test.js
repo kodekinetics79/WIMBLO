@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServiceTaskApi,taskCommand} from '../src/production/ServiceTaskApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='ServiceWorkspace'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -216,4 +217,12 @@ test('remounting after dismissing a case dialog rechecks assignment changes and 
  assert.ok(next.calls.some(call=>call.path==='/crm/members'));
  leave();dismiss();directory=[];liveTask=task;
  const after=child();await after.mount();assert.match(after.html(),/Owner unavailable/);assert.doesNotMatch(after.html(),/Desk colleague/);
+});
+test('a follow-up not sent because confirmation was cancelled releases the case and is not called unconfirmed',async()=>{
+ const locks=[];
+ const h=follow((p,o,n)=>n===1?response():declined(),{onRecovery:x=>locks.push(x)});
+ await h.mount();h.click('Create follow-up');fill(h);await h.submit();saysNotSent(h.html());assert.equal(locks.at(-1),false);
+ const lost=follow((p,o,n)=>n===1?response():n===2?fail(503):declined(),{onRecovery:x=>locks.push(x)});
+ await lost.mount();lost.click('Create follow-up');fill(lost);await lost.submit();await lost.submit();
+ saysStillUnconfirmed(lost.html());assert.equal(locks.at(-1),true);assert.match(lost.html(),/Retry save/);
 });

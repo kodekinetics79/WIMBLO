@@ -8,6 +8,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {loadFocusModule} from './load-focus-module.js';
 import * as workspaceTime from '../src/production/workspaceTime.js';
+import {declined} from './declined-support.js';
 
 const source=name=>readFileSync(new URL('../src/production/'+name,import.meta.url),'utf8');
 function component(file,react=React){
@@ -233,5 +234,22 @@ test('a stale sign-in in the directory is not reported as lost access, on read, 
     const h=await ready(path=>{if(path.endsWith(stage))throw staleSignIn();});
     select(h);await h.submit('Bulk changes');if(stage==='/confirm')await h.click('Confirm changes');
     assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE));assert.doesNotMatch(h.html(),/Check your access/);
+  }
+});
+test('a cancelled confirmation keeps the view name, the removal prompt, the selection and the review',async()=>{
+  const sent=h=>assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());
+  const unclaimed=h=>assert.doesNotMatch(h.html(),/couldn’t confirm|could not be confirmed/);
+  const save=await ready((path,options)=>{if(path.endsWith('/views')&&options.method)declined();});
+  save.change('viewName','My view');await save.submit('Save private view');
+  sent(save);unclaimed(save);assert.equal(save.field('viewName').props.value,'My view');
+  assert.equal(save.calls.filter(call=>call.path.endsWith('/views')).length,2);
+  const remove=await ready((path,options)=>{if(path.endsWith('/remove'))declined();if(path.endsWith('/views')&&!options.method)return {views:[view]};});
+  remove.click('Remove My view');await remove.click('Confirm removal');
+  sent(remove);unclaimed(remove);assert.ok(remove.field('Confirm removal'));
+  for(const stage of ['/preview','/confirm']){
+    const h=await ready(path=>{if(path.endsWith(stage))declined();});
+    select(h);await h.submit('Bulk changes');if(stage==='/confirm')await h.click('Confirm changes');
+    sent(h);unclaimed(h);assert.equal(h.field('Select Renée').props.checked,true);
+    if(stage==='/confirm')assert.ok(h.field('Confirm changes'));
   }
 });
