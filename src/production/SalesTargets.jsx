@@ -107,10 +107,13 @@ export default function SalesTargets({client,readOnly=false}){
     throw new Error('Target receipt unavailable.');
   }catch(e){
    if(controller.signal.aborted)return;
-   if(e.status===409){
+   if(signInAgain(e)){
+    // The server refused before doing anything, so the report and what was typed stay.
+    setRetry(replay?body:null);setError(replay?unconfirmedSignIn(e):signInAgain(e));
+   }else if(e.status===409){
     setRetry(null);setStale(true);setError('This target or team changed. Reload targets and review the latest values.');
    }else if(e.status===401||e.status===403){
-    setData(null);setRetry(null);setError(replay&&unconfirmedSignIn(e)||signInAgain(e)||'Access changed. Verify your access and reload the report before trying again.');
+    setData(null);setRetry(null);setError('Access changed. Verify your access and reload the report before trying again.');
    }else if(replay||!e.status||e.status>=500||e.status===408||e.code==='UNREADABLE_RESPONSE'){
     setRetry(body);setError('Save unconfirmed. Retry the same request before changing the target.');
    }else setError('Could not save the target. Check the team and amount.');
@@ -131,7 +134,7 @@ export default function SalesTargets({client,readOnly=false}){
    <p>All sales pipelines · Monthly targets by currency</p>
    <form aria-label="Target report" onSubmit={e=>{e.preventDefault();return load();}}>
     <label>Target month<input type="month" name="targetMonth" required value={month} disabled={locked} onChange={e=>{setMonth(e.target.value);setData(null);setNotice('');setError('');}}/></label>
-    <label>Target currency<input name="targetCurrency" required maxLength={3} value={currency} disabled={locked} onChange={e=>{setCurrency(e.target.value.toUpperCase());setData(null);setNotice('');setError('');}}/></label>
+    <label>Target currency<input name="targetCurrency" autoCapitalize="characters" autoCorrect="off" required maxLength={3} value={currency} disabled={locked} onChange={e=>{setCurrency(e.target.value.toUpperCase());setData(null);setNotice('');setError('');}}/></label>
     <button type="submit" disabled={locked}>Load targets</button>
    </form>
    {awaiting&&!settingsFailed?<p role="status">Reading workspace settings…</p>:null}

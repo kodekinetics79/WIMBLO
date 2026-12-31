@@ -42,7 +42,7 @@ export default function PasswordReset({client,code,onClose}){
   const field=(name,label,hint)=><label>{label}<input type="password" name={name} required minLength={15} maxLength={256}
     autoComplete="new-password" disabled={busy} aria-invalid={error?.field===name?'true':undefined} aria-describedby={hint}/></label>;
   return <main className="prod-auth">
-    <section className="prod-auth-story"><span className="prod-wordmark"><i>W</i>Wimblo</span>
+    <section className="prod-auth-story"><span className="prod-wordmark"><img src="/brand/wimblo-gather-128.webp" width="40" height="40" alt=""/>Wimblo</span>
       <p>Resetting your password signs you out everywhere. It does not change your access, and two-step verification stays on.</p></section>
     {done?<section className="invitee">
       <h1>Choose a new password</h1>

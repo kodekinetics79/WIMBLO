@@ -192,6 +192,7 @@ export async function runCoreDataWorkflows({page,harness,account,mobile,party,di
  for(const input of inputs){
   await page.locator('.party-list').getByRole('button').filter({hasText:input.displayName}).click();
   await page.getByRole('heading',{name:input.displayName,exact:true}).waitFor();
+  await page.locator('[data-action="edit"]').click();
   assert.equal(await page.getByRole('form',{name:'Edit relationship',exact:true}).getByLabel('Display name',{exact:true}).inputValue(),input.displayName);
  }
  await noOverflow(page);

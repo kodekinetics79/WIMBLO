@@ -56,7 +56,7 @@ function Summary({row,members,timeZone,locale,targeted}){
 }
 function failure(status,terms,cause){
  const item=lower(terms.case.singular);
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Service.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access to Service.';
  if(status===404)return `The ${item}, contact or queue is unavailable. Refresh the list.`;
  if(status===409)return `${terms.case.singular} or queue changed. Reload and check the current records, owner and queue name before continuing.`;
  return 'Could not verify service records. Reload and check the details.';

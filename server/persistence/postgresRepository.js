@@ -126,7 +126,11 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
   if(table==='crm_api_keys')return {...row,key_hash:null};
   if(table==='crm_webhooks')return {...row,enabled:false};
   if(table==='crm_webhook_deliveries'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
+  if(table==='giving_paypal_apps')return {...row,client_secret_sealed:null,webhook_id:null};
   if(table==='crm_notices'&&row.status==='pending')return {...row,status:'cancelled',next_at:null};
+  // A restored copy must not text anyone: it may not know who has said STOP since the backup.
+  if(table==='sms_settings')return {...row,enabled:false};
+  if(table==='sms_messages'&&['queued','not_sent'].includes(row.status))return {...row,status:'skipped',reason:'restored'};
   return row;
  }
 
@@ -174,8 +178,12 @@ export async function createPostgresRepository({pool,tenantId,tenant={},ensureTe
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires disabled connections without credentials.');
     if((table==='crm_api_keys'&&row.key_hash!==null)||(table==='crm_webhooks'&&row.enabled!==false)||(table==='crm_webhook_deliveries'&&row.status==='pending'))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires API keys without credentials and webhooks turned off.');
+    if(table==='giving_paypal_apps'&&(row.client_secret_sealed!==null||row.webhook_id!==null))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore requires a PayPal connection without credentials.');
     if(table==='crm_notices'&&!['cancelled','sent','failed'].includes(row.status))
      persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot schedule notice delivery.');
+    if(table==='sms_settings'&&row.enabled!==false||table==='sms_messages'&&['queued','not_sent'].includes(row.status))
+     persistenceFail(PERSISTENCE_CODES.INVALID,'Tenant restore cannot send texts.');
     const insertRow=table==='leads'&&row.status==='converted'&&row.converted_opportunity_id
      ? {...row,status:'qualified',converted_opportunity_id:null}
      : row;

@@ -6,7 +6,7 @@ import {useWording} from './wording.jsx';
 import './Intelligence.css';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {notSent,signInAgain} from '../../shared/signInAgain.js';
 import {zonedStamp,zonedTime} from './workspaceTime.js';
 
 export function Time({value,precise=false,zone}){
@@ -15,7 +15,7 @@ export function Time({value,precise=false,zone}){
  return <time dateTime={value} title={exact}>{precise?exact:zonedTime(value,zone,locale)}</time>;
 }
 function message(status,cause){
- if(status===403||status===401)return signInAgain(cause)||'Access needs to be checked. Sign out and sign in again if priorities are still unavailable.';
+ if(status===403||status===401||signInAgain(cause))return signInAgain(cause)||'Access needs to be checked. Sign out and sign in again if priorities are still unavailable.';
  if(status===404||status===409)return 'The task, deadline or access changed. Refresh priorities to check what is still due.';
  return 'Priorities could not be checked. Refresh to try again.';
 }
@@ -24,7 +24,7 @@ const matches=(a,b)=>a&&b&&a.taskId===b.taskId&&a.taskVersion===b.taskVersion&&a
 export function IntelligenceSession({client,access}){
  const [view,setView]=useState({loading:true}),[dialog,setDialog]=useState(null);
  const [checking,setChecking]=useState(null),[saving,setSaving]=useState(false);
- const [pending,setPending]=useState(null);
+ const [pending,setPending]=useState(null),[unsent,setUnsent]=useState('');
  const active=useRef(null),cursor=useRef(1),decision=useRef(null),retry=useRef(null),focus=useRef(null);
  const hold=useLoadFocus();
  const {write}=intelligenceAccess(access),api=intelligenceApi(client);
@@ -57,6 +57,8 @@ export function IntelligenceSession({client,access}){
   active.current=op;
   op.timer=window.setTimeout(()=>{
    if(active.current!==op)return;
+   // Waiting for the person to confirm their sign-in: nothing has failed, and a waiting save has not been acted on.
+   if(client.awaitingSignIn?.()){if(type!=='save')setView({loading:true});return;}
    cancel();
    if(type==='save')unknown(body);else fail(undefined,false,op.confirmed,op.takeFocus);
   },10000);
@@ -114,9 +116,14 @@ export function IntelligenceSession({client,access}){
   if(!write||!body||active.current?.type==='save'||document.hidden)return;
   const signal=begin('save',body);setSaving(true);setChecking(null);setView({});
   let result;
+  setUnsent('');
   try{result=await api.save(body,signal);}
   catch(err){
    if(signal.aborted)return;
+   // Refused for an old sign-in: a first request was not sent, and a retry leaves the earlier one unknown.
+   const refused=notSent(err,Boolean(retry.current));
+   if(refused&&!retry.current){fail(err);return;}
+   setUnsent(refused);
    if([400,401,403,404,409].includes(err?.status)){
     retry.current=null;setPending(null);fail(err);
    }else unknown(body);
@@ -163,6 +170,7 @@ export function IntelligenceSession({client,access}){
   {view.loading?<p role="status">Checking your workspace settings…</p>:null}
   {pending?<div role="alert" ref={focus} tabIndex={-1} className="intel-panel">
    <p>Save unconfirmed. Retry the same request to check whether priorities were turned {pending.enabled?'on':'off'}.</p>
+   {unsent?<p>{unsent}</p>:null}
    <div><button type="button" disabled={saving} onClick={save}>{saving?'Checking…':'Retry save'}</button></div>
   </div>:null}
   {view.error?<div role="alert" ref={focus} tabIndex={-1} className="intel-panel">

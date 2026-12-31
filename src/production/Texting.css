@@ -1,0 +1,15 @@
+.texting{display:grid;gap:1.25rem;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+.texting h1,.texting h2,.texting h3,.texting p{margin:0}
+.texting ul{margin:0;padding:0;list-style:none;border-top:1px solid var(--line)}
+.texting li{padding:.625rem 0;border-bottom:1px solid var(--line)}
+.texting label{display:grid;gap:.3rem;font-weight:600}
+.texting input:not([type=checkbox]),.texting select,.texting textarea{min-height:44px;width:100%;min-width:0;padding:.65rem;border:1px solid var(--control-border);border-radius:6px;background:var(--paper);color:var(--ink);font:inherit;font-weight:400}
+.texting textarea{min-height:6rem;resize:vertical}
+.texting form{display:grid;gap:.85rem;max-width:40rem}
+.texting .texting-row{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center}
+.texting .texting-check{display:flex;gap:.5rem;align-items:center;min-height:44px}
+.texting .texting-note{color:var(--muted);font-size:.875rem}
+.texting .texting-in{padding-inline-start:.75rem;border-inline-start:3px solid var(--river)}
+.texting .texting-out{margin-inline-start:2rem}
+.texting button{min-height:44px;max-width:100%}
+.texting-panel{margin-top:1.75rem}

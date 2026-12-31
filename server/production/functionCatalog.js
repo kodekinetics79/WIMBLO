@@ -15,7 +15,11 @@ export const FUNCTIONS=Object.freeze([
  fn('core.directory','Directory views and bulk changes','crm/directory'),
  fn('core.settings','Workspace settings and custom fields','crm/settings','crm/fields'),
  fn('core.connections','Outside connections','crm/connection','crm/api-keys','crm/webhooks','v1'),
+ fn('core.assistant','AI help','ai'),
+ fn('core.sso','Single sign-on','crm/sso'),
  fn('core.automations','Automations','automation'),
+ fn('marketing.texting','Text campaigns','texting/campaigns'),
+ fn('core.texting','Text messaging','texting'),
  fn('core.team','Team members, invitations and roles','auth/members','auth/invitations','auth/teams'),
  fn('sales.quotes','Quote drafts',`crm/opportunities/${P}/quote-drafts`),
  fn('sales.catalog','Products and prices','crm/products'),
@@ -71,6 +75,7 @@ const ALSO=[
  [`service/cases/${P}/task`,'core.tasks'],[`events/${P}/registrations/${P}/follow-up`,'core.tasks'],
  [`membership/enrollments/${P}/follow-up`,'core.tasks'],
  [`volunteer/applications/${P}/approve`,'core.records'],
+ ['texting/campaigns','core.texting'],
  ['crm/directory/bulk','core.records'],['crm/imports','core.records'],['crm/merges','core.records']
 ].map(([route,key])=>[new RegExp(`^/api/${route}(?:/|$)`),key]);
 
@@ -81,7 +86,7 @@ const SHOWS=['fundraising.gifts','fundraising.pledges'].map(key=>[new RegExp(`^/
 // and public endpoints that carry money already paid (their sign-up pages are checked in their services).
 export const NOT_SWITCHABLE=Object.freeze([
  `auth/(?!(?:members|teams)(?:/|$)|invitations(?:$|/(?!accept)))`,'platform','function-controls','modules','operator/audit','crm/audit','crm/dashboard','home/totals','payment-status',
- `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','give/','register/','volunteer-apply/'
+ `crm/parties/${P}/contact-(?:permissions|hold)`,`crm/contacts/${P}/permission`,'marketing/contacts','texting/consent','give/','register/','volunteer-apply/'
 ].map(route=>new RegExp(`^/api/${route}`)));
 
 // POSTs that only read, so read-only still allows them.

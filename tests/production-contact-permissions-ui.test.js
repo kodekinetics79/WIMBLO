@@ -117,6 +117,14 @@ test('a change made elsewhere keeps the typed reason and offers a reload',async(
  await h.press('Reload');assert.ok(h.html().includes(why),'kept after the reload');
 });
 
+test('cancelling the sign-in confirmation keeps the typed reason, ready to save again',async()=>{
+ const h=await open((url,options)=>{if(options.method==='POST')throw Object.assign(new Error(signInAgainModule.SIGN_IN_AGAIN_MESSAGE),{status:440,code:signInAgainModule.SIGN_IN_AGAIN});return data([contact('11','allowed')]);});
+ await h.press('They said no: allowed@example.org');h.type(why);await h.save();
+ assert.ok(h.html().includes(signInAgainModule.SIGN_IN_AGAIN_MESSAGE),h.html());assert.ok(h.html().includes(why));
+ assert.equal(h.button('Reload'),undefined);
+ await h.save();assert.equal(h.calls.filter(call=>call.method==='POST').length,2);
+});
+
 test('failed and refused loads say not to contact; no contacts and a merged record say so',async()=>{
  let fail=true;
  const h=await open(()=>{if(fail)throw apiError(500,'x');return data([]);});

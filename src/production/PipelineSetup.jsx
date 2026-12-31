@@ -74,10 +74,12 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
     onReady(saved,editing?'Pipeline updated.':'Pipeline created.');
    }else onReady(saved,saved.pipelineId===body.pipelineId?'Pipeline created.':'An existing pipeline was found. Your settings did not replace it.');
   }catch(e){
-   if(editing&&![400,422].includes(e.status)){
+   // A first save refused for an old sign-in was not sent: the form is simply kept.
+   if(!retry&&signInAgain(e))setError(signInAgain(e));
+   else if(editing&&![400,422].includes(e.status)){
     setReload(true);
     if(e.status===409)setError('The pipeline changed or a stage has recorded history. Reload the pipeline. Stages with history keep their original names.');
-    else if([401,403].includes(e.status))setError(signInAgain(e)||'You no longer have permission to edit this pipeline. Reload to check your access.');
+    else if([401,403].includes(e.status))setError('You no longer have permission to edit this pipeline. Reload to check your access.');
     else setError('We could not confirm the changes. Reload the pipeline to check the saved settings.');
    }else if(additional&&retry&&[400,401,403,409,422].includes(e.status)){
     // A concurrent edit may prevent replay even though the initial create succeeded.
@@ -85,7 +87,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
     setError(unconfirmedSignIn(e,'Setup is still unconfirmed.')||'The first request may have succeeded. Check for the saved pipeline before creating another.');
    }else if(additional&&e.status===409){
     setError('Use a unique pipeline name. If the problem continues, reload and check your default pipeline.');
-   }else if(!retry&&[400,403,422].includes(e.status))setError(signInAgain(e)||(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.'));
+   }else if(!retry&&[400,403,422].includes(e.status))setError(e.status===403?'You no longer have permission to set up a pipeline.':'Check the pipeline name, stages and probabilities.');
    else{
     setRetry(body);
     setError(unconfirmedSignIn(e,'Setup is still unconfirmed.')||'We could not confirm setup. Retry with the same settings to open the saved pipeline or finish creating it.');
@@ -108,7 +110,7 @@ export default function PipelineSetup({client,pipeline=null,additional=false,onR
      <legend>{label} · {s.kind}</legend>
      <div className="pipeline-stage-fields">
       <label>Name<input aria-label={label+' name'} value={s.name} maxLength={160} required disabled={locked} onChange={e=>patch(i,{name:e.target.value})}/></label>
-      <label>Probability<input aria-label={label+' probability'} type="number" min="0" max="100" required readOnly={!open} disabled={locked} value={s.probability} onChange={e=>patch(i,{probability:e.target.value})}/></label>
+      <label>Probability<input aria-label={label+' probability'} type="number" inputMode="numeric" min="0" max="100" required readOnly={!open} disabled={locked} value={s.probability} onChange={e=>patch(i,{probability:e.target.value})}/></label>
       {open&&stages.length>3?<div className="pipeline-stage-actions">
        <button type="button" aria-label={'Move stage '+(i+1)+' up'} disabled={locked||stages[i-1]?.kind!=='open'} onClick={event=>moveStage(i,-1,event)}>Up</button>
        <button type="button" aria-label={'Move stage '+(i+1)+' down'} disabled={locked||stages[i+1]?.kind!=='open'} onClick={event=>moveStage(i,1,event)}>Down</button>

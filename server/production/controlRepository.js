@@ -104,7 +104,8 @@ const mapSession=row=>row?{
  recentAuthenticatedAt:iso(row.recent_authenticated_at),
  createdAt:iso(row.created_at),
  expiresAt:iso(row.expires_at),
- revokedAt:iso(row.revoked_at)
+ revokedAt:iso(row.revoked_at),
+ ssoTenantId:row.sso_tenant_id??null
 }:null;
 
 const auditDetails=value=>redactAuditDetails(value);
@@ -826,14 +827,22 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   return mapChallenge(rows[0]);
  }
 
- async function createSession({token,csrfHash,tenantId,identityId,membershipVersion,securityVersion,mfaVerifiedAt,recentAuthenticatedAt,expiresAt}){
+ async function createSession({token,csrfHash,tenantId,identityId,membershipVersion,securityVersion,mfaVerifiedAt,recentAuthenticatedAt,expiresAt,ssoTenantId=null}){
   const tenant=uuid(tenantId,'Tenant ID'),identity=uuid(identityId,'Identity ID'),at=currentTime();
   return transaction(async session=>{
+   if(ssoTenantId!==null){
+    // Under the lock that turning single sign-on off or unlinking takes: the session is either refused here or ended by them.
+    await session.query('SELECT pg_advisory_xact_lock(hashtextextended($1,110))',[tenant]);
+    const held=await session.query(
+     `SELECT 1 FROM wimblo_platform.sso_connections c JOIN wimblo_platform.sso_identity_links l ON l.tenant_id=c.tenant_id
+      WHERE c.tenant_id=$1 AND c.enabled AND l.identity_id=$2`,[tenant,identity]);
+    if(!held.rows.length)persistenceFail(PERSISTENCE_CODES.ISOLATION,'Single sign-on changed. Sign in again.');
+   }
    const {rows}=await session.query(
-    `INSERT INTO wimblo_platform.opaque_sessions(token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at)
-     VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9::timestamptz,$10::timestamptz)
-     RETURNING token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at,revoked_at`,
-    [digest(token),hash(csrfHash),tenant,identity,version(membershipVersion,'Membership version'),version(securityVersion,'Security version'),nullableDate(mfaVerifiedAt),date(recentAuthenticatedAt,'Recent authentication timestamp'),at,date(expiresAt,'Session expiry')]);
+    `INSERT INTO wimblo_platform.opaque_sessions(token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at,sso_tenant_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9::timestamptz,$10::timestamptz,$11)
+     RETURNING token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at,revoked_at,sso_tenant_id`,
+    [digest(token),hash(csrfHash),tenant,identity,version(membershipVersion,'Membership version'),version(securityVersion,'Security version'),nullableDate(mfaVerifiedAt),date(recentAuthenticatedAt,'Recent authentication timestamp'),at,date(expiresAt,'Session expiry'),ssoTenantId===null?null:uuid(ssoTenantId,'Sign-on tenant ID')]);
    await appendAuditWith(session,{tenantId:tenant,identityId:identity,actorIdentityId:identity,action:'session.created',targetType:'session',targetId:rows[0].token_hash.slice(0,12),at});
    return mapSession(rows[0]);
   });
@@ -841,7 +850,7 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
 
  async function getSession(token){
   const {rows}=await read(session=>session.query(
-   `SELECT token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at,revoked_at
+   `SELECT token_hash,csrf_hash,tenant_id,identity_id,membership_version,security_version,mfa_verified_at,recent_authenticated_at,created_at,expires_at,revoked_at,sso_tenant_id
     FROM wimblo_platform.opaque_sessions WHERE token_hash=$1`,[digest(token)]));
   return mapSession(rows[0]);
  }
@@ -854,6 +863,19 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
      WHERE identity_id=$1 AND ($2::uuid IS NULL OR tenant_id=$2) AND ($3::char(64) IS NULL OR token_hash=$3) AND revoked_at IS NULL`,[identity,tenant,tokenHash,at]);
    await appendAuditWith(session,{tenantId:tenant,identityId:identity,actorIdentityId,action:'session.revoked',targetType:'identity',targetId:identity,at,details:{count:result.rowCount}});
    return {identityId:identity,tenantId:tenant,revoked:Number(result.rowCount),at};
+  });
+ }
+
+ // The person proved who they are again: the session stays as it is and counts as recent from that moment. The second
+ // step is recorded as done now, as a sign-in records it, because owner actions ask for both.
+ async function refreshRecentAuthentication({token,identityId,tenantId,at}){
+  const tokenHash=digest(text(token,'Current session token',4096)),identity=uuid(identityId,'Identity ID'),tenant=uuid(tenantId,'Tenant ID'),now=currentTime();
+  return transaction(async session=>{
+   const result=await session.query(
+    `UPDATE wimblo_platform.opaque_sessions SET recent_authenticated_at=GREATEST(recent_authenticated_at,$4::timestamptz),mfa_verified_at=GREATEST(mfa_verified_at,$5::timestamptz)
+     WHERE token_hash=$1 AND identity_id=$2 AND tenant_id=$3 AND revoked_at IS NULL`,[tokenHash,identity,tenant,date(at,'Sign-in time'),now]);
+   if(result.rowCount)await appendAuditWith(session,{tenantId:tenant,identityId:identity,action:'session.confirmed',targetType:'identity',targetId:identity,at:now});
+   return result.rowCount===1;
   });
  }
 
@@ -905,6 +927,6 @@ export function createControlRepository({pool,clock=()=>new Date()}={}){
   createInvitation,getInvitation,consumeInvitation,acceptInvitationMembership,acceptFirstOwner,revokeInvitation,
   createManagedInvitation,listManagedInvitations,revokeManagedInvitation,acceptManagedInvitation,
   getMfaState,putMfaState,replaceRecoveryCodes,acknowledgeRecoveryCodeDelivery,consumeRecoveryCode,countRecoveryCodes,createMfaChallenge,getMfaChallenge,updateMfaChallenge,
-  createSession,getSession,revokeSessions,revokeOtherSessions,renameIdentity,listSessions,getTenantState,appendAudit,listTenantAudit
+  createSession,getSession,revokeSessions,revokeOtherSessions,refreshRecentAuthentication,renameIdentity,listSessions,getTenantState,appendAudit,listTenantAudit
  });
 }

@@ -4,6 +4,7 @@ import {salesScale} from '../../shared/salesMoney.js';
 import {createPaymentsApi,currencies,formatMoney,paymentCommand,titles} from './PaymentsApi.js';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 export function PaymentsContactPicker({client,party,onChange,onRefused,disabled}){
  const [query,setQuery]=useState(''),[offset,setOffset]=useState(0),[view,setView]=useState(null);
@@ -101,7 +102,12 @@ export function PaymentsDialog({client,access,provider,action,row,balances,recov
    }else if([400,401,403,404,409].includes(err?.status)){
     if(recoveryRef?.current?.command===command)recoveryRef.current=null;
     onRefused(err.status,err,action);return;
-   }else{setPending(command);setError('Save unconfirmed. Retry this exact request to verify the result.');}
+   }else{
+    // A first request refused for an old sign-in was not sent, so there is nothing to recover.
+    const held=notSent(err,pending);
+    if(!held)setPending(command);else if(!pending&&recoveryRef?.current?.command===command)recoveryRef.current=null;
+    setError(held||'Save unconfirmed. Retry this exact request to verify the result.');
+   }
   }finally{if(!signal.aborted){flight.current=null;setBusy(false);}}
   if(result&&!signal.aborted){
    if(recoveryRef?.current?.command===command)recoveryRef.current=null;

@@ -103,7 +103,7 @@ export default function ContactPermissions({client,party,contacts=[],allowed=tru
       const message=signInAgain(e)||(e?.code==='CONFLICT_REFUSED'?e.message:e?.status===409?'Someone changed this. Reload and check the new answer.'
         :[401,403].includes(e?.status)?'Check your access and sign in again.'
           :e?.status===400?'Check what you typed and try again.':'We could not confirm the change. Reload and check before you try again.');
-      update(token,{busy:false,error:message,conflict:e?.status!==400});return;
+      update(token,{busy:false,error:message,conflict:e?.status!==400&&!signInAgain(e)});return;
     }
     await load(token);
     if(current(token))hold.settle();

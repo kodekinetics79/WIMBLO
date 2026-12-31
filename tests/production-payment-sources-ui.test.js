@@ -6,6 +6,7 @@ import {buildSync} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {sourceApi,sourceCommand,verifySourceResult} from '../src/production/PaymentsSourcesApi.js';
+import {declined,saysNotSent,saysStillUnconfirmed} from './declined-support.js';
 
 function component(react=React,source='PaymentsSources'){
  const entry=fileURLToPath(new URL('../src/production/'+source+'.jsx',import.meta.url));
@@ -213,4 +214,13 @@ test('a posted settlement says what was refunded or lost afterwards is not recon
  assert.match(refunded,/Refunded after the payout was final, not checked against a bank statement: USD 10\.00/);
  assert.doesNotMatch(refunded,/Lost after the payout was final, not checked/);
  assert.doesNotMatch(await open({refundedMinor:0,lostMinor:0,disputedMinor:0}),/not reconciled/);
+});
+test('a comparison change not sent because confirmation was cancelled keeps the review open and keeps nothing to recover',async()=>{
+ const recoveryRef={current:null};
+ const h=panel((p,o,n)=>n===1?stale:declined(),{recoveryRef});
+ await h.mount();h.click('Remove comparison');await h.submit();
+ saysNotSent(h.html());assert.match(h.html(),/Remove comparison<\/h2>/);assert.equal(recoveryRef.current,null);
+ const lost=panel((p,o,n)=>n===1?stale:n===2?fail(503):declined(),{recoveryRef});
+ await lost.mount();lost.click('Remove comparison');await lost.submit();await lost.click('Retry save');await tick();
+ saysStillUnconfirmed(lost.html());assert.match(lost.html(),/Retry save/);assert.ok(recoveryRef.current);
 });

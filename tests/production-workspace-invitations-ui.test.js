@@ -191,6 +191,13 @@ test('a stale sign-in on invitations, loading or sending, shows the shared sente
   const send=await ready((path,options)=>{if(options.method)throw staleSignIn();return page();});
   review(send);await send.click('Send invitation');assert.ok(send.html().includes(SIGN_IN_AGAIN_MESSAGE));
 });
+test('cancelling the sign-in confirmation keeps the history and the typed address',async()=>{
+  const h=await ready((path,options)=>{if(options.method)throw Object.assign(new Error(SIGN_IN_AGAIN_MESSAGE),{status:440,code:SIGN_IN_AGAIN});return page();});
+  review(h);await h.click('Send invitation');await tick();
+  assert.ok(h.html().includes(SIGN_IN_AGAIN_MESSAGE),h.html());assert.doesNotMatch(h.html(),/could(n’t| not) confirm/i);
+  assert.equal(h.field('email').props.value,' Alice@Example.org ');
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,1);assert.equal(h.calls.length,2,'nothing was read again');
+});
 test('the daily invitation limit is named, not reported as an unconfirmed send',async()=>{
   const h=await ready((path,options)=>{
     if(!options.method)return page([]);

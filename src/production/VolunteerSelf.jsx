@@ -53,7 +53,8 @@ export function SelfSession({client,session,memberships,onCheckIn,onSignOut,onSe
   else clear({loading:true},Boolean(target&&!saved));
   const controller=new AbortController(),{signal}=controller;
   read.current=controller;
-  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null,null,Boolean(saved));},8000);
+  // Waiting for the person to confirm their sign-in is not a failed check: hide the shifts and keep waiting.
+  const deadline=win?.setTimeout(()=>{if(signal.aborted)return;if(client.awaitingSignIn?.())setView({loading:true});else deny(null,null,Boolean(saved));},8000);
   signal.addEventListener('abort',()=>win?.clearTimeout(deadline),{once:true});
   try{
    const api=createSelfApi(client);

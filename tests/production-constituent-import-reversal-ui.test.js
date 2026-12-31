@@ -300,6 +300,6 @@ test('an unconfirmed reversal that then meets an old sign-in says to check for i
   await click(h,action);
   const text=markup(h);
   assert.match(text,/Could not confirm (the )?reversal (outcome|status)\./,action);assert.ok(text.includes(SIGN_IN_AGAIN_MESSAGE),action);
-  assert.match(text,/After signing in, check the import history to see whether it was saved before trying again\./,action);
+  assert.match(text,/After confirming, check the import history to see whether it was saved before trying again\./,action);
  }
 });

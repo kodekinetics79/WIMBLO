@@ -33,7 +33,7 @@ function questionsFor({person,member,gift,volunteer},timeZone,locale){
         ['dueText','Owed',true],['heldText','Held',true],['recordType','Record type']]}
   };
 }
-const SIGN_IN_RUN='Sign in again to run this report. It uses records that need a recent sign-in.';
+const SIGN_IN_RUN='This report uses records that need a recent sign-in. You may be asked to confirm it’s you when you run it.';
 const CLOSED="You can't open one of the records this report uses.";
 const RANGE='Choose dates no more than 366 days apart.';
 const BUSY='Too many requests. Try again shortly; it may take up to five minutes.';
@@ -148,7 +148,7 @@ export default function CrossReports({client,modules=[],timeZone,locale}){
             {list.events.map(item=><option key={item.eventId} value={item.eventId}>{`${item.name} (${dayOf(item.startsAt,timeZone)})`}</option>)}
           </select></div>:null}
         {withEvent?<div className="report-field"><label htmlFor="cross-days">Days after the event (1 to 366)</label>
-          <input id="cross-days" name="cross-days" type="number" min="1" max="366" value={values.days} onChange={change('days')} {...invalid('days')}/></div>:null}
+          <input id="cross-days" name="cross-days" type="number" inputMode="numeric" min="1" max="366" value={values.days} onChange={change('days')} {...invalid('days')}/></div>:null}
       </div>
       <p className="report-hint">Choose dates up to 366 days apart.</p>
       {withEvent&&!list.events.length?<p role="status">No events are recorded yet.</p>:null}
@@ -157,8 +157,8 @@ export default function CrossReports({client,modules=[],timeZone,locale}){
       {paused.map(name=><p key={name} role="status">{name} is paused. These figures include only what was recorded before the pause.</p>)}
       {report.signInNeeded?<p role="status">{SIGN_IN_RUN}</p>:null}
       <div className="prod-actions">
-        <button type="submit" disabled={report.signInNeeded||busy!==''}>{busy==='run'?'Running…':'Run report'}</button>
-        {report.canExport?<button type="button" className="prod-secondary" disabled={report.signInNeeded||busy!==''} onClick={exportCsv}>{busy==='export'?'Exporting…':'Export CSV'}</button>:null}
+        <button type="submit" disabled={busy!==''}>{busy==='run'?'Running…':'Run report'}</button>
+        {report.canExport?<button type="button" className="prod-secondary" disabled={busy!==''} onClick={exportCsv}>{busy==='export'?'Exporting…':'Export CSV'}</button>:null}
       </div>
       <p role="status">{announcement}</p>
       {shown?.rows.length?<>

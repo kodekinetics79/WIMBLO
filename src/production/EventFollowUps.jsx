@@ -3,6 +3,7 @@ import {useLoadFocus} from './loadFocus.js';
 import FundraisingDialog from './FundraisingDialog.jsx';
 import {createFollowUpApi,followUpCommand,followUpStatuses} from './EventFollowUpApi.js';
 import {timeField,toLocal,utcWall,zoneOf,zonedTime} from './workspaceTime.js';
+import {notSent} from '../../shared/signInAgain.js';
 
 export function FollowUpDialog({client,event,person,members,recovery,timeZone,onClose,onSaved,onRefused}){
  const [zone]=useState(()=>zoneOf(timeZone));
@@ -37,7 +38,7 @@ export function FollowUpDialog({client,event,person,members,recovery,timeZone,on
    if(err?.status===400){
     setPending(null);setError('Check the title, assignee and due date before submitting again.');
    }else{
-    setPending(command);setError('Save unconfirmed. Retry this same request to check whether the task was created.');
+    const held=notSent(err,pending);if(!held)setPending(command);setError(held||'Save unconfirmed. Retry this same request to check whether the task was created.');
    }
   }finally{
    if(!signal.aborted){flight.current=null;setBusy(false);}

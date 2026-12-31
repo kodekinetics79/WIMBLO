@@ -8,10 +8,10 @@ import './MemberSelf.css';
 import {useWording} from './wording.jsx';
 import {lower} from '../../shared/organizationWording.js';
 import './WorkspaceSystem.css';
-import {signInAgain} from '../../shared/signInAgain.js';
+import {signInAgain,notSent} from '../../shared/signInAgain.js';
 
 function failure(status,cause){
- if(status===401||status===403)return signInAgain(cause)||'Sign out and sign in again, then check your access to Membership.';
+ if(status===401||status===403||signInAgain(cause))return signInAgain(cause)||'Sign out and sign in again, then check your access to Membership.';
  if(status===404)return 'Access to this enrollment ended. Refresh your memberships.';
  if(status===409)return 'The membership or request changed. Refresh and review the current term.';
  return 'Could not verify membership access. Refresh to try again.';
@@ -78,7 +78,10 @@ export function MemberSelfAccess({client,access,enrollment,onRecovery,onRefused,
    if([400,409].includes(err?.status)){
     onRecovery(false);setPending(null);setChosen(null);
     setView({error:`Access was not changed. Refresh the enrollment and verify the account. Revoke any existing access to another ${lower(terms.person.singular)} before assigning this account.`});
-   }else{setPending({command,helper:chosen});setError(uncertain);}
+   }else{
+    const unsent=notSent(err,pending);if(!unsent)setPending({command,helper:chosen});else if(!pending)onRecovery(false);
+    setError(unsent||uncertain);
+   }
   }finally{if(!signal.aborted){write.current=null;setBusy(false);}}
   if(!result||signal.aborted)return;
   setChosen(null);setPending(null);onRecovery(false);setReason('');return load(result);
@@ -163,7 +166,8 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
   if(quiet)stop();else clear({loading:true},true);
   const controller=new AbortController(),{signal}=controller;
   read.current=controller;
-  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null,null,saved);},8000);
+  // Waiting for the person to confirm their sign-in is not a failed check: hide the memberships and keep waiting.
+  const deadline=win?.setTimeout(()=>{if(signal.aborted)return;if(client.awaitingSignIn?.())setView({loading:true});else deny(null,null,saved);},8000);
   signal.addEventListener('abort',()=>win?.clearTimeout(deadline),{once:true});
   try{
    const data=await createMemberSelfApi(client).list(signal);
@@ -215,18 +219,22 @@ export function MemberSession({client,session,memberships,onSwitchTenant,onSignO
  }
  async function submit(e){
   e.preventDefault();if(write.current||!chosen||left.current||paused.current)return;
-  const command=held.current||requestCommand(chosen);
+  const retrying=Boolean(held.current),command=held.current||requestCommand(chosen);
   if(!sameGrant(command,chosen)){deny(409);return;}
   const controller=new AbortController(),{signal}=controller;
   stop();held.current=command;write.current=controller;setBusy(true);setError('');
-  const deadline=win?.setTimeout(()=>{if(!signal.aborted)deny(null);},8000);
+  // A request waiting for the sign-in confirmation has not been acted on, so it is left to be sent.
+  const deadline=win?.setTimeout(()=>{if(!signal.aborted&&!client.awaitingSignIn?.())deny(null);},8000);
   signal.addEventListener('abort',()=>win?.clearTimeout(deadline),{once:true});
   let result;
   try{result=await createMemberSelfApi(client).save(command,signal);}
   catch(err){
    if(signal.aborted)return;
    if(denied(err?.status)||[400,409].includes(err?.status)){deny(err.status,err);return;}
-   setPending({row:chosen,command});setError(uncertain);schedule();
+   // A first request refused for an old sign-in was not sent, so there is nothing to recover.
+   const unsent=notSent(err,retrying);
+   if(unsent&&!retrying)held.current=null;else setPending({row:chosen,command});
+   setError(unsent||uncertain);schedule();
   }finally{
    win?.clearTimeout(deadline);
    if(!signal.aborted){write.current=null;setBusy(false);}
