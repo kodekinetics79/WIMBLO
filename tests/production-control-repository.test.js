@@ -99,6 +99,21 @@ test('membership mutation refuses a stale expected version instead of overwritin
   assert.equal(pool.calls.some(call=>call.sql==='COMMIT'),false);
 });
 
+test('the final active owner cannot be removed or demoted',async()=>{
+  const tenantId=randomUUID(),membershipId=randomUUID();
+  const pool=scriptedPool(sql=>{
+    if(sql.includes('/*membership:tenant*/'))return {rows:[{tenant_id:tenantId}],rowCount:1};
+    if(sql.includes('/*membership:lock*/'))return {rows:[{}],rowCount:1};
+    if(sql.includes('/*membership:current*/'))return {rows:[{membership_id:membershipId,tenant_id:tenantId,identity_id:randomUUID(),role:'owner',status:'active',version:1}],rowCount:1};
+    if(sql.includes('/*membership:owner-count*/'))return {rows:[{count:1}],rowCount:1};
+    throw new Error(`Unexpected query: ${sql}`);
+  });
+  const repository=createControlRepository({pool,clock});
+  for(const patch of [{role:'admin'},{status:'suspended'}])
+    await assert.rejects(()=>repository.changeMembership({membershipId,...patch,expectedVersion:1}),{code:PERSISTENCE_CODES.CONFLICT,message:/final active owner/i});
+  assert.equal(pool.calls.some(call=>call.sql.startsWith('UPDATE')||call.sql.includes('/*membership:update*/')),false);
+});
+
 test('invitation persistence receives only a SHA-256 token hash and returns no token material',async()=>{
   const invitationId=randomUUID(),tenantId=randomUUID(),createdBy=randomUUID();
   const token='single-use-invitation-token';

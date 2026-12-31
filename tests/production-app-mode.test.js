@@ -51,9 +51,10 @@ test('every script names the app mode it wants and the old server only by a lega
  assert.match(scripts['dev:evaluation'],/^VITE_WIMBLO_APP_MODE=synthetic-evaluation vite /);
  assert.equal(scripts['build:legacy'],'VITE_WIMBLO_APP_MODE=legacy vite build');
  assert.match(scripts['dev:legacy'],/^VITE_WIMBLO_APP_MODE=legacy vite /);
- // `npm start` is left alone: a live service may still start with it.
- assert.equal(scripts.start,'NODE_ENV=production node server/index.js');
+ // `npm start` runs the product, the same process render.yaml starts for the web service.
+ assert.equal(scripts.start,scripts['start:saas:web']);
  assert.match(scripts['start:saas:web'],/server\/production\/web\.js$/);
+ assert.match(read('render.yaml'),/startCommand: npm run start:saas:web/);
  assert.equal(scripts['start:legacy'],'NODE_ENV=production node server/index.js');
  assert.equal(scripts['server:legacy'],'node server/index.js');
  assert.equal(scripts.server,undefined);
