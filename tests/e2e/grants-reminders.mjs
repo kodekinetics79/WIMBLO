@@ -76,7 +76,7 @@ async function verifyTask(page,funder,milestone){
  await picker.waitFor();
  const choices=await picker.evaluate(select=>Array.from(select.options).filter(option=>option.value).map(option=>({id:option.value,label:option.textContent})));
  assert.equal(choices.length,1,'The new funder must have exactly one reminder task');
- assert.equal(choices[0].label,title+' · open');
+ assert.equal(choices[0].label,title+' · Open');
  const taskId=choices[0].id;
  const pending=responseFor(page,'/api/crm/tasks/'+taskId,'GET');
  await picker.selectOption(taskId);
