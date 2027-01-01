@@ -1,6 +1,8 @@
 # W03 integration record, 25 December 2026
 
-W03 receipts, yearly statements, PDFs and reconciliation are part of remote `main`. This records what was integrated and what hosted CI showed. It does **not** move the ledger to integrated: the ledger holds W03 at local-verified until the tests added by `w03-local-verification-2026-12-25.md` are merged. It is not staging or customer acceptance and not a release.
+W03 receipts, yearly statements, PDFs and reconciliation are part of remote `main`. This records what was integrated and what hosted CI showed. The tests and evidence described as not integrated in the original record were merged through pull request #43 as `b836f1b`; that commit is an ancestor of current `origin/main`. The ledger may therefore record W03 as integrated. It is not staging or customer acceptance and not a release.
+
+> Follow-up, 1 January 2027: [pull request #43](https://github.com/kodekinetics79/WIMBLO/pull/43) merged the W03 evidence and person-merge ledger entry at `b836f1b`, with successful application, browser, accessibility and database checks. The “Not integrated” section below records the position before that merge.
 
 | Merge | Commit on `main` |
 |---|---|

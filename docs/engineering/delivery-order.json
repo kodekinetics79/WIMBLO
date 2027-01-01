@@ -56,10 +56,11 @@
       "dependsOn": [
         "W02-gift-import"
       ],
-      "state": "local-verified",
+      "state": "integrated",
       "evidence": {
         "plan": "docs/engineering/w03-parallel-build-plan-2026-12-25.md",
-        "local": "docs/engineering/w03-local-verification-2026-12-25.md"
+        "local": "docs/engineering/w03-local-verification-2026-12-25.md",
+        "integrated": "docs/engineering/w03-integration-2026-12-25.md"
       },
       "acceptance": [
         "Reconcile statement/export totals to authoritative posted gifts and valid receipt history.",
@@ -73,7 +74,11 @@
         "W01-donor-import",
         "W03-receipts-reports"
       ],
-      "state": "planned",
+      "state": "local-verified",
+      "evidence": {
+        "plan": "docs/engineering/designs/merge-and-person-page-design-2026-12-25.md",
+        "local": "docs/engineering/c1-person-merge-local-verification-2027-01-01.md"
+      },
       "acceptance": [
         "Merge two people who both have history: the survivor's lists and totals equal the sum over both, and gifts, receipts, annual receipts, statements, audit records and stored hashes are never rewritten.",
         "Refuse a merge that needs a decision first (clashing memberships, registrations or volunteer places, an active relationship between the two, a live self-service login on the merged record, a living/deceased mismatch, too many combined tags or lists), name the reason, and apply the most restrictive consent without copying consent between addresses.",
