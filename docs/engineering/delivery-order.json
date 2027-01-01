@@ -93,11 +93,15 @@
         "W01-donor-import",
         "C1-person-merge"
       ],
-      "state": "planned",
+      "state": "local-verified",
       "acceptance": [
         "Preserve purpose-specific consent and source/provenance; enforce effective preference and suppression at execution.",
         "Verify role access, privacy request review, retention and audit, including opt-out and conflicting imported data."
-      ]
+      ],
+      "evidence": {
+        "plan": "docs/engineering/designs/w03-w04-design-2026-12-25.md",
+        "local": "docs/engineering/w04-consent-local-verification-2027-01-01.md"
+      }
     },
     {
       "id": "W05-payments",
