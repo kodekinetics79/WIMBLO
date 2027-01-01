@@ -374,6 +374,16 @@ test('Payment adjustments manage simulated refunds and disputes',async()=>{
  }
 });
 
+test('PayPal giving: owner connection, signed event and disconnection at desktop and mobile',async()=>{
+ const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--paypal-giving'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
+ const prefix='PAYPAL_GIVING_RESULT ';
+ const line=stdout.split('\n').find(line=>line.startsWith(prefix));
+ assert.ok(line,'PayPal requires an executed connection and giving journey');
+ const proof=JSON.parse(line.slice(prefix.length));
+ assert.equal(proof.axe,true);assert.equal(proof.noOverflow,true);
+ assert.deepEqual(proof.journeys.map(row=>[row.viewport,row.width]),[['desktop',1440],['mobile',320]]);
+});
+
 test('Payment intents protect disabled checkout and signed simulation',async()=>{
  const {stdout}=await run(process.execPath,['scripts/product-e2e.mjs','--payment-intents'],{...options,env:{...process.env,PRODUCT_E2E_CHECK_ONLY:'0'}});
  const prefix='PAYMENT_INTENTS_RESULT ';

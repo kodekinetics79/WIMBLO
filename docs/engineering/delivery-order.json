@@ -109,11 +109,15 @@
       "dependsOn": [
         "W02-gift-import"
       ],
-      "state": "planned",
+      "state": "local-verified",
       "acceptance": [
         "Use hosted card entry; verify signed events, retries, duplicate/order conflicts, refunds and settlement reconciliation.",
         "Prove sandbox checkout, failure and ambiguous-outcome handling; live provider activation is a separate approved gate."
-      ]
+      ],
+      "evidence": {
+        "plan": "docs/engineering/designs/b1-w05-w11-design-2026-12-25.md",
+        "local": "docs/engineering/w05-payments-local-verification-2027-01-01.md"
+      }
     },
     {
       "id": "W06-recurring",

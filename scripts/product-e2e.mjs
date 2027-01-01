@@ -53,6 +53,9 @@ try{
  }else if(process.argv.includes('--payment-intents')){
   const {runPaymentIntents}=await import('../tests/e2e/payment-intents.mjs');
   console.log('PAYMENT_INTENTS_RESULT '+JSON.stringify(await runPaymentIntents({root,chrome})));
+ }else if(process.argv.includes('--paypal-giving')){
+  const {runPayPalGiving}=await import('../tests/e2e/paypal-giving.mjs');
+  console.log('PAYPAL_GIVING_RESULT '+JSON.stringify(await runPayPalGiving({root,chrome})));
  }else if(process.argv.includes('--service-tasks')){
   const {runServiceTasks}=await import('../tests/e2e/service-tasks.mjs');
   console.log('SERVICE_TASKS_RESULT '+JSON.stringify(await runServiceTasks({root,chrome})));
